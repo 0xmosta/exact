@@ -281,10 +281,14 @@ extension NodeView {
     /// invalidates what was laid out from the old value, whoever asked first.
     static let paragraphProps: Set<String> = ["text", "markup", "atoms", "atomFaces", "atomStyles", "href", "fitScale"]
     private func textNeedsTint() -> Bool {
+        #if os(iOS) || os(tvOS)
+        return usesTint
+        #else
         if let cached = cachedNeedsTint { return cached }
         let needed = style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint)
         cachedNeedsTint = needed
         return needed
+        #endif
     }
 
     private func currentTextSpecKey(night: Bool, contrast: Bool?, elevated: Bool, tint: PlatformColor?) -> TextSpecKey {
@@ -305,8 +309,20 @@ extension NodeView {
     /// `previous == nil` on first mount).
     func refreshTextForAppearance() {
         guard isParagraph, let cachedKey = cachedTextSpecKey else { return }
+        let traits = traitCollection
+        let night = traits.userInterfaceStyle == .dark
+        let contrast: Bool? = switch traits.accessibilityContrast {
+        case .high: true
+        case .normal: false
+        default: nil
+        }
+        #if os(iOS)
+        let elevated = traits.userInterfaceLevel == .elevated
+        #else
+        let elevated = false
+        #endif
         let tint = textNeedsTint() ? viewTint : nil
-        let key = currentTextSpecKey(night: drawsDark, contrast: drawsHighContrast, elevated: drawsElevated, tint: tint)
+        let key = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         guard cachedKey != key else { return }
         invalidateText()
         setNeedsDisplay()
@@ -337,6 +353,12 @@ extension NodeView {
         #endif
         // The view's own tint, read once, where anything here names it (LLP 1095 D8).
         let tint = textNeedsTint() ? viewTint : nil
+        #if os(iOS) || os(tvOS)
+        if let tint, window != nil, paintExtras?.lastTintColor == nil {
+            paintMore.lastTintColor = tint
+            paintMore.lastTintMode = tintAdjustmentMode
+        }
+        #endif
         let specKey = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         if let spec = cachedTextSpec, cachedTextSpecKey == specKey { return spec }
         let plainText: String? = (props["markup"] == nil && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil

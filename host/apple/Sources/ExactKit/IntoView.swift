@@ -192,19 +192,33 @@ package final class ElementScrolls {
     init(_ presenter: Presenter) { self.presenter = presenter }
 
     var names: [String] { held.map(\.name) }
+    func holds(_ node: NodeView) -> Bool { held.contains { $0.node === node } }
+    private func syncHeldFlag() {
+        #if os(iOS) || os(tvOS)
+        presenter.hasHeldElementScrolls = !held.isEmpty
+        #endif
+    }
     func hold(_ node: NodeView, _ name: String, _ args: [Any]) {
         drop(name)
         held.append(Held(node: node, incarnation: node.incarnation, name: name, args: args))
+        syncHeldFlag()
         if let session = presenter.session, session.fillInFlight {
             session.whenIdle { [weak self] in self?.flush() }
         }
     }
-    func drop(_ name: String) { held.removeAll { $0.name == name } }
+    func drop(_ name: String) {
+        held.removeAll { $0.name == name }
+        syncHeldFlag()
+    }
     /// A closing sheet or dialog takes its requests with it.
-    package func cancel(inside root: UIView) { held.removeAll { $0.node?.isDescendant(of: root) ?? true } }
+    package func cancel(inside root: UIView) {
+        held.removeAll { $0.node?.isDescendant(of: root) ?? true }
+        syncHeldFlag()
+    }
     /// A new document: nothing held, and no reveal goes on moving its page.
     func cancelAll() {
         held.removeAll()
+        syncHeldFlag()
         for scroll in reveals.values.compactMap(\.scroll) { cutReveal(scroll) }
         reveals.removeAll()
     }
@@ -223,6 +237,7 @@ package final class ElementScrolls {
             guard let node = entry.node else { return true }
             return node.isDescendant(of: scroll) || presenter.groupedLists?.scroller(for: node.id) === scroll
         }
+        syncHeldFlag()
     }
 
     /// Carry out each request whose target can be scrolled to, outside a

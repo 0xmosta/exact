@@ -381,22 +381,29 @@ extension NodeView {
     var wantsPointer: Bool { handlers.contains("pointerdown") || handlers.contains("pointerup") || handlers.contains("pointermove") || handlers.contains("pointercancel") }
     func syncPointerRecognizer() {
         let wants = wantsPointer
+        if !wants, !hasPointerRecognizer { return }
         let current = gestureRecognizers?.first { $0 is PointerRecognizer }
         if wants, current == nil {
             let g = PointerRecognizer(target: nil, action: nil)
             g.node = self
             g.cancelsTouchesInView = false; g.delaysTouchesBegan = false; g.delaysTouchesEnded = false
             addGestureRecognizer(g)
+            hasPointerRecognizer = true
         } else if !wants, let current {
             (current as? PointerRecognizer)?.releaseEarlyPresses()
             removeGestureRecognizer(current)
+            hasPointerRecognizer = false
+        } else {
+            hasPointerRecognizer = current != nil
         }
     }
     /// The node left the window or the map: its presses, and those another
     /// node's observer holds for a view inside it, no longer defer a blur.
     func releasePointerPresses() {
-        for g in gestureRecognizers ?? [] {
-            (g as? PointerRecognizer)?.releaseEarlyPresses(cancellingHolds: true)
+        if hasPointerRecognizer {
+            for g in gestureRecognizers ?? [] {
+                (g as? PointerRecognizer)?.releaseEarlyPresses(cancellingHolds: true)
+            }
         }
         WindowPresses.shared.cancelHolds(under: self)
     }

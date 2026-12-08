@@ -127,6 +127,10 @@ final class NodePaintExtras {
     var hasSvgScene = false
     /// An SVG scene kept across row recycling (`NodePool`) so identical icons skip layer rebuilds.
     var parkedSvgScene: AnyObject?
+    /// Last applied tint colour and adjustment mode for nodes naming `@tint`,
+    /// so UIKit push/pop reparenting with an unchanged tint skips `invalidateText` + `applyStyle`.
+    var lastTintColor: UIColor?
+    var lastTintMode: UIView.TintAdjustmentMode = .automatic
 }
 
 final class NodeExtras {

@@ -49,6 +49,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var focusedBySurfaceTouch = false
     /// Cached `safe-area-bar: region` flag (`ScrollportBarsIOS.swift`).
     package internal(set) var isRegionBar = false
+    /// Set by `RasterLoader.load` so `didMoveToWindow` only notifies `rasters` for tracked views.
+    package var hasRasterInterest = false
+    /// Set by `syncPointerRecognizer` so `releasePointerPresses` skips `gestureRecognizers` on plain views.
+    var hasPointerRecognizer = false
     /// A native swipe row's scroll container (`swipeContent`, LLP 1008 §9)
     /// waits for its UIScrollView. UIKit's swipe cell, not the scroll, takes
     /// the row's touches (`SwipeActionsHost`), and a closed row's content
@@ -73,7 +77,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     weak var paintParent: PaintView?
     var firstDraw: DrawReceipt?
     package let kind: String
-    package var inlineText: [InlineText] = [] { didSet { hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true } } }
+    package var inlineText: [InlineText] = [] { didSet { tintFlags &= ~0b01100; hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true } } }
     /// A run names a context popover, or is a link with the host's own menu (`hasLinkMenu`): read for every paragraph each batch (`ContextMenuHost.sync`).
     private(set) var hasInlineContextPopover = false, hasInlineLink = false
     /// The rarely set fields (`NodeExtrasIOS.swift`); nil until one is set.
@@ -129,18 +133,22 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var storedAccessibilityElement = false
     /// Cached overflow flags updated in `style.didSet`: bit0=clipsOneAxis, bit1=clips, bit2=scrollsX, bit3=scrollsY.
     var overflowFlags: UInt8 = 0
+    /// Cached tint and text-decoration bits (`WindowMoveIOS.swift`).
+    var tintFlags: UInt8 = 0
     /// Reuse/display flags: associated layoutHits live, `applyStyle` ran once, `NodeLayer.display()` ran, resize needs display, has child NodeViews.
     var hasLayoutHits = false, styleApplied = false, boxLayerDisplayed = false, boxResizeDisplay = true, hasChildNodes = false
     var textStyleEpoch: UInt32 = 0
     package var style: NodeStyle = [:] {
         didSet {
             textStyleEpoch &+= 1
+            tintFlags &= ~0b10011
             if oldValue["text_decoration_line"] != style["text_decoration_line"]
                 || oldValue["text_decoration_style"] != style["text_decoration_style"]
                 || oldValue["text_decoration_color"] != style["text_decoration_color"]
                 || oldValue["text_decoration_thickness"] != style["text_decoration_thickness"] {
                 Self.textTemplateEpoch &+= 1
             }
+            if let line = style["text_decoration_line"]?.string, !line.isEmpty, line != "none" { tintFlags |= 0b10000 }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
@@ -780,40 +788,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func didMoveToWindow() {
-        presenter?.movingText.remove(id)
-        presenter?.noteOwedText(self)
-        presenter?.menus.kept.syncOwed = true
         super.didMoveToWindow()
-        if window == nil {
-            pressEpoch &+= 1
-            releasePointerPresses()
-        }
-        ControlBars.moved(self)
-        // Focused by its autofocus and moved out of the window in the same
-        // turn, which resigned it: a sheet's route going into the controller
-        // UIKit presents, a grouped list's row into its cell. Its autofocus
-        // runs again where it lands, as a hand-built form's field made first
-        // responder on present keeps the keyboard.
-        if window == nil, let presenter, presenter.autofocusedThisTurn === self {
-            presenter.autofocusedThisTurn = nil
-            presenter.autofocusProcessed.remove(ObjectIdentifier(self))
-        }
-        if window == nil, pressContact?.routesBubbledPress == true { cancelPressContact() }
-        presenter?.transformGeometry.changed()
-        hostTransformGestures()
-        presenter?.videoVisibility?.changed(); presenter?.unshown(self)
-        if window != nil {
-            if isParagraph && !textRasterSettled && usesTextRaster { presenter?.requestTextPublication() }
-            presenter?.session?.rasters?.affected(under: self)
-            presenter?.session?.rasters?.destinationsChanged(under: self)
-            presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance()
-            if let presenter, !presenter.applying, scrollView?.bounds.isEmpty == false,
-               presenter.collections.snapshot(id)?.atEnd == true {
-                presenter.collections.changed(id, user: false)
-                presenter.collections.flushIfNeeded()
-            }
-        } else { presenter?.session?.rasters?.leftScreen() }
-        if window == nil, textRaster != nil { DispatchQueue.main.async { [weak self] in self?.dropTextRasterOffWindow() } }
+        handleWindowMove()
     }
     /// Glass content participates in UIKit's interactive effect. Other
     /// materials remain background siblings of the authored children. A

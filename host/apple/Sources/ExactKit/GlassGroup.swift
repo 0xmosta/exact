@@ -277,7 +277,9 @@ extension NodeView {
     /// A glass that may have joined its group: it moves at the batch's end,
     /// once laid out (`GlassGroups.morph`).
     func materializeJoiningGlass() {
-        guard let presenter, presenter.inputStarted != nil else { return }
+        guard let presenter, presenter.inputStarted != nil,
+              presenter.glassGroups.groups.count > 0,
+              materialView != nil || nativeGlassBody != nil else { return }
         presenter.glassGroups.joining.add(self)
     }
 }

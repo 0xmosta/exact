@@ -77,6 +77,7 @@ extension Presenter {
             scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
+            offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
             hoverTransition &+= 1; inlineHoverTransition &+= 1

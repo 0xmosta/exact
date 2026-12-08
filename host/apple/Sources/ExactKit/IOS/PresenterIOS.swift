@@ -122,11 +122,13 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     var contextNodes: Set<UInt32> = []
     var inlineOwners: [UInt32: (owner: UInt32, index: Int)] = [:]
+    var dragsLoaded = false, transformGeometryLoaded = false, menusLoaded = false, collectionsLoaded = false, controlsLoaded = false, hasHeldElementScrolls = false
+    var windowMoveNoted: UInt8 = 0; var offWindowTextRasters: [WeakNodeView] = []
     /// Transform and height drag handles, which the Drag module keeps.
-    lazy package var drags: DragHandles = DragLink.installed?.handles(self) ?? NoDragHandles()
+    lazy package var drags: DragHandles = { dragsLoaded = true; return DragLink.installed?.handles(self) ?? NoDragHandles() }()
     /// Reordering a list's rows: the lists family's (`ReorderLink`).
     lazy package var reorders: any ReorderHosting = ReorderLink.make?(self) ?? NoReorders()
-    lazy package var transformGeometry = TransformGeometryHost(self)
+    lazy package var transformGeometry: TransformGeometryHost = { transformGeometryLoaded = true; return TransformGeometryHost(self) }()
     package lazy var nativeGeometry = NativeGeometry(self)
     /// Nodes showing a `background-attachment: fixed` gradient (LLP 1066
     /// D7): re-aimed at the viewport when anything scrolls or a batch lands.
@@ -143,7 +145,7 @@ package final class Presenter {
         for node in nodes where node.window != nil { node.reaimFixedGradient(inTransaction: true, visibleOnly: true) }
     }
     package var videoVisibility: VideoVisibilityHost?
-    lazy package var collections: any ListHosting = ListLink.make?(self) ?? NoLists()
+    lazy package var collections: any ListHosting = { collectionsLoaded = true; return ListLink.make?(self) ?? NoLists() }()
     package lazy var stickies: any StickyHosting = StickyLink.make?(self) ?? NoStickies()
     let tableGrid = TableGrid()
     lazy var pool = NodePool(self)
@@ -161,7 +163,7 @@ package final class Presenter {
     package lazy var rowCells: any RowCellsHosting = SwipeActionsLink.makeRowCells?(self) ?? NoRowCells()
     lazy var accent = AppAccent(self)
     /// The native menu arm (LLP 1021 D3).
-    package lazy var menus = MenuHost(presenter: self)
+    package lazy var menus: MenuHost = { menusLoaded = true; return MenuHost(presenter: self) }()
     /// The menus' interactions again, outside a batch: a view that came to hold authored content out of its parent
     /// (the tab bar's accessory) takes the menu an ancestor of it gives (`ContextMenuHost.syncMounts`).
     package func mountsChanged() {
@@ -183,7 +185,7 @@ package final class Presenter {
     package lazy var segments: any SegmentHosting = ControlLink.makeSegments?(self) ?? NoSegments()
     /// Present only when the composition links them (LLP 1047.001 D4).
     package lazy var groupedLists: GroupedLists? = GroupedListsLink.make?(self)
-    package lazy var controls = ControlHost(self)
+    package lazy var controls: ControlHost = { controlsLoaded = true; return ControlHost(self) }()
     package lazy var fieldSelections = FieldSelections(self)
     /// Nodes marked `hatch="word"` (LLP 1075.003.000).
     package internal(set) lazy var elements: any ElementHatching = NativeModuleLink.makeElements?(self) ?? NoElementHatches()

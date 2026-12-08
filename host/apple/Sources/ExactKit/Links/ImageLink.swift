@@ -85,6 +85,10 @@ package protocol ImageLoader: AnyObject {
     /// Mark a shown, reparented, window-entering, or projected subtree as
     /// affected by the current batch (LLP 1145 D6).
     func affected(under root: NodeView)
+    /// `view` moved into or out of a window (`NodeView.didMoveToWindow`).
+    /// UIKit delivers `didMoveToWindow` to every descendant in a moved subtree,
+    /// so the loader handles `view` alone without walking descendants.
+    func viewMovedToWindow(_ view: NodeView)
     /// Outermost post-`Presenter.apply` ready-pixel placement and optional
     /// bounded `decoding="sync"` reveal wait (LLP 1145 D6).
     func finishBatchReveal(in session: ExactSession, cause: RevealSource?)
@@ -102,6 +106,7 @@ package extension ImageLoader {
     func destinationsChanged() { destinationsChanged(under: nil) }
     func rasterCleared(_ view: UInt32) {}
     func affected(under root: NodeView) {}
+    func viewMovedToWindow(_ view: NodeView) {}
     func finishBatchReveal(in session: ExactSession, cause: RevealSource?) {}
     func presentProjection(_ root: NodeView, in session: ExactSession) {}
     func takeReadyPixels(under root: NodeView?) {}

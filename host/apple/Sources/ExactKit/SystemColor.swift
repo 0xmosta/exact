@@ -346,17 +346,27 @@ extension NodeView {
     /// apply again, as UIKit asks of a view that draws in its tint.
     package override func tintColorDidChange() {
         super.tintColorDidChange()
-        tintPadBar()
-        presenter?.controls.tintChanged(self)
+        if field != nil { tintPadBar() }
+        if let presenter, presenter.controlsLoaded, !presenter.controls.controls.isEmpty { presenter.controls.tintChanged(self) }
         // An `svg`'s paints are resolved into its scene's layers.
         if kind == "svg" { presenter?.svg?.reappear(id, dark: drawsDark, clock: presenter?.session?.clock, tint: viewTint) }
         // An inherited `AccentColor` may be a line's or a focus ring's colour, though this node
         // names no tint; a ring with no colour of its own is the tint.
-        recolorFieldDecorations()
+        if hasDecorationLine { recolorFieldDecorations() }
         if focusRing != nil { updateFocusRing() }
-        guard style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint) else { return }
+        guard usesTint else { return }
+        // Transient off-window reparenting (UIKit navigation push/pop) and
+        // re-attaching into a window with the same tint/adjustment mode need
+        // not wipe cached text specs or rerun `applyStyle`.
+        if window == nil, paintExtras?.lastTintColor != nil { return }
+        let currentTint = tintColor, currentMode = tintAdjustmentMode
+        if let prev = paintExtras?.lastTintColor, prev.isEqual(currentTint), paintExtras?.lastTintMode == currentMode { return }
         paragraphOwner.invalidateText(); paragraphOwner.setNeedsDisplay()
         applyStyle(style)
+        if window != nil {
+            paintMore.lastTintColor = currentTint
+            paintMore.lastTintMode = currentMode
+        }
         // The picture of a filtered box above it shows its colours
         presenter?.boxFilters?.changed(self)
         // The canvas, which shows the first root's background
@@ -387,6 +397,7 @@ extension NodeView {
             guard let self, let row = style["accent_color"], !row.namesTint else { return self?.window?.tintColor ?? .systemBlue }
             return row.channels(dark: traits.userInterfaceStyle == .dark, contrast: drawsHighContrast, elevated: drawsElevated).map { TextEngine.color($0) } ?? .systemBlue
         } : nil
+        paintExtras?.lastTintColor = nil
         tintColor = authoredAccentTint
     }
 

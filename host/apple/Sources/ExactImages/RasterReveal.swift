@@ -28,6 +28,11 @@ final class RevealCoordinator {
     var affectedViews = Set<UInt32>()
     private(set) var affectedSubtrees: [WeakContainer] = []
     private var subtreeIndex: [ObjectIdentifier: Int] = [:]
+    /// Newly window-entering `list`/`scroll` containers that may need layout
+    /// before a discrete reveal; kept separate from `affectedSubtrees` so
+    /// `affectedInterestIDs` and `collectSyncViews` never walk descendants.
+    private(set) var affectedCollections: [WeakContainer] = []
+    private var collectionIndex: [ObjectIdentifier: Int] = [:]
     var affectedAll = false
 
     /// Ready results taken from delivery cells for views outside the current
@@ -70,6 +75,13 @@ final class RevealCoordinator {
         } else {
             affectedAll = true
         }
+    }
+
+    func noteAffectedCollection(_ view: NodeView) {
+        let identity = ObjectIdentifier(view)
+        if let at = collectionIndex[identity], affectedCollections[at].view === view { return }
+        collectionIndex[identity] = affectedCollections.count
+        affectedCollections.append(WeakContainer(view: view))
     }
 
     func takeStaged(_ request: UInt64) -> NativeRasterLease? {
@@ -153,6 +165,8 @@ final class RevealCoordinator {
         affectedViews.removeAll()
         affectedSubtrees.removeAll()
         subtreeIndex.removeAll()
+        affectedCollections.removeAll()
+        collectionIndex.removeAll()
         affectedAll = false
     }
 
@@ -181,6 +195,45 @@ final class RevealCoordinator {
 extension RasterLoader {
     func affected(under root: NodeView) {
         reveal.noteAffected(under: root)
+    }
+
+    /// `view` moved into or out of a window (`NodeView.didMoveToWindow`).
+    /// UIKit delivers `didMoveToWindow` to every descendant in a moved subtree,
+    /// so update `view` alone in O(1) without walking descendants or recording
+    /// every view as an affected subtree root.
+    func viewMovedToWindow(_ view: NodeView) {
+        guard !destroyed else { return }
+        guard view.window != nil else {
+            leftScreen()
+            return
+        }
+        let hasInterest = interests[view.id] != nil
+        let hasWait = pictureWaits[view.id] != nil
+        let hasDeferred = deferred[view.id] != nil
+        if hasInterest || hasWait || hasDeferred {
+            reveal.affectedViews.insert(view.id)
+            if hasInterest, liveWants.contains(view.id), !destinationCheckQueued {
+                if let presenter = view.presenter, presenter.applying {
+                    destinationCheckQueued = true
+                    presenter.afterBatch { [weak self] in
+                        guard let self else { return }
+                        destinationCheckQueued = false; killHiddenWants(under: nil)
+                    }
+                } else if var item = interests[view.id], item.activeDecode, !Self.hasDestination(view) {
+                    killWant(view.id, &item); interests[view.id] = item
+                }
+            }
+            if hasWait, let presenter = view.presenter, presenter.applying {
+                schedulePackageBatchCheck(on: presenter)
+            }
+            if (hasInterest || hasWait), !mainWakeQueued {
+                mainWakeQueued = true
+                backend.wake()
+            }
+        } else if view.kind == "list" || view.kind == "scroll",
+                  view.presenter?.applying == true || reveal.carriedRevealID != 0 {
+            reveal.noteAffectedCollection(view)
+        }
     }
 
     func cancelReveal(reason: String) {
@@ -282,7 +335,9 @@ extension RasterLoader {
         // The batch's layout may have moved pictures off screen.
         picturesMoved()
         let affectedIDs = affectedInterestIDs(under: nil)
+        let affectedDeferredIDs = deferred.isEmpty ? Set<UInt32>() : reveal.affectedViews.filter { deferred[$0] != nil }
         let affectedContainers = reveal.affectedSubtrees.compactMap(\.view)
+        let affectedCollections = reveal.affectedCollections.compactMap(\.view)
         let hadAffectedAll = reveal.affectedAll
         reveal.clearBatchAffected()
 
@@ -326,7 +381,9 @@ extension RasterLoader {
         #endif
 
         // Check whether any affected view or affected subtree holds `decoding="sync"`.
-        let syncScope = collectSyncCandidates(affectedIDs: affectedIDs, containers: affectedContainers,
+        let syncIDs = affectedDeferredIDs.isEmpty ? affectedIDs : affectedIDs.union(affectedDeferredIDs)
+        let syncScope = collectSyncCandidates(affectedIDs: syncIDs, containers: affectedContainers,
+                                              collections: affectedCollections,
                                               all: hadAffectedAll, under: nil, presenter: session.presenter)
         guard !syncScope.syncViews.isEmpty || syncScope.needsContainerLayout else {
             // No sync pictures in this reveal; keep carried identity only if a
@@ -335,7 +392,8 @@ extension RasterLoader {
             return
         }
 
-        runRevealWait(in: session, containers: affectedContainers, projectionRoot: nil,
+        let layoutContainers = affectedCollections.isEmpty ? affectedContainers : affectedContainers + affectedCollections
+        runRevealWait(in: session, containers: layoutContainers, projectionRoot: nil,
                       initialSyncViews: syncScope.syncViews,
                       landed: &landed, settled: &settled, tookFor: &tookFor)
     }
@@ -813,13 +871,15 @@ extension RasterLoader {
         return ids
     }
 
-    private func collectSyncCandidates(affectedIDs: Set<UInt32>, containers: [NodeView], all: Bool,
+    private func collectSyncCandidates(affectedIDs: Set<UInt32>, containers: [NodeView],
+                                       collections: [NodeView] = [], all: Bool,
                                        under root: NodeView?, presenter: Presenter)
         -> (syncViews: [NodeView], needsContainerLayout: Bool, hasUnfilledCollection: Bool) {
         let syncViews = collectSyncViews(under: root.map { [$0] } ?? containers, affectedIDs: affectedIDs,
                                          all: all, presenter: presenter)
         var needsLayout = false
-        var hasCollection = false
+        var hasCollection = !collections.isEmpty
+        if hasCollection { needsLayout = true }
         #if os(iOS) || os(tvOS)
         if presenter.navigation.compactSearchResultsContainer != nil { needsLayout = true }
         #endif

@@ -782,6 +782,8 @@ extension NodeView {
     func rebind(_ newID: UInt32) {
         cancelPressContact()
         pressContact = nil
+        hasRasterInterest = false
+        paintExtras?.lastTintColor = nil
         id = newID
         incarnation = NodePool.issue()
         scrollEnd?.reset()

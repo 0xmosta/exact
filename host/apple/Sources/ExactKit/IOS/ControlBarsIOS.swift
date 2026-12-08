@@ -79,8 +79,12 @@ package enum ControlBars {
     /// Another scroller's move, as a list's row leaves with its swipe row's scroll view, changes no registration.
     static func moved(_ view: NodeView) {
         #if os(iOS)
-        guard #available(iOS 26.0, *), let presenter = view.presenter, let viewport = presenter.viewport as? Viewport,
-              !viewport.edgesOwed, view.edgeInteraction != nil || viewport.authoredBars[view.id] != nil
+        guard let presenter = view.presenter, let viewport = presenter.viewport as? Viewport,
+              !viewport.edgesOwed,
+              view.extras != nil || view.scroll != nil || !viewport.authoredBars.isEmpty,
+              #available(iOS 26.0, *),
+              view.edgeInteraction != nil
+                || (!viewport.authoredBars.isEmpty && viewport.authoredBars[view.id] != nil)
                 || (view.scrollView != nil && presenter.registersEdge(view))
         else { return }
         viewport.edgesOwed = true

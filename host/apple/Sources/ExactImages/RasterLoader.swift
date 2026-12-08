@@ -163,7 +163,8 @@ final class RasterLoader: ImageLoader {
     /// Interests that currently hold a worker handoff (`want`), for fast
     /// cancellation when a view hides (`destinationsChanged`).
     var liveWants = Set<UInt32>()
-    private var destinationCheckQueued = false
+    var destinationCheckQueued = false
+    var mainWakeQueued = false
     var packageBatchCheckQueued = false
     let reveal = RevealCoordinator()
     /// The views parked off screen (`park`), for the scroll check.
@@ -352,6 +353,9 @@ final class RasterLoader: ImageLoader {
         }
         refusedPictures[view.id] = nil
         pictureWaits[view.id] = nil
+        #if os(iOS) || os(tvOS)
+        view.hasRasterInterest = true
+        #endif
         if source.hasPrefix("data:"), source.utf8.count > RasterInput.dataLimit {
             view.presenter?.session?.log("image refused: a data: source is over \(RasterInput.dataLimit) bytes (LLP 1011 §2)")
             refuse("a data: source over \(RasterInput.dataLimit) bytes"); return false
@@ -598,7 +602,7 @@ final class RasterLoader: ImageLoader {
         }
         if !pictureWaits.isEmpty || !interests.isEmpty { backend.wake() }
     }
-    private func killHiddenWants(under root: NodeView?) {
+    func killHiddenWants(under root: NodeView?) {
         if let root, root.kind == "image" {
             guard liveWants.contains(root.id), var item = interests[root.id], item.activeDecode, !Self.hasDestination(root) else { return }
             killWant(root.id, &item); interests[root.id] = item; return
@@ -797,7 +801,7 @@ final class RasterLoader: ImageLoader {
         // are a pass that never came (an epilogue not run), and it lets them go.
         let batch = pass == .mount ? mounting : []
         if pass == .wake || pass == .mount { mounting.removeAll() }
-        if pass == .wake { destinationCheckQueued = false; packageBatchCheckQueued = false }
+        if pass == .wake { destinationCheckQueued = false; packageBatchCheckQueued = false; mainWakeQueued = false }
         guard !destroyed, !paused else { return }
         // Decoded pictures put on their layers: a late frame's `image` (LLP 1144 D2).
         let began = HostPhases.shared.begin(.image)
@@ -1462,7 +1466,7 @@ final class RasterLoader: ImageLoader {
     func reset() {
         for key in interests.keys { if var item = interests[key] { killWant(key, &item) } }
         room = RasterRoom()
-        interests.removeAll(); deferred.removeAll(); refused.removeAll(); refusedPictures.removeAll(); pictureWaits.removeAll(); displayedPictures.removeAll(); liveWants.removeAll(); destinationCheckQueued = false; packageBatchCheckQueued = false; deferredCursor = 0
+        interests.removeAll(); deferred.removeAll(); refused.removeAll(); refusedPictures.removeAll(); pictureWaits.removeAll(); displayedPictures.removeAll(); liveWants.removeAll(); destinationCheckQueued = false; packageBatchCheckQueued = false; mainWakeQueued = false; deferredCursor = 0
         parked.removeAll(); mounting.removeAll(); reveal.reset(); stopWatchingScrolls(); scrollTracker.reset(); timings.reset()
         #if DEBUG
         testAnnounced.removeAll(); testDelivered.removeAll()
@@ -1474,7 +1478,7 @@ final class RasterLoader: ImageLoader {
         pressure?.cancel(); pressure = nil
         for key in interests.keys { if var item = interests[key] { killWant(key, &item) } }
         room = RasterRoom()
-        interests.removeAll(); deferred.removeAll(); parked.removeAll(); reveal.reset(); pictureWaits.removeAll(); displayedPictures.removeAll(); liveWants.removeAll(); destinationCheckQueued = false; packageBatchCheckQueued = false; stopWatchingScrolls(); scrollTracker.reset(); timings.reset()
+        interests.removeAll(); deferred.removeAll(); parked.removeAll(); reveal.reset(); pictureWaits.removeAll(); displayedPictures.removeAll(); liveWants.removeAll(); destinationCheckQueued = false; packageBatchCheckQueued = false; mainWakeQueued = false; stopWatchingScrolls(); scrollTracker.reset(); timings.reset()
         backend.reset(stop: true); exact_raster_session_control(id, 3)
     }
     var encodedHTTPCache: Any { RasterInput.httpCacheUsage }
