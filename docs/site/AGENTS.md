@@ -217,6 +217,10 @@ heading, the path and the JSON-LD headline keep the heading. The build also stop
 no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
 of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
 
+A recipe's heading is "Recipe: " and a phrase in lower case, as "Recipe: a remembered setting". A
+phrase that starts with a name, as "Recipe: Android push through Expo" does, keeps the name's capital
+once `RECIPE_TITLE_NAMES` in `tools/gen.ts` lists it. `bun run build` stops on any other recipe heading.
+
 ## Head tags
 
 The page route's `head` in `app.contract` gives the title, description, share image and canonical

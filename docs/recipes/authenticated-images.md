@@ -1,4 +1,4 @@
-# Recipe: Authenticated images and expiring presigned URLs
+# Recipe: authenticated images and expiring presigned URLs
 
 `image` stays a declarative tag without request headers or custom cache keys. On
 the web `<img src>` cannot send an `Authorization` header, and a signed URL whose

@@ -1,4 +1,4 @@
-# Android push through Expo
+# Recipe: Android push through Expo
 
 Add `push` and `notifications` with `bun exact.mjs add push` and
 `bun exact.mjs add notifications`. Put the Firebase client's

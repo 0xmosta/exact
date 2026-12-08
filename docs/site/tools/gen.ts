@@ -134,6 +134,15 @@ if (descriptionProblems.length) {
   console.error(descriptionProblems.join('\n'));
   process.exit(1);
 }
+const RECIPE_TITLE_NAMES = ['Android', 'Sign in with Apple'];
+const recipeTitleProblems = docs
+  .filter(d => d.nav.source.startsWith('recipes/'))
+  .filter(d => !d.title.startsWith('Recipe: ') || (/^Recipe: [A-Z](?![A-Z])/.test(d.title) && !RECIPE_TITLE_NAMES.some(name => d.title.startsWith(`Recipe: ${name}`))))
+  .map(d => `${d.nav.source}: "${d.title}": a recipe's title is "Recipe: " and a phrase in lower case, as "Recipe: a remembered setting"; a name keeps its capital once RECIPE_TITLE_NAMES in tools/gen.ts lists it`);
+if (recipeTitleProblems.length) {
+  console.error(recipeTitleProblems.join('\n'));
+  process.exit(1);
+}
 const bySource = new Map(docs.map(d => [d.nav.source, d]));
 const links: { from: string; to: string; anchor: string; ok: boolean }[] = [];
 
