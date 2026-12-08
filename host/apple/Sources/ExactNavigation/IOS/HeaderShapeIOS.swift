@@ -247,9 +247,9 @@ struct HeaderShape: Equatable {
         var source: String {
             if hosted {
                 if actionable {
-                    return "hosted-action:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? ""):\(disabled):\(accessibilityDisabled):\(springload):\(menu):\(menuTitle):\(menuOrder):\(label ?? ""):\(title)"
+                    return "\(face):\(disabled):\(accessibilityDisabled):\(springload)"
                 }
-                return "hosted:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? "")"
+                return face
             }
             return "\(face):\(disabled):\(accessibilityDisabled):\(springload)"
         }
@@ -261,13 +261,18 @@ struct HeaderShape: Equatable {
         }
         /// `source` but for whether the item is enabled.
         var face: String {
-            if hosted { return source }
+            if hosted {
+                if actionable {
+                    return "hosted-action:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? ""):\(menu):\(menuTitle):\(menuOrder):\(label ?? ""):\(title)"
+                }
+                return "hosted:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? "")"
+            }
             #if os(tvOS)
             let paintedFace = badge?.source ?? dot?.source ?? ""
             #else
             let paintedFace = badge?.source ?? ""
             #endif
-            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(itemBadge?.source ?? ""):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
+            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(itemBadge?.source ?? ""):\(usesCompositedBadge ? darkScheme : false):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
         }
         func hasSameImage(as other: Item) -> Bool {
             #if os(tvOS)
@@ -355,37 +360,21 @@ struct HeaderShape: Equatable {
         let back = NavigationBack.name(back)
         // What is header-shaped is the kernel's rule, read over this route's views (`HeaderRule`, LLP 1115.001 D11).
         guard let rule = HeaderRule(route: route, back: back, backIsPlatforms: backIsUIKits, projected: projected) else { return nil }
-        // Every role the header rule assigns can remain authored. In
-        // particular the title's tap target is not one of its bar items.
         let buttons = rule.items + rule.unseen
-        let roles = buttons + rule.hosted + [rule.heading, rule.tap, rule.search, rule.segments].compactMap { $0 }
-        let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
-        let interactiveSegments: Bool = rule.segments.map { seg in
-            guard !seg.hiddenWhole else { return false }
-            let tabs = HeaderShape.titleTabs(seg)
-            return (!seg.cssVisibilityHidden && (seg.props["springload"] != nil || !seg.handlers.isDisjoint(with: dragEvents)))
-                || tabs.contains { !$0.hiddenWhole && !$0.cssVisibilityHidden && ($0.props["springload"] != nil || !$0.handlers.isDisjoint(with: dragEvents)) }
-        } ?? false
-        let keeps = { (node: NodeView) in
-            (node.wrote("appearance") && node.style["appearance"]?.string == "none")
-                || (interactiveSegments && node === rule.segments)
+        let authored: [NodeView]
+        let authoredBack: Bool
+        if projected {
+            let (roles, keptNodes) = Self.authoredNodes(for: rule)
+            authored = keptNodes
+            authoredBack = Self.hasVisibleAuthoredBack(roles: roles, authored: keptNodes, back: back)
+        } else {
+            authored = []
+            authoredBack = false
         }
-        // Any other element its author keeps (a text, a box) stays in the page
-        // too, and is not the title's: the outermost such in the header,
-        // outside the bar's own parts (a tab that keeps its look is still
-        // the tablist's).
-        let parts = buttons + rule.hosted + [rule.heading, rule.search, rule.segments].compactMap { $0 }
-        func kept(in node: NodeView) -> [NodeView] {
-            Item.shown(node).flatMap { child -> [NodeView] in
-                if parts.contains(where: { $0 === child }) { return [] }
-                return keeps(child) ? [child] : kept(in: child)
-            }
-        }
-        let authored = projected ? roles.filter(keeps) + kept(in: rule.header).filter { node in !roles.contains { $0 === node } } : []
         self.authored = authored
         // In the authored tree: an element the bar lifted is still inside what keeps it.
         let projects = { (node: NodeView) in !authored.contains { Self.inside(node, $0) } }
-        authoredBack = back != nil && roles.contains { $0.props["id"] == back && !projects($0) }
+        self.authoredBack = authoredBack
         let heading = rule.heading.flatMap { projects($0) ? $0 : nil }, titleProjects = heading != nil
         self.heading = heading
         #if os(tvOS)
@@ -451,6 +440,163 @@ struct HeaderShape: Equatable {
         let hostedIds = Set(hosted.map(ObjectIdentifier.init))
         placed = ([rule.heading].compactMap { $0 } + buttons.filter { !hostedIds.contains(ObjectIdentifier($0)) } + [search, tablist, wrapper].compactMap { $0 }
                   + (HeaderShape.presented(group, segments: segments)?.placed ?? [])).filter(projects)
+    }
+
+    private static let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+
+    private static func isInteractiveSegments(_ seg: NodeView) -> Bool {
+        guard !seg.hiddenWhole else { return false }
+        let tabs = HeaderShape.titleTabs(seg)
+        return (!seg.cssVisibilityHidden && (seg.props["springload"] != nil || !seg.handlers.isDisjoint(with: dragEvents)))
+            || tabs.contains { !$0.hiddenWhole && !$0.cssVisibilityHidden && ($0.props["springload"] != nil || !$0.handlers.isDisjoint(with: dragEvents)) }
+    }
+
+    /// The roles `rule` assigns and the elements that stay authored in the header
+    /// (`appearance: none`, or an interactive tablist that declares `springload` or drag handlers).
+    private static func authoredNodes(for rule: HeaderRule) -> (roles: [NodeView], authored: [NodeView]) {
+        // Every role the header rule assigns can remain authored. In
+        // particular the title's tap target is not one of its bar items.
+        let buttons = rule.items + rule.unseen
+        let roles = buttons + rule.hosted + [rule.heading, rule.tap, rule.search, rule.segments].compactMap { $0 }
+        let interactiveSegments = rule.segments.map(isInteractiveSegments) ?? false
+        let keeps = { (node: NodeView) in
+            (node.wrote("appearance") && node.style["appearance"]?.string == "none")
+                || (interactiveSegments && node === rule.segments)
+        }
+        // Any other element its author keeps (a text, a box) stays in the page
+        // too, and is not the title's: the outermost such in the header,
+        // outside the bar's own parts (a tab that keeps its look is still
+        // the tablist's).
+        let parts = buttons + rule.hosted + [rule.heading, rule.search, rule.segments].compactMap { $0 }
+        func kept(in node: NodeView) -> [NodeView] {
+            Item.shown(node).flatMap { child -> [NodeView] in
+                if parts.contains(where: { $0 === child }) { return [] }
+                return keeps(child) ? [child] : kept(in: child)
+            }
+        }
+        let authored = roles.filter(keeps) + kept(in: rule.header).filter { node in !roles.contains { $0 === node } }
+        return (roles, authored)
+    }
+
+    private static func holdsShownHeading(_ node: NodeView) -> Bool {
+        for child in node.authoredChildNodes {
+            guard child.style["display"]?.string != "none",
+                  child.props["popover"] == nil,
+                  child.props["semanticTag"] != "dialog" else { continue }
+            if child.isHeading || holdsShownHeading(child) { return true }
+        }
+        return false
+    }
+
+    /// Mirrors `kernel/src/bars.rs` `Walk::walk` role boundaries when `<header>` opts out
+    /// as a whole or `HeaderRule` returns `nil` (for example, multiple headings): omits
+    /// `appearance: none` search/tablist nodes from bar roles, assigns only the first non-kept
+    /// tablist and first heading-wrapping `tap`, never descends into leaf roles, and ignores
+    /// non-role text/box nodes so heading-count or header-appearance edits never flip `authoredBack`.
+    private static func containsAuthoredNamedBack(
+        _ node: NodeView,
+        named back: String,
+        headerOptedOut: Bool,
+        descendantOptedOut: Bool,
+        seenSearch: inout Bool,
+        seenSegments: inout Bool,
+        seenTap: inout Bool
+    ) -> Bool {
+        for child in node.authoredChildNodes {
+            let f = HeaderRule.facts(child, back: back)
+            guard f & (HeaderRule.Fact.hidden | HeaderRule.Fact.layer) == 0 else { continue }
+            let childDescendantOptedOut = descendantOptedOut || (f & HeaderRule.Fact.authored != 0)
+            let childOptedOut = headerOptedOut || childDescendantOptedOut
+            let isVisibleBack = (f & HeaderRule.Fact.back != 0) && !child.hiddenWhole
+            if f & HeaderRule.Fact.heading != 0 {
+                if childOptedOut && isVisibleBack { return true }
+                continue
+            }
+            if f & HeaderRule.Fact.search != 0 {
+                if !childDescendantOptedOut && !seenSearch {
+                    seenSearch = true
+                    if headerOptedOut && isVisibleBack { return true }
+                }
+                continue
+            }
+            if f & HeaderRule.Fact.tablist != 0 {
+                if !childDescendantOptedOut && !seenSegments {
+                    seenSegments = true
+                    if (headerOptedOut || isInteractiveSegments(child)) && isVisibleBack { return true }
+                }
+                continue
+            }
+            let hasPress = f & HeaderRule.Fact.press != 0
+            let hasCommands = f & HeaderRule.Fact.commands != 0
+            let hasHrefButton = (f & HeaderRule.Fact.button != 0) && (f & HeaderRule.Fact.href != 0)
+            let isDisabledButton = f & HeaderRule.Fact.disabled != 0
+            let isStatus = f & HeaderRule.Fact.status != 0
+            var cachedHasHeading: Bool?
+            func hasHeading() -> Bool {
+                if let cached = cachedHasHeading { return cached }
+                let value = holdsShownHeading(child)
+                cachedHasHeading = value
+                return value
+            }
+            if hasPress || hasCommands || (hasHrefButton && !hasHeading()) || (isDisabledButton && !hasHeading()) {
+                if !seenTap && hasPress && hasHeading() {
+                    seenTap = true
+                    if childOptedOut && isVisibleBack { return true }
+                    if containsAuthoredNamedBack(child, named: back, headerOptedOut: headerOptedOut,
+                                                 descendantOptedOut: childDescendantOptedOut,
+                                                 seenSearch: &seenSearch, seenSegments: &seenSegments, seenTap: &seenTap) { return true }
+                } else if childOptedOut && isVisibleBack {
+                    return true
+                }
+                continue
+            }
+            if isStatus && !hasHeading() {
+                if childOptedOut && isVisibleBack { return true }
+                continue
+            }
+            if containsAuthoredNamedBack(child, named: back, headerOptedOut: headerOptedOut,
+                                         descendantOptedOut: childDescendantOptedOut,
+                                         seenSearch: &seenSearch, seenSegments: &seenSegments, seenTap: &seenTap) { return true }
+        }
+        return false
+    }
+
+    private static func hasVisibleAuthoredBack(
+        roles: [NodeView],
+        authored: [NodeView],
+        back: String?
+    ) -> Bool {
+        guard let back else { return false }
+        return roles.contains { node in
+            node.props["id"] == back
+                && !node.hiddenWhole
+                && authored.contains { Self.inside(node, $0) }
+        }
+    }
+
+    /// Whether `route`'s header keeps the named Back control authored, evaluated
+    /// independently of `navigationBar="none"` and `navigationHatch` `showsBar` so
+    /// hidden-to-shown transitions never flap `canGoBack` or `hidesBackButton`.
+    /// Runs `HeaderRule` first on headers it recognizes so visibility flips use the
+    /// exact same role/subtree rules as `HeaderShape.init`, falling back to a direct
+    /// opt-out scan only when `<header>` opts out as a whole or `HeaderRule` returns nil.
+    static func hasAuthoredBack(of route: NodeView, back: String?, backIsUIKits: Bool) -> Bool {
+        guard let back = NavigationBack.name(back),
+              let header = route.childNodes.first,
+              header.props["semanticTag"] == "header",
+              header.style["display"]?.string != "none" else { return false }
+        let optedOutHeader = HeaderRule.keepsAuthoredHeader(route)
+        if !optedOutHeader,
+           let rule = HeaderRule(route: route, back: back, backIsPlatforms: backIsUIKits, projected: false) {
+            let (roles, authored) = Self.authoredNodes(for: rule)
+            return Self.hasVisibleAuthoredBack(roles: roles, authored: authored, back: back)
+        }
+        var seenSearch = false
+        var seenSegments = false
+        var seenTap = false
+        return containsAuthoredNamedBack(header, named: back, headerOptedOut: optedOutHeader,
+                                         descendantOptedOut: false,
+                                         seenSearch: &seenSearch, seenSegments: &seenSegments, seenTap: &seenTap)
     }
 
     /// Whether `node` is `box` or inside it in the authored tree, where an

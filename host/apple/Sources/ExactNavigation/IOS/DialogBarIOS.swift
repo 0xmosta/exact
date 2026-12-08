@@ -31,6 +31,7 @@ import ExactKit
 protocol BarItemStore: AnyObject {
     var barPresses: [BarPress] { get set }
     var barItemsMade: [UInt32: (item: HeaderShape.Item, bar: UIBarButtonItem, press: BarPress, menuFrom: UInt64?)] { get set }
+    var dirtyBarItems: Set<UInt32> { get set }
     var barSpaces: [UInt32: UIBarButtonItem] { get set }
     var navigationController: UINavigationController? { get }
     #if EXACT_INSPECT
@@ -50,6 +51,7 @@ class ProjectedBarItems: BarItemStore {
     weak var controller: UIViewController?
     var barPresses: [BarPress] = []
     var barItemsMade: [UInt32: (item: HeaderShape.Item, bar: UIBarButtonItem, press: BarPress, menuFrom: UInt64?)] = [:]
+    var dirtyBarItems: Set<UInt32> = []
     var barSpaces: [UInt32: UIBarButtonItem] = [:]
     #if EXACT_INSPECT
     var itemNodes: [ObjectIdentifier: UInt32] = [:]
@@ -124,7 +126,7 @@ extension NavigationHost {
         dialogBars[dialog.id] = bar
         func barSource(_ key: (HeaderShape.Item) -> String) -> BarSource {
             BarSource(bar: .header, authored: [], placed: shape.placed.map(\.id), header: shape.header.id, heading: shape.heading?.id, title: shape.title, level: shape.level,
-                      leading: shape.leading.map(key), trailing: shape.trailing.map(key), group: shape.group?.source ?? "", canGoBack: false)
+                      leading: shape.leading.map(key), trailing: shape.trailing.map(key), group: shape.group?.source ?? "", canGoBack: false, pushed: false, authoredBack: false)
         }
         let item = controller.navigationItem
         let source = barSource(\.source)
@@ -132,7 +134,7 @@ extension NavigationHost {
             bar.source = source
             let faces = barSource(\.face)
             // An item that only turned enabled or disabled changes on its kept item.
-            if !(bar.faces == faces && enable(shape, in: bar)) {
+            if !(bar.faces == faces && enable(shape, in: bar) == .applied) {
                 bar.faces = faces
                 item.title = shape.title
                 item.largeTitleDisplayMode = shape.level == 1 ? .always : .never

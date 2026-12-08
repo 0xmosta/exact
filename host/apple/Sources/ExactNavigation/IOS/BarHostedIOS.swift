@@ -75,6 +75,8 @@ final class HostedItemView: UIView {
     /// margin where a wider item's edge falls; otherwise centred, as UIKit's own
     /// spinner draws in a custom view's frame.
     var edge: Edge? { didSet { if edge != oldValue { setNeedsLayout() } } }
+    var reconcileEdge: (() -> Void)?
+    weak var reconcileEdgeOwner: AnyObject?
     private var relay: MountRelay?
     private var readout: UIAccessibilityElement?
     private lazy var width = widthAnchor.constraint(equalToConstant: 0)
@@ -264,6 +266,7 @@ final class HostedItemView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        reconcileEdge?()
         let slack = bounds.width - size.width, rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let x: CGFloat = switch edge {
         case .leading?: rtl ? slack : 0
@@ -310,11 +313,12 @@ final class BarHosted: LiftedNodes {
 
     /// The item for `i` on `c`'s bar, made once and kept, its element lifted
     /// into it.
-    func item(_ i: HeaderShape.Item, in c: RouteController) -> UIBarButtonItem {
+    func item(_ i: HeaderShape.Item, in c: RouteController,
+              stillCurrent: (@MainActor () -> Bool)? = nil) -> UIBarButtonItem {
         let node = presenter.views[i.id]
         if let entry = hosted[i.id], entry.view.node === node {
             hosted[i.id]?.route = c
-            style(i)
+            _ = style(i, stillCurrent: stillCurrent)
             return entry.item
         }
         release(i.id)
@@ -325,20 +329,27 @@ final class BarHosted: LiftedNodes {
         view.stand.addSubview(node)
         NodeView.containerMoves -= 1
         presenter.flats.containerChanged(parent.id)
-        let entry = Hosted(item: UIBarButtonItem(customView: view), view: view, parentID: parent.id, route: c, room: room(in: c))
+        let barItem = UIBarButtonItem(customView: view)
+        let entry = Hosted(item: barItem, view: view, parentID: parent.id, route: c, room: room(in: c))
         hosted[i.id] = entry
-        style(i)
         presenter.dragIn?.sync()
         _ = view.refit()
         presenter.owners.publish()
+        _ = style(i, stillCurrent: stillCurrent)
         return entry.item
     }
 
-    func style(_ i: HeaderShape.Item) {
-        guard let entry = hosted[i.id] else { return }
+    @discardableResult
+    func style(_ i: HeaderShape.Item,
+               stillCurrent: (@MainActor () -> Bool)? = nil) -> Bool {
+        guard let entry = hosted[i.id] else { return true }
+        let current = { MainActor.assumeIsolated { stillCurrent?() != false } }
+        guard current() else { return false }
         entry.item.accessibilityIdentifier = i.testId
+        guard current() else { return false }
         // Leave spring loading to the hosted view's own interaction, which a `springload="true"` button carries (LLP 1094.002 D5)
         entry.item.isSpringLoaded = false
+        guard current() else { return false }
         hosted[i.id]?.actionable = i.actionable
         if i.actionable {
             // A hosted button that acts keeps what a bar button has: its `BarPress`, its pull-down
@@ -346,11 +357,18 @@ final class BarHosted: LiftedNodes {
             // overflow `menuRepresentation` that acts (LLP 1094.002 D5).
             let label = i.label ?? (i.title.isEmpty ? nil : i.title)
             entry.item.accessibilityLabel = label
+            guard current() else { return false }
             entry.item.isEnabled = !i.disabled
+            guard current() else { return false }
             if i.disabled || i.accessibilityDisabled { entry.item.accessibilityTraits.insert(.notEnabled) }
             else { entry.item.accessibilityTraits.remove(.notEnabled) }
+            guard current() else { return false }
             entry.item.accessibilityTraits.insert(.button)
-            if #available(iOS 26.0, *) { entry.item.hidesSharedBackground = false }
+            guard current() else { return false }
+            if #available(iOS 26.0, *) {
+                entry.item.hidesSharedBackground = false
+                guard current() else { return false }
+            }
             let press = entry.press ?? BarPress(i.id, navigation)
             hosted[i.id]?.press = press
             if i.menu, let node = presenter.views[i.id] {
@@ -359,22 +377,29 @@ final class BarHosted: LiftedNodes {
                     route?.navigationController.flatMap { navigation?.shownBar(of: $0) }
                 })
                 entry.item.menuRepresentation = menu
+                guard current() else { return false }
                 entry.item.preferredMenuElementOrder = MenuHost.order(i.menuOrder)
+                guard current() else { return false }
             } else {
                 let title = label ?? i.title
                 let attrs: UIMenuElement.Attributes = i.disabled ? .disabled : []
                 entry.item.menuRepresentation = title.isEmpty ? nil : UIAction(title: title, attributes: attrs) { _ in
                     press.press()
                 }
+                guard current() else { return false }
             }
             syncHostedSpringLoad(i)
-            return
+            return current()
         }
         detachHostedSpringLoad(i.id)
         // A readout presses nothing: it is content on the bar, with no glass
         // (D4); a material it writes is its own.
-        if #available(iOS 26.0, *) { entry.item.hidesSharedBackground = true }
+        if #available(iOS 26.0, *) {
+            entry.item.hidesSharedBackground = true
+            guard current() else { return false }
+        }
         name(i.id)
+        return current()
     }
 
     private func syncHostedSpringLoad(_ i: HeaderShape.Item) {
@@ -511,6 +536,7 @@ final class BarHosted: LiftedNodes {
         route.projectedSource = nil
         route.projectedFaces = nil
         route.projected = nil
+        route.projectEpoch &+= 1
         let id = ObjectIdentifier(route)
         guard owed.insert(id).inserted else { return }
         let project = { [weak self, weak presenter = navigation.livePresenter, weak route] in

@@ -65,7 +65,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var backActionPending = false
     private var mounting = false
     private(set) weak var container: NodeView?
-    private(set) var routeIDs: [UInt32] = []
+    private(set) var routeIDs: [UInt32] = [] {
+        didSet { routeIDSet = Set(routeIDs) }
+    }
+    private(set) var routeIDSet = Set<UInt32>()
     private(set) var controllers: [UInt32: RouteController] = [:]
     /// The removed routes UIKit still shows, whose views stay until it takes them away (`prepare`).
     let retiringRoutes = NSHashTable<RouteController>.weakObjects()
@@ -204,6 +207,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// whether the hatches are being replayed for a cold launch's objects.
     var stacks: [ObjectIdentifier: NavigationStack] = [:]
     var stackCount = 0
+    var preparePasses: [ObjectIdentifier: PreparePass] = [:]
+    var prepareSweeps: [ObjectIdentifier: PrepareSweepState] = [:]
     var covers: [UInt32: HostCover] = [:]
     #if os(iOS)
     /// The bars of the dialogs' sheets, by dialog (DialogBarIOS.swift).
@@ -492,8 +497,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         let nav = makeNavigation(first: first.first?.node)
         primaryNavigation = nav
-        prepareRoutes(first, in: nav)
-        nav.setViewControllers(first, animated: false)
+        let finalFirst = prepareRoutes(first, in: nav, replacesRoutes: true)
+        guard stacks[ObjectIdentifier(nav)] != nil else { return }
+        if !nav.stackRoutes.elementsEqual(finalFirst, by: ===) { nav.setViewControllers(finalFirst, animated: false) }
         watchPops(nav)
         parent.addChild(nav)
         let mount = ownerMount(p.root)
@@ -708,7 +714,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                 return
             }
             split.setSearchOwner(first, children: searchChildIDs(of: first.node))
-            prepareRoutes([first], in: split.list)
+            prepareRoutes([first], in: split.list, replacesRoutes: true)
         }
         #endif
         let inspecting = inspectorRoute(parts, wanted)
@@ -814,16 +820,16 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                 owners[index].view.layoutIfNeeded()
                 continue
             }
-            let stack = wantedStack
             // Write a stack with a transition UIKit runs there (or left there, off screen) once it is over; one that
             // holds the routes already is projected now
-            if let transition = nav.transitionCoordinator, !nav.stackRoutes.elementsEqual(stack, by: ===) {
+            if let transition = nav.transitionCoordinator, !nav.stackRoutes.elementsEqual(wantedStack, by: ===) {
                 held = true
                 runHeld(after: transition)
                 refreshScrollEdgesInTransition(in: nav.stackRoutes.compactMap { $0 as? RouteController })
                 continue
             }
-            prepareRoutes(stack, in: nav)
+            let stack = prepareRoutes(wantedStack, in: nav, replacesRoutes: true)
+            guard stacks[ObjectIdentifier(nav)] != nil else { continue }
             // Compare and write only the routes: under More, UIKit's list stays before them (`stackFront`)
             let routes = nav.stackRoutes
             if !routes.elementsEqual(stack, by: ===) {
@@ -881,9 +887,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             let nav = makeNavigation(first: route)
             nav.view.frame = root.bounds
             presentedNavigations.append(nav)
-            prepareRoutes(Array(wanted[part]), in: nav)
-            nav.setViewControllers(Array(wanted[part]), animated: false)
-            presenter.pressShows(wanted[part].last?.node) // a route pushed in the sheet as it opens
+            let partRoutes = prepareRoutes(Array(wanted[part]), in: nav, replacesRoutes: true)
+            guard stacks[ObjectIdentifier(nav)] != nil else { presentedNavigations.removeAll { $0 === nav }; return }
+            if !nav.stackRoutes.elementsEqual(partRoutes, by: ===) { nav.setViewControllers(partRoutes, animated: false) }
+            presenter.pressShows(partRoutes.last?.node) // a route pushed in the sheet as it opens
             watchPops(nav)
             layoutNavigation(nav)
             let preceding = part.lowerBound > 0 ? wanted[part.lowerBound - 1].node : nil
@@ -891,7 +898,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                                               preceding: preceding, owner: owner) else {
                 retireNavigation(nav, preserving: false)
                 nav.setViewControllers([], animated: false)
-                for controller in wanted[part] { controller.held = false }
+                for controller in partRoutes { controller.held = false }
                 waitForOwner()
                 return
             }
@@ -901,8 +908,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // which no presentation resizes (LLP 1123 D1)
         let left = leaveToTabsChange { $0.layout = true }
         if !left { layOutOwner() }
-        for (id, c) in controllers where !routeIDs.contains(id) { end(c) }
-        controllers = controllers.filter { routeIDs.contains($0.key) }
+        for (id, c) in controllers where !routeIDSet.contains(id) { end(c) }
+        controllers = controllers.filter { routeIDSet.contains($0.key) }
         presenter.modalHost.updatePermissions()
         if p.tabs != nil { replayTabs() }
         // Before the covers, run the edge passes owed (a route hatch's selection may owe some), unless a transition holds them
@@ -927,8 +934,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// A route's controller leaves for good: its header paints again and the
     /// route hatch hears `routeEnded` (LLP 1075.003 §3.2).
     private func end(_ c: RouteController) {
+        c.ended = true
+        c.inFlightProject = nil
         c.releasePage()
         #if os(iOS)
+        c.clearTrackedHostedBarEdges()
         projectBottomToolbar(c, in: nil)
         barHosted.show([], in: c)
         barHosted.ended(c)
@@ -1417,13 +1427,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
     }
 
-    /// A stack Exact retired: its delegate slot leaves Exact, and its handle
-    /// goes.
-    func retireStack(_ nav: UINavigationController) {
-        guard let stack = retireStackRecord(nav) else { return }
-        _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
-    }
-
     func reset(clearFocus: Bool = true) {
         stopRevealing()
         retireBeside()
@@ -1480,6 +1483,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         stackWrites.removeAll()
         stackWriteRefusals.removeAll()
         exhaustedStackWrites.removeAll()
+        prepareSweeps.removeAll()
+        preparePasses.removeAll()
         if clearFocus { presenter.cancelPendingFocus() }
         #if os(iOS)
         scrollsToTopSelection?.scrollsToTop = false

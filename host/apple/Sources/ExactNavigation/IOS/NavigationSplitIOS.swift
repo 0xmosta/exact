@@ -83,7 +83,15 @@ extension NavigationHost {
             guard let self, presenter != nil, let split else { return }
             // What UIKit's move shows is projected by the pass after it
             if split.adapting { return requestSplitReconcile() }
-            if self.split === split { splitChanged() } else { syncSplitPlaceholder(split); paintSidebar(split); runHeldSync() }
+            if self.split === split {
+                splitChanged()
+            } else {
+                syncSplitPlaceholder(split)
+                paintSidebar(split)
+                if !runHeldSync(), !syncing, !resyncOwed, !splitsAdapting, !splitRecordsPending, !splitRest.owed {
+                    syncSplitBack(split)
+                }
+            }
         }
         split.readPops = { [weak self, weak presenter = livePresenter] in
             guard let self, presenter != nil else { return }
@@ -135,20 +143,41 @@ extension NavigationHost {
         return split
     }
 
-    func startSplit(_ split: SplitIOS, first: [RouteController], forTab: Bool = false) {
+    private func prepareSplitColumns(_ wanted: [RouteController], in columns: SplitIOS, forTab: Bool = false) -> [RouteController]? {
         let gen = tabHandoff.generation
+        let initialList = columns.list.stackRoutes.compactMap { $0 as? RouteController }
+        let initialDetail = columns.detail.stackRoutes.compactMap { $0 as? RouteController }
+        let wantedList = Array(wanted.prefix(1))
+        let wantedDetail = Array(wanted.dropFirst())
+        let firstDetail = wantedDetail.first
+        var finalList = prepareRoutes(wantedList, in: columns.list, splitDetail: .incoming(firstDetail), replacesRoutes: true)
+        if forTab, tabHandoff.generation != gen { return nil }
+        guard stacks[ObjectIdentifier(columns.list)] != nil, stacks[ObjectIdentifier(columns.detail)] != nil else { return nil }
+        let liveDetailAfterList = columns.detail.stackRoutes.compactMap { $0 as? RouteController }
+        let detailForPrepare = !liveDetailAfterList.elementsEqual(initialDetail, by: ===) ? liveDetailAfterList : wantedDetail
+        let listBeforeDetail = columns.list.stackRoutes.compactMap { $0 as? RouteController }
+        let finalDetail = prepareRoutes(detailForPrepare, in: columns.detail, splitListRoot: finalList.first, replacesRoutes: true)
+        if forTab, tabHandoff.generation != gen { return nil }
+        guard stacks[ObjectIdentifier(columns.list)] != nil, stacks[ObjectIdentifier(columns.detail)] != nil else { return nil }
+        let liveListAfterDetail = columns.list.stackRoutes.compactMap { $0 as? RouteController }
+        if !liveListAfterDetail.elementsEqual(listBeforeDetail, by: ===) {
+            finalList = liveListAfterDetail
+        }
+        guard let listRoot = finalList.first else {
+            return initialList.isEmpty && wanted.isEmpty ? [] : nil
+        }
+        return [listRoot] + finalDetail
+    }
+
+    func startSplit(_ split: SplitIOS, first: [RouteController], forTab: Bool = false) {
         let list = split.list, detail = split.detail
-        let firstDetail = first.dropFirst().first
-        prepareRoutes(Array(first.prefix(1)), in: list, splitDetail: .incoming(firstDetail))
-        if forTab, tabHandoff.generation != gen { return }
-        prepareRoutes(Array(first.dropFirst()), in: detail)
-        if forTab, tabHandoff.generation != gen { return }
+        guard let finalFirst = prepareSplitColumns(first, in: split, forTab: forTab) else { return }
         // The detail's column keeps its bar, the empty detail's too (LLP 1127 D7)
         let hidden = !barShows(detail)
         detail.setNavigationBarHidden(hidden, animated: false)
         stacks[ObjectIdentifier(detail)]?.hidBar = hidden
-        split.applyControls(from: first.first?.node)
-        split.show(first, animated: false)
+        split.applyControls(from: finalFirst.first?.node)
+        split.show(finalFirst, animated: false)
         syncSplitPlaceholder(split)
         syncSplitBack(split)
         for nav in [list, detail] { watchPops(nav) }
@@ -176,10 +205,7 @@ extension NavigationHost {
     /// while UIKit moves neither them nor the columns (`changing`). Returns
     /// whether a lifted header or a column move holds the projection.
     func syncSplit(_ split: SplitIOS, _ wanted: [RouteController], animated: Bool, reveal: Bool? = nil) -> Bool {
-        let stack = wanted
-        let firstDetail = stack.dropFirst().first
-        prepareRoutes(Array(stack.prefix(1)), in: split.list, splitDetail: .incoming(firstDetail))
-        prepareRoutes(Array(stack.dropFirst()), in: split.detail)
+        guard let stack = prepareSplitColumns(wanted, in: split) else { return false }
         let priorDetail = split.detailRoutes
         let changingRoutes: Bool
         #if os(iOS)
@@ -242,6 +268,7 @@ extension NavigationHost {
             #if os(iOS)
             reconcileBackHistory(in: columns.list)
             reconcileBackHistory(in: columns.detail)
+            syncSplitBack(columns)
             #endif
             return
         }
@@ -269,15 +296,13 @@ extension NavigationHost {
             }
             return
         }
-        let firstDetail = routes.dropFirst().first
-        prepareRoutes(Array(routes.prefix(1)), in: columns.list, splitDetail: .incoming(firstDetail))
-        prepareRoutes(Array(routes.dropFirst()), in: columns.detail)
-        guard columns.show(routes, animated: false) else { tabsHeld = true; return }
+        guard let finalRoutes = prepareSplitColumns(routes, in: columns) else { return }
+        guard columns.show(finalRoutes, animated: false) else { tabsHeld = true; return }
         columns.paintSidebar()
         syncSplitPlaceholder(columns)
         syncSplitBack(columns)
-        columns.pressedRows = columns.pressedRows.filter { id, _ in routes.contains { $0.node.id == id } }
-        columns.sidebarRow = detailRow(columns, in: columns.rule, base: routes.dropFirst().first)
+        columns.pressedRows = columns.pressedRows.filter { id, _ in finalRoutes.contains { $0.node.id == id } }
+        columns.sidebarRow = detailRow(columns, in: columns.rule, base: finalRoutes.dropFirst().first)
         if let list = columns.listNode { presenter.groupedLists?.sync(changed: [list]) }
     }
 
@@ -316,13 +341,13 @@ extension NavigationHost {
     func splitChanged() {
         guard let split else { return }
         syncSplitPlaceholder(split)
-        syncSplitBack(split)
         #if os(iOS)
         reconcileBackHistory(in: split.list)
         reconcileBackHistory(in: split.detail)
         if split.paired {
             presenter.groupedLists?.sync(changed: nil)
             paintSidebar(split)
+            // Paired splits reconcile Back with the rest of the split in scheduleSplitProjection -> syncSplit.
             scheduleSplitProjection()
             return
         }
@@ -339,7 +364,11 @@ extension NavigationHost {
             projectionHeld = true
         }
         paintSidebar(split)
-        runHeldSync()
+        // Let a held sync or pending split-pop reconciliation reconcile Back, header family, and hatches
+        // together in `syncSplit`; otherwise reconcile split Back directly for the posture change.
+        if !runHeldSync(), !syncing, !resyncOwed, !splitsAdapting, !splitRecordsPending, !splitRest.owed, self.split === split {
+            syncSplitBack(split)
+        }
     }
 
     /// The selected visit the expanded split gave to its inspector.
@@ -367,7 +396,13 @@ extension NavigationHost {
     func placeInspector(_ route: RouteController?, animated: Bool = true) {
         guard let split else { return }
         let nav = route.map { split.inspector ?? makeNavigation(first: $0.node) }
-        if let route, let nav { prepareRoutes([route], in: nav) }
+        if let route, let nav {
+            let finalInspector = prepareRoutes([route], in: nav, replacesRoutes: true)
+            guard stacks[ObjectIdentifier(nav)] != nil else { return }
+            let liveRoute = finalInspector.first
+            split.inspect(liveRoute, in: liveRoute != nil ? nav : nil, animated: animated)
+            return
+        }
         split.inspect(route, in: nav, animated: animated)
     }
 
@@ -411,14 +446,15 @@ extension NavigationHost {
     /// history choice of the list while N1 holds more keeps N1 whole. It is asked as a pop is decided
     /// (`SplitIOS.keepsOnPop`) and by the agent's `back` before its pop; every later read takes the decision,
     /// `SplitIOS.listPop`.
-    func popOnlyShowsList(_ split: SplitIOS) -> Bool {
-        let routes = split.detailRoutes
+    func popOnlyShowsList(_ split: SplitIOS, detailRoutes: [RouteController]? = nil, listRoot: RouteController? = nil) -> Bool {
+        let routes = detailRoutes ?? split.detailRoutes
         guard let first = routes.first else { return false }
         // Each route's node as the tree holds it now: a route written anew keeps its controller
         func live(_ route: RouteController) -> NodeView {
             routeIDs.compactMap { presenter.views[$0] }.first { $0.props["navigationKey"] == route.key } ?? route.node
         }
-        if let root = split.list.stackRoutes.first as? RouteController, live(root).props["navigationSplitRestore"] == "none" { return false }
+        let root = listRoot ?? (split.list.stackRoutes.first as? RouteController) ?? split.held.first
+        if let root, live(root).props["navigationSplitRestore"] == "none" { return false }
         return routes.count > 1 || !declaresBack(live(first))
     }
 

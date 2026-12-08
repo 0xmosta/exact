@@ -219,9 +219,9 @@ extension NavigationHost {
             let plain = PlainTab()
             plain.host = self
             if !routes.isEmpty {
-                prepareRoutes(routes, in: plain)
+                let finalRoutes = prepareRoutes(routes, in: plain, replacesRoutes: true)
                 guard tabHandoff.generation == gen else { return plain }
-                plain.show(routes.first)
+                plain.show(finalRoutes.first)
             }
             return plain
         }
@@ -231,13 +231,15 @@ extension NavigationHost {
             return nav
         }
         if !routes.isEmpty {
-            prepareRoutes(routes, in: nav)
+            let finalRoutes = prepareRoutes(routes, in: nav, replacesRoutes: true)
             guard tabHandoff.generation == gen else {
                 release(nav)
                 return nav
             }
-            nav.setViewControllers(routes, animated: false)
-            watchPops(nav)
+            if stacks[ObjectIdentifier(nav)] != nil, !nav.stackRoutes.elementsEqual(finalRoutes, by: ===) {
+                nav.setViewControllers(finalRoutes, animated: false)
+            }
+            if !finalRoutes.isEmpty { watchPops(nav) }
         }
         return nav
     }
@@ -255,11 +257,11 @@ extension NavigationHost {
             nav.setNavigationBarHidden(hidden, animated: false)
             stacks[ObjectIdentifier(nav)]?.hidBar = hidden
         }
-        prepareRoutes(routes, in: stack)
-        if let plain = stack as? PlainTab { return plain.show(routes.first) }
-        guard let nav else { return }
-        if !nav.stackRoutes.elementsEqual(routes, by: ===) { writeStack(nav.stackFront + routes, in: nav, animated: false) }
-        if !routes.isEmpty { watchPops(nav) }
+        let finalRoutes = prepareRoutes(routes, in: stack, replacesRoutes: true)
+        if let plain = stack as? PlainTab { return plain.show(finalRoutes.first) }
+        guard let nav, stacks[ObjectIdentifier(nav)] != nil else { return }
+        if !nav.stackRoutes.elementsEqual(finalRoutes, by: ===) { writeStack(nav.stackFront + finalRoutes, in: nav, animated: false) }
+        if !finalRoutes.isEmpty { watchPops(nav) }
     }
 
     /// Build the tabs More's list shows a row for that the runner has not
