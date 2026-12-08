@@ -486,7 +486,7 @@ function precondition(entry, declaration, extension, imported, keyed, target) {
   // answer of types and promised, and implementation targets, where it names them, that are a non-empty list.
   const records=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).filter(r=>r && !Array.isArray(r));
   const natives=source?.substitute?.implementationTargets;
-  const nativesOk=natives===undefined || (Array.isArray(natives) && natives.length>0 && natives.every(t=>typeof t==='string'));
+  const nativesOk=natives==null || (Array.isArray(natives) && natives.length>0 && natives.every(t=>typeof t==='string'));
   if (typeof entry.sequence!=='string' || !entry.sequence || records.length!==1 || typeof source?.sync?.name!=='string' || !source.sync.name || !nativesOk || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
     throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} needs a sequence, one keyed option, and a source of this interface with a synchronous form, no options, an answer of types and promised and, if it names them, some implementation targets`);
   const record=records[0];

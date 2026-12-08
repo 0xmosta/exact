@@ -318,8 +318,11 @@ test("each writing target's declared answer lists the record keys whose targets 
 });
 
 /** The binding of an edited declaration for `target`, in a directory of its own (Bun lists a directory once). */
+const edits = [];
+afterAll(() => { for (const own of edits) rmSync(own, { recursive: true, force: true }); });
 const loadWith = (edited, target) => {
   const own = mkdtempSync(join(tmpdir(), 'exact-clipboard-edited-'));
+  edits.push(own);
   writeFileSync(join(own, 'clipboard.ts'), moduleBinding('@exact/clipboard', edited, implementations, () => [], {}, target));
   return import(join(own, 'clipboard.ts'));
 };
@@ -360,6 +363,12 @@ test('a precondition is checked on every target, also one whose write is unsuppo
   for (const target of ['tvos', 'linux'])
     for (const [why, broken] of [['a misspelt source', misspelt], ['an empty sequence', emptySequence]])
       expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, target), `${target}: ${why}`).toThrow(/precondition/);
+});
+
+test('an explicit null implementationTargets reads as absent, as Contract, the runner and the web host read it', () => {
+  const nullTargets = withSubstitute({ implementationTargets: null });
+  for (const target of [null, 'android'])
+    expect(() => moduleBinding('@exact/clipboard', nullTargets, implementations, () => [], {}, target), `${target}`).not.toThrow();
 });
 
 test('a precondition source with no implementation targets, or an empty synchronous name, refuses the binding', () => {

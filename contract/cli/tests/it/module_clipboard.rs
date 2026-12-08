@@ -471,6 +471,28 @@ fn a_host_without_a_synchronous_call_has_none_to_ask() {
     assert!(r.native_slot().hosted_call().is_none());
 }
 
+/// An explicit `null` for `implementationTargets` reads as an absent list, in Contract as in the binding generator,
+/// the runner and the web host.
+#[test]
+fn a_null_implementation_target_list_reads_as_absent() {
+    let app = App::new("precondition-null");
+    let path = app.0.join("node_modules/@exact/clipboard/exact.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let from = r#""implementationTargets": ["android"],"#;
+    assert!(
+        text.contains(from),
+        "the declaration no longer holds {from}"
+    );
+    std::fs::write(
+        &path,
+        text.replacen(from, r#""implementationTargets": null,"#, 1),
+    )
+    .unwrap();
+    if let Err(refused) = contract::compile_path_all(&app.0.join("app.contract"), false) {
+        panic!("a null implementationTargets was refused: {refused:?}");
+    }
+}
+
 /// A `precondition` is checked, not skipped: a name the binding cannot ask when a call is made refuses the
 /// declaration, so a misspelt one never silently refuses nothing.
 #[test]

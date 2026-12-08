@@ -49,8 +49,9 @@ fn keyed_options(entry: &Value, interface: &Value) -> usize {
         .count()
 }
 
-/** Whether the source's `implementationTargets`, which a failed ask's closed answer is built from, are absent or a
- * non-empty list of names: an empty list would make that answer admit everything. */
+/// Whether the source's `implementationTargets`, which a failed ask's closed answer is built from, are absent (or
+/// `null`, as the runner and the web host read it) or a non-empty list of names: an empty list would make that answer
+/// admit everything.
 fn native_targets(targets: &Value) -> bool {
     targets.is_null()
         || targets
