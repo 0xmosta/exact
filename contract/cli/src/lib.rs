@@ -501,32 +501,28 @@ pub fn compile_path_source_mapped(
 /// from, and the loader's refusals if it stopped (LLP 1091 D10): what a
 /// capture copies, a watcher watches, and a deploy freezes.
 pub fn source_graph(path: &Path) -> SourceGraph {
-    source_graph_base(path).map_or_else(|refused| refused, |base| base.tail())
+    source_graph_base(path).map_or_else(|refused| *refused, |base| base.tail())
 }
 
 /// [`source_graph`]'s Contract half ([`sources::GraphBase`]), which reads no design file, or its refusal (the root
 /// unreadable) as the whole graph: the design server's walk keeps it across a design-only edit.
-pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
+pub fn source_graph_base(path: &Path) -> Result<GraphBase, Box<SourceGraph>> {
     graph_base_for(path, None, contract_lower::image_svg_paths)
 }
 
 /// The inputs to a web frame built in its owning app.
 pub fn frame_source_graph(path: &Path, frame: &Path) -> SourceGraph {
     graph_base_for(path, Some(frame), contract_lower::image_svg_paths)
-        .map_or_else(|refused| refused, |base| base.tail())
+        .map_or_else(|refused| *refused, |base| base.tail())
 }
 
 fn graph_base_for(
     path: &Path,
     frame: Option<&Path>,
     image_paths: impl FnOnce(&File) -> Vec<String>,
-) -> Result<GraphBase, SourceGraph> {
+) -> Result<GraphBase, Box<SourceGraph>> {
     // The server's planned text of the root, where it has one (stage 8 D).
     let refused = |message: String| SourceGraph {
-        sources: Vec::new(),
-        packages: Vec::new(),
-        consulted: Vec::new(),
-        owners: Vec::new(),
         errors: vec![CompileError {
             pass: "use",
             id: "contract-use-unreadable".into(),
@@ -535,10 +531,11 @@ fn graph_base_for(
             file: Some(path.into()),
             related: Box::new([]),
         }],
+        ..SourceGraph::default()
     };
     let src = match sources::contract_text(path).map_or_else(|| std::fs::read_to_string(path), Ok) {
         Ok(src) => src,
-        Err(e) => return Err(refused(format!("{}: {e}", path.display()))),
+        Err(e) => return Err(Box::new(refused(format!("{}: {e}", path.display())))),
     };
     let source_root = path
         .parent()
@@ -552,7 +549,7 @@ fn graph_base_for(
             frame,
             image_paths,
         )),
-        Err(e) => Err(refused(format!("{}: {e}", source_root.display()))),
+        Err(e) => Err(Box::new(refused(format!("{}: {e}", source_root.display())))),
     }
 }
 
