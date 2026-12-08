@@ -19,11 +19,14 @@ pub(crate) enum Announced {
     /// [`Self::Native`] entry named.
     Topic(String),
     /// A device topic or module control signal announced through
-    /// [`super::Native::changed`]. The turn that reaches it replaces it with
-    /// what it names then: topics, or the control word it is.
-    Native(String),
-    /// A module's control word, which a [`Self::Native`] entry named.
-    Word(String),
+    /// [`super::Native::changed`], with when it arrived on the runner's
+    /// clock, for a module's emitted event ([`AnnouncedQueue::receive`]).
+    /// The turn that reaches it replaces it with what it names then:
+    /// topics, or the control word it is.
+    Native(String, Option<f64>),
+    /// A module's control word, which a [`Self::Native`] entry named, with
+    /// that entry's time.
+    Word(String, Option<f64>),
     /// A driver-queued mid-test `answer source` refresh (#2322).
     Source(String),
     /// What a refused turn did not deliver at its end (module events, wakes
@@ -43,14 +46,14 @@ struct AnnouncementBatch {
 
 /// Whether `item` is a module's emitted event.
 fn emitted(item: &Announced) -> bool {
-    matches!(item, Announced::Native(t) | Announced::Word(t) if t.starts_with(super::modules::EMITTED))
+    matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t.starts_with(super::modules::EMITTED))
 }
 
 impl AnnouncementBatch {
-    fn push_native(&mut self, topic: &str) {
-        if (self.items.iter())
-            .any(|item| matches!(item, Announced::Native(t) | Announced::Word(t) if t == topic))
-        {
+    fn push_native(&mut self, topic: &str, received_ms: Option<f64>) {
+        if (self.items.iter()).any(
+            |item| matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic),
+        ) {
             return;
         }
         if topic.starts_with(super::modules::EMITTED) {
@@ -65,26 +68,60 @@ impl AnnouncementBatch {
             }
             debug_assert!(self.emitted <= EMITTED_MAX);
         }
-        self.items.push(Announced::Native(topic.to_owned()));
+        self.items
+            .push(Announced::Native(topic.to_owned(), received_ms));
     }
 }
 
 struct ListenerState {
     queue: std::sync::Arc<std::sync::Mutex<AnnouncementBatch>>,
+    reading: Reading,
     wake: std::sync::Arc<dyn Fn() + Send + Sync>,
 }
+
+/// The live clock's last reading, in ms, with the process's monotonic
+/// instant then. Any thread can date an arrival from it, where only the
+/// runner's thread may call the host's live clock. `None` on a seek clock,
+/// and on wasm, which has no monotonic clock of its own
+/// (`stream_timing::start`).
+type Reading = std::sync::Arc<std::sync::Mutex<Option<(f64, std::time::Instant)>>>;
 
 /// Queue and active listener state for off-thread announcements.
 #[derive(Default)]
 pub(crate) struct AnnouncedQueue {
     queue: std::sync::Arc<std::sync::Mutex<AnnouncementBatch>>,
+    reading: Reading,
     listener: Option<std::sync::Arc<ListenerState>>,
 }
 
 impl AnnouncedQueue {
     pub(crate) fn push_native(&self, topic: &str) {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        queue.push_native(topic);
+        queue.push_native(topic, None);
+    }
+
+    /// The runner's clock read `now_ms`: the seek clock's reading before it
+    /// moves, or the live clock's sample. Each emitted event waiting arrived
+    /// by then, so it dates from the earlier of `now_ms` and its arrival on
+    /// the live clock, where it came with one ([`Self::read_live`]). Its
+    /// input evidence dates from then (LLP 1133.023 D7a).
+    pub(crate) fn receive(&self, now_ms: f64) {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        for item in &mut queue.items {
+            if let Announced::Native(topic, at) = item {
+                if topic.starts_with(super::modules::EMITTED) {
+                    *at = Some(at.map_or(now_ms, |at| at.min(now_ms)));
+                }
+            }
+        }
+    }
+
+    /// The live clock read `now_ms` now, or `None`: the clock is a seek
+    /// clock from here.
+    pub(crate) fn read_live(&self, now_ms: Option<f64>) {
+        let now = now_ms.filter(|_| !cfg!(target_arch = "wasm32"));
+        let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        *reading = now.map(|ms| (ms, std::time::Instant::now()));
     }
 
     pub(crate) fn push_source(&self, source: &str) {
@@ -122,7 +159,7 @@ impl AnnouncedQueue {
             };
             for item in newer.items {
                 match item {
-                    Announced::Native(topic) => queue.push_native(&topic),
+                    Announced::Native(topic, at) => queue.push_native(&topic, at),
                     other => queue.items.push(other),
                 }
             }
@@ -539,6 +576,7 @@ impl<D: DataSource> Runner<D> {
         self.data.abort_wake(wake.clone());
         let state = std::sync::Arc::new(ListenerState {
             queue: self.announced.queue.clone(),
+            reading: self.announced.reading.clone(),
             wake,
         });
         let changed = Changed::live(&state);
@@ -550,8 +588,14 @@ impl<D: DataSource> Runner<D> {
             let Some(state) = weak.upgrade() else {
                 return;
             };
+            // An emitted event arrived now on the live clock: its last
+            // reading and the time since (LLP 1133.023 D7a).
+            let arrived_ms = (topic.starts_with(super::modules::EMITTED))
+                .then(|| *state.reading.lock().unwrap_or_else(|e| e.into_inner()))
+                .flatten()
+                .map(|(ms, at)| ms + at.elapsed().as_secs_f64() * 1000.0);
             let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
-            queue.push_native(topic);
+            queue.push_native(topic, arrived_ms);
             drop(queue);
             (state.wake)();
         })));
@@ -658,7 +702,7 @@ impl<D: DataSource> Runner<D> {
         ];
         let mut changed = Vec::new();
         while let Some(item) = items.pop_front() {
-            if matches!(item, Announced::Source(_) | Announced::Word(_)) {
+            if matches!(item, Announced::Source(_) | Announced::Word(..)) {
                 if let Err(error) = self.changed_together(&mut changed, receipts) {
                     items.push_front(item);
                     return Err(error);
@@ -673,10 +717,10 @@ impl<D: DataSource> Runner<D> {
                     changed.push(topic)
                 }
                 Announced::Topic(_) | Announced::Owed => {}
-                Announced::Native(raw) => {
+                Announced::Native(raw, at) => {
                     for topic in self.declaration_topics(vec![raw]).into_iter().rev() {
                         items.push_front(if said.iter().any(|p| topic.starts_with(p)) {
-                            Announced::Word(topic)
+                            Announced::Word(topic, at)
                         } else {
                             Announced::Topic(topic)
                         });
@@ -685,7 +729,7 @@ impl<D: DataSource> Runner<D> {
                 Announced::Source(source) => {
                     receipts.extend(self.changed(ResourceChange::Source(&source))?);
                 }
-                Announced::Word(word) => self.apply_announced_word(&word, receipts)?,
+                Announced::Word(word, at) => self.apply_announced_word(&word, at, receipts)?,
             }
             if mark.is_some_and(|mark| self.focus_yield(mark)) {
                 return Ok(());
@@ -698,12 +742,13 @@ impl<D: DataSource> Runner<D> {
     fn apply_announced_word(
         &mut self,
         topic: &str,
+        received_ms: Option<f64>,
         receipts: &mut Vec<CommitReceipt>,
     ) -> Result<(), RunnerError> {
         if let Some(event) = topic.strip_prefix(super::modules::EMITTED) {
             // An event a bound implementation emitted, said through its
             // module's `changed` (LLP 1133.004 D6): raised, not a topic.
-            self.raise_emitted(event);
+            self.raise_emitted(event, received_ms);
         } else if let Some(expired) = topic.strip_prefix(super::wakes::EXPIRED) {
             // The platform expired a wake an implementation raised.
             let (more, error) = self.expire_told_wake(expired);
@@ -889,7 +934,9 @@ mod tests {
         {
             let queue = &runner.announced.queue.lock().unwrap().items;
             assert_eq!(queue.len(), 259, "256 events plus the other announcements");
-            assert!(matches!(&queue[0], Announced::Native(topic) if topic == "fixture.state"));
+            assert!(
+                matches!(&queue[0], Announced::Native(topic, None) if topic == "fixture.state")
+            );
             assert!(matches!(&queue[1], Announced::Topic(topic) if topic == &event_like_topic));
         }
         assert_eq!(runner.announced.take_source().as_deref(), Some("fixture"));

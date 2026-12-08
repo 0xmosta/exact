@@ -82,6 +82,8 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         router,
         data_revision,
         picked_count,
+        registrations,
+        live_registrations,
         shared_tokens,
         shared_claims,
         shared_visits,
@@ -120,6 +122,8 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         && router == &b.router
         && data_revision == &b.data_revision
         && picked_count == &b.picked_count
+        && registrations == &b.registrations
+        && live_registrations == &b.live_registrations
         && shared_claims == &b.shared_claims
         && shared_visits == &b.shared_visits
         && shared_ids == &b.shared_ids

@@ -225,6 +225,7 @@ impl<D: DataSource> Runner<D> {
         self.clock.admission = None;
         self.clock.frame_turn = None;
         self.clock.sample = sample;
+        self.announced.read_live(None);
     }
 
     /// Whether a host's live clock owns the runner's (none is a seek clock).
@@ -233,12 +234,26 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// On a live clock, move the clock to a fresh sample; a sample that is no
-    /// clock time (not finite, or past [`MAX_CLOCK_MS`]) moves nothing.
+    /// clock time (not finite, or past [`MAX_CLOCK_MS`]) moves nothing. What
+    /// waits announced arrived by then (`AnnouncedQueue::receive`). The
+    /// host's clock is read on this thread only, so an arrival on another is
+    /// dated from this reading (`AnnouncedQueue::read_live`).
     pub(super) fn sample(&mut self) {
         if let Some(t) = self.clock.sample.as_mut().map(|sample| sample()) {
             if t.is_finite() && t <= MAX_CLOCK_MS {
                 self.now_ms = self.now_ms.max(t);
             }
+            self.announced.receive(self.now_ms);
+            self.announced.read_live(Some(self.now_ms));
+        }
+    }
+
+    /// Before a seek clock moves: what waits announced was received now
+    /// (`AnnouncedQueue::receive`). A live clock dates it at its next
+    /// sample.
+    pub(super) fn receive_announced(&self) {
+        if !self.clock_live() {
+            self.announced.receive(self.now_ms);
         }
     }
 
@@ -337,6 +352,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn frame_tasks_with_limit(&mut self, now_ms: f64, limit: usize) -> Advanced {
+        self.receive_announced();
         let mut a = Advanced {
             receipts: Vec::new(),
             now_ms: self.now_ms,
@@ -517,6 +533,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn run_due_queues(&mut self) -> Advanced {
+        self.receive_announced();
         let mut receipts = Vec::new();
         self.queues.stopped_on_next = false;
         loop {
@@ -741,6 +758,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn advance_steps(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
+        self.receive_announced();
         let live = self.clock.sample.is_some();
         // A host that presents frames fires frame tasks at `frame`; else
         // their virtual frames are timers (LLP 1073 D3).

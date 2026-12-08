@@ -733,6 +733,27 @@ impl Pending {
             None => s.outcome = Some(outcome),
         }
     }
+
+    /// `work` run now, on this thread, so what it hands an implementation
+    /// arrives before anything the runner hands it later; the host's reply
+    /// takes its outcome.
+    pub(in crate::runner) fn run_now(work: crate::Dispatch) -> crate::Dispatch {
+        let crate::Dispatch::Run(crate::Work::Later(run)) = work else {
+            return work;
+        };
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(Pending::default()));
+        let answered = slot.clone();
+        run(crate::Reply::new(move |outcome| {
+            Pending::complete(&answered, outcome)
+        }));
+        crate::Dispatch::Run(crate::Work::Later(Box::new(move |reply| {
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match s.outcome.take() {
+                Some(outcome) => reply.send(outcome),
+                None => s.reply = Some(reply),
+            }
+        })))
+    }
 }
 
 pub(in crate::runner) fn response(answer: &serde_json::Value) -> Outcome {

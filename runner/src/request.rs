@@ -95,8 +95,9 @@ mod http;
 pub struct Request {
     /// The producing module generation. Kept in process; never part of the wire request.
     pub module: Option<crate::ModuleInstance>,
-    /// Runner ticket for a native call from a mutation. The runner assigns it when the
-    /// request leaves the source so admission can consult the originating action.
+    /// Runner ticket for a native call from a mutation, or for a read the runner issued for its
+    /// own forward. The runner assigns it when the request leaves the source so admission can
+    /// consult the originating action.
     pub mutation_ticket: Option<u64>,
     /// Native HTTP scheduling; storage and continuations must remain ordered.
     pub http: HttpScheduling,

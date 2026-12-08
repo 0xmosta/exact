@@ -151,6 +151,7 @@ impl<D: DataSource> Runner<D> {
     /// Run ordinary work first, then one eligible firing per batch. A host
     /// applies each batch and resamples its observations before continuing.
     pub fn release_waits(&mut self, kinds: WaitKinds, cutoff: f64) -> Admitted {
+        self.receive_announced();
         if self.poisoned {
             return Admitted {
                 advanced: Advanced {

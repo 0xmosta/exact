@@ -161,16 +161,22 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn bind_extensions_linked(&mut self, real: &[&str], agent: &[&str]) {
         let from_boot = std::mem::take(&mut self.extensions.boot_routed);
         let boot_preferred = std::mem::take(&mut self.extensions.boot_preferred);
-        let previous: Vec<Route> = if from_boot {
-            self.plan.modules.iter().map(|m| self.route(m)).collect()
-        } else {
-            Vec::new()
-        };
+        let previous: Vec<Route> = self.plan.modules.iter().map(|m| self.route(m)).collect();
         self.extensions.bound = real.iter().map(|e| e.to_string()).collect();
         self.extensions.agent = (agent.iter())
             .filter(|e| !real.contains(e))
             .map(|e| e.to_string())
             .collect();
+        // What the substitute registered, the implementation bound now never
+        // installed: those registrations close, unlisted (LLP 1133.002 D14).
+        let unsubstituted: Vec<ModulesRow> = (self.plan.modules.iter().zip(&previous))
+            .filter(|(m, was)| **was == Route::Substitute && self.route(m) != Route::Substitute)
+            .filter(|(m, _)| self.registers(m))
+            .map(|(m, _)| m.clone())
+            .collect();
+        for row in unsubstituted {
+            self.shortcut_released(&row, None);
+        }
         self.publish_view_bindings();
         self.presence_rebound();
         if real.is_empty() && agent.is_empty() {
@@ -357,6 +363,13 @@ impl<D: DataSource> Runner<D> {
         let mut body = json!({ "extension": self.plan.str(implementation.extension), verb: name, "args": args });
         if let Some(owner) = self.substitute(implementation)["owner"].as_str() {
             body["owner"] = json!(owner);
+        }
+        // A read of a registration names its number, which the
+        // implementation's events of it name back (LLP 1133.002 D14).
+        if self.registers(row) {
+            let number = self.registration_number(row, &body["args"]);
+            assert!(number.is_some(), "{key}: a read with no registration open");
+            body["registration"] = json!(number);
         }
         if self.route(implementation) == Route::Agent {
             if let Some(preferred) = self.extensions.preferred.get(&self.key(implementation)) {
@@ -601,7 +614,8 @@ impl<D: DataSource> Runner<D> {
     /// reader's new arguments before it hears the old ones are gone. A
     /// group data code asks for is released only with the whole name.
     pub(in crate::runner) fn release_idle(&mut self) {
-        let mut live: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // Each provider's keys, and the rows they name.
+        let mut live: BTreeMap<String, (Vec<String>, Vec<ModulesRow>)> = BTreeMap::new();
         for key in &self.extensions.live {
             let row = self.plan.modules.iter().find(|m| self.key(m) == *key);
             let provider = match row {
@@ -610,14 +624,18 @@ impl<D: DataSource> Runner<D> {
                 }
                 _ => format!("substitute:{key}"),
             };
-            live.entry(provider).or_default().push(key.clone());
+            let (keys, rows) = live.entry(provider).or_default();
+            keys.push(key.clone());
+            rows.extend(row.cloned());
         }
         let mut released: Vec<Json> = Vec::new();
-        for keys in live.into_values() {
+        for (provider, (keys, rows)) in live {
             let key = &keys[0];
             let Some((extension, name)) = key.split_once('.') else {
                 continue;
             };
+            let registration = (rows.iter()).find(|r| self.registers(r));
+            let bound = provider.starts_with("bound:");
             if !keys.iter().any(|key| self.read_by_any(key)) {
                 for key in &keys {
                     self.extensions.live.remove(key);
@@ -625,6 +643,16 @@ impl<D: DataSource> Runner<D> {
                     self.extensions.groups.remove(key);
                     // A reader asking again polls it again (`note_poll`).
                     self.extensions.polls.remove(key);
+                }
+                // Each registration still open closes by its number before
+                // the whole-name release (LLP 1133.002 D14).
+                for row in rows.iter().filter(|_| bound) {
+                    for (number, args) in self.registrations_closed(row, None) {
+                        let release = self.key(row);
+                        let release = release.split_once('.').map_or(name, |(_, n)| n);
+                        released.push(json!({ "extension": extension, "release": release,
+                            "args": args, "registration": number }));
+                    }
                 }
                 self.log(format!("release {key}: no reader is left"));
                 released.push(json!({ "extension": extension, "release": name }));
@@ -661,9 +689,28 @@ impl<D: DataSource> Runner<D> {
                 }
             }
             for group in gone {
-                self.log(format!("release {key} {group}: no reader asks with it"));
                 let args: Json = serde_json::from_str(&group).unwrap_or_default();
-                released.push(json!({ "extension": extension, "release": name, "args": args }));
+                let mut body = json!({ "extension": extension, "release": name, "args": args });
+                if let Some(row) = registration {
+                    // A group is its registration's `id` and `keys`, which
+                    // another group may read still.
+                    let chord = |g: &String| {
+                        let g: Json = serde_json::from_str(g).unwrap_or_default();
+                        g["id"] == args["id"] && g["keys"] == args["keys"]
+                    };
+                    if current.iter().any(chord) {
+                        continue;
+                    }
+                    if bound {
+                        let closed = self.registrations_closed(row, Some(&args));
+                        debug_assert!(closed.len() <= 1);
+                        if let Some((number, _)) = closed.first() {
+                            body["registration"] = json!(number);
+                        }
+                    }
+                }
+                self.log(format!("release {key} {group}: no reader asks with it"));
+                released.push(body);
             }
         }
         let handler = self.native_slot().extension_handler();

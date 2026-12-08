@@ -542,6 +542,9 @@ pub struct Runner<D: DataSource> {
     mapper_turns: mapper_turns::MapperTurns,
     /// Files picked this run, for `app:/tmp/picked/` names (LLP 1069.002 D3).
     picked_count: u64,
+    /// The live device registrations' numbers the session gave
+    /// (`modules/declared/desktop.rs`), carried across reloads.
+    registrations: modules::Numbers,
     /// Second edges waiting for the first action's async targets to settle,
     /// and lists whose edge waits for their covered route to show (`collection.rs`).
     deferred_edges: Vec<(u32, Vec<Target>)>,
@@ -1005,6 +1008,7 @@ impl<D: DataSource> Runner<D> {
             module_work: Default::default(),
             mapper_turns: Default::default(),
             picked_count: carried.map_or(0, |c| c.picked_count),
+            registrations: modules::Numbers::carried(carried),
             forgot: false,
             heard_aborts: Vec::new(),
             module_aborts: Vec::new(),

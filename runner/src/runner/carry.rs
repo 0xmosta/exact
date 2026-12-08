@@ -22,6 +22,15 @@ pub struct Carried {
     pub fresh_state: bool,
     /// Picked paths survive reloads, including copies still being imported.
     pub picked_count: u64,
+    /// The last live device registration's number (LLP 1133.002 D14): a
+    /// replacement numbers after it, so an event naming one the session
+    /// gave before names none of the replacement's.
+    pub registrations: u64,
+    /// The registrations open, or owed a release, when it was carried. A
+    /// host may keep their installations, so a replacement hears an event
+    /// naming one as no registration's; one naming another the session
+    /// gave is dropped.
+    pub live_registrations: Vec<u64>,
     /// Shared-target tokens survive reloads so pending claims remain readable.
     pub shared_tokens: Vec<(String, Value)>,
     /// Visit identities `(token, visit_id)` bound to live acknowledged share claims across reloads.
@@ -174,6 +183,8 @@ impl<D: super::DataSource> super::Runner<D> {
             last_view_id: self.ids.last_issued(),
             epoch: self.kernel.epoch(),
             fresh_state: true,
+            registrations: self.registrations.last,
+            live_registrations: self.registrations_live(),
             ..Carried::default()
         }
     }
@@ -196,6 +207,8 @@ impl<D: super::DataSource> super::Runner<D> {
                 .map(|tree| tree.carried_lists(&self.plan, &self.kernel))
                 .unwrap_or_default(),
             picked_count: self.picked_count,
+            registrations: self.registrations.last,
+            live_registrations: self.registrations_live(),
             shared_tokens: self
                 .router
                 .as_deref()
