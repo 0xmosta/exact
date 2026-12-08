@@ -784,7 +784,8 @@ pub struct RootTabs {
     pub accessory_missing: bool,
     /// The rows the author wrote between the panels and the tablist that a
     /// room in the tablist moves above what a native tab bar keeps at the
-    /// page's bottom, the bar or its accessory (LLP 1083.000 D4).
+    /// page's bottom, including `accessory` when it sits there (LLP 1083.000 D4).
+    /// A host that lifts `accessory` into its own native slot removes it.
     pub rows_above: Vec<ViewId>,
 }
 
@@ -912,17 +913,12 @@ impl crate::arena::NodeArena {
     /// lays its room out all the same, `HostCover::Room`), in a flex column
     /// whose child holding the panels is in flow and grows, so a room in the
     /// list moves the rows up by its height, and each row is a displayed node
-    /// in flow, not the bar's `accessory`, after that child and before the
-    /// list in the order the column lays them out, or after the panels inside
-    /// that child, where each level down to the panels is a flex column whose
-    /// child holding them grows, so its rows end where it does. The rule reads
-    /// the authored tree, not a layout the room changes.
-    pub(crate) fn rows_above_tablist(
-        &self,
-        list: u32,
-        panels: &[u32],
-        accessory: Option<u32>,
-    ) -> Vec<u32> {
+    /// in flow after that child and before the list in the order the column
+    /// lays them out, or after the panels inside that child, where each level
+    /// down to the panels is a flex column whose child holding them grows, so
+    /// its rows end where it does. The rule reads the authored tree, not a
+    /// layout the room changes.
+    pub(crate) fn rows_above_tablist(&self, list: u32, panels: &[u32]) -> Vec<u32> {
         let column = |slot| {
             let style = self.style(slot);
             style.display == Display::Flex && style.flex_direction == FlexDirection::Column
@@ -939,7 +935,12 @@ impl crate::arena::NodeArena {
                 .iter()
                 .any(|&p| p == slot || self.is_ancestor(slot, p))
         };
-        let row = |slot: u32| Some(slot) != accessory && !holds(slot) && in_flow(slot);
+        let row = |slot: u32| {
+            !holds(slot)
+                && in_flow(slot)
+                && !is_layer(self.props(slot))
+                && crate::kernel::bar::edge(self, slot).is_none()
+        };
         // A flex column's children in the order its layout takes them, a stable sort by `order`
         let laid = |slot: u32| {
             let mut children = self.children(slot).to_vec();
@@ -1268,7 +1269,7 @@ impl crate::arena::NodeArena {
             let sidebar_footer = footer.filter(|_| self.allows_sidebar(root, list, footer));
             let (accessory, accessory_refused, accessory_missing) =
                 self.tab_accessory(root, list, sidebar_footer, &panels, &named);
-            let rows_above = self.rows_above_tablist(list, &panels, accessory);
+            let rows_above = self.rows_above_tablist(list, &panels);
             Some(RootTabs {
                 rows_above: rows_above
                     .into_iter()

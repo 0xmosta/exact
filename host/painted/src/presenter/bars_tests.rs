@@ -603,6 +603,8 @@ mod scheme;
 mod scroll;
 #[path = "bars_tests/subtitle.rs"]
 mod subtitle;
+#[path = "bars_tests/tab_room.rs"]
+mod tab_room;
 #[path = "bars_tests/title_opacity.rs"]
 mod title_opacity;
 
