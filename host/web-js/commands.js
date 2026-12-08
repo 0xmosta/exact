@@ -7,7 +7,7 @@
 // imports the ones its actions name and hands them to rt.js's `useCommands`
 // (emit.rs, LLP 1047.002 D1), so a command no action names is never linked.
 // The compiler reads this file's `export const` names as it is built.
-import { modalCommand, popoverCommand, appRootFontSize, liveById, declaredScheme, setFieldSelection, setFieldRangeText } from "./navigation.js";
+import { modalCommand, popoverCommand, appRootFontSize, liveById, declaredScheme, openBlank, setFieldSelection, setFieldRangeText } from "./navigation.js";
 import { statePrefix, DEVELOPMENT_STORE, Hosts, KeyEvent, Propagating, clock } from './rt.js';
 // A launch service can install its handlers before app() links the commands (LLP 1172.011 E1).
 export const observe = say => Hosts.observe ?? (name => say(`observe ${name}`));
@@ -78,9 +78,9 @@ export const selectText = say => id => {
 // With `target === "_self"`, only an absolute http or https URL is accepted and
 // navigates the current tab via `location.assign` (preserving Back); under the
 // agent it journals target and origin only without navigating.
-// `change` at `id` hears `opened` for a URL handed to the browser, which says
-// nothing of what then opened it (a `noopener` open returns null), and
-// `failed` for one refused here; after the commands, as an event.
+// `change` at `id` hears `opened` for a URL handed to the browser and `failed`
+// for one refused here, including a new tab asked for outside a press
+// (`openBlank`); after the commands, as an event.
 export const openURL = (say, agentMode, assign = to => location.assign(to)) => (u, id, target) => {
   let to = null, origin = null, declared = false;
   const self = target === "_self";
@@ -89,15 +89,16 @@ export const openURL = (say, agentMode, assign = to => location.assign(to)) => (
     if (self) { if (url.protocol === "http:" || url.protocol === "https:") { to = url.href; origin = url.origin; } }
     else { declared = declaredScheme(url.protocol); if (declared || ["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) to = url.href; }
   } catch {}
+  let opened = to !== null;
   if (to && self && agentMode()) say(`openURL _self ${origin} (journaled, not navigated under the agent)`);
   else if (to && self) assign(to);
   else if (to && declared && agentMode()) say(`openURL ${to.slice(0, to.indexOf(":"))}: ${to.slice(0, 200)} (journaled, not opened under the agent)`);
-  else if (to) open(to, "_blank", "noopener,noreferrer");
+  else if (to) opened = openBlank(to, id != null, say);
   // The app's own settings page (LLP 1133.002 D11): a browser has none to open.
   else if (u === "app-settings:") say("openURL refused: app-settings: has no page on the web; a site's permissions are the browser's own (its address bar, its settings)");
   // The URL's path and query can carry a token, so the journal names only its scheme, as the painted host's does.
   else say(`openURL refused: ${/^[a-z][a-z0-9+.-]*:/i.exec(String(u).trim())?.[0].toLowerCase() ?? "a URL with no scheme"} ${self ? 'is not an absolute http or https URL (target="_self")' : "is not an absolute http, https, mailto or tel URL, nor of a scheme app.json's open_url.schemes declares"}`);
-  if (id != null) queueMicrotask(() => liveById(String(id))?.dispatchEvent(new CustomEvent("change", { detail: to ? "opened" : "failed" })));
+  if (id != null) queueMicrotask(() => liveById(String(id))?.dispatchEvent(new CustomEvent("change", { detail: opened ? "opened" : "failed" })));
 };
 // The inverse of `message=`: text into the named surface, every post in
 // order, held until the GPU glue loads and drains `pendingPosts`

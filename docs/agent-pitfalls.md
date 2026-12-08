@@ -1424,6 +1424,18 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   ends the page first. Fix: navigate in the mutation's `then`, which runs once the
   write has answered. (Authoring bench, LLP 1087, a2-contacts and t2-todo, 2026-10-05.)
 
+- **A URL opened in a mutation's `then` may open no window on the web.** An
+  action that awaits a request (a checkout session, a share link) and then runs
+  `openURL(url, id)` hears `failed` once the press is a few seconds old, opens
+  nothing, and the journal says `openURL refused: https: outside a press …`.
+  Cause: a browser's pop-up blocker opens a new tab only inside a press (HTML's
+  transient activation), and a `noopener` open cannot say whether it did, so
+  the web asks the browser only inside one. Fix: when `id`'s `change` hears
+  `failed`, show the URL as a link the person presses, or open it with
+  `target="_self"`. In a drive a `tap` is a press, and the drive's `clock` does
+  not age it: the browser counts real seconds. Native hosts have no such rule.
+  (expo/exact#3714.)
+
 - **Import a module event where its attribute is written.** After `use reading
   as tagEvent from "@exact/nfc"`, write `main tagEvent=tagRead` on the root.
   The attribute uses the imported name; `reading=` is unknown unless imported

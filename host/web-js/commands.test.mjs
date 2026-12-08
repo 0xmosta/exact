@@ -126,6 +126,8 @@ test('openURL opens a declared scheme, refuses the rest, and journals under the 
     return new Response(`<script type="module">
         import { openURL } from '/commands.js';
         globalThis.exact = { openSchemes: ['vscode', 'javascript'] };
+        // Inside a press: outside one, an answered new tab is not opened (tested below).
+        Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true });
         const opened = [], said = [];
         window.open = (url) => { opened.push(url); };
         const page = openURL(line => said.push(line), () => false), agent = openURL(line => said.push(line), () => true);
@@ -226,6 +228,59 @@ test('openURL target="_self" navigates via assign, refuses non-http(s), journals
     expect(await page.textContent('#landed')).toBe('checkout ok');
     await Promise.all([page.waitForURL(`${server.url.href}real`), page.goBack()]);
     expect(await page.textContent('#start')).toBe('start');
+  } finally {
+    await browser?.close();
+    server.stop(true);
+  }
+}, 30000);
+
+// With `noopener` the browser does not say whether it opened a new tab, and its pop-up blocker opens one only inside a
+// press's transient activation, so `openURL` hands an answered one to the browser only inside a press, an unanswered one always.
+test('openURL answers failed for a new tab outside a press, and opens none', async () => {
+  const server = Bun.serve({ port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/rt.js') return new Response('export const Hosts = {}, KeyEvent = null, Propagating = null, clock = {}; export const DEVELOPMENT_STORE = null; export const statePrefix = () => "exact.state.";', { headers: { 'content-type': 'text/javascript' } });
+    for (const [name, file] of [['commands.js', './commands.js'], ['frame-messages.js', '../web/frame-messages.js'], ['navigation.js', '../web/navigation.js'], ['prompt-glue.js', '../web/prompt-glue.js'], ['alert-message.js', '../web/alert-message.js'], ['menu-rows.js', '../web/menu-rows.js']]) {
+      if (path === `/${name}`) return new Response(hostFixtureFile(new URL(file, import.meta.url)), { headers: { 'content-type': 'text/javascript' } });
+    }
+    return new Response(`<button id="go">Go</button><script type="module">
+        import { openURL } from '/commands.js';
+        const go = document.getElementById('go'), opened = globalThis.opened = [], said = globalThis.said = [];
+        window.open = (...args) => { opened.push(args); return null; };
+        const open = openURL(line => said.push(line), () => false);
+        const heard = () => new Promise(resolve => go.addEventListener('change', e => resolve(e.detail), { once: true }));
+        go.onclick = () => { globalThis.inside = heard(); open('https://example.com/pay', 'go'); };
+        globalThis.outside = (async () => {
+          const outside = heard();
+          open('https://example.com/pay?token=private', 'go');
+          open('mailto:a@example.com');
+          const answers = [await outside];
+          // A browser without \`navigator.userActivation\` is asked: nothing says the press is over.
+          Object.defineProperty(navigator, 'userActivation', { value: undefined, configurable: true });
+          const older = heard();
+          open('https://example.com/older', 'go');
+          answers.push(await older);
+          delete navigator.userActivation;
+          return answers;
+        })();
+      </script>`, { headers: { 'content-type': 'text/html' } });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    expect(await page.evaluate(() => globalThis.outside)).toEqual(['failed', 'opened']);
+    // The journal names the scheme alone: a query can carry a token.
+    expect(await page.evaluate(() => globalThis.said)).toEqual(['openURL refused: https: outside a press; a browser\'s pop-up blocker opens no window there, and a noopener open cannot say whether it did']);
+    await page.click('#go');
+    expect(await page.evaluate(() => globalThis.inside)).toBe('opened');
+    // Unanswered, the browser decides, and its pop-up blocker can offer the person the tab it blocked.
+    expect(await page.evaluate(() => globalThis.opened)).toEqual([
+      ['mailto:a@example.com', '_blank', 'noopener,noreferrer'],
+      ['https://example.com/older', '_blank', 'noopener,noreferrer'],
+      ['https://example.com/pay', '_blank', 'noopener,noreferrer'],
+    ]);
   } finally {
     await browser?.close();
     server.stop(true);

@@ -163,6 +163,20 @@ export function navigableURL(href, base = document.baseURI) {
     return null;
   }
 }
+/** Opens the absolute `href` in a new tab for openURL; false when it did not ask the browser to.
+ * `noopener,noreferrer` gives the new page no handle on the app, no `Referer` and no copy of its `sessionStorage`,
+ * and makes `window.open` return null whether or not a window opened (HTML's window open steps), so the browser's
+ * answer cannot be read. Its pop-up blocker opens one only inside a press's transient activation, so an open whose
+ * outcome is `answered` is tried only inside one: outside, the answer would be a guess. Unanswered, the browser
+ * decides, and can offer the person the window it blocked. A browser without `navigator.userActivation` is always asked. */
+export function openBlank(href, answered, say) {
+  if (answered && navigator.userActivation && !navigator.userActivation.isActive) {
+    say(`openURL refused: ${new URL(href).protocol} outside a press; a browser's pop-up blocker opens no window there, and a noopener open cannot say whether it did`);
+    return false;
+  }
+  window.open(href, "_blank", "noopener,noreferrer");
+  return true;
+}
 export const navigates = (el, name) => name === "href" || name === "src" && el.localName === "iframe";
 // A present sandbox without `allow-same-origin` gives an opaque origin; tokens use ASCII whitespace and ignore case.
 export const opaqueSandbox = (sandbox) => sandbox != null && !sandbox.toLowerCase().split(/[\t\n\f\r ]+/).includes("allow-same-origin");
