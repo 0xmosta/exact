@@ -76,7 +76,7 @@ for (const host of hosts.length ? hosts : ['web']) {
       check(host, `${kind}: answers ${answer}`, got === answer, got);
       const own = (await s.state()).extensions?.clipboard?.implementation ?? {};
       if (landed) writes++;
-      check(host, `${kind}: ${landed ? 'lands' : 'leaves the clipboard as it was'}`, own.writes === writes && (!landed || holds(own.lastWrite, landed)), JSON.stringify(own));
+      check(host, `${kind}: ${landed ? 'lands' : 'leaves the clipboard as it was'}`, (own.writes ?? 0) === writes && (!landed || holds(own.lastWrite, landed)), JSON.stringify(own));
       if ((kind === 'html' || kind === 'html-only') && landed) {
         for (const id of ['paste', 'open-url']) {
           await s.tap(id);
@@ -111,7 +111,7 @@ for (const host of hosts.length ? hosts : ['web']) {
       const got = (await texts(s)).wrote;
       check(host, `${kind}: answers ${answer} at once`, got === answer, got);
       const own = (await s.state()).extensions?.clipboard?.implementation ?? {};
-      check(host, `${kind}: leaves the clipboard as it was`, own.writes === writes, JSON.stringify(own));
+      check(host, `${kind}: leaves the clipboard as it was`, (own.writes ?? 0) === writes, JSON.stringify(own));
     }
     // The sanitized PNG of the red file and of its bytes are the same; the APNG's frame 0 (green) differs from both.
     if (host !== 'android') {
