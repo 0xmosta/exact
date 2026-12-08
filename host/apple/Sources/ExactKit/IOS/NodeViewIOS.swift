@@ -307,6 +307,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             hit = current.superview
         }
         if gestureRecognizer === transformRecognizer { transformContact?.panReceived(touch, at: touch.location(in: window)) }
+        if gestureRecognizer === reorderPan, gestureRecognizer.numberOfTouches == 0 { reorderByPointer = touch.type == .indirectPointer }
         return true
     }
     /// A nested editor owns its selection gestures, including read-only

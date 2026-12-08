@@ -651,16 +651,10 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package func admitsPan(velocity: CGPoint, translation: CGPoint, start: CGPoint, chain: Bool = true) -> Bool {
         let direction = velocity == .zero ? translation : velocity
         if direction != .zero, !(abs(direction.x) > abs(direction.y) ? scrollsX : scrollsY) { return false }
-        var view = hitTest(start, with: nil)
-        if CanvasInputs.owns(view) { return false }
-        // CSS intersects touch-action from the hit element through the
-        // scroll container. It governs initial direction, not reversal.
-        while let current = view {
-            if let node = current as? NodeView, !node.allowsTouchPan(direction) { return false }
-            if current === self { break }
-            view = current.superview
-        }
-        if let owner = scrollingNode, !owner.allowsTouchPan(direction) { return false }
+        let hit = hitTest(start, with: nil)
+        if CanvasInputs.owns(hit) { return false }
+        // Touch-action governs a pan's initial direction, not its reversal.
+        if !(hit ?? self).touchActionAllowsPan(direction, through: { $0 === self }) { return false }
         return !chain || !handsOff(direction)
     }
     #if os(iOS)
@@ -694,14 +688,21 @@ package class ScrollView: UIScrollView, SafeIndicators {
         // axis this view scrolls under `none`.
         let still = { (axis: String) in owner.style["overscroll_behavior_\(axis)"]?.string == "none" }
         bounces = !(behavior == "none" || (scrollsX && still("x")) || (scrollsY && still("y")))
+        return passesOn(velocity)
+    }
+    /// `handsOff`'s answer without its side effect, for a descendant's
+    /// recognizer that yields to this view's pan: whether a drag in
+    /// `velocity` begun now chains to an enclosing scroller, unless the
+    /// sheet this view's list resizes takes it at the edge.
+    package func passesOn(_ velocity: CGPoint) -> Bool {
         #if os(iOS)
-        if (owner.heightRecognizer as? SheetScrollGesture)?.takesEdge(in: self, direction: velocity) == true { return false }
+        if (scrollingNode?.heightRecognizer as? SheetScrollGesture)?.takesEdge(in: self, direction: velocity) == true { return false }
         #endif
         return chains(velocity)
     }
-    /// `handsOff`'s answer without its side effect: whether a drag in
-    /// `velocity` begun now chains to an enclosing scroller (a descendant's
-    /// recognizer asks it, LLP 1057.001 rule 2).
+    /// Whether a drag in `velocity` begun now chains to an enclosing
+    /// scroller by CSS's rule alone, before a sheet's claim on the edge
+    /// (`passesOn`; LLP 1057.001 rule 2).
     package func chains(_ velocity: CGPoint) -> Bool {
         guard velocity != .zero, let owner = scrollingNode else { return false }
         let horizontal = abs(velocity.x) > abs(velocity.y)

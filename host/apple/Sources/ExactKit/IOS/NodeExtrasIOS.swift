@@ -182,6 +182,8 @@ final class NodeExtras {
     var reorderPress: UILongPressGestureRecognizer?
     var reorderHold: AnyObject?
     var reorderOrigin: CGPoint = .zero
+    /// Whether the contact `reorderPan` receives is a pointer's (a mouse or a trackpad), which touch-action does not govern.
+    var reorderByPointer = false
     var transformRecognizer: UIPanGestureRecognizer?
     var transformHold: DragInput?
     var transformContact: TransformPinchContact?
@@ -489,6 +491,7 @@ extension NodeView {
     package var reorderPress: UILongPressGestureRecognizer? { get { extras?.reorderPress } set { if newValue != nil || extras != nil { more.reorderPress = newValue } } }
     package var reorderHold: AnyObject? { get { extras?.reorderHold } set { if newValue != nil || extras != nil { more.reorderHold = newValue } } }
     package var reorderOrigin: CGPoint { get { extras?.reorderOrigin ?? .zero } set { if newValue != .zero || extras != nil { more.reorderOrigin = newValue } } }
+    package internal(set) var reorderByPointer: Bool { get { extras?.reorderByPointer ?? false } set { if newValue || extras != nil { more.reorderByPointer = newValue } } }
     package var transformRecognizer: UIPanGestureRecognizer? { get { extras?.transformRecognizer } set { if newValue != nil || extras != nil { more.transformRecognizer = newValue } } }
     package var transformHold: DragInput? { get { extras?.transformHold } set { if newValue != nil || extras != nil { more.transformHold = newValue } } }
     package var transformContact: TransformPinchContact? { get { extras?.transformContact } set { if newValue != nil || extras != nil { more.transformContact = newValue } } }
@@ -964,6 +967,23 @@ extension NodeView {
         presentedOpacity = value
         if let boxFilter { boxFilter.presentOpacity(Float(value), on: layer) } else { alpha = value }
         refreshPressOpacity()
+    }
+}
+
+extension UIView {
+    /// Whether `touch-action` allows a pan in `direction` begun on this view, the one hit where the pan began:
+    /// intersected, as CSS does, from here up through the first scroller `pans` names, the element that pans, its
+    /// node included. With no such scroller, every ancestor counts.
+    package func touchActionAllowsPan(_ direction: CGPoint, through pans: (UIScrollView) -> Bool) -> Bool {
+        var view: UIView? = self
+        while let current = view {
+            if let node = current as? NodeView, !node.allowsTouchPan(direction) { return false }
+            if let scroll = current as? UIScrollView, pans(scroll) {
+                return ((scroll as? ScrollView)?.scrollingNode ?? scroll.parentNode)?.allowsTouchPan(direction) ?? true
+            }
+            view = current.superview
+        }
+        return true
     }
 }
 

@@ -3350,15 +3350,21 @@ drag reached. To highlight that column, bind
 the bound column and a boolean. The source becomes the target on lift. When
 another list takes over, the old list receives `false` and the new list
 receives `true`. Drop and cancel clear the highlight. Keyboard and
-accessibility moves use the same signal. Give each grip `touch-action="none"`
-and no `press`, `pan`, `pointerdown` or `key` of its own, so the host's keys
-(Space, the arrows, Enter, Escape) work on it. The host draws the lifted row,
-holds the drop until the move shows (a second at most) and scrolls the lists
-near their edges; do not build card drags by hand. On the web, a touch or pen
-press on a grip that lets the browser pan vertically scrolls until it is held
-(the browser's long-press, or 500 ms), so a quick swipe scrolls and keeps the
-order. A grip with `touch-action="none"` lifts at once after 8 px of movement,
-as does a mouse. Lists nest one level deep; an inner vertical list needs a literal
+accessibility moves use the same signal. Give each grip no `press`, `pan`,
+`pointerdown` or `key` of its own, so the host's keys (Space, the arrows,
+Enter, Escape) work on it. The host draws the lifted row, holds the drop until
+the move shows (a second at most) and scrolls the lists near their edges; do
+not build card drags by hand. On the web and iOS, a quick swipe over a grip
+scrolls and keeps the order, and the grip lifts once it is held (about half a
+second), so a card that is its own grip leaves its column and the board
+scrollable. With `touch-action="none"` on the grip, or on the card around it
+where neither the grip nor anything between them is a scroll container, the
+grip lifts as soon as it moves, as any grip does under a mouse. On iOS,
+holding a grip inside a node with a `contextPopover` opens that menu and lifts
+nothing, so give such a grip `touch-action="none"`, or keep the grip outside
+the node with the menu. On Android, Linux and Windows, a grip in a
+`reorderGroup` lifts on a move in any
+direction. Lists nest one level deep; an inner vertical list needs a literal
 `height` or `max-height`. Do not revive the removed legacy `item-height`
 windowing mechanism. Rows inserted, removed or resized above what the reader
 sees keep the reader's place, as CSS scroll anchoring does; a list at its start
