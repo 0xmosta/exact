@@ -569,6 +569,7 @@ impl<D: DataSource> Runner<D> {
             traversal: None,
             lists: self.links.lists,
             format: self.links.format,
+            #[cfg(not(target_arch = "wasm32"))]
             fold_accents: self.links.fold_accents,
             geometry: None,
             slots: &self.slots,

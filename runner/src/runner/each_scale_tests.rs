@@ -1319,10 +1319,7 @@ component App
 
     // Directly verify lazy LoadResource propagates store_dependent provenance.
     {
-        let plan = &fast.plan;
-        let held = fast.resources[0].value.clone();
-        let res = [held];
-        let store_dep = [true];
+        let (plan, res, store_dep) = (&fast.plan, [fast.resources[0].value.clone()], [true]);
         let env = crate::vm::Env {
             plan,
             strings: &fast.strings,
@@ -1330,6 +1327,7 @@ component App
             traversal: None,
             lists: None,
             format: None,
+            #[cfg(not(target_arch = "wasm32"))]
             fold_accents: None,
             geometry: None,
             slots: &fast.slots,

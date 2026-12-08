@@ -1180,6 +1180,7 @@ component App
                 traversal: None,
                 lists: None,
                 format: None,
+                #[cfg(not(target_arch = "wasm32"))]
                 fold_accents: None,
                 geometry: None,
                 slots: &[],
