@@ -268,3 +268,13 @@ test("only the door's own refusal means a host without a synchronous call; anoth
     expect((await promised()).startsWith(`${PROMISED} (a development build serving several hosts could not ask this one: `)).toBe(true);
   });
 });
+
+test('every type of the call is checked before any value is asked for its then', async () => {
+  await withSync(android, async () => {
+    for (const target of ['android', null]) {
+      const { write, ClipboardItem } = await load(target);
+      const thenable = { get then() { throw new Error('then was read'); } };
+      expect(await said(write([new ClipboardItem({ 'text/plain': thenable, 'image/png': 'app:/x.png' })]))).toBe(PNG);
+    }
+  });
+});
