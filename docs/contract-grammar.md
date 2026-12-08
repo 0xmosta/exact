@@ -4635,9 +4635,16 @@ argument validation. Use the working implementation when selecting arguments:
 | `requestMIDIAccess()`, `sendMIDI(output, data, at=)`: ask for the MIDI ports `exactMIDI()` answers; send whole MIDI 1.0 messages to an output by `id` at `at` on the runner's clock. The runner keeps the queue (`state midi`); a host hands each message to its output 50 ms before it is due ([MIDI](#midi-exactmidi-sendmidi-midimessage), LLP 1125 D6, D7) | [MIDI tests](../contract/cli/tests/it/midi.rs), [MIDI conformance](../host/web-js/conformance/midi/app.contract), [Metronome](../apps/metronome/app.contract) |
 
 Derive a viewer's full-screen state from the host's confirmed `fullscreen` flag
-on `exactViewport()`. On Windows the new mode, viewport size, display scale and
-title-bar area take effect together; in the windows Exact's Mac app opens, the
-mode, size and title-bar area do.
+on `exactViewport()`, which the web and macOS report. In the windows Exact's
+Mac app opens, the mode, size and title-bar area take effect together. Windows
+leaves `fullscreen` `false` and reports full screen only as `displayMode`
+`"fullscreen"`, with the new mode, viewport size, display scale and title-bar
+area taking effect together. To cover Windows too, add `displayMode: string` to
+the shape and read it only there: on the web `displayMode` also reads
+`fullscreen` under the browser's own full screen (such as F11), which
+`exitFullscreen()` does not leave. With `platform: string` on an `exactPage()`
+shape, write `derive full = viewport.fullscreen or (page.platform == "windows"
+and viewport.displayMode == "fullscreen")`.
 
 ```contract
 shape Viewport
@@ -4659,14 +4666,14 @@ component App
         text (full ? "Exit Full Screen" : "Full Screen")
 ```
 
-The Windows agent reads the same bit at `state.windows[].fullScreen` with
-`EXACT_DISPLAY=window bun exact.mjs agent windows` from the app directory.
-That drive follows the native window's size and display scale, refusing
-`tap resize` and mismatched `prefer display-scale`. A Mac drive's app is an
-accessory, so it takes no focus (LLP 1012), and AppKit gives an accessory's
-windows no full screen: there the journal says `requestFullscreen refused: the
-app is an accessory …`. Run the app itself (`bun exact.mjs mac --run`) to see
-its window enter full screen.
+The Windows agent reads the window's full-screen state at
+`state.windows[].fullScreen` with `EXACT_DISPLAY=window bun exact.mjs agent
+windows` from the app directory. That drive follows the native window's size
+and display scale, refusing `tap resize` and mismatched `prefer display-scale`.
+A Mac drive's app is an accessory, so it takes no focus (LLP 1012), and AppKit
+gives an accessory's windows no full screen: there the journal says
+`requestFullscreen refused: the app is an accessory …`. Run the app itself
+(`bun exact.mjs mac --run`) to see its window enter full screen.
 
 The web (its JS target) and the Apple hosts carry every command whose row above
 does not say otherwise. The

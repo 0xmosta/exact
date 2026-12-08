@@ -7866,9 +7866,10 @@ alone. On the web, entering or leaving full screen delivers `resize` and
 `fullscreenchange` as the browser's two events, in whichever order the engine
 sends them, and Exact commits each without delay (LLP 1039 D2, D7) — so an app
 must not assume `fullscreen` and the viewport's size change in the same commit
-on the web. On Windows, and in the windows Exact's Mac app opens, they change in
-one commit; a Mac app that puts Exact's view in a window of its own gets the
-new size first.
+on the web. In the windows Exact's Mac app opens, they change in one commit; a
+Mac app that puts Exact's view in a window of its own gets the new size first.
+Windows leaves `fullscreen` `false` and changes `displayMode` with the
+viewport's size in one commit.
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
