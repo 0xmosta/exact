@@ -11,6 +11,7 @@ import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { registerFragmentLinkTests } from './fragment-links.mjs';
+import { registerAgentPillTests } from './agent-pill.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -672,7 +673,7 @@ test('the home page copies the instruction to read the repository guide, and the
     });
   });
   await visit(page, '/');
-  await page.getByTestId('agent-pill').getByRole('button').click();
+  await page.getByTestId('agent-pill').click();
   await page.waitForFunction(() => typeof window.copiedText === 'string');
   const guide = await page.evaluate(() => window.copiedText);
   expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
@@ -684,6 +685,8 @@ test('the home page copies the instruction to read the repository guide, and the
   await page.waitForFunction(previous => window.copiedText !== previous, guide);
   expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
 }));
+
+registerAgentPillTests({ visit, withPage });
 
 test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
   await visit(page, '/', false);
