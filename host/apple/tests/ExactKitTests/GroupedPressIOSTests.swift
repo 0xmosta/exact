@@ -507,5 +507,112 @@ final class GroupedPressIOSTests: GroupedListFixture {
         XCTAssertEqual((native.contentConfiguration as? UIListContentConfiguration)?.textProperties.font, font)
         native.isHighlighted = false
     }
+
+    func testHoldingACustomPlainRowHidesAdjacentSeparatorsUntilReleased() throws {
+        let p = presenter {
+            GroupedListModel(style: "plain", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [
+                    Row(view: 20, custom: true, pressable: true),
+                    Row(view: 21, custom: true, pressable: true),
+                    Row(view: 22, custom: true, pressable: true),
+                ]),
+            ])
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 22, "kind": "view", "handlers": ["press"]],
+            ["op": "children", "id": 2, "ids": [20, 21, 22]],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 380.0, "h": 69.0],
+            ["op": "frame", "id": 21, "x": 0.0, "y": 69.0, "w": 380.0, "h": 69.0],
+            ["op": "frame", "id": 22, "x": 0.0, "y": 138.0, "w": 380.0, "h": 69.0],
+        ]))
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        func separators() -> [UIView] {
+            l.collection.subviews.filter { String(describing: type(of: $0)).contains("Separator") }
+        }
+        let middle = try cell(p, 21)
+        let row = try XCTUnwrap(p.views[21])
+        let adjacent = { () -> [UIView] in
+            let frame = middle.frame
+            return separators().filter { abs($0.frame.maxY - frame.minY) < 2 || abs($0.frame.maxY - frame.maxY) < 2 }
+        }
+        XCTAssertEqual(adjacent().count, 2, "separators above and below the middle row")
+        XCTAssertTrue(adjacent().allSatisfy { !$0.isHidden && $0.alpha > 0.5 }, "separators visible at rest")
+        row.pressed = true
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(adjacent().allSatisfy { $0.isHidden || $0.alpha < 0.01 }, "separators hide while pressed")
+        row.pressed = false
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(adjacent().allSatisfy { !$0.isHidden && $0.alpha > 0.5 }, "separators reappear on release")
+    }
+
+    func testStandaloneSidebarListDoesNotSelectOnPress() throws {
+        let p = presenter {
+            GroupedListModel(style: "sidebar", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [Row(view: 20, custom: true, pressable: true)]),
+            ])
+        }
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[20])
+        row.pressed = true
+        XCTAssertNil(l.pressedRow, "standalone sidebar list must not mirror press into selection")
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty)
+        row.pressed = false
+    }
+
+    func testPressedSelectionClearsWhenRowLosesCellPressOrEntersSidebar() throws {
+        var style = "plain"
+        let p = presenter {
+            GroupedListModel(style: style, sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [Row(view: 20, custom: true, pressable: true)]),
+            ])
+        }
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[20])
+        row.pressed = true
+        XCTAssertEqual(l.pressedRow, 20)
+        XCTAssertEqual(l.collection.indexPathsForSelectedItems?.count, 1)
+        // Row gains its own background while held: loses pressIsCells and clears selection.
+        p.apply(wireBatch([["op": "style", "id": 20, "style": ["background_color": [255, 0, 0, 255], "written": ["background_color"]]]]))
+        XCTAssertNil(l.pressedRow)
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty)
+        // Restore plain cell press, hold again, then switch listStyle to sidebar while held.
+        row.pressed = false
+        p.apply(wireBatch([["op": "style", "id": 20, "style": [:]]]))
+        row.pressed = true
+        XCTAssertEqual(l.pressedRow, 20)
+        style = "sidebar"
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["listStyle": "sidebar"]]]))
+        XCTAssertNil(l.pressedRow)
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty)
+        row.pressed = false
+    }
+
+    func testPressSelectedHandsOffHeldSelectionCleanly() throws {
+        let p = presenter {
+            GroupedListModel(style: "plain", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [Row(view: 20, custom: true, pressable: true)]),
+            ])
+        }
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[20])
+        row.pressed = true
+        XCTAssertEqual(l.pressedRow, 20)
+        var selectedDuringPress = false
+        var pressedDuringPress = true
+        let handled = p.groupedLists?.pressSelected(row) {
+            row.pressed = false
+            pressedDuringPress = row.pressed
+            selectedDuringPress = l.collection.indexPathsForSelectedItems?.count == 1
+        }
+        XCTAssertEqual(handled, true)
+        XCTAssertFalse(pressedDuringPress, "row.pressed cleared before press action runs")
+        XCTAssertTrue(selectedDuringPress, "held selection stayed selected without deselecting first")
+        XCTAssertNil(l.pressedRow)
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty, "selection clears once non-pushing press completes")
+    }
 }
 #endif

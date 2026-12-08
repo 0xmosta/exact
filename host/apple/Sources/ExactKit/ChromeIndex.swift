@@ -9,7 +9,8 @@ package struct ChromeIndex {
                        "contextTarget", "contextPopover", "href", "toolbarPlacement", "accessibilityKeyShortcuts", "menuPlacement",
                        "commandfor", "swipeContent", "id", "accessibilityLive", "autofocus", "listStyle",
                        "accessibilityModal", "accessibilityDescribedBy", "accessibilityActions", "accessibilityLabelledBy", "accessibilityControls", "focusGuide", "statusBarStyle",
-                       "systemBarsHidden", "tip", "draggable", "arrangement", "rowDisclosure"]
+                       "systemBarsHidden", "tip", "draggable", "arrangement", "rowDisclosure",
+                       "springload", "dropAccept", "dropReject"]
     /// Props a pass reads for one value. Every list row has a role and every
     /// `main` or `header` a tag, so these are indexed by that value, never by
     /// presence.
@@ -88,9 +89,64 @@ package struct ChromeIndex {
     }
     private var nameOf: [UInt32: String] = [:]
     private var changedNames = Set<String>()
+    private var changedAccessibilityNames = Set<String>()
+    private var labelledByRefs: [UInt32: [String]] = [:]
+    private var labelledByCarriers: [String: Set<UInt32>] = [:]
+    package private(set) var dropHandlerIDs = Set<UInt32>()
+    package private(set) var dragoverHandlerIDs = Set<UInt32>()
+    private static let dropEvents: Set<String> = ["dragenter", "dragover", "dragleave", "drop"]
+
     mutating func takeChangedNames() -> Set<String> {
         defer { changedNames.removeAll(keepingCapacity: true) }
         return changedNames
+    }
+    mutating func takeChangedAccessibilityNames() -> Set<String> {
+        defer { changedAccessibilityNames.removeAll(keepingCapacity: true) }
+        return changedAccessibilityNames
+    }
+    mutating func noteInlineNameChange(_ name: String) {
+        changedAccessibilityNames.insert(name)
+    }
+    mutating func noteHandlers(_ id: UInt32, _ handlers: Set<String>) {
+        if !handlers.isDisjoint(with: Self.dropEvents) {
+            dropHandlerIDs.insert(id)
+            if handlers.contains("dragover") { dragoverHandlerIDs.insert(id) } else { dragoverHandlerIDs.remove(id) }
+        } else {
+            dropHandlerIDs.remove(id)
+            dragoverHandlerIDs.remove(id)
+        }
+    }
+    private mutating func setLabelledBy(_ id: UInt32, _ value: String?) {
+        let next = value.map(NodeView.idRefs) ?? []
+        let old = labelledByRefs[id] ?? []
+        guard old != next else { return }
+        for ref in old {
+            labelledByCarriers[ref]?.remove(id)
+            if labelledByCarriers[ref]?.isEmpty == true { labelledByCarriers[ref] = nil }
+        }
+        if next.isEmpty {
+            labelledByRefs.removeValue(forKey: id)
+        } else {
+            labelledByRefs[id] = next
+            for ref in next { labelledByCarriers[ref, default: []].insert(id) }
+        }
+    }
+    func affectedLabelledBy(changed: Set<UInt32>, changedNames: Set<String>, views: [UInt32: NodeView]) -> Set<UInt32> {
+        guard let all = byKey["accessibilityLabelledBy"], !all.isEmpty else { return [] }
+        var out = Set<UInt32>()
+        for id in changed {
+            if all.contains(id) { out.insert(id) }
+            if let name = nameOf[id], let carriers = labelledByCarriers[name] { out.formUnion(carriers) }
+            if let runs = views[id]?.inlineText, !runs.isEmpty {
+                for run in runs {
+                    if let name = run.props["id"], let carriers = labelledByCarriers[name] { out.formUnion(carriers) }
+                }
+            }
+        }
+        for name in changedNames {
+            if let carriers = labelledByCarriers[name] { out.formUnion(carriers) }
+        }
+        return out
     }
     mutating func rename(_ id: UInt32, _ name: String?) {
         let old = nameOf[id]
@@ -99,23 +155,31 @@ package struct ChromeIndex {
             named[old]?.remove(id)
             if named[old]?.isEmpty == true { named[old] = nil }
             changedNames.insert(old)
+            changedAccessibilityNames.insert(old)
         }
-        if let name { named[name, default: []].insert(id); changedNames.insert(name) }
+        if let name {
+            named[name, default: []].insert(id)
+            changedNames.insert(name)
+            changedAccessibilityNames.insert(name)
+        }
         nameOf[id] = name
     }
 
     mutating func note(_ id: UInt32, props: [String: String]) {
         if props.isEmpty {
             if nameOf[id] != nil { rename(id, nil) }
+            if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
             if let prior = keysOf.removeValue(forKey: id) {
                 for bucket in prior { byKey[bucket]?.remove(id) }
             }
             return
         }
         var nextName: String?
+        var nextLabelledBy: String?
         var nextBuckets: [String] = []
         for (key, value) in props {
             if key == "id" { nextName = value }
+            if key == "accessibilityLabelledBy" { nextLabelledBy = value }
             guard let rule = Self.rules[key] else { continue }
             switch rule {
             case .presence(let bucket):
@@ -125,6 +189,7 @@ package struct ChromeIndex {
             }
         }
         if nextName != nil || nameOf[id] != nil { rename(id, nextName) }
+        if nextLabelledBy != nil || labelledByRefs[id] != nil { setLabelledBy(id, nextLabelledBy) }
         if let prior = keysOf[id] {
             if prior == nextBuckets { return }
             for bucket in prior where !nextBuckets.contains(bucket) { byKey[bucket]?.remove(id) }
@@ -140,6 +205,9 @@ package struct ChromeIndex {
         var touched = Set<String>()
         for id in ids {
             if nameOf[id] != nil { rename(id, nil) }
+            if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+            dropHandlerIDs.remove(id)
+            dragoverHandlerIDs.remove(id)
             if let buckets = keysOf.removeValue(forKey: id) { touched.formUnion(buckets) }
         }
         for bucket in touched {
@@ -150,6 +218,9 @@ package struct ChromeIndex {
     }
     mutating func forget(_ id: UInt32) {
         if nameOf[id] != nil { rename(id, nil) }
+        if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+        dropHandlerIDs.remove(id)
+        dragoverHandlerIDs.remove(id)
         if let buckets = keysOf.removeValue(forKey: id) {
             for bucket in buckets { byKey[bucket]?.remove(id) }
         }

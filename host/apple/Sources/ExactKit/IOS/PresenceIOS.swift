@@ -41,6 +41,7 @@ extension Presenter {
         for member in members where member === view || displaced.contains(ObjectIdentifier(member)) { _ = member.endEditing(true) }
         for member in members { member.holdGone() }
         for member in members {
+            for run in member.inlineText { if let name = run.props["id"] { chrome.noteInlineNameChange(name) } }
             release(member.id, exiting: true) { _ in }
             member.isUserInteractionEnabled = false
             member.accessibilityElementsHidden = true

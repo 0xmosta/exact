@@ -46,6 +46,7 @@ extension Presenter {
             view.frame = frame
         }
         for member in members {
+            for run in member.inlineText { if let name = run.props["id"] { chrome.noteInlineNameChange(name) } }
             if member.setCursorInert(true) { member.window?.invalidateCursorRects(for: member) }
             release(member.id, forget: false)
         }

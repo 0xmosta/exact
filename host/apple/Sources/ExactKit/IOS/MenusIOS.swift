@@ -83,6 +83,13 @@ package final class MenuHost {
     #endif
     /// The layers lifted over a dialog's sheet: outside the viewport and the route mounts.
     var sheetLayers: [UIView] { agentOpen.values.sorted { $0.order < $1.order }.map(\.layer).filter { $0.sheet != nil && $0.superview != nil } }
+    var contextPreviewSurface: UIView? {
+        #if os(iOS)
+        context.previewSurface
+        #else
+        nil
+        #endif
+    }
     func logicalParent(of view: UIView) -> UIView? {
         #if os(iOS)
         if let parent = context.logicalParent(of: view) { return parent }

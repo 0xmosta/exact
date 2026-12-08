@@ -475,17 +475,19 @@ extension NodeView {
     /// box is where it was is left alone, and one that only moved keeps
     /// its colours (parsing the gradient and making its stops was most of
     /// a fling frame's re-aim).
-    func reaimFixedGradient() {
+    func reaimFixedGradient(inTransaction: Bool = false, visibleOnly: Bool = false) {
         guard let g = boxGradient, let source = style["background_image"] else { return }
-        let bounds = ownBox, box = gradientBox, dark = drawsDark
+        let bounds = ownBox, box = gradientBox
+        if visibleOnly, !bounds.isEmpty, !box.isEmpty, !bounds.intersects(box.insetBy(dx: -box.width, dy: -box.height)) { return }
+        let dark = drawsDark
         let tint = source.namesTint ? gradientTint : nil
         let last = aimedGradient.flatMap { $0.layer === g && $0.source == source && $0.dark == dark && $0.tint == tint ? $0 : nil }
         if let last, last.bounds == bounds, last.box == box { return }
         guard let gradient = last?.gradient ?? GradientLink.gradient(source, tint: gradientTint) else { return }
         let stops = last?.stops ?? gradient.stops(dark: dark, dense: true)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if !inTransaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
         gradient.apply(g, bounds: bounds, box: box, dark: dark, limit: style["dynamic_range_limit"]?.string, stops: stops)
-        CATransaction.commit()
+        if !inTransaction { CATransaction.commit() }
         aimedGradient = AimedGradient(layer: g, source: source, dark: dark, bounds: bounds, box: box, tint: tint, gradient: gradient, stops: stops)
     }
 

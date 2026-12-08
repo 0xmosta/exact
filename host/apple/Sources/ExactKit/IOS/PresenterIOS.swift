@@ -135,8 +135,12 @@ package final class Presenter {
     let intersectNodes = NSHashTable<NodeView>.weakObjects()
     let intersectScrolls = ScrollMembership()
     func reaimFixedGradients() {
-        guard fixedGradients.count > 0 else { return }
-        for node in fixedGradients.allObjects where node.window != nil { node.reaimFixedGradient() }
+        let nodes = fixedGradients.allObjects
+        guard !nodes.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for node in nodes where node.window != nil { node.reaimFixedGradient(inTransaction: true, visibleOnly: true) }
     }
     package var videoVisibility: VideoVisibilityHost?
     lazy package var collections: any ListHosting = ListLink.make?(self) ?? NoLists()
@@ -938,6 +942,8 @@ package final class Presenter {
         var contextReferencesChanged = false
         #endif
         var ariaProps: [UInt32] = []
+        var ariaVisibilityChanged = false
+        var createdIDs = Set<UInt32>()
         // An op inside an animation UIKit has open only if its view showed in the last frame (`moveOrPlace`).
         func applyOp(_ op: borrowing BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
             switch kind {
@@ -968,6 +974,7 @@ package final class Presenter {
                 v.applyStyle(v.presented(op.style)); v.applyProps(set: op.props, clear: [])
                 if reused != nil { v.finishReuse() } else { v.embedFrame(self) }
                 views[id] = v; elements.created(v)
+                createdIDs.insert(id)
                 if v.kind == "video" { leaves?.created(v) }
                 if v.kind == "list" { listViews[id] = v }
                 if v.isParagraph { textViews[id] = v; noteOwedText(v) }
@@ -981,6 +988,7 @@ package final class Presenter {
                 if op.props["contextPopover"] != nil || op.clear.contains("contextPopover") { contextReferencesChanged = true }
                 #endif
                 if op.props["accessibilityDisabled"] != nil || op.clear.contains("accessibilityDisabled") { ariaProps.append(id) }
+                if op.props["accessibilityElementsHidden"] != nil || op.clear.contains("accessibilityElementsHidden") { ariaVisibilityChanged = true }
                 fragmentOffsetsWritten(op)
                 if flats.isFlat(id) { if flats.props(id, op) { return }; flats.promote(id) }
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
@@ -994,6 +1002,7 @@ package final class Presenter {
                 guard let v = views[id] ?? leaving[id]?.view else { return }
                 let color = v.style["text_color"], old = v.style
                 v.applyStyle(v.presented(op.style))
+                if v.style["display"] != old["display"] || v.style["visibility"] != old["visibility"] { ariaVisibilityChanged = true }
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
                 flats.styleChanged(id)
@@ -1225,10 +1234,12 @@ package final class Presenter {
             return node.heldAccessibilityTraits.contains(.notEnabled) != (node.disabled || node.ariaUnavailable)
         })
         let disabledRoots = Set(ariaProps).union(ariaMoved)
+        let reparentedExisting = placedAnew[anewFrom...].contains { !createdIDs.contains($0) }
         NodeView.inkPlaced(placedAnew[anewFrom...].compactMap { views[$0] })
         placedAnew.removeSubrange(anewFrom...)
         // What a node's name, state and focus read: not its box (an autofocus waiting for one is indexed).
-        let named = (groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)
+        let controlNamed = batch.controlReads.map { touchedAndAbove(Array($0.keys)) } ?? []
+        let named = ((groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)).union(controlNamed)
         // Finish controls and frames before UIKit synchronously lays out the destination.
         if navigation.syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
         ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
@@ -1237,9 +1248,10 @@ package final class Presenter {
         if #available(iOS 27.1, *) { arrangements.sync() }
         #endif
         owners.writeScrollers(); flushScrollFits(); flats.flush() // and what the batch's later passes asked for
+        let visibilityChanged = ariaVisibilityChanged || reparentedExisting || (batch.controls && batch.controlReads == nil)
         afterBatch { [weak self] in
             guard let self else { return }
-            syncAccessibility(changed: named.union(ariaMoved), disabledRoots: disabledRoots); presentTips()
+            syncAccessibility(changed: named.union(ariaMoved), disabledRoots: disabledRoots, visibilityChanged: visibilityChanged); presentTips()
         }
         if pageGeometryOwed { rowFill = false }
         #if os(iOS)

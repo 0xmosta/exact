@@ -2,9 +2,51 @@
 import UIKit
 
 extension ContextMenuHost {
+    /// The preview's root view: notifies the presenter once UIKit moves it into
+    /// the preview window so deferred text rasters publish before the preview shows.
+    final class PreviewView: UIView {
+        weak var presenter: Presenter?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            presenter?.paintVisibleText()
+            presenter?.requestTextPublication()
+        }
+    }
+
     /// The preview's controller: its view holds the lifted row.
     final class PreviewController: UIViewController {
-        override func loadView() { view = UIView() }
+        weak var presenter: Presenter? {
+            didSet { (viewIfLoaded as? PreviewView)?.presenter = presenter }
+        }
+        convenience init(presenter: Presenter?) {
+            self.init(nibName: nil, bundle: nil)
+            self.presenter = presenter
+        }
+        override func loadView() {
+            let root = PreviewView()
+            root.presenter = presenter
+            view = root
+        }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            publishText()
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            publishText()
+        }
+        func publishText() {
+            guard viewIfLoaded?.window != nil else { return }
+            presenter?.paintVisibleText()
+            presenter?.requestTextPublication()
+        }
+    }
+
+    /// The live preview controller's view while UIKit is showing a lifted `contextPreview` row.
+    var previewSurface: UIView? {
+        guard open?.preview != nil, let view = open?.controller?.viewIfLoaded, view.window != nil else { return nil }
+        return view
     }
 
     /// Marks every live `NodeView` UIKit retains for this preview callback (the returned

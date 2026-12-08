@@ -1199,5 +1199,38 @@ final class AccessibilityTreeMacTests: XCTestCase {
         XCTAssertTrue(p.menus.windowed.isEmpty, "a popover of the dialog's closes with it")
         XCTAssertTrue(elements(p.axElements(roots: [p.viewport])).contains { $0["testId"] as? String == "named" }, "the page is back")
     }
+
+    func testIncrementalLabelledByUpdatesOnTextRenameAndVisibilityReset() throws {
+        let p = Presenter()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        window.contentView?.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["accessibilityLabelledBy": "lbl"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "text", "props": ["id": "lbl", "text": "One"]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 100.0, "h": 30.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 40.0, "w": 200.0, "h": 30.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 200.0, "h": 30.0],
+        ]))
+        let carrier = try XCTUnwrap(p.views[2])
+        XCTAssertEqual(carrier.accessibilityLabel(), "One")
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["text": "Two"]]]))
+        XCTAssertEqual(carrier.accessibilityLabel(), "Two")
+        // Hide ancestor with visibility:hidden, then reset back to initial (omitted) style
+        p.apply(wireBatch([["op": "style", "id": 3, "style": ["visibility": "hidden"]]]))
+        p.apply(wireBatch([["op": "style", "id": 3, "style": [:]]]))
+        XCTAssertEqual(carrier.accessibilityLabel(), "Two")
+        // Rename target id away and back
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["id": "other"]]]))
+        XCTAssertTrue(carrier.accessibilityLabel()?.isEmpty != false)
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["id": "lbl"]]]))
+        XCTAssertEqual(carrier.accessibilityLabel(), "Two")
+    }
 }
 #endif

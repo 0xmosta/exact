@@ -832,11 +832,12 @@ extension Presenter {
     /// views a batch touched and their ancestors — a button's name reads its
     /// subtree — plus every live region and pending autofocus; nil reads
     /// every view.
-    package func syncAccessibility(changed: Set<UInt32>? = nil, disabledRoots: Set<UInt32> = []) {
+    package func syncAccessibility(changed: Set<UInt32>? = nil, disabledRoots: Set<UInt32> = [], visibilityChanged: Bool = false) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.syncAccessibility() }
             return
         }
+        let changedNames = chrome.takeChangedAccessibilityNames()
         #if !os(macOS)
         for id in chrome.inlineActionOwners { views[id]?.updateTextAccessibility() }
         #endif
@@ -873,7 +874,13 @@ extension Presenter {
         let described = changed == nil ? [] : chrome.ids("accessibilityDescribedBy").union(chrome.ids("accessibilityActions")).subtracting(nodes.map(\.id)).compactMap { views[$0] }
         for node in described { node.applyFormAccessibility() }
         // A name read from other elements follows their text (ledger2 Rough 3).
-        for node in chrome.ids("accessibilityLabelledBy").compactMap({ views[$0] }) {
+        let labelledByIDs: Set<UInt32>
+        if let changed, !visibilityChanged, disabledRoots.isEmpty {
+            labelledByIDs = chrome.affectedLabelledBy(changed: changed, changedNames: changedNames, views: views)
+        } else {
+            labelledByIDs = chrome.ids("accessibilityLabelledBy")
+        }
+        for node in labelledByIDs.compactMap({ views[$0] }) {
             if node.isNativeButton {
                 #if os(macOS)
                 guard let button = controls.controls[node.id] as? NativeButtonMac else { continue }
@@ -889,17 +896,19 @@ extension Presenter {
                 button.written?.label = name
             } else if let control = controls.controls[node.id], control.superview != nil {
                 // A native control is its node's accessibility element (`ControlsIOS`, `ControlsMac`).
+                let label = node.authoredLabel
                 #if os(macOS)
-                if control.accessibilityLabel() != node.authoredLabel { control.setAccessibilityLabel(node.authoredLabel) }
+                if control.accessibilityLabel() != label { control.setAccessibilityLabel(label) }
                 #else
-                if control.accessibilityLabel != node.authoredLabel { control.accessibilityLabel = node.authoredLabel }
+                if control.accessibilityLabel != label { control.accessibilityLabel = label }
                 if node.props["type"] == "select" { assign(control, \.accessibilityValue, controls.selectValue(for: node)) }
                 #endif
             } else {
+                let name = node.accessibleName
                 #if os(macOS)
-                if node.accessibilityLabel() != node.accessibleName { node.setAccessibilityLabel(node.accessibleName) }
+                if node.accessibilityLabel() != name { node.setAccessibilityLabel(name) }
                 #else
-                if node.accessibilityLabel != node.accessibleName { node.accessibilityLabel = node.accessibleName }
+                if node.extras?.storedAccessibilityLabel != name { node.accessibilityLabel = name }
                 node.updateImageAccessibility()
                 #endif
                 node.video?.update()

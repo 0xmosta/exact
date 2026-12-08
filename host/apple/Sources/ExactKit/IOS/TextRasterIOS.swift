@@ -1170,6 +1170,11 @@ extension Presenter {
             if view !== node && view.clipsTextRaster {
                 result = result.intersection(node.convert(view.bounds, from: view).insetBy(dx: -reach, dy: -reach))
             }
+            #if os(iOS)
+            // UIKit portals a context menu preview from a hidden, offscreen container
+            // (UITransitionView), so the preview view itself is its visibility and clip root.
+            if view is ContextMenuHost.PreviewView { break }
+            #endif
             ancestor = view.superview
         }
         return result.isNull ? .zero : result

@@ -115,6 +115,7 @@ extension GroupedCell {
         }
         guard let (list, id, node) = eligibleSpringLoadTarget(at: point),
               let path = list.source.indexPath(for: id) else { return }
+        list.pressedRow = nil
         if list.collection.indexPathsForSelectedItems?.contains(path) != true {
             list.collection.selectItem(at: path, animated: false, scrollPosition: [])
         }

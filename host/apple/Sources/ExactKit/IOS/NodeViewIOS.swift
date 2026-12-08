@@ -189,11 +189,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         didSet {
             if handlers == oldValue {
                 if !handlers.isEmpty {
+                    presenter?.chrome.noteHandlers(id, handlers)
                     trackClipboardHandlers(true)
                     trackIntersections()
                 }
                 return
             }
+            presenter?.chrome.noteHandlers(id, handlers)
             trackClipboardHandlers(true)
             trackIntersections()
             updateContextGestures()
@@ -801,6 +803,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         hostTransformGestures()
         presenter?.videoVisibility?.changed(); presenter?.unshown(self)
         if window != nil {
+            if isParagraph && !textRasterSettled && usesTextRaster { presenter?.requestTextPublication() }
             presenter?.session?.rasters?.affected(under: self)
             presenter?.session?.rasters?.destinationsChanged(under: self)
             presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance()

@@ -269,7 +269,6 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     private weak var presenter: Presenter?
     private(set) weak var drops: WindowDrops?
     lazy var springLoad: SpringLoadIOS? = presenter.map { SpringLoadIOS($0, target: self) }
-    private static let events: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
     /// The agent's drag, a session of its own.
     private static let agent = NSObject()
 
@@ -460,16 +459,14 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         logDropRuleRefusals(in: presenter)
         validateFieldProposals(in: presenter)
         springLoad?.sync()
-        let listens = presenter.views.values.contains {
-            !$0.handlers.isDisjoint(with: Self.events) || $0.props["springload"] != nil
-        }
+        let chrome = presenter.chrome
+        let hasSpringLoad = !chrome.ids("springload").isEmpty
+        let listens = !chrome.dropHandlerIDs.isEmpty || hasSpringLoad
         // Look again at a drag held still while a node hears `dragover` or its answer to the drag can change (LLP 1094.002 D2)
-        hovers = listens && presenter.views.values.contains {
-            $0.handlers.contains("dragover")
-                || $0.props["dropAccept"] != nil
-                || $0.props["dropReject"] != nil
-                || $0.props["springload"] != nil
-        }
+        hovers = listens && (!chrome.dragoverHandlerIDs.isEmpty
+            || !chrome.ids("dropAccept").isEmpty
+            || !chrome.ids("dropReject").isEmpty
+            || hasSpringLoad)
         let window = listens ? presenter.viewport.window.map(WindowDrops.of) : nil
         if window !== drops {
             drops?.handoffIfFollowing(self)
@@ -524,14 +521,21 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     }
 
     private func logDropRuleRefusals(in presenter: Presenter) {
-        let liveIds = Set(presenter.views.keys)
-        loggedDropRuleProps = loggedDropRuleProps.filter { liveIds.contains($0.key) }
-        for view in presenter.views.values {
+        let acceptIDs = presenter.chrome.ids("dropAccept")
+        let rejectIDs = presenter.chrome.ids("dropReject")
+        if acceptIDs.isEmpty && rejectIDs.isEmpty {
+            if !loggedDropRuleProps.isEmpty { loggedDropRuleProps.removeAll(keepingCapacity: true) }
+            return
+        }
+        let ids = acceptIDs.union(rejectIDs)
+        if !loggedDropRuleProps.isEmpty { loggedDropRuleProps = loggedDropRuleProps.filter { ids.contains($0.key) && presenter.views[$0.key] != nil } }
+        for id in ids {
+            guard let view = presenter.views[id] else { continue }
             let pair = (view.props["dropAccept"], view.props["dropReject"])
-            guard pair.0 != nil || pair.1 != nil else { loggedDropRuleProps[view.id] = nil; continue }
-            let prev = loggedDropRuleProps[view.id]
+            guard pair.0 != nil || pair.1 != nil else { loggedDropRuleProps[id] = nil; continue }
+            let prev = loggedDropRuleProps[id]
             guard prev?.0 != pair.0 || prev?.1 != pair.1 else { continue }
-            loggedDropRuleProps[view.id] = pair
+            loggedDropRuleProps[id] = pair
             for refusal in DragAccept.rule(of: view.props).refusals { presenter.session?.log(refusal) }
         }
     }

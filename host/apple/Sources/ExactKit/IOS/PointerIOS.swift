@@ -725,15 +725,20 @@ extension NodeView {
         // the cell stays selected under a screen the press pushed (LLP 1115.000 D16).
         let cells = presenter?.rowCells, screen = cells?.screen(of: self)
         let row = lands ? cells?.select(self) : nil
-        pressed = overlayHoldsPress
         if lands {
             let held = KeyCodes.held(event?.modifierFlags ?? []), at = heldTouch?.location(in: nil), input = heldTouch?.pressInput, bubbled = contact.bubbled
             let pressedRef = NodeRef(wrappedValue: self), pressedID = id
+            var ranImmediately = false
+            var deferred = false
             pressAfterDoubleTap(from: touched) {
+                ranImmediately = true
                 guard let self = pressedRef.wrappedValue,
                       let presenter = self.presenter,
                       self.id == pressedID, presenter.views[pressedID] === self,
-                      !self.disabled, !(bubbled ? self.authoredInert : self.inert) else { return }
+                      !self.disabled, !(bubbled ? self.authoredInert : self.inert) else {
+                    if !deferred, let self = pressedRef.wrappedValue { self.pressed = self.overlayHoldsPress }
+                    return
+                }
                 let deliver = { presenter.press(pressedID, held: held, at: at, input: input, bubbled: bubbled) }
                 let run = {
                     if let touched = touchedRef.wrappedValue, touched.id == touchedID, presenter.views[touchedID] === touched {
@@ -742,9 +747,17 @@ extension NodeView {
                         presenter.menus.withoutInvocation(of: self, deliver)
                     }
                 }
-                // A grouped list's custom row's press runs as its cell's selection, when it runs (LLP 1084 §4)
-                if presenter.groupedLists?.pressSelected(self, run) != true { run() }
+                // A grouped list's custom row's press runs as its cell's selection, when it runs (LLP 1084 §4);
+                // clear `pressed` inside `pressSelected` so its held selection hands off without deselecting first.
+                let clearPress = { if !deferred { self.pressed = self.overlayHoldsPress } }
+                if presenter.groupedLists?.pressSelected(self, { clearPress(); run() }) != true {
+                    clearPress()
+                    run()
+                }
             }
+            if !ranImmediately { deferred = true; pressed = overlayHoldsPress }
+        } else {
+            pressed = overlayHoldsPress
         }
         if let row { cells?.ran(row, on: screen) }
     }

@@ -584,6 +584,10 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     var slots: [UInt32: String] = [:]
     /// The row whose switch's action is running.
     private var flipping: UInt32?
+    #if os(iOS)
+    /// The custom row currently selected to hold UIKit's press highlight and separator hiding in a non-sidebar list.
+    var pressedRow: UInt32?
+    #endif
     /// Padding or a custom row's separator line moved since the list was last laid out.
     var needsLayoutInvalidation = false
     /// Custom rows whose height changed since the list was last laid out.
@@ -900,6 +904,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             }
             collection.collectionViewLayout.invalidateLayout()
         } else if regapped { collection.collectionViewLayout.invalidateLayout() }
+        #if os(iOS)
+        reconcilePressedSelection()
+        #endif
         selectDetailRow()
         mount(snapshotApplied: snapshotApplied)
     }

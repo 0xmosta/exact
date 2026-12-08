@@ -63,8 +63,17 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             let cell = list.cell(node.id) as? GroupedCell
             // A custom row with a press of its own shows it, and lets go of a highlight it showed before it took one
-            guard GroupedListView.pressIsCells(row, node) else { cell?.forcedPressed = false; return false }
+            guard GroupedListView.pressIsCells(row, node) else {
+                cell?.forcedPressed = false
+                list.setPressedSelection(node.id, down: false)
+                return false
+            }
             cell?.forcedPressed = down
+            if !list.sidebarList && row.custom {
+                list.setPressedSelection(node.id, down: down)
+            } else if !down {
+                list.setPressedSelection(node.id, down: false)
+            }
             return true
         }
         #endif
@@ -107,6 +116,7 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             guard row.custom, GroupedListView.pressIsCells(row, node), list.pressable(node.id) else { return false }
             let screen = list.screen
+            if list.pressedRow == node.id { list.pressedRow = nil }
             if let path = list.source.indexPath(for: node.id), list.collection.indexPathsForSelectedItems?.contains(path) != true {
                 list.collection.selectItem(at: path, animated: false, scrollPosition: [])
             }

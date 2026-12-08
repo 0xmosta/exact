@@ -120,6 +120,7 @@ extension Presenter {
             if let name = run.props["id"] {
                 chrome.inlineNamed[name]?.remove(run.id)
                 if chrome.inlineNamed[name]?.isEmpty == true { chrome.inlineNamed[name] = nil }
+                chrome.noteInlineNameChange(name)
             }
         }
         chrome.inlineActionOwners.remove(node.id)
@@ -151,7 +152,10 @@ extension Presenter {
             rows[i].range = NSRange(location: offset, length: count)
             offset += count
             inlineOwners[rows[i].id] = (id, i)
-            if let name = rows[i].props["id"] { chrome.inlineNamed[name, default: []].insert(rows[i].id) }
+            if let name = rows[i].props["id"] {
+                chrome.inlineNamed[name, default: []].insert(rows[i].id)
+                chrome.noteInlineNameChange(name)
+            }
         }
         // Container runs expose the union of their descendants, including nested links.
         for i in rows.indices.reversed() {
