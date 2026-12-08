@@ -164,7 +164,7 @@ component Article
                 text `You were redirected from ${from}.` font-size="var(--text-sm)" color="var(--color-text-secondary)"
             if page.crumbs.length > 0
               Breadcrumbs(crumbs=page.crumbs, title=page.title)
-            row flex-wrap="wrap" align-items="flex-start" column-gap=8 row-gap=16
+            row flex-wrap="wrap" align-items="flex-start" column-gap=8 row-gap=10
               h1 class=Title flex="1 1 20rem" min-width=0
                 text page.title
               PageActions(page=page, copyLink=copyLink, linked=linked, copyMarkdown=copyMarkdown, copied=copied)

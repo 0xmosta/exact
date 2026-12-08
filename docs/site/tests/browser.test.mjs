@@ -12,6 +12,7 @@ import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { registerFragmentLinkTests } from './fragment-links.mjs';
 import { registerAgentPillTests } from './agent-pill.mjs';
+import { registerHeaderSpacingTests } from './header-spacing.mjs';
 import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerSidebarWidthTests } from './sidebar-width.mjs';
@@ -694,6 +695,7 @@ test('the home page copies the instruction to read the repository guide, and the
 }));
 
 registerAgentPillTests({ visit, withPage });
+registerHeaderSpacingTests({ visit, withPage });
 
 test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
   await visit(page, '/', false);
