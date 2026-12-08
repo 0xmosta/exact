@@ -126,7 +126,7 @@ extension NodeView {
             // where the box shows now, reaching nowhere, with no animation, so that the animation grows it from the box's
             // edges as the box moves. Placed by the animation alone it grew from a zero frame at the box's corner, the
             // picture with it, which the mirror draws.
-            if UIView.inheritedAnimationDuration > 0, let shown = layer.presentation()?.bounds.size {
+            if Presenter.animationMayBeOpen, let shown = layer.presentation()?.bounds.size {
                 let outsets = made.outsets
                 made.outsets = .zero
                 UIView.performWithoutAnimation {

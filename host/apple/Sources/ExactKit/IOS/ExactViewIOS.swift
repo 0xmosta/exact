@@ -84,6 +84,7 @@ public final class ExactView: UIView {
     private(set) var simulatorHingeAngle: CGFloat?
     #endif
     private var regionRereads = 0
+    private var regionRereadPending = false
     /// The hinge change whose regions the fit has yet to settle, which the owners' telling then ends.
     private var hingeAct: PersonAct?
     private static let regionRereadLimit = 5
@@ -281,8 +282,10 @@ public final class ExactView: UIView {
                 // settles the regions
                 if hingeStatus != nil { session.nativeChange { act in session.releaseAct(self.hingeAct); self.hingeAct = act } }
                 hingeStatus = status; regionRereads = 0
+                setNeedsLayout()
+            } else if hingeAct != nil || regionRereadPending {
+                setNeedsLayout()
             }
-            setNeedsLayout()
         }
     }
 
@@ -897,18 +900,24 @@ public final class ExactView: UIView {
         }
         presenter.placeDocumentMount()
         // Establish UIKit's containing bounds before sampling route blocks, except while UIKit
-        // moves a split's columns or during a keyboard-only guide update.
+        // moves a split's columns, during a keyboard-only guide update, or on a hinge/region-only
+        // fit where forcing `owner.view.layoutIfNeeded()` under `owners.beginViewChange()` would
+        // swallow `ArrangementPaneController.viewDidLayoutSubviews()`'s `inPaneLayout` publish.
+        let hingeOrRegionOnly = session.booted && !needsGeometryReport && viewportUnchanged && !ownerChanged
+            && presenter.navigation.bootHolder == nil && screen == lastScreen && insets == lastInsets
+            && size == lastSize && !keyboard.changed && !(layoutOwner && ownerLayoutDeferred)
         if let owner = presenter.navigation.primaryOwner ?? presenter.navigation.bootHolder {
             presenter.navigation.fitOwner()
-            if layoutOwner, !presenter.navigation.columnsLayoutHeld {
+            if layoutOwner, !presenter.navigation.columnsLayoutHeld, !hingeOrRegionOnly {
                 ownerLayoutDeferred = false
                 owner.view.layoutIfNeeded()
-            } else {
+            } else if !hingeOrRegionOnly {
                 ownerLayoutDeferred = true
             }
         } else {
             ownerLayoutDeferred = false
         }
+        regionRereadPending = regionRereadNeeded
         // The regions can trail the hinge's update by a frame (the handler
         // runs before UIKit flips `isActive`), so a reading that disagrees
         // with the hinge is taken again on the next frames, a bounded number

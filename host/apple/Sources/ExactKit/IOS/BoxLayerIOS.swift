@@ -640,6 +640,7 @@ extension NodeView {
         applyShadow(outline: BorderPaint.roundedRect(paintBox, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
                     radii: cornerSizesCached, cover: cover,
                     direct: !coveredPastOwn && cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
+        let animateGeometry = !CATransaction.disableActions()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if let box = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil) {
@@ -653,7 +654,8 @@ extension NodeView {
         let plainFill = shapedRadii ? nil : bg
         let sublayerFill = shapedRadii || coveredPastOwn
         applyBoxFill(sublayerFill && extras?.lentFill == nil && picture == nil ? bg : nil,
-                     in: paintBox, cornerRadius: cornerRadius, maskedCorners: corners, cornerCurve: curve, shaped: shapedRadii)
+                     in: paintBox, cornerRadius: cornerRadius, maskedCorners: corners, cornerCurve: curve, shaped: shapedRadii,
+                     animateGeometry: animateGeometry)
         let layerFill = coveredPastOwn ? nil : plainFill
         if let lent = extras?.lentFill {
             // Lent to a menu's stand-in: the current fill and outline go on
@@ -699,12 +701,22 @@ extension NodeView {
         guard let border, !own || shapedRadii else { boxBorder?.removeFromSuperlayer(); boxBorder = nil; return }
         let shapeBorder = edges || shapedRadii
         if let old = boxBorder, (old is CAShapeLayer) != shapeBorder { old.removeFromSuperlayer(); boxBorder = nil }
-        let b = boxBorder ?? (shapeBorder ? CAShapeLayer() : CALayer())
-        if b.superlayer !== layer {
+        let b = boxBorder ?? (shapeBorder ? CAShapeLayer() : BoxPartLayer())
+        let borderMounted = b.superlayer === layer
+        if !borderMounted {
             boxBorder = b
             insertBoxSublayer(b)
         }
-        if b.frame != paintBox { b.frame = paintBox }
+        if b.frame != paintBox {
+            if borderMounted && animateGeometry && !shapeBorder {
+                CATransaction.begin()
+                CATransaction.setDisableActions(false)
+                b.frame = paintBox
+                CATransaction.commit()
+            } else {
+                b.frame = paintBox
+            }
+        }
         if let shape = b as? CAShapeLayer {
             let local = b.bounds
             if shapedRadii {

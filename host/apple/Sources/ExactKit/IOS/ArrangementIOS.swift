@@ -30,7 +30,11 @@ final class ArrangementPaneController: UIViewController {
     }
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        SafeAreaSteps.react(self) { [weak self] in self?.changed() }
+        SafeAreaSteps.react(self) { [weak self] in
+            guard let self else { return }
+            view.setNeedsLayout()
+            changed()
+        }
     }
     /// UIKit hides a pane by taking its controller out of the arrangement and shows it by putting it back, either of which
     /// can leave its sibling's layout, and so the calls above, untouched

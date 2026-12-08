@@ -206,7 +206,7 @@ extension Presenter {
             // A box is drawn past its frame by its reach and ancestor cover (LLP 1123 D13)
             reached = v.reached(place)
             let framed = reached?.frame ?? v.unreachedFrameInParent(at: place)
-            if v.kind == "native", framed.size != v.frame.size, UIView.inheritedAnimationDuration > 0, let natives = session?.natives {
+            if v.kind == "native", framed.size != v.frame.size, Presenter.animationMayBeOpen, let natives = session?.natives {
                 natives.resize(v) { v.frame = framed }
             } else if v.frame != framed {
                 v.frame = framed

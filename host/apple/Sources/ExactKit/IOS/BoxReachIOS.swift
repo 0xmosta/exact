@@ -128,7 +128,10 @@ extension NodeView {
             repositionChildrenForOriginChange(excluding: excludingChildren)
         }
         let isCoveredPastOwn = hasCoverPastOwn
-        if wasCoveredPastOwn != isCoveredPastOwn || (isCoveredPastOwn && oldOwn != ownBox) {
+        let coverPaintStale = isCoveredPastOwn && (oldOwn != ownBox || frameChanged || originChanged
+            || (boxFill != nil && boxFill?.frame != ownBox)
+            || (boxBorder != nil && boxBorder?.frame != ownBox))
+        if wasCoveredPastOwn != isCoveredPastOwn || coverPaintStale {
             refreshPaintForCover()
         }
         return frameChanged
