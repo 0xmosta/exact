@@ -184,6 +184,7 @@ pub(crate) fn emit(
             "listedInput",
             "forgetState",
             "fieldControlSize",
+            "documentScrollBy",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -758,6 +759,7 @@ pub fn plan_graph_entry(
     }
     if let Some(c) = check_platform {
         crate::compat::check_control_size(app, c, [&plan])?;
+        crate::compat::refuse_unrun_commands([&plan], c, target)?;
     }
     crate::web_only::check(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();
@@ -1031,6 +1033,13 @@ fn artifact_graph(
         && exact_runner::uses::field_uses_control_size(plan)
     {
         requires.insert("fieldControlSize".into(), json!(true));
+    }
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
+        && !target.contains("android")
+        && !target.contains("watchos")
+        && exact_runner::uses::runs_document_scroll_by(plan)
+    {
+        requires.insert("documentScrollBy".into(), json!(true));
     }
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));

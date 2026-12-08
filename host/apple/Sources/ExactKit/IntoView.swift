@@ -6,6 +6,7 @@
 // runner's (LLP 1070.000). The scrollers' observers tell the app
 // and a virtualized list's window, as a reader's scroll does.
 import CoreGraphics
+import Foundation
 
 package enum IntoView {
     /// Where a scroller's offset goes on one axis so the target `t0..<t1`
@@ -43,6 +44,14 @@ package enum IntoView {
         let text = { (i: Int) in args.count > i ? args[i] as? String : nil }
         return (text(1) ?? "start", text(2) ?? "nearest")
     }
+    /// Finite CSS-pixel delta for `scrollBy(x, y)` (`Window.scrollBy`, CSSOM View):
+    /// non-finite values arrive from JSON as `NSNull` (or non-finite `Double`) and move 0.
+    static func delta(_ args: [Any], _ index: Int) -> CGFloat {
+        guard args.count > index, let n = args[index] as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID() else { return 0 }
+        let d = n.doubleValue
+        return d.isFinite ? CGFloat(d) : 0
+    }
 }
 
 extension NodeView {
@@ -74,6 +83,23 @@ extension Presenter {
         pageElementAnimation = nil
         let at = clip.bounds.origin
         NSAnimationContext.runAnimationGroup({ context in context.duration = 0; clip.animator().setBoundsOrigin(at) })
+    }
+
+    /// `scrollBy(x, y)` (LLP 1010 §6.5): moves the document viewport by CSS px,
+    /// clamped to its travel (`Window.scrollBy`, CSSOM View). Zero travel moves zero.
+    package func scrollDocumentBy(_ args: [Any]) {
+        cancelFragment()
+        let clip = viewport.contentView
+        cancelPageElementScroll(clip)
+        let dx = IntoView.delta(args, 0), dy = IntoView.delta(args, 1)
+        let r = viewport.scrollRange
+        let current = clip.bounds.origin
+        let to = NSPoint(x: min(max(current.x + dx, r.minX), r.maxX),
+                         y: min(max(current.y + dy, r.minY), r.maxY))
+        guard to != current else { return }
+        NSAnimationContext.runAnimationGroup { c in c.duration = 0; clip.animator().setBoundsOrigin(to) }
+        clip.scroll(to: to)
+        viewport.reflectScrolledClipView(clip)
     }
 
     /// `given`: the node to align, found by its caller (a fragment's, in its route: `Fragment.swift`).
@@ -319,6 +345,31 @@ extension Presenter {
     func canScrollIntoView(_ target: NodeView) -> Bool {
         guard target.window != nil, session?.fillInFlight != true else { return false }
         return groupedLists?.scroller(for: target.id) != nil || target.bounds.width > 0 || target.bounds.height > 0
+    }
+
+    /// `scrollBy(x, y)` (LLP 1010 §6.5): moves the document viewport by CSS px,
+    /// clamped to its travel (`Window.scrollBy`, CSSOM View). Zero travel moves zero.
+    package func scrollDocumentBy(_ args: [Any]) {
+        cancelFragment()
+        let sv: UIScrollView
+        if documentFixed, let route = navigation.activeRouteSurface, let content = route.contentViewport {
+            if route.viewIfLoaded?.window != nil { route.fitContentViewport(in: nil) }
+            sv = content
+        } else {
+            sv = viewport
+        }
+        elementScrolls.cutReveal(sv)
+        let dx = IntoView.delta(args, 0), dy = IntoView.delta(args, 1)
+        let inset = sv.adjustedContentInset
+        let minX = -inset.left, minY = -inset.top
+        let maxX = max(minX, sv.contentSize.width + inset.right - sv.bounds.width)
+        let maxY = max(minY, sv.contentSize.height + inset.bottom - sv.bounds.height)
+        let current = sv.contentOffset
+        let raw = CGPoint(x: min(max(current.x + dx, minX), maxX),
+                          y: min(max(current.y + dy, minY), maxY))
+        let to = PixelGrid.offset(raw, in: sv)
+        guard !PixelGrid.same(to, current, in: sv) else { return }
+        ScrollView.writingOffset { sv.setContentOffset(to, animated: false) }
     }
 
     /// `given`: the node to align, found by its caller (a fragment's, in its route: `Fragment.swift`).

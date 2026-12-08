@@ -1324,6 +1324,7 @@ public final class ExactSession {
                 if name == "cancelReorder", let id = args.first as? String { deliverCommand { [weak self] in self?.presenter.reorders.cancel(id) }; continue }
                 if ["showPopover", "hidePopover", "togglePopover"].contains(name) { deliverCommand { [weak self] in self?.presenter.menus.action(name, args) }; continue }
                 if name == "showModal" || (name == "close" && args.first is String) { let id = args.first as? String ?? ""; deliverCommand { [weak self] in self?.presenter.dialogCommand(name, id) }; continue } // a dialog's, by id (LLP 1115 D6); bare `close()` is the window's
+                if name == "scrollBy", args.count == 2 { deliverCommand { [weak self] in self?.presenter.scrollDocumentBy(args) }; continue }
                 if name == "scrollIntoView" {
                     deliverCommand { [weak self] in self?.presenter.scrollElementIntoView(args) }
                     continue

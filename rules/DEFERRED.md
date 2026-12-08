@@ -3054,13 +3054,12 @@ in source.
 **Admitted (Charlie, 2026-12-05, #2785 item 6; LLP 1010 §6.5, LLP 1101.004 R3):**
 `scrollBy(x, y)` (two numeric arguments, no `id`) scrolls the current window's
 document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does.
-Zero travel accepts the command and moves zero. Both web targets (JS and wasm)
-and painted hosts (Linux, Android, Windows) run it. The terminal (which has no
-page scroller) and watchOS refuse it by name in lowering. iOS, macOS, tvOS and
-watchOS refuse it in `exact-bake` and at boot. The terminal also refuses it at
-boot. In a dev loop a save that adds it reaches an Apple client, which refuses the
-plan at boot. The command neither follows nor releases a `scroll document` with
-`scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple, `scrollTo` and
-document `scrollMetrics` remain deferred.
+Zero travel accepts the command and moves zero. Every graphical host runs it: both
+web targets (JS and wasm), painted hosts (Linux, Android, Windows) and Apple hosts
+(macOS, iOS, tvOS). The terminal (which has no page scroller) and watchOS refuse it
+by name in lowering; watchOS also refuses it in `exact-bake` and the terminal
+refuses it at boot. On the web it neither follows nor releases a `scroll document`
+with `scrollFollowEnd`. Reserved document IDs, `scrollBy(id, x, y)` on Apple,
+`scrollTo` and document `scrollMetrics` remain deferred.
 
 **Admitted (Charlie, 2026-12-06; take waived; #3606; LLP 1016 D4, LLP 1162):** `Request::keepalive()` (Rust module ABI 16, wrapper tag 21) and TypeScript `fetch(url, { keepalive: true })` / `Request.keepalive` (`typescriptRuntime` 27) pass Fetch `keepalive: true` on the web for plain HTTP requests with bodies up to 64 KiB so small teardown beacons can survive page close (with no guaranteed `parse` after teardown), and act as a validated no-op natively where `Runner::must_finish` and `@exact/background-transfer` handle background persistence; streams, `exactBodyFrom`, `exactBodyTo`, non-HTTP work and bodies over 64 KiB are refused.

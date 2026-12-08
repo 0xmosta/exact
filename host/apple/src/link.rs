@@ -717,14 +717,14 @@ impl<D: DataSource> Links<D> {
     }
 }
 
-/// Refuses, each by name, what no Apple host runs or presents: the document
-/// form `scrollBy(x, y)` (LLP 1010 §6.5), written ARIA positions and row
-/// numbers (LLP 1166.001 D3), and `-exact-control-size` on `input type="file"`
-/// or `input type="color"` (LLP 1069.011.001 D8), which a development loop's
-/// generation brings without the bake that refuses them.
+/// Refuses, each by name, what this Apple host does not run or present: the
+/// document form `scrollBy(x, y)` on watchOS (LLP 1010 §6.5), written ARIA
+/// positions and row numbers (LLP 1166.001 D3), and `-exact-control-size` on
+/// `input type="file"` or `input type="color"` (LLP 1069.011.001 D8), which a
+/// development loop's generation brings without the bake that refuses them.
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
-    let scroll = exact_runner::uses::runs_document_scroll_by(plan)
-        .then(|| "`scrollBy(x, y)` is unavailable on Apple hosts".to_string());
+    let scroll = (cfg!(target_os = "watchos") && exact_runner::uses::runs_document_scroll_by(plan))
+        .then(|| "`scrollBy(x, y)` is unavailable on watchOS".to_string());
     let numbers = exact_runner::uses::refuse_aria_numbers(plan, "Apple hosts").err();
     let file_size = exact_runner::uses::file_input_uses_control_size(plan).then(|| {
         "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts".to_string()
@@ -1061,24 +1061,32 @@ mod tests {
     }
 
     #[test]
-    fn document_scroll_by_is_refused_at_apple_boot_while_element_form_boots() {
+    fn document_scroll_by_and_element_form_boot_on_apple() {
         let doc = contract::compile(
-            "component A\n  action down\n    scrollBy(0, 200)\n  view\n    button \"Down\" press=down\n",
+            "component A\n  state zero = 0\n  action down\n    scrollBy(50, 200)\n    scrollBy(1 / zero, 50)\n  view\n    button \"Down\" testId=\"down\" press=down\n",
         )
         .unwrap()
         .encode();
-        let refused = crate::Host::boot(
+        let (mut host, _boot) = crate::Host::boot(
             &doc,
             (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,
             200.,
         )
-        .map(|_| ());
+        .expect("document scrollBy(x, y) must boot on macOS/iOS/tvOS");
+        let k = host.runner().kernel();
+        let button_id = k.node_by_key(k.find_by_test_id("down")[0]).unwrap().id;
+        let batch = host.dispatch_at(button_id, exact_runner::Event::Press, 0.);
         assert!(
-            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("scrollBy(x, y)") && why.contains("Apple hosts")),
-            "{refused:?}"
+            batch.contains(r#"{"op":"command","name":"scrollBy","args":[50,200]"#),
+            "{batch}"
         );
+        assert!(
+            batch.contains(r#"{"op":"command","name":"scrollBy","args":[null,50]"#),
+            "{batch}"
+        );
+
         let elem = contract::compile(
             "component A\n  action down\n    scrollBy(\"port\", 0, 200)\n  view\n    scroll id=\"port\" height=100\n      button \"Down\" press=down\n",
         )
@@ -1095,8 +1103,7 @@ mod tests {
     }
 
     /// A development loop's generation reaches the host without a bake, so
-    /// boot refuses a written ARIA number by name, as the bake would, beside
-    /// any other refusal.
+    /// boot refuses a written ARIA number by name, as the bake would.
     #[test]
     fn a_written_aria_number_is_refused_at_apple_boot() {
         let grid = contract::compile(
@@ -1113,7 +1120,7 @@ mod tests {
         )
         .map(|_| ());
         assert!(
-            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.starts_with("`scrollBy(x, y)` is unavailable on Apple hosts; `aria-rowcount` is unavailable on Apple hosts: a native host presents only a real `table`")),
+            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.starts_with("`aria-rowcount` is unavailable on Apple hosts: a native host presents only a real `table`") && !why.contains("scrollBy(x, y)")),
             "{refused:?}"
         );
     }

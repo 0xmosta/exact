@@ -263,19 +263,20 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
         &dir
     )
     .is_ok());
-    for (p, t, comp_who, set_who, apple_scroll) in [
+    for (p, t, comp_who, set_who, watch_scroll) in [
         ("linux", "x86_64-unknown-linux-gnu", None, "linux", false),
-        ("ios", "aarch64-apple-ios", Some("ios"), "ios", true),
+        ("ios", "aarch64-apple-ios", Some("ios"), "ios", false),
         (
             "macos",
             "aarch64-apple-darwin",
             Some("macos"),
             "macos",
-            true,
+            false,
         ),
-        ("ios", "aarch64-apple-tvos", Some("ios"), "tvos", true),
+        ("ios", "aarch64-apple-tvos", Some("ios"), "tvos", false),
+        ("ios", "aarch64-apple-watchos", Some("ios"), "watchos", true),
         ("windows", "x86_64-pc-windows-gnu", None, "windows", false),
-        ("ios", "aarch64-linux-android", None, "android", true),
+        ("ios", "aarch64-linux-android", None, "android", false),
     ] {
         let err = id(p, t).unwrap_err();
         let comp_ok = match comp_who {
@@ -283,7 +284,7 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
             None => !err.contains("compositionstart"),
         };
         assert!(
-            comp_ok && check_err(set_who, &err) && (err.contains("scrollBy(x, y)") == apple_scroll),
+            comp_ok && check_err(set_who, &err) && (err.contains("scrollBy(x, y)") == watch_scroll),
             "compat {p}/{t}: {err}"
         );
         let inputs = serde_json::json!({"platform": p});
@@ -293,11 +294,13 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
             None => !graph_err.contains("compositionstart"),
         };
         assert!(
-            graph_comp_ok && check_err(set_who, &graph_err),
+            (watch_scroll && graph_err.contains("scrollBy(x, y)"))
+                || (graph_comp_ok && check_err(set_who, &graph_err)),
             "graph {p}/{t}: {graph_err}"
         );
     }
-    // Set positions + `scrollBy(x, y)` without composition handlers still report both Apple refusals together.
+    // Set positions + `scrollBy(x, y)` without composition handlers reports only
+    // the set-position refusal on iOS and both refusals on watchOS.
     std::fs::write(
         &combined_path,
         "component Pair\n  action down\n    scrollBy(0, 200)\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5\n      button \"Down\" press=down\n",
@@ -306,9 +309,15 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
     let pair_err = id("ios", "aarch64-apple-ios").unwrap_err();
     assert!(
         pair_err.contains("ios does not support aria-posinset")
-            && pair_err.contains("scrollBy(x, y)")
-            && pair_err.contains("Apple hosts"),
+            && !pair_err.contains("scrollBy(x, y)"),
         "{pair_err}"
+    );
+    let watch_pair_err = id("ios", "aarch64-apple-watchos").unwrap_err();
+    assert!(
+        watch_pair_err.contains("watchos does not support aria-posinset")
+            && watch_pair_err.contains("scrollBy(x, y)")
+            && watch_pair_err.contains("watchOS"),
+        "{watch_pair_err}"
     );
     let pair_web_android = id("web", "aarch64-linux-android").unwrap();
     assert_eq!(pair_web_android.inputs["platform"], "web");

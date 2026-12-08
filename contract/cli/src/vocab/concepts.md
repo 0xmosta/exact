@@ -102,11 +102,10 @@ component App
 - `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
   `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
   the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
-  painted hosts run both. Terminal and watchOS refuse `scrollBy(x, y)` at compile time.
-  iOS, macOS, tvOS and watchOS refuse it in `exact-bake` and at boot. The terminal
-  also refuses it at boot. In a dev loop an Apple client refuses a plan that adds it
-  by name at boot. `scrollBy(x, y)` neither follows nor releases a `scroll document`
-  with `scrollFollowEnd`.
+  painted hosts run both; macOS, iOS and tvOS run `scrollBy(x, y)`. Terminal and
+  watchOS refuse `scrollBy(x, y)` at compile time; watchOS also refuses it in
+  `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)`
+  neither follows nor releases a `scroll document` with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 

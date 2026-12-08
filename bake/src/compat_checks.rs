@@ -42,13 +42,14 @@ pub(crate) fn check_control_size<'a>(
 pub(crate) fn refuse_unrun_commands<'a>(
     plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
     platform: &str,
+    target: &str,
 ) -> Result<(), String> {
-    if matches!(platform, "ios" | "macos" | "tvos" | "watchos" | "apple")
+    if (platform == "watchos" || target.contains("watchos"))
         && plans
             .into_iter()
             .any(exact_runner::uses::runs_document_scroll_by)
     {
-        return Err("`scrollBy(x, y)` is unavailable on Apple hosts".into());
+        return Err("`scrollBy(x, y)` is unavailable on watchOS".into());
     }
     Ok(())
 }

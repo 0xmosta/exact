@@ -306,7 +306,7 @@ pub(crate) fn compatibility_id_inner(
     let shipped = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
     let has_numbers = match (
         crate::web_only::check(app_dir, Some(requested_platform), target, shipped()),
-        refuse_unrun_commands(shipped(), requested_platform),
+        refuse_unrun_commands(shipped(), requested_platform, target),
     ) {
         (Ok(has_numbers), Ok(())) => has_numbers,
         (Err(a), Err(b)) => return Err(format!("{a}\n{b}")),
@@ -391,6 +391,14 @@ pub(crate) fn compatibility_id_inner(
     // ignores it at boot (LLP 1069.011.001 D8).
     if platform != "web" && shipped().any(exact_runner::uses::field_uses_control_size) {
         compat.inputs["fieldControlSize"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
+    // An Apple binary from before Apple `scrollBy(x, y)` refuses it at boot (LLP 1010 §6.5).
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
+        && !target.contains("watchos")
+        && shipped().any(exact_runner::uses::runs_document_scroll_by)
+    {
+        compat.inputs["documentScrollBy"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
     if !target.contains("watchos") {
