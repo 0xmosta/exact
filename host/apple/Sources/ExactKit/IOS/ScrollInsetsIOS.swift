@@ -173,6 +173,7 @@ package struct ScrollInsetsIOS: Equatable {
         own.rewrite = nil
         own.baseline = nil
         own.written = nil
+        own.clearPendingRewrite()
         if let view = scroll as? ScrollView {
             view.rewriteApplied = nil
             view.implicitRevealRoom = 0
@@ -484,10 +485,13 @@ extension NodeView {
         let sv = state.sv
         guard state.oldReach != reach || sv.frame != scrollFrame else { return }
         moveOrPlace {
-            let nextFrame = scrollFrame
-            if sv.frame != nextFrame { sv.frame = nextFrame }
-            syncScrollCorner()
-            fitScroll()
+            let place = {
+                let nextFrame = self.scrollFrame
+                if sv.frame != nextFrame { sv.frame = nextFrame }
+                self.syncScrollCorner()
+                self.fitScroll()
+            }
+            if let own = sv as? any SafeIndicators { own.suppressingRewrite(place) } else { place() }
         }
     }
 
@@ -568,13 +572,16 @@ extension NodeView {
         return SafeAreaSteps.stepping {
             let sizeBefore = sv.bounds.size, oldReach = reach
             let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
-            if let terms = extras?.scrollTerms {
-                let next = ScrollInsetsIOS.edgeInsets(terms.reach)
-                if reach != next { setReach(next, settleGrouped: false) }
-                else { if !reachGiven { more.reachGiven = true }; placeScroll(sv) }
-            } else {
-                if reach != .zero { setReach(.zero, settleGrouped: false) } else { placeScroll(sv) }
+            let place = {
+                if let terms = self.extras?.scrollTerms {
+                    let next = ScrollInsetsIOS.edgeInsets(terms.reach)
+                    if self.reach != next { self.setReach(next, settleGrouped: false) }
+                    else { if !self.reachGiven { self.more.reachGiven = true }; self.placeScroll(sv) }
+                } else {
+                    if self.reach != .zero { self.setReach(.zero, settleGrouped: false) } else { self.placeScroll(sv) }
+                }
             }
+            if let own = sv as? any SafeIndicators { own.suppressingRewrite(place) } else { place() }
             if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
             return writeTermsInsets(sv, sizeBefore: sizeBefore, oldReach: oldReach, consumedBefore: consumedBefore)
         }

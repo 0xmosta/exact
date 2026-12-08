@@ -111,6 +111,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     var rewrite: (() -> Void)?
     var baseline: ScrollInsetsIOS.Baseline?
     var written: ScrollInsetsIOS.Baseline?
+    var rewriteSuppressionDepth = 0
     private var rewriteOwed = false
     func clearPendingRewrite() { rewriteOwed = false }
     var hasPendingRewrite: Bool { rewriteOwed && rewrite != nil && window != nil }
@@ -134,7 +135,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         marginsDirty = true
         // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does.
         // Margin sync waits for layout too so transient safe-area spikes during search dismissal settle first.
-        if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        if writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
         else if safeAreaInsets.left > 0 || safeAreaInsets.right > 0 || appliedMargins != nil { setNeedsLayout() }
     }
     /// An inset UIKit moves outside a layout of the list reaches the arrangement, as a plain scroller's does
@@ -150,7 +152,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// (`bounds`) and any view no frame has shown are placed (`Presenter.moveOrPlace`): animated, its self-sizing cells
     /// would grow from their estimated size down the list. A list that showed moves its cells with the animation.
     override func layoutSubviews() {
-        if rewriteOwed {
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        if rewriteOwed, rewriteSuppressionDepth == 0 {
             rewriteOwed = false
             rewrite?()
         }

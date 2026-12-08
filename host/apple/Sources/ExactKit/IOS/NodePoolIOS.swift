@@ -283,13 +283,17 @@ final class NodePool {
         guard let sv = list.scroll else { return false }
         #if os(tvOS)
         // tvOS has no refresh control.
-        return !sv.isTracking && !sv.isDragging && !sv.isDecelerating && !presenter.collections.correcting
+        return !sv.scrollsItself && !presenter.collections.correcting
+            && !presenter.collections.animating.contains(list.id)
+            && !list.authoredScrollAnimating && !list.followingEndAnimated
             && presenter.elementScrolls.revealing(sv) == nil
             && sv.zoomScale == 1
             && list.pendingScrollTop == nil && list.pendingScrollLeft == nil
             && sv.layer.animationKeys()?.isEmpty ?? true
         #else
-        return !sv.isTracking && !sv.isDragging && !sv.isDecelerating && !presenter.collections.correcting
+        return !sv.scrollsItself && !presenter.collections.correcting
+            && !presenter.collections.animating.contains(list.id)
+            && !list.authoredScrollAnimating && !list.followingEndAnimated
             && presenter.elementScrolls.revealing(sv) == nil
             && sv.refreshControl?.isRefreshing != true && sv.zoomScale == 1
             && list.pendingScrollTop == nil && list.pendingScrollLeft == nil
@@ -743,27 +747,25 @@ extension NodeView {
     func recycleScroll() {
         guard let sv = scroll else { return }
         afterScrollAnimation = nil
+        if let e = extras { e.afterScrollToken &+= 1 }
         authoredScrollAnimating = false
         presenter?.pinnedRoom.forget(sv, node: self)
         resetScrollSnap()
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil
-        ScrollInsetsIOS.release(sv)
-        sv.setContentOffset(.zero, animated: false)
-        (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
-        (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
+        sv.resetForRecycle()
         presenter?.elementScrolls.forget(sv)
-        sv.contentSize = .zero
-        (sv as? ScrollView)?.contentShift = .zero
         sv.delegate = delegate
         content = .zero
         contentOrigin = .zero
         if let e = extras {
             e.beforeLayoutScroll = nil; e.hiddenScroll = nil; e.followedScroll = nil
+            e.followsEndAfterInteraction = false; e.followingEndAnimated = false; e.authoredScrollUntil = 0
             e.anchoredScrollTop = nil; e.retainedScrollTop = nil; e.lastScrollEvent = []
             e.readingAnchors.removeAll(); e.activeReadingAnchor = nil; e.scrollAnchor = nil
-            e.pendingScrollTop = nil; e.pendingScrollLeft = nil
+            e.pendingScrollTop = nil; e.pendingScrollLeft = nil; e.pendingScrollTransfer = false
+            e.heldSize = nil; e.toTopBegan = nil; e.scrollWritten = nil
             e.lastScrollAsk = 0
             e.scrollTerms = nil; e.keyboardInset = 0; e.scrollOrigin = 0
         }

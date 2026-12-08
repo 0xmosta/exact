@@ -66,6 +66,16 @@ package protocol SafeIndicators: UIScrollView {
     func clearPendingRewrite()
     /// Whether a layout-pass D14 rewrite is queued (`safeAreaInsetsDidChange` fired and layout has not rewritten yet).
     var hasPendingRewrite: Bool { get }
+    /// Depth of active terms reach settlement suppressing nested stale `rewrite?()` calls before `writeTermsInsets`.
+    var rewriteSuppressionDepth: Int { get set }
+}
+
+extension SafeIndicators {
+    package func suppressingRewrite(_ work: () -> Void) {
+        rewriteSuppressionDepth += 1
+        defer { rewriteSuppressionDepth -= 1 }
+        work()
+    }
 }
 
 /// The view a node's scroller holds the node's children in (`NodeView.container`): UIKit lays a scroll view out in each
@@ -177,7 +187,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
-        if rewriteOwed, window != nil { rewriteOwed = false; rewrite?() }
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        if rewriteOwed, window != nil, rewriteSuppressionDepth == 0 { rewriteOwed = false; rewrite?() }
         fitContent() // the port's size may have changed
         SafeAreaSteps.react(self) { [weak self] in self?.settlePort() }
         syncIndicators()
@@ -222,6 +233,12 @@ package class ScrollView: UIScrollView, SafeIndicators {
             CATransaction.commit()
         }
     }
+    /// Depth of active terms reach settlement suppressing nested stale `rewrite?()` calls before `writeTermsInsets`.
+    package var rewriteSuppressionDepth = 0
+    #if DEBUG
+    package var hasPaddingClip: Bool { paddingClip != nil }
+    package var isRewriteOwed: Bool { rewriteOwed }
+    #endif
     /// What the padding edge's mask adds to both indicators' insets on each side: the border's widths while it
     /// masks, else none. It moves as a difference, as the keyboard's and a page band's terms do
     /// (`KeyboardAvoidanceIOS.swift`, `PageEdgesIOS.swift`), so each leaves the others' in place and the insets are
@@ -231,7 +248,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
         didSet {
             guard paddingInset != oldValue else { return }
             guard !writtenWhole else {
-                rewrite?()
+                // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled
+                // `ScrollTerms` and updated `paddingInset` immediately after `syncScrollCorner()`.
+                if rewriteSuppressionDepth == 0 { rewrite?() }
                 return
             }
             let moved = UIEdgeInsets(top: paddingInset.top - oldValue.top, left: paddingInset.left - oldValue.left,
@@ -275,7 +294,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     }
     /// Marks a claimed scroll view to rewrite on its next layout pass (safe-area change or window re-entry).
     package func scheduleRewrite() {
-        guard writtenWhole, rewrite != nil else { return }
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        guard writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0 else { return }
         rewriteOwed = true
         if window != nil { setNeedsLayout() }
     }
@@ -409,6 +429,24 @@ package class ScrollView: UIScrollView, SafeIndicators {
         endContent = nil
         settled = (.zero, .zero)
         restedAtStart = false
+    }
+
+    /// Resets D14, padding-mask, queued-rewrite, and non-D14 inset state before parking in `NodePool` (`recycleScroll`).
+    package func resetForRecycle() {
+        ScrollInsetsIOS.release(self)
+        clearPendingRewrite()
+        suppressingRewrite { clip(toPaddingEdge: nil, inset: .zero) }
+        contentInset = .zero
+        verticalScrollIndicatorInsets = .zero
+        horizontalScrollIndicatorInsets = .zero
+        contentInsetAdjustmentBehavior = .never
+        automaticallyAdjustsScrollIndicatorInsets = true
+        setContentOffset(.zero, animated: false)
+        clampedLeft = nil
+        forgetEnd()
+        contentSize = .zero
+        contentShift = .zero
+        implicitRevealRoom = 0
     }
 
     /// Judges whether the port rests at its content's end, only while its geometry is as last kept or the scroll view

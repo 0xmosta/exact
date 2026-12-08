@@ -727,18 +727,19 @@ package final class OwnerBlocks {
                         noteCoverDirty(v.id)
                     }
                 }
+                let suppressed = prepared.compactMap { $0.state.sv as? any SafeIndicators }
+                for own in suppressed { own.rewriteSuppressionDepth += 1; own.clearPendingRewrite() }
                 let movedFrames = syncCovers()
                 for (v, state) in prepared { v.placePreparedScroll(state) }
                 // Flush UIKit's safe-area propagation only when a covering view's own `frame`
                 // actually changed (not on steady bar-scroll frames where `frame` stays motionless).
                 if !movedFrames.isEmpty {
-                    for (_, state) in prepared { (state.sv as? any SafeIndicators)?.clearPendingRewrite() }
                     for node in movedFrames where node.window != nil {
                         node.setNeedsLayout()
                         node.layoutIfNeeded()
                     }
-                    for (_, state) in prepared { (state.sv as? any SafeIndicators)?.clearPendingRewrite() }
                 }
+                for own in suppressed { own.rewriteSuppressionDepth -= 1; own.clearPendingRewrite() }
                 for (v, state) in prepared { v.finishTerms(state) }
             }
             let movedFrames = syncCovers()
