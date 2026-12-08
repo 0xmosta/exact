@@ -7807,11 +7807,11 @@ lifts the toolbar onto them and `resizes-content` ends the page there. Because i
 the authored row without painting a full-width strip of its own, author a floating glass
 capsule directly inside it (for example a transparent toolbar holding a pill with
 `backgroundMaterial="glass"` and `border-radius`).
-On iOS a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
+On iOS and Android a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
 and the composer go down together under the finger. Unsaid it is 0, as in UIKit and
-SwiftUI; Android and the web read no padding.
+SwiftUI; the web reads no padding.
 Besides `"on-drag"` and `"interactive"`, a scroller's `keyboardDismissMode` takes
 `"on-drag-with-accessory"` and `"interactive-with-accessory"`, UIKit's accessory modes
 on iOS; Android reads them as `"on-drag"` and `"interactive"`.
@@ -9572,10 +9572,12 @@ where its corners are square, no ancestor clips or scrolls it, and nothing scale
 or rotates it. Layout and `env()` do not change, and under `cover` there is nothing to
 reach.
 
-On the web a route's bar pads its top by the route's top inset, so its title and Back
-clear the status bar under `viewport-fit="cover"`; `padding` or `padding-top` on its
-`header` replaces that padding. The bar pads by no inset on a route that says
-`navigationBar="none"` or that the browser shows as a popover.
+On the web a route's bar pads its top by the route's top inset and its sides by
+`max(16px, var(--exact-safe-area-inset-left/right))`, so its title and Back
+clear the status bar and side bands under `viewport-fit="cover"`; `padding` or
+`padding-top` on its `header` replaces that padding. The bar pads by no top inset
+on a route that says `navigationBar="none"`, that is nested below an opaque outer
+bar, or that the browser shows as a popover.
 What follows a transparent bar reads the bar's height, which holds that inset.
 
 Use `var(--exact-bar-inset-start)` and `var(--exact-bar-inset-end)` for the width of navigation beside the route. The reading box’s direction determines start and end. On iPad a tab sidebar beside the route counts, and on iPhone Duo a visible tab rail counts, even when it occupies the device’s side inset. A side without a bar reads `0px`, as do both sides on other hosts. A split column reads the bar on the edge it adjoins. A drawer over the route and a sheet’s own margin contribute zero.
@@ -9682,6 +9684,13 @@ picture under the bar:
   and its text rests below the bar. On the route alone, the scroller still insets its
   content by the bar. `navigationBar="transparent"` does the same and also hides the
   bar's background until the content scrolls under it.
+- To adjust a native scroller's insets or indicators directly (LLP 1123 D14), write
+  `-exact-scroll-content-inset` (1–4 signed lengths), `-exact-scroll-inset-adjustment`
+  (`automatic | scrollable-axes | always | never`),
+  `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`
+  (1–4 signed lengths), and `-exact-scroll-indicator-adjustment` (`auto | none`, where
+  `auto` adds the edge's occupied depth and `none` uses only the authored indicator
+  insets).
 
 To know the area a box drawn across the whole route covers, measure that box
 with `resize=<action>` (as `resize=fit` below), not the route or
