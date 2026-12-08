@@ -565,6 +565,7 @@ impl<D: DataSource> Host<D> {
         }
         let env = self.runner.kernel().env_of(id);
         let (style, _skipped) = style::style_json_for(&node, &env);
+        let overflow_transform = layout::scroll_overflow::has_overflow_transform(&node);
         let handlers: Vec<&str> = events.iter().copied().filter_map(handler_name).collect();
         if let Some(drag) = self.turn.drag {
             if handlers.contains(&"heightrelease") {
@@ -581,7 +582,7 @@ impl<D: DataSource> Host<D> {
             }
         }
         let style = self.style_texts.share(style);
-        let mirror = if let Some(old) = old.filter(|m| m.kind == Some(kind)) {
+        let mut mirror = if let Some(old) = old.filter(|m| m.kind == Some(kind)) {
             let mut retained = old.clone();
             retained.update_props(id, props, batch);
             if retained.style != style {
@@ -604,6 +605,7 @@ impl<D: DataSource> Host<D> {
                 ..Mirror::default()
             }
         };
+        mirror.overflow_transform = overflow_transform;
         self.mirror.insert(id, Box::new(mirror));
         self.keys.insert(key, id);
     }
@@ -652,6 +654,7 @@ impl<D: DataSource> Host<D> {
             return;
         }
         self.queue_layout(id);
+        self.note_overflow_transform(id);
         if self.flat.nodes.contains(&id) {
             return;
         }
@@ -791,6 +794,11 @@ impl<D: DataSource> Host<D> {
                 .flat_map(|m| m.children.iter().copied())
                 .collect();
             self.queue_layout(id);
+            // A child that arrived or left, a `portal`'s included, can carry
+            // a transform's overflow into or out of the scrollers above.
+            if self.runner.kernel().has_overflow_transform() {
+                self.queue_ancestor_scrollers(id);
+            }
             for child in &children {
                 // A child this batch creates was queued at its create, and so
                 // was each node under it: walking its subtree again from every

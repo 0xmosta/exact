@@ -4746,8 +4746,7 @@
       "codec": "transform",
       "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
       "hosts": [
-        { "host": "ios", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Apple hosts yet (expo/exact#3322, LLP 1055.000 D5)" },
-        { "host": "macos", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Apple hosts yet (expo/exact#3322, LLP 1055.000 D5)" },
+        { "host": "macos", "on": "box", "fidelity": "best-effort", "why": "an `iframe`, and a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw upright: AppKit places the web view and the glass by view geometry, which cannot shear (a glass the list turns or mirrors stays where layout put it, as with `rotate`; LLP 1055.000 D5)" },
         { "host": "android", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Android yet (expo/exact#3322, LLP 1055.000 D5)" }
       ],
       "cold": true

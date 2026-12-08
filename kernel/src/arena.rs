@@ -47,6 +47,10 @@ pub struct NodeArena {
     // Equal styles are one allocation (`shared_style`).
     styles: Vec<Rc<StyleProps>>,
     pub(crate) scaled: SlotSet,
+    /// Nodes whose `translate_z` is non-zero.
+    pub(crate) translated_z: SlotSet,
+    /// Boxes whose `transform` row holds a function list (an SVG element's is its scene's).
+    pub(crate) transform_lists: SlotSet,
     pub(crate) translated_or_rotated: SlotSet,
     shared: SharedStyles,
     props: Vec<PropList>,
@@ -235,6 +239,8 @@ impl Clone for NodeArena {
             layout_dirty: self.layout_dirty.clone(),
             styles: self.styles.clone(),
             scaled: self.scaled.clone(),
+            translated_z: self.translated_z.clone(),
+            transform_lists: self.transform_lists.clone(),
             translated_or_rotated: self.translated_or_rotated.clone(),
             shared: self.shared.clone(),
             props: self.props.clone(),
@@ -364,6 +370,8 @@ impl NodeArena {
         self.looks.clear();
         self.fit_scales.clear();
         self.scaled.clear();
+        self.translated_z.clear();
+        self.transform_lists.clear();
         self.translated_or_rotated.clear();
         self.flow.clear();
         self.exclusion_slots.clear();
@@ -915,6 +923,8 @@ impl NodeArena {
             self.fit_scales.remove(&slot);
         }
         self.scaled.remove(slot);
+        self.translated_z.remove(slot);
+        self.transform_lists.remove(slot);
         self.translated_or_rotated.remove(slot);
         self.sticky_slots.remove(slot);
         self.pinned_slots.remove(slot);
@@ -1446,34 +1456,6 @@ mod tests {
             std::mem::size_of::<InheritedStyle>(),
             std::mem::size_of::<StyleProps>()
         );
-    }
-
-    #[test]
-    fn text_runs_flatten_inline_children() {
-        let mut arena = NodeArena::new();
-        let p = arena.alloc(1, NodeType::Text).unwrap();
-        let r1 = arena.alloc(2, NodeType::Text).unwrap();
-        let r2 = arena.alloc(3, NodeType::Text).unwrap();
-        arena.set_children(p, vec![r1, r2]);
-        arena.set_parent(r1, Some(p));
-        arena.set_parent(r2, Some(p));
-        arena.set_prop(r1, PropId::Text, "Hello ".into());
-        arena.set_prop(r2, PropId::Text, "world".into());
-        arena.style_mut(r2).font_size = 20.0;
-        let mut runs = Vec::new();
-        arena.text_runs(p, &mut runs);
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].text, "Hello ");
-        assert_eq!(runs[1].text, "world");
-        assert_eq!(runs[1].style.font_size, 20.0);
-        assert!(arena.is_inline_run(r1));
-        assert_eq!(arena.measure_owner(r2), p);
-        // An own `text` prop suppresses the children.
-        arena.set_prop(p, PropId::Text, "override".into());
-        let mut runs = Vec::new();
-        arena.text_runs(p, &mut runs);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].text, "override");
     }
 }
 

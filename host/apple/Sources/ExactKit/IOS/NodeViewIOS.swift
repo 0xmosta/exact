@@ -967,8 +967,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // UIKit's conversion already carries a box in space through its
         // plane (LLP 1077 D8); a hidden back face is the host's to refuse.
         if placedAncestor?.placementHidden == true || hidesBack() || presenter?.navigation.searchCovers(self) == true { return nil }
-        let matrix = layer.transform
-        if CATransform3DIsAffine(matrix), matrix.m11 * matrix.m22 - matrix.m12 * matrix.m21 == 0 { return nil }
+        if isSingularTransformLayer { return nil }
         if let clip = presentedClipPath, !clip.contains(point, using: clipRule) { return nil }
         if !fragmentHit(point) { return nil }
         if props["swipeIndicator"] == "true" { return nil }
@@ -1243,7 +1242,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if textArea != nil { styleTextArea() }
         if field != nil { applyFieldStyle() }
         if focusVisible, old["outline_style"] != s["outline_style"] { showFocusRing(true) } // LLP 1104 D6
-        if s["transform_origin"] != origin { applyTransform() }
+        if s["transform_origin"] != origin || s["transform_box"] != old["transform_box"] || s["transform"] != old["transform"] { applyTransform() }
         applySpace(changedFrom: old)
         decorationChanged(from: old)
         setNeedsDisplay()

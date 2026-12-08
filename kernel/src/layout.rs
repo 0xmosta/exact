@@ -365,6 +365,11 @@ impl LayoutTree {
         self.taffy.grid_origin(node)
     }
 
+    /// A scroll container's padded in-flow bounds in its padding box's frame (patch 101).
+    pub(crate) fn inflow_bounds(&self, node: NodeId) -> Option<taffy::geometry::Rect<f32>> {
+        self.taffy.inflow_bounds(node)
+    }
+
     /// An empty tree. It lays out a grid once [`link_grid_layout`] has run.
     pub fn new() -> Self {
         // Frames are CSS pixel geometry, not a host's raster grid. Rounding

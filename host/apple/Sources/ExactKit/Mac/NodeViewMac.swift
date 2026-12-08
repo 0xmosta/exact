@@ -124,6 +124,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 presenter?.session?.rasters?.destinationsChanged(under: self)
             } else if hidden && !wasHidden { presenter?.session?.rasters?.leftScreen() }
             if shadowStand != nil { followShadowStand() }
+            if backdropStand != nil { followBackdropStand() }
         }
     }
     package var clipPath: CGPath?, clipRule = CGPathFillRule.winding
@@ -186,6 +187,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var materialView: NSView?
     /// Where a grouped glass's transform animations play (`GlassGeometryMac.swift`).
     var glassFollower: GlassFollower?
+    /// Whether the layer last cancelled an ancestor's transform its grouped
+    /// glass took into its geometry (`applyGlassPress`), so the glass is placed
+    /// again once that ancestor no longer transforms it (`GlassGroup.swift`).
+    var glassCancelsAncestor = false
     var layerOwnsTransform = false
     /// The backdrop blur's σ and mirrored box as last set (`Backdrop.swift`).
     var backdropDrawn: BackdropDrawn?
@@ -203,10 +208,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package var video: (any VideoPlaying)?
     package var web: NSView? {
         didSet {
-            if web !== oldValue {
-                if web != nil { presenter?.webNodes.insert(id) } else { presenter?.webNodes.remove(id) }
-                placeWeb()
-            }
+            guard web !== oldValue else { return }
+            if web != nil { presenter?.webNodes.insert(id) } else { presenter?.webNodes.remove(id) }
+            placeWeb()
+            applyTransform()
+            if hasBoxFilter { renderFilter() }
+            if let p = presenter, !p.applying, !p.resetting, isDescendant(of: p.root) { p.fitDocument() }
         }
     }
     /// A canvas node's Metal layer (LLP 1009).
@@ -726,10 +733,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         NodeView.hitDepth += 1
         if NodeView.hitDepth == 1 { NodeView.hitInert = [:] }
         defer { NodeView.hitDepth -= 1; if NodeView.hitDepth == 0 { NodeView.hitInert = nil } }
-        guard !inert, !held, !isHiddenOrHasHiddenAncestor, placedAncestor?.placementHidden != true, let point = spaceHit(point) else { return nil }
+        guard !inert, !held, !isHiddenOrHasHiddenAncestor, placedAncestor?.placementHidden != true, !hasSingularTransform, let point = spaceHit(point) else { return nil }
         let local = convert(point, from: superview)
         if let area = rowBezelHitRect, !area.contains(local) { return nil }
-        if let clip = presentedClipPath, !clip.contains(local, using: clipRule) { return nil }
+        let clipLocal = frameHolder.map { $0.convert(local, from: self) } ?? local
+        if let clip = presentedClipPath, !clip.contains(clipLocal, using: clipRule) { return nil }
         if !fragmentHit(local) { return nil }
         if isSurfaceControl, !cssVisibilityHidden, hitBounds.contains(local) { return self }
         if let geometry = glassGeometry {
@@ -741,6 +749,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 return refusesOwnHit(self, local: unmapped) ? nil : self
             }
             return nil
+        }
+        if let holder = frameHolder {
+            guard let hit = holder.hitTest(local) else { return nil }
+            let resolved = hit === holder || hit === holder.clipView ? self : hit
+            return refusesOwnHit(resolved, local: holder.convert(local, from: self)) ? nil : resolved
         }
         func ordinary() -> NSView? {
             let found = raisedHit(super.hitTest(point), point) ?? overflowHit(point) ?? scrollReachHit(point) ?? slopHit(point) ?? svgOverflowHit(local)
@@ -814,30 +827,6 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         return win.convertToScreen(drawnRect(laidOutBox))
     }
 
-    /// Whether this view draws in the dark appearance. The **owning view's**
-    /// appearance, not `NSAppearance.currentDrawing()`: `currentDrawing()`
-    /// names whatever is drawing at that instant, and colours are not all
-    /// applied inside a draw — a field's `textColor` is assigned in
-    /// `applyStyle`. @ref LLP 1034 D2
-    package var drawsDark: Bool {
-        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    }
-
-    /// The four channels a colour row carries, resolved. A fixed colour is
-    /// the four; a `light-dark()` pair is two fours and this picks one
-    /// (LLP 1034 D1). Anything else is not a colour.
-    package func channels(_ key: String, dark: Bool? = nil) -> [Double]? {
-        style[key].flatMap { $0.channels(dark: dark ?? drawsDark, contrast: drawsHighContrast, elevated: window is SheetWindow, tint: ownTint(for: $0)) }
-    }
-
-    /// Whether any colour on this node is a pair — what says an appearance
-    /// change is something to this view rather than nothing. A paragraph
-    /// with no `text_color` row counts: its ink is the canvas text's (`paragraphSpec`).
-    var hasSchemeColor: Bool {
-        style.values.contains { $0.isSchemeColor || $0.isSchemeGradient || $0.containsSystemColor }
-            || (isParagraph && (style["text_color"] ?? .null) == .null)
-    }
-
     /// Cached text and colours assigned outside a draw must be resolved again.
     /// Inline nodes have no native appearance callback; invalidate their owner too.
     /// @ref LLP 1034 D2
@@ -850,26 +839,6 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // A path icon's fill is a resolved colour; an image view resolved its tint as it drew.
         tintIconShape()
         reapplyColors(repaintNode: hasSchemeColor || fieldGround != nil || inlineText.contains(where: { $0.hasSchemeColor }))
-    }
-    /// A system colour changed under this view (the accent, LLP 1095 D5):
-    /// what it resolved is applied again, as for an appearance change; an
-    /// untinted symbol follows the accent, so it counts too.
-    func systemColorsChanged() {
-        presenter?.navigation.stackSplit.recolor(self)
-        reapplyColors(repaintNode: hasSchemeColor || hasSymbolLeaf || inlineText.contains(where: { $0.hasSchemeColor }))
-    }
-    func reapplyColors(repaintNode: Bool = true) {
-        if repaintNode {
-            paragraphOwner.invalidateText()
-            paragraphOwner.needsDisplay = true
-            applyStyle(style)
-            needsDisplay = true
-        }
-        presenter?.controls.appearanceChanged(self)
-    }
-    package func number(_ key: String, _ fallback: CGFloat = 0) -> CGFloat {
-        if let n = style[key]?.number { return CGFloat(n) }
-        return fallback
     }
 
     /// The field for an input: `NSSecureTextField` for `type="password"`
@@ -1063,7 +1032,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if old["color_scheme"] != s["color_scheme"] { applyColorScheme() }
         if old["accent_color"] != s["accent_color"] { accentChanged() }
         if old["outline_style"] != s["outline_style"], focusVisible { noteFocusRingMaskChanged() } // LLP 1104 D6
-        if s["transform_origin"] != origin { applyTransform() }
+        if s["transform_origin"] != origin || s["transform_box"] != old["transform_box"] || s["transform"] != old["transform"] { applyTransform() }
         applySpace(changedFrom: old)
         if kind == "svg",
            old["cursor"] != s["cursor"] || old["overflow_x"] != s["overflow_x"]
@@ -1193,43 +1162,57 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
         updateMaterial()
         needsDisplay = true
+        frameHolder?.markContentNeedsDisplay()
+        if hasBoxFilter, frameHolder != nil, presenter?.applying != true { renderFilter() }
     }
 
     /// CSS `filter` (LLP 1055.000 D14): the box shows through a filtered
     /// picture (`BoxFilter`), drawn again when what it shows changes.
     package private(set) var boxFilter: (any BoxFilterEffect)?
     var hasBoxFilter: Bool { boxFilter != nil }
+    private var filterLayer: CALayer? { frameHolder?.layer ?? layer }
     func applyFilter() {
         // A node with no filter makes no BoxFilter to learn so (three layers
         // per styled node otherwise; iOS's 50e9abf6e).
         guard boxFilter != nil || style["filter"] != nil else { return }
         guard let f = boxFilter ?? BoxFilterLink.make?() else { return }
+        let wasFiltered = boxFilter != nil
         if f.set(style["filter"]) {
             boxFilter = f
-            layer?.mask = f.hide
+            if !wasFiltered, frameHolder != nil { syncShadowClip(); applyBoxLayer(); applyShadow() }
+            let target = filterLayer
+            target?.mask = f.hide
+            if target !== layer, layer?.mask === f.hide { layer?.mask = nil }
             presenter?.boxFilters?.add(self) { [weak self] in self?.renderFilter(fresh: $0) }
             renderFilter()
         } else if let f = boxFilter {
             f.remove()
             boxFilter = nil
+            if layer?.mask === f.hide { layer?.mask = nil }
+            if frameHolder?.layer?.mask === f.hide { frameHolder?.layer?.mask = nil }
             presenter?.boxFilters?.remove(self)
+            if frameHolder != nil { syncShadowClip(); applyBoxLayer(); applyShadow() }
             applyBoxMask()
         }
     }
 
     func renderFilter(fresh: Bool = true) {
         defer { overflowClipGeometryChanged() }
-        guard let f = boxFilter, let layer else { return }
+        guard let f = boxFilter, let target = filterLayer else { return }
         guard superview != nil else { f.remove(); return }
+        if !Capture.capturing, presenter?.applying != true {
+            if target.superlayer == nil || frameHolder?.clipView?.layer?.superlayer == nil { window?.displayIfNeeded() }
+            frameHolder?.displayIfNeeded()
+        }
         // The picture renders the layer as it stands: a box that is layer
         // properties (`BoxLayerMac.swift`) gets them now, not at the next
         // display, so a new filtered box is not pictured empty.
         if layerBoxEligible, !Capture.capturing { applyLayerPaint() }
-        setPaintPosition(paintZPosition)
-        f.render(layer, clip: resolvedClipMask(), scale: pixelScale ?? 2, dark: drawsDark,
+        f.render(target, clip: resolvedClipMask(), scale: pixelScale ?? 2, dark: drawsDark,
                  node: id, fresh: fresh, shown: window == nil || !visibleRect.isEmpty) { [weak self] in
             if let self { overflowClipGeometryChanged(); presenter?.boxFilters?.landed(self) }
         }
+        setPaintPosition(paintZPosition)
     }
 
     package override func viewWillMove(toSuperview newSuperview: NSView?) {
@@ -1266,6 +1249,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         super.setFrameOrigin(newOrigin)
         if moved { overflowClipGeometryChanged() }
         if moved, !backdropOperations.isEmpty { applyBackdrop() }
+        if moved, let groups = presenter?.glassGroups, groups.groups.count > 0 {
+            if materialView != nil, hasGlassAncestorTransform { applyTransform() }
+            for node in groups.glass.allObjects where node !== self && node.isDescendant(of: self) && node.hasGlassAncestorTransform {
+                node.applyTransform()
+            }
+        }
     }
 
     /// Clips and corner radii resolve after layout supplies the new size.
@@ -1277,12 +1266,13 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if let row = parentNode, row.style["appearance"] != nil { row.needsLayout = true } // its bezel (FormRowsMac.swift)
         if focusVisible { noteFocusRingMaskChanged() } // the ring follows the box
         layerPaintCache = nil
-        if hasBoxPaint || clipsToBounds || clipBox != nil || scroll != nil { applyClipRadius() } // a scroller's corner is its scroll view's
+        if hasBoxPaint || clipsToBounds || clipBox != nil || scroll != nil || frameHolder != nil { applyClipRadius() } // a scroller's corner is its scroll view's
         syncEllipticalClip()
         if materialView != nil { sizeMaterial() }
         if !backdropOperations.isEmpty { applyBackdrop() }
         // Border, gradient and image sublayers follow the new size.
         if layerBoxEligible && (hasBoxPaint || kind == "image") { needsDisplay = true }
+        if let holder = frameHolder, hasBoxPaint { holder.markContentNeedsDisplay() }
     }
 
     package override func viewDidMoveToWindow() {
@@ -1295,6 +1285,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             presenter?.session?.rasters?.destinationsChanged(under: self)
             retint()
             if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
+            if let holder = frameHolder, hasBoxPaint { holder.markContentNeedsDisplay() }
             if web != nil { syncWebObscured() }
             if kind == "native", let terms = presenter?.ownerTerms.nativeTerms[id] { presenter?.session?.natives.syncSafeArea(self, terms: terms) }
         } else { presenter?.session?.rasters?.leftScreen() }
@@ -1315,6 +1306,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         } // raster and line boxes: the display's pixels
         // A border's device pixels follow the scale (`BoxLayerMac.swift`).
         if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
+        if let holder = frameHolder, hasBoxPaint { holder.markContentNeedsDisplay() }
     }
 
     package override func layout() {
@@ -1378,20 +1370,20 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // batch — no image, no timer, no motion — would never load it
         // (found by the readback fixture, LLP 1014).
         if presenter?.views[id] === self { firstDraw?.drawn() }
-        if !cssVisibilityHidden, shadowStand == nil, let ctx = NSGraphicsContext.current?.cgContext { drawCapturedShadow(ctx) }
+        if !cssVisibilityHidden, frameHolder == nil, shadowStand == nil, let ctx = NSGraphicsContext.current?.cgContext { drawCapturedShadow(ctx) }
         // What the layer shows (`BoxLayerMac.swift`) is not painted again,
         // nor into a capture where the capture shows the layer's paint as
         // the window does (`captureShowsLayerPaint`).
         let layerPaint = layerBoxEligible && (!Capture.capturing || captureShowsLayerPaint)
         if layerPaint, !Capture.capturing { applyLayerPaint() }
-        let paintsBox = hasBoxPaint && (!layerPaint || boxNeedsDraw) && !cssVisibilityHidden
+        let paintsBox = hasBoxPaint && frameHolder == nil && (!layerPaint || boxNeedsDraw) && !cssVisibilityHidden
         let box = ownBox
         let rounded = cornerRadii(in: box).contains { $0 > 0 }
         // The box's outline only where something is painted through it.
         lazy var path = roundedPath(in: box)
         // A layout transition's size shows the surface on its own layer.
         if paintsBox, materialContent == nil { drawBackground(path, rounded: rounded) }
-        if !cssVisibilityHidden, let ctx = NSGraphicsContext.current?.cgContext { drawCapturedInsetShadow(ctx) }
+        if !cssVisibilityHidden, frameHolder == nil, let ctx = NSGraphicsContext.current?.cgContext { drawCapturedInsetShadow(ctx) }
         if paintsBox, materialContent == nil { drawBoxBorder() }
         if !cssVisibilityHidden, kind == "image", !hasSymbolLeaf, flightLook == nil || imageLayer == nil, !(layerBoxEligible && !Capture.capturing && imageLayer != nil), let bitmap = raster?.image {
             // CSS object-fit over the content box (the frame inside border
@@ -1423,7 +1415,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 drawParagraphFragments(ctx, paragraph: paragraph, spec: spec, dirty: textDirty)
             }
         }
-        if !cssVisibilityHidden, Capture.capturing, let picture = Capture.web[ObjectIdentifier(self)] {
+        if !cssVisibilityHidden, Capture.capturing, frameHolder == nil, let picture = Capture.web[ObjectIdentifier(self)] {
             // Remote WebKit layers supply their own picture for this capture
             // turn, at the node's normal hierarchy position (@ref LLP 1020 D4).
             picture.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

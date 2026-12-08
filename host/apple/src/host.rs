@@ -225,6 +225,7 @@ pub(crate) struct Mirror {
     /// Whether the block is the kernel's (a popover's, the viewport): a
     /// host that gives the popover its own is sent the used size again.
     implied: bool,
+    overflow_transform: bool,
 }
 
 /// What a source's `captureCanvas` is answered with where canvases are not

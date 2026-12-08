@@ -10,12 +10,13 @@ pub(super) mod closed;
 mod inert_commit_tests;
 #[path = "scroll_overflow.rs"]
 pub(crate) mod scroll_overflow;
+pub(super) use scroll_overflow::document_extent;
+use scroll_overflow::emits_document_extent;
 #[path = "separator.rs"]
 pub(super) mod separator;
 #[cfg(test)]
 #[path = "layout_slack_tests.rs"]
 mod slack_tests;
-use scroll_overflow::scaled_content;
 
 /// The props `emit_layout` derives from a node's layout, not its author's.
 pub(super) const DERIVED_PROPS: [&str; 9] = [
@@ -197,6 +198,7 @@ impl<D: DataSource> Host<D> {
             !receipt.updated.is_empty() || !receipt.flow_changed.is_empty();
         self.pending_layout
             .extend(receipt.updated.iter().chain(&receipt.flow_changed).copied());
+        self.queue_transformed_scrollers(receipt.updated.iter().copied());
         self.pending_restyle
             .extend(receipt.restyled.iter().copied());
         self.svg
@@ -452,7 +454,11 @@ impl<D: DataSource> Host<D> {
             let rel = relative(node.frame, parent);
             let overflow = style::effective_overflow(&node);
             visited = true;
-            let content = (overflow != (Overflow::Visible, Overflow::Visible))
+            let root_extent = node.parent.is_none()
+                && node.props.str(PropId::SemanticTag) != Some("dialog")
+                && node.props.str(PropId::Popover).is_none()
+                && emits_document_extent(overflow);
+            let content = (!root_extent && overflow != (Overflow::Visible, Overflow::Visible))
                 .then(|| content_extent(&node, kernel));
             if node.node_type == NodeType::TextInput {
                 for (name, hint) in [
@@ -702,10 +708,11 @@ impl<D: DataSource> Host<D> {
 }
 
 impl<D: DataSource> Host<D> {
-    /// Each root that does not clip publishes its `document_extent` as its
-    /// content, which the presenter's document scrolls: measured whenever
-    /// anything was laid out anew, since a box deep below a root may have
-    /// moved without the root.
+    /// Each root that leaves at least one axis visible (neither scrolling nor
+    /// clipping both axes) publishes its `document_extent` as its content,
+    /// which the presenter's document scrolls: measured whenever anything was
+    /// laid out anew, since a box deep below a root may have moved without the
+    /// root.
     fn emit_extents(&mut self, laid_out: bool, batch: &mut Batch) {
         if !laid_out && !self.layout_withheld {
             return;
@@ -719,12 +726,12 @@ impl<D: DataSource> Host<D> {
             .filter(|n| {
                 n.props.str(PropId::SemanticTag) != Some("dialog")
                     && n.props.str(PropId::Popover).is_none()
-                    && style::effective_overflow(n) == (Overflow::Visible, Overflow::Visible)
+                    && emits_document_extent(style::effective_overflow(n))
             })
             .map(|n| (n.id, document_extent(&n, kernel)))
             .collect();
-        for (id, (w, h)) in extents {
-            let c = (0.0, 0.0, w, h);
+        for (id, [x0, y0, x1, y1]) in extents {
+            let c = (x0, y0, x1 - x0, y1 - y0);
             let m = self.mirror.entry(id).or_default();
             if self.layout_withheld || m.content != Some(c) {
                 m.content = Some(c);
@@ -791,44 +798,6 @@ pub(super) fn published_content_box(
             padding: Some(padding),
         },
     )
-}
-
-/// What a root that does not clip adds to the document: its border box and
-/// every laid-out box below it, down to a box that clips or scrolls (whose
-/// own box counts, not what it holds), as a browser's viewport scrolls the
-/// root element's overflow (CSS Overflow 3 §2.2). The root's end padding is
-/// not added: the viewport is the scroll container, not the root. A box in
-/// another containing block, the top layer, an `svg`'s inside and the head
-/// are elsewhere. Scaled descendants include their transformed overflow and
-/// original border boxes. The presenter projects the root's own transform.
-pub(super) fn document_extent(root: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
-    if let Some(size) = scaled_content(root, kernel, false) {
-        return size;
-    }
-    let (x0, y0) = (root.frame.x, root.frame.y);
-    let (mut w, mut h) = (root.frame.width, root.frame.height);
-    let mut below = root.children();
-    while let Some(id) = below.pop() {
-        let Some(c) = kernel.node(id) else { continue };
-        let elsewhere = kernel.host_block(id).is_some()
-            || c.fixed_containing_block() == Some(exact_kernel::FixedContainingBlock::Viewport)
-            || c.node_type.is_svg_element()
-            || c.node_type.is_metadata()
-            || c.props.str(PropId::SemanticTag) == Some("dialog")
-            || c.props.str(PropId::Popover).is_some();
-        if elsewhere {
-            continue;
-        }
-        // An empty box adds nothing, as Chromium's rectangle union skips one; what it holds may.
-        if c.frame.width > 0.0 && c.frame.height > 0.0 {
-            w = w.max(c.frame.x - x0 + c.frame.width);
-            h = h.max(c.frame.y - y0 + c.frame.height);
-        }
-        if style::effective_overflow(&c) == (Overflow::Visible, Overflow::Visible) {
-            below.extend(c.children());
-        }
-    }
-    (w, h)
 }
 
 #[cfg(test)]

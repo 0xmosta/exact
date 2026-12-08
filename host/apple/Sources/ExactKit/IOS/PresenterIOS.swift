@@ -370,10 +370,8 @@ package final class Presenter {
     func fitDocument() {
         let m = pageMargins; var size = viewportSize
         for r in root.subviews {
-            let v = r as? NodeView, extent = v.flatMap { $0.scrollView == nil && !$0.overflowClips && !$0.isHidden ? $0.content : nil }
-            let reach = extent.flatMap { _ in v?.documentOverflow(in: root) } ?? .zero
-            let placed = v?.placedFrame ?? r.frame
-            size = CGSize(width: max(size.width, placed.maxX, reach.maxX), height: max(size.height, placed.maxY, reach.maxY))
+            let reach = (r as? NodeView)?.documentReach(in: root) ?? r.frame
+            if !reach.isNull { size = CGSize(width: max(size.width, reach.maxX), height: max(size.height, reach.maxY)) }
         }
         let frame = CGRect(origin: CGPoint(x: m.left, y: m.top), size: size)
         if root.frame != frame { root.frame = frame }

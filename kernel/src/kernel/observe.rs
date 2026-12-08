@@ -201,11 +201,11 @@ impl Observations {
         self.scroll_max_cache.get_mut().1.clear();
     }
 
-    /// `scroll_extent::scroll_max(arena, slot, x)`, floored at 0 as every host floors its content
-    /// to the scrollport, measured at most once per `(slot, x)` per settled layout and measured
-    /// again after any document commit (`clear_scroll_max`)
-    pub(super) fn scroll_max(&self, arena: &NodeArena, slot: u32, x: bool) -> f64 {
-        let pass = arena.last_pass();
+    /// `Kernel::scroll_max(slot, x)`, floored at 0 as every host floors its content to the
+    /// scrollport, measured at most once per `(slot, x)` per settled layout and measured again
+    /// after any document commit (`clear_scroll_max`).
+    pub(super) fn scroll_max(&self, kernel: &super::Kernel, slot: u32, x: bool) -> f64 {
+        let pass = kernel.arena.last_pass();
         let axis = usize::from(x);
         {
             let mut cache = self.scroll_max_cache.borrow_mut();
@@ -216,7 +216,7 @@ impl Observations {
                 return v;
             }
         }
-        let v = crate::scroll_extent::scroll_max(arena, slot, x).max(0.0);
+        let v = kernel.scroll_max(slot, x).max(0.0);
         let mut cache = self.scroll_max_cache.borrow_mut();
         if cache.0 == pass {
             cache.1.entry(slot).or_default()[axis] = Some(v);
@@ -1054,12 +1054,13 @@ impl Kernel {
             }
         }
         let container = |s: u32| scroller_container_ignored_candidates(arena, s);
-        let ranges = candidates
+        let ranges: Vec<_> = candidates
             .iter()
             .copied()
             .filter(|&s| container(s).contains(&true))
-            .map(|s| (s, crate::scroll_extent::scroll_ranges(arena, s)));
-        self.arena.observations.ranges = ranges.collect();
+            .map(|s| (s, self.scroll_ranges(s)))
+            .collect();
+        self.arena.observations.ranges = ranges.into_iter().collect();
         self.arena.observations.ranges_pass = self.arena.last_pass();
         let arena = &self.arena;
         let observations = &arena.observations;

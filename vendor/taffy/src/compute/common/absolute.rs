@@ -211,6 +211,7 @@ impl AbsolutePass {
                 parent_size: self.area_size,
                 reversed: self.reversed,
                 padding: Rect::ZERO,
+                inflow: Default::default(),
             };
             compute_scrollable_overflow_contribution(
                 location,

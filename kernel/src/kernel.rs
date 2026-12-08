@@ -450,6 +450,20 @@ impl Kernel {
         self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
     }
 
+    /// Whether any live node has a non-identity `scale`, `translate_z` or box `transform` list.
+    pub fn has_overflow_transform(&self) -> bool {
+        !self.arena.scaled.is_empty()
+            || !self.arena.translated_z.is_empty()
+            || !self.arena.transform_lists.is_empty()
+    }
+
+    /// Whether a descendant has a non-identity `scale`, `translate_z` or box `transform` list.
+    pub fn has_transformed_descendant(&self, key: NodeKey) -> bool {
+        self.arena.holds_below(&self.arena.scaled, key)
+            || self.arena.holds_below(&self.arena.translated_z, key)
+            || self.arena.holds_below(&self.arena.transform_lists, key)
+    }
+
     /// For every live node whose X or Y layout position comes from a containing block rather than
     /// its parent's normal flow, returns `(id, x_anchor, y_anchor)` in preorder.
     pub fn layout_anchors(&self) -> Vec<(ViewId, crate::LayoutAnchor, crate::LayoutAnchor)> {

@@ -354,12 +354,42 @@ extension NodeView {
         guard let l = clipBox?.layer ?? layer else { return }
         let box = ownBox
         let radii = cornerSizes(in: box)
-        let clips = (clipsToBounds || clipBox != nil) && !clipsOneAxis
+        // A frame's holder clips the page it moves, in the node's place (`FrameScaleMac.swift`).
+        // When `clipView` is active (`hasBoxFilter && overflowClips && shadowColor != nil`),
+        // overflow clipping sits on `clipView.layer` so `holder.layer` stays unclipped for outer shadows.
+        let holder = frameHolder
+        let holderClip = holder?.clipView?.layer ?? holder?.layer
+        let clips = (clipsToBounds || clipBox != nil || (holder != nil && overflowClips)) && !clipsOneAxis
         let first = radii[0]
         let circular = radii.allSatisfy { abs($0.width - $0.height) < 0.01 && abs($0.width - first.width) < 0.01 }
-            && first.width <= min(box.width, box.height) / 2
-        let radius = clips && circular ? first.width : 0
-        if l.cornerRadius != radius { l.cornerRadius = radius }
+            && first.width <= min(box.width, box.height) / 2 + 0.01
+        let shape = CornerShape(style["corner_shape"])
+        let continuous = shape?.isAppleContinuous == true && circular
+        let shaped = shape != nil && !continuous
+        let radius = clips && circular && !shaped ? first.width : 0
+        let curve: CALayerCornerCurve = continuous ? .continuous : .circular
+        let nodeRadius = holder == nil ? radius : 0
+        let nodeCurve: CALayerCornerCurve = holder == nil ? curve : .circular
+        if l.cornerRadius != nodeRadius { l.cornerRadius = nodeRadius }
+        if l.cornerCurve != nodeCurve { l.cornerCurve = nodeCurve }
+        if let holder {
+            if holder.clipView != nil, let hl = holder.layer {
+                if hl.cornerRadius != 0 { hl.cornerRadius = 0 }
+                if hl.cornerCurve != .circular { hl.cornerCurve = .circular }
+                if hl.masksToBounds { hl.masksToBounds = false }
+            }
+            if let clipLayer = holderClip {
+                if clipLayer.cornerRadius != radius { clipLayer.cornerRadius = radius }
+                if clipLayer.cornerCurve != curve { clipLayer.cornerCurve = curve }
+                if clipLayer.masksToBounds != clips { clipLayer.masksToBounds = clips }
+            }
+        }
+        if let stand = backdropStand {
+            let standRadius = circular && !shaped ? first.width : 0
+            if stand.cornerRadius != standRadius { stand.cornerRadius = standRadius }
+            if stand.cornerCurve != curve { stand.cornerCurve = curve }
+            if !stand.masksToBounds { stand.masksToBounds = true }
+        }
     }
 
     /// A `background-image` gradient as a sublayer under everything else the

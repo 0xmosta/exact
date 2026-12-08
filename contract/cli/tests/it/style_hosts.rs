@@ -289,7 +289,7 @@ fn native_bake_compiles_return_the_active_transition_warning() {
 }
 
 #[test]
-fn box_transform_reports_style_undrawn_for_native_hosts_only() {
+fn box_transform_reports_style_undrawn_for_android_only() {
     let view = r#"component App
   view
     column
@@ -306,8 +306,8 @@ fn box_transform_reports_style_undrawn_for_native_hosts_only() {
 "#;
     assert_eq!(
         undrawn(&app(
-            "transform-desktop",
-            "\"web\": {}, \"linux\": {}, \"windows\": {}",
+            "transform-drawn",
+            "\"web\": {}, \"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}",
             view
         )),
         Vec::<String>::new()
@@ -317,22 +317,19 @@ fn box_transform_reports_style_undrawn_for_native_hosts_only() {
         "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
         view,
     ));
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    for msg in &messages {
-        assert!(
-            msg.starts_with("`transform` is not drawn on ")
-                && msg.contains("expo/exact#3322")
-                && msg.contains("set 5 times, the first at line 4")
-                && msg.contains("`contract vocab transform`"),
-            "{msg}"
-        );
-    }
-    let joined = messages.join("\n");
-    for host in ["ios", "tvos", "macos", "android"] {
-        assert!(joined.contains(host), "missing {host} in {joined}");
-    }
-    for host in ["linux", "windows", "host.web"] {
-        assert!(!joined.contains(host), "unexpected {host} in {joined}");
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    let msg = &messages[0];
+    assert!(
+        msg.starts_with("`transform` is not drawn on ")
+            && msg.contains("expo/exact#3322")
+            && msg.contains("set 5 times, the first at line 4")
+            && msg.contains("`contract vocab transform`"),
+        "{msg}"
+    );
+    assert!(msg.contains("android"), "missing android in {msg}");
+    // Apple, desktop painted and web hosts draw it (macOS best-effort, not refused).
+    for host in ["ios", "tvos", "macos", "linux", "windows", "host.web"] {
+        assert!(!msg.contains(host), "unexpected {host} in {msg}");
     }
     // Rewritten-only box transforms (including beside `@media scale` or `@media transform="none"`)
     // lower to individual rows and emit no warning.

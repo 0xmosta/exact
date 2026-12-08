@@ -199,13 +199,15 @@ package final class ChainingScrollView: NSScrollView {
         var gutter = (right: (r.maxY - r.minY) * z > horizontal ? vertical : 0,
                       bottom: (r.maxX - r.minX) * z > vertical ? horizontal : 0)
         if legacy { keepGutter(&gutter, content: owner.content) } else { kept = nil }
-        if gutter != reported { claimed = (reported, owner.content) }
+        let moved = gutter != reported
+        if moved { claimed = (reported, owner.content) }
         reported = gutter
         owner.presenter?.covers.report("scroller-\(owner.id)", [owner.id: .gutter(right: gutter.right, bottom: gutter.bottom)])
+        if moved, owner.scroll === self, owner.usesContentTransformBox { owner.applyTransform() } // `transformReferenceBox`
     }
 
     /// The gutter last reported.
-    private var reported: (right: CGFloat, bottom: CGFloat) = (0, 0)
+    private(set) var reported: (right: CGFloat, bottom: CGFloat) = (0, 0)
     /// The gutter before the last change and the content it was laid out with.
     private var claimed: (gutter: (right: CGFloat, bottom: CGFloat), content: CGSize)?
     /// Content and frame for which a gutter is kept although its scroller hid.

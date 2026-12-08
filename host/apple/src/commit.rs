@@ -171,6 +171,9 @@ impl<D: DataSource> Host<D> {
         let mut omitted_gone = IdSet::default();
         let mut omitted_owners = IdSet::default();
         let mut omitted_unknown_owner = false;
+        // A box whose transform carried overflow was destroyed or lost it: the
+        // scrollers it left, which its new parent chain does not reach, re-measure.
+        let mut lost_transform = false;
         let mut handlers = Vec::new();
         for t in receipts {
             let r = &t.receipt;
@@ -182,6 +185,7 @@ impl<D: DataSource> Host<D> {
             }
             for key in &r.destroyed {
                 if let Some(id) = self.keys.remove(key) {
+                    lost_transform |= self.mirror.get(&id).is_some_and(|m| m.overflow_transform);
                     self.ranks.remove(&id);
                     self.flat.potentials.remove(&id);
                     self.flat.paths.remove(&id);
@@ -225,7 +229,10 @@ impl<D: DataSource> Host<D> {
             for key in &r.touched {
                 if let Some(node) = self.runner.kernel().node_by_key(*key) {
                     let id = node.id;
+                    let had = self.mirror.get(&id).is_some_and(|m| m.overflow_transform);
                     self.update_node(id, node.paragraph_stamp(), batch);
+                    lost_transform |=
+                        had && !self.mirror.get(&id).is_some_and(|m| m.overflow_transform);
                 }
             }
             if let Some(node) = r
@@ -289,10 +296,16 @@ impl<D: DataSource> Host<D> {
                 }
             }
             self.emit_children(id, batch);
+            if lost_transform {
+                self.queue_ancestor_scrollers(id);
+            }
         }
         for id in std::mem::take(&mut self.flat.parents) {
             if self.runner.kernel().node(id).is_some() {
                 self.emit_children(id, batch);
+                if lost_transform {
+                    self.queue_ancestor_scrollers(id);
+                }
             }
         }
         self.refresh_flat_paths();

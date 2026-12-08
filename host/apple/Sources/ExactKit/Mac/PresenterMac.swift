@@ -704,12 +704,10 @@ package final class Presenter {
         viewport.invalidateDocumentFit()
         var size = viewportSize
         for r in root.subviews {
-            // What overflows a root that does not clip is the document's (`content`).
-            let v = r as? NodeView, extent = v.flatMap { $0.scroll == nil && !$0.overflowClips && !$0.isHidden ? $0.content : nil }
-            let reach = extent.flatMap { _ in v?.documentOverflow(in: root) } ?? .zero
-            let placed = v?.placedFrame ?? r.frame
-            size.width = max(size.width, placed.maxX, reach.maxX)
-            size.height = max(size.height, placed.maxY, reach.maxY)
+            let reach = (r as? NodeView)?.documentReach(in: root) ?? r.frame
+            guard !reach.isNull else { continue }
+            size.width = max(size.width, reach.maxX)
+            size.height = max(size.height, reach.maxY)
         }
         if root.frame.size != size { root.frame = NSRect(origin: .zero, size: size) }
         // The document just changed size; whether the page can scroll — and
@@ -1307,7 +1305,7 @@ package final class Presenter {
         dialogs.sync()
         attachRegionPopovers()
         menus.sync()
-        glassGroups.reconcile()
+        if glassGroups.reconcile() { fitDocument() }
         positionContexts()
         if bar || toolbar.inputsChanged() {
             toolbar.sync()

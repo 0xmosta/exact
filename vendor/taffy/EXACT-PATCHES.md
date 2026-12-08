@@ -3099,3 +3099,34 @@ popover cards, `exact-kernel`'s `position_try::anchor::tests`
 `room::flip_block_weighs_a_ratio_cards_content_between_block_insets`,
 `room::crossed_inline_insets_widen_by_a_negative_margin_and_keep_the_first_try`,
 `room::keyword_height_limits_bound_a_ratio_cards_height_by_its_width`).
+
+## Patch 101: a scroll container's in-flow bounds, for its caller — Exact's
+
+A box's `transform` moves its scrollable overflow and not its layout, so the
+kernel recomputes a scroll container's overflow when something below it is
+transformed (`kernel/src/scroll_extent.rs`, `transformed_overflow_bounds`):
+each box's overflow rectangle mapped through its transform, unioned as
+`compute_scrollable_overflow_contribution` unions them. The end padding of
+patch 67 extends the in-flow children's margin boxes before their relative
+offsets, which a transform does not move. Those bounds hold what the
+published overflow rectangle cannot give back: a margin that collapsed
+through a child, and the margins of a box that contributes nothing of its
+own.
+
+`ScrollableOverflowContainer::inflow` gathers the signed edges the end padding
+takes each in-flow child's margin box to, from `Rect::ZERO`, in the container's
+padding-box frame (recorded before the zero-area and unreachable early returns
+so a zero-height wide child or a relatively shifted child keeps its signed
+pre-offset margin bounds).
+After its final layout the block, flexbox and grid algorithms hand them to
+`LayoutPartialTree::set_inflow_bounds` (default: nothing), for a scroll
+container only. `TaffyTree` keeps them (`inflow_bounds(node)`, `None` until
+a final layout gives the box some), and a replay (patch 29) writes them as the
+recorded layout did (`Event::Inflow`). No algorithm reads them; layouts are
+unchanged.
+
+**Held by** `kernel/src/layout/memo_tests.rs`:
+`a_replayed_rows_scroller_keeps_its_in_flow_bounds` (a replayed row's
+scroller keeps a collapsed end margin), and `host/apple/src/scroll_overflow.rs`:
+`a_sheared_sibling_leaves_the_scrollable_overflow_layout_takes` (a scroller's
+overflow under a transform equals its overflow without one).

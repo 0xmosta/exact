@@ -138,7 +138,7 @@ impl Kernel {
         slot: u32,
         space: &Space,
     ) -> Option<ScrollTerms> {
-        space.placed().then(|| terms(&self.arena, slot, space))
+        space.placed().then(|| terms(self, slot, space))
     }
 
     /// [`Self::all_scroll_terms`] paired with each scroller's painted `band` depth in one walk,
@@ -301,13 +301,13 @@ impl Kernel {
         };
         let pass = match arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
             true => Pass::Observed,
-            false => Pass::Drawable,
+            false => Pass::Drawable(self),
         };
         let reached = area::walk(arena, slot, &space, band, None, pass);
         if holder && arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
             named = std::array::from_fn(|e| named[e] && !reached.reserving[e]);
         }
-        Some(reach_on(arena, slot, &space, &reached.sides, named, reached.stops).0)
+        Some(reach_on(self, slot, &space, &reached.sides, named, reached.stops).0)
     }
 
     /// Whether `key` is statically eligible to show a background extension strip (LLP 1123 D13):
@@ -337,8 +337,8 @@ impl Kernel {
         let space = area::band_at(self, slot);
         let auto = match space.band.filter(|_| space.placed()) {
             Some(band) => {
-                let reached = area::walk(arena, slot, &space, band, None, Pass::Drawable);
-                reach_on(arena, slot, &space, &reached.sides, named, reached.stops).0
+                let reached = area::walk(arena, slot, &space, band, None, Pass::Drawable(self));
+                reach_on(self, slot, &space, &reached.sides, named, reached.stops).0
             }
             None => [0.0; 4],
         };
@@ -362,18 +362,19 @@ impl Kernel {
     }
 }
 
-pub(super) fn terms(arena: &NodeArena, slot: u32, space: &Space) -> ScrollTerms {
-    terms_holding(arena, slot, space, None).0
+pub(super) fn terms(kernel: &Kernel, slot: u32, space: &Space) -> ScrollTerms {
+    terms_holding(kernel, slot, space, None).0
 }
 
 /// [`terms`], with whether the reservation of the bar's slot `bar` lies in `slot`'s area
 /// (`area::walk`).
 pub(super) fn terms_holding(
-    arena: &NodeArena,
+    kernel: &Kernel,
     slot: u32,
     space: &Space,
     bar: Option<area::BarSlot>,
 ) -> (ScrollTerms, bool) {
+    let arena = &kernel.arena;
     let Some(band) = space.band else {
         let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
         let transparent = space
@@ -392,9 +393,9 @@ pub(super) fn terms_holding(
         };
         return (terms, false);
     };
-    let area = area::walk(arena, slot, space, band, bar, Pass::Drawable);
+    let area = area::walk(arena, slot, space, band, bar, Pass::Drawable(kernel));
     let (terms, _) = build_terms(
-        arena,
+        kernel,
         slot,
         space,
         band,
@@ -414,7 +415,7 @@ pub(super) fn terms_holding(
 /// use the exact terms published to hosts.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_terms(
-    arena: &NodeArena,
+    kernel: &Kernel,
     slot: u32,
     space: &Space,
     band: [f32; 4],
@@ -425,6 +426,7 @@ pub(super) fn build_terms(
     band_relative: [bool; 4],
     stops: Option<([f32; 4], [bool; 4])>,
 ) -> (ScrollTerms, [f32; 4]) {
+    let arena = &kernel.arena;
     let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
     let transparent = space
         .owner
@@ -439,7 +441,7 @@ pub(super) fn build_terms(
     for e in (0..4).filter(|&e| roots[e]) {
         container[e] = true;
     }
-    let (reach, past) = reach_on(arena, slot, space, &sides, reached(arena, slot), stops);
+    let (reach, past) = reach_on(kernel, slot, space, &sides, reached(arena, slot), stops);
     let edges = space.edges(arena, slot);
     // Its own bars, in slots on its scrollport, are its inset to the innermost slot's inner side,
     // past what is reserved outside it where that lies further out (D12); they move no reach
@@ -542,13 +544,14 @@ fn own_slots(arena: &NodeArena, slot: u32, space: &Space) -> [Option<f32>; 4] {
 /// ends, as SwiftUI's `background(_:ignoresSafeAreaEdges:)` does. Outside every owner, a reach
 /// that arrives at the page's area's edge goes on through the session's margin there.
 pub(super) fn reach_on(
-    arena: &NodeArena,
+    kernel: &Kernel,
     slot: u32,
     space: &Space,
     sides: &[[f32; 2]; 4],
     named: [bool; 4],
     known_stops: Option<([f32; 4], [bool; 4])>,
 ) -> ([f32; 4], [f32; 4]) {
+    let arena = &kernel.arena;
     let tolerance = area::tolerance(arena);
     let edges = space.edges(arena, slot);
     let keys = space
@@ -576,7 +579,7 @@ pub(super) fn reach_on(
         true => (edges[e] - sides[e][0].max(cover[e]).max(stops[e])).max(0.0),
         false => 0.0,
     });
-    let past = session_margins(arena, slot, space, &edges, &reach, named, stopped);
+    let past = session_margins(kernel, slot, space, &edges, &reach, named, stopped);
     (std::array::from_fn(|e| reach[e] + past[e]), past)
 }
 
@@ -587,7 +590,7 @@ pub(super) fn reach_on(
 /// scrolls, where the document's scrollable overflow does not extend past the page's area on that
 /// edge, its frames lying where they lie at the page's offset zero. 0 elsewhere and in every owner.
 fn session_margins(
-    arena: &NodeArena,
+    kernel: &Kernel,
     slot: u32,
     space: &Space,
     edges: &[f32; 4],
@@ -598,6 +601,7 @@ fn session_margins(
     if space.owner.is_some() || !space.margins.iter().any(|&m| m > 0.0) {
         return [0.0; 4];
     }
+    let arena = &kernel.arena;
     let tolerance = area::tolerance(arena);
     let active: [bool; 4] = std::array::from_fn(|e| {
         space.margins[e] > 0.0
@@ -606,7 +610,7 @@ fn session_margins(
             && (edges[e] - reach[e]).abs() <= tolerance
     });
     let overflows = if active[1] || active[2] {
-        page_overflow(arena, slot, space, active[1], active[2])
+        page_overflow(kernel, slot, space, active[1], active[2])
     } else {
         [false; 4]
     };
@@ -618,11 +622,11 @@ fn session_margins(
 
 /// The edges, top right bottom left, past which the document's scrollable overflow extends, for
 /// `slot` a box the page scrolls: the bottom and the right, which the page scrolls toward, where
-/// what is laid out below its root passes the viewport (`Observations::scroll_max`). None for a
-/// box the page does not scroll: a document top-layer box, one in a `fixed` box the viewport
-/// contains, and one in a root that scrolls itself.
+/// what is laid out below its root passes the viewport (`Observations::scroll_max` over
+/// `Kernel::scroll_max`). None for a box the page does not scroll: a document top-layer box, one
+/// in a `fixed` box the viewport contains, and one in a root that scrolls itself.
 fn page_overflow(
-    arena: &NodeArena,
+    kernel: &Kernel,
     slot: u32,
     space: &Space,
     check_right: bool,
@@ -631,6 +635,7 @@ fn page_overflow(
     if space.root.is_some() {
         return [false; 4];
     }
+    let arena = &kernel.arena;
     let (mut at, mut root) = (Some(slot), slot);
     while let Some(s) = at {
         if crate::style::fixed::containing_block(arena, s) == Some(FixedContainingBlock::Viewport) {
@@ -642,7 +647,7 @@ fn page_overflow(
     if crate::scroll_extent::scrolls(arena, root) {
         return [false; 4];
     }
-    let past = |x: bool| arena.observations.scroll_max(arena, root, x) > 0.5;
+    let past = |x: bool| arena.observations.scroll_max(kernel, root, x) > 0.5;
     [
         false,
         check_right && past(true),

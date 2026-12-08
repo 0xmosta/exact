@@ -85,6 +85,7 @@ extension NodeView {
     func applyKernelContentBox(_ box: CGRect?, padding: [CGFloat?]?) {
         let moved = kernelContentBox != box
         kernelContentBox = box; kernelPadding = padding
+        if moved, usesContentTransformBox { applyTransform() }
         // Flow exclusion shapes are translated by `-contentBox().origin`, so a
         // same-width origin shift invalidates the cached flow layout.
         if moved, !flowShapes.isEmpty { cachedTextLayout = nil }

@@ -339,8 +339,13 @@ final class NativeButtonMac: NSButton {
         defer { refusesFirstResponder = false }
         clicked = false
         tracked = (event, NSApp.currentEvent)
-        defer { tracked = nil }
-        super.mouseDown(with: event)
+        transformedRelease = nil
+        defer { tracked = nil; transformedRelease = nil }
+        if let owner, let window, owner.drawnOffFrame || owner.placedAncestor != nil {
+            trackTransformed(with: event, owner: owner, in: window)
+        } else {
+            super.mouseDown(with: event)
+        }
         owner?.holdPresenter?.mouseLayoutPan.trackingEnded(event)
         owner?.pointerReleased(nil)
         // The loop ends a click with the action; the second of two is then
@@ -348,12 +353,36 @@ final class NativeButtonMac: NSButton {
         // order (LLP 1057.001 §1 rule 5), as a node's own `mouseUp` sends it.
         if clicked, let owner { owner.dispatchDblclick(owner.dblclickTarget(event)) }
     }
+    /// Tracks a mouse click when this button or an ancestor is drawn off its
+    /// AppKit frame (layer transform, 3D plane, view geometry, or canvas
+    /// placement): AppKit's `NSCell.trackMouse` converts events by view
+    /// geometry alone and misses the drawn face.
+    private func trackTransformed(with event: NSEvent, owner: NodeView, in window: NSWindow) {
+        guard isEnabled, owner.pressInside(NodeView.point(event, in: window)) else { return }
+        var inside = true
+        highlight(true)
+        defer { highlight(false) }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                          until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            let nowInside = !cancelsHeldContact && isEnabled && owner.window === window
+                && owner.pressInside(NodeView.point(next, in: window))
+            if next.type == .leftMouseDragged {
+                if nowInside != inside { inside = nowInside; highlight(inside) }
+                continue
+            }
+            highlight(false)
+            transformedRelease = next
+            if nowInside { _ = sendAction(action, to: target) }
+            break
+        }
+    }
     /// The tracking loop sent the action: the click landed.
     private var clicked = false
     /// The press AppKit is tracking and the event current as it began: the
     /// action the loop sends at its release carries that click (VoiceOver's
     /// press, with no loop, has none, whatever click is still current).
     private var tracked: (down: NSEvent, before: NSEvent?)?
+    private var transformedRelease: NSEvent?
     private var pendingClick: NSEvent?
     func takePendingClick() -> NSEvent? { defer { pendingClick = nil }; return pendingClick }
     /// AppKit has no cancelled mouse-up; an agent's cancellation withdraws its action.
@@ -365,12 +394,12 @@ final class NativeButtonMac: NSButton {
         if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked.down) }
         // This guards cancellation, independent of re-entry. AppKit has no cancelled mouse-up.
         guard !cancelsHeldContact else { return false }
-        let release = tracked.flatMap { trackedRelease(of: $0.down, after: $0.before) }
+        let release = transformedRelease ?? tracked.flatMap { trackedRelease(of: $0.down, after: $0.before) }
         // A release AppKit tracked to its laid-out frame, where a move no longer shows the face, is no click, as one off
         // the face is: neither its press nor its double click
-        if let click = release ?? tracked?.down, let owner, !owner.pressInside(click.locationInWindow) { return false }
+        if let click = release ?? tracked?.down, let owner, !owner.pressInside(NodeView.point(click, in: owner.window)) { return false }
         // Only the release's action takes the click, once: one sent earlier in the loop, or inside this one, has none.
-        if release != nil { tracked = nil }
+        if release != nil { tracked = nil; transformedRelease = nil }
         clicked = true
         owner?.pointerReleased(nil)
         pendingClick = release
@@ -428,7 +457,7 @@ extension NodeView {
         guard let presenter, !disabled, !inert else { return }
         // Through the transforms that show a box elsewhere, as a layout transition moving it does, which AppKit's
         // `convert` leaves out
-        let point = mouse?.locationInWindow ?? drawnPoint(NSPoint(x: bounds.midX, y: bounds.midY))
+        let point = mouse.map { NodeView.point($0, in: window) } ?? drawnPoint(NSPoint(x: bounds.midX, y: bounds.midY))
         var target: NodeView?, bubbled = false
         var path = PressPath()
         var at: NSView? = self
