@@ -22,11 +22,13 @@ package protocol DialogHosting: AnyObject {
     func children(_ parent: UIView, _ wanted: [NodeView])
     func reset()
     func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS?
+    func ownerView(for dialogID: UInt32) -> UIView?
     #if os(iOS)
     func refreshFittedSheets()
     func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication?
     func rollbackFittedPublications()
     func commitFittedPublications()
+    var hasClearedFitUnsettled: Bool { get }
     func takeClearedFitUnsettled() -> [UInt32]
     func rollbackClearedFitUnsettled()
     func commitClearedFitUnsettled()
@@ -85,11 +87,13 @@ package final class NoDialogs: DialogHosting {
     package func children(_ parent: UIView, _ wanted: [NodeView]) {}
     package func reset() {}
     package func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS? { nil }
+    package func ownerView(for dialogID: UInt32) -> UIView? { nil }
     #if os(iOS)
     package func refreshFittedSheets() {}
     package func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication? { nil }
     package func rollbackFittedPublications() {}
     package func commitFittedPublications() {}
+    package var hasClearedFitUnsettled: Bool { false }
     package func takeClearedFitUnsettled() -> [UInt32] { [] }
     package func rollbackClearedFitUnsettled() {}
     package func commitClearedFitUnsettled() {}

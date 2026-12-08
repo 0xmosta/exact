@@ -523,6 +523,8 @@ extension DialogSheets {
         for entry in entries { entry.controller.commitFittedPublication() }
     }
 
+    var hasClearedFitUnsettled: Bool { !pendingUnsettledClears.isEmpty }
+
     func takeClearedFitUnsettled() -> [UInt32] {
         guard !pendingUnsettledClears.isEmpty else { return [] }
         let activeFitted = Set(entries.compactMap { !$0.closing && $0.controller.fitted != nil ? $0.dialog.id : nil })

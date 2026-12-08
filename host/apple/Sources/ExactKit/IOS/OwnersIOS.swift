@@ -253,12 +253,12 @@ package final class OwnerBlocks {
     /// where not in their stack (`NavigationHosting.routesShown`).
     private(set) var toldShown: [UInt32: BlockShown] = [:]
     /// The given blocks told as a navigation bar's items (LLP 1141.004 D3).
-    private var toldBarItems: Set<UInt32> = []
+    private(set) var toldBarItems: Set<UInt32> = []
     var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
     private var toldInPlace: Set<UInt32> = []
     /// The split placeholder boxes last told shown (`Runner::show_split_placeholder`).
-    private var toldPlaceholders: Set<UInt32> = []
+    private(set) var toldPlaceholders: Set<UInt32> = []
     /// What the runtime had been told before the last take that found something to tell, put back where the runtime
     /// refuses the call carrying that take's records (`callRefused`).
     private var beforeTake: Told?
@@ -272,6 +272,7 @@ package final class OwnerBlocks {
     var awaiting: [PersonAct] = []
     var viewChanges = 0
     private var publishHeld = false
+    var hasHeldPublish: Bool { publishHeld }
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
@@ -843,27 +844,87 @@ package final class OwnerBlocks {
     }
     #endif
 
-    /// Every route a navigation holds, the primary stacks' first and each
-    /// presentation's after, bottom to top; in each stack in its order, the
-    /// route a pop is taking away last until the transition ends. Each with
-    /// its controller's view, its block in that view's coordinates, and
-    /// whether a window shows that view: a route under a pushed one, or in a
-    /// tab not selected, is out of the window.
-    private var routes: [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
-        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false) }
-            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true) }
-    }
-
-    /// A stack's routes: a navigation controller's, or a plain tab's one route.
-    private func routes(of stack: UIViewController, presented: Bool) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+    /// Every route controller a stack holds, including a leaving transition's controller until it finishes.
+    private func stackRoutes(of stack: UIViewController, presented: Bool) -> [(route: any RouteSurface, view: UIView, presented: Bool)] {
         var controllers = stack.stackRoutes
         if let leaving = (stack as? UINavigationController)?.transitionCoordinator?.viewController(forKey: .from),
            !controllers.contains(where: { $0 === leaving }) { controllers.append(leaving) }
         return controllers.compactMap { controller in
             guard let route = controller as? any RouteSurface, let view = route.bootSurface ?? route.viewIfLoaded,
                   presenter.views[route.node.id] === route.node else { return nil }
+            return (route, view, presented)
+        }
+    }
+
+    /// Every route controller across primary and presented stacks, including leaving transition controllers.
+    var navigationRoutes: [(route: any RouteSurface, view: UIView, presented: Bool)] {
+        presenter.navigation.primaryStacks.flatMap { stackRoutes(of: $0, presented: false) }
+            + presenter.modals.navigations.flatMap { stackRoutes(of: $0, presented: true) }
+    }
+
+    /// One shown owner view sampled by `take(shown:)`: routes (including leaving transition
+    /// controllers), dialog sheets, split placeholders, and arrangement panes.
+    enum SampledOwner {
+        case route(any RouteSurface, view: UIView, presented: Bool)
+        case dialog(id: UInt32, view: UIView)
+        case placeholder(id: UInt32, controller: UIViewController, view: UIView)
+        case arrangement(id: UInt32, controller: UIViewController, view: UIView)
+
+        var id: UInt32 {
+            switch self {
+            case .route(let r, _, _): r.node.id
+            case .dialog(let id, _), .placeholder(let id, _, _), .arrangement(let id, _, _): id
+            }
+        }
+
+        var view: UIView {
+            switch self {
+            case .route(_, let v, _), .dialog(_, let v), .placeholder(_, _, let v), .arrangement(_, _, let v): v
+            }
+        }
+    }
+
+    /// Enumerates every shown owner view that `take(shown:)` samples, including leaving transition
+    /// routes and skipping routes with `holdsOwnerSample(for:)` unless `includingHeld` is true.
+    func forEachShownOwner(includingHeld: Bool = false, _ body: (SampledOwner) -> Void) {
+        for (id, _) in presenter.dialogs.containingBlocks {
+            if let view = presenter.dialogs.ownerView(for: id) {
+                body(.dialog(id: id, view: view))
+            }
+        }
+        for (route, view, presented) in navigationRoutes where view.window != nil && !self.block(in: view).isEmpty {
+            if !includingHeld, presenter.navigation.holdsOwnerSample(for: route) { continue }
+            body(.route(route, view: view, presented: presented))
+        }
+        for placeholder in presenter.navigation.splitPlaceholders where placeholder.shown {
+            guard !self.block(in: placeholder.view).isEmpty else { continue }
+            body(.placeholder(id: placeholder.root.id, controller: placeholder.controller, view: placeholder.view))
+        }
+        #if os(iOS)
+        if #available(iOS 27.1, *) {
+            for (id, holder) in presenter.arrangements.shownPanes where presenter.arrangements.blocks[id] != nil {
+                body(.arrangement(id: id, controller: holder, view: holder.view))
+            }
+        }
+        #endif
+    }
+
+    /// Every route a navigation holds, the primary stacks' first and each
+    /// presentation's after, bottom to top; in each stack in its order, the
+    /// route a pop is taking away last until the transition ends. Each with
+    /// its controller's view, its block in that view's coordinates, and
+    /// whether a window shows that view: a route under a pushed one, or in a
+    /// tab not selected, is out of the window.
+    func routes(fitContent: Bool = true) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false, fitContent: fitContent) }
+            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true, fitContent: fitContent) }
+    }
+
+    /// A stack's routes: a navigation controller's, or a plain tab's one route.
+    private func routes(of stack: UIViewController, presented: Bool, fitContent: Bool = true) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+        stackRoutes(of: stack, presented: presented).map { route, view, presented in
             let block = self.block(in: view)
-            route.fitContentViewport(in: block)
+            if fitContent { route.fitContentViewport(in: block) }
             return (route, view, block, view.window != nil && !block.isEmpty, presented)
         }
     }
@@ -1052,146 +1113,38 @@ package final class OwnerBlocks {
         #if DEBUG
         testTakeCount &+= 1
         #endif
-        var now: [UInt32: (block: HostBlock, placement: BlockPlacement?)] = [:]
-        for pane in presenter.navigation.paneBlocks { now[pane.id] = (pane.block, pane.placement) }
-        for (id, block) in presenter.navigation.barItemBlocks { now[id] = (block, nil) }
-        var sideBars: [UInt32: UIEdgeInsets] = [:]
-        var fitUnsettled: [(UInt32, Bool)] = [], fitAdopts: [(UInt32, Bool)] = []
+        let collected = collectBlocks(forTake: true)
+        let now = collected.now
+        let sideBars = collected.sideBars
+        var fitUnsettled = collected.fitUnsettled
+        let fitAdopts = collected.fitAdopts
+        let placeholderShows = collected.placeholderShows
         #if os(iOS) || os(tvOS)
-        var sampled: [UInt32: OwnerUpdateIOS] = [:]
-        let sample = { (id: UInt32, controller: UIViewController, view: UIView) in
-            guard self.samplesOwners else { return }
-            sampled[id] = self.sampleOwner(controller: controller, view: view)
-        }
+        var sampled = collected.sampled
+        let heldUpdateIDs = collected.heldUpdateIDs
         #endif
-        for (id, block) in presenter.dialogs.containingBlocks {
-            #if os(iOS)
-            if samplesOwners,
-               let fitted = presenter.dialogs.fittedPublication(for: id, block: block) {
-                switch fitted {
-                case .waitFirst, .holdLast:
-                    if let held = told[id] { now[id] = held }
-                    if let prev = toldUpdates[id] { sampled[id] = prev }
-                    continue
-                case .publish(let hostBlock, let unsettled, let adopt):
-                    now[id] = (hostBlock, nil)
-                    if let update = presenter.dialogs.ownerUpdate(for: id) { sampled[id] = update }
-                    if let unsettled { fitUnsettled.append((id, unsettled)) }
-                    if let adopt { fitAdopts.append((id, adopt)) }
-                    continue
-                }
-            }
-            #endif
-            if samplesOwners, let update = presenter.dialogs.ownerUpdate(for: id) {
-                sampled[id] = update
-            }
-            now[id] = (block, nil)
-        }
-        for (route, view, block, shown, presented) in routes {
-            let id = route.node.id
-            guard shown else {
-                if let held = told[id] {
-                    now[id] = held
-                    #if os(iOS) || os(tvOS)
-                    if samplesOwners, let prev = toldUpdates[id] { sampled[id] = prev }
-                    #endif
-                } else if !block.isEmpty {
-                    // A retained controller may rejoin below the top after
-                    // leaving the stack. Its loaded bounds still own its
-                    // content; no placement is claimed while it is offscreen.
-                    now[id] = (.size(block.size), nil)
-                }
-                continue
-            }
-            #if os(iOS)
-            if presented, samplesOwners,
-               let fitted = presenter.modals.fittedPublication(for: id, view: view, block: block) {
-                switch fitted {
-                case .waitFirst, .holdLast:
-                    if let held = told[id] { now[id] = held }
-                    if let prev = toldUpdates[id] { sampled[id] = prev }
-                    continue
-                case .publish(let hostBlock, let unsettled, let adopt):
-                    now[id] = (hostBlock, nil)
-                    if presenter.navigation.holdsOwnerSample(for: route) {
-                        if let prev = toldUpdates[id] { sampled[id] = prev }
-                    } else {
-                        sample(id, route, view)
-                    }
-                    if let unsettled { fitUnsettled.append((id, unsettled)) }
-                    if let adopt { fitAdopts.append((id, adopt)) }
-                    continue
-                }
-            }
-            if !presented, let insets = self.sideBars(for: route, in: view) { sideBars[id] = insets }
-            #endif
-            now[id] = (.size(block.size), presented ? nil : placement(of: route, block: block, in: view))
-            #if os(iOS) || os(tvOS)
-            if samplesOwners, presenter.navigation.holdsOwnerSample(for: route) {
-                if let prev = toldUpdates[id] { sampled[id] = prev }
-            } else {
-                sample(id, route, view)
-            }
-            #endif
-        }
-        // A cancelled swipe's source leaves its stack for a moment before UIKit puts it back: while its view still shows
-        // in a window, hold its last block, side bars and sampled update so it neither retracts its block nor reflows mid-cancel.
-        for (id, route) in presenter.navigation.routeSurfaces where now[id] == nil && presenter.views[id] === route.node {
-            guard let held = told[id], (route.bootSurface ?? route.viewIfLoaded)?.window != nil else { continue }
-            now[id] = held
-            #if os(iOS)
-            if let sides = toldSideBars[id] { sideBars[id] = sides }
-            #endif
-            #if os(iOS) || os(tvOS)
-            if samplesOwners, let prev = toldUpdates[id] { sampled[id] = prev }
-            #endif
-        }
-        if let results = presenter.navigation.measureSearchResults(), let owner = presenter.navigation.container, !results.block.isEmpty {
-            now[results.root.id] = searchResultsEntry(for: results, owner: owner)
-        }
-        var shownPlaceholders: Set<UInt32> = []
-        var placeholderShows: [(UInt32, Bool)] = []
-        for placeholder in presenter.navigation.splitPlaceholders {
-            let id = placeholder.root.id
-            let block = self.block(in: placeholder.view)
-            guard placeholder.shown, !block.isEmpty else { continue }
-            shownPlaceholders.insert(id)
-            let place: BlockPlacement? = presenter.navigation.container.flatMap { owner in
-                guard owner.window != nil, owner.window === placeholder.view.window else { return nil }
-                return BlockPlacement(rect: NativeGeometry.convert(block, from: placeholder.view, to: owner), within: owner.id)
-            }
-            now[id] = (.size(block.size), place)
-            #if os(iOS)
-            if let insets = self.sideBars(for: placeholder.controller, in: placeholder.view) { sideBars[id] = insets }
-            #endif
-            #if os(iOS) || os(tvOS)
-            sample(id, placeholder.controller, placeholder.view)
-            #endif
-            if !toldPlaceholders.contains(id) || placeholder.restyled || placeholder.root.style["display"]?.string == "none" {
-                placeholderShows.append((id, true))
-            }
-        }
-        for id in toldPlaceholders where !shownPlaceholders.contains(id) && presenter.views[id] != nil {
-            placeholderShows.append((id, false))
-        }
-        toldPlaceholders = shownPlaceholders
+        toldPlaceholders = collected.shownPlaceholders
         presenter.navigation.clearPlaceholderRestyled()
         #if os(iOS) || os(tvOS)
-        // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
-        if samplesOwners, let sampledResults = sampleSearchResultsUpdate(session: session) {
-            sampled[sampledResults.id] = sampledResults.update
-        }
-        #endif
-        #if os(iOS)
-        if #available(iOS 27.1, *) {
-            let panes = samplesOwners ? presenter.arrangements.shownPanes : [:]
-            for (id, pane) in presenter.arrangements.blocks {
-                now[id] = pane
-                if let holder = panes[id] { sample(id, holder, holder.view) }
-                guard pane.placement?.rect.isEmpty == false, !ExactEnv.authoredChrome,
-                      let tabs = presenter.navigation.tabController, let view = presenter.views[id]?.superview else { continue }
-                let insets = tabs.barInsets(beside: view)
-                if insets != .zero { sideBars[id] = insets }
+        if samplesOwners {
+            forEachShownOwner { owner in
+                let id = owner.id
+                guard !heldUpdateIDs.contains(id) else { return }
+                switch owner {
+                case .route(let route, let view, _):
+                    sampled[id] = self.sampleOwner(controller: route, view: view)
+                case .dialog(let dialogID, _):
+                    if let update = presenter.dialogs.ownerUpdate(for: dialogID) {
+                        sampled[dialogID] = update
+                    }
+                case .placeholder(let pid, let controller, let view),
+                     .arrangement(let pid, let controller, let view):
+                    sampled[pid] = self.sampleOwner(controller: controller, view: view)
+                }
+            }
+            // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
+            if let sampledResults = sampleSearchResultsUpdate(session: session) {
+                sampled[sampledResults.id] = sampledResults.update
             }
         }
         #endif
@@ -1222,7 +1175,7 @@ package final class OwnerBlocks {
         blocks += told.keys.filter { now[$0] == nil && presenter.views[$0] != nil }.map { ($0, nil) }
         told = now
         // A bar item's block is told as one; one taken back is none
-        let items = Set(presenter.navigation.barItemBlocks.keys)
+        let items = collected.barItems
         let barItems = items.subtracting(toldBarItems).map { ($0, true) }
             + toldBarItems.subtracting(items).filter { presenter.views[$0] != nil }.map { ($0, false) }
         toldBarItems = items

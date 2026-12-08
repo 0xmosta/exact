@@ -686,6 +686,12 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
               !entry.controller.topLayer else { return nil }
         return entry.controller.sampleDialogOwnerUpdate()
     }
+    func ownerView(for dialogID: UInt32) -> UIView? {
+        guard let entry = entries.first(where: { $0.dialog.id == dialogID && !$0.closing }),
+              !entry.controller.topLayer,
+              entry.controller.scroller.window != nil else { return nil }
+        return entry.controller.scroller
+    }
     func containingBlockChanged() { presenter?.owners.publish(); contentMoved() }
     /// A popover over a sheet is in its presentation container, outside
     /// the scroller: it follows its opener as the sheet's content moves.
