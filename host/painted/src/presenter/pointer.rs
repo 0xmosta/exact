@@ -466,7 +466,7 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 node.props.bool(PropId::Disabled) == Some(true)
             };
-            if !out && kinds.iter().any(|k| hears.contains(k)) {
+            if !out && !self.host.route_visibility(n).1 && kinds.iter().any(|k| hears.contains(k)) {
                 return Some(n);
             }
             at = self.listener_parent(kernel, n);
@@ -555,6 +555,39 @@ impl<D: DataSource> Presenter<D> {
         self.host
             .dispatch_at(view, event, now_ms)
             .or(self.after_commit())
+    }
+
+    pub(crate) fn pointer_owner(&self) -> Option<PointerKind> {
+        self.pointer_held.map(|_| self.pointers.primary.0)
+    }
+
+    pub(crate) fn pointer_primary_position(&self) -> Option<(f32, f32)> {
+        self.pointer_held.and(self.pointers.primary_at)
+    }
+
+    pub(super) fn pointer_holder_live(&self) -> bool {
+        self.pointer_held.is_some_and(|key| self.input_allowed(key))
+    }
+
+    /// Retire secondary fingers whose held target is no longer allowed input,
+    /// keeping non-mouse contacts in `other_fingers` until their real lift.
+    pub(super) fn retire_secondary_pointers(&mut self, now_ms: f64) {
+        let dead: Vec<i32> = self
+            .pointers
+            .fingers
+            .iter()
+            .filter_map(|(&id, f)| (!self.input_allowed(f.held)).then_some(id))
+            .collect();
+        for id in dead {
+            let Some(entry) = self.pointers.fingers.remove(&id) else {
+                continue;
+            };
+            if entry.contact.0 != PointerKind::Mouse {
+                self.pointers.other_fingers.insert(id, entry.contact.0);
+            }
+            let at = entry.at;
+            finish_finger(self, entry, at, false, now_ms);
+        }
     }
 
     /// The button went down at a viewport point.
@@ -881,6 +914,10 @@ mod touch_tests;
 #[cfg(test)]
 #[path = "primary_tests.rs"]
 mod primary_tests;
+
+#[cfg(test)]
+#[path = "pointer_holder_tests.rs"]
+mod pointer_holder_tests;
 
 /// DOM's `MouseEvent.button` for the lowest of `buttons`' bits (UI Events):
 /// primary 1 is 0, auxiliary 4 is 1, secondary 2 is 2, back 8 is 3 and

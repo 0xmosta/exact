@@ -104,6 +104,14 @@ impl Contact {
     }
 }
 impl Contact {
+    fn owns_gesture(&self) -> bool {
+        self.canvas.is_some()
+            || self.group
+            || self.retained.is_some()
+            || self.hold.is_some()
+            || self.panning
+            || matches!(self.candidate, Some(Candidate::Pan(_)))
+    }
     #[cfg(any(target_os = "android", test))]
     pub(super) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
         if !self.panning
@@ -240,12 +248,30 @@ impl<D: DataSource> Presenter<D> {
                     }
                 }
                 self.set_collection_interaction(None);
-                return;
-            }
-            if let Err(error) = self.pointer_cancel(self.pointer_now()) {
+            } else if self.contact.as_ref().is_some_and(|c| !c.owns_gesture())
+                && self.pointer_holder_live()
+            {
+                self.retire_contact_only(self.pointer_now());
+            } else if let Err(error) = self.pointer_cancel(self.pointer_now()) {
                 self.host.log(error);
             }
         }
+        if self.pointer_held.is_some() && !self.pointer_holder_live() {
+            if self
+                .contact_owner()
+                .is_some_and(|c| Some(c) != self.pointer_owner())
+            {
+                let owner = self.pointers.primary.0;
+                self.pointers.cancelled |= self.pressed & owner.press_bit();
+                let at = self.pointers.primary_at;
+                if let Some(error) = self.pointer_lifted_by(at, None, self.pointer_now()).0 {
+                    self.host.log(error);
+                }
+            } else if let Err(error) = self.pointer_cancel(self.pointer_now()) {
+                self.host.log(error);
+            }
+        }
+        self.retire_secondary_pointers(self.pointer_now());
     }
     /// Only after a successful, matching, current-origin picture installation.
     /// Same-A repaints retain their contact; foreign/duplicate ACKs never enter.
@@ -891,7 +917,11 @@ impl<D: DataSource> Presenter<D> {
         slop: Slop,
     ) -> Result<bool, String> {
         self.retire_pointer();
-        if self.contact_owner().is_some_and(|c| c != self.pointer_kind) {
+        if self
+            .contact_owner()
+            .or_else(|| self.pointer_owner())
+            .is_some_and(|c| c != self.pointer_kind)
+        {
             return Ok(false);
         }
         let at = hover.then_some((x, y));
@@ -901,7 +931,7 @@ impl<D: DataSource> Presenter<D> {
         if self.contact.is_none() {
             // A canvas under a free pointer sees it move, as the web's
             // pointermove (mouse look, hover aims).
-            if hover && self.pointer_can_free_move() {
+            if hover && self.pointer_held.is_none() && self.pointer_can_free_move() {
                 if let Some(canvas) = self.hover_canvas(x, y) {
                     self.canvas_pointer(canvas, "move", 0, x, y, now_ms);
                 }

@@ -313,7 +313,8 @@ impl<D: DataSource> Presenter<D> {
             }
             _ => {
                 let bits = self.pointer_kind.press_bit()
-                    | self.contact_owner().map_or(0, PointerKind::press_bit);
+                    | self.contact_owner().map_or(0, PointerKind::press_bit)
+                    | self.pointer_owner().map_or(0, PointerKind::press_bit);
                 let r = self.pointer_cancel(now);
                 self.buttons_released(bits);
                 r

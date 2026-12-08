@@ -301,11 +301,11 @@ impl<D: DataSource> Presenter<D> {
                 num(r2(y))
             ));
         }
-        let had_contact = self.contact_position().is_some();
+        let had_contact = self.contact_position().is_some() || self.pointer_held.is_some();
         let sample = ptr.then_some(((x, y), (1, self.pointer_kind().label())));
         let activated = self.with_press(sample, |p| p.press_at_after_down(x, y, now, None));
         self.hatch_tapped(mark, x, y);
-        if had_contact && self.contact_position().is_none() {
+        if had_contact && self.contact_position().is_none() && self.pointer_held.is_none() {
             if let Some((_, _, kind)) = self.agent_contact.take_held() {
                 self.buttons_released(kind.press_bit());
             }

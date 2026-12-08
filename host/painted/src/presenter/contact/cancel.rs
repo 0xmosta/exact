@@ -140,6 +140,30 @@ impl<D: DataSource> Presenter<D> {
         result
     }
 
+    /// Retire a non-gesture press contact whose target left while a mounted
+    /// ancestor still holds the pointer path (#2778): drop press/click/feedback
+    /// on the removed leaf without cancelling `pointer_held` or secondary fingers.
+    pub(super) fn retire_contact_only(&mut self, now_ms: f64) {
+        let Some(contact) = self.contact.take() else {
+            return;
+        };
+        self.brush.ripples.input(now_ms);
+        if let Some(key) = contact.feedback {
+            self.press_feedback(key, Edge::Cancel, now_ms);
+            self.dirty = true;
+        }
+        if self.pointer_owner() != Some(contact.press.0) {
+            self.pointers.cancelled |= self.pressed & contact.press.0.press_bit();
+        }
+        self.field_drag = None;
+        self.mouse_selection.release();
+        self.end_range_drag();
+        self.forget_range_drag();
+        self.set_collection_interaction(None);
+        self.cancel_ripple();
+        self.refresh_feedback();
+    }
+
     /// Cancel the whole touch stream: secondary fingers and the primary contact.
     fn pointer_abandon(&mut self, now_ms: f64) -> Result<(), String> {
         #[cfg(any(target_os = "android", test))]
