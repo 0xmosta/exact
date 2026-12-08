@@ -21,8 +21,8 @@ fn assert_refused_value(source: &str, bad: &str) {
         "\"hint\"",
         "\"manual\"",
         "tooltip",
-        "on the web",
-        "native hosts currently read \"hint\" as \"auto\"",
+        "on the web and painted hosts",
+        "Apple hosts currently read \"hint\" as \"auto\"",
     ] {
         assert!(
             err.message.contains(expected),
@@ -355,9 +355,9 @@ fn vocab_popover_lists_the_four_values() {
             "dismissed hint",
             "independent auto popovers",
             "leaving manual popovers open",
-            "on the web",
+            "on the web and painted hosts",
             "browser without \"hint\"",
-            "native hosts currently read \"hint\" as \"auto\"",
+            "Apple hosts currently read \"hint\" as \"auto\"",
         ] {
             assert!(
                 surface.contains(expected),

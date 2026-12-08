@@ -363,7 +363,7 @@ open class ExactActivity : Activity() {
             if (it == 1) view.refresh() else if (it == 0) finish()
         }
     }
-    private fun back() { commitBack(0, 0) }
+    internal fun back() { commitBack(0, 0) }
     @Suppress("DEPRECATION")
     private fun leave() { if (Build.VERSION.SDK_INT < 33) super.onBackPressed() else finish() }
     /** Predictive Back's gesture as it goes ([Native.backProgress]): exact2 previews the pop or the sheet's close. */

@@ -17,6 +17,32 @@
 use crate::generated::PropId;
 use crate::{ControlKind, Kernel, NodeKey, NodeRef, NodeType};
 
+/// HTML `popover` keyword kind (LLP 1021 D2): `""`/`"auto"` is `Auto`,
+/// `"hint"` is `Hint`, and any other string is `Manual` (ASCII case-insensitive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopoverKind {
+    /// Light dismisses, closes on Escape/Back, and stacks with `auto` popovers.
+    Auto,
+    /// Light dismisses, closes on Escape/Back, and stacks with `hint` popovers.
+    Hint,
+    /// Closed only explicitly; participates in neither stack.
+    Manual,
+}
+
+impl PopoverKind {
+    /// Popover kind for `node`'s `popover` attribute, or `None` if absent.
+    pub fn of(node: &NodeRef<'_>) -> Option<Self> {
+        let v = node.props.str(PropId::Popover)?;
+        Some(if v.is_empty() || v.eq_ignore_ascii_case("auto") {
+            Self::Auto
+        } else if v.eq_ignore_ascii_case("hint") {
+            Self::Hint
+        } else {
+            Self::Manual
+        })
+    }
+}
+
 /// What a button does to its target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -56,7 +82,7 @@ impl Invocation {
             let Named::View(commanded) = target else {
                 return None;
             };
-            let popover = commanded.props.get(PropId::Popover).is_some();
+            let popover = PopoverKind::of(&commanded).is_some();
             let dialog = commanded.props.str(PropId::SemanticTag) == Some("dialog");
             let command = source.props.str(PropId::Command)?;
             let action = if popover && command.eq_ignore_ascii_case("show-popover") {
@@ -80,7 +106,7 @@ impl Invocation {
         let Named::View(popover) = named(kernel, named_by(PropId::Popovertarget)?)? else {
             return None;
         };
-        popover.props.get(PropId::Popover)?;
+        PopoverKind::of(&popover)?;
         let action = match source.props.str(PropId::Popovertargetaction) {
             Some(a) if a.eq_ignore_ascii_case("show") => Action::Show,
             Some(a) if a.eq_ignore_ascii_case("hide") => Action::Hide,

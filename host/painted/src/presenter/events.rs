@@ -463,7 +463,10 @@ impl<D: DataSource> Presenter<D> {
     /// Focus uses the current tree, without requiring a painted box. Region
     /// pictures and window-backed surfaces have separate input boundaries.
     pub(crate) fn focus_refusal(&self, id: ViewId) -> Option<&'static str> {
-        if self.shape_surface_open() && !self.select_list_surface_of(id) {
+        if self.shape_surface_open()
+            && !self.select_list_surface_of(id)
+            && (self.modal_surface_open() || !self.hint_holds(id))
+        {
             return Some("page under surface is inert");
         }
         if !self.alert_allows(id) {

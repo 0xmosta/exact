@@ -74,16 +74,83 @@ impl<D: DataSource> Presenter<D> {
         let (target, name) = (invocation.target, self.name_of(invocation.target));
         match (invocation.action, self.open_mode(target)) {
             (Action::Show | Action::Toggle, None) => {
-                self.present(Some(target), &name, Some(invoker), None, false, now_ms);
+                self.present(
+                    Some(target),
+                    &name,
+                    Some(invoker),
+                    None,
+                    SurfaceOpen::Popover,
+                    now_ms,
+                );
             }
             (Action::ShowModal, None) => {
-                self.present(Some(target), &name, Some(invoker), None, true, now_ms);
+                self.present(
+                    Some(target),
+                    &name,
+                    Some(invoker),
+                    None,
+                    SurfaceOpen::Modal,
+                    now_ms,
+                );
             }
             (Action::Hide | Action::Toggle, Some(false)) | (Action::Close, Some(true)) => {
                 self.close_target(target, now_ms)
             }
             _ => {}
         }
+    }
+
+    /// The open shape surface's key, place in the top layer and whether it
+    /// is modal, if one is open.
+    pub(in crate::presenter) fn shape_surface_meta(&self) -> Option<(NodeKey, u32, bool)> {
+        self.top.open.as_ref().map(|o| (o.key, o.order, o.modal))
+    }
+
+    /// Whether the page leaves `id` nowhere to show: its parent is hidden
+    /// or inert. The shell shows the open surface's subtree, which the page
+    /// counts a closed popover, so in it each node up to the surface is read
+    /// on its own (a closed popover or an inert node still hides `id`), and
+    /// the surface's parent stands for the rest.
+    pub(in crate::presenter) fn parent_inert(&self, id: ViewId) -> bool {
+        let kernel = self.host.kernel();
+        let Some(parent) = kernel.node(id).and_then(|n| n.parent) else {
+            return false;
+        };
+        let surface = (self.top.open.as_ref())
+            .filter(|o| !o.detached && self.open_holds_key(o.key, parent))
+            .map(|o| o.node);
+        let Some(surface) = surface else {
+            return self.host.route_visibility(parent).1;
+        };
+        // Climbs one parent a step, so it ends at the surface that holds `parent`.
+        let mut at = parent;
+        while at != surface {
+            if self.host.route_visibility_to(at, &[at]).1 {
+                return true;
+            }
+            let Some(up) = kernel.node(at).and_then(|n| n.parent) else {
+                unreachable!("the open surface holds view {parent}");
+            };
+            at = up;
+        }
+        (kernel.node(surface).and_then(|n| n.parent))
+            .is_some_and(|p| self.host.route_visibility(p).1)
+    }
+
+    /// Viewport rectangle of `id` when it is (or lies inside) a row of the
+    /// open non-detached shell surface, so a popover anchored with `source=`
+    /// to a shell-menu or select-list row places beside that row.
+    pub(in crate::presenter) fn surface_row_rect(&self, id: ViewId) -> Option<Rect4> {
+        let open = self
+            .top
+            .open
+            .as_ref()
+            .filter(|o| !o.detached && o.scale > 0.0)?;
+        let kernel = self.host.kernel();
+        let target = std::iter::successors(Some(id), |&cur| kernel.node(cur)?.parent)
+            .find_map(|cur| open.layout.targets.iter().find(|t| t.node == cur))?;
+        let (ox, oy) = self.surface_client((target.rect.0, target.rect.1))?;
+        Some((ox, oy, target.rect.2, target.rect.3))
     }
 
     /// The `id` of the node `key` holds, for what the log says.
@@ -174,7 +241,8 @@ impl<D: DataSource> Presenter<D> {
                 self.close_target(target, self.host.now())
             }
             None if command != "hidePopover" => {
-                self.present(Some(target), name, source, None, false, self.host.now());
+                let now = self.host.now();
+                self.present(Some(target), name, source, None, SurfaceOpen::Popover, now);
             }
             _ => {}
         }
@@ -198,7 +266,7 @@ impl<D: DataSource> Presenter<D> {
                 .log(format!("showModal \"{name}\" ignored: it is open"));
         }
         let now = self.host.now();
-        self.present(target, name, source, None, true, now);
+        self.present(target, name, source, None, SurfaceOpen::Modal, now);
     }
 
     /// `close(id)` from an action: the open surface, when it is that node
@@ -324,7 +392,14 @@ impl<D: DataSource> Presenter<D> {
             }
             if let Some(name) = names {
                 let menu = p.element(&name);
-                p.present(menu, &name, Some(id), Some((x, y)), false, now_ms);
+                p.present(
+                    menu,
+                    &name,
+                    Some(id),
+                    Some((x, y)),
+                    SurfaceOpen::Popover,
+                    now_ms,
+                );
             }
         });
         true
@@ -407,13 +482,12 @@ impl<D: DataSource> Presenter<D> {
         if !listens {
             return (false, None);
         }
-        let is_manual = self
-            .host
-            .kernel()
-            .node_by_key(key)
-            .is_some_and(|n| n.props.str(PropId::Popover) == Some("manual"));
+        let replaces = self.host.kernel().node_by_key(key).is_some_and(|n| {
+            exact_kernel::PopoverKind::of(&n) == Some(exact_kernel::PopoverKind::Auto)
+                && !self.opens_in_hint_stack(n.id, key, invoker)
+        });
         let replaced_restore =
-            if !is_manual && (self.shape_surface_open() || self.dismissible_alert().is_some()) {
+            if replaces && (self.shape_surface_open() || self.dismissible_alert().is_some()) {
                 let restore = self.replace_surface(invoker, now_ms);
                 let mark = self.surface_mark();
                 self.dispatch_toggles();
@@ -489,13 +563,13 @@ impl<D: DataSource> Presenter<D> {
             .then(|| {
                 let node = self.host.kernel().node_by_key(key)?;
                 if mode == super::select::SurfaceOpen::SelectList {
-                    if self.shape_surface_open() || !self.select_list_allowed(node.id) {
+                    if self.top.open.is_some() || !self.select_list_allowed(node.id) {
                         return None;
                     }
                 } else if node.parent.is_some_and(|p| self.host.route_visibility(p).1) {
                     return None;
                 }
-                let plan = self.surface_plan(node.id, modal)?;
+                let plan = self.surface_plan(node.id, mode)?;
                 (!(modal && matches!(plan, super::Plan::Menu { .. }))).then_some((node.id, plan))
             })
             .flatten();

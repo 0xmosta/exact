@@ -90,7 +90,7 @@ pub use grouped::{
 };
 pub use handoff::Handoff;
 pub use id::{AxisOffer, Frame, NodeFlags, NodeKey, Offer, ViewId};
-pub use invocation::Invocation;
+pub use invocation::{Invocation, PopoverKind};
 pub use kernel::{
     decode_registration, encode_registration, BarEdgeEffect, BlockAxis, BlockMeasure, BlockShown,
     BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, FitState, FitStep, HostBlock,

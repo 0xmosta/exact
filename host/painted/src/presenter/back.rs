@@ -57,6 +57,7 @@ pub(crate) struct BackLayers {
     pub(crate) stacked_sheets: Vec<ViewId>,
     pub(crate) popover: ViewId,
     pub(crate) menu: ViewId,
+    menu_serial: u32,
     pub(crate) window: u32,
     opening: Vec<(i32, u32)>,
 }
@@ -81,13 +82,18 @@ impl BackLayers {
 
     fn target(&self) -> (i32, u32) {
         if let Some(&opening) = self.opening.last() {
-            opening
-        } else if self.window != 0 {
-            (5, self.window)
-        } else if self.menu != 0 {
-            (4, self.menu)
-        } else if self.popover != 0 {
-            (3, self.popover)
+            return opening;
+        }
+        let top_surface = [
+            (self.window != 0).then_some((self.window, 5, self.window)),
+            (self.menu != 0).then_some((self.menu_serial, 4, self.menu)),
+            (self.popover != 0).then_some((self.popover, 3, self.popover)),
+        ]
+        .into_iter()
+        .flatten()
+        .max_by_key(|&(serial, kind, _)| (serial, kind));
+        if let Some((_, kind, id)) = top_surface {
+            (kind, id)
         } else if self.sheet != 0 {
             (2, self.sheet)
         } else if self.route {
@@ -339,13 +345,19 @@ impl<D: DataSource> Presenter<D> {
             || self.tab_root_back().is_some();
         let (stacked_sheets, selected) = self.back_sheets();
         let sheet = selected.filter(|_| route);
+        debug_assert!(self.menu.is_none() || self.top.menu_serial != 0);
         BackLayers {
             route,
             sheet: sheet.unwrap_or_default(),
             stacked_sheets,
             popover: self.dismissible_alert().map_or(0, |open| open.serial),
             menu: self.menu.unwrap_or_default(),
-            window: self.surface().map_or(0, |window| window.serial),
+            menu_serial: self.menu.map_or(0, |_| self.top.menu_serial),
+            window: if self.manual_surface() {
+                0
+            } else {
+                self.surface().map_or(0, |window| window.serial)
+            },
             opening: self.requests.opening_back_layers.clone(),
         }
     }
@@ -365,16 +377,13 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn agent_back(&mut self, now_ms: f64) -> Option<serde_json::Value> {
         self.live_painted_menu();
         let (what, refused) = if self.surface_takes_back() {
-            let layer = (
-                self.menu,
-                self.surface_mark().0,
-                self.dismissible_alert().map(|a| a.serial),
-            );
+            debug_assert!(self.requests.opening_back_layers.is_empty());
+            let target = self.back_layers().target();
             self.system_back(now_ms);
-            let stayed_open = match layer {
-                (Some(menu), _, _) => self.menu == Some(menu),
-                (_, Some(window), _) => self.surface_mark().0 == Some(window),
-                (_, _, Some(alert)) => self.alerts.iter().any(|a| a.serial == alert),
+            let stayed_open = match target {
+                (3, alert) => self.alerts.iter().any(|a| a.serial == alert),
+                (4, menu) => self.menu == Some(menu),
+                (5, window) => self.surface_mark().0 == Some(window),
                 _ => unreachable!("a surface takes Back"),
             };
             let reason = "the surface stayed open: its closedby is \"none\", it is a manual \
@@ -410,7 +419,10 @@ impl<D: DataSource> Presenter<D> {
         // layer (D10), closes before any route is asked, where its own rule
         // lets Back close it.
         self.live_painted_menu();
-        if self.close_menu() || self.dismiss_surface(now_ms) {
+        if self.alert_above_surface() {
+            return self.alert_close_request(now_ms);
+        }
+        if self.close_painted_menu() || self.dismiss_surface(now_ms) {
             return true;
         }
         self.route_back(now_ms)
@@ -454,8 +466,9 @@ impl<D: DataSource> Presenter<D> {
         }
         let taken = match kind {
             1 | 2 => self.route_back(now_ms),
-            3 | 5 => self.dismiss_surface(now_ms),
-            4 => self.close_menu(),
+            3 => self.alert_close_request(now_ms),
+            4 => self.close_painted_menu(),
+            5 => self.dismiss_shape_surface(now_ms),
             _ => unreachable!(),
         };
         i32::from(taken)

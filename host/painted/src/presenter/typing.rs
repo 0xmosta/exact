@@ -774,7 +774,7 @@ impl<D: DataSource> Presenter<D> {
         }
         if self.back_key(name) && self.live_select_list_owner().is_some() {
             if !repeat {
-                self.close_menu();
+                self.dismiss_select_or_hint(now_ms);
             }
             return;
         }

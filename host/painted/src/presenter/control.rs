@@ -338,7 +338,11 @@ impl<D: DataSource> Presenter<D> {
         value: &str,
         kinds: &[EventKind],
     ) -> Result<String, String> {
-        self.close_menu();
+        // A select's open list closes when the select commits a value; a
+        // value another control commits leaves it open.
+        if self.menu == Some(id) || self.select_surface() == Some(id) {
+            self.close_menu();
+        }
         let now = self.host.now();
         self.advance_overdue(now);
         let before = self.chosen.get(&id).cloned();
@@ -463,6 +467,7 @@ impl<D: DataSource> Presenter<D> {
                 .collect(),
         };
         let paint = MenuPaint {
+            serial: self.top.menu_serial,
             rect,
             row,
             offset,
@@ -483,6 +488,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn menu_press(&mut self, choice: Option<exact_kernel::Choice>) -> Option<ViewId> {
         let id = self.live_painted_menu()?;
         self.close_menu();
+        self.alert_close_hints(choice.as_ref().map(|_| id), 0, self.host.now());
         if let Some(choice) = choice {
             if let Err(e) = self.set_control_value(id, &choice.value) {
                 self.host.log(format!("select: {e}"));

@@ -325,7 +325,7 @@ fn desktop_alerts_focus_cancel_or_ok_on_open_and_replacement() {
     tap(&mut p, "ask").unwrap();
     let notice = named(&p, "notice");
     let key = p.host.kernel().node(notice).unwrap().key;
-    assert!(p.present(Some(key), "notice", None, None, true, 3.));
+    assert!(p.present(Some(key), "notice", None, None, SurfaceOpen::Modal, 3.));
     assert_eq!(p.top.open.as_ref().unwrap().focused, Some(0));
     assert!(p.surface_key("Enter", 4.));
     assert!(p.surface().is_none());
@@ -438,7 +438,7 @@ fn the_shape_rule_is_the_one_the_apple_hosts_follow() {
 
     // Read from the tree: the cancel first, then the actions as written.
     let p = boot();
-    let plan = |name: &str| p.surface_plan(named(&p, name), true);
+    let plan = |name: &str| p.surface_plan(named(&p, name), SurfaceOpen::Modal);
     let Some(Plan::Alert {
         title,
         message,

@@ -767,14 +767,16 @@ impl Painter {
         self.flush_fixed(&mut walk);
         self.paint_sheets(&mut walk);
         self.paint_ghost(&mut walk);
-        self.paint_alert(&mut walk);
-        self.finish_native_passes(&mut walk);
+        let top = self.top_layer_split(scene.menu.as_ref());
+        self.paint_alerts(&mut walk, top, false);
         self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
-        self.rows_end();
         if let Some(menu) = &scene.menu {
             self.menu(menu);
         }
         self.paint_top_surface(viewport);
+        self.paint_alerts(&mut walk, top, true);
+        self.finish_native_passes(&mut walk);
+        self.rows_end();
         if let Some((px, py)) = scene.pointer {
             self.backend.pointer(px, py);
         }

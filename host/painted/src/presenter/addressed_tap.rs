@@ -67,7 +67,21 @@ impl<D: DataSource> Presenter<D> {
                         Self::witness_menu_row_at(menu, px, py),
                         Some((opt_view, opt_key))
                     );
-                    self.set_control_value(menu.select, &choice.value)?;
+                    if let Some(cover) = self.box_above(self.top.menu_serial, px, py) {
+                        return Err(format!(
+                            "view {id} is covered by view {cover}, opened above the open select list (view {})",
+                            menu.select
+                        ));
+                    }
+                    self.alert_close_hints(Some(menu.select), 0, self.host.now());
+                    if let Some(live) = self
+                        .live_painted_menu()
+                        .filter(|&s| s == menu.select)
+                        .and_then(|s| self.live_menu_choice(s, opt_view, opt_key))
+                        .filter(|c| !c.disabled)
+                    {
+                        self.set_control_value(menu.select, &live.value)?;
+                    }
                     return Ok(format!(
                         "{{\"tapped\":{id},\"at\":[{},{}]}}",
                         num(r2(px)),
@@ -78,8 +92,14 @@ impl<D: DataSource> Presenter<D> {
         }
         if live_menu.is_none() {
             // An open surface of the top layer takes the tap: its own row is
-            // chosen, and the page under it is inert.
-            if let Some(result) = self.surface_tap(id) {
+            // chosen, and the page under it is inert. A point names one in
+            // the row's box there.
+            let named = (self.surface_row_box(id)).or_else(|| self.box_of(id).map(|b| b.rect));
+            let aim = match (at, named) {
+                (Some(at), Some(rect)) => Some(tap_point_in_box(id, at, rect)?),
+                _ => None,
+            };
+            if let Some(result) = self.surface_tap(id, aim) {
                 return result;
             }
         }
@@ -112,7 +132,10 @@ impl<D: DataSource> Presenter<D> {
         // point inside an ancestor of the select still reaches the panel.
         let menu_cover = shown_menu
             .as_ref()
-            .filter(|menu| at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+            .filter(|menu| {
+                !self.hint_holds_above(id, self.top.menu_serial)
+                    && (at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+            })
             .map(|menu| menu.rect);
         let inline_frags = if at.is_none() {
             self.inline_fragment_boxes(id)
@@ -185,27 +208,41 @@ impl<D: DataSource> Presenter<D> {
             ));
         }
         if let Some(select) = live_menu {
-            let tapped = if at.is_some() {
-                let choice = shown_menu
-                    .as_ref()
-                    .and_then(|menu| self.menu_choice_in(menu, x, y));
-                self.menu_press(choice).unwrap_or(select)
+            let in_menu = shown_menu
+                .as_ref()
+                .is_some_and(|menu| inside(menu.rect, x, y));
+            let min_serial = if in_menu { self.top.menu_serial } else { 0 };
+            let target = if at.is_some() {
+                (!in_menu || self.alert_above_surface())
+                    .then(|| self.hint_hit_at(x, y))
+                    .flatten()
             } else {
-                debug_assert!(shown_menu
-                    .as_ref()
-                    .is_none_or(|menu| !inside(menu.rect, x, y)));
-                self.close_menu();
-                id
+                Some(id)
             };
-            return Ok(format!(
-                "{{\"tapped\":{tapped},\"at\":[{},{}]}}",
-                num(r2(x)),
-                num(r2(y))
-            ));
+            if !self.press_hint_surface(target, min_serial, !in_menu, now) {
+                let tapped = if at.is_some() {
+                    let choice = shown_menu
+                        .as_ref()
+                        .and_then(|menu| self.menu_choice_in(menu, x, y));
+                    self.menu_press(choice).unwrap_or(select)
+                } else {
+                    debug_assert!(shown_menu
+                        .as_ref()
+                        .is_none_or(|menu| !inside(menu.rect, x, y)));
+                    self.close_menu();
+                    self.alert_close_hints(None, 0, now);
+                    id
+                };
+                return Ok(format!(
+                    "{{\"tapped\":{tapped},\"at\":[{},{}]}}",
+                    num(r2(x)),
+                    num(r2(y))
+                ));
+            }
         }
         // Landing outside an open popover dismisses it first, as a person's
         // press there does (HTML's light dismiss); the press goes on.
-        if !self.alerts.is_empty() && !self.alert_inert() {
+        if self.dismissible_alert().is_some_and(|a| !a.modal) {
             self.alert_pointer(x, y, now);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);

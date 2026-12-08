@@ -4,13 +4,16 @@ use super::*;
 
 impl<D: DataSource> Presenter<D> {
     pub(super) fn hit_cursor(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<Hit> {
-        // Under an open surface of the top layer the page is inert.
-        if !self.display.contains(x, y) || self.shape_surface_open() {
+        // Under an open surface of the top layer the page is inert; open hints stay live.
+        let shape_open = self.shape_surface_open();
+        let blocked = shape_open && (self.modal_surface_open() || !self.has_hint_popover());
+        if !self.display.contains(x, y) || blocked {
             return None;
         }
         self.boxes();
         self.box_hit(&self.boxes, x, y, mode)
             .map(|(id, c)| (self.inline_hit(id, x, y).unwrap_or(id), c))
+            .filter(|&(id, _)| !shape_open || self.hint_holds(id))
     }
 
     /// Whether `node` is an element drawn inside the `svg` `drawing`: the

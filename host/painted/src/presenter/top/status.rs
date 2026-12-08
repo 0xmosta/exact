@@ -215,7 +215,7 @@ impl<D: DataSource> Presenter<D> {
             parents: Vec::new(),
         });
         let name = self.name_of(root);
-        self.present(Some(root), &name, None, None, false, now_ms);
+        self.present(Some(root), &name, None, None, SurfaceOpen::Status, now_ms);
         let opened = self.top.open.as_ref().is_some_and(|open| open.detached);
         if !opened {
             self.top.status = None;
@@ -313,7 +313,7 @@ impl<D: DataSource> Presenter<D> {
         if self.host.kernel().node_by_key(parent).is_some() {
             self.top.status = Some(status);
             let name = self.name_of(parent);
-            self.present(Some(parent), &name, None, None, false, now_ms);
+            self.present(Some(parent), &name, None, None, SurfaceOpen::Status, now_ms);
             self.surface_focus(from);
         }
         true
@@ -329,7 +329,7 @@ impl<D: DataSource> Presenter<D> {
             .iter()
             .filter_map(|(menu, view)| {
                 let menu = self.host.kernel().node_by_key(*menu)?;
-                let plan = self.surface_plan(menu.id, false)?;
+                let plan = self.surface_plan(menu.id, SurfaceOpen::Status)?;
                 let row = plan.rows().find(|row| row.node == *view).cloned();
                 row
             })
@@ -340,7 +340,7 @@ impl<D: DataSource> Presenter<D> {
     /// window activated): the menu closes, running nothing.
     pub fn dismiss_status_menu(&mut self, now_ms: f64) {
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
-            self.dismiss_surface(now_ms);
+            self.dismiss_shape_surface(now_ms);
         }
     }
 

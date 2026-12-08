@@ -554,3 +554,118 @@ fn status_menu_tree_and_invoke_serve_host_rendered_menus_without_inert_surface()
     )));
     assert!(!p2.status_menu_invoke(tray2, StatusMenuAction::Quit, 1.));
 }
+
+#[test]
+fn a_status_button_targeting_a_manual_popover_keeps_its_tray_menu() {
+    let manual_tray = TRAY.replace(r#"popover="auto""#, r#"popover="manual""#);
+    let mut p = boot(&manual_tray);
+    let tray = named(&p, "tray");
+    assert!(
+        p.status_items()[0].menu,
+        "status button targeting popover=\"manual\" must still expose a tray menu"
+    );
+    let tree = p
+        .status_menu_tree(tray, Some("Quit"))
+        .expect("status_menu_tree must return Some for popover=\"manual\" menu");
+    let StatusMenuEntry::Item { action, label, .. } = &tree[0] else {
+        panic!("expected Open Snap row: {tree:?}");
+    };
+    assert_eq!(label, "Open Snap");
+    assert!(p.status_menu_invoke(tray, *action, 1.));
+    assert_eq!(slot(&p, "log"), exact_plan::Value::from("open "));
+
+    assert!(
+        p.open_status_menu(tray, (300., 400.), true, false, 2.),
+        "open_status_menu must open popover=\"manual\" tray flyout"
+    );
+    assert!(p.surface().is_some());
+    p.dismiss_status_menu(3.);
+    assert!(
+        p.surface().is_none(),
+        "detached manual status menu must still dismiss as a tray flyout"
+    );
+
+    // By contrast, a non-status page button targeting a manual menu stays an authored popover.
+    let page_manual = TRAY
+        .replace(r#" -exact-menu="status""#, "")
+        .replace(r#"popover="auto""#, r#"popover="manual""#);
+    let mut p_page = boot(&page_manual);
+    p_page.tap(named(&p_page, "tray")).unwrap();
+    p_page.run_commands(|| ());
+    p_page.frame();
+    assert!(
+        p_page.surface().is_none(),
+        "page popover=\"manual\" menu must not open as a shell surface"
+    );
+    assert_eq!(p_page.alert_roots().len(), 1);
+}
+
+/// A status item's menu is the host's own in any `popover` state: it opens
+/// in its window beside an open page menu or a desktop's manual select,
+/// which comes back when it closes, and again while it is open.
+#[test]
+fn a_status_menu_opens_in_any_state_beside_any_surface() {
+    for state in ["auto", "hint", "manual"] {
+        let source = format!(
+            r#"component App
+  state picked = "a"
+  state log = ""
+  action ping
+    log = `${{log}}ping `
+  action choose(v: string)
+    picked = v
+  action showManual
+    showPopover("msel")
+  view
+    column
+      button id="tray" -exact-menu="status" aria-label="Snap" popovertarget="menu"
+        image "symbol:star"
+      column id="menu" popover="{state}" role="menu" aria-label="Snap"
+        button testId="open" press=ping
+          text "Open Snap"
+      button testId="page-open" popovertarget="page-menu"
+        text "Page"
+      button testId="show-manual" press=showManual
+        text "Show"
+      column id="page-menu" popover="auto" role="menu"
+        button testId="page-row" press=ping popovertarget="page-menu" popovertargetaction="hide"
+          text "Page row"
+      select id="msel" popover="manual" value=picked change=choose
+        option "Alpha" value="a"
+        option "Beta" value="b"
+"#
+        );
+        let mut p = boot(&source);
+        let (tray, menu, msel) = (named(&p, "tray"), named(&p, "menu"), named(&p, "msel"));
+        let tap = |p: &mut Presenter<()>, name: &str| {
+            p.tap(named(p, name)).unwrap();
+            p.run_commands(|| ());
+            p.frame();
+        };
+        tap(&mut p, "page-open");
+        assert_eq!(p.surface().map(|s| s.node), Some(named(&p, "page-menu")));
+        assert!(
+            p.open_status_menu(tray, (300., 400.), true, false, 1.),
+            "{state}"
+        );
+        assert_eq!(p.surface().map(|s| s.node), Some(menu), "{state}");
+        assert!(p.alert_roots().is_empty(), "{state}");
+        assert!(
+            p.open_status_menu(tray, (300., 400.), true, false, 2.),
+            "{state}"
+        );
+        assert!(p.status_menu().is_some(), "{state}");
+        p.dismiss_status_menu(3.);
+        assert!(p.surface().is_none(), "{state}");
+
+        tap(&mut p, "show-manual");
+        assert_eq!(p.surface().map(|s| s.node), Some(msel), "{state}");
+        assert!(
+            p.open_status_menu(tray, (300., 400.), true, false, 4.),
+            "{state}"
+        );
+        assert_eq!(p.surface().map(|s| s.node), Some(menu), "{state}");
+        p.dismiss_status_menu(5.);
+        assert_eq!(p.surface().map(|s| s.node), Some(msel), "{state}");
+    }
+}

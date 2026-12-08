@@ -80,13 +80,13 @@ impl<D: DataSource> Presenter<D> {
         self.top.overlay.pressed || self.top.overlay.painted_menu.is_some()
     }
 
-    pub(crate) fn select_mouse_back(&mut self, down: bool) -> bool {
+    pub(crate) fn select_mouse_back(&mut self, down: bool, now: f64) -> bool {
         if down && self.live_select_list_owner().is_some() {
             self.top.overlay.select_back_held = true;
             return true;
         }
         if !down && std::mem::take(&mut self.top.overlay.select_back_held) {
-            self.close_menu();
+            self.dismiss_select_or_hint(now);
             return true;
         }
         false
@@ -99,8 +99,21 @@ impl<D: DataSource> Presenter<D> {
         let Some(open) = self.top.open.as_ref() else {
             return false;
         };
-        let [left, top, ..] = open.frame.map(|v| v as f32 / open.scale);
-        if !open.detached && open.layout.content_contains(x - left, y - top) {
+        let [left, top, width, height] = open.frame.map(|v| v as f32 / open.scale);
+        let inside = x >= left && y >= top && x < left + width && y < top + height;
+        let (order, modal, detached) = (open.order, open.modal, open.detached);
+        let content = !detached && open.layout.content_contains(x - left, y - top);
+        // The page beside a manual select, and a box above the surface, take their own wheel.
+        let page = if self.manual_surface() {
+            self.manual_surface_inert() || !inside || self.alert_at_above(x, y, order)
+        } else {
+            let min_serial = if inside { order } else { 0 };
+            !modal && !detached && self.hint_over_surface(x, y, min_serial, false)
+        };
+        if page {
+            return false;
+        }
+        if content {
             self.overlay_scroll(delta);
         }
         true
@@ -201,6 +214,7 @@ impl<D: DataSource> Presenter<D> {
                 .backdrop(open.node, open.inputs.dark)
                 .unwrap_or([0, 0, 0, 80]),
         };
+        let manual = self.manual_surface();
         let shadow = &mut self.top.overlay.shadow;
         if cfg!(target_os = "windows")
             && open.kind == SurfaceKind::Alert
@@ -217,6 +231,8 @@ impl<D: DataSource> Presenter<D> {
             *shadow = None;
         }
         self.brush.set_top_surface(Some(crate::paint::TopSurface {
+            order: open.order,
+            manual,
             rect: (x, y, w, h),
             pixels: self.top.overlay.pixels.as_ref().unwrap().1.clone(),
             modal: open.kind == SurfaceKind::Alert,
@@ -240,14 +256,31 @@ impl<D: DataSource> Presenter<D> {
             // A painted select list can extend beyond its dialog or popover's hit area.
             return match phase {
                 0 => {
-                    let open = self.live_painted_menu().is_some();
-                    self.top.overlay.painted_menu = (open && self.point_in_viewport(x, y))
-                        .then_some(PaintedMenuPress {
-                            origin: (x, y),
-                            direct: self.contact_is_direct(),
-                            moved: false,
+                    let open = self.live_painted_menu();
+                    if let Some(select) = open {
+                        let in_menu = self.shown_painted_menu().is_some_and(|m| {
+                            let (mx, my, mw, mh) = m.rect;
+                            x >= mx && y >= my && x < mx + mw && y < my + mh
                         });
-                    open
+                        let min_serial = if in_menu { self.top.menu_serial } else { 0 };
+                        let hit = (!in_menu || self.alert_above_surface())
+                            .then(|| self.hint_hit_at(x, y))
+                            .flatten();
+                        if self.press_hint_surface(hit, min_serial, !in_menu, now) {
+                            return false;
+                        }
+                        if in_menu {
+                            self.alert_close_hints(Some(select), 0, now);
+                        }
+                    }
+                    self.top.overlay.painted_menu = (open.is_some()
+                        && self.point_in_viewport(x, y))
+                    .then_some(PaintedMenuPress {
+                        origin: (x, y),
+                        direct: self.contact_is_direct(),
+                        moved: false,
+                    });
+                    open.is_some()
                 }
                 2 => {
                     let Some(press) = self.top.overlay.painted_menu.as_mut() else {
@@ -273,11 +306,21 @@ impl<D: DataSource> Presenter<D> {
         }
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
             if phase == 0 {
-                self.top_takes_pointer(now);
+                return self.top_takes_pointer(x, y, false, now);
             }
-            return true;
+            return !self.page_pointer_captured();
         }
         self.menu_pointer(phase, x, y, now)
+    }
+
+    /// Whether the page holds the pointer that is down: a contact, a press
+    /// on a node, or a scrollbar's track or thumb. Its moves and its lift
+    /// are the page's until it lets go, over a surface too.
+    fn page_pointer_captured(&self) -> bool {
+        self.contact.is_some()
+            || self.pointer_held.is_some()
+            || self.brush.scrollbars.pressed
+            || self.brush.scrollbars.drag.is_some()
     }
 
     /// A pointer at (`x`, `y`) in the space the open surface's frame is in.
@@ -290,11 +333,31 @@ impl<D: DataSource> Presenter<D> {
             return phase == 1 && std::mem::take(&mut self.top.overlay.pressed);
         };
         let [left, top, width, height] = open.frame.map(|v| v as f32 / open.scale);
-        let (x, y) = (x - left, y - top);
+        let (vx, vy) = (x, y);
+        let (x, y) = (vx - left, vy - top);
         let inside = x >= 0. && y >= 0. && x < width && y < height;
-        let before = (open.serial, open.revision);
+        let (before, detached, modal, order, manual) = (
+            (open.serial, open.revision),
+            open.detached,
+            open.modal,
+            open.order,
+            self.manual_surface(),
+        );
+        let min_serial = if inside { order } else { 0 };
+        let over_alert = !detached
+            && if manual {
+                self.manual_surface_inert() || self.alert_at_above(vx, vy, min_serial)
+            } else {
+                !modal
+                    && (!inside || self.alert_above_surface())
+                    && self.hint_over_surface(vx, vy, min_serial, !inside)
+            };
         let open = self.top.open.as_mut().unwrap();
-        let (scrollbar, changed) = open.layout.menu_pointer(phase, x, y);
+        let (scrollbar, changed) = if over_alert && !self.top.overlay.pressed {
+            (false, false)
+        } else {
+            open.layout.menu_pointer(phase, x, y)
+        };
         if changed {
             open.revision += 1;
             self.dirty = true;
@@ -307,7 +370,7 @@ impl<D: DataSource> Presenter<D> {
             }
             return true;
         }
-        let at = inside
+        let at = (inside && !over_alert)
             .then(|| open.layout.target_at(x, y))
             .flatten()
             .filter(|i| open.layout.targets[*i].enabled);
@@ -315,29 +378,32 @@ impl<D: DataSource> Presenter<D> {
         if open.hovered != at {
             open.hovered = at;
             open.revision += 1;
+            self.dirty = true;
         }
         match phase {
+            0 if inside && !over_alert => {
+                self.surface_touch(0, x, y, now);
+                self.top.overlay.pressed = self.top.open.is_some();
+            }
             0 => {
-                self.top.overlay.pressed = true;
-                if inside {
-                    self.surface_touch(0, x, y, now);
+                let taken = if detached {
+                    self.dismiss_shape_surface(now);
+                    true
                 } else {
-                    self.top_takes_pointer(now);
-                }
+                    self.top_takes_pointer(vx, vy, inside, now)
+                };
+                self.top.overlay.pressed = taken && self.top.open.is_none();
+                return taken;
             }
-            1 => {
-                if std::mem::take(&mut self.top.overlay.pressed) {
-                    self.surface_touch(1, x, y, now);
-                }
-            }
+            1 if std::mem::take(&mut self.top.overlay.pressed) => self.surface_touch(1, x, y, now),
+            1 if manual || self.page_pointer_captured() => return false,
+            2 if self.top.overlay.pressed => self.surface_touch(2, x, y, now),
+            2 if over_alert || self.page_pointer_captured() || manual && !inside => return false,
             2 => {
                 let open = self.top.open.as_mut().unwrap();
                 if open.kind != SurfaceKind::Alert && open.focused != at {
                     open.focused = at;
                     open.revision += 1;
-                }
-                if self.top.overlay.pressed {
-                    self.surface_touch(2, x, y, now);
                 }
             }
             _ => {}

@@ -1046,7 +1046,7 @@ fn replacing_the_only_window_keeps_system_back_registered() {
         ACTIVE.with_borrow_mut(|r| r.push(layers[1] != 0))
     }));
     let key = p.host.kernel().find_by_id("notice")[0];
-    assert!(p.present(Some(key), "notice", None, None, true, 3.));
+    assert!(p.present(Some(key), "notice", None, None, SurfaceOpen::Modal, 3.));
     assert_ne!(first, p.surface().unwrap().serial);
     ACTIVE.with_borrow_mut(|values| {
         let active = std::mem::take(values);
@@ -1176,7 +1176,7 @@ fn a_toggle_popover_that_mounts_no_menu_still_refuses_and_reverts_open_state() {
 
     // Re-presenting an already-open desktop popover does not fire another open toggle.
     let key = p.host().kernel().find_by_id("card")[0];
-    assert!(p.present(Some(key), "card", None, None, false, 10.));
+    assert!(p.present(Some(key), "card", None, None, SurfaceOpen::Popover, 10.));
     p.run_commands(|| ());
     assert_eq!(p.host().runner().slot("toggles"), Some(&Value::Number(3.)));
 }
@@ -1236,7 +1236,14 @@ fn eager_popover_toggle_preserves_replacement_order_and_revalidates_after_blur()
     assert_eq!(open(&p).as_deref(), Some("a"));
     // Present B directly while A is open (as a command/menu switch does): A closes before B opens.
     let b_key = p.host().kernel().find_by_id("b")[0];
-    assert!(p.present(Some(b_key), "b", Some(id(&p, "open-b")), None, false, 1.));
+    assert!(p.present(
+        Some(b_key),
+        "b",
+        Some(id(&p, "open-b")),
+        None,
+        SurfaceOpen::Popover,
+        1.
+    ));
     p.run_commands(|| ());
     assert_eq!(open(&p).as_deref(), Some("b"));
     assert_eq!(p.host().runner().slot("active"), Some(&Value::str("B")));

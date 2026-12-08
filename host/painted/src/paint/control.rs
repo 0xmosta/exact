@@ -256,6 +256,7 @@ pub(crate) fn ring(node: &NodeRef<'_>, dark: bool) -> [u8; 4] {
 /// one row per option, the chosen one marked with the accent.
 #[derive(Debug, Clone)]
 pub struct MenuPaint {
+    pub serial: u32,
     /// The panel.
     pub rect: Rect4,
     /// Each row's height.

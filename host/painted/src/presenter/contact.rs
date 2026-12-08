@@ -458,7 +458,7 @@ impl<D: DataSource> Presenter<D> {
         // A hatch observes after this dispatch, and claims nothing
         // (LLP 1075.003.000.001 §2.2.2); so for a move, an up and a cancel.
         // Under an open surface of the top layer the page takes no touch.
-        if self.top_takes_pointer(now_ms) || self.alert_pointer(x, y, now_ms) {
+        if self.top_takes_pointer(x, y, false, now_ms) || self.alert_pointer(x, y, now_ms) {
             return Ok(false);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);

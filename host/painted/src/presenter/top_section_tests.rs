@@ -70,7 +70,7 @@ fn a_group_in_a_menu_is_a_section_headed_by_its_label() {
         let kernel = p.host().kernel();
         kernel.node_by_key(kernel.find_by_id("m")[0]).unwrap().id
     };
-    let Some(Plan::Menu { entries, .. }) = p.surface_plan(menu, true) else {
+    let Some(Plan::Menu { entries, .. }) = p.surface_plan(menu, SurfaceOpen::Modal) else {
         panic!("m is a menu");
     };
     let lines: Vec<String> = (entries.iter())
@@ -181,11 +181,14 @@ fn a_section_of_more_than_rows_is_no_menu() {
             let kernel = p.host().kernel();
             kernel.node_by_key(kernel.find_by_id("m")[0]).unwrap().id
         };
-        assert!(p.surface_plan(menu, false).is_none(), "{what}: no menu");
+        assert!(
+            p.surface_plan(menu, SurfaceOpen::Popover).is_none(),
+            "{what}: no menu"
+        );
         // The desktop's overlays (Windows) paint it as written too.
         p.serve_overlays();
         assert!(
-            p.surface_plan(menu, false).is_none(),
+            p.surface_plan(menu, SurfaceOpen::Popover).is_none(),
             "{what}: no menu, overlaid"
         );
         p.frame();
