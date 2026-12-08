@@ -99,12 +99,12 @@ extension NodeView {
 
     func trackIntersections(previous: Presenter? = nil, listening: Bool = true) {
         if let previous, intersectListening {
-            previous.intersectHandlerCount -= 1
+            previous.noteIntersectNode(self, listening: false)
             intersectListening = false
         }
         let current = listening && presenter != nil && handlers.contains("intersect")
         if current != intersectListening {
-            presenter?.intersectHandlerCount += current ? 1 : -1
+            presenter?.noteIntersectNode(self, listening: current)
             intersectListening = current
         }
     }

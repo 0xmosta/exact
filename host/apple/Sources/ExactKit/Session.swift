@@ -820,7 +820,7 @@ public final class ExactSession {
         presenter.onScrollDrag = { [unowned self] id, end in noteScrollForReveal(active: end == nil); admit(id) { applyUnlessEmpty(end.map { runtime.scrolldragend(id, velocity: $0.velocity, target: $0.target, now: now()) } ?? runtime.scrolldragstart(id, now: now())) } }
         presenter.onScrolled = { [unowned self] id, left, top in rasters?.cancelReveal(reason: "scroll"); admit(id) {
             #if os(iOS) || os(tvOS)
-            runtime.scrolled(id, left: left, top: top, observing: presenter.intersectHandlerCount > 0)
+            runtime.scrolled(id, left: left, top: top, observing: presenter.intersectionsMove(in: id))
             #else
             runtime.scrolled(id, left: left, top: top)
             #endif

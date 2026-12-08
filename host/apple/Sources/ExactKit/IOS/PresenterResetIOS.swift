@@ -87,6 +87,8 @@ extension Presenter {
             drags.reset(); nativeGeometry.reset()
             videoVisibility?.reset()
             fixedGradients.removeAllObjects()
+            intersectNodes.removeAllObjects()
+            ScrollMembership.epoch &+= 1
             pageGeometryOwed = false; projectionSyncOwed = false
             for (_, _, dropped) in waiting { dropped() }
             waiting.removeAll()

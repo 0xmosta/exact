@@ -717,7 +717,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     deinit {
         if clipboardListening { presenter?.clipboardHandlerCount -= 1 }
-        if intersectListening { presenter?.intersectHandlerCount -= 1 }
     }
 
     init(id: UInt32, kind: String, presenter: Presenter) {

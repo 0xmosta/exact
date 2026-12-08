@@ -21,7 +21,6 @@ package final class Presenter {
     @inline(never) static func endScrollSignpost(_ state: OSSignpostIntervalState) {
         signposts.endInterval("scrolled", state)
     }
-    var intersectHandlerCount = 0
     var clipboardHandlerCount = 0
     #if DEBUG
     var clipboardAncestryWalks = 0
@@ -133,6 +132,8 @@ package final class Presenter {
     /// D7): re-aimed at the viewport when anything scrolls or a batch lands.
     let fixedGradients = NSHashTable<NodeView>.weakObjects()
     let gradientScrolls = ScrollMembership()
+    let intersectNodes = NSHashTable<NodeView>.weakObjects()
+    let intersectScrolls = ScrollMembership()
     func reaimFixedGradients() {
         guard fixedGradients.count > 0 else { return }
         for node in fixedGradients.allObjects where node.window != nil { node.reaimFixedGradient() }
