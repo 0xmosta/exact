@@ -525,11 +525,9 @@ pub(crate) fn unknown_params(
         .collect()
 }
 
-/// Each host read in a component of a library package, and each name one
-/// lists under `slot` (LLP 1139 D6).
-pub(crate) fn platform(file: &File) -> Vec<LowerError> {
-    let components: Vec<(&Component, &str)> = file
-        .components
+/// Each component of a library package, with its package.
+fn members(file: &File) -> Vec<(&Component, &str)> {
+    file.components
         .iter()
         .filter_map(|c| {
             let i = c.params.identity.as_ref()?;
@@ -539,23 +537,13 @@ pub(crate) fn platform(file: &File) -> Vec<LowerError> {
                 .find(|p| i.starts_with(&format!("{p}/")))?;
             Some((c, p.as_str()))
         })
-        .collect();
-    let mut out = platform::check(file, &components);
-    // `platform::check` follows a `provide` line to the injects it reaches,
-    // not yet a `slot` line, so a package lists none.
-    for (c, _) in components {
-        if let Some(first) = c.exposes.first() {
-            out.push(LowerError {
-                id: "lower-library-slot-expose",
-                message: format!(
-                    "`{}` lists `{}` under `slot`, which a library package's component cannot do yet: pass the value to each part as a prop (LLP 1139 D6)",
-                    c.name, first.name
-                ),
-                span: first.span,
-            });
-        }
-    }
-    out
+        .collect()
+}
+
+/// Each host read in a component of a library package (LLP 1139 D6),
+/// beside an earlier refusal, where the checker's types are not to hand.
+pub(crate) fn platform(file: &File) -> Vec<LowerError> {
+    platform::check(file, None)
 }
 
 /// A `button` or deferred `input` named as a part (LLP 1139 D6), which lowering
@@ -585,7 +573,7 @@ impl Lowerer<'_> {
         // The written views' swipe rules, judged in every declaration as a part is (LLP 1057.001 §8)
         self.errors
             .extend(crate::handlers::swipe::judge_written(file));
-        for e in platform(file) {
+        for e in platform::check(file, Some(self.types)) {
             self.push(e);
         }
         let design_names = std::cell::LazyCell::new(|| library::design_names(file));
@@ -786,6 +774,9 @@ pub struct Described {
     /// every leaf; `?` for one no literal says). What the design server
     /// asks [`slot::denied`] of on a candidate fold.
     pub chain: Vec<(String, Vec<(String, String)>)>,
+    /// An exported library component's: the names its `slot` section lists,
+    /// in order (LLP 1006 §2).
+    pub exposes: Vec<String>,
 }
 
 /// [`Described`] for `c`, its styles found in `file`.
@@ -835,11 +826,17 @@ pub fn described(c: &Component, file: &File) -> Described {
     } else {
         Vec::new()
     };
+    let exposes = if library {
+        c.exposes.iter().map(|b| b.name.clone()).collect()
+    } else {
+        Vec::new()
+    };
     Described {
         parts,
         variants,
         library,
         chain,
+        exposes,
     }
 }
 

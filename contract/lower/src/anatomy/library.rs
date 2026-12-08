@@ -611,6 +611,7 @@ pub(crate) fn control(c: &Component) -> Controls {
     let states: Vec<&str> = c
         .props
         .iter()
+        .chain(&c.injects)
         .filter(|p| STATES.contains(&p.name.as_str()))
         .filter(|p| match &p.ty {
             Some(contract_syntax::TypeExpr::Named(n, _)) => n == "bool",

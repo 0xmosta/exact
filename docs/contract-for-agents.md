@@ -10441,15 +10441,18 @@ needs (`checked` and a non-blank `aria-label` or `aria-labelledby`, a
 range's `min`/`max`, …;
 `lower-library-control`); each of its buttons (a `button`, or a node of
 `role="button"`) is named, by a non-blank `aria-label` or `aria-labelledby`
-or a text of its own, and one whose look reads a state prop (a bool named `selected`,
-`current`, `pressed`, `checked`, `on`, `active` or `expanded`, in a `?:`,
+or a text of its own, and one whose look reads a state (a bool prop or inject named
+`selected`, `current`, `pressed`, `checked`, `on`, `active` or `expanded`, in a `?:`,
 `match` or class) says it aloud through `aria-selected`, `aria-pressed`,
 `aria-current`, `aria-checked` or `aria-expanded`, or a label that reads it
 (also `lower-library-control`; any other bool, a size or an ink, is
 presentation); and nothing in the package reads the host it runs
 on (`exactDelivery`, `exactSurface`, `exactViewport().displayMode` read
-from the viewport wherever the package passes it: an alias, a `provide`, a
-`fn`; a prop's `displayMode` is the app's data; `lower-library-platform`). Not checked yet: an injected value whose
+from the viewport wherever the package passes it: an alias, a `provide` or
+`slot` line, a `fn`, an injected action a part calls with it, and a line
+that reaches a part through another library package's component; a fill
+that is never rendered reads nothing; a prop's `displayMode` is the app's
+data; `lower-library-platform`). Not checked yet: an injected value whose
 provider is outside the package, and per-platform host entries (no syntax
 for them). A field names its active option with `aria-activedescendant`
 ([combobox recipe](recipes/combobox.md)); it is read only by the web today. Its names are its API: an app line or a Contract row naming a
