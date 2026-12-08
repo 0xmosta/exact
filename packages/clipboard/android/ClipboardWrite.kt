@@ -54,6 +54,9 @@ internal fun utf8Length(s: CharSequence): Long {
     return n
 }
 
+/** The types Android writes: `image/png` waits for expo/exact#1588 part 3. The `writeSupport` answer gives them. */
+internal val WRITE_TYPES = listOf("text/plain", "text/html")
+
 internal const val OVER_PARCEL = "the clipboard item is over Android's 256 KiB bound"
 
 /** Writes prepare here, one at a time: sanitizing waits for the last one. */
@@ -120,7 +123,7 @@ internal class Writer(private val context: ExtensionContext) {
         if (items.length() > 1) return reply(refusal("NotAllowedError", "Support for multiple ClipboardItems is not implemented."))
         val record = items.opt(0) as? JSONObject
         if (record == null || record.length() == 0) return reply(refusal("TypeError", "a ClipboardItem has at least one type"))
-        record.keys().asSequence().sorted().firstOrNull { it != "text/plain" && it != "text/html" }?.let {
+        record.keys().asSequence().sorted().firstOrNull { it !in WRITE_TYPES }?.let {
             return reply(refusal("NotAllowedError", "Type $it not supported on write."))
         }
         var text: String? = null

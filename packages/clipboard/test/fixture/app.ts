@@ -94,6 +94,8 @@ const sources: Sources = {
           late('A');
           return { text: `${await a} | ${second}` };
         }
+        case 'promise-never': await write([new ClipboardItem({ 'text/plain': new Promise<string>(() => {}) })]); break;
+        case 'png-ungranted': await write([new ClipboardItem({ 'image/png': 'app:/elsewhere/red.png' })]); break;
         case 'refused-first': {
           // A write refused before it is sent supersedes nothing: A, still awaiting its data, lands.
           let late: (v: string) => void = () => {};

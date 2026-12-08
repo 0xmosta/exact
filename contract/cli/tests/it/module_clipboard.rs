@@ -400,3 +400,129 @@ component App
         "rejected foreground transition must deliver no extension lifecycle callbacks: {events:?}"
     );
 }
+
+/// A runner for the app on `target` with clipboard bound as `real` and `agent` say, and `host_call` as the host's
+/// synchronous call (`None`: a host that installs none, as the painted desktops).
+fn sync_runner(
+    name: &str,
+    target: &str,
+    real: bool,
+    agent: bool,
+    host_call: Option<exact_runner::NativeCall>,
+) -> (App, Runner<Source>) {
+    let app = App::new(name);
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut r = Runner::boot(
+        plan,
+        boxed(Granted("")),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_module_target(target);
+    r.native_slot().host_call(host_call);
+    let ext: &[&str] = &["clipboard"];
+    r.bind_extensions(if real { ext } else { &[] }, if agent { ext } else { &[] });
+    (app, r)
+}
+
+const WRITE_SUPPORT: &str = r#"{"extension":"clipboard","sync":"writeSupportSync","args":{}}"#;
+
+fn native_answer() -> exact_runner::NativeCall {
+    Arc::new(|_: &[u8]| Ok(br#"{"native":true}"#.to_vec()))
+}
+
+fn asked(r: &Runner<Source>) -> Json {
+    let call = r.native_slot().hosted_call().expect("a host call");
+    serde_json::from_slice(&call(WRITE_SUPPORT.as_bytes()).unwrap()).unwrap()
+}
+
+/// expo/exact#1588 part 1: `writeSupportSync`, which a development bake serving several hosts asks when `write` is
+/// called, is answered natively only on a real Android host. Its implementation targets are Android's alone, so the
+/// agent's route on Android and every other host, bound or not, answer from the substitute's table.
+#[test]
+fn write_support_is_asked_natively_only_on_a_bound_android_host() {
+    let android = json!({ "types": ["text/plain", "text/html"], "promised": false });
+    let everything = json!({ "types": ["text/plain", "text/html", "image/png"], "promised": true });
+    let (_a, r) = sync_runner("ws-unbound", "android", false, false, Some(native_answer()));
+    assert_eq!(asked(&r), android);
+    let (_b, r) = sync_runner("ws-agent", "android", false, true, Some(native_answer()));
+    assert_eq!(asked(&r), android);
+    let (_c, r) = sync_runner("ws-real", "android", true, false, Some(native_answer()));
+    assert_eq!(asked(&r), json!({ "native": true }));
+    let (_d, r) = sync_runner("ws-ios", "ios", true, false, Some(native_answer()));
+    assert_eq!(asked(&r), everything);
+    let (_e, r) = sync_runner("ws-windows", "windows", false, false, Some(native_answer()));
+    assert_eq!(
+        asked(&r),
+        json!({ "types": ["text/plain", "image/png"], "promised": true })
+    );
+}
+
+/// A host that installs no synchronous call (Windows and Linux today) has none to ask, whatever the table holds: the
+/// prelude's call then fails with the door's "no app native module is installed for native.call", which the
+/// development bake reads as a host that is not Android (lead's ruling on the #1588 part 1 plan).
+#[test]
+fn a_host_without_a_synchronous_call_has_none_to_ask() {
+    let (_app, r) = sync_runner("ws-none", "windows", true, false, None);
+    assert!(r.native_slot().synced());
+    assert!(r.native_slot().hosted_call().is_none());
+}
+
+/// A `precondition` is checked, not skipped: a name the binding cannot ask when a call is made refuses the
+/// declaration, so a misspelt one never silently refuses nothing.
+#[test]
+fn a_precondition_names_an_askable_source_on_a_sequence_send() {
+    let edits: [(&str, &str, &str); 5] = [
+        (
+            "not a sequence send",
+            r#""send": "has","#,
+            r#""send": "has", "precondition": "writeSupport","#,
+        ),
+        (
+            "a send",
+            r#""precondition": "writeSupport""#,
+            r#""precondition": "has""#,
+        ),
+        (
+            "no synchronous form",
+            r#""sync": { "name": "writeSupportSync", "from": "read" },"#,
+            "",
+        ),
+        (
+            "an option",
+            r#""source": "writeSupport",
+      "contract": false,
+      "params": [],
+      "options": {},"#,
+            r#""source": "writeSupport",
+      "contract": false,
+      "params": ["x"],
+      "options": { "x": "string" },"#,
+        ),
+        (
+            "another answer",
+            r#""promised": "bool""#,
+            r#""promised": "string""#,
+        ),
+    ];
+    for (why, from, to) in edits {
+        let app = App::new("precondition");
+        let path = app.0.join("node_modules/@exact/clipboard/exact.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains(from),
+            "{why}: the declaration no longer holds {from}"
+        );
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        let Err(refused) = contract::compile_path_all(&app.0.join("app.contract"), false) else {
+            panic!("{why}: the declaration compiled");
+        };
+        assert!(
+            refused.iter().any(|e| e.id == "contract-use-declaration" && e.message.contains("`precondition`")),
+            "{why}: {refused:?}"
+        );
+    }
+}

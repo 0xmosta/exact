@@ -170,6 +170,16 @@ private class ClipStamp(val empty: Boolean, val digest: ByteArray, val status: I
 }
 
 class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
+    companion object {
+        /** What a write takes on Android now (expo/exact#1588 part 1): text and HTML whose data is given at the call.
+         * A bake serving several hosts asks it when `write` is called (the `writeSupport` precondition). */
+        internal fun writeSupport(): JSONObject = JSONObject().put("types", JSONArray(WRITE_TYPES)).put("promised", false)
+
+        /** The synchronous form, answered on the calling thread without the module ([dev.exact.canvas.SynchronousExtension]). */
+        fun read(app: Context, request: JSONObject): JSONObject? =
+            if (request.isNull("owner") && request.opt("sync") == "writeSupportSync") writeSupport() else null
+    }
+
     private class HeldProbe(val key: Any, val name: String, val args: JSONObject, val request: Int?, val reply: (JSONObject) -> Unit)
     private class EmptyWait(val key: Any, val type: String?, val reply: (JSONObject) -> Unit)
     private class EmptyBatch(val activity: WeakReference<Activity>, val epoch: Int, val waiters: MutableList<EmptyWait> = mutableListOf())
@@ -210,6 +220,7 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
     override fun later(name: String, args: JSONObject, preferred: Any?, cause: Cause, reply: (JSONObject) -> Unit) = when (name) {
         "has", "changeCount" -> probe(name, args, cause.request, reply)
         "write", "writeText" -> writer.later(name, args, cause.request, reply)
+        "writeSupport" -> reply(writeSupport())
         else -> read(name, cause.request, reply)
     }
     override fun cancel(request: Int) {

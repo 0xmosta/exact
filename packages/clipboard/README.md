@@ -53,7 +53,8 @@ Android sanitizes HTML with a strict tokenizer that rejects, with
 `NotAllowedError`, markup a browser would repair, and gives an HTML-only item
 the text of its sanitized HTML. Android does not write `image/png` or data
 given as a promise yet (expo/exact#1588): such a write is refused when it is
-called. A later write supersedes one still waiting, which rejects with
+called, before it supersedes an earlier write. `writeSupport()` and
+`writeSupportSync()` answer what a write may hold (`{ types, promised }`). A later write supersedes one still waiting, which rejects with
 `AbortError`.
 
 An agent drive reads and writes the clipboard of its own session by default.

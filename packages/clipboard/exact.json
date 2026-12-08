@@ -24,6 +24,10 @@
           "maxBytes": 2097152
         }
       }
+    },
+    "ClipboardWriteSupport": {
+      "types": "string[]",
+      "promised": "bool"
     }
   },
   "names": [
@@ -80,6 +84,22 @@
       }
     },
     {
+      "source": "writeSupport",
+      "contract": false,
+      "params": [],
+      "options": {},
+      "answers": "ClipboardWriteSupport",
+      "sync": { "name": "writeSupportSync", "from": "read" },
+      "substitute": {
+        "implementationTargets": ["android"],
+        "default": { "types": ["text/plain", "text/html", "image/png"], "promised": true },
+        "targets": {
+          "android": { "types": ["text/plain", "text/html"], "promised": false },
+          "windows": { "types": ["text/plain", "image/png"], "promised": true }
+        }
+      }
+    },
+    {
       "send": "write",
       "contract": false,
       "params": ["data"],
@@ -89,6 +109,7 @@
       "answers": null,
       "origin": "app",
       "sequence": "write",
+      "precondition": "writeSupport",
       "substitute": {
         "unsupported": ["linux", "tvos"]
       }

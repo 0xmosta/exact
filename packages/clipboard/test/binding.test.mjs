@@ -148,3 +148,113 @@ test('native read responses carry a full MiB of escaped plain text', async () =>
     expect(await (await read())[0].getType('text/plain')).toBe(text);
   } finally { globalThis.fetch = fetch; globalThis.__exact_module = via; }
 });
+
+// expo/exact#1588 part 1: the `writeSupport` precondition. Android writes text and HTML whose data is given at the
+// call; a write naming `image/png`, or giving a promise, is refused when it is called, before it takes its place.
+const ANDROID = { types: ['text/plain', 'text/html'], promised: false };
+const said = (p) => p.then(() => 'ok', (e) => `${e.name}: ${e.message}`);
+const PNG = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.';
+const PROMISED = 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet';
+/** `globalThis.__exact_module_sync` as [answer] says for the test's length, and the bodies it was asked. */
+async function withSync(answer, body) {
+  const before = globalThis.__exact_module_sync, asked = [];
+  globalThis.__exact_module_sync = answer === undefined ? undefined : (b) => { asked.push(b); return answer(b); };
+  try { return await body(asked); } finally { globalThis.__exact_module_sync = before; }
+}
+const android = () => ANDROID;
+
+for (const target of ['android', null]) {
+  test(`${target ?? 'a bake serving several hosts'}: each refused call leaves an earlier write of the same turn to land`, async () => {
+    await withSync(android, async () => {
+      const { write, ClipboardItem } = await load(target);
+      const never = new Promise(() => {});
+      // The binding never awaits a refused call's data; the test's own handler keeps this rejection from going unheard.
+      const rejected = Promise.reject(new Error('no'));
+      rejected.catch(() => {});
+      const cases = [
+        ['a promised text', { 'text/plain': Promise.resolve('later') }, PROMISED],
+        ['a promise that never settles', { 'text/plain': never }, PROMISED],
+        ['a promise that rejects', { 'text/plain': rejected }, PROMISED],
+        ['an image path', { 'image/png': 'app:/tmp/copy/red.png' }, PNG],
+        ['3 MiB of image bytes', { 'image/png': new Uint8Array(3 * 1024 * 1024) }, PNG],
+        ['a promised image after a promised text', { 'text/plain': Promise.resolve('t'), 'image/png': Promise.resolve('app:/x.png') }, PNG],
+      ];
+      for (const [why, item, refusal] of cases) {
+        sent.length = 0;
+        const a = said(write([new ClipboardItem({ 'text/plain': `A before ${why}` })]));
+        // B is refused at once: before the next macrotask, and so before A has even been sent.
+        const b = said(write([new ClipboardItem(item)]));
+        const early = await Promise.race([b, new Promise((r) => setTimeout(() => r('pending'), 0))]);
+        expect([why, early]).toEqual([why, refusal]);
+        expect([why, await a]).toEqual([why, 'ok']);
+        expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/plain': `A before ${why}` }]]);
+      }
+    });
+  });
+}
+
+test('a bake that knows its target answers the precondition itself and never asks', async () => {
+  await withSync(() => { throw new Error('asked'); }, async (asked) => {
+    for (const target of ['web', 'macos', 'ios']) {
+      const { write, ClipboardItem } = await load(target);
+      expect(await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later'), 'image/png': 'app:/x.png' })]))).toBe('ok');
+    }
+    const windows = await load('windows');
+    expect(await said(windows.write([new windows.ClipboardItem({ 'text/html': '<b>x</b>' })])))
+      .toBe('NotAllowedError: clipboard.write: NotAllowedError: Type text/html not supported on write.');
+    expect(asked).toEqual([]);
+  });
+});
+
+test('a bake serving several hosts asks writeSupportSync when write is called, and writes what the answer admits', async () => {
+  await withSync(() => ({ types: ['text/plain', 'text/html', 'image/png'], promised: true }), async (asked) => {
+    const { write, ClipboardItem } = await load(null);
+    expect(await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]))).toBe('ok');
+    expect(asked).toEqual([{ extension: 'clipboard', sync: 'writeSupportSync', args: {} }]);
+    expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/plain': 'later' }]]);
+  });
+});
+
+test('a bake serving several hosts refuses nothing where the host has no synchronous call, in a browser, or with no sync global', async () => {
+  const promised = async () => {
+    const { write, ClipboardItem } = await load(null);
+    return said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
+  };
+  // The door's refusal on a host that installs no synchronous call (Windows, Linux): not Android.
+  await withSync(() => { throw new Error('NotSupportedError: no app native module is installed for native.call'); }, async () => {
+    expect(await promised()).toBe('ok');
+  });
+  await withSync(undefined, async () => { expect(await promised()).toBe('ok'); });
+  globalThis.document = {};
+  try {
+    await withSync(() => { throw new Error('the browser answers no native call at once; use native.later'); }, async (asked) => {
+      expect(await promised()).toBe('ok');
+      expect(asked).toEqual([]);
+    });
+  } finally { delete globalThis.document; }
+});
+
+test('a bake serving several hosts fails closed where it cannot ask the host, or the answer is no answer', async () => {
+  const failures = [
+    ['outside an answer', () => { throw new Error('native call outside an answer'); }],
+    ['an error answer', () => ({ error: 'NotSupportedError' })],
+    ['a malformed answer', () => ({ types: 'text/plain', promised: false })],
+  ];
+  for (const [why, answer] of failures) {
+    await withSync(answer, async () => {
+      const { write, ClipboardItem } = await load(null);
+      const promised = await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
+      expect([why, promised.startsWith(`${PROMISED} (a development build serving several hosts could not ask this one: `)]).toEqual([why, true]);
+      const png = await said(write([new ClipboardItem({ 'image/png': 'app:/x.png' })]));
+      expect([why, png.startsWith(`${PNG} (a development build`)]).toEqual([why, true]);
+      // Text given at the call is admitted by every declared answer.
+      expect([why, await said(write([new ClipboardItem({ 'text/plain': 'now' })]))]).toEqual([why, 'ok']);
+    });
+  }
+});
+
+test('a precondition that names no askable source refuses the binding', () => {
+  const broken = structuredClone(declaration);
+  broken.names.find((n) => n.send === 'write').precondition = 'writeSuport';
+  expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, 'android')).toThrow(/precondition "writeSuport"/);
+});

@@ -24,10 +24,22 @@ const texts = async (s) => {
 };
 /** What Android answers where it differs from the other hosts: the image writes it does not make yet
  * (expo/exact#1588). */
+const PNG_REFUSED = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.';
+const PROMISE_REFUSED = 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet';
+/** Kinds only Android answers at once, typed into the fixture's kind input: what each answers. */
+const ANDROID_ONLY = [
+  // A promise that never settles is refused when `write` is called, not awaited.
+  ['promise-never', PROMISE_REFUSED],
+  // A path outside the app's `fs.read` lines meets the type refusal, never admission.
+  ['png-ungranted', PNG_REFUSED],
+];
 const ON_ANDROID = {
   supports: 'image/png=false text/plain=true text/html=true image/svg+xml=false',
-  ...Object.fromEntries(['png', 'png-bytes', 'apng', 'both', 'bad', 'large', 'overflow']
-    .map(k => [k, ['NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.', null]])),
+  ...Object.fromEntries(['png', 'png-bytes', 'apng', 'both', 'bad', 'large', 'overflow', 'big-bytes']
+    .map(k => [k, [PNG_REFUSED, null]])),
+  // Promised data is refused when `write` is called (expo/exact#1588 part 2 waits): A is refused, B lands.
+  race: [`${PROMISE_REFUSED} | B ok`, { types: ['text/plain'], text: 'B' }],
+  'refused-first': [`${PROMISE_REFUSED} | ${PNG_REFUSED}`, null],
 };
 const expected = (host, kind, answer, landed) => host === 'android' && ON_ANDROID[kind] ? ON_ANDROID[kind] : [answer, landed];
 
@@ -91,6 +103,15 @@ for (const host of hosts.length ? hosts : ['web']) {
         check(host, 'tool cannot read after a press', denied === 'NotAllowedError: clipboard.readText: NotAllowedError: person-required', JSON.stringify({ called, denied }));
       }
       if (landed?.image) sha[kind] = own.lastWrite?.image?.sha256;
+    }
+    if (host === 'android') for (const [kind, answer] of ANDROID_ONLY) {
+      await s.type('custom', kind);
+      await s.tap('custom-copy');
+      await s.clock('data');
+      const got = (await texts(s)).wrote;
+      check(host, `${kind}: answers ${answer} at once`, got === answer, got);
+      const own = (await s.state()).extensions?.clipboard?.implementation ?? {};
+      check(host, `${kind}: leaves the clipboard as it was`, own.writes === writes, JSON.stringify(own));
     }
     // The sanitized PNG of the red file and of its bytes are the same; the APNG's frame 0 (green) differs from both.
     if (!ON_ANDROID.png || host !== 'android') {

@@ -16,6 +16,7 @@ mod implementation;
 mod json;
 pub(crate) mod origin;
 mod permissions;
+mod precondition;
 
 pub(crate) use json::{agent_shapes, agent_value_fits};
 use json::{is_json, json_holds};
@@ -1056,6 +1057,11 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
             }
             "sequence" => {
                 check(value.is_string(), "`sequence` names the group its calls are ordered in")?;
+                continue;
+            }
+            // What a call of a `sequence` send may hold, asked when it is made (LLP 1133.006 D2, D8).
+            "precondition" => {
+                check(precondition::askable(entry, interface, value), precondition::NEEDS)?;
                 continue;
             }
             "handlersFrom" => check(
