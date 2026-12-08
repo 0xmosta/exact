@@ -581,7 +581,8 @@ final class AgentReplyTests: XCTestCase {
             ("land", 0, nil),
             ("data", 0, true),
             ("seek", 100, nil),
-            ("settle", 0, true),
+            // Two text-mutating commits at `base` throttle `route_overflow` by `WAKE_MS` (100 ms), so `settle` advances there.
+            ("settle", 100, true),
         ]
         for (kind, delta, expectedSettled) in cases {
             _ = NSApplication.shared
@@ -712,7 +713,6 @@ final class AgentReplyTests: XCTestCase {
             XCTAssertEqual(owners[String(space)] as? Int, list)
         }
     }
-    #endif
 
     @MainActor
     func testBoxesProjectsKernelStickyTranslationThroughTransformedParent() throws {
