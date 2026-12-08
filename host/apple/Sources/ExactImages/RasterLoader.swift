@@ -1396,10 +1396,11 @@ final class RasterLoader: ImageLoader {
     /// queues a request until they make room.
     func available() -> Int { Int(budget - min(budget, exact_raster_stats(id).pinned_bytes)) }
     /// HTML `<img>`'s `load`, or its `error` with the reason (LLP 1011 §4),
-    /// to a node that hears it: on the next main turn, after the sizes this
-    /// turn reported and the batch that set the source, and only while the
-    /// view still shows that load (`generation`; nil for a source refused
-    /// before it had one).
+    /// to a node that hears it: on the next main turn, after the batch that
+    /// set the source, and only while the view still shows that load
+    /// (`generation`; nil for a source refused before it had one). It waits
+    /// as the sizes reported before it do (`whenIdle`), so they are in the
+    /// kernel when it is sent: a `load`'s `ImageLoadEvent` (LLP 1011 §2).
     /// The natural sizes a pass landed, then each source's first `load` or `error`.
     func publish(_ landed: [(view: NodeView, generation: Int, size: CGSize?)], _ settled: [(view: NodeView, generation: Int?, failure: String?)],
                          presenter delivered: Presenter? = nil) {
@@ -1414,14 +1415,16 @@ final class RasterLoader: ImageLoader {
         #endif
         for (view, generation, failure) in events {
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let view, generation.map({ $0 == view.loadGeneration }) ?? true,
-                      let session = view.presenter?.session, view.presenter?.views[view.id] === view else { return }
-                #if DEBUG
-                if let self { self.testDelivered = Array((self.testDelivered + [(view.id, failure)]).suffix(64)) }
-                #endif
-                guard view.handlers.contains(failure == nil ? "load" : "error") else { return }
-                session.apply(failure.map { session.runtime.media(view.id, event: "error", payload: $0, now: session.now()) }
-                              ?? session.runtime.load(view.id, now: session.now()))
+                view?.presenter?.session?.whenIdle(bound: true) { [weak self, weak view] in
+                    guard let view, generation.map({ $0 == view.loadGeneration }) ?? true,
+                          let session = view.presenter?.session, view.presenter?.views[view.id] === view else { return }
+                    #if DEBUG
+                    if let self { self.testDelivered = Array((self.testDelivered + [(view.id, failure)]).suffix(64)) }
+                    #endif
+                    guard view.handlers.contains(failure == nil ? "load" : "error") else { return }
+                    session.apply(failure.map { session.runtime.media(view.id, event: "error", payload: $0, now: session.now()) }
+                                  ?? session.runtime.load(view.id, now: session.now()))
+                }
             }
         }
     }

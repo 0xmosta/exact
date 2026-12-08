@@ -300,7 +300,7 @@ fn an_iframe_batch_and_its_events_match_the_web_arm() {
         batch.contains("\"handlers\":[\"load\",\"message\"]"),
         "{batch}"
     );
-    host.dispatch_at(iframe, Event::Load, 0.0);
+    host.dispatch_at(iframe, Event::Load(None), 0.0);
     host.dispatch_at(iframe, Event::Message("deck-ready".into()), 0.0);
     assert_eq!(host.runner().slot("loaded"), Some(&Value::Bool(true)));
     assert_eq!(

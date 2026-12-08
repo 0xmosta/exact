@@ -1,4 +1,4 @@
-import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../symbol-geometry.js";
+import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits, naturalSize, completeFailed } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
 import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
 import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
@@ -193,13 +193,17 @@ export function imageEvents(el, fire) {
         return;
       }
       el.exactSettled = src;
-      fire(!failed && probed !== false ? null : failed && !probed ? IMAGE_ERROR : CORS_ERROR);
+      const loaded = !failed && probed !== false;
+      fire(loaded ? null : failed && !probed ? IMAGE_ERROR : CORS_ERROR, loaded ? naturalSize(el) : null);
     });
   };
   el.addEventListener("load", () => settle(false));
   el.addEventListener("error", () => settle(true));
   if (el.complete && el.getAttribute("src")) {
-    setTimeout(() => el.complete && settle(!el.naturalWidth));
+    setTimeout(() => {
+      const src = el.currentSrc;
+      if (el.complete) completeFailed(el).then((failed) => el.currentSrc === src && settle(failed));
+    });
   }
 }
 export function refreshSymbols() {

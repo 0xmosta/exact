@@ -96,7 +96,7 @@ impl<D: DataSource> Presenter<D> {
             }) && self.images.assignment(event.id) == Some(event.assignment);
             // Its `load`, or its `error` with the reason (as Apple sends it).
             let (kind, sent) = match event.error {
-                None => (EventKind::Load, Event::Load),
+                None => (EventKind::Load, Event::Load(None)),
                 Some(message) => (EventKind::Error, Event::Media(EventKind::Error, message)),
             };
             if !same || !(self.host.runner().handlers_of(event.id)).contains(&kind) {

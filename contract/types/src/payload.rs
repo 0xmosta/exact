@@ -193,13 +193,13 @@ pub fn handler_arity_message(
 
 /// The action `event=act` calls, for `contract vocab`: what the event
 /// appends, then optionally its record. `None` where the payload or record
-/// depends on the element (`change`, `input`, `select`, `selectionchange`)
-/// or the payload is optional (`navigate`): the refusal of a wrong arity
+/// depends on the element (`change`, `input`, `select`, `selectionchange`,
+/// `load`) or the payload is optional (`navigate`): the refusal of a wrong arity
 /// spells the one that fits there.
 pub fn handler_signature(event: &str) -> Option<String> {
     if matches!(
         event,
-        "change" | "input" | "select" | "selectionchange" | "navigate"
+        "change" | "input" | "select" | "selectionchange" | "navigate" | "load"
     ) {
         return None;
     }

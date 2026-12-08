@@ -1,5 +1,22 @@
 //! One line `contract vocab` says of an attribute or event beside its prop,
-//! where the table says nothing of how it is written or what it does.
+//! where the table says nothing of how it is written or what it does, and of
+//! each handler that hands a record by the element it is on.
+
+pub(super) const IMAGE_LOAD_CALLS: &str = "`load=act` on an `image` calls `action act`, or `action act(event: ImageLoadEvent)` for the source's `naturalWidth` and `naturalHeight` (LLP 1011 §2)";
+
+/// The records a handler hands by the element it is on, which
+/// `event_record` (one record a handler) does not say: the type checker's
+/// `payload`, `edits_text` and `typed_event` rules.
+pub(super) const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
+    ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
+    ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
+    ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
+    ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
+    ("Picked", "change", "`change=act` on `input type=\"file\"` calls `action act(files: Picked[])` (LLP 1069.002)"),
+    ("Picked", "drop", "`drop=act` hands `DragEvent.files` as `Picked[]`: `path` is a `doc:` handle, `name` is its last segment, `size` is the bytes (0 and `type` `\"\"` for a folder), and `width`, `height` and `duration` are `none` (LLP 1094.001 D1)"),
+    ("Picked", "paste", "`paste=act` hands `ClipboardEvent.files` as `Picked[]`: `path` is a `doc:` handle and `width`, `height` and `duration` are `none` (LLP 1069.010)"),
+    ("ImageLoadEvent", "load", IMAGE_LOAD_CALLS),
+];
 
 pub(super) fn note(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -10,6 +27,7 @@ pub(super) fn note(name: &str) -> Option<&'static str> {
         "min" | "max" | "step" => "on an `input` a number of either sign is written as its text: `min=-40`, `step=0.5`, `max=1e6` (LLP 1116.010 D3); a decimal pad (`inputmode=\"decimal\"`) with a negative `min` has the ± key",
         "role" => "`status` and `alert` on a `text` make a live region, which a screen reader reads as its text changes (`vocab live`)",
         "markup" => "\"markdown\" or \"none\" (the default): a `text` reads its string as Markdown, a `textarea` edits it (LLP 1045)",
+        "load" => "on an `image` the action may take one more parameter, an `ImageLoadEvent`: `naturalWidth` and `naturalHeight`, the size of the source that loaded in CSS pixels, as a native host laid the picture out by (an SVG with a `viewBox` and no size has the `viewBox`'s) and as the browser reports it, or, where it reports a side of 0, the size the image's box was laid out at (LLP 1011 §2). An `iframe`'s and a native module's `load` hand none",
         "resize" => "given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`",
         "drop" => "receives `DragEvent`: `files` is `Picked[]`, each with `path` as a `doc:` handle, `name`, `type` (empty for a folder), `size` (0 for a folder), and `width`, `height`, `duration` as `none` (pass handle strings on with `e.files.map(f => f.path)`; docs/recipes/drag-in.md)",
         "paste" => "receives `ClipboardEvent`: `text` and `files` as `Picked[]`, each with `path` as a `doc:` handle and `width`, `height`, `duration` as `none` (pass handle strings on with `e.files.map(f => f.path)`)",

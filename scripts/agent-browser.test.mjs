@@ -112,7 +112,8 @@ for (const browser of ['chrome', 'firefox', 'webkit']) {
 
 need('chrome', chromium().unavailable)('scaled avatars keep identical pixels after loading and remounting', async () => {
   const style = readFileSync(new URL('../host/web/index.html', import.meta.url), 'utf8').match(/<style>([\s\S]*?)<\/style>/)[1];
-  const events = glueDeclarations(readFileSync(new URL('../host/web/wasm/views.js', import.meta.url), 'utf8'), ['imageEvents']);
+  const [events, size] = [['../host/web/wasm/views.js', ['imageEvents']], ['../host/web/symbol-geometry.js', ['naturalSize', 'completeFailed']]]
+    .map(([file, names]) => glueDeclarations(readFileSync(new URL(file, import.meta.url), 'utf8'), names));
   let requested = Promise.withResolvers(), release = Promise.withResolvers();
   const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
     const path = new URL(request.url).pathname;
@@ -125,6 +126,10 @@ need('chrome', chromium().unavailable)('scaled avatars keep identical pixels aft
       <div style="position:absolute;left:800px;top:1600px;width:100px;height:100px"></div>
       <script>
         const imageProbes = new Map(), inflight = new Set(), IMAGE_ERROR = 'image', CORS_ERROR = 'cors';
+        const pageErrors = [];
+        addEventListener('error', e => pageErrors.push(e.message));
+        addEventListener('unhandledrejection', e => pageErrors.push(String(e.reason)));
+        ${size}
         ${events}
         const root = document.getElementById('exact-root');
         globalThis.mount = scheme => {
@@ -184,6 +189,7 @@ need('chrome', chromium().unavailable)('scaled avatars keep identical pixels aft
     const width = pixels[0] - x, height = pixels[1] - y;
     expect(Buffer.compare(crop(picture, 0, 0, width, height).data, crop(viewport, x, y, width, height).data)).toBe(0);
     expect(await evaluate(() => [scrollX, scrollY])).toEqual(scroll);
+    expect(await evaluate(() => pageErrors)).toEqual([]);
   } finally {
     release.resolve();
     try { await session?.close(); }

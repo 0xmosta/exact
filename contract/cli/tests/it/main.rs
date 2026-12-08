@@ -168,6 +168,7 @@ mod height_binding;
 mod history_swipe;
 mod icon_forms;
 mod icon_path_readers;
+mod image_load;
 mod inference_order;
 mod inline_image;
 mod inline_sides;

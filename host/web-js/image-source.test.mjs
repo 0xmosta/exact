@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
+import { encodePng } from '../../scripts/png.mjs';
 import { builtFile } from './content-names.mjs';
 import { webCompiler } from './module.mjs';
 
@@ -190,6 +191,34 @@ function build(name, contract, render, assets = {}) {
   expect({ status: built.status, error: built.status ? built.stdout + built.stderr : '' }).toEqual({ status: 0, error: '' });
   return dist;
 }
+// An image's `load` hands its action the size of the source that loaded, an `ImageLoadEvent`, and an action that takes
+// none still runs (LLP 1011 §2).
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: an image's load hands its action the natural size`, async () => {
+  const photo = Buffer.from(encodePng({ width: 4, height: 3, data: new Uint8Array(48).fill(255) }));
+  const dist = build('natural-size', `component App
+  state seen = ""
+  state bare = 0
+  action loaded(which: string, e: ImageLoadEvent)
+    seen = \`\${seen}\${which} \${e.naturalWidth}x\${e.naturalHeight};\`
+  action counted
+    bare = bare + 1
+  view
+    column
+      image "assets/photo.png" width=10 height=10 alt="" load=loaded("photo")
+      image "assets/a.svg" width=16 height=16 alt="" load=counted
+      text seen testId="seen"
+      text \`\${bare}\` testId="bare"
+`, 'none', { 'photo.png': photo });
+  const server = serve(dist), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const said = () => ['seen', 'bare'].map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent);
+    await page.waitForFunction(() => document.querySelector('[data-testid="bare"]')?.textContent === '1' && !!document.querySelector('[data-testid="seen"]')?.textContent);
+    expect([engine, await page.evaluate(said)]).toEqual([engine, ['photo 4x3;', '1']]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
 /** `dist` served, each request's path in `requests`. A path that matches one of `late` answers after 300 ms, or once
  * that one's `release()` is called where it has one; one that matches `gone` is not found. symbols.js says that it
  * ran: a preload fetches it and runs none of it. */

@@ -960,7 +960,7 @@
     },
     {
       "name": "handlers",
-      "_comment": "@ref LLP 1094.001 D1, LLP 1069.010 (expo/exact#2790): `DragEvent.files` and `ClipboardEvent.files` deliver `list<Picked>` instead of `list<string>`.",
+      "_comment": "@ref LLP 1094.001 D1, LLP 1069.010 (expo/exact#2790): `DragEvent.files` and `ClipboardEvent.files` deliver `list<Picked>` instead of `list<string>`. @ref LLP 1011 §2 (expo/exact#2790): an `image`'s `load` hands an action that declares a parameter its `ImageLoadEvent`, which a runner before it does not.",
       "fields": [
         {
           "name": "event",

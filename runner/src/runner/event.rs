@@ -179,8 +179,11 @@ pub enum Event {
     /// Enter in an input with a `submit` handler — the web's implicit
     /// submission (HTML forms §4.10.21.2), without a form.
     Submit,
-    /// An iframe finished loading (including an error document on the web).
-    Load,
+    /// An image's source, a module's or an iframe's document finished
+    /// loading (an iframe's error document on the web included). An image's
+    /// hands its action an `ImageLoadEvent` (`Runner::image_load_record`):
+    /// the size it carries where the host reports none to the kernel.
+    Load(Option<super::NaturalSize>),
     /// An iframe guest posted a string to its parent (@ref LLP 1020 D2).
     Message(String),
     /// The platform requested a context menu (secondary click or long press).
@@ -703,6 +706,7 @@ impl Event {
             {
                 Some("transformrelease")
             }
+            Self::Load(Some(size)) if !size.valid() => Some("load"),
             Self::Drop(ref d) if d.files.iter().any(|f| !f.valid_document()) => Some("drop"),
             Self::Dragenter(ref d)
             | Self::Dragover(ref d)
@@ -868,7 +872,7 @@ impl<D: DataSource> Runner<D> {
             Event::Keycapture(..) => "keycapture",
             Event::Keyup(..) => "keyup",
             Event::Submit => "submit",
-            Event::Load => "load",
+            Event::Load(_) => "load",
             Event::Message(_) => "message",
             // (taken apart by `dispatch`, so never here)
             Event::Act(_) => "act",
@@ -999,6 +1003,13 @@ impl<D: DataSource> Runner<D> {
                 return Ok(CommitReceipt::default());
             }
         }
+        // @ref LLP 1011 §2 — a natural size is an image's `load`'s alone.
+        if matches!(event, Event::Load(Some(_)))
+            && !(self.kernel.node(view))
+                .is_some_and(|n| n.node_type == exact_kernel::NodeType::Image)
+        {
+            return Err(RunnerError::InvalidEvent { event: "load" });
+        }
         // @ref LLP 1069.001 D4, LLP 1069.002 D3 — each control's payload is
         // its own kind's, held to HTML's rules (`control.rs`).
         let control = match &event {
@@ -1108,7 +1119,7 @@ impl<D: DataSource> Runner<D> {
             ),
             Event::Keyup(k) => (EventKind::Keyup, Some(Value::str(&k.key)), "keyup"),
             Event::Submit => (EventKind::Submit, None, "submit"),
-            Event::Load => (EventKind::Load, None, "load"),
+            Event::Load(_) => (EventKind::Load, None, "load"),
             Event::Message(message) => (EventKind::Message, Some(Value::str(message)), "message"),
             Event::Contextmenu | Event::ContextmenuAt(_) => {
                 (EventKind::Contextmenu, None, "contextmenu")
@@ -1211,6 +1222,7 @@ impl<D: DataSource> Runner<D> {
         // A drop's `ReorderEvent` names its lists (LLP 1094 D2).
         let record = match &event {
             Event::ReorderDrop { .. } => Some(self.reorder_record(view)),
+            Event::Load(carried) => self.image_load_record(view, *carried),
             Event::Input(_)
             | Event::Change(_)
             | Event::FieldSelectionChange(..)
@@ -1341,7 +1353,7 @@ fn observed(event: &Event) -> bool {
     match event {
         // A media session's action is the person's, on the platform's controls.
         Event::Media(kind, _) => !super::media_session::ACTIONS.contains(kind),
-        Event::Load
+        Event::Load(_)
         | Event::Resize(..)
         | Event::Intersect { .. }
         | Event::Beforeunload

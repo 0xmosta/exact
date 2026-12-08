@@ -145,7 +145,7 @@ impl<D: DataSource> Presenter<D> {
             EventKind::Press => Event::Press,
             EventKind::Change => Event::Change(payload.into()),
             EventKind::Input => Event::Input(payload.into()),
-            EventKind::Load => Event::Load,
+            EventKind::Load => Event::Load(None),
             EventKind::Message => Event::Message(payload),
             _ => return false,
         };
@@ -179,7 +179,7 @@ impl<D: DataSource> Presenter<D> {
         {
             return false;
         }
-        let dispatched = self.host.dispatch_now(id, Event::Load);
+        let dispatched = self.host.dispatch_now(id, Event::Load(None));
         let committed = self.after_commit();
         if let Some(error) = dispatched.or(committed) {
             self.host.log(error);

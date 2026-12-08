@@ -1139,6 +1139,7 @@ pub fn input_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
 pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
     match tag {
         "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
+        "image" => Some("image"),   // its `load=` hands its natural size (LLP 1011 §2)
         "input" if input_control(tag, attrs).is_none() => Some("field"),
         "textarea" => Some(match attrs.iter().find(|a| a.name == "markup") {
             Some(a) if !matches!(&a.value, Expr::Str(m, _) if m == "none") => "markdown",

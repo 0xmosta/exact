@@ -503,8 +503,9 @@ impl<D: DataSource> Bridge<D> {
     /// Dispatch an event at `now_ms` (the page's clock); `kind` is 0 = press,
     /// 1 = change, 2 = hover in, 3 = hover out, 4 = focus, 5 = blur, 6 = key,
     /// 7 = submit, 8 = load, 9 = message (the payload — a change's text, a
-    /// key's chord with its code, repeat and isComposing (`KeyboardEvent::parse`), or a
-    /// guest message — is the input buffer's first `len` bytes, UTF-8).
+    /// key's chord with its code, repeat and isComposing (`KeyboardEvent::parse`),
+    /// an image's natural size (`width,height`), or a guest message — is the
+    /// input buffer's first `len` bytes, UTF-8).
     /// Kind 43 is `keyup`; 44 is `keycapture`, with the keydown payload.
     /// Kind 45 is `intersect`, `0|1,ratio` (LLP 1005).
     /// Kinds 46/47 are `focusin`/`focusout`, with target and relatedTarget.
@@ -531,7 +532,6 @@ impl<D: DataSource> Bridge<D> {
             4 => Event::Focus,
             5 => Event::Blur,
             7 => Event::Submit,
-            8 => Event::Load,
             9 => Event::Message(payload),
             11 => Event::Dblclick,
             12 => Event::Swiperight,
@@ -546,8 +546,9 @@ impl<D: DataSource> Bridge<D> {
             // and leave (55, 56), a paste with files (57), an iframe's record (58), an atom's press (59),
             // a left swipe (61), a scroll drag's start (62) and release (63), a drag source's start (69) and end
             // (70), `dragover` (71), `keyboardgeometrychange` (73), and
-            // `compositionstart` and `compositionend` (74, 75) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73..=75 => {
+            // `compositionstart` and `compositionend` (74, 75), and a load (8),
+            // an image's with its natural size (`Event::of_host_kind`).
+            6 | 8 | 10 | 13 | 19..=21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73..=75 => {
                 match Event::of_host_kind(kind, &payload) {
                     Ok(event) => event,
                     Err(error) => return self.refuse(error),

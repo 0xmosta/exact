@@ -136,3 +136,17 @@ export function tintPass(rasters, scaleDown) {
     if (fit === 'scale-down') scaleDown.add(el); else scaleDown.delete(el);
   }
 }
+
+// An image's natural size as its `load` hands it, the `ImageLoadEvent` (LLP 1011 §2): HTML's `naturalWidth` and
+// `naturalHeight`, or, where the browser gives 0 on an axis (an SVG whose own size is 0 there), the size layout gave
+// its content box, which `width` and `height` read.
+export function naturalSize(img) {
+  return img.naturalWidth && img.naturalHeight ? [img.naturalWidth, img.naturalHeight] : [img.width, img.height];
+}
+
+// Whether an image already complete when its listeners attached had failed. A broken image and a loaded picture whose
+// own width is 0 (an SVG) both have a `naturalWidth` of 0; HTML's `decode()` resolves for the picture and rejects for
+// the broken one.
+export function completeFailed(img) {
+  return img.naturalWidth ? Promise.resolve(false) : img.decode().then(() => false, () => true);
+}

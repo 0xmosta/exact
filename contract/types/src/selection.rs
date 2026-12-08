@@ -90,6 +90,9 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "historyswipe" => Some("HistorySwipeEvent"),
         // @ref LLP 1039 D11 — the software keyboard's resting overlap.
         "keyboardgeometrychange" => Some("KeyboardGeometryEvent"),
+        // @ref LLP 1011 §2 — an image's `load` (`contract_syntax::typed_event`):
+        // the natural size of the source that loaded.
+        "imageload" => Some("ImageLoadEvent"),
         "press" => Some("MouseEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
@@ -265,6 +268,15 @@ pub(super) fn declare(shapes: &mut Shapes) {
     shapes.map.insert(
         "KeyboardGeometryEvent".into(),
         vec![("height".into(), Ty::Number)],
+    );
+    // @ref LLP 1011 §2 — an image's `load`, in the order the runner's
+    // `NaturalSize::value` writes it: `HTMLImageElement`'s names.
+    shapes.map.insert(
+        "ImageLoadEvent".into(),
+        vec![
+            ("naturalWidth".into(), Ty::Number),
+            ("naturalHeight".into(), Ty::Number),
+        ],
     );
     shapes.map.insert(
         "MarkdownSelection".into(),

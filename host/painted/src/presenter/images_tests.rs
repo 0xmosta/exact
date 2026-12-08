@@ -251,6 +251,57 @@ fn an_image_hears_load_once_a_source_when_its_first_picture_lands() {
     );
 }
 
+/// An image's `load` hands an action that takes one the natural size this
+/// host reported to layout (LLP 1011 §2): a raster's pixels, an SVG's
+/// `viewBox` where it has no size of its own (LLP 1011.001 D1), and 300 by
+/// 150 where it has neither; an action that takes none still runs.
+#[test]
+fn an_image_load_hands_the_natural_size_it_reported_to_layout() {
+    let raster = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAD0lEQVR4nGP4jwYYCAoAAMOnL9EbOor0AAAAAElFTkSuQmCC";
+    let ratio = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2040'%3E%3Cpath%20d='M0%200H30V40H0Z'/%3E%3C/svg%3E";
+    let bare = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cpath%20d='M0%200H30V40H0Z'/%3E%3C/svg%3E";
+    let source = format!(
+        r#"component App
+  state raster = ""
+  state ratio = ""
+  state bare = ""
+  state counted = 0
+  action rasterLoaded(e: ImageLoadEvent)
+    raster = `${{e.naturalWidth}}x${{e.naturalHeight}}`
+  action ratioLoaded(e: ImageLoadEvent)
+    ratio = `${{e.naturalWidth}}x${{e.naturalHeight}}`
+  action bareLoaded(e: ImageLoadEvent)
+    bare = `${{e.naturalWidth}}x${{e.naturalHeight}}`
+  action count
+    counted = counted + 1
+  view
+    column width=300 height=300
+      image "{raster}" width=20 height=20 load=rasterLoaded
+      image "{ratio}" width=20 height=20 load=ratioLoaded
+      image "{bare}" width=20 height=20 load=bareLoaded
+      image "{raster}" width=10 height=10 load=count
+"#
+    );
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(&source),
+        (),
+        (300., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.frame();
+    p.wait_images(Duration::from_secs(30));
+    assert!(!p.images.pending(), "the images settle");
+    let slots = slots(&mut p);
+    assert_eq!(
+        serde_json::json!(["raster", "ratio", "bare", "counted"].map(|k| &slots[k])),
+        serde_json::json!(["4x3", "30x40", "300x150", 1])
+    );
+}
+
 #[test]
 fn a_load_waiting_is_sent_only_to_the_node_and_source_it_landed_for_and_owes_a_turn() {
     let source = r#"component App

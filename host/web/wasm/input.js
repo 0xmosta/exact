@@ -178,11 +178,11 @@ export function attach(el, id, handlers) {
     });
   }
   if (el.localName === "img" && (handlers.includes("load") || handlers.includes("error"))) {
-    imageEvents(el, (failure) => {
-      // kind 8, or a media `error` (kind 19) with its message
+    imageEvents(el, (failure, size) => {
+      // kind 8 with the natural size, or a media `error` (kind 19) with its message
       const go = () => {
         if (views.get(id) === el && !retiredViews.has(el) && handlers.includes(failure == null ? "load" : "error")) {
-          send(failure == null ? host.wasm.exact_dispatch(id, 8, 0, now()) : host.wasm.exact_dispatch(id, 19, writeIn("error\n" + failure), now()));
+          send(failure == null ? host.wasm.exact_dispatch(id, 8, writeIn(size.join(",")), now()) : host.wasm.exact_dispatch(id, 19, writeIn("error\n" + failure), now()));
         }
       };
       if (host.inputReady) {

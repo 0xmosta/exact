@@ -41,7 +41,7 @@ mod module_work;
 mod trace;
 pub use field::{FieldSelection, InputDetails, SelectionDirection};
 mod host_kinds;
-pub use host_kinds::{HistorySwipe, ScrollDrag};
+pub use host_kinds::{HistorySwipe, NaturalSize, ScrollDrag};
 mod pointer;
 pub use pointer::{
     AtomEvent, DragDataItem, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent,

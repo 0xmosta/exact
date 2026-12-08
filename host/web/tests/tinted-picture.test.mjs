@@ -80,17 +80,18 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a ti
     return path === '/missing.png' ? new Response('missing', { status: 404 })
       : new Response(picture, { headers: { 'content-type': 'image/png', 'cache-control': 'no-store', ...(path === '/open.png' ? { 'access-control-allow-origin': '*' } : {}) } });
   } });
-  const [wasm, js] = [['../wasm/views.js', ['imageEvents']], ['../../web-js/elements.js', ['IMAGE_ERROR', 'CORS_ERROR', 'Probes', 'srcOf', 'verdictKey', 'imageEvent']]]
+  const [wasm, js, size] = [['../wasm/views.js', ['imageEvents']], ['../../web-js/elements.js', ['IMAGE_ERROR', 'CORS_ERROR', 'Probes', 'srcOf', 'verdictKey', 'imageEvent']], ['../symbol-geometry.js', ['naturalSize', 'completeFailed']]]
     .map(([file, names]) => glueDeclarations(readFileSync(new URL(file, import.meta.url), 'utf8'), names));
   // `outside`: a picture whose author chose its mode, here none, loads, and a CORS probe says whether its mask does.
   const pictures = [['closed', 'crossorigin'], ['missing', 'crossorigin'], ['open', 'crossorigin'], ['closed', '']].map(([file, mode]) =>
     `<img id="${mode ? file : 'outside'}" ${mode} data-exact-tinted alt="" src="http://127.0.0.1:${other.port}/${file}.png">`).join('');
   const own = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(`<!doctype html><div id="exact-root">${pictures}</div>
     <script>globalThis.said = { wasm: {}, js: {} };
+      ${size}
       { const imageProbes = new Map(), inflight = new Set(), IMAGE_ERROR = 'image', CORS_ERROR = 'cors'; ${wasm}
         for (const image of document.images) imageEvents(image, message => { said.wasm[image.id] = message ?? 'load'; }); }
       { ${js}
-        for (const image of document.images) for (const kind of ['load', 'error']) imageEvent(image, kind, message => { said.js[image.id] = message ?? 'load'; }, { n: 0 }); }
+        for (const image of document.images) for (const kind of ['load', 'error']) imageEvent(image, kind, message => { said.js[image.id] = kind === 'load' ? 'load' : message; }, { n: 0 }); }
     </script>`, { headers: { 'content-type': 'text/html' } }) });
   const browser = await suiteBrowser(engine);
   try {

@@ -956,7 +956,6 @@ impl<D: DataSource> Bridge<D> {
             4 => Event::Focus,
             5 => Event::Blur,
             7 => Event::Submit,
-            8 => Event::Load,
             9 => Event::Message(payload),
             11 => Event::Dblclick,
             12 => Event::Swiperight,
@@ -975,8 +974,19 @@ impl<D: DataSource> Bridge<D> {
             // drag's start (62) and release (63), pointercancel (65), swipe (66),
             // pinch (67) and pinchrelease (68), a drag source's start (69)
             // and end (70), a drag's `dragover` (71), `keyboardgeometrychange` (73),
-            // and plain text field `compositionstart` (74) and `compositionend` (75) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19..=21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73..=75 => {
+            // plain text field `compositionstart` (74) and `compositionend` (75) (`Event::of_host_kind`),
+            // and `load` (8), whose image's natural size the runner reads from `exact_intrinsic`.
+            6
+            | 8
+            | 10
+            | 13
+            | 19..=21
+            | 28..=38
+            | 40..=44
+            | 46..=48
+            | 50..=63
+            | 65..=71
+            | 73..=75 => {
                 match crate::documents::decode_host_event(
                     kind,
                     &payload,

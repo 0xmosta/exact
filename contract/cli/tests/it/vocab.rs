@@ -110,6 +110,25 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     assert_eq!(json["event"]["fields"][1]["name"], "data", "{json}");
 }
 
+/// An image's `load` record answers by name; `load` is element-dependent (LLP 1011 §2).
+#[test]
+fn the_image_load_record_answers_by_name() {
+    let out = stdout(&vocab(&["ImageLoadEvent", "load"]));
+    for s in [
+        "ImageLoadEvent: an event record, its fields naturalWidth: number, naturalHeight: number\n  `load=act` on an `image` calls `action act`, or `action act(event: ImageLoadEvent)`",
+        "\n  on an `image` the action may take one more parameter, an `ImageLoadEvent`",
+    ] {
+        assert!(out.contains(s), "{out}");
+    }
+    let j: Value = serde_json::from_str(&stdout(&vocab(&["--json", "load"]))).unwrap();
+    let a = &j["attribute"];
+    assert!(a.get("params").is_none() && a.get("calls").is_none() && a.get("record").is_none());
+    assert_eq!(a["image"]["params"], serde_json::json!([]));
+    assert_eq!(a["image"]["record"], "ImageLoadEvent");
+    assert!(a["image"]["calls"].to_string().contains("ImageLoadEvent"));
+    assert!(a["note"].to_string().contains("ImageLoadEvent"));
+}
+
 /// A handler's entry leads with the action it calls (the euxy port guessed
 /// `scroll=` passed one `ScrollEvent`; `moved(x, y)` was a later bullet).
 #[test]

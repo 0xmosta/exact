@@ -698,7 +698,8 @@ uint32_t exact_build_tabs(ExactRuntime rt, size_t len, double now_ms);
 uint32_t exact_share(ExactRuntime rt, size_t len, double now_ms);
 uint32_t exact_share_land(ExactRuntime rt);
 /* kind: 0 = press, 1 = change, 2 = hover in, 3 = hover out, 4 = focus,
- * 5 = blur, 6 = key, 7 = submit, 8 = iframe load, 9 = iframe message,
+ * 5 = blur, 6 = key, 7 = submit, 8 = load (no payload: an image's natural size
+ *      is what the host reported with exact_intrinsic), 9 = iframe message,
  * 10 = contextmenu, 11 = dblclick, 12 = swiperight, 13 = scroll (UTF-8 scrollLeft,scrollTop),
  * 14 = navigate (UTF-8 location; navigation root only, LLP 1038 D8),
  * 15 = heightrelease, 16 = transformgeometry, 17 = transformrelease,

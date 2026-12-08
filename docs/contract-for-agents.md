@@ -4075,8 +4075,18 @@ usual. To read slices of a file past `readFile`'s 12,582,900-byte limit (such as
 (LLP 1069.002 D7, LLP 1011 §2).
 
 An `image` hears HTML `<img>`'s two events, once per source, on every host: `load=` when the picture
-is ready (no payload), and `error=` when it does not
-load. On the native hosts a picture under `display: none` is not decoded: it
+is ready, and `error=` when it does not
+load. An action given to `load=` may take one more parameter, an `ImageLoadEvent` with
+`naturalWidth` and `naturalHeight` (`action loaded(e: ImageLoadEvent)`): the size of the source that
+loaded, in CSS pixels, so a cropper needs no hidden copy measured with `resize=`. Natively it is the
+size the host laid the picture out by: a raster's pixels turned as its EXIF orientation says (Linux,
+Windows, Android and the terminal do not read a PNG's `eXIf`), never a reduced decode's; for an SVG
+with a `viewBox` and no size the `viewBox`'s, and for one with neither 300 by 150. The web gives the
+browser's `naturalWidth` and `naturalHeight`: 300 by 150 for an SVG with neither too, but for one with
+a `viewBox` and no size browsers differ (only the ratio is portable), and where a side is 0 it gives
+the size the image's box was laid out at. An `iframe`'s and a native module's `load` hand no record
+(LLP 1011 §2).
+On the native hosts a picture under `display: none` is not decoded: it
 fires `load` once its bytes are there and its natural size is read, so one kept hidden until its `load`
 still shows, and if its decode then fails where it shows it is left empty with nothing more fired; a package's
 picture is the exception, waiting without asking its implementation until it shows and firing `load` when it

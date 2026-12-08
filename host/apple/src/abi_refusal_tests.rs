@@ -147,6 +147,42 @@ fn invalid_reorder_keeps_state() {
     dispatch_refusal(18, "invalid", "invalid reorder event");
 }
 
+/// LLP 1011 §2: a load whose natural size is no size is refused before the
+/// clock moves.
+#[test]
+fn invalid_image_natural_size_keeps_state() {
+    dispatch_refusal(8, "NaN,1", "invalid image natural size");
+}
+
+/// LLP 1011 §2: an image's `load` comes as Swift sends it, kind 8 with no
+/// payload after `exact_intrinsic` reported the picture's size, and its
+/// action's `ImageLoadEvent` is that size.
+#[test]
+fn an_image_load_hands_the_size_exact_intrinsic_reported() {
+    let plan = contract::compile(
+        r#"component App
+  state seen = ""
+  action loaded(e: ImageLoadEvent)
+    seen = `${e.naturalWidth}x${e.naturalHeight}`
+  view
+    image "https://example.com/a.png" load=loaded testId="picture"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.boot(&plan, Dot, Hooks::none(), 390., 844.);
+    let kernel = bridge.host.as_ref().unwrap().runner().kernel();
+    let view = (kernel.node_by_key(kernel.find_by_test_id("picture")[0]))
+        .unwrap()
+        .id;
+    bridge.intrinsic(view, 640., 427.);
+    let len = bridge.dispatch(view, 8, 0, 10.);
+    assert!(output(&bridge, len)["error"].is_null());
+    let seen = bridge.host.as_ref().unwrap().runner().slot("seen").cloned();
+    assert_eq!(seen, Some(Value::str("640x427")));
+}
+
 #[test]
 fn unknown_event_keeps_state() {
     dispatch_refusal(0x7FFF_FFFF, "", "unknown event kind");
