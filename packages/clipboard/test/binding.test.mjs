@@ -361,3 +361,12 @@ test('a precondition is checked on every target, also one whose write is unsuppo
     for (const [why, broken] of [['a misspelt source', misspelt], ['an empty sequence', emptySequence]])
       expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, target), `${target}: ${why}`).toThrow(/precondition/);
 });
+
+test('a precondition source with no implementation targets, or an empty synchronous name, refuses the binding', () => {
+  const noTargets = withSubstitute({ implementationTargets: [] });
+  const emptySync = structuredClone(declaration);
+  emptySync.names.find((n) => n.source === 'writeSupport').sync.name = '';
+  for (const target of [null, 'android'])
+    for (const [why, broken] of [['empty implementationTargets', noTargets], ['an empty sync name', emptySync]])
+      expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, target), `${target}: ${why}`).toThrow(/precondition/);
+});

@@ -482,10 +482,13 @@ function precondition(entry, declaration, extension, imported, keyed, target) {
   const source=(declaration.names ?? []).find(e=>e.source===entry.precondition);
   const fields=source && declaration.shapes?.[String(source.answers)];
   // What the Contract check accepts (contract/cli/src/declaration/precondition.rs): a non-empty `sequence`, one option
-  // of a keyed record shape, and a source with a synchronous form, no options and an answer of types and promised.
-  const records=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).filter(Boolean);
-  if (typeof entry.sequence!=='string' || !entry.sequence || records.length!==1 || !source?.sync?.name || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
-    throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} needs a sequence, one keyed option, and a source of this interface with a synchronous form, no options and an answer of types and promised`);
+  // of a keyed record shape (`"record"` an object), and a source with a non-empty synchronous name, no options, an
+  // answer of types and promised, and implementation targets, where it names them, that are a non-empty list.
+  const records=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).filter(r=>r && !Array.isArray(r));
+  const natives=source?.substitute?.implementationTargets;
+  const nativesOk=natives===undefined || (Array.isArray(natives) && natives.length>0 && natives.every(t=>typeof t==='string'));
+  if (typeof entry.sequence!=='string' || !entry.sequence || records.length!==1 || typeof source?.sync?.name!=='string' || !source.sync.name || !nativesOk || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
+    throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} needs a sequence, one keyed option, and a source of this interface with a synchronous form, no options, an answer of types and promised and, if it names them, some implementation targets`);
   const record=records[0];
   // A target's answer is its entry laid over the default, as the runner answers it (runner/src/runner/modules.rs
   // `value_of`, `admit::overlay`: an object field merges, any other field replaces).
@@ -497,7 +500,6 @@ function precondition(entry, declaration, extension, imported, keyed, target) {
   };
   const answerOf=(t)=>overlay(source.substitute?.default ?? {}, source.substitute?.targets?.[t]) ?? {};
   // The answers of the targets that answer natively: where the host cannot be asked, it may be one of them.
-  const natives=source.substitute?.implementationTargets;
   const answers=Array.isArray(natives) ? natives.map(answerOf)
     : [source.substitute?.default ?? {}, ...Object.keys(source.substitute?.targets ?? {}).map(answerOf)];
   if (target) {
