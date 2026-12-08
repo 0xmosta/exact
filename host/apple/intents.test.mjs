@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -214,10 +214,14 @@ test.skipIf(process.platform !== 'darwin').each([false, true])('native module in
   try {
     const sdk = runApple('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path']), triple = 'arm64-apple-ios18.0-simulator';
     const nativeModules = ['ExactAppModules'].map(moduleName => {
-      const file = resolve(dir, moduleName + '.swift'), binary = resolve(dir, moduleName + '.dylib');
+      // build.mjs compiles a snapshot of the app's Swift in a directory of each build's own (`snapshotSources`).
+      const snapshot = build => resolve(dir, build, moduleName + '.swift');
+      const file = snapshot('first'), binary = resolve(dir, moduleName + '.dylib');
+      mkdirSync(dirname(file));
       writeFileSync(file, `import AppIntents
 struct ${moduleName}Action: AppIntent {
     static let title: LocalizedStringResource = "${moduleName} action"
+    @Parameter(title: "Count", default: 3) var count: Int
     func perform() async throws -> some IntentResult { .result() }
 }
 `);
@@ -230,8 +234,14 @@ struct ${moduleName}Action: AppIntent {
       runApple('xcrun', args);
       const input = { moduleName, binary, sources: [file], args, directory: resolve(dir, 'constants'), swiftc: 'test', runApple };
       const collected = nativeIntentModule(input);
-      expect(nativeIntentModule({ ...input, runApple: () => { throw new Error('cached constants were compiled again'); } })).toEqual(collected);
-      return collected;
+      // A later build's snapshot is elsewhere and the first's is gone: the cached constants name only the later one.
+      const moved = snapshot('later');
+      renameSync(dirname(file), dirname(moved));
+      const relocated = nativeIntentModule({ ...input, sources: [moved], args: args.map(a => a === file ? moved : a),
+        runApple: () => { throw new Error('cached constants were compiled again'); } });
+      expect(relocated).toEqual({ ...collected, sources: [moved] });
+      expect(readFileSync(relocated.values, 'utf8')).not.toContain(dirname(file));
+      return relocated;
     });
     const face = { signature: { name: 'generated', description: 'Generated action.', parameters: [], consequence: 'reads' }, face: { doors: ['apple'] } };
     const built = buildIntents({ app: { manifest: {} }, compat: { inputs: { faces: generated ? [face] : [] } }, nativeModules,

@@ -311,41 +311,64 @@ test('workspace relocation keeps module-cache, ObjC, root, app, sound-object, an
     expect(hasIntentSignal([plain], gathered)).toBe(false);
     expect(hasIntentSignal([plain, intent], gathered)).toBe(true);
 
-    // nativeIntentModule hits cache across fresh temporary build dirs and rebases cached t.file paths on hit.
+    // nativeIntentModule hits its cache across each build's own snapshot of the sources (build.mjs `snapshotSources`).
+    // The compiler writes `file` on a type, its properties and their wrappers; a macro's expansion is no path.
     const intentDir = resolve(dir, 'native-intents');
     const bin = resolve(dir, 'libexact_modules.dylib');
     writeFileSync(bin, 'fake-dylib');
-    let invokes = 0;
-    const srcA = resolve(dir, 'tmp-a/User.swift'), srcB = resolve(dir, 'tmp-b/User.swift');
-    mkdirSync(resolve(dir, 'tmp-a'), { recursive: true }); mkdirSync(resolve(dir, 'tmp-b'), { recursive: true });
-    writeFileSync(srcA, 'struct RunIntent {}'); writeFileSync(srcB, 'struct RunIntent {}');
+    const macro = '@__swiftmacro_15ExactAppModules9RunIntentV5title16ComputedPropertyfMp_.swift';
+    let invokes = 0, located = null;
     const fakeRunApple = (_cmd, args) => {
       invokes++;
       const constPath = args[args.indexOf('-emit-const-values-path') + 1];
       expect(constPath).toBeTruthy();
       expect(args.indexOf('-const-gather-protocols-file')).toBeGreaterThan(-1);
       const src = args.find(a => a.endsWith('User.swift'));
-      writeFileSync(constPath, JSON.stringify([{ file: src, mangledTypeName: 'RunIntent', typeName: 'ExactLaunchParts.RunIntent' }]));
+      writeFileSync(constPath, JSON.stringify([{ file: located ?? src, mangledTypeName: 'RunIntent', typeName: 'ExactAppModules.RunIntent', properties: [
+        { label: '_count', file: realpathSync(src), propertyWrappers: [{ type: 'AppIntents.IntentParameter', file: src }] }, { label: 'title', file: macro }] }]));
     };
-    const firstIntent = nativeIntentModule({
-      moduleName: 'ExactAppModules', binary: bin, sources: [srcA],
-      args: ['swiftc', '-module-cache-path', '/tmp/a/cache', '-o', '/tmp/a/out.dylib', srcA],
-      directory: intentDir, swiftc: 'swift-6', runApple: fakeRunApple,
-    });
-    expect(JSON.parse(readFileSync(firstIntent.values, 'utf8'))[0].file).toBe(srcA);
-    const secondIntent = nativeIntentModule({
-      moduleName: 'ExactAppModules', binary: bin, sources: [srcB],
-      args: ['swiftc', '-module-cache-path', '/tmp/b/cache', '-o', '/tmp/b/out.dylib', srcB],
-      directory: intentDir, swiftc: 'swift-6', runApple: fakeRunApple,
-    });
-    expect(JSON.parse(readFileSync(secondIntent.values, 'utf8'))[0].file).toBe(srcB);
+    const snapshot = build => {
+      const src = resolve(dir, build, 'User.swift');
+      mkdirSync(dirname(src), { recursive: true }); writeFileSync(src, 'struct RunIntent {}');
+      return src;
+    };
+    const intentFor = (src, stamp = '') => nativeIntentModule({ moduleName: 'ExactAppModules', binary: bin, sources: [src],
+      args: ['swiftc', '-module-cache-path', resolve(dirname(src), 'cache'), '-o', resolve(dirname(src), 'out.dylib'), src],
+      stamp, directory: intentDir, swiftc: 'swift-6', runApple: fakeRunApple });
+    const files = ({ values }) => {
+      const named = [];
+      JSON.parse(readFileSync(values, 'utf8'), (key, value) => { if (key === 'file') named.push(value); return value; });
+      return named.sort();
+    };
+    const srcA = snapshot('tmp-a'), firstIntent = intentFor(srcA);
+    const template = firstIntent.values.replace(/\.swiftconstvalues$/, '.template.swiftconstvalues');
+    expect(files(firstIntent)).toEqual([srcA, srcA, srcA, macro].sort());
+    expect(readFileSync(template, 'utf8')).not.toContain(dir);
+    rmSync(dirname(srcA), { recursive: true });
+    const srcB = snapshot('tmp-b');
+    expect(files(intentFor(srcB))).toEqual([srcB, srcB, srcB, macro].sort());
     expect(invokes).toBe(1);
-    const stampedIntent = nativeIntentModule({
-      moduleName: 'ExactAppModules', binary: bin, sources: [srcB],
-      args: ['swiftc', '-module-cache-path', '/tmp/b/cache', '-o', '/tmp/b/out.dylib', srcB],
-      stamp: 'pkg-v2', directory: intentDir, swiftc: 'swift-6', runApple: fakeRunApple,
-    });
-    expect(JSON.parse(readFileSync(stampedIntent.values, 'utf8'))[0].file).toBe(srcB);
+    expect(files(intentFor(srcB, 'pkg-v2'))).toEqual([srcB, srcB, srcB, macro].sort());
     expect(invokes).toBe(2);
+    // A template an older Exact wrote kept nested paths into a directory since removed. A template that names a file
+    // by any path, absolute or relative, or by an index past the sources is compiled again.
+    const stale = [nested => { delete nested.__sourceIndex; nested.file = srcA; }, nested => { delete nested.__sourceIndex; nested.file = 'tmp-a/User.swift'; },
+      nested => { nested.__sourceIndex = 1; }];
+    for (const poison of stale) {
+      const cached = JSON.parse(readFileSync(template, 'utf8'));
+      poison(cached[0].properties[0]); writeFileSync(template, JSON.stringify(cached));
+      expect(files(intentFor(srcB))).toEqual([srcB, srcB, srcB, macro].sort());
+      expect(readFileSync(template, 'utf8')).not.toContain('tmp-a');
+    }
+    expect(invokes).toBe(2 + stale.length);
+    // A file that is none of the sources, as a `#sourceLocation` names, serves the build that compiled it and is not
+    // kept: the next build compiles again.
+    located = resolve(dir, 'generated/Intents.swift.gyb');
+    for (const build of [1, 2]) {
+      const placed = intentFor(srcB, 'located');
+      expect(files(placed)).toEqual([located, srcB, srcB, macro].sort());
+      expect(existsSync(placed.values.replace(/\.swiftconstvalues$/, '.template.swiftconstvalues'))).toBe(false);
+      expect(invokes).toBe(2 + stale.length + build);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

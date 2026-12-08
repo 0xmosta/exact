@@ -78,12 +78,18 @@ const hasStd = (flag, target) => { const refusal = stdRefusal(flag, target); if 
 // @ref LLP 1008
 export const runApple = (cmd, args, opts = {}, again = false) => {
   const { cargoMessages = false, read = false, ...spawnOptions } = opts;
+  // `stdio: 'ignore'` keeps a success quiet; a failure still says what the tool said, as `run`'s does.
+  const silent = spawnOptions.stdio === 'ignore';
+  if (silent) spawnOptions.stdio = 'pipe';
   const r = spawnSync(...appleCargo(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...spawnOptions }));
   const stale = !again && r.status !== 0 && staleModuleCache(args, `${r.stdout ?? ''}\n${r.stderr ?? ''}`); // a copied or moved folder's cache: once more without it
   if (stale) { rmSync(stale, { recursive: true, force: true }); console.error(`host/apple: ${stale} was compiled at another path: removed, compiling again`); return runApple(cmd, args, opts, true); }
-  if (!cargoMessages && !read) process.stdout.write(quiet(r.stdout ?? ''));
-  process.stderr.write(quiet(r.stderr ?? ''));
-  if (r.status !== 0) throw new Error(`${cmd} failed (${r.status ?? r.error?.message})`);
+  if (!silent) {
+    if (!cargoMessages && !read) process.stdout.write(quiet(r.stdout ?? ''));
+    process.stderr.write(quiet(r.stderr ?? ''));
+  }
+  const said = silent ? r.stderr?.trim() || r.stdout?.trim() : '';
+  if (r.status !== 0) throw new Error(`${cmd} failed (${r.status ?? r.error?.message})${said ? `: ${said}` : ''}`);
   refuseMixedTargets(cmd, args, `${r.stdout ?? ''}\n${r.stderr ?? ''}`);
   return r;
 };
