@@ -173,9 +173,14 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Called whenever UIKit drops cached heights (whole invalidation, width change, or trait
+    /// change) so the list clears cached separator insets from one choke point.
+    var onHeightsDropped: (() -> Void)?
+
     /// UIKit's layout is dropping its heights.
     func heightsDropped() {
         if heldOffset == nil { heldOffset = contentOffset }
+        onHeightsDropped?()
     }
     private struct AppliedMargins: Equatable {
         var left, right: CGFloat
