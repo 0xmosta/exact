@@ -361,11 +361,14 @@ package final class OwnerBlocks {
     var currentResizedOwners: Set<UInt32> { tellResizedOwners }
     /// Tracks consecutive synchronous `tell()` passes that re-dirty a clean owner view's layout,
     /// deferring out of `CA::Transaction::commit()` if a layout/scroll oscillation ever fails to converge.
-    private var tellDepth = 0
-    private var selfDirtyTellStreak = 0
-    private var deferNextTell = false
+    private var tellGuard = OwnerTellGuard()
     private var deferredTellScheduled = false
-    var isDeferringTell: Bool { deferNextTell }
+    var isDeferringTell: Bool { tellGuard.deferNext }
+    #if DEBUG
+    /// Debug builds fail loudly if `OwnerBlocks.tell()` ever hits the synchronous self-dirtying layout
+    /// oscillation breaker; tests that intentionally verify deferral set this to `false`.
+    package var assertOnSelfDirtyTell = true
+    #endif
 
     /// Whether `batch` contains only `navigationSelectedDetent` prop updates/clears, which
     /// alone must not start a fitted transaction when moving away from the fitted stop (LLP 1123 D7).
@@ -1035,14 +1038,13 @@ package final class OwnerBlocks {
             DispatchQueue.main.async { [weak self] in self?.publish() }
             return
         }
-        if deferNextTell {
+        if tellGuard.deferNext {
             if !deferredTellScheduled {
                 deferredTellScheduled = true
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.deferredTellScheduled = false
-                    self.deferNextTell = false
-                    self.selfDirtyTellStreak = 0
+                    self.tellGuard.resumeAfterAsync()
                     self.publish()
                 }
             }
@@ -1058,7 +1060,7 @@ package final class OwnerBlocks {
                 let refused = batch.refused || batch.held || batch.busy
                 if refused {
                     callRefused()
-                    if tellDepth == 0 { selfDirtyTellStreak = 0 }
+                    tellGuard.recordEmptyOrRefused()
                 } else {
                     callCommitted()
                 }
@@ -1068,23 +1070,23 @@ package final class OwnerBlocks {
                         if !owner.view.layer.needsLayout() { cleanOwners.append(owner.view) }
                     }
                 }
-                tellDepth += 1
-                defer { tellDepth -= 1 }
+                tellGuard.depth += 1
+                defer { tellGuard.depth -= 1 }
                 applyFromOwners(resizedOwners: resized) { session.applyUnlessEmpty(batch, scrolled: true) }
                 syncAfterTake()
                 if !refused {
-                    if cleanOwners.contains(where: { $0.layer.needsLayout() }) {
-                        selfDirtyTellStreak += 1
-                        if selfDirtyTellStreak >= 6 {
-                            deferNextTell = true
-                            session.log("owners: deferred self-dirtying layout tell after \(selfDirtyTellStreak) consecutive passes")
+                    let selfDirtied = cleanOwners.contains(where: { $0.layer.needsLayout() })
+                    if tellGuard.recordTell(selfDirtied: selfDirtied) {
+                        session.log("owners: deferred self-dirtying layout tell after \(tellGuard.streak) consecutive passes")
+                        #if DEBUG
+                        if assertOnSelfDirtyTell {
+                            assertionFailure("OwnerBlocks.tell() hit \(tellGuard.streak) consecutive self-dirtying layout passes")
                         }
-                    } else if tellDepth == 1 {
-                        selfDirtyTellStreak = 0
+                        #endif
                     }
                 }
             } else {
-                if tellDepth == 0 { selfDirtyTellStreak = 0 }
+                tellGuard.recordEmptyOrRefused()
                 syncAfterTake()
             }
         }
@@ -1379,9 +1381,7 @@ package final class OwnerBlocks {
         keyboardTransitioning = false
         lastTakenResizedOwners = []
         tellResizedOwners = []
-        tellDepth = 0
-        selfDirtyTellStreak = 0
-        deferNextTell = false
+        tellGuard.reset()
         deferredTellScheduled = false
     }
 }

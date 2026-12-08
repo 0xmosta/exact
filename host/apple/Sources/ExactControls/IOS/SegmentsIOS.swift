@@ -36,6 +36,14 @@ private final class ExactSegmentedControl: LabelledSegmentedControl {
         self.ownerID = ownerID
         super.init(items: [])
     }
+    #if DEBUG
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            assert(autoresizingMask.isEmpty, "ExactSegmentedControl must not set autoresizingMask (bypasses moveOrPlace unanimated placement)")
+        }
+    }
+    #endif
     required init?(coder: NSCoder) { nil }
 }
 
@@ -59,6 +67,14 @@ private final class ExactTabBar: UITabBar {
         self.ownerID = ownerID
         super.init(frame: .zero)
     }
+    #if DEBUG
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            assert(!(items?.isEmpty ?? true), "ExactTabBar entered a window before its items were populated")
+        }
+    }
+    #endif
     required init?(coder: NSCoder) { nil }
 }
 

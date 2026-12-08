@@ -413,5 +413,97 @@ final class ScrollAnchoringIOSTests: XCTestCase {
         }
         XCTAssertEqual(sv.contentOffset.y, endBefore + 50, accuracy: 0.5, "at-end follow-end stays pinned at end")
     }
+
+    /// Simulates the unfolded `transparent-bar` feedback loop: a safe-area-padded hero (`height: 320`
+    /// with a caption child that moves ±58 pt as `safeAreaInsets.top` changes `24 <-> 82`, plus
+    /// sibling rows below) inside a scroller observed for every `contentOffset` write. Band-only
+    /// owner updates must produce zero `contentOffset` writes across repeated retract/expand cycles
+    /// for both plain and mid-list `scrollFollowEnd` scrollers.
+    func testBandOnlyBarObserverLoopWritesZeroContentOffsets() throws {
+        final class ObservedScroll: ScrollView {
+            var offsetWrites = 0
+            override var contentOffset: CGPoint {
+                didSet { if oldValue != contentOffset { offsetWrites += 1 } }
+            }
+        }
+
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { p.reset(); window.isHidden = true }
+
+        var ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["id": "safe-hero"], "style": ["height": 320.0]],
+            ["op": "create", "id": 4, "kind": "view", "props": ["id": "hero-caption"]],
+        ]
+        for i in 0..<16 { ops.append(["op": "create", "id": 10 + i, "kind": "view", "props": ["id": "r\(i)"]]) }
+        ops += [
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 2, "ids": [3] + Array(10..<26)],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 320.0],
+            ["op": "frame", "id": 4, "x": 16.0, "y": 32.0, "w": 368.0, "h": 44.0],
+        ]
+        for i in 0..<16 { ops.append(["op": "frame", "id": 10 + i, "x": 0.0, "y": 320.0 + Double(30 * i), "w": 400.0, "h": 30.0]) }
+        ops.append(["op": "content", "id": 2, "w": 400.0, "h": 800.0])
+        p.apply(wireBatch(ops))
+
+        let scrollerNode = try XCTUnwrap(p.views[2])
+        let old = try XCTUnwrap(scrollerNode.scroll)
+        let observed = ObservedScroll(frame: old.frame)
+        observed.contentSize = old.contentSize
+        observed.holdChildren()
+        for sub in old.content?.subviews ?? [] { observed.content?.addSubview(sub) }
+        old.removeFromSuperview()
+        scrollerNode.addSubview(observed)
+        scrollerNode.scroll = observed
+
+        func bandBatch(topInset: Double, autoHero: Bool) -> Batch {
+            let heroHeight = autoHero ? 296.0 + topInset : 320.0
+            var frames: [[String: Any]] = [
+                ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": heroHeight],
+                ["op": "frame", "id": 4, "x": 16.0, "y": topInset + 8.0, "w": 368.0, "h": 44.0],
+            ]
+            for i in 0..<16 {
+                frames.append(["op": "frame", "id": 10 + i, "x": 0.0, "y": heroHeight + Double(30 * i), "w": 400.0, "h": 30.0])
+            }
+            frames.append(["op": "content", "id": 2, "w": 400.0, "h": heroHeight + 480.0])
+            return wireBatch(frames)
+        }
+
+        for followEnd in [false, true] {
+            p.apply(wireBatch([["op": "props", "id": 2, "set": ["scrollFollowEnd": String(followEnd)]]]))
+            // Scrolled partway down so caption (id 4) is inside the scrollport (exact transparent-bar trigger)
+            observed.contentOffset = CGPoint(x: 0, y: 20)
+            observed.offsetWrites = 0
+            for step in 0..<10 {
+                let inset = step % 2 == 0 ? 82.0 : 24.0
+                p.owners.applyFromOwners(resizedOwners: []) {
+                    p.apply(bandBatch(topInset: inset, autoHero: false))
+                }
+            }
+            XCTAssertEqual(observed.offsetWrites, 0, "fixed-height hero caption shifts must trigger zero contentOffset writes (followEnd=\(followEnd))")
+            XCTAssertEqual(observed.contentOffset.y, 20, accuracy: 0.5)
+
+            // Scrolled past the hero so a sibling row is the anchor under a height:auto safe-area hero
+            observed.contentOffset = CGPoint(x: 0, y: 240)
+            observed.offsetWrites = 0
+            for step in 0..<10 {
+                let inset = step % 2 == 0 ? 82.0 : 24.0
+                p.owners.applyFromOwners(resizedOwners: []) {
+                    p.apply(bandBatch(topInset: inset, autoHero: true))
+                }
+            }
+            XCTAssertEqual(observed.offsetWrites, 0, "auto-height hero sibling shifts must trigger zero contentOffset writes (followEnd=\(followEnd))")
+            XCTAssertEqual(observed.contentOffset.y, 240, accuracy: 0.5)
+        }
+    }
 }
 #endif

@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
-import { keyboardInset, keyboardPolicy, onKeyboard } from '../navigation/environment.js';
+import { fitVisualViewport, keyboardInset, keyboardPolicy, onKeyboard, onVisualViewport } from '../navigation/environment.js';
 
 // An 800-point layout viewport and a visual viewport `height` tall at `scale`, panned down by `offsetTop`
 const page = (height, scale, offsetTop = 0) => ({ innerHeight: 800, visualViewport: { height, scale, offsetTop } });
@@ -69,6 +69,116 @@ test("the keyboard policy is the viewport meta's, overlaid where the VirtualKeyb
   expect(keyboardPolicy(meta('width=device-width, interactive-widget=nonsense'))).toBe('resizes-visual');
   expect(keyboardPolicy(meta('width=device-width, interactive-widget=overlays-content!'))).toBe('resizes-visual');
   expect(keyboardPolicy({ ...meta('interactive-widget=resizes-visual'), navigator: { virtualKeyboard: { overlaysContent: true } } })).toBe('overlays-content');
+});
+
+test('fitVisualViewport reveals shadow-DOM editors and tall contenteditable carets without a browser', () => {
+  const prev = {
+    document: globalThis.document,
+    visualViewport: globalThis.visualViewport,
+    innerHeight: globalThis.innerHeight,
+    navigator: globalThis.navigator,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    getComputedStyle: globalThis.getComputedStyle,
+  };
+  try {
+    const rafs = [];
+    globalThis.requestAnimationFrame = (fn) => rafs.push(fn);
+    globalThis.innerHeight = 800;
+    globalThis.visualViewport = { height: 500, scale: 1, offsetTop: 0 };
+    globalThis.navigator = { virtualKeyboard: { overlaysContent: false } };
+
+    // 1. Focused input inside an open shadow root is scrolled into view when covered by the keyboard.
+    let scrolledOpts = null;
+    const shadowInput = {
+      tagName: 'INPUT',
+      matches: (s) => s === ':read-write',
+      getBoundingClientRect: () => ({ top: 620, bottom: 650, height: 30 }),
+      scrollIntoView: (opts) => { scrolledOpts = opts; },
+    };
+    const host = { shadowRoot: { activeElement: shadowInput } };
+    const root = {
+      style: { height: '' },
+      attrs: {},
+      toggleAttribute(name, on) { this.attrs[name] = !!on; },
+      contains: (node) => node === host,
+      getBoundingClientRect: () => ({ top: 0, bottom: 500, height: 500 }),
+    };
+    globalThis.document = {
+      activeElement: host,
+      documentElement: { clientHeight: 800, hasAttribute: () => false },
+    };
+    fitVisualViewport(root, true);
+    expect(root.style.height).toBe('500px');
+    expect(root.attrs['data-exact-above-keys']).toBe(true);
+    expect(rafs.length).toBe(1);
+    rafs.shift()();
+    expect(scrolledOpts).toEqual({ block: 'center', inline: 'nearest', behavior: 'instant' });
+
+    // 2. Same-origin iframe holding a focused editor scrolls the iframe container into view.
+    let iframeScrolled = null;
+    const iframe = {
+      tagName: 'IFRAME',
+      contentDocument: { activeElement: { tagName: 'TEXTAREA', matches: (s) => s === ':read-write' } },
+      getBoundingClientRect: () => ({ top: 550, bottom: 650, height: 100 }),
+      scrollIntoView: (opts) => { iframeScrolled = opts; },
+    };
+    root.style.height = '';
+    root.contains = (node) => node === iframe;
+    globalThis.document.activeElement = iframe;
+    fitVisualViewport(root, true);
+    expect(rafs.length).toBe(1);
+    rafs.shift()();
+    expect(iframeScrolled).toEqual({ block: 'center', inline: 'nearest', behavior: 'instant' });
+
+    // 3. Tall contenteditable editor scrolls its scroller to the caret instead of centering the whole box.
+    let boxScrolled = false;
+    const scroller = { scrollHeight: 1200, clientHeight: 500, scrollTop: 0, parentElement: null };
+    const caretNode = { nodeType: 3, parentElement: null };
+    const editor = {
+      tagName: 'DIV',
+      matches: (s) => s === ':read-write',
+      parentElement: scroller,
+      contains: (n) => n === caretNode || n === editor,
+      getRootNode: () => ({
+        getSelection: () => ({
+          rangeCount: 1,
+          focusNode: caretNode,
+          getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 640, bottom: 660, height: 20 }) }),
+        }),
+      }),
+      getBoundingClientRect: () => ({ top: 0, bottom: 900, height: 900 }),
+      scrollIntoView: () => { boxScrolled = true; },
+    };
+    root.style.height = '';
+    root.contains = (node) => node === editor;
+    globalThis.document.activeElement = editor;
+    globalThis.getComputedStyle = (el) => ({ overflowY: el === scroller ? 'auto' : 'visible' });
+    fitVisualViewport(root, true);
+    expect(rafs.length).toBe(1);
+    rafs.shift()();
+    expect(boxScrolled).toBe(false);
+    expect(scroller.scrollTop).toBe(400);
+  } finally {
+    Object.assign(globalThis, prev);
+  }
+});
+
+test('onVisualViewport listens to visualViewport resize, window resize, and virtualKeyboard geometrychange', () => {
+  const prev = {
+    visualViewport: globalThis.visualViewport,
+    addEventListener: globalThis.addEventListener,
+    navigator: globalThis.navigator,
+  };
+  try {
+    const registered = [];
+    globalThis.visualViewport = { addEventListener: (t) => registered.push(`vv:${t}`) };
+    globalThis.addEventListener = (t) => registered.push(`win:${t}`);
+    globalThis.navigator = { virtualKeyboard: { addEventListener: (t) => registered.push(`vk:${t}`) } };
+    onVisualViewport(() => {});
+    expect(registered).toEqual(['vv:resize', 'win:resize', 'vk:geometrychange']);
+  } finally {
+    Object.assign(globalThis, prev);
+  }
 });
 
 // A mobile Chromium page 780 wide on a 390-point screen, its body focused and no keys showing: none, whatever the zoom

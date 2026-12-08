@@ -1028,6 +1028,10 @@ extension NodeView {
             if let sv = scrollView {
                 if groupedOwner, let anchor = readingAnchors.first(where: { presenter?.views[$0.node.id] === $0.node && scrollRect($0.node, in: sv) != nil }),
                    let rect = scrollRect(anchor.node, in: sv) {
+                    #if DEBUG
+                    assert(presenter?.owners.suppressesScrollAnchoring(for: self) != true,
+                           "readingAnchors must not shift contentOffset during a band-only owner update")
+                    #endif
                     let shift = rect.minY - anchor.y
                     // An element reveal heads for where its target now is instead (`IntoView.swift`).
                     if presenter?.elementScrolls.revealing(sv) != nil {
@@ -1079,6 +1083,10 @@ extension NodeView {
         if !prior.end, let anchor = readingAnchors.first(where: {
             presenter?.views[$0.node.id] === $0.node && scrollRect($0.node, in: sv) != nil
         }) {
+            #if DEBUG
+            assert(presenter?.owners.suppressesScrollAnchoring(for: self) != true,
+                   "scrollFollowEnd readingAnchors must not shift contentOffset during a band-only owner update")
+            #endif
             activeReadingAnchor = anchor.node
             top += (scrollRect(anchor.node, in: sv)?.minY ?? anchor.y) - anchor.y
         }
