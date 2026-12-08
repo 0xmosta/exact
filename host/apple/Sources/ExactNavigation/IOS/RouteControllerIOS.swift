@@ -306,7 +306,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             if modal.settlingInitialFit { return }
         }
         #endif
-        host?.presenter.owners.publish()
+        host?.presenter.owners.publish(route: self)
         if scrollEdgesOwed { host?.settleScrollEdges() }
         #if os(iOS)
         if #unavailable(iOS 27.0) { finishInitialTitleLayout() }

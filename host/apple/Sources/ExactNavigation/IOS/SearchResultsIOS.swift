@@ -36,7 +36,7 @@ final class HeaderSearchResults: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         visibilityChanged()
-        host?.presenter.owners.publish()
+        host?.presenter.owners.publishSearchResults()
     }
 
     override func viewDidAppear(_ animated: Bool) {

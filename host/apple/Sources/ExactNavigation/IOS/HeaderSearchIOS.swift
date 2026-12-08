@@ -201,16 +201,67 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
     /// UIKit resized the field while the search is open, where it may float above the keys: what clears the field reads
     /// it again on the main queue's next turn, after UIKit's layout. A resize while that turn is owed adds nothing,
-    /// since the turn reads the field as it is then.
-    private func fieldResized() {
+    /// since the turn reads the field as it is then. Compare the live paired field against `owners.toldUpdates[id]?.paired`
+    /// so unchanged field resizes publish nothing while real changes and missing samplers always publish.
+    func fieldResized() {
         guard field != nil, controller.isActive, !fieldOwed else { return }
         fieldOwed = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             fieldOwed = false
-            guard field != nil else { return }
-            host?.presenter.owners.publish()
+            guard field != nil, let host else { return }
+            guard shouldPublishFieldResize(in: host) else { return }
+            host.presenter.owners.publish()
         }
+    }
+
+    private func shouldPublishFieldResize(in host: NavigationHost) -> Bool {
+        let owners = host.presenter.owners
+        guard let results else { return true }
+        var publish = false
+        var refitOwner = false
+        if let window = results.viewIfLoaded?.window, KeyboardSampleIOS.existing(in: window) == nil {
+            publish = true
+        }
+        if let ownerWindow = results.owner?.surface.window, KeyboardSampleIOS.existing(in: ownerWindow) == nil {
+            publish = true
+        }
+        if !publish {
+            if let root = results.root {
+                let live = results.sampleAsOwner()
+                let livePaired: CGRect?? = live.map(\.field)
+                if let told = owners.toldUpdates[root.id] {
+                    if live == nil || told.paired != livePaired || told.band?.bottom != live?.bottom {
+                        publish = true
+                    }
+                } else if live != nil {
+                    publish = true
+                }
+                if publish { refitOwner = true }
+            }
+            if let owner = results.owner {
+                let fallback = host.pairedFallback(in: owner.surface)
+                let livePaired: CGRect?? = fallback.map(\.field)
+                if let told = owners.toldUpdates[owner.node.id] {
+                    if told.paired != livePaired || (fallback != nil && told.band?.bottom != fallback?.bottom) {
+                        publish = true
+                        refitOwner = true
+                    }
+                } else if owner.surface.window != nil {
+                    publish = true
+                }
+            }
+        } else {
+            refitOwner = true
+        }
+        if refitOwner, let owner = results.owner, owner.contentViewport != nil {
+            owner.fitContentViewport()
+        } else if let owner = results.owner, owner.contentViewport != nil,
+                  host.presenter.keyboardPolicy == "resizes-visual",
+                  results.visible, !results.coversList {
+            owner.fitContentViewport()
+        }
+        return publish
     }
 
     func bindResults(in owner: RouteController, field: NodeView) {

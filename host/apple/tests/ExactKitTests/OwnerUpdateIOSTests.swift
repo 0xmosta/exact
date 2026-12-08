@@ -1138,6 +1138,158 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertTrue(done(), what)
     }
 
+    /// Repeated route layouts whose sampled owner state did not change skip full `OwnerBlocks.take`,
+    /// while a real input change (such as `additionalSafeAreaInsets`) still publishes.
+    func testUnchangedRouteLayoutSkipsRedundantOwnerTakeAndInputChangePublishes() throws {
+        let session = try fixture()
+        let (route, view) = try firstRoute(session)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && owners.toldUpdates[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        waitForMainQueue()
+        waitForMainQueue()
+
+        let before = owners.testTakeCount
+        for _ in 0..<20 {
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+        waitForMainQueue()
+        XCTAssertEqual(owners.testTakeCount, before, "unchanged route layouts must not trigger full OwnerBlocks.take")
+
+        route.additionalSafeAreaInsets.top += 10
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        waitForMainQueue()
+        XCTAssertGreaterThan(owners.testTakeCount, before, "changing an owner-sample input must publish")
+    }
+
+    /// Single-owner route publish shares `tell()`'s post-take `syncAfterTake()` tail on the
+    /// unchanged fast path (keeping native views and `webNodes` synced without full takes) and
+    /// falls back to full `publish()` when `ownerWritesDirty` is pending.
+    func testSingleOwnerPublishSyncsEmbeddedSafeAreasAndOwnerWrites() throws {
+        final class ObscureSpy: WebHosting {
+            let inner = NoWebViews()
+            var obscureCalls = 0
+            var session: ExactSession? { get { inner.session } set { inner.session = newValue } }
+            var status: String { inner.status }
+            func create(owner: NodeView) -> ExactWebPlatformView? { nil }
+            func update(_ owner: NodeView) {}
+            func obscure(_ owner: NodeView, top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat, configuration: UInt64?) { obscureCalls += 1 }
+            func reloadDocument(_ owner: NodeView) {}
+            func destroy(id: UInt32) {}
+            func hatched(_ id: UInt32) {}
+            func hasFrame(_ target: String) -> Bool { false }
+            func command(_ name: String, _ args: [Any]) {}
+            func postMessage(_ target: String, _ text: String) {}
+            func endSession() {}
+            func snapshots() -> [UInt32: ExactWebImage] { [:] }
+            func answered(_ reply: [String: Any], request: [String: Any]) -> Bool { false }
+            func tree(_ line: String) -> [String: Any] { inner.tree(line) }
+            func tap(_ owner: NodeView, request values: [String: Any], at: [Double]) -> [String: Any] { inner.tap(owner, request: values, at: at) }
+            func type(_ owner: NodeView, request values: [String: Any]) -> [String: Any] { inner.type(owner, request: values) }
+        }
+        let spy = ObscureSpy()
+        let prevMakeWeb = MediaLink.makeWeb
+        MediaLink.makeWeb = { spy }
+        defer { MediaLink.makeWeb = prevMakeWeb }
+
+        let session = try fixture()
+        let (route, view) = try firstRoute(session)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && owners.toldUpdates[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        waitForMainQueue()
+
+        let baseline = owners.testTakeCount
+        let webView = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        view.addSubview(webView)
+        route.node.web = webView
+        defer {
+            route.node.web = nil
+            webView.removeFromSuperview()
+        }
+        XCTAssertTrue(session.presenter.webNodes.contains(route.node.id))
+        let obscureBefore = spy.obscureCalls
+        owners.publish(route: route)
+        XCTAssertEqual(owners.testTakeCount, baseline, "active webNodes must keep single-owner fast path")
+        XCTAssertEqual(spy.obscureCalls, obscureBefore + 1, "single-owner fast path must sync webNodes via syncAfterTake")
+
+        let termsOp = wireBatch([[
+            "op": "nativeTerms",
+            "id": Int(route.node.id),
+            "scrollTerms": [
+                "reach": [0.0, 0.0, 0.0, 0.0],
+                "reserved": [0.0, 0.0, 0.0, 0.0],
+                "keyboard": [0.0, 0.0, 0.0, 0.0],
+                "bandReaches": [false, false, false, false],
+                "container": [false, false, false, false],
+            ],
+        ]]).ops[0]
+        let clearTermsOp = wireBatch([["op": "nativeTerms", "id": Int(route.node.id)]]).ops[0]
+        owners.applied(termsOp)
+        defer { owners.applied(clearTermsOp) }
+        XCTAssertTrue(owners.hasTouchedNativeTerms)
+        owners.publish(route: route)
+        XCTAssertEqual(owners.testTakeCount, baseline, "active nativeTerms must keep single-owner fast path")
+        XCTAssertFalse(owners.hasTouchedNativeTerms, "single-owner fast path must still run syncEmbeddedSafeAreas")
+
+        let writesOp = wireBatch([[
+            "op": "ownerWrites",
+            "id": Int(route.node.id),
+            "additional": [0.0, 0.0, 0.0, 0.0],
+            "padding": [0.0, 0.0, 0.0, 0.0],
+        ]]).ops[0]
+        owners.applied(writesOp)
+        XCTAssertTrue(owners.ownerWritesDirty)
+        owners.publish(route: route)
+        XCTAssertEqual(owners.testTakeCount, baseline + 1, "dirty ownerWrites must fall back to full publish")
+        XCTAssertFalse(owners.ownerWritesDirty, "fallback publish must clear ownerWritesDirty via syncOwnerWrites")
+    }
+
+    /// Non-spatial Core Animation keys on non-NodeView ancestors do not arm `NativeGeometry` on
+    /// `FrameClock`, whereas in-flight spatial animations (`position`, `bounds`, `transform`) do.
+    func testNonSpatialAncestorAnimationDoesNotArmNativeGeometryFrameClock() throws {
+        let session = try fixture()
+        let (_, view) = try firstRoute(session)
+        let presenter = session.presenter
+        until("initial owner sample settled") { !Agent(session: session).nativeInFlight() }
+        let ancestor = try XCTUnwrap(view.superview?.layer)
+        defer {
+            ancestor.removeAllAnimations()
+            presenter.nativeGeometry.changed()
+        }
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.8
+        fade.duration = 5.0
+        ancestor.add(fade, forKey: "opacity")
+        presenter.nativeGeometry.changed()
+        waitForMainQueue()
+        waitForMainQueue()
+        waitForMainQueue()
+        XCTAssertFalse(FrameClock.shared.wants(presenter.nativeGeometry),
+                       "non-spatial ancestor animation must not arm NativeGeometry on FrameClock")
+        ancestor.removeAnimation(forKey: "opacity")
+
+        let slide = CABasicAnimation(keyPath: "position.y")
+        slide.fromValue = ancestor.position.y
+        slide.toValue = ancestor.position.y + 40
+        slide.duration = 5.0
+        ancestor.add(slide, forKey: "position.y")
+        presenter.nativeGeometry.changed()
+        until("in-flight spatial animation arms NativeGeometry on FrameClock") {
+            FrameClock.shared.wants(presenter.nativeGeometry)
+        }
+    }
+
     /// The native fixture booted in a window of the test host's scene, 402 by 874.
     private func fixture(sends: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
@@ -1170,8 +1322,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
     /// The first route shown in a window, as its controller and its view.
     private func firstRoute(_ session: ExactSession) throws -> (any RouteSurface & UIViewController, UIView) {
         let routes = session.presenter.navigation.routeSurfaces.values
-        let shown = routes.compactMap { $0 as? any RouteSurface & UIViewController }
-            .first { $0.surface.window != nil }
+        let shown = routes.first { $0.surface.window != nil }
         let route = try XCTUnwrap(shown, "the fixture shows a route")
         return (route, route.surface)
     }

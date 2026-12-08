@@ -245,7 +245,7 @@ package struct TopLayerBox {
 /// coordinates, sent with the block when either changes, so that it keeps
 /// its place among its siblings.
 package final class OwnerBlocks {
-    private unowned let presenter: Presenter
+    unowned let presenter: Presenter
     /// What the runtime was last told, by route: its block, and its
     /// placement unless it is presented.
     private(set) var told: [UInt32: (block: HostBlock, placement: BlockPlacement?)] = [:]
@@ -254,7 +254,7 @@ package final class OwnerBlocks {
     private(set) var toldShown: [UInt32: BlockShown] = [:]
     /// The given blocks told as a navigation bar's items (LLP 1141.004 D3).
     private var toldBarItems: Set<UInt32> = []
-    private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
+    var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
     private var toldInPlace: Set<UInt32> = []
     /// The split placeholder boxes last told shown (`Runner::show_split_placeholder`).
@@ -262,14 +262,15 @@ package final class OwnerBlocks {
     /// What the runtime had been told before the last take that found something to tell, put back where the runtime
     /// refuses the call carrying that take's records (`callRefused`).
     private var beforeTake: Told?
-    private var resetting = false
+    var hasBeforeTake: Bool { beforeTake != nil }
+    var resetting = false
     /// The reveal of the field being edited waits for the next telling (`revealOnceTold`).
     private(set) var revealOwed = false
     /// Whether a keyboard frame transition is in flight between `keyboardWillChangeFrame` and `keyboardDidChangeFrame`/`keyboardWillHide`.
     var keyboardTransitioning = false
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
-    private var awaiting: [PersonAct] = []
-    private var viewChanges = 0
+    var awaiting: [PersonAct] = []
+    var viewChanges = 0
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
@@ -292,11 +293,12 @@ package final class OwnerBlocks {
     /// Each native view's safe-area terms (`nativeTerms` ops; LLP 1123 D15), by node id.
     package private(set) var nativeTerms: [UInt32: ScrollTerms] = [:]
     private var nativeTermsTouched: Set<UInt32> = []
+    package var hasTouchedNativeTerms: Bool { !nativeTermsTouched.isEmpty }
     /// Each owner root's own `additionalSafeAreaInsets` writes (`ownerWrites` ops; LLP 1123 D11), by owner root id.
     private var ownerWrites: [UInt32: (additional: UIEdgeInsets, padding: UIEdgeInsets)] = [:]
     private final class WeakController { weak var value: UIViewController?; init(_ value: UIViewController) { self.value = value } }
     private var ownerWriteControllers: [UInt32: WeakController] = [:]
-    private var ownerWritesDirty = false
+    var ownerWritesDirty = false
     #if os(iOS)
     /// What the kernel last sent for each box that does not scroll: its own reach (`reach` ops) and the reach it takes as
     /// the box an owner's native container is mounted in (`holderReach` ops; LLP 1123 D13, "A box that holds an owner").
@@ -328,6 +330,9 @@ package final class OwnerBlocks {
     private var sampling: Bool?
     /// Each shown owner's update as last taken, by its node.
     package private(set) var toldUpdates: [UInt32: OwnerUpdateIOS] = [:]
+    #if DEBUG
+    package var testTakeCount = 0
+    #endif
     /// The updates taken since a sender last took them, each owner's latest, each compared whole with
     /// the one before, so a band or a target that moves at an unchanged size is one; an owner whose
     /// block is taken back has none. What activation sends with the blocks (`takeUpdates`).
@@ -339,7 +344,7 @@ package final class OwnerBlocks {
         return pending
     }
     /// The session's update as last sent (`reports`).
-    private var toldSession: SessionUpdateWire?
+    var toldSession: SessionUpdateWire?
     /// Monotonic epoch bumped on every batch that did not originate from `OwnersIOS.tell()`:
     /// independent content/style/layout input for iOS fitted sheets (LLP 1123 D7).
     package private(set) var contentEpoch: UInt64 = 0
@@ -427,6 +432,32 @@ package final class OwnerBlocks {
         update.scrollFacts = scrollFacts
         update.consumedBands = consumedBands
         return update
+    }
+
+    #if os(iOS)
+    /// Side-bar insets beside `view` when `controller` belongs to the primary tab controller.
+    func sideBars(for controller: UIViewController, in view: UIView) -> UIEdgeInsets? {
+        guard !ExactEnv.authoredChrome, let tabs = presenter.navigation.tabController, controller.tabBarController === tabs else { return nil }
+        let insets = tabs.barInsets(beside: view)
+        return insets == .zero ? nil : insets
+    }
+    #endif
+
+    /// Block and placement entry for paired search results measured in `owner`.
+    func searchResultsEntry(for measured: (root: NodeView, view: UIView, block: CGRect, shown: Bool), owner: NodeView) -> (block: HostBlock, placement: BlockPlacement?) {
+        let placement = measured.shown && measured.view.window != nil
+            ? BlockPlacement(rect: NativeGeometry.convert(measured.block, from: measured.view, to: owner), within: owner.id)
+            : told[measured.root.id]?.placement
+        return (.stretch(measured.block.size), placement)
+    }
+
+    /// Sample live `OwnerUpdateIOS` for visible paired search results (LLP 1123, "Paired search").
+    func sampleSearchResultsUpdate(session: ExactSession) -> (id: UInt32, update: OwnerUpdateIOS)? {
+        guard let results = presenter.navigation.sampleSearchResults() else { return nil }
+        var update = OwnerUpdateIOS.sample(controller: results.controller, view: results.view, session: session.view)
+        update.band?.bottom = results.bottom
+        update.paired = .some(results.field)
+        return (results.root.id, update)
     }
     /// The scrollers to write from their terms once the batch's frames stand (`writeScrollers`): those whose terms the
     /// batch brought or withdrew, whose box it moved, whose rows it changed, and those a new scroll view or a window
@@ -576,6 +607,13 @@ package final class OwnerBlocks {
             guard let node = presenter.views[id] else { continue }
             natives.syncSafeArea(node, terms: nativeTerms[id])
         }
+    }
+
+    /// Post-take tail shared by `tell()` and unchanged single-owner fast paths (`publish(route:)`,
+    /// `publishSearchResults()`): keeps `ownerWrites` and embedded web/native safe areas synced.
+    func syncAfterTake() {
+        syncOwnerWrites()
+        syncEmbeddedSafeAreas()
     }
 
     /// Marks `id` for ancestor-cover and frame settlement in `syncCovers()` (LLP 1123 D13).
@@ -916,8 +954,7 @@ package final class OwnerBlocks {
                 }
                 applyFromOwners { session.applyUnlessEmpty(batch, scrolled: true) }
             }
-            syncOwnerWrites()
-            syncEmbeddedSafeAreas()
+            syncAfterTake()
         }
         revealIfOwed()
     }
@@ -1007,6 +1044,9 @@ package final class OwnerBlocks {
         guard !resetting, !presenter.resetting, !presenter.applying,
               !Owner.shared.isServingMain, let session = presenter.session,
               session.state != .destroyed, !session.fillInFlight else { return Data() }
+        #if DEBUG
+        testTakeCount &+= 1
+        #endif
         var now: [UInt32: (block: HostBlock, placement: BlockPlacement?)] = [:]
         for pane in presenter.navigation.paneBlocks { now[pane.id] = (pane.block, pane.placement) }
         for (id, block) in presenter.navigation.barItemBlocks { now[id] = (block, nil) }
@@ -1078,10 +1118,7 @@ package final class OwnerBlocks {
                     continue
                 }
             }
-            if !presented, !ExactEnv.authoredChrome, let tabs = presenter.navigation.tabController, route.tabBarController === tabs {
-                let insets = tabs.barInsets(beside: view)
-                if insets != .zero { sideBars[id] = insets }
-            }
+            if !presented, let insets = self.sideBars(for: route, in: view) { sideBars[id] = insets }
             #endif
             now[id] = (.size(block.size), presented ? nil : placement(of: route, block: block, in: view))
             #if os(iOS) || os(tvOS)
@@ -1105,10 +1142,7 @@ package final class OwnerBlocks {
             #endif
         }
         if let results = presenter.navigation.measureSearchResults(), let owner = presenter.navigation.container, !results.block.isEmpty {
-            let placement = results.shown && results.view.window != nil
-                ? BlockPlacement(rect: NativeGeometry.convert(results.block, from: results.view, to: owner), within: owner.id)
-                : told[results.root.id]?.placement
-            now[results.root.id] = (.stretch(results.block.size), placement)
+            now[results.root.id] = searchResultsEntry(for: results, owner: owner)
         }
         var shownPlaceholders: Set<UInt32> = []
         var placeholderShows: [(UInt32, Bool)] = []
@@ -1123,10 +1157,7 @@ package final class OwnerBlocks {
             }
             now[id] = (.size(block.size), place)
             #if os(iOS)
-            if !ExactEnv.authoredChrome, let tabs = presenter.navigation.tabController, placeholder.controller.tabBarController === tabs {
-                let insets = tabs.barInsets(beside: placeholder.view)
-                if insets != .zero { sideBars[id] = insets }
-            }
+            if let insets = self.sideBars(for: placeholder.controller, in: placeholder.view) { sideBars[id] = insets }
             #endif
             #if os(iOS) || os(tvOS)
             sample(id, placeholder.controller, placeholder.view)
@@ -1142,11 +1173,8 @@ package final class OwnerBlocks {
         presenter.navigation.clearPlaceholderRestyled()
         #if os(iOS) || os(tvOS)
         // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
-        if samplesOwners, let results = presenter.navigation.sampleSearchResults() {
-            var update = OwnerUpdateIOS.sample(controller: results.controller, view: results.view, session: session.view)
-            update.band?.bottom = results.bottom
-            update.paired = .some(results.field)
-            sampled[results.root.id] = update
+        if samplesOwners, let sampledResults = sampleSearchResultsUpdate(session: session) {
+            sampled[sampledResults.id] = sampledResults.update
         }
         #endif
         #if os(iOS)
@@ -1218,7 +1246,7 @@ package final class OwnerBlocks {
 
     /// The stacks that show their detail in place, and how that changed since it was last told, a stack no split holds
     /// any more told off (LLP 1123, "A route in place of another").
-    private func stacksInPlace() -> (changes: [(UInt32, Bool)], now: Set<UInt32>) {
+    func stacksInPlace() -> (changes: [(UInt32, Bool)], now: Set<UInt32>) {
         #if os(iOS) || os(tvOS)
         guard samplesOwners else { return ([], []) }
         let now = presenter.navigation.stacksInPlace
@@ -1239,7 +1267,7 @@ package final class OwnerBlocks {
         }
     }
 
-    private func visibilityClaims() -> [UInt32: BlockShown] {
+    func visibilityClaims() -> [UInt32: BlockShown] {
         var shown = presenter.navigation.routesShown.filter { told[$0.key] != nil }
         for id in presenter.navigation.searchCoveredNodes { shown[id] = .under }
         return shown
@@ -1270,7 +1298,7 @@ package final class OwnerBlocks {
     /// turned panel would be its bounding box. The conversion leaves out
     /// the owner's transform and every ancestor's, which the runner applies
     /// itself. None while the owner is not in the window.
-    private func placement(of route: any RouteSurface, block: CGRect, in view: UIView) -> BlockPlacement? {
+    func placement(of route: any RouteSurface, block: CGRect, in view: UIView) -> BlockPlacement? {
         guard let owner = presenter.navigation.container, owner.window != nil, owner.window === view.window else { return nil }
         return BlockPlacement(rect: NativeGeometry.convert(block, from: view, to: owner), within: owner.id, contentOffset: route.contentViewport?.contentOffset)
     }

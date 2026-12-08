@@ -213,7 +213,8 @@ package struct OwnerUpdateIOS: Equatable {
             }
         }
         #endif
-        let active = (ReservedRegions.divisions(of: view) ?? []).filter(\.active).map { $0.frame.offsetBy(dx: -origin.x, dy: -origin.y) }
+        let regions = ReservedRegions.all(of: view)
+        let active = (regions ?? []).compactMap { $0.kind == 0 && $0.active ? $0.frame : nil }
         let fold = Segments.split(viewport: view.bounds.size, dividers: active)
         update.segments = fold.cols * fold.rows > 1 ? fold : nil
         #if os(iOS)
@@ -230,7 +231,7 @@ package struct OwnerUpdateIOS: Equatable {
         let below = view.convert(CGPoint(x: origin.x, y: origin.y + 1), to: nil)
         update.windowMap = CGAffineTransform(a: right.x - at.x, b: right.y - at.y, c: below.x - at.x, d: below.y - at.y, tx: at.x, ty: at.y)
         update.configuration = configuration(of: controller, view: view, tabs: tabs)
-        update.regions = ReservedRegions.all(of: view)
+        update.regions = regions
         return update
     }
 

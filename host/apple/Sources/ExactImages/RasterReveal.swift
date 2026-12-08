@@ -56,6 +56,9 @@ final class RevealCoordinator {
     private(set) var lastWaitedCount = 0
     private(set) var lastLandedCount = 0
     private(set) var misses: [(view: UInt32, reason: String)] = []
+    #if DEBUG
+    var testReadyPixelScans = 0
+    #endif
 
     func noteAffected(under root: NodeView?) {
         if let root {
@@ -253,6 +256,11 @@ extension RasterLoader {
     /// and transition destination snapshots before they show (LLP 1145 D6).
     func takeReadyPixels(under root: NodeView?) {
         guard !destroyed, !paused else { return }
+        guard !reveal.stagedReady.isEmpty || !liveWants.isEmpty
+            || interests.values.contains(where: { !$0.delivered && $0.failure == nil && $0.request != 0 }) else { return }
+        #if DEBUG
+        reveal.testReadyPixelScans &+= 1
+        #endif
         var landed: [(view: NodeView, generation: Int, size: CGSize?)] = []
         var settled: [(view: NodeView, generation: Int?, failure: String?)] = []
         var tookFor: Presenter?
