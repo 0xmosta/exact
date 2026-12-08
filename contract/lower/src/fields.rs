@@ -140,24 +140,6 @@ pub(crate) fn disables(id: StyleId) -> bool {
     )
 }
 
-/// `appearance: textfield` (LLP 1116.007 D4) is CSS UI 4's compat keyword on
-/// a text field: the platform's field without a number field's stepper. On
-/// any other element it would be a quiet `none` to the hosts that read
-/// `auto` as the platform's control (a checkbox, a select, a date), so it is
-/// refused there with the word that does what its author meant.
-pub(crate) fn textfield_elsewhere(attrs: &[Attr]) -> Option<&Attr> {
-    attrs
-        .iter()
-        .rev()
-        .find(|a| a.name == "appearance")
-        .filter(|a| {
-            matches!(&a.value, Expr::Str(v, _) if v == "textfield")
-                || matches!(&a.value, Expr::Ternary(_, x, y, _)
-                if matches!(&**x, Expr::Str(v, _) if v == "textfield")
-                    || matches!(&**y, Expr::Str(v, _) if v == "textfield"))
-        })
-}
-
 impl Lowerer<'_> {
     /// Called only for a final TextInput, after class merge and shorthand
     /// expansion. Excluded types and the Markdown editor always get `none`;

@@ -337,7 +337,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("apple.inactiveSchedulingPolicy", "`iframe`"),
     (
         "-exact-control-size",
-        "a native `button`, a native `select` or single-line `input` (directly or in a `control` part; currently web only, refused by native bakes, terminal, and watchOS until their mappings land), or a segmented control (`role=\"tablist\"` or `role=\"radiogroup\"`); `textarea` and `appearance=\"none\"` controls refuse it",
+        "a native `button`, a native `select` or single-line `input` (directly or in a `control` part; refused by terminal and watchOS targets, on `input type=\"file\"` by Apple hosts, and on `input type=\"color\"` by all native hosts), or a segmented control (`role=\"tablist\"` or `role=\"radiogroup\"`); `textarea` and `appearance=\"none\"` controls refuse it. On macOS it maps to `NSControl.controlSize`, on iOS and tvOS to `UIButton.Configuration.buttonSize` on `select` (`UITextField` stays at Dynamic Type `.body` as a declared stand-in), and on the web and painted hosts it scales control typography and metrics",
     ),
 ];
 

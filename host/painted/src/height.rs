@@ -111,6 +111,11 @@ impl<D: DataSource> Host<D> {
     }
 
     pub(crate) fn set_control_text_scale(&mut self, scale: f32) -> Result<bool, String> {
+        // Under the neutral look controls follow the root font size rather than
+        // Material's fixed control text styles (LLP 1104 D4; LLP 1115.000 D17).
+        if crate::paint::look::neutral() {
+            return Ok(false);
+        }
         let mut styles = crate::paint::control::control_text_styles();
         for font in [&mut styles.field, &mut styles.textarea, &mut styles.button] {
             font.size *= scale;
@@ -122,9 +127,12 @@ impl<D: DataSource> Host<D> {
         &mut self,
         styles: exact_kernel::ControlTextStyles,
     ) -> Result<bool, String> {
+        let field_fonts = (!crate::paint::look::neutral())
+            .then(|| crate::paint::control::control_field_fonts(&styles));
         let kernel = self.runner.kernel_mut();
         let env = exact_kernel::Env {
             control_text_styles: Some(styles),
+            field_fonts,
             ..kernel.env().clone()
         };
         match kernel.set_env(env) {

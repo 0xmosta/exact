@@ -181,6 +181,7 @@ pub(crate) fn emit(
             "dropAcceptEndings",
             "listedInput",
             "forgetState",
+            "fieldControlSize",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -729,8 +730,31 @@ pub fn plan_graph_entry(
     let manifest = contract::Manifest::read(app)?;
     let plan = decode_graph_plan(plan_bytes, &manifest, entry)?;
     let p = inputs["platform"].as_str();
+    let check_platform = if target.contains("android") {
+        Some("android")
+    } else {
+        p.filter(|s| !s.is_empty()).or_else(|| {
+            if target.contains("darwin") || target.contains("macos") {
+                Some("macos")
+            } else if target.contains("tvos") {
+                Some("tvos")
+            } else if target.contains("watchos") {
+                Some("watchos")
+            } else if target.contains("ios") {
+                Some("ios")
+            } else if target.contains("windows") {
+                Some("windows")
+            } else if target.contains("linux") {
+                Some("linux")
+            } else {
+                None
+            }
+        })
+    };
     if let Some(c) = [p, Some("android")][usize::from(target.contains("android"))] {
         crate::colors::check_plan(app, &plan, c)?;
+    }
+    if let Some(c) = check_platform {
         crate::compat::check_control_size(app, c, [&plan])?;
     }
     crate::compat::check_web_only(app, p, target, [&plan])?;
@@ -998,10 +1022,14 @@ fn artifact_graph(
         requires.insert("forgetState".into(), json!(true));
     }
     let platform = inputs["platform"].as_str().unwrap_or("");
+    if (platform != "web" || target.contains("android"))
+        && exact_runner::uses::field_uses_control_size(plan)
+    {
+        requires.insert("fieldControlSize".into(), json!(true));
+    }
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));
     }
-    let platform = inputs["platform"].as_str().unwrap_or("");
     if crate::compat::check_listed_input(platform, [(artifact_name(plan), plan)])? {
         requires.insert(
             "listedInput".into(),

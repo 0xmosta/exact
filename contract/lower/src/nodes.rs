@@ -821,6 +821,8 @@ impl Lowerer<'_> {
             .as_ref()
             .map(|_| vec![Origin::Tag; bindings.len()]);
         let mut fallbacks = vec![false; bindings.len()];
+        let mut control_sizes: Vec<Option<controls::ControlRowBinding>> =
+            vec![None; bindings.len()];
         let font = self.font_use(expanded)?;
         // @ref LLP 1024 D1 — a module tag's own attribute named like
         // a row its box never uses is refused, not bound to nothing;
@@ -902,6 +904,9 @@ impl Lowerer<'_> {
                 _ => a.written && class_meta.fallbacks.contains(&(a.name.clone(), a.span)),
             };
             fallbacks.resize(bindings.len(), fallback);
+            let cs = (a.name == "-exact-control-size")
+                .then(|| controls::control_row_binding(&a.value, scope));
+            control_sizes.resize(bindings.len(), cs);
             if let Some(origins) = &mut origins {
                 // A folded state part's (LLP 1121 D8): its class's where
                 // the class wrote every state row in it.
@@ -1051,13 +1056,8 @@ impl Lowerer<'_> {
             if let Some(origins) = &mut origins {
                 origins.resize(bindings.len(), Origin::Tag);
             }
-        } else if let Some(a) = crate::fields::textfield_elsewhere(expanded) {
-            // @ref LLP 1116.007 D4
-            return err(
-                "lower-appearance",
-                "`appearance=\"textfield\"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `\"auto\"` or `\"none\"` here",
-                a.span,
-            );
+        } else {
+            controls::validate_non_field_appearance(expanded, &media_blocks)?;
         }
         crate::zoom::check(tag, t.node_type, expanded, children, *span)?;
         // The web draws a hit slop as a pseudo-element, which an element the
@@ -1124,6 +1124,7 @@ impl Lowerer<'_> {
         }
         self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
         fallbacks.resize(bindings.len(), false);
+        control_sizes.resize(bindings.len(), None);
         // Two bindings for one row — a style's and the node's own, a tag's
         // fixed row and an attribute — the last one wins, keeping the first
         // occurrence's slot. A conditional class or state fold with an absent
@@ -1133,11 +1134,14 @@ impl Lowerer<'_> {
             let mut out: Vec<BindingsRow> = Vec::with_capacity(bindings.len());
             let mut out_origins: Option<Vec<Origin>> =
                 origins.as_ref().map(|o| Vec::with_capacity(o.len()));
+            let mut out_cs: Vec<Option<controls::ControlRowBinding>> =
+                Vec::with_capacity(bindings.len());
             let mut alive: Vec<bool> = Vec::with_capacity(bindings.len());
             let mut slots: BTreeMap<(u8, u16), (Option<usize>, Option<usize>)> = BTreeMap::new();
             let mut orig_iter = origins.take().map(Vec::into_iter);
             for (index, b) in bindings.into_iter().enumerate() {
                 let origin = orig_iter.as_mut().and_then(Iterator::next);
+                let cs = control_sizes[index];
                 let entry = slots
                     .entry((b.kind as u8, crate::anchor_inset::cascade_row(&b)))
                     .or_default();
@@ -1169,12 +1173,14 @@ impl Lowerer<'_> {
                 match target {
                     Some(slot) => {
                         out[slot] = b;
+                        out_cs[slot] = cs;
                         if let (Some(o), Some(orig)) = (&mut out_origins, origin) {
                             o[slot] = orig;
                         }
                     }
                     None => {
                         out.push(b);
+                        out_cs.push(cs);
                         alive.push(true);
                         if let (Some(o), Some(orig)) = (&mut out_origins, origin) {
                             o.push(orig);
@@ -1184,6 +1190,12 @@ impl Lowerer<'_> {
             }
             let mut at = 0;
             out.retain(|_| {
+                let keep = alive[at];
+                at += 1;
+                keep
+            });
+            let mut at = 0;
+            out_cs.retain(|_| {
                 let keep = alive[at];
                 at += 1;
                 keep
@@ -1198,7 +1210,9 @@ impl Lowerer<'_> {
             }
             bindings = out;
             origins = out_origins;
+            control_sizes = out_cs;
         }
+        controls::prune_inactive_control_size(&mut bindings, &mut origins, &mut control_sizes);
         let handler_refs: Vec<(EventKind, exact_plan::ActionsId, &[Code])> = handlers
             .iter()
             .map(|(e, a, c)| (*e, *a, c.as_slice()))
@@ -1365,8 +1379,17 @@ impl Lowerer<'_> {
             };
             look_rows.push((state, bindings));
         }
-        let media_rows =
-            self.lower_media_blocks(tag, in_svg, &media_blocks, &bindings, scope, locals, &font)?;
+        let media_rows = self.lower_media_blocks(
+            tag,
+            in_svg,
+            &media_blocks,
+            &mut bindings,
+            &mut origins,
+            &control_sizes,
+            scope,
+            locals,
+            &font,
+        )?;
         let id = self.b.node(
             t.node_type as u8,
             parent,

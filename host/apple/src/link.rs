@@ -744,16 +744,21 @@ pub fn missing(plan: &exact_plan::Plan, linked: Uses) -> Option<String> {
     (!missing.is_empty()).then(|| missing.to_string())
 }
 
-/// Refuse plan features Apple hosts do not honour yet (LLP 1010 §6.5, LLP 1069.011.001 D8).
+/// Refuse plan features Apple hosts do not honour (LLP 1010 §6.5, LLP 1069.011.001 D8).
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
     if exact_runner::uses::runs_document_scroll_by(plan) {
         return Err(crate::HostError::Unsupported(
             "`scrollBy(x, y)` is unavailable on Apple hosts",
         ));
     }
-    if !exact_runner::uses::non_button_control_size_controls(plan).is_empty() {
+    if exact_runner::uses::file_input_uses_control_size(plan) {
         return Err(crate::HostError::Unsupported(
-            "`-exact-control-size` on `select` and `input` is not yet supported on Apple hosts",
+            "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts",
+        ));
+    }
+    if exact_runner::uses::color_input_uses_control_size(plan) {
+        return Err(crate::HostError::Unsupported(
+            "`-exact-control-size` is unavailable on `input type=\"color\"` on Apple hosts",
         ));
     }
     Ok(())
@@ -1083,14 +1088,55 @@ mod tests {
     }
 
     #[test]
-    fn non_button_control_size_is_refused_at_apple_boot_while_buttons_and_segments_boot() {
-        for src in [
-            "component A\n  view\n    select -exact-control-size=\"small\"\n      option \"One\"\n",
-            "component A\n  view\n    input -exact-control-size=\"small\" value=\"\"\n",
+    fn select_and_input_control_size_boot_on_apple_alongside_buttons_and_segments() {
+        let src = r##"component A
+  state n = 1
+  view
+    column
+      select -exact-control-size="small"
+        option "One"
+      input -exact-control-size="mini" value=""
+      input type=(true ? "text" : "color") -exact-control-size="small" value=""
+      input type="file" id="unset-file" -exact-control-size="unset"
+      input type="file" id="trap-file" -exact-control-size=(range(n).length > 0 ? "unset" : "unset")
+      input type="color" value="#000000" -exact-control-size=(range(n).length > 0 ? "unset" : "unset")
+      input type="search" -exact-control-size="large" value=""
+      input type="checkbox" -exact-control-size="small" checked=false aria-label="Check"
+      input type="range" -exact-control-size="small" value=50 min=0 max=100 aria-label="Range"
+      button "Go" appearance="auto" -exact-control-size="small"
+      row role="tablist" -exact-control-size="large"
+        button role="tab" "A"
+      list appearance="auto"
+        section
+          row
+            text "Wi-Fi"
+            input type="checkbox" switch checked=false aria-label="Wi-Fi"
+"##;
+        let bytes = contract::compile(src).unwrap().encode();
+        assert!(crate::Host::boot(
+            &bytes,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .is_ok());
+
+        // Apple presenters create no native control for `input type="file"` or
+        // `input type="color"`, so `-exact-control-size` on either is refused at boot.
+        for (kind, src) in [
+            (
+                "file",
+                "component A\n  view\n    input type=\"file\" id=\"f\" -exact-control-size=\"large\"\n",
+            ),
+            (
+                "color",
+                "component A\n  view\n    input type=\"color\" value=\"#000000\" -exact-control-size=\"small\"\n",
+            ),
         ] {
-            let bytes = contract::compile(src).unwrap().encode();
+            let refused_bytes = contract::compile(src).unwrap().encode();
             let refused = crate::Host::boot(
-                &bytes,
+                &refused_bytes,
                 (),
                 Box::new(exact_kernel::MonospaceMeasurer::default()),
                 300.,
@@ -1098,22 +1144,10 @@ mod tests {
             )
             .map(|_| ());
             assert!(
-                matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("-exact-control-size") && why.contains("Apple hosts")),
-                "{src}: {refused:?}"
+                matches!(&refused, Err(crate::HostError::Unsupported(why))
+                    if why.contains("-exact-control-size") && why.contains(kind) && why.contains("Apple hosts")),
+                "{kind}: {refused:?}"
             );
         }
-        let ok = contract::compile(
-            "component A\n  view\n    column\n      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"\n      row role=\"tablist\" -exact-control-size=\"large\"\n        button role=\"tab\" \"A\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"\n",
-        )
-        .unwrap()
-        .encode();
-        assert!(crate::Host::boot(
-            &ok,
-            (),
-            Box::new(exact_kernel::MonospaceMeasurer::default()),
-            300.,
-            200.,
-        )
-        .is_ok());
     }
 }

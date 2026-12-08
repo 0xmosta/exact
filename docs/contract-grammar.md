@@ -2490,8 +2490,11 @@ Native face content, styles, transitions/keyframes, and enclosing contexts have
 an explicit allowlist in [`controls.rs`](../contract/lower/src/controls.rs).
 `-exact-control-size` (`mini`, `small`, `medium`, `large`) is admitted on
 native `button`, native `select`, native single-line `input` (directly and in
-LLP 1139 `control` parts alongside `accent-color`; web only until native host
-mappings land, refused by name on native bakes, terminal, and watchOS), and
+LLP 1139 `control` parts alongside `accent-color`; macOS `NSControl.controlSize`,
+iOS/tvOS `UIButton.Configuration.buttonSize` on `select` with `UITextField` kept
+at Dynamic Type `.body` as a declared stand-in, scaled typography and metrics on
+the web and painted hosts; refused on `input type="file"` by Apple hosts, on
+`input type="color"` by native hosts, and on terminal and watchOS targets), and
 segmented controls (`role="tablist"` or `role="radiogroup"`), refusing `textarea`
 and `appearance="none"` controls.
 `buttonStyle` is a styleable host-policy prop whose complete vocabulary is the

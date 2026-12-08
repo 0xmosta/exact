@@ -115,6 +115,40 @@ impl ControlKind {
         }
     }
 
+    /// [`Self::default_size`] adjusted for an authored `-exact-control-size`
+    /// (`None` when unsaid or `appearance: none`).
+    pub fn default_size_for(self, em: f32, control_size: Option<crate::ControlSize>) -> (f32, f32) {
+        let (w, h) = self.default_size(em);
+        let Some(size) = control_size else {
+            return (w, h);
+        };
+        match crate::style::metrics::column() {
+            crate::style::metrics::Column::Neutral
+                if matches!(
+                    self,
+                    ControlKind::Select
+                        | ControlKind::Date
+                        | ControlKind::Time
+                        | ControlKind::DateTimeLocal
+                ) =>
+            {
+                let factor = em / crate::style::relative::MEDIUM;
+                (w * factor, h * factor)
+            }
+            crate::style::metrics::Column::Material => {
+                let factor = size_scale(size);
+                match self {
+                    ControlKind::Checkbox | ControlKind::Radio | ControlKind::Switch => {
+                        (w * factor, h * factor)
+                    }
+                    ControlKind::Range => (w, h * factor),
+                    _ => (w, h),
+                }
+            }
+            _ => (w, h),
+        }
+    }
+
     /// Whether `value` is one a date control's kind takes, in HTML's value
     /// format (a valid date, time or local date and time string): the
     /// empty string, a cleared control's, included. Other kinds take any.
@@ -147,17 +181,78 @@ impl ControlKind {
     }
 }
 
-/// The kind and font size of a mark its host draws one size for every node
-/// of a font size: a checkbox's, a radio's and a switch's, shown natively.
-pub(crate) fn mark_key(arena: &crate::arena::NodeArena, slot: u32) -> Option<(ControlKind, u32)> {
+/// Painted/Material scale factor for `-exact-control-size` (LLP 1069.011.001 D8).
+pub fn size_scale(size: crate::ControlSize) -> f32 {
+    match size {
+        crate::ControlSize::Mini => 0.75,
+        crate::ControlSize::Small => 0.875,
+        crate::ControlSize::Medium => 1.0,
+        crate::ControlSize::Large => 1.125,
+    }
+}
+
+/// The neutral look's font-size multiplier in `rem` for `-exact-control-size`
+/// (LLP 1069.011.001 D8; LLP 1115.000 D4 part B): subheadline for `mini` and
+/// `small`, body for `medium`, and body × 18/16 for `large`. Independent of
+/// the process's metric column so every neutral caller reads the same ratio.
+pub fn neutral_font_rem(size: crate::ControlSize) -> f32 {
+    let medium = crate::style::relative::MEDIUM;
+    let body_index = crate::TEXT_STYLE_BODIES
+        .iter()
+        .position(|&b| b == medium)
+        .expect("schema textStyleBodies includes 16");
+    let style_rem = |name| {
+        let id = crate::style::relative::text_style(name).expect("schema text style");
+        crate::TEXT_STYLES[usize::from(id)].sizes[body_index] / medium
+    };
+    let rem = match size {
+        crate::ControlSize::Mini | crate::ControlSize::Small => style_rem("-exact-subheadline"),
+        crate::ControlSize::Medium => style_rem("-exact-body"),
+        crate::ControlSize::Large => style_rem("-exact-body") * 18.0 / 16.0,
+    };
+    debug_assert!(rem.is_finite() && rem > 0.0);
+    rem
+}
+
+/// Default content size for `slot`, passing its authored `-exact-control-size`
+/// when native.
+pub(crate) fn default_size(
+    arena: &crate::arena::NodeArena,
+    slot: u32,
+    kind: ControlKind,
+) -> (f32, f32) {
+    let style = arena.style(slot);
+    let em = arena.computed_source(slot, StyleId::FontSize).font_size;
+    let size = (style.appearance != crate::Appearance::None
+        && style.mask.has(StyleId::ControlSize))
+    .then_some(style.control_size);
+    kind.default_size_for(em, size)
+}
+
+/// Cache key for a shared native mark size (`kind`, `font_size.to_bits()`, `control_size`).
+pub(crate) type MarkSizeKey = (ControlKind, u32, crate::ControlSize);
+
+/// The kind, font size and (where the host sizes marks by it) control size of a
+/// mark its host draws one size for every node of that combination: a
+/// checkbox's, a radio's and a switch's, shown natively.
+///
+/// UIKit (`Column::Ios`) has no control-size API on checkboxes, radios or
+/// switches, so all `-exact-control-size` values share one measurement key per
+/// `(kind, font_size)` there (LLP 1069.011.001 D8).
+pub(crate) fn mark_key(arena: &crate::arena::NodeArena, slot: u32) -> Option<MarkSizeKey> {
     let kind = ControlKind::of(arena.node_type(slot), arena.props(slot))?;
     let mark = matches!(
         kind,
         ControlKind::Checkbox | ControlKind::Radio | ControlKind::Switch
     );
     let font = arena.computed_source(slot, StyleId::FontSize).font_size;
-    (mark && arena.style(slot).appearance != crate::Appearance::None)
-        .then(|| (kind, font.to_bits()))
+    let style = arena.style(slot);
+    let size = if crate::style::metrics::column() == crate::style::metrics::Column::Ios {
+        crate::ControlSize::Medium
+    } else {
+        style.control_size
+    };
+    (mark && style.appearance != crate::Appearance::None).then(|| (kind, font.to_bits(), size))
 }
 
 /// The size `slot`'s host last reported for a mark of its kind and font

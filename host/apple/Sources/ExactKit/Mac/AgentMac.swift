@@ -394,6 +394,7 @@ extension Agent {
         if let row = presenter.dialogs.rowShows(host) { native["sheetRow"] = row }
         if presenter.inlineText(UInt32(id)) != nil { native["inline"] = true }
         if let f = host.field { native["editor"] = String(describing: Swift.type(of: f)); native["firstResponder"] = f.currentEditor() != nil }
+        if let size = host.fieldControlSizeObservation { native["controlSize"] = size }
         if let stepper = host.stepperObservation { native["stepper"] = stepper }
         if let t = host.textArea { native["editor"] = String(describing: Swift.type(of: t)); native["firstResponder"] = host.window?.firstResponder === t }
         if let segment = presenter.segments.observation(host) { native["segmentedControl"] = segment }

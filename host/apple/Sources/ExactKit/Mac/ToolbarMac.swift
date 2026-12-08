@@ -886,14 +886,18 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         if installing || attaching || subtitleChanged { onChange?() }
         // After the window's owner has styled the toolbar (`onChange`).
         if attaching { keepContent(content) }
+        // AppKit sets a toolbar search item's `controlSize` when the item joins
+        // a window's toolbar (`.extraLarge` on macOS 26+): apply authored
+        // `-exact-control-size` afterwards so AppKit's real toolbar size is
+        // captured as pristine and restored on clear (LLP 1069.011.001 D8).
+        search.node?.applyLentFieldControlSize()
         hatchToolbar()
         // AppKit creates the new items' accessibility elements during layout.
         // Not for the shadow guard's present (ToolbarReadsMac.swift): a layout
         // forced inside a batch the bar would have skipped is not this one's.
-        if !shadowing {
-            window.contentView?.superview?.layoutSubtreeIfNeeded()
-            fitListSeparator()
-        }
+        if !shadowing { window.contentView?.superview?.layoutSubtreeIfNeeded() }
+        if search.node?.style["control_size"] != nil { search.node?.applyLentFieldControlSize() }
+        if !shadowing { fitListSeparator() }
         syncAccessibility()
         // Of the header beside the window's, what the bar shows or stands
         // for leaves the page; its heading and the rest stay in its pane.

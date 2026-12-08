@@ -1445,6 +1445,9 @@ impl<'a> Lowerer<'a> {
                 {
                     glass = role;
                     &glass
+                } else if tag == "input" && prop == exact_kernel::PropId::Type {
+                    glass = controls::fold_input_type_expr(&a.value);
+                    &glass
                 } else {
                     aria_bool.as_ref().unwrap_or(&a.value)
                 };

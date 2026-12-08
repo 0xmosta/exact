@@ -137,8 +137,14 @@ impl LayoutTree {
                 let family = platform
                     .filter(|f| f.family_id == text.font_family)
                     .map_or_else(String::new, |f| f.family.clone());
+                let control_size = if kind == FieldKind::Textarea {
+                    crate::ControlSize::Medium
+                } else {
+                    arena.style(slot).control_size
+                };
                 let request = FieldChromeRequest {
                     kind,
+                    control_size,
                     font: ControlFont {
                         family,
                         family_id: text.font_family,

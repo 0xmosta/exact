@@ -1197,11 +1197,13 @@ fn style_json_shown(
     // PlaceholderColor's and BackdropColor's initial payloads are unread
     // sentinels; absence selects the platform's placeholder colour or dim,
     // including after a clear. So for the pressed paint: a cleared row is no
-    // pressed look (LLP 1061 D7). And for the edge effect's style and hidden
-    // edges: unset rows stay absent so only authored values cross (LLP 1123 D14).
+    // pressed look (LLP 1061 D7). And for ControlSize and the edge effect's
+    // style and hidden edges: unset rows stay absent so only authored values
+    // cross (LLP 1069.011.001 D8, LLP 1123 D14).
     static UNWRITTEN_SENTINELS: std::sync::LazyLock<StyleMask> = std::sync::LazyLock::new(|| {
         StyleMask::of(StyleId::PlaceholderColor)
             .union(StyleMask::of(StyleId::BackdropColor))
+            .union(StyleMask::of(StyleId::ControlSize))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectSoft))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectHard))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectHidden))

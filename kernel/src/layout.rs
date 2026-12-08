@@ -1172,8 +1172,7 @@ impl LayoutTree {
                             let shared = || crate::control::shared_size(arena, slot);
                             arena.intrinsic(slot).or_else(shared).unwrap_or_else(|| {
                                 kind.map_or((0.0, 0.0), |kind| {
-                                    let font = crate::generated::StyleId::FontSize;
-                                    kind.default_size(arena.computed_source(slot, font).font_size)
+                                    crate::control::default_size(arena, slot, kind)
                                 })
                             })
                         };

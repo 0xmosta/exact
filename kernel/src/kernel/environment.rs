@@ -172,6 +172,7 @@ impl Kernel {
         let next = Env {
             control_text_styles: env.control_text_styles,
             button_fonts: env.button_fonts,
+            field_fonts: env.field_fonts,
             bar_item_font: env.bar_item_font,
             screen: env.screen,
             regions: env.regions,
@@ -353,6 +354,7 @@ impl Kernel {
         let only_keyboard_inset = self.arena.env().with_keyboard_inset(env.keyboard_inset) == env;
         let control_changed = self.arena.env().control_text_styles != env.control_text_styles
             || self.arena.env().button_fonts != env.button_fonts
+            || self.arena.env().field_fonts != env.field_fonts
             || self.arena.env().bar_item_font != env.bar_item_font;
         let next_tr_basis = (!adopt_viewport)
             .then_some(self.arena.translate_viewport)
@@ -393,6 +395,7 @@ impl Kernel {
                 .filter(|&s| {
                     self.arena.is_native_text_control(s)
                         || self.arena.is_native_button(s)
+                        || self.arena.is_native_sized_control(s)
                         || self.arena.hosted_readout(s)
                 })
                 .map(|s| {

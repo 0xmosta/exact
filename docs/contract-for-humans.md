@@ -1336,10 +1336,13 @@ spacing. Title-to-subtitle spacing stays the platform's. `align-items` and
 `small`, `medium`, `large`; `-exact-corner-style` takes `dynamic`, `small`,
 `medium`, `large`, `capsule`. `-exact-corner-style` is for native buttons only;
 `-exact-control-size` also works on native `select` and single-line `input`
-controls on the web (directly or in a `control` part alongside `accent-color`;
-native bakes, terminal, and watchOS refuse it on `select` and `input` by name
-until their host mappings land) and on segmented controls (a `tablist` or
-`radiogroup`), while `textarea` and `appearance="none"` controls refuse it.
+controls (directly or in a `control` part alongside `accent-color`) across
+macOS (`NSControl.controlSize`), iOS and tvOS (`UIButton.Configuration.buttonSize`
+on `select`; `UITextField` stays at Dynamic Type `.body` as a declared stand-in),
+the web, and painted hosts (Linux, Windows and Android), and on segmented
+controls (a `tablist` or `radiogroup`). `textarea`, `appearance="none"`
+controls, `input type="file"` on Apple hosts, `input type="color"` on native
+hosts, and terminal and watchOS targets refuse it.
 With explicit `appearance="auto"`, `border-radius` sets a radius and wins over
 the named corner style. Under the default, a radius makes the button bare. `padding`
 and its longhands set content insets; leave them absent for the style's own.

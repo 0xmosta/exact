@@ -15,9 +15,11 @@ use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, Stdlib, StrId};
 use std::fmt;
 
 mod apple;
+mod value_flow;
 pub use apple::{
     apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid, ImageSource,
 };
+pub(crate) use value_flow::str_can_be;
 
 /// A capability beyond the core, linked into an artifact only when its plan
 /// uses it (LLP 1047 §4's roster, as each one moves behind its seam).
@@ -991,59 +993,76 @@ pub fn runs_document_scroll_by(plan: &Plan) -> bool {
     runs_command(plan, |name, argc| name == "scrollBy" && argc == 2)
 }
 
-/// Written `-exact-control-size` on native `select` or single-line `input`
-/// controls (excluding native `button`, segmented `tablist`/`radiogroup`, and
-/// implied grouped-form switch metrics), returned as sorted control names.
-/// Used to refuse native bakes and host boots until their slices land
-/// (LLP 1069.011.001 D8, #3641).
-pub fn non_button_control_size_controls(plan: &Plan) -> Vec<String> {
-    let mut found = std::collections::BTreeSet::new();
+fn writes_control_size(plan: &Plan, id: NodesId, bindings: exact_plan::BindingsRange) -> bool {
     let sized = |range: exact_plan::BindingsRange| {
         range.iter().map(|b| plan.binding(b)).any(|b| {
             b.written
                 && b.kind == BindingKind::Style
                 && b.id == StyleId::ControlSize as u16
-                && !constant_none(plan, plan.code(b.expr))
+                && value_flow::control_size_can_be_set(plan, plan.code(b.expr))
         })
     };
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let id = NodesId(i as u32);
-        if !sized(node.bindings) && !plan.media_for(id).iter().any(|m| sized(m.bindings)) {
-            continue;
-        }
-        match NodeType::from_wire(node.node_type) {
-            Some(NodeType::TextInput) => {
-                found.insert("input".to_string());
-            }
-            Some(NodeType::Control) => {
-                let kind = node
-                    .bindings
-                    .iter()
-                    .map(|b| plan.binding(b))
-                    .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::Type as u16)
-                    .last()
-                    .and_then(|b| constant_str(plan, plan.code(b.expr)));
-                match kind {
-                    Some("button") => {}
-                    Some("select") => {
-                        found.insert("select".to_string());
-                    }
-                    _ => {
-                        found.insert("input".to_string());
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    found.into_iter().collect()
+    sized(bindings) || plan.media_for(id).iter().any(|m| sized(m.bindings))
 }
 
-fn constant_none(plan: &Plan, code: &[u8]) -> bool {
-    matches!(
-        plan.read_code(code).0,
-        [op, ret] if *op == Opcode::None as u8 && *ret == Opcode::Return as u8
-    )
+fn last_type_binding(
+    plan: &Plan,
+    bindings: exact_plan::BindingsRange,
+) -> Option<exact_plan::BindingsRow> {
+    bindings
+        .iter()
+        .map(|b| plan.binding(b))
+        .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::Type as u16)
+        .last()
+}
+
+/// Whether `plan` writes `-exact-control-size` on a `select` or single-line
+/// `input` (directly, via a class/conditional, or inside `@media`), excluding
+/// native buttons and segmented containers which earlier native binaries
+/// already honoured (LLP 1069.011.001 D8).
+pub fn field_uses_control_size(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = NodesId(i as u32);
+        if !writes_control_size(plan, id, node.bindings) {
+            return false;
+        }
+        match NodeType::from_wire(node.node_type) {
+            Some(NodeType::TextInput) => true,
+            Some(NodeType::Control) => !last_type_binding(plan, node.bindings)
+                .is_some_and(|b| constant_str(plan, plan.code(b.expr)) == Some("button")),
+            _ => false,
+        }
+    })
+}
+
+/// Whether `plan` writes `-exact-control-size` on an `input type="file"`
+/// (directly, via a class/conditional, or inside `@media`). Apple presenters
+/// project no control for `type:file`, so Apple bakes and boots refuse it
+/// (LLP 1069.011.001 D8).
+pub fn file_input_uses_control_size(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = NodesId(i as u32);
+        NodeType::from_wire(node.node_type) == Some(NodeType::Control)
+            && writes_control_size(plan, id, node.bindings)
+            && last_type_binding(plan, node.bindings).is_some_and(|b| {
+                str_can_be(plan, plan.code(b.expr), |v| v.eq_ignore_ascii_case("file"))
+            })
+    })
+}
+
+/// Whether `plan` writes `-exact-control-size` on an `input type="color"`
+/// (directly, via a class/conditional, or inside `@media`). Native hosts
+/// present no color well (lowering implies `appearance: none`), so non-web
+/// bakes and native boots refuse it (LLP 1069.011.001 D8).
+pub fn color_input_uses_control_size(plan: &Plan) -> bool {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = NodesId(i as u32);
+        NodeType::from_wire(node.node_type) == Some(NodeType::TextInput)
+            && writes_control_size(plan, id, node.bindings)
+            && last_type_binding(plan, node.bindings).is_some_and(|b| {
+                str_can_be(plan, plan.code(b.expr), |v| v.eq_ignore_ascii_case("color"))
+            })
+    })
 }
 
 /// Whether the plan's code runs `forget <slot>` (LLP 1018 D2), which a
@@ -1124,57 +1143,6 @@ pub fn uses_background_video(plan: &Plan) -> bool {
 // A runtime string can opt in. A choice between two pausing literals cannot.
 fn may_continue(plan: &Plan, code: &[u8]) -> bool {
     str_can_be(plan, code, |policy| policy == "continuesIfPossible")
-}
-
-/// Whether a string expression can evaluate to a value `used` accepts:
-/// follows branches ending in string literals and returns `true` for any
-/// non-literal producer, backward jump, or malformed bytecode.
-pub(crate) fn str_can_be(plan: &Plan, code: &[u8], used: impl Fn(&str) -> bool) -> bool {
-    if let Some(value) = constant_str(plan, code) {
-        return used(value);
-    }
-    let body = plan.read_code(code).0;
-    let mut instructions = Vec::new();
-    for item in crate::vm::instructions(body) {
-        let Ok(inst) = item else { return true };
-        instructions.push(inst);
-    }
-    if instructions.is_empty() {
-        return true;
-    }
-    let mut results = std::collections::BTreeSet::new();
-    let mut next = body.len();
-    for i in instructions.iter().rev() {
-        match i.op {
-            Opcode::Return => {
-                results.insert(i.pc);
-            }
-            Opcode::Jump => {
-                let target = i.args[0] as usize;
-                if target <= i.pc {
-                    return true;
-                }
-                if results.contains(&target) {
-                    results.insert(i.pc);
-                }
-            }
-            Opcode::DropLocal if results.contains(&next) => {
-                results.insert(i.pc);
-            }
-            Opcode::Str if results.contains(&next) => {
-                let Some(value) = plan.strings.get(i.args[0] as usize) else {
-                    return true;
-                };
-                if used(value) {
-                    return true;
-                }
-            }
-            _ if results.contains(&next) => return true,
-            _ => {}
-        }
-        next = i.pc;
-    }
-    results.contains(&0)
 }
 
 pub(crate) fn constant_str<'a>(plan: &'a Plan, code: &[u8]) -> Option<&'a str> {
@@ -1372,27 +1340,85 @@ mod window_tests {
     }
 
     #[test]
-    fn non_button_control_size_controls_flags_select_and_input_and_ignores_buttons_segments_and_implied_switches(
-    ) {
-        let controls = |src: &str| {
-            let plan = contract::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-            super::non_button_control_size_controls(&plan)
-        };
-        assert_eq!(
-            controls("component A\n  view\n    select -exact-control-size=\"small\"\n      option \"One\"\n"),
-            vec!["select"]
+    fn control_size_predicates_classify_fields_file_and_color_inputs() {
+        let compile = |src: &str| contract::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+
+        // `field_uses_control_size` flags select and single-line inputs (direct or @media)
+        // and ignores native buttons, segmented containers, and implied grouped-list switches.
+        for src in [
+            "component A\n  view\n    select -exact-control-size=\"small\"\n      option \"One\"\n",
+            "component A\n  view\n    input -exact-control-size=\"mini\" value=\"\"\n",
+            "component A\n  view\n    select\n      @media (min-width: 600px)\n        -exact-control-size = \"large\"\n      option \"One\"\n",
+            "component A\n  view\n    input type=\"checkbox\" switch -exact-control-size=\"small\" checked=false\n",
+        ] {
+            assert!(super::field_uses_control_size(&compile(src)), "{src}");
+        }
+        assert!(!super::field_uses_control_size(&compile(
+            "component A\n  view\n    column\n      select\n        option \"One\"\n      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"\n      row role=\"tablist\" -exact-control-size=\"large\"\n        button role=\"tab\" \"A\"\n      row role=\"radiogroup\" -exact-control-size=\"small\"\n        button role=\"radio\" \"A\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"\n"
+        )));
+
+        // `file_input_uses_control_size` flags direct and @media file inputs only.
+        assert!(super::file_input_uses_control_size(&compile(
+            "component A\n  view\n    input type=\"file\" id=\"f\" -exact-control-size=\"large\"\n"
+        )));
+        assert!(super::file_input_uses_control_size(&compile(
+            "component A\n  view\n    input type=\"file\" id=\"f\"\n      @media (min-width: 600px)\n        -exact-control-size = \"small\"\n"
+        )));
+        assert!(!super::file_input_uses_control_size(&compile(
+            "component A\n  view\n    column\n      input type=\"file\" id=\"f\"\n      select -exact-control-size=\"small\"\n        option \"One\"\n      input value=\"\" -exact-control-size=\"mini\"\n"
+        )));
+
+        // `color_input_uses_control_size` flags direct, class/conditional, and @media color
+        // inputs while ignoring unsized color inputs and dynamic text/password inputs.
+        assert!(super::color_input_uses_control_size(&compile(
+            "component A\n  view\n    input type=\"color\" value=\"#000000\" -exact-control-size=\"small\"\n"
+        )));
+        assert!(super::color_input_uses_control_size(&compile(
+            "style Small\n  -exact-control-size = \"small\"\nstyle Plain\n  opacity = 1\ncomponent A\n  state dense = true\n  view\n    input type=\"color\" value=\"#000000\" class=(dense ? Small : Plain)\n"
+        )));
+        assert!(super::color_input_uses_control_size(&compile(
+            "component A\n  view\n    input type=\"color\" value=\"#000000\"\n      @media (min-width: 600px)\n        -exact-control-size = \"large\"\n"
+        )));
+        assert!(!super::color_input_uses_control_size(&compile(
+            "component A\n  state show = false\n  view\n    column\n      input type=\"color\" value=\"#000000\"\n      input type=(show ? \"text\" : \"password\") value=\"\" -exact-control-size=\"small\"\n      input value=\"\" -exact-control-size=\"mini\"\n"
+        )));
+        // Constant-folded input types ignore unreachable `"color"` arms, while reachable ones still flag.
+        assert!(!super::color_input_uses_control_size(&compile(
+            "component A\n  state show = false\n  view\n    column\n      input type=(true ? \"text\" : \"color\") value=\"\" -exact-control-size=\"small\"\n      input type=(show ? (true ? \"text\" : \"color\") : \"password\") value=\"\" -exact-control-size=\"small\"\n"
+        )));
+        assert!(!super::color_input_uses_control_size(&compile(
+            "component A\n  view\n    F(isText=true)\ncomponent F\n  props\n    isText: bool\n  derive useText = isText\n  view\n    input type=(useText ? \"text\" : \"color\") value=\"\" -exact-control-size=\"small\"\n"
+        )));
+        assert!(super::color_input_uses_control_size(&compile(
+            "component A\n  view\n    input type=(false ? \"text\" : \"color\") value=\"#000000\" -exact-control-size=\"small\"\n"
+        )));
+        // Statically inactive `-exact-control-size` clears emit no binding and trigger no refusal or cohort bit.
+        let inactive = compile(
+            "style Small\n  -exact-control-size = \"small\"\nstyle Clear\n  -exact-control-size = \"unset\"\ncomponent A\n  state flag = false\n  view\n    column\n      input type=\"file\" id=\"f1\" -exact-control-size=\"unset\"\n      input type=\"file\" id=\"f2\" -exact-control-size=(false ? \"small\" : \"unset\")\n      input type=\"file\" id=\"f3\" class=Small -exact-control-size=\"unset\"\n      input type=\"file\" id=\"f4\" class=(flag ? Clear : none)\n      input type=\"file\" id=\"f5\"\n        @media (min-width: 600px)\n          -exact-control-size = \"unset\"\n      input type=\"file\" id=\"f6\"\n        @media (min-width: 800px)\n          -exact-control-size = \"large\"\n        @media (min-width: 600px)\n          -exact-control-size = \"unset\"\n      input type=\"file\" id=\"f7\" -exact-control-size=(match some(\"unset\") { case some(x) => x, case none => \"unset\" })\n      input type=\"file\" id=\"f8\" -exact-control-size=(match (flag ? some(\"unset\") : none) { case some(x) => x, case none => \"unset\" })\n      input type=\"file\" id=\"f9\" -exact-control-size=(\"un\" + \"set\")\n      input value=\"\" -exact-control-size=\"unset\"\n      input value=\"\" -exact-control-size=(flag ? \"unset\" : \"\")\n      input type=\"color\" value=\"#000000\" -exact-control-size=\"unset\"\n      select\n        @media (min-width: 600px)\n          -exact-control-size = \"unset\"\n        option \"One\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch -exact-control-size=\"unset\" checked=false aria-label=\"Wi-Fi\"\n"
         );
-        assert_eq!(
-            controls("component A\n  view\n    column\n      input -exact-control-size=\"small\"\n      select\n        @media (min-width: 600px)\n          -exact-control-size = \"large\"\n        option \"One\"\n"),
-            vec!["input", "select"]
+        assert!(!super::file_input_uses_control_size(&inactive));
+        assert!(!super::color_input_uses_control_size(&inactive));
+        assert!(!super::field_uses_control_size(&inactive));
+        // Partial @media override still leaves `large` active on [600, 800).
+        let partial_file = compile(
+            "component A\n  view\n    input type=\"file\" id=\"f\"\n      @media (min-width: 600px)\n        -exact-control-size = \"large\"\n      @media (min-width: 800px)\n        -exact-control-size = \"unset\"\n"
         );
-        assert_eq!(
-            controls("component A\n  view\n    input type=\"checkbox\" switch -exact-control-size=\"small\" checked=false\n"),
-            vec!["input"]
+        assert!(super::file_input_uses_control_size(&partial_file));
+        assert!(super::field_uses_control_size(&partial_file));
+        // Clears that override an earlier active size are preserved.
+        let active_clear = compile(
+            "style Clear\n  -exact-control-size = \"unset\"\ncomponent A\n  state flag = false\n  view\n    column\n      select -exact-control-size=\"small\"\n        @media (min-width: 600px)\n          -exact-control-size = \"unset\"\n        option \"One\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch class=(flag ? Clear : none) checked=false aria-label=\"Wi-Fi\"\n"
         );
-        assert_eq!(
-            controls("component A\n  view\n    column\n      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"\n      row role=\"tablist\" -exact-control-size=\"large\"\n        button role=\"tab\" \"A\"\n      row role=\"radiogroup\" -exact-control-size=\"small\"\n        button role=\"radio\" \"A\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"\n"),
-            Vec::<String>::new()
+        assert!(super::field_uses_control_size(&active_clear));
+        assert!(
+            active_clear.media.iter().any(|m| {
+                m.bindings.iter().any(|b| {
+                    let row = active_clear.binding(b);
+                    row.kind == exact_plan::BindingKind::Style
+                        && row.id == exact_kernel::StyleId::ControlSize as u16
+                })
+            }),
+            "@media clear overriding an earlier base size must be preserved"
         );
     }
 }

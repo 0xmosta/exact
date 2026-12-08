@@ -474,6 +474,10 @@ pub struct Env {
     /// Optional per-size button fonts. Separate from `ControlTextStyles` so
     /// existing hosts' control-font struct literals remain source compatible.
     pub button_fonts: Option<crate::ButtonFonts>,
+    /// Optional per-size single-line field fonts (LLP 1069.011.001 D8).
+    /// `None` keeps `ControlTextStyles::field` for every size (e.g. iOS
+    /// `UITextField` stays at Dynamic Type `.body`).
+    pub field_fonts: Option<crate::ButtonFonts>,
     /// The font of a plain text bar item's title, which a readout the bar
     /// hosts takes for what it leaves unsaid (LLP 1141.004 D3). None, on a
     /// host that hosts no readout: page inheritance.
@@ -556,6 +560,7 @@ impl Env {
             cell_spaces,
             control_text_styles,
             button_fonts,
+            field_fonts,
             bar_item_font,
             screen,
             container,
@@ -583,6 +588,7 @@ impl Env {
             && *cell_spaces == other.cell_spaces
             && *control_text_styles == other.control_text_styles
             && *button_fonts == other.button_fonts
+            && *field_fonts == other.field_fonts
             && *bar_item_font == other.bar_item_font
             && *screen == other.screen
             && *container == other.container
@@ -684,6 +690,7 @@ impl Env {
             cell_spaces: false,
             control_text_styles: None,
             button_fonts: None,
+            field_fonts: None,
             bar_item_font: None,
             screen: None,
             container: None,
@@ -779,6 +786,10 @@ impl Env {
         self.button_fonts
             .as_ref()
             .is_none_or(crate::ButtonFonts::is_valid)
+            && self
+                .field_fonts
+                .as_ref()
+                .is_none_or(crate::ButtonFonts::is_valid)
             && Edge::ALL.iter().all(|e| self.inset(*e).is_finite())
             && self
                 .regions

@@ -18,18 +18,16 @@ pub enum HostError {
     /// A delivered generation needs what this binary was not composed with
     /// (LLP 1030.006 D4a): a new binary, never this update.
     Unlinked(String),
-    /// A plan uses a surface painted hosts do not honour yet.
-    Unsupported(String),
+    /// A plan uses a surface painted hosts do not honour.
+    Unsupported(&'static str),
 }
 
-/// Refuse plan features painted hosts do not honour yet (LLP 1069.011.001 D8).
+/// Refuse plan features painted hosts do not honour (LLP 1069.011.001 D8).
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), HostError> {
-    let controls = exact_runner::uses::non_button_control_size_controls(plan);
-    if !controls.is_empty() {
-        return Err(HostError::Unsupported(format!(
-            "`-exact-control-size` on {} is not yet supported on painted hosts",
-            controls.join(", ")
-        )));
+    if exact_runner::uses::color_input_uses_control_size(plan) {
+        return Err(HostError::Unsupported(
+            "`-exact-control-size` is unavailable on `input type=\"color\"` on painted hosts",
+        ));
     }
     Ok(())
 }

@@ -72,6 +72,23 @@ pub(crate) fn control_text_styles() -> exact_kernel::ControlTextStyles {
     }
 }
 
+/// Per-size single-line field fonts derived from `styles.field` (LLP 1069.011.001 D8).
+pub(crate) fn control_field_fonts(
+    styles: &exact_kernel::ControlTextStyles,
+) -> exact_kernel::ButtonFonts {
+    let scaled = |size| {
+        let mut font = styles.field.clone();
+        font.size *= exact_kernel::control::size_scale(size);
+        Some(font)
+    };
+    exact_kernel::ButtonFonts {
+        mini: scaled(exact_kernel::ControlSize::Mini),
+        small: scaled(exact_kernel::ControlSize::Small),
+        medium: scaled(exact_kernel::ControlSize::Medium),
+        large: scaled(exact_kernel::ControlSize::Large),
+    }
+}
+
 /// An authored `::placeholder` colour (LLP 1104 D3), its alpha its own;
 /// `None` leaves the platform's.
 pub(crate) fn authored_placeholder(
@@ -87,10 +104,14 @@ pub(crate) fn authored_placeholder(
 /// What a field has round its text. Under the neutral look (LLP 1115.000
 /// D17) that is the control's line and the look's padding, of the field's
 /// font size, as the page's sheet has them; else Material's filled field's
-/// (`material.rs`).
-pub(crate) fn field_chrome(font_size: f32, labelled: bool) -> FieldChrome {
+/// (`material.rs`), scaled by `control_size`.
+pub(crate) fn field_chrome(
+    font_size: f32,
+    labelled: bool,
+    control_size: exact_kernel::ControlSize,
+) -> FieldChrome {
     if !look::neutral() {
-        return super::material::chrome(labelled);
+        return super::material::chrome(labelled, control_size);
     }
     let line = look::px(metric::CONTROL_LINE, font_size);
     let block = line + look::px(metric::FIELD_PADDING_BLOCK, font_size);
@@ -135,7 +156,7 @@ pub(crate) fn choice<'a>(
 pub(crate) fn range_thumb(node: &NodeRef<'_>, w: f32, h: f32) -> f32 {
     let d = match look::neutral() {
         true => look::px(metric::MARK_SIZE, neutral::em(node)),
-        false => 16.0,
+        false => 16.0 * exact_kernel::control::size_scale(node.style.control_size),
     };
     d.min(h).min(w)
 }
@@ -442,8 +463,13 @@ impl super::Painter {
         }
         let cy = y + h / 2.0;
         let tx = x + (w - d) * along;
-        let track =
-            |from: f32, to: f32| Shape::new((from, cy - 2.0, (to - from).max(0.0), 4.0), [2.0; 4]);
+        let th = (4.0 * exact_kernel::control::size_scale(node.style.control_size)).max(2.0);
+        let track = |from: f32, to: f32| {
+            Shape::new(
+                (from, cy - th / 2.0, (to - from).max(0.0), th),
+                [th / 2.0; 4],
+            )
+        };
         let rest = if dark {
             [0x78, 0x78, 0x80, 0x5c]
         } else {
@@ -813,6 +839,7 @@ mod field_tests {
             for size in [10.0, 16.0, 32.0] {
                 let chrome = measurer.field_chrome(&FieldChromeRequest {
                     kind,
+                    control_size: exact_kernel::ControlSize::Medium,
                     font: ControlFont {
                         family: String::new(),
                         family_id: 0,

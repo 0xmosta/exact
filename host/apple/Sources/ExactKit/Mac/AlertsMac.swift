@@ -391,6 +391,7 @@ package final class AlertHost {
         if first { owner.alert.window.initialFirstResponder = lent }
         node.syncFieldSide()
         node.syncBarField()
+        stack.setFrameSize(stack.fittingSize)
     }
     /// Return in a prompt, one rule on every host (docs/contract-for-agents.md):
     /// the input's `key` handlers first (prevented, nothing more); its

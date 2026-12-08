@@ -385,6 +385,7 @@ extension Agent {
         if presenter.inlineText(UInt32(id)) != nil { native["inline"] = true }
         if let canvas = visibility.canvas { native["canvas"] = "#\(canvas.id)" }
         if let f = host.field { native["editor"] = String(describing: Swift.type(of: f)); native["firstResponder"] = f.isFirstResponder }
+        if let size = host.fieldControlSizeObservation { native["controlSize"] = size }
         #if os(iOS)
         if let stepper = host.stepperObservation { native["stepper"] = stepper }
         #endif

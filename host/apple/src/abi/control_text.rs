@@ -64,13 +64,14 @@ impl<D: DataSource> Bridge<D> {
         if let Some(revision) = &self.measure_revision {
             revision.set(revision.get().wrapping_add(1));
         }
-        let fonts = self.control_text.map(|f| {
-            (
-                crate::control_text::text_styles(f, hooks.ctx),
-                Some(crate::control_text::button_fonts(f, hooks.ctx)),
-                crate::control_text::bar_item_font(f, hooks.ctx),
-            )
-        });
+        let fonts = self
+            .control_text
+            .map(|f| crate::control_text::ControlFonts {
+                styles: crate::control_text::text_styles(f, hooks.ctx),
+                button_fonts: Some(crate::control_text::button_fonts(f, hooks.ctx)),
+                field_fonts: crate::control_text::field_fonts(f, hooks.ctx),
+                bar_item_font: crate::control_text::bar_item_font(f, hooks.ctx),
+            });
         let out = match self.host.as_mut() {
             Some(host) => host.measuring_traits_changed(fonts),
             None => not_booted(),
@@ -269,6 +270,7 @@ pub(super) fn prepare<D: DataSource>(
         let mut env = runner.kernel().env();
         env.control_text_styles = Some(crate::control_text::text_styles(callback, ctx));
         env.button_fonts = Some(crate::control_text::button_fonts(callback, ctx));
+        env.field_fonts = crate::control_text::field_fonts(callback, ctx);
         env.bar_item_font = crate::control_text::bar_item_font(callback, ctx);
         runner
             .kernel_mut()

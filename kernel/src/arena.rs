@@ -107,10 +107,11 @@ pub struct NodeArena {
     /// The groups whose decision changed since their host last read it (`Kernel::take_apple_groups`).
     pub(crate) apple_changed: SlotSet,
     /// What a host last reported for a mark it sizes alike for every node
-    /// (`control::shared_size`), by kind and font size bits.
-    pub(crate) mark_sizes: Vec<((crate::ControlKind, u32), (f32, f32))>,
-    /// The kind and font size each standing mark report was made under (`Kernel::mark_withdrawn`).
-    pub(crate) mark_reports: IdMap<u32, (crate::ControlKind, u32)>,
+    /// (`control::shared_size`), by kind, font size bits and control size.
+    pub(crate) mark_sizes: Vec<(crate::control::MarkSizeKey, (f32, f32))>,
+    /// The kind, font size and control size each standing mark report was made
+    /// under (`Kernel::mark_withdrawn`).
+    pub(crate) mark_reports: IdMap<u32, crate::control::MarkSizeKey>,
     pub(crate) bar_symbols: Vec<(u32, f32)>,
     /// Column widths chosen in the window, by the header cell that owns them.
     pub(crate) table_column_widths: IdMap<u32, f32>,
@@ -192,7 +193,10 @@ pub struct NodeArena {
     /// Early layout viewport basis for retained `Translate` and `PressTranslate`
     /// rows (`Kernel::set_viewport_basis`), cleared when layout updates `env`.
     pub(crate) translate_viewport: Option<(f32, f32)>,
-    control_styles: Option<Box<[StyleProps; 10]>>,
+    control_styles: Option<Box<control_text::ControlStyleStarts>>,
+    /// Neutral look starting styles for sized controls, built lazily for the
+    /// committed root font size and dropped when the root changes.
+    pub(crate) neutral_sized_styles: std::cell::OnceCell<Rc<control_text::NeutralSizedStyles>>,
     /// What a navigation bar gives the readouts it hosts (LLP 1141.004 D3).
     pub(crate) bar_text: bar_text::BarText,
     pub(crate) field_content: IdMap<u32, Frame>,
@@ -297,6 +301,7 @@ impl Clone for NodeArena {
             env: self.env.clone(),
             translate_viewport: self.translate_viewport,
             control_styles: self.control_styles.clone(),
+            neutral_sized_styles: self.neutral_sized_styles.clone(),
             bar_text: self.bar_text.clone(),
             field_content: self.field_content.clone(),
             button_bases: self.button_bases.clone(),

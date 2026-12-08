@@ -15,9 +15,11 @@ use file_input::file_input;
 pub use file_input::{accept_tokens, media_accept, PICKER_ADMISSION};
 pub(crate) use size::{
     admits_control_size, appearance_may_be_none_in, button_style_attr_error,
-    check_devolved_control_size, each_branch, effective_control_row, resolve_input_type,
-    tag_admits_control_size, tag_control_size_support, ClassBranches, ControlSizeSupport,
-    ResolvedInputType,
+    check_devolved_control_size, control_row_binding, each_branch, effective_control_row,
+    fold_input_type_expr, prune_inactive_control_size, prune_media_control_size,
+    resolve_input_type, tag_admits_control_size, tag_control_size_support,
+    validate_appearance_attrs, validate_non_field_appearance, ClassBranches, ControlRowBinding,
+    ControlSizeSupport, MediaControlBlock, ResolvedInputType,
 };
 
 /// HTML's `input type` is ASCII-case-insensitive. Keep the prop every host
@@ -202,10 +204,18 @@ pub(crate) fn control(
     // An author's: the grouped sheet sizes a row's switch by the platform's
     // metric (LLP 1115.002 D6), which is the compiler's row and not theirs.
     // A segmented control, a native `select`, or a native single-line `input`
-    // takes a size too (LLP 1069.011.001 D8, LLP 1104 D3). Check each reachable
-    // conditional-class branch so an arm with `appearance="none"` and no size
-    // does not reject a sibling arm that sizes the native control.
+    // takes a size too (LLP 1069.011.001 D8, LLP 1104 D3). Validate folded
+    // `appearance` keywords before control-size admission so invalid keywords
+    // (such as `appearance=("text" + "field")` on `select`) report the same
+    // error as literals, then check each reachable conditional-class branch so
+    // an arm with `appearance="none"` and no size does not reject a sibling
+    // arm that sizes the native control.
     debug_assert!(!(tag == "button" && native_button));
+    if tag != "button" {
+        let text_field =
+            tag == "textarea" || (tag == "input" && crate::fields::is_text_input(attrs));
+        validate_appearance_attrs(attrs, text_field)?;
+    }
     each_branch(attrs, branches, |branch| {
         let sized = admits_control_size(tag, branch.iter().copied(), native_button);
         if let Some(a) = branch.iter().copied().find(|a| {

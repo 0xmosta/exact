@@ -305,7 +305,7 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
 }
 
 #[test]
-fn native_bakes_refuse_select_and_input_control_size_by_name_and_web_admits_them() {
+fn graphical_bakes_admit_select_and_input_control_size() {
     let dir = app("control-size");
     let src = "\
 component App
@@ -334,44 +334,277 @@ component SelectRow
     let mut manifest = Manifest::read(&dir).unwrap();
     manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
     let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
-    let msg = "does not support `-exact-control-size` on input, select";
+    for (p, t) in TARGETS.into_iter().chain([
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+    ]) {
+        let got = id(p, t).unwrap_or_else(|e| panic!("{p}/{t}: {e}"));
+        if p == "web" {
+            assert!(
+                got.inputs.get("fieldControlSize").is_none(),
+                "{p}/{t}: web must not add fieldControlSize"
+            );
+        } else {
+            assert_eq!(
+                got.inputs["fieldControlSize"],
+                serde_json::json!(true),
+                "{p}/{t}: native cohort records fieldControlSize"
+            );
+        }
+    }
+    let bytes = contract::compile_path(&source).unwrap().encode();
+    for (platform, target) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+        ("android", "aarch64-linux-android"),
+        ("web", "wasm32-unknown-unknown"),
+    ] {
+        // Simulate a receipt from before this change (no `fieldControlSize` in inputs).
+        let old_inputs = serde_json::json!({"platform": platform});
+        let graph = crate::receipt::plan_graph(&bytes, &old_inputs, target, &dir)
+            .unwrap_or_else(|e| panic!("{platform}/{target}: {e}"));
+        let req = &graph["artifacts"][0]["requires"]["fieldControlSize"];
+        if platform == "web" {
+            assert!(req.is_null(), "{platform}/{target}: {req}");
+        } else {
+            assert_eq!(
+                req,
+                &serde_json::json!(true),
+                "{platform}/{target}: update requires fieldControlSize so pre-change binaries refuse it"
+            );
+        }
+    }
+
+    // Adding `-exact-control-size="small"` to an existing select moves a native
+    // cohort's compatibility id by `fieldControlSize` alone, and a pre-change
+    // receipt's plan graph demands `fieldControlSize: true` for the update.
+    let unsized_src = "component App\n  view\n    select aria-label=\"Choice\"\n      option \"One\" value=\"a\"\n";
+    let sized_src = "component App\n  view\n    select aria-label=\"Choice\" -exact-control-size=\"small\"\n      option \"One\" value=\"a\"\n";
+    std::fs::write(&source, unsized_src).unwrap();
+    let old_compat = id("macos", "aarch64-apple-darwin").unwrap();
+    let old_plan = contract::compile_path(&source).unwrap().encode();
+    assert!(old_compat.inputs.get("fieldControlSize").is_none());
+    assert!(crate::receipt::plan_graph(
+        &old_plan,
+        &old_compat.inputs,
+        "aarch64-apple-darwin",
+        &dir
+    )
+    .unwrap()["artifacts"][0]["requires"]["fieldControlSize"]
+        .is_null());
+    std::fs::write(&source, sized_src).unwrap();
+    let new_compat = id("macos", "aarch64-apple-darwin").unwrap();
+    let new_plan = contract::compile_path(&source).unwrap().encode();
+    assert_ne!(new_compat.id, old_compat.id);
+    let mut stripped = new_compat.inputs.clone();
+    assert_eq!(
+        stripped.as_object_mut().unwrap().remove("fieldControlSize"),
+        Some(serde_json::json!(true))
+    );
+    assert_eq!(stripped, old_compat.inputs);
+    let update_graph =
+        crate::receipt::plan_graph(&new_plan, &old_compat.inputs, "aarch64-apple-darwin", &dir)
+            .unwrap();
+    assert_eq!(
+        update_graph["artifacts"][0]["requires"]["fieldControlSize"],
+        serde_json::json!(true)
+    );
+
+    // Apple bakes refuse `-exact-control-size` on `input type="file"` (no
+    // Apple control presentation for `type:file`), while web and painted
+    // platforms admit it.
+    let file_src = "\
+component App
+  view
+    input type=\"file\" id=\"f\" -exact-control-size=\"large\"
+";
+    std::fs::write(&source, file_src).unwrap();
+    for (p, t) in TARGETS.into_iter().chain([
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+    ]) {
+        let apple = matches!(p, "ios" | "macos" | "tvos" | "watchos" | "apple");
+        let got = id(p, t);
+        if apple {
+            let err = got.expect_err(&format!("{p}/{t} must refuse file control-size"));
+            assert!(
+                err.contains("-exact-control-size") && err.contains("input type=\"file\""),
+                "{p}/{t}: {err}"
+            );
+        } else {
+            assert!(got.is_ok(), "{p}/{t}: {got:?}");
+        }
+    }
+    let file_bytes = contract::compile_path(&source).unwrap().encode();
+    for (platform, target, apple) in [
+        ("macos", "aarch64-apple-darwin", true),
+        ("ios", "aarch64-apple-ios", true),
+        ("linux", "x86_64-unknown-linux-gnu", false),
+        ("android", "aarch64-linux-android", false),
+    ] {
+        let inputs = serde_json::json!({"platform": platform});
+        let graph = crate::receipt::plan_graph(&file_bytes, &inputs, target, &dir);
+        if apple {
+            let err = graph.expect_err(&format!(
+                "{platform}/{target} must refuse file control-size"
+            ));
+            assert!(
+                err.contains("-exact-control-size") && err.contains("input type=\"file\""),
+                "{platform}/{target}: {err}"
+            );
+        } else {
+            assert!(graph.is_ok(), "{platform}/{target}: {graph:?}");
+        }
+    }
+
+    // All non-web bakes refuse `-exact-control-size` on `input type="color"`
+    // (native hosts present no color well), while web admits it; Android target
+    // overrides report `android`.
+    let color_src = "\
+component App
+  view
+    input type=\"color\" value=\"#000000\" -exact-control-size=\"small\"
+";
+    std::fs::write(&source, color_src).unwrap();
     for (p, t) in TARGETS.into_iter().chain([
         ("linux", "x86_64-unknown-linux-gnu"),
         ("windows", "x86_64-pc-windows-gnu"),
     ]) {
         let got = id(p, t);
-        assert!(
-            got.as_ref()
-                .map_or_else(|e| p != "web" && e.ends_with(msg), |_| p == "web"),
-            "{p}/{t}: {got:?}"
-        );
+        if p == "web" {
+            assert!(got.is_ok(), "{p}/{t}: {got:?}");
+        } else {
+            let err = got.expect_err(&format!("{p}/{t} must refuse color control-size"));
+            assert!(
+                err.contains(&format!("{p} does not support `-exact-control-size`"))
+                    && err.contains("input type=\"color\""),
+                "{p}/{t}: {err}"
+            );
+        }
     }
-    let bytes = contract::compile_path(&source).unwrap().encode();
-    let inputs = serde_json::json!({"platform": "macos"});
-    let err = crate::receipt::plan_graph(&bytes, &inputs, "aarch64-apple-darwin", &dir);
-    assert!(err.unwrap_err().ends_with(msg));
+    let android_via_linux = id("linux", "aarch64-linux-android")
+        .expect_err("linux/android target must refuse color control-size");
+    assert!(
+        android_via_linux.contains("android does not support `-exact-control-size`")
+            && android_via_linux.contains("input type=\"color\""),
+        "{android_via_linux}"
+    );
+    let color_bytes = contract::compile_path(&source).unwrap().encode();
+    for (platform, target, expected) in [
+        ("macos", "aarch64-apple-darwin", Some("macos")),
+        ("ios", "aarch64-apple-ios", Some("ios")),
+        ("linux", "x86_64-unknown-linux-gnu", Some("linux")),
+        ("windows", "x86_64-pc-windows-gnu", Some("windows")),
+        ("android", "aarch64-linux-android", Some("android")),
+        ("web", "wasm32-unknown-unknown", None),
+    ] {
+        let inputs = serde_json::json!({"platform": platform});
+        let graph = crate::receipt::plan_graph(&color_bytes, &inputs, target, &dir);
+        if let Some(who) = expected {
+            let err = graph.expect_err(&format!("{platform}/{target} must refuse color"));
+            assert!(
+                err.contains(&format!("{who} does not support `-exact-control-size`"))
+                    && err.contains("input type=\"color\""),
+                "{platform}/{target}: {err}"
+            );
+        } else {
+            assert!(graph.is_ok(), "{platform}/{target}: {graph:?}");
+        }
+    }
 
-    // Native buttons, segmented controls, and implied grouped-form switches remain admitted everywhere.
-    let ok_src = "\
+    // Constant-folded unreachable `"color"` branches and standalone `"unset"` clears
+    // are accepted across all targets without introducing a `fieldControlSize` cohort bit.
+    let folded_and_unset = "\
 component App
   view
     column
-      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"
-      row role=\"tablist\" -exact-control-size=\"large\"
-        button role=\"tab\" \"A\"
-      list appearance=\"auto\"
-        section
-          row
-            text \"Wi-Fi\"
-            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"
+      input type=(true ? \"text\" : \"color\") value=\"\" -exact-control-size=\"small\"
+      input type=\"file\" id=\"f\" -exact-control-size=\"unset\"
 ";
-    std::fs::write(&source, ok_src).unwrap();
+    std::fs::write(&source, folded_and_unset).unwrap();
     for (p, t) in TARGETS.into_iter().chain([
         ("linux", "x86_64-unknown-linux-gnu"),
         ("windows", "x86_64-pc-windows-gnu"),
     ]) {
-        assert!(id(p, t).is_ok(), "{p}/{t}: {:?}", id(p, t));
+        assert!(
+            id(p, t).is_ok(),
+            "{p}/{t} must accept folded text + unset file"
+        );
     }
+
+    // A plan containing only statically inactive `-exact-control-size` clears on `input`
+    // keeps the pre-change native cohort (no `fieldControlSize` requirement).
+    let unset_only = "\
+component App
+  state flag = false
+  view
+    column
+      input value=\"\" -exact-control-size=\"unset\"
+      input type=\"file\" id=\"f\" -exact-control-size=\"unset\"
+      input type=\"file\" id=\"f_media\"
+        @media (min-width: 800px)
+          -exact-control-size = \"large\"
+        @media (min-width: 600px)
+          -exact-control-size = \"unset\"
+      input type=\"file\" id=\"f_match\" -exact-control-size=(match some(\"unset\") { case some(x) => x, case none => \"unset\" })
+      input type=\"file\" id=\"f_branch_match\" -exact-control-size=(match (flag ? some(\"unset\") : none) { case some(x) => x, case none => \"unset\" })
+      input type=\"file\" id=\"f_concat\" -exact-control-size=(\"un\" + \"set\")
+";
+    std::fs::write(&source, unset_only).unwrap();
+    let unset_compat =
+        id("macos", "aarch64-apple-darwin").expect("unset-only compat accepted on macOS");
+    assert!(
+        unset_compat.inputs.get("fieldControlSize").is_none(),
+        "no-op clear must not add fieldControlSize to native cohort inputs: {}",
+        unset_compat.inputs
+    );
+    let unset_bytes = contract::compile_path(&source).unwrap().encode();
+    let mac_inputs = serde_json::json!({"platform": "macos"});
+    let unset_graph =
+        crate::receipt::plan_graph(&unset_bytes, &mac_inputs, "aarch64-apple-darwin", &dir)
+            .expect("unset-only plan accepted on macOS");
+    let unset_req = &unset_graph["artifacts"][0]["requires"];
+    assert!(
+        unset_req.is_object() && unset_req.get("fieldControlSize").is_none(),
+        "no-op clear must not require fieldControlSize: {unset_graph}"
+    );
+
+    // Clear-only `-exact-control-size` expressions kept in bytecode so a runtime trap
+    // (`range(n)`) can still fire must neither require `fieldControlSize` nor trigger
+    // native `color` or Apple `file` refusals.
+    let trapping_clear = "\
+component App
+  state n = 1
+  view
+    column
+      select -exact-control-size=(range(n).length > 0 ? \"unset\" : \"unset\")
+        option \"One\"
+      input type=\"color\" value=\"#000000\" -exact-control-size=(range(n).length > 0 ? \"unset\" : \"unset\")
+      input type=\"file\" id=\"f\" -exact-control-size=(range(n).length > 0 ? \"unset\" : \"unset\")
+";
+    std::fs::write(&source, trapping_clear).unwrap();
+    for (p, t) in TARGETS.into_iter().chain([
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+    ]) {
+        let got = id(p, t).unwrap_or_else(|e| panic!("{p}/{t} must accept trapping clear: {e}"));
+        assert!(
+            got.inputs.get("fieldControlSize").is_none(),
+            "{p}/{t} must not add fieldControlSize for trapping clear: {}",
+            got.inputs
+        );
+    }
+    let trapping_bytes = contract::compile_path(&source).unwrap().encode();
+    let trapping_graph =
+        crate::receipt::plan_graph(&trapping_bytes, &mac_inputs, "aarch64-apple-darwin", &dir)
+            .expect("trapping clear-only plan accepted on macOS");
+    let trapping_req = &trapping_graph["artifacts"][0]["requires"];
+    assert!(
+        trapping_req.is_object() && trapping_req.get("fieldControlSize").is_none(),
+        "trapping clear must not require fieldControlSize: {trapping_graph}"
+    );
 }
 
 /// A faced tool's signature is compiled into the binaries with its door

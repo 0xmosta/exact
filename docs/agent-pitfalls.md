@@ -2366,10 +2366,12 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `-exact-corner-style` is admitted only on a native button, including through
   classes. `-exact-control-size` is admitted on a native button, a native
   `select` or single-line `input` (directly or in a `control` part alongside
-  `accent-color`; currently web only — native bakes, terminal, and watchOS
-  refuse it by name until their mappings land), and a segmented control
+  `accent-color`; refused on `input type="file"` by Apple hosts, on
+  `input type="color"` by native hosts, and on terminal and watchOS), and a
+  segmented control
   (`tablist` or `radiogroup`); `textarea` and `appearance="none"` controls
-  refuse it.
+  refuse it. On iOS, `select` maps to `UIButton.Configuration.buttonSize` while
+  `UITextField` keeps Dynamic Type `.body` as a declared platform stand-in.
   (LLP 1069.011.001 D8, D12–D14; LLP 1104 D3; LLP 1139 D2/D6.)
 
 - **`Request::continuation` does not compile: "type annotations needed"**, or

@@ -373,6 +373,12 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["forgetState"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    // A native binary from before field/select `-exact-control-size` refuses or
+    // ignores it at boot (LLP 1069.011.001 D8).
+    if platform != "web" && shipped().any(exact_runner::uses::field_uses_control_size) {
+        compat.inputs["fieldControlSize"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);
@@ -452,9 +458,6 @@ pub(crate) fn check_web_only<'a>(
         .ok_or_else(|| errs.join("\n"))
 }
 
-/// Refuses authored `-exact-control-size` on native `select` or single-line
-/// `input` controls for non-web bakes until their native mappings land
-/// (LLP 1069.011.001 D8, #3641).
 /// The faced tools compiled into this binary's doors (LLP 1133.023 D8, LLP 1111.000 D1).
 pub(crate) fn faces_of(plan: &exact_plan::Plan, platform: &str, target: &str) -> Option<Value> {
     let doors: &[&str] = match platform {

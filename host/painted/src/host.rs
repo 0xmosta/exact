@@ -331,8 +331,12 @@ impl<D: DataSource> Host<D> {
         // the host names no font of its own for them.
         let control_text_styles =
             (!crate::paint::look::neutral()).then(crate::paint::control::control_text_styles);
+        let field_fonts = control_text_styles
+            .as_ref()
+            .map(crate::paint::control::control_field_fonts);
         let env = exact_kernel::Env {
             control_text_styles,
+            field_fonts,
             ..kernel.env().clone()
         };
         kernel
