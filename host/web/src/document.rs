@@ -1018,6 +1018,11 @@ impl<S: Source> Walk<'_, '_, S> {
             let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
             own("data-exact-on", names.join(" "));
         }
+        if let Some(replay) =
+            (self.site_of)(id).and_then(|site| self.keys.control_site(id, site.0, &self.anchors))
+        {
+            own("data-exact-replay", replay);
+        }
         let hears = self.handlers.get(&id).map_or(&[][..], Vec::as_slice);
         // An authored `tabindex` is explicit and wins, a negative one
         // included (LLP 1088 D7.3), as the runtimes' `hasAttribute` checks do.

@@ -7500,7 +7500,15 @@ so it steps back once, when the runtime loads. Under the agent, `connect` runs o
 runtime has loaded, with `agent` true and `now()` the driver's clock.
 
 A press or an edit the reader makes before the runtime loads is kept, and the runtime
-dispatches a copy of it once it has loaded. A listener the module adds in `connect` hears
+dispatches a copy of it once it has loaded. When a waiting row is rebuilt, the JS
+runtime replays the act on a unique replacement for the declaration, arms and
+keyed rows captured with the act. An edit targets the field even when an ancestor
+handles the event. The served control's identity must be unique at capture and
+agree with its unique identity at boot. The runtime drops and journals an act
+when it cannot prove the match. Browser focus follows a matching control when
+its label changes. It stays off the replacement when a queued act on the focused
+control had an ambiguous or changed identity.
+A listener the module adds in `connect` hears
 the reader's event and then the copy. `replayed(event)` is true for the copy of an event
 the module heard after `connect`, while it is dispatched, and false for every other event,
 so a listener that starts with `if (replayed(event)) return;` takes each act once. Without

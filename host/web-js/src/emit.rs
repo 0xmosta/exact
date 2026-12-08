@@ -1055,6 +1055,7 @@ impl Em<'_> {
                 "const {e}={h}({parent},\"{element}\",{style_class},{attrs_js},{text});"
             );
         }
+        self.control_site(scope, i, &e);
         // Its children go in the zoom's layer.
         let zoomable = exact_runner::uses::zoomable(plan, NodesId(i));
         let parent_of_children = if zoomable {

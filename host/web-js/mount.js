@@ -2,6 +2,7 @@
 // runs out, the boot, and the page's checkpoint.
 import { rt as Link } from './rt-link.js';
 import { inOrder, rowKey } from './rows.js';
+import { servedKeyText } from './served-keys.js';
 import { reloadOnGone } from './generation-reload.js';
 import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves, refreshPreparedLinkHrefs } from './navigation.js';
 import { head } from './document.js';
@@ -356,7 +357,7 @@ export function each(p, list, key, row, pure, _region, sh) {
               last = next ? next.previousSibling : p.lastChild;
             // A served row of anything but one element begins at its own anchor.
             const served = next?.nodeType === 8 ? mark(p) : null;
-            r.s = scope(() => row(p, r.item, r.index, r.k), own);
+            r.s = buildRow(p, r, row, own);
             // A row of one element is that element, as a fresh build keeps it
             // (a region at its top would have put its own anchors beside it).
             const first = last ? last.nextSibling : p.firstChild;
@@ -372,7 +373,7 @@ export function each(p, list, key, row, pure, _region, sh) {
         } else {
           r = { k, item: sig(item), index: sig(i) };
           const frag = fragment(parent);
-          r.s = scope(() => row(frag, r.item, r.index, r.k), own, !!PrepareTasks);
+          r.s = buildRow(frag, r, row, own, !!PrepareTasks);
           if (PrepareTasks) {
             pending.set(k, r);
             const made = r;
@@ -510,6 +511,42 @@ const Lazy = [],
   LazyRows = new Map();
 let LazyAt = 0,
   LazyTask = null;
+let RecordingControls = null;
+export const REPLAY_SITE = 'data-exact-replay';
+/** Collect a replacement's control identities while its row builds. */
+export function recordControlSites(sites, build) {
+  const was = RecordingControls;
+  RecordingControls = sites;
+  try {
+    return build();
+  } finally {
+    RecordingControls = was;
+  }
+}
+function buildRow(p, r, row, own, prepared) {
+  return scope(() => {
+    if (Adopt || RecordingControls || globalThis.__exactRender) Owner.$eachKey = r.k;
+    row(p, r.item, r.index, r.k);
+  }, own, prepared);
+}
+/** The site fixes a control's enclosing arms for this plan. Row keys supply the dynamic part of its identity. */
+export function controlSite(el, site) {
+  if (!globalThis.__exactRender && !RecordingControls) return;
+  const keys = [];
+  for (let s = Owner; s; s = s.up) {
+    if (s.$row) {
+      keys.push(s.$row.wrapper.getAttribute('data-listitemkey'));
+    } else if (s.$eachKey !== undefined) {
+      const [, repeat, kind, value] = /^(?:d(\d+):)?(string|number|boolean):([\s\S]*)$/.exec(s.$eachKey);
+      if (kind === 'string' && !value.isWellFormed()) return;
+      keys.push(servedKeyText(kind === 'string' ? value : kind === 'number' ? Number(value) : value === 'true', Number(repeat ?? 0)));
+    }
+  }
+  if (!keys.length || keys.includes(null)) return;
+  const id = `${site} ${keys.reverse().join(' ')}`;
+  if (RecordingControls) RecordingControls.set(id, RecordingControls.has(id) ? null : el);
+  else el.setAttribute(REPLAY_SITE, id);
+}
 /** Whether a rendered row still waits to be adopted. */
 export const rowsWait = () => LazyRows.size > 0;
 // `x`: a waiting row's parent, row, builder, owner and its list's waiting rows.
@@ -519,30 +556,27 @@ function lazy(x) {
   LazyRows.set(x[1].start, x);
   x[4].add(x);
 }
-/** Adopt a waiting row in place, or build it afresh where it is not the plan's projection. The focus the row holds
- * and `nodes`, elements of it that an act is on, are found again in a row built afresh (page-checkpoint.js `keep`):
- * the answer is then each one's element there, or null. */
-function adoptLazy(x, nodes = [], defer = false) {
+/** Adopt in place. On a rebuild, give the reader the replacement for each proven control. */
+function adoptLazy(x, defer = false) {
   const [p, r, row, own, waiting] = x,
     old = r.start;
   LazyRows.delete(old);
   waiting.delete(x);
   // A row whose list left (its region's arm ended) has nothing to adopt.
-  if (r.s || own?.gone || !old.isConnected) return;
-  const active = document.activeElement;
-  if (old.contains(active)) nodes = [active, ...nodes];
-  // Before adoption writes the plan's attributes over the rendered ones.
-  const kept = nodes.length ? Documents?.keep(old, nodes) : null,
+  if (r.s || own?.gone || !old.isConnected) return false;
+  const keep = Documents?.keep(old),
     save = p.$n,
     a = Adopt;
   p.$n = old;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
   let mismatch = false,
-    adopted = false;
+    adopted = false,
+    restore;
   try {
-    r.s = scope(() => row(p, r.item, r.index, r.k), own);
+    r.s = buildRow(p, r, row, own);
     adopted = true;
+    return false;
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     if (!globalThis.__exactProduction) {
@@ -552,7 +586,10 @@ function adoptLazy(x, nodes = [], defer = false) {
     say(`each: a row built afresh: ${e.message}`);
     Adopt = false;
     const frag = fragment(p);
-    r.s = scope(() => row(frag, r.item, r.index, r.k), own);
+    const build = () => buildRow(frag, r, row, own);
+    const sites = keep && new Map();
+    r.s = keep ? recordControlSites(sites, build) : build();
+    restore = keep?.(frag, sites);
     if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
     else {
       r.start = document.createComment('');
@@ -561,7 +598,6 @@ function adoptLazy(x, nodes = [], defer = false) {
       frag.append(r.end);
     }
     old.replaceWith(frag);
-    return kept?.(r.start === r.end ? r.start : null) ?? new Map();
   } finally {
     if (!globalThis.__exactProduction && !mismatch) endStage?.(true);
     markRow(r);
@@ -572,6 +608,7 @@ function adoptLazy(x, nodes = [], defer = false) {
       else Hooks.adopted?.(adopted);
     }
   }
+  return { focus: restore?.() ?? false };
 }
 // A language change adopts every waiting row, whose text is the render's (language-assets.js; a build with languages
 // exports this).
@@ -599,10 +636,10 @@ const Waiting = {
       if (x) return x;
     }
   },
-  adopt(x, nodes, defer) {
-    const now = adoptLazy(x, nodes, defer);
+  adopt(x, defer) {
+    const rebuilt = adoptLazy(x, defer);
     Paint?.flush();
-    return now;
+    return rebuilt;
   },
   done: lazyDone,
 };
@@ -613,9 +650,9 @@ export function adoptDropTarget(path) {
   for (const node of path) {
     const row = node.nodeType === 1 && LazyRows.get(node);
     if (!row) continue;
-    const afresh = Waiting.adopt(row, undefined, true);
+    const rebuilt = Waiting.adopt(row, true);
     Waiting.done();
-    return afresh !== undefined;
+    return !!rebuilt;
   }
   return false;
 }
@@ -689,7 +726,7 @@ export function mount(f) {
   // Elapsed time continues from where a render's clock stopped.
   start = clock.start = performance.now() - clock.now;
   const adopting = Adopt;
-  const replay = Documents?.early(Waiting);
+  const replay = Documents?.early(Waiting, root);
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
   const bootCause = Origin.current ?? Origin.cause();

@@ -3,7 +3,7 @@
 // only such a page carries any of them.
 import { checkpointFaults } from '../web/faults.js';
 import { authoredHref, clickFromInput } from './navigation.js';
-import { documents } from './mount.js';
+import { documents, REPLAY_SITE } from './mount.js';
 import { say } from './rt.js';
 import { canonical, documentPath } from './route-pattern.js';
 import { clock, agentMode } from './clock.js';
@@ -104,40 +104,77 @@ function replay(t, to) {
   } finally { globalThis.exact.nativeReplay = false; }
 }
 
-/** What the reader did before the runtime ran (the capture script) and what each edited control showed then, taken
- * before the boot's commit writes the state's values over them; the returned replay runs once the boot stands. `rows`
- * is the mount's waiting rows (mount.js `Waiting`). */
-function early(rows) {
+let ServedControls, EarlyControls, UnprovenFocus;
+function readControlSites(root) {
+  const byElement = new WeakMap();
+  const found = new Map();
+  for (const el of root.querySelectorAll(`[${REPLAY_SITE}]`)) {
+    const id = el.getAttribute(REPLAY_SITE);
+    const previous = found.get(id);
+    // Both elements lose their proof when a served identity was copied.
+    const unique = previous === undefined;
+    found.set(id, unique ? el : null);
+    byElement.set(el, unique ? id : null);
+    if (previous) byElement.set(previous, null);
+  }
+  return byElement;
+}
+/** Snapshot early edits before boot writes the state's values. Replay once the boot stands. */
+function early(rows, root) {
+  const served = ServedControls = readControlSites(root);
   const taps = globalThis.exact?.taps?.() ?? [];
-  const shown = taps.filter(t => t.type !== 'click').map(({ target: e }) =>
-    [e, { type: e.type, value: e.value, checked: e.checked, selectionStart: e.selectionStart, selectionEnd: e.selectionEnd, selectionDirection: e.selectionDirection }]);
-  // Replayed once, in order, on the same elements (LLP 1048.001 D5), each edited control first showing what the reader
-  // left in it. Its row, if it waits for a slice, is adopted first, so adoption doesn't write over it; where that
-  // builds the row afresh, the act is the same control's in the new row (`keep`). One whose element is gone, with
-  // another location's document, an abandoned one or a row that no longer has the control, is dropped.
+  const shown = taps.filter(t => t.type !== 'click').map(t => {
+    const e = t.target;
+    return [t, { type: e.type, value: e.value, checked: e.checked, files: e.type === 'file' ? e.files : null,
+      selectionStart: e.selectionStart, selectionEnd: e.selectionEnd, selectionDirection: e.selectionDirection }];
+  });
+  const targets = new Map(), byAncestor = new WeakMap(), unprovenFocus = UnprovenFocus = new WeakSet();
+  for (const { target, site } of taps) {
+    if ((site ?? null) !== (served.get(target) ?? null)) unprovenFocus.add(target);
+    if (targets.has(target)) continue;
+    targets.set(target, target);
+    // A rebuild can replace nested waiting rows too.
+    for (let e = target; e && e !== root; e = e.parentElement) {
+      if (!byAncestor.has(e)) byAncestor.set(e, []);
+      byAncestor.get(e).push(target);
+    }
+  }
+  EarlyControls = { targets, byAncestor };
+  // An unmatched control stays dropped even if a replay listener reconnects its old element.
+  const targetFor = t => {
+    const to = targets.get(t.target);
+    return to === t.target || (typeof t.site === 'string' && t.site === served.get(t.target)) ? to : null;
+  };
   return () => {
-    const waiting = new Map(), afresh = new Map();
+    const waiting = new Set();
     for (const { target } of taps) {
       const x = rows.at(target);
-      if (x) waiting.set(x, [...(waiting.get(x) ?? []), target]);
+      if (x) waiting.add(x);
     }
-    for (const [x, targets] of waiting) for (const [e, to] of rows.adopt(x, targets) ?? []) afresh.set(e, to);
-    const now = e => (afresh.has(e) ? afresh.get(e) : e);
-    for (const [e, left] of shown) {
-      const to = now(e);
+    for (const x of waiting) rows.adopt(x);
+    EarlyControls = null;
+    const changedType = new Set();
+    for (const [t, left] of shown) {
+      const to = targetFor(t);
       if (!to?.isConnected) continue;
+      if (left.type !== to.type) {
+        changedType.add(t);
+        continue;
+      }
       carry(left, to);
       // Setting a value moves the caret to its end.
       if (document.activeElement === to) select(left, to);
     }
     for (const t of taps) {
-      const to = now(t.target);
-      if (!to?.isConnected) say(`document: an early ${t.type} was dropped (its element is gone)`);
+      const target = targetFor(t);
+      if (!target) say(`document: an early ${t.type} was dropped (its control could not be matched)`);
+      else if (!target.isConnected) say(`document: an early ${t.type} was dropped (its element is gone)`);
+      else if (changedType.has(t)) say(`document: an early ${t.type} was dropped (its control type changed)`);
       // The page module heard an act kept after it connected (`native`) whose event has the copy's type. A key kept
       // as a press was no click to it, so that copy is the first it hears.
-      else if (PAGE_MODULE && t.native && (t.event ?? t).type === t.type) replay(t, to);
-      else if (t.type === 'click') replayClick(t, to);
-      else to.dispatchEvent(new Event(t.type, { bubbles: true }));
+      else if (PAGE_MODULE && t.native && (t.event ?? t).type === t.type) replay(t, target);
+      else if (t.type === 'click') replayClick(t, target);
+      else target.dispatchEvent(new Event(t.type, { bubbles: true }));
     }
     // The focus and the pointer may rest on a waiting row, with no sign of either to come.
     const over = document.querySelectorAll(':hover');
@@ -152,46 +189,53 @@ function early(rows) {
 function carry(from, to) {
   if (from.type === 'checkbox' || from.type === 'radio') to.checked = from.checked;
   else if (from.type !== 'file') to.value = from.value;
+  else if (to.type === 'file' && from.files && to.files !== from.files) to.files = from.files;
 }
 function select(from, to) {
-  try {
-    if (typeof from.selectionStart === 'number') to.setSelectionRange(from.selectionStart, from.selectionEnd, from.selectionDirection);
-  } catch {}
+  if (typeof from.selectionStart === 'number' && typeof to.selectionStart === 'number')
+    to.setSelectionRange(from.selectionStart, from.selectionEnd, from.selectionDirection);
 }
-// What names a control of a rendered row (LLP 1048.001 D5): its tag, the attributes that say which control it is
-// (`IDS`) and those that say what kind (`KINDS`). One that no attribute identifies is told from another in its place by
-// its text, unless the reader edits it.
-const IDS = ['id', 'data-testid', 'href', 'name', 'aria-label'],
-  KINDS = ['data-exact-on', 'type', 'role'];
-const named = e => JSON.stringify([e.localName, [...IDS, ...KINDS].map(k => k === 'href' ? authoredHref(e) : e.getAttribute(k)),
-  IDS.some(k => e.hasAttribute(k)) || e.matches('input, textarea, select') ? '' : e.textContent]);
-/** Before the waiting row `old` adopts, where its `nodes` are: each one's name, and its place among its parent's
- * children at each step down from the row's element. Adoption writes the plan's attributes over the rendered ones
- * before it finds that the row is not the plan's, so the names are the rendered row's only now. Answers what finds them
- * in the row built afresh, `first` if it is one element: a node's element there is the one at the same place with the
- * same name, and null where there is none, so nothing reaches a control that took another's place
- * (issues/closed/20261112-review-boot-events-replay-on-unrelated-controls.md). The elements above the control are not
- * compared: one of them differing, the row's own tag most often, is why the row was built afresh. The focus the row
- * held moves to its element. */
-function keep(old, nodes) {
-  const active = document.activeElement;
-  const places = nodes.map(node => {
-    const path = [];
-    for (let e = node; e !== old; e = e.parentElement) path.unshift([...e.parentNode.children].indexOf(e));
-    return [node, path, named(node)];
-  });
-  return first => {
-    const now = new Map(places.map(([node, path, name]) => {
-      let to = first;
-      for (const i of path) to = to?.children[i];
-      return [node, to && named(to) === name ? to : null];
-    }));
-    const to = now.get(active);
-    if (to) {
+const FOCUS_ATTRS = ['id', 'data-testid', 'name', 'aria-label', 'aria-labelledby', 'data-exact-on', 'role'];
+function focusName(e) {
+  const label = e.isContentEditable || e.matches('input, textarea, select, a[href]:not([data-exact-on])') ? null : e.textContent;
+  return JSON.stringify([e.namespaceURI, e.localName, e.type, authoredHref(e),
+    FOCUS_ATTRS.map(k => e.getAttribute(k)), label]);
+}
+/** Snapshot the rendered identity and focus before adoption writes attributes or moves the caret. */
+function keep(old) {
+  const doc = old.ownerDocument, active = doc.activeElement;
+  const focused = !UnprovenFocus?.has(active) && old.contains(active);
+  const queued = EarlyControls, targets = queued?.byAncestor.get(old);
+  if (!focused && !targets) return;
+  const focusId = focused ? ServedControls?.get(active) : undefined;
+  const fallback = focused && focusId === undefined ? focusAt(old, active) : null;
+  const selection = focused ? { selectionStart: active.selectionStart, selectionEnd: active.selectionEnd,
+    selectionDirection: active.selectionDirection } : null;
+  return (frag, sites) => {
+    const replacement = id => {
+      const to = sites.get(id);
+      return to && frag.contains(to) ? to : null;
+    };
+    if (targets) for (const target of targets) queued.targets.set(target, replacement(ServedControls.get(target)));
+    const to = focusId !== undefined ? replacement(focusId) : fallback?.(frag);
+    return () => {
+      if (!to?.focus || doc.activeElement !== doc.body) return false;
       to.focus({ preventScroll: true });
-      select(active, to);
-    }
-    return now;
+      if (doc.activeElement !== to) return false;
+      select(selection, to);
+      return true;
+    };
+  };
+}
+// Browser navigation may continue at a matching tab stop when a checkpoint has no identity for it.
+function focusAt(old, active) {
+  const path = [], name = focusName(active);
+  for (let e = active; e !== old; e = e.parentElement)
+    path.push(Array.prototype.indexOf.call(e.parentElement.children, e));
+  return frag => {
+    let to = frag.childNodes.length === 1 ? frag.firstElementChild : null;
+    for (let i = path.length - 1; i >= 0 && to; i--) to = to.children[path[i]];
+    return to && focusName(to) === name ? to : null;
   };
 }
 // The reader's pointer or focus reaching a row that waits for its adoption slice adopts it (mount.js, "Adoption in
@@ -212,15 +256,15 @@ function hear(root, rows) {
   for (const t of SIGNS) root?.[rows ? 'addEventListener' : 'removeEventListener'](t, reach, { capture: true, passive: !LOST.has(t) });
 }
 function reach(ev) {
-  const x = Rows.at(ev.target);
+  const rows = Rows, x = rows.at(ev.target);
   if (!x) return;
-  const afresh = Rows.adopt(x, undefined, true);
-  Rows.done();
-  if (!afresh) return;
+  const rebuilt = rows.adopt(x, true);
+  rows.done();
+  if (!rebuilt) return;
   // The focus moved with its row (`keep`), whose control heard its own arrive.
   const focus = ev.type === 'focusin';
   if (!focus && !LOST.has(ev.type)) return;
   ev.stopImmediatePropagation();
   if (!focus) ev.preventDefault();
-  if (!(focus && afresh.get(ev.target))) say(`document: ${ev.type === 'input' ? 'an' : 'a'} ${ev.type} was dropped (its row was built afresh)`);
+  if (!focus || !rebuilt.focus) say(`document: ${ev.type === 'input' ? 'an' : 'a'} ${ev.type} was dropped (its row was built afresh)`);
 }
