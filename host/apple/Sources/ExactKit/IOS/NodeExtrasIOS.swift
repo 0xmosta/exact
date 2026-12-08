@@ -277,6 +277,7 @@ final class NodeExtras {
     var pendingZoom: Double?
     var pendingScrollTransfer = false
     var afterScrollAnimation: (() -> CGPoint?)?
+    var afterScrollToken: UInt64 = 0
     var lastScrollAsk: UInt64 = 0
     /// A scroller under a route's bar (LLP 1075.003 Stage 3): the inset where
     /// `scrollTop` 0 lays its content out, with a large title open, as it last
@@ -660,7 +661,14 @@ extension NodeView {
     package var scrollOrigin: CGFloat { get { extras?.scrollOrigin ?? 0 } set { if newValue != 0 || extras != nil { more.scrollOrigin = newValue } } }
     /// Asked when UIKit's scroll animation on its scroller ends (`scrollViewDidEndScrollingAnimation`), once: where
     /// the scroll goes on to, or nil where it ends. A drag, a reveal or another write drops it.
-    package var afterScrollAnimation: (() -> CGPoint?)? { get { extras?.afterScrollAnimation } set { if newValue != nil || extras != nil { more.afterScrollAnimation = newValue } } }
+    package var afterScrollAnimation: (() -> CGPoint?)? {
+        get { extras?.afterScrollAnimation }
+        set {
+            guard newValue != nil || extras != nil else { return }
+            more.afterScrollAnimation = newValue
+            more.afterScrollToken &+= 1
+        }
+    }
     /// When the app last asked its scroller to move, on the presenter's count (`scrollAskCount`): a `scrollTop` or
     /// `scrollLeft` write, or a `scrollIntoView` of something inside it. A host default that would move it gives way
     /// to an ask made after the press it answers began (LLP 1070.000 §2.6).

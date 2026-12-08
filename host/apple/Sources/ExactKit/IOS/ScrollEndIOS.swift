@@ -27,15 +27,30 @@ extension NodeView {
         let authored = authoredScrollAnimating
         followingEndAnimated = false; authoredScrollAnimating = false
         if let after = afterScrollAnimation {
+            let token = incarnation
             afterScrollAnimation = nil
+            let gen = extras?.afterScrollToken ?? 0
             if let next = after() {
                 // UIKit starts no new animation from inside the callback that ends one (`CollectionHost.animationEnded`):
                 // the scroll goes on next turn, and this end is that one's. A reader who took the list meanwhile ends it.
                 authoredScrollAnimating = authored
                 DispatchQueue.main.async { [weak self, weak scrollView] in
-                    guard let self, let scrollView, scrollView === self.scrollView, !scrollView.scrollsItself else { return }
-                    if !PixelGrid.same(scrollView.contentOffset, next, in: scrollView) { scrollView.setContentOffset(next, animated: true) }
-                    else { self.scrollViewDidEndScrollingAnimation(scrollView) }
+                    guard let self, self.incarnation == token, self.extras?.afterScrollToken == gen,
+                          let scrollView, scrollView === self.scrollView else { return }
+                    guard !scrollView.scrollsItself else {
+                        self.authoredScrollAnimating = false
+                        self.endScrollToTop()
+                        self.scrollDelegateEnded(scrollView)
+                        return
+                    }
+                    if scrollView.window == nil || PixelGrid.same(scrollView.contentOffset, next, in: scrollView) {
+                        self.scrollViewDidEndScrollingAnimation(scrollView)
+                        return
+                    }
+                    ScrollView.writingOffset { scrollView.setContentOffset(next, animated: true) }
+                    if #available(iOS 17.4, tvOS 17.4, *), !scrollView.isScrollAnimating {
+                        self.scrollViewDidEndScrollingAnimation(scrollView)
+                    }
                 }
                 return
             }
