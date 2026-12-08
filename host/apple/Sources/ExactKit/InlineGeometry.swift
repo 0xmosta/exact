@@ -6,9 +6,11 @@ import ExactCore
 #if os(macOS)
 import AppKit
 private typealias PlatformFont = NSFont
+private typealias PlatformEdgeInsets = NSEdgeInsets
 #else
 import UIKit
 private typealias PlatformFont = UIFont
+private typealias PlatformEdgeInsets = UIEdgeInsets
 #endif
 
 extension Runtime {
@@ -51,13 +53,28 @@ extension Runtime {
 }
 
 extension Presenter {
-    func textareaScrollMetrics(_ id: UInt32) -> [Double]? {
-        guard let node = views[id], let field = node.textArea, field.window != nil, !node.cssVisibilityHidden else { return nil }
-        var ancestor: PlatformView? = field
-        while let view = ancestor {
-            if view.isHidden { return nil }
-            ancestor = view.superview
+    private static func hasHiddenAncestor(_ view: PlatformView) -> Bool {
+        var ancestor: PlatformView? = view
+        while let current = ancestor {
+            if current.isHidden { return true }
+            ancestor = current.superview
         }
+        return false
+    }
+
+    /// CSSOM offsets, scroll size and client size for any mounted, visible scrollport
+    /// (LLP 1051.000 D1, #2785).
+    func scrollMetrics(_ id: UInt32) -> [Double]? {
+        guard let node = views[id], !node.cssVisibilityHidden, node.hasLayoutBox else { return nil }
+        if node.textArea != nil { return textareaScrollMetrics(id) }
+        guard node.establishesScrollport, node.window != nil, !Self.hasHiddenAncestor(node) else { return nil }
+        if scrollFitOwed.contains(id) { node.fitScroll() }
+        return node.scrollMetricsValues()
+    }
+
+    func textareaScrollMetrics(_ id: UInt32) -> [Double]? {
+        guard let node = views[id], let field = node.textArea, field.window != nil, !node.cssVisibilityHidden,
+              !Self.hasHiddenAncestor(field) else { return nil }
         #if os(macOS)
         guard let scroll = node.textAreaScroll, let document = scroll.documentView else { return nil }
         scroll.layoutSubtreeIfNeeded()
@@ -70,7 +87,7 @@ extension Presenter {
                           height: max(0, field.bounds.height - inset.top - inset.bottom))
         let size = field.contentSize
         #endif
-        return [point.x, point.y, max(port.width, size.width), max(port.height, size.height), port.width, port.height].map(Double.init)
+        return [point.x, point.y, max(port.width, size.width), max(port.height, size.height), port.width, port.height].map(NodeView.cleanScrollMetric)
     }
 
     /// `rangeFrame` (LLP 1114.007): a textarea's UTF-16 range as TextKit
@@ -186,6 +203,107 @@ extension Presenter {
             .reduce(CGRect.null) { $0.union($1) }
         return rect.isNull ? nil : rect
     }
+}
+
+extension NodeView {
+    static func cleanScrollMetric(_ value: CGFloat) -> Double {
+        let d = Double(value)
+        return d == 0 ? 0 : d
+    }
+
+    /// Mirrors `is_scrollport` in `host/apple/src/geometry.rs` (CSS Overflow 3 §3).
+    var establishesScrollport: Bool {
+        switch kind {
+        case "view", "scroll", "list", "text", "button":
+            if semanticTag == "hr" || semanticTag == "option" { return false }
+            if presenter?.tableGrid.sizes[id] != nil || presenter?.tableGrid.places[id] != nil { return false }
+            if ["thead", "tbody", "tfoot"].contains(semanticTag), style["display"] == nil, owningTable?.tableSize != nil { return false }
+            let ox = style["overflow_x"]?.string ?? "visible"
+            let defaultY = (kind == "scroll" || kind == "list") ? "auto" : "visible"
+            let oy = style["overflow_y"]?.string ?? defaultY
+            let scrolls = { (axis: String) in axis == "auto" || axis == "scroll" || axis == "hidden" }
+            return scrolls(ox) || scrolls(oy)
+        default:
+            return false
+        }
+    }
+
+    private var scrollBorderInsets: PlatformEdgeInsets {
+        let uniform = number("border_width")
+        return PlatformEdgeInsets(
+            top: number("border_width_top", uniform),
+            left: number("border_width_left", uniform),
+            bottom: number("border_width_bottom", uniform),
+            right: number("border_width_right", uniform)
+        )
+    }
+
+    /// Six CSSOM scroll metrics (`[scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight]`),
+    /// shared with `sendScrollEvent()` so reads and `scroll=` events agree before and after scrolling.
+    func scrollMetricsValues() -> [Double] {
+        #if os(macOS)
+        if let sv = scroll {
+            if sv.contentView.bounds.size == .zero && !sv.bounds.isEmpty { sv.tile() }
+            return liveScrollMetrics(sv)
+        }
+        #else
+        if let sv = scrollView {
+            if groupedOwner, sv.layer.needsLayout() || sv.contentSize == .zero { sv.layoutIfNeeded() }
+            return liveScrollMetrics(sv)
+        }
+        #endif
+        let box = laidOutBox.size, b = scrollBorderInsets
+        let port = CGSize(width: max(0, box.width - b.left - b.right),
+                          height: max(0, box.height - b.top - b.bottom))
+        let range = CGSize(width: max(0, content.width - box.width),
+                           height: max(0, content.height - box.height))
+        return [0, 0, port.width + range.width, port.height + range.height,
+                port.width, port.height].map(Self.cleanScrollMetric)
+    }
+
+    #if os(macOS)
+    func liveScrollMetrics(_ sv: ChainingScrollView) -> [Double] {
+        let b = scrollBorderInsets
+        if sv.zoom != nil {
+            let clip = sv.contentView, i = sv.contentInsets, z = sv.magnification, o = clip.bounds.origin
+            let document = sv.documentView?.frame.size ?? .zero
+            let rawPort = clip.frame.size
+            let port = CGSize(width: max(0, rawPort.width - b.left - b.right),
+                              height: max(0, rawPort.height - b.top - b.bottom))
+            let rawExtent = CGSize(width: max(rawPort.width, i.left + document.width * z + i.right),
+                                   height: max(rawPort.height, i.top + document.height * z + i.bottom))
+            let extent = CGSize(width: port.width + max(0, rawExtent.width - rawPort.width),
+                                height: port.height + max(0, rawExtent.height - rawPort.height))
+            return [o.x * z + i.left, o.y * z + i.top, extent.width, extent.height,
+                    port.width, port.height].map(Self.cleanScrollMetric)
+        }
+        let raw = sv.contentView.bounds.origin, r = sv.scrollRange
+        let point = NSPoint(x: raw.x - sv.contentShift.x - r.minX, y: raw.y - sv.contentShift.y - r.minY)
+        // CSS's extents (`ScrollEvent`): the unobstructed padding-box port, and the port plus the
+        // range the clip view clamps to, so at the end `scrollHeight - scrollTop - clientHeight` is 0 (chat F4).
+        let vis = sv.visibleScrollport.size
+        let port = CGSize(width: max(0, vis.width - b.left - b.right),
+                          height: max(0, vis.height - b.top - b.bottom))
+        let range = CGSize(width: max(0, r.maxX - r.minX), height: max(0, r.maxY - r.minY))
+        return [point.x, point.y, port.width + range.width, port.height + range.height,
+                port.width, port.height].map(Self.cleanScrollMetric)
+    }
+    #else
+    func liveScrollMetrics(_ sv: UIScrollView) -> [Double] {
+        let left = scrollLeftInset(sv), top = scrollTopInset(sv), shift = (sv as? ScrollView)?.contentShift ?? .zero
+        let point = CGPoint(x: sv.contentOffset.x + left, y: sv.contentOffset.y + top)
+        // CSS's extents (`ScrollEvent`): the padding-box port inside UI insets (native padding
+        // and footer room remain content), and the port plus the range UIKit clamps a settled
+        // offset to, so at the end `scrollHeight - scrollTop - clientHeight` is 0 (chat F4).
+        let inset = sv.adjustedContentInset, rawPort = scrollPort(sv).size, b = scrollBorderInsets
+        let port = CGSize(width: max(0, rawPort.width - b.left - b.right),
+                          height: max(0, rawPort.height - b.top - b.bottom))
+        let range = CGSize(width: max(0, sv.contentSize.width + inset.right - sv.bounds.width + left + shift.x),
+                           height: max(0, sv.contentSize.height + inset.bottom - sv.bounds.height + top + shift.y))
+        return [point.x, point.y, port.width + range.width, port.height + range.height,
+                port.width, port.height].map(Self.cleanScrollMetric)
+    }
+    #endif
 }
 
 #if EXACT_AGENT

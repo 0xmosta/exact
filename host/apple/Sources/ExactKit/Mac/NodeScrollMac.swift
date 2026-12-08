@@ -86,17 +86,12 @@ extension NodeView {
     }
     func sendScrollEvent() {
         if let sv = scroll, let zoom = sv.zoom { return sendZoomScrollEvent(sv, zoom) }
-        guard handlers.contains("scroll"), let sv = scroll else { return }
-        let raw = sv.contentView.bounds.origin, r = sv.scrollRange
-        let point = NSPoint(x: raw.x - sv.contentShift.x - r.minX, y: raw.y - sv.contentShift.y - r.minY)
-        guard point != lastScrollEvent, presenter?.views[id] === self, hasLayoutBox else { return }
+        guard handlers.contains("scroll"), let sv = scroll, presenter?.views[id] === self, hasLayoutBox else { return }
+        let metrics = liveScrollMetrics(sv)
+        let point = NSPoint(x: metrics[0], y: metrics[1])
+        guard point != lastScrollEvent else { return }
         lastScrollEvent = point
-        // CSS's extents (`ScrollEvent`): the port, and the port plus the range the clip
-        // view clamps to, so at the end `scrollHeight - scrollTop - clientHeight` is 0 (chat F4).
-        let port = sv.contentView.bounds.size
-        let range = CGSize(width: max(0, r.maxX - r.minX), height: max(0, r.maxY - r.minY))
-        presenter?.scroll(id, [point.x, point.y, port.width + range.width, port.height + range.height,
-                               port.width, port.height].map(Double.init))
+        presenter?.scroll(id, metrics)
     }
 
     func applyPendingScroll(instant: Bool = false) {

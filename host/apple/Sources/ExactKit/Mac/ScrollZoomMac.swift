@@ -196,10 +196,7 @@ extension NodeView {
     /// extents in zoomed points, and the zoom.
     func sendZoomScrollEvent(_ sv: ChainingScrollView, _ zoom: ScrollZoomMac) {
         guard handlers.contains("scroll"), presenter?.views[id] === self, hasLayoutBox else { return }
-        let clip = sv.contentView, i = sv.contentInsets, z = sv.magnification, o = clip.bounds.origin
-        let document = sv.documentView?.frame.size ?? .zero, port = clip.frame.size
-        let extent = CGSize(width: max(port.width, i.left + document.width * z + i.right), height: max(port.height, i.top + document.height * z + i.bottom))
-        let event = [o.x * z + i.left, o.y * z + i.top, extent.width, extent.height, port.width, port.height, z].map(Double.init)
+        let event = liveScrollMetrics(sv) + [Double(sv.magnification)]
         guard event != zoom.lastEvent else { return }
         zoom.lastEvent = event
         zoom.reported.append(event[6])

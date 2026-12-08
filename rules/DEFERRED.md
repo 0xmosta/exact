@@ -2983,7 +2983,7 @@ bounded event, browser executors and the shared AppKit/UIKit/Linux geometry
 slice; native qualification remains open. Container
 queries, derive-time frame and general live-position feedback stay deferred.
 
-**Admitted (Charlie, 2026-12-05, #2785):** `scrollMetrics(id)` may read a mounted, visible scroller in an action; a read made once in an action is outside the live-position feedback that feeds geometry back into the tree every frame. Still out: reads outside actions (`derive`, view bindings, `fn`). Web (JS and wasm) and Painted (Linux, Windows, Android) answer for any mounted, visible scrollport (excluding platform-hosted single-line inputs on Android and Windows until their native editors supply all six fields); Apple remains textarea-only until its slice lands.
+**Admitted (Charlie, 2026-12-05, #2785):** `scrollMetrics(id)` may read a mounted, visible scroller in an action; a read made once in an action is outside the live-position feedback that feeds geometry back into the tree every frame. Still out: reads outside actions (`derive`, view bindings, `fn`). Web (JS and wasm), Painted (Linux, Windows, Android) and Apple (macOS, iOS, tvOS) answer for any mounted, visible scrollport, excluding platform-hosted single-line text inputs whose native editors do not expose live scrollport metrics.
 
 **Expo Build compatibility (Charlie, 2026-11-12, #48; LLP 1030.003 D6, D8):**
 "Def want to make Exact work well w EAS Build" ([issue comment](https://github.com/expo/exact/issues/48#issuecomment-6807074446)).

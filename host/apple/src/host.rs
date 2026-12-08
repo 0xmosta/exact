@@ -381,6 +381,7 @@ pub struct Host<D: DataSource> {
     finished_deadline: Option<Option<f64>>,
     quiet_collection: Option<([u64; 8], String, Option<Vec<u8>>)>,
     resize_pending: bool,
+    pub(crate) in_resize: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     finish_passes: usize,
     #[cfg(test)]
@@ -794,6 +795,7 @@ impl<D: DataSource> Host<D> {
             finished_deadline: None,
             quiet_collection: None,
             resize_pending: false,
+            in_resize: Default::default(),
             #[cfg(test)]
             finish_passes: 0,
             #[cfg(test)]
@@ -870,6 +872,9 @@ impl<D: DataSource> Host<D> {
         if let Some(old) = previous {
             host.finish_replaced_motion(old, &order, &mut batch);
         }
+        host.runner.set_inline_geometry(Some(std::rc::Rc::new(
+            crate::geometry::InlineGeometry::kernel_only(host.in_resize.clone()),
+        )));
         let (mut batch, _) = host.resize_rounds(batch, None);
         host.state_onto(&mut batch);
         let batch = host.write(batch, None);

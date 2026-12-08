@@ -42,7 +42,7 @@ pub struct Bridge<D: DataSource> {
     segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<Rc<std::cell::Cell<u64>>>,
     fonts_ctx: *mut c_void,
-    inline_geometry: Option<Rc<dyn exact_runner::geometry::InlineGeometry>>,
+    inline_geometry: Option<crate::geometry::InlineCallbacks>,
     /// The archive's `compat.json` (LLP 1030 D3a), from the `host!`
     /// invocation: what the runner's `delivery` resource says about this
     /// binary's cohort, its update store, and its executors.

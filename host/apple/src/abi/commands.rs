@@ -79,17 +79,19 @@ impl<D: DataSource> Bridge<D> {
         metrics: Option<crate::geometry::ScrollMetricsFn>,
         ctx: *mut std::ffi::c_void,
     ) {
-        self.inline_geometry = read.map(|read| {
-            std::rc::Rc::new(crate::geometry::InlineGeometry {
-                read,
-                range,
-                metrics,
-                ctx,
-            }) as std::rc::Rc<dyn exact_runner::geometry::InlineGeometry>
+        self.inline_geometry = read.map(|read| crate::geometry::InlineCallbacks {
+            read,
+            range,
+            metrics,
+            ctx,
         });
         if let Some(host) = self.host.as_mut() {
+            let geom = match self.inline_geometry {
+                Some(cb) => cb.into_geometry(host.in_resize.clone()),
+                None => crate::geometry::InlineGeometry::kernel_only(host.in_resize.clone()),
+            };
             host.runner_mut()
-                .set_inline_geometry(self.inline_geometry.clone());
+                .set_inline_geometry(Some(std::rc::Rc::new(geom)));
         }
     }
 
@@ -296,8 +298,12 @@ impl<D: DataSource> Bridge<D> {
     /// (LLP 1056 D8), where its draws run (LLP 1072 §8.5), and where its
     /// app's `console` lines go (LLP 1027.009).
     pub(super) fn presenter_hooks(&self, host: &mut crate::host::Host<D>, hooks: &super::Hooks) {
+        let geom = match self.inline_geometry {
+            Some(cb) => cb.into_geometry(host.in_resize.clone()),
+            None => crate::geometry::InlineGeometry::kernel_only(host.in_resize.clone()),
+        };
         host.runner_mut()
-            .set_inline_geometry(self.inline_geometry.clone());
+            .set_inline_geometry(Some(std::rc::Rc::new(geom)));
         if let (Some(f), Some(canvas)) = (hooks.canvas_text, host.turn.canvas) {
             (canvas.text)(host, f, hooks.ctx);
         }

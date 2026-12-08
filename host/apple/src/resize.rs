@@ -292,17 +292,27 @@ impl<D: DataSource> Host<D> {
             };
             depth = shallowest + 1;
             let mut receipts = Vec::new();
-            for (view, rect, _) in due {
-                if !self.runner.resize_delivered(view, rect) {
-                    continue;
+            {
+                let prev = self.in_resize.replace(true);
+                struct Reset<'a>(&'a std::cell::Cell<bool>, bool);
+                impl Drop for Reset<'_> {
+                    fn drop(&mut self) {
+                        self.0.set(self.1);
+                    }
                 }
-                match self.runner.dispatch(view, Event::Resize(rect)) {
-                    Ok(receipt) => receipts.push(Timed {
-                        at_ms: self.now_ms,
-                        receipt,
-                    }),
-                    Err(e) => {
-                        error.get_or_insert(format!("{e:?}"));
+                let _guard = Reset(&self.in_resize, prev);
+                for (view, rect, _) in due {
+                    if !self.runner.resize_delivered(view, rect) {
+                        continue;
+                    }
+                    match self.runner.dispatch(view, Event::Resize(rect)) {
+                        Ok(receipt) => receipts.push(Timed {
+                            at_ms: self.now_ms,
+                            receipt,
+                        }),
+                        Err(e) => {
+                            error.get_or_insert(format!("{e:?}"));
+                        }
                     }
                 }
             }
