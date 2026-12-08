@@ -2049,9 +2049,13 @@ source whose answer doesn't depend on it, or its first frame waits for the modul
 format times in Contract (`formatTime(at, time.utcOffset, "short")`). A package
 source (one an `exact.json` declares, such as `getBattery()`) answers for the
 device, so the bake compiles no first-frame value for it, for a resource whose
-argument, `when` gate or `for` list is made from it, or for a resource under an
+argument, `when` gate or `for` list is made from it (directly, or through a
+derive, another resource or a state that its initial value, an action, a task or
+a mutation sets from it or under a condition on it), or for a resource under an
 `if`, `match` or `for` it decides: each shows its placeholder until it answers on
-the device. A `send` an action makes before the module loads (a
+the device. On Linux, Windows and Android, a source whose package that host does
+not implement answers from its `substitute` at launch instead. A `send` an action
+makes before the module loads (a
 document opened at launch) waits for it, `pending` meanwhile (`logs`: `send <name>:
 waits until the data source is ready`). Live requests run after that under host scheduling. Do not assume a secret store, disk database,
 or authenticated network session is available while baking. See

@@ -156,7 +156,7 @@ export const sections: NavSection[] = [
       'authenticated-images': 'Avatars behind a token or rotating URL: stream each file to an account-scoped cache path, show it from disk, clear it on sign-out, and answer it in tests.',
       'background-transfers': '@exact/background-transfer hands an upload or download to the system, which finishes it after the app is suspended or terminated.',
       'background-work': 'Registering sync and periodicsync tags with @exact/background, handling them on the root during a timed wake, what a wake may not do, and running wakes from the driver.',
-      'camera-calibration': 'Intrinsic matrix, distortion and sensor data for a camera track, read on Android through Camera2CameraInfo and on iOS from AVCaptureVideoDataOutput samples.',
+      'camera-calibration': 'Intrinsic matrix for a camera track, read on iOS from AVCaptureVideoDataOutput samples and on Android through Camera2CameraInfo, which also gives distortion and sensor data.',
       'chat-header': 'A header row with an avatar, name, status and call button above the transcript, day pills from formatDay, and a timestamp tucked into a bubble\'s last line.',
       'chat-thread': 'Message bubbles in a virtualized list that follows new messages, a growing textarea composer that stays above the keyboard, and a send that scrolls to the end.',
       combobox: 'Filter options while a field keeps focus and names its active option.',

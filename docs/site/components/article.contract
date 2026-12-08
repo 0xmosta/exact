@@ -168,7 +168,7 @@ component Article
               h1 class=Title flex="1 1 20rem" min-width=0
                 text page.title
               PageActions(page=page, copyLink=copyLink, linked=linked, copyMarkdown=copyMarkdown, copied=copied)
-            text page.description font-size="var(--text-base)" color="var(--color-text-secondary)" margin-top=10
+            text page.description font-size="var(--text-base)" color="var(--color-text-secondary)" margin-top=10 testId="page-summary"
             view height=1 background-color="var(--color-border-secondary)" margin="28px 0 20px" testId="header-rule"
             for b in page.blocks key=b.id
               view display=((b.group == "" or tabShown(b.group, opened)) ? "block" : "none") padding-left=((b.group != "" and not b.group.startsWith("tabs-")) ? 16 : 0) testId=((b.group != "" and tabShown(b.group, opened)) ? `open-${b.group}` : `block-${b.id}`)

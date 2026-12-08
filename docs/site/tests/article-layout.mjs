@@ -8,7 +8,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
         const box = element => element.getBoundingClientRect();
         const title = document.querySelector('[data-testid="page"] h1');
         const actions = document.querySelector('[data-testid="page-actions"]');
-        const summary = title.parentElement.nextElementSibling;
+        const summary = document.querySelector('[data-testid="page-summary"]');
         return {
           wrapped: box(actions).top >= box(title).bottom,
           above: Math.round(box(actions).top - box(title).bottom),

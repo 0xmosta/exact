@@ -8,6 +8,15 @@ export function registerSidebarWidthTests({ visit }) {
       const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
       for (const path of ['/modules', '/recipes/website']) {
         await visit(page, path);
+        await page.waitForFunction(() => {
+          const list = document.querySelector('[data-testid="sidebar-list"]');
+          const middle = box => (box.top + box.bottom) / 2;
+          const offset = middle(list.querySelector('[aria-current="page"]').getBoundingClientRect()) - middle(list.getBoundingClientRect());
+          const revealed = Math.abs(offset) < 2;
+          const clampedAtTop = offset < 0 && list.scrollTop === 0;
+          const clampedAtBottom = offset > 0 && list.scrollTop >= list.scrollHeight - list.clientHeight - 1;
+          return revealed || clampedAtTop || clampedAtBottom;
+        });
         const edges = await page.evaluate(() => {
           const list = document.querySelector('[data-testid="sidebar-list"]');
           const right = element => Math.round(element.getBoundingClientRect().right * 10) / 10;
