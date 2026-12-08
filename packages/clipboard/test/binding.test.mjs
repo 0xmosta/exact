@@ -316,3 +316,39 @@ test("each writing target's declared answer lists the record keys whose targets 
     expect([target, (source.substitute.targets?.[target] ?? source.substitute.default).types]).toEqual([target, derived]);
   }
 });
+
+/** The binding of an edited declaration for `target`, in a directory of its own (Bun lists a directory once). */
+const loadWith = (edited, target) => {
+  const own = mkdtempSync(join(tmpdir(), 'exact-clipboard-edited-'));
+  writeFileSync(join(own, 'clipboard.ts'), moduleBinding('@exact/clipboard', edited, implementations, () => [], {}, target));
+  return import(join(own, 'clipboard.ts'));
+};
+const withSubstitute = (substitute) => {
+  const edited = structuredClone(declaration);
+  Object.assign(edited.names.find((n) => n.source === 'writeSupport').substitute, substitute);
+  return edited;
+};
+
+test("the closed answer lays each implementation target's entry over the default, as the runner answers it", async () => {
+  const outside = () => { throw new Error('native call outside an answer'); };
+  // Android's entry gives the types and inherits the default's `promised: false`: promised data stays refused.
+  const inheritsPromised = await loadWith(withSubstitute({
+    default: { types: ['text/plain', 'text/html', 'image/png'], promised: false },
+    targets: { android: { types: ['text/plain', 'text/html'] } },
+  }), null);
+  // Android's entry gives `promised` and inherits the default's types: a PNG stays refused.
+  const inheritsTypes = await loadWith(withSubstitute({
+    default: { types: ['text/plain', 'text/html'], promised: true },
+    targets: { android: { promised: false } },
+  }), null);
+  await withSync(outside, async () => {
+    for (const [why, { write, ClipboardItem }] of [['inherits promised', inheritsPromised], ['inherits types', inheritsTypes]]) {
+      const promised = await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
+      expect([why, promised.startsWith(PROMISED)]).toEqual([why, true]);
+      const png = await said(write([new ClipboardItem({ 'image/png': 'app:/x.png' })]));
+      expect([why, png.startsWith(PNG)]).toEqual([why, true]);
+      expect([why, await said(write([new ClipboardItem({ 'text/html': '<b>now</b>' })]))]).toEqual([why, 'ok']);
+    }
+  });
+});
+

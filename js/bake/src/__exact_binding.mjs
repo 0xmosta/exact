@@ -485,12 +485,21 @@ function precondition(entry, declaration, extension, imported, keyed, target) {
   if (typeof entry.sequence!=='string' || !entry.sequence || records.length!==1 || !source?.sync?.name || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
     throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} needs a sequence, one keyed option, and a source of this interface with a synchronous form, no options and an answer of types and promised`);
   const record=records[0];
+  // A target's answer is its entry laid over the default, as the runner answers it (runner/src/runner/modules.rs
+  // `value_of`, `admit::overlay`: an object field merges, any other field replaces).
+  const overlay=(base, over)=>{
+    if (!over || typeof over!=='object' || Array.isArray(over) || !base || typeof base!=='object' || Array.isArray(base)) return over===undefined ? base : over;
+    const out={ ...base };
+    for (const [k, v] of Object.entries(over)) out[k]=overlay(base[k], v);
+    return out;
+  };
+  const answerOf=(t)=>overlay(source.substitute?.default ?? {}, source.substitute?.targets?.[t]) ?? {};
   // The answers of the targets that answer natively: where the host cannot be asked, it may be one of them.
   const natives=source.substitute?.implementationTargets;
-  const answers=Array.isArray(natives) ? natives.map(t=>source.substitute?.targets?.[t] ?? source.substitute?.default ?? {})
-    : [source.substitute?.default ?? {}, ...Object.values(source.substitute?.targets ?? {})];
+  const answers=Array.isArray(natives) ? natives.map(answerOf)
+    : [source.substitute?.default ?? {}, ...Object.keys(source.substitute?.targets ?? {}).map(answerOf)];
   if (target) {
-    const promised=(source.substitute?.targets?.[target] ?? {}).promised ?? source.substitute?.default?.promised ?? true;
+    const promised=answerOf(target).promised ?? true;
     const types=Object.keys(record).filter(k=>!record[k]?.targets || record[k].targets.includes(target));
     return `() => (${JSON.stringify({ types, promised })})`;
   }
