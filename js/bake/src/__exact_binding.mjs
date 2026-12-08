@@ -481,13 +481,16 @@ function precondition(entry, declaration, extension, imported, keyed, target) {
   if (!entry.sequence || !source?.sync?.name || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
     throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} names no source of this interface with a synchronous form, no options and an answer of types and promised`);
   const record=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).find(Boolean) ?? {};
-  const answers=[source.substitute?.default ?? {}, ...Object.values(source.substitute?.targets ?? {})];
+  // The answers of the targets that answer natively: where the host cannot be asked, it may be one of them.
+  const natives=source.substitute?.implementationTargets;
+  const answers=Array.isArray(natives) ? natives.map(t=>source.substitute?.targets?.[t] ?? source.substitute?.default ?? {})
+    : [source.substitute?.default ?? {}, ...Object.values(source.substitute?.targets ?? {})];
   if (target) {
     const promised=(source.substitute?.targets?.[target] ?? {}).promised ?? source.substitute?.default?.promised ?? true;
     const types=Object.keys(record).filter(k=>!record[k]?.targets || record[k].targets.includes(target));
     return `() => (${JSON.stringify({ types, promised })})`;
   }
-  // Where the host cannot be asked: every type and promise no declared answer would refuse.
+  // Where the host cannot be asked: what every one of those answers admits.
   const closed={ types: Object.keys(record).filter(k=>answers.every(a=>!Array.isArray(a.types) || a.types.includes(k))), promised: answers.every(a=>a.promised!==false) };
   return `() => preconditionNow({ extension: ${JSON.stringify(extension)}, ${imported}sync: ${JSON.stringify(source.sync.name)}, args: {} }, ${JSON.stringify(closed)})`;
 }

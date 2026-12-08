@@ -7880,16 +7880,20 @@ data is a promise, and one that gives a promise for text rejects with
 `NotSupportedError`. Both reject when `write` is called, before it takes its
 place, so an earlier write still waiting is not superseded, and nothing is
 awaited. Types are checked across the whole call first, then promises, then
-sizes. Android answers what it writes with `writeSupport()` and its synchronous
-form `writeSupportSync()`, both exported by `@exact/clipboard`:
-`{ types, promised }`. A build for one target answers it when it is built.
+sizes. `@exact/clipboard` exports `writeSupport()` and its synchronous form
+`writeSupportSync()`, which answer what a write may hold: `{ types, promised }`.
+The synchronous form answers only inside a data answer, on a native host that
+installs a synchronous call (Android, and Apple with an app module); elsewhere
+it throws. A build for one target answers the question when it is built.
 A development build that serves several hosts asks `writeSupportSync()` when
-`write` is called. In a browser, or on a host with no synchronous call
-(Windows, Linux), it refuses nothing. Where it cannot ask (outside an
-answer, in background work) or the answer is an error, it refuses what any
-host would refuse: promised data, and every type but `text/plain`. A build
-for Windows refuses `text/html` the same way, by type, before its size; the
-Windows host itself checks the size first. A web page whose Trusted
+`write` is called. In a browser, or where the host installs no synchronous
+call (Windows, Linux: the call fails with "NotSupportedError: no app native
+module is installed for native.call"), it refuses nothing. Where it cannot
+ask for any other reason (outside an answer, in background work) or the
+answer is an error, it refuses what Android refuses: promised data and
+`image/png`. On Windows a build for Windows refuses `text/html` by type,
+before its size is checked; a development build serving several hosts lets
+the binding check the size first, and the Windows host then refuses the type. A web page whose Trusted
 Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
 to write HTML. Rust struct literals can omit unused clipboard item fields
 with `..Default::default()`.

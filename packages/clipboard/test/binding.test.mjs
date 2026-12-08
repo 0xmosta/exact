@@ -278,3 +278,11 @@ test('every type of the call is checked before any value is asked for its then',
     }
   });
 });
+
+test('a failed ask in a bake serving several hosts still admits resolved HTML: the closed answer is the Android answer', async () => {
+  await withSync(() => { throw new Error('native call outside an answer'); }, async () => {
+    const { write, ClipboardItem } = await load(null);
+    expect(await said(write([new ClipboardItem({ 'text/html': '<b>now</b>', 'text/plain': 'now' })]))).toBe('ok');
+    expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/html': '<b>now</b>', 'text/plain': 'now' }]]);
+  });
+});
