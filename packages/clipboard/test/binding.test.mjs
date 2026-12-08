@@ -258,3 +258,13 @@ test('a precondition that names no askable source refuses the binding', () => {
   broken.names.find((n) => n.send === 'write').precondition = 'writeSuport';
   expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, 'android')).toThrow(/precondition "writeSuport"/);
 });
+
+test("only the door's own refusal means a host without a synchronous call; another error that holds its words fails closed", async () => {
+  const promised = async () => {
+    const { write, ClipboardItem } = await load(null);
+    return said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
+  };
+  await withSync(() => { throw new Error('a wrapped failure: NotSupportedError: no app native module is installed for native.call (retry)'); }, async () => {
+    expect((await promised()).startsWith(`${PROMISED} (a development build serving several hosts could not ask this one: `)).toBe(true);
+  });
+});
