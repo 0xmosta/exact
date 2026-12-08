@@ -1377,6 +1377,7 @@ function installApk(app, apk, { run = false, url = null, built = 0, installed: o
 /** `verify android`'s build (scripts/verify.mjs): the APK, built when it is missing or older than its sources, as a
  * drive would refuse it. Null when fresh, else what the build said (its last lines when it failed). */
 export async function apkBuildFirst(app) {
+  if (process.env.EXACT_ANDROID_BIN) return null;
   const { apkChanges } = await import('./agent-stdio.mjs'), { bakedSettingChanges } = await import('./agent-launch.mjs'), apk = readerApk(app);
   const why = !existsSync(apk) ? 'no APK yet' : apkChanges(app, apk).length ? 'the APK is older than its sources'
     : bakedSettingChanges(apk, app).length ? 'a setting changed since the APK was built'
@@ -1387,24 +1388,6 @@ export async function apkBuildFirst(app) {
   const started = Date.now(), r = spawnSync(process.execPath, [import.meta.path, 'build', app.dir, '--apk', '--abis', abis.join(',')], { encoding: 'utf8', maxBuffer: 256 << 20 });
   const lines = `${r.stdout ?? ''}${r.stderr ?? ''}`.split('\n').filter((l) => l.trim());
   return { ms: Date.now() - started, code: r.status ?? 1, said: r.status ? lines.slice(-20) : [`built the APK in ${((Date.now() - started) / 1000).toFixed(1)} s`], warnings: [] };
-}
-
-/** `verify android`'s look at a screen: the host has no `check` observation yet, so each scheme's screen is captured,
- * `unchecked`, as Windows' is (the device's pixels, shrunk to a pixel a point as check keeps an iOS capture). */
-export async function androidCaptures(s, { screen, shot, failed }) {
-  const [{ decodePng, encodePng, shrink }, { tmpdir }] = await Promise.all([import('./png.mjs'), import('node:os')]);
-  const seen = (await s.layout().catch(() => null))?.viewport ?? {}, vp = { w: Math.round(seen.w), h: Math.round(seen.h) }, runs = [];
-  for (const scheme of ['light', 'dark']) {
-    await s.prefer({ 'prefers-color-scheme': scheme });
-    await s.clock('settle');
-    const path = shot?.(vp, scheme) ?? resolve(tmpdir(), `exact-verify-${process.pid}-${scheme}.png`);
-    await s.carrier.screenshot(path);
-    const png = decodePng(readFileSync(path)), scale = vp.w ? png.width / vp.w : 1;
-    if (scale > 1) writeFileSync(path, encodePng(shrink(png, Math.round(png.width / scale), Math.round(png.height / scale))));
-    runs.push({ screen, size: [vp.w, vp.h], scheme, asked: scheme, unchecked: true, ...(shot?.(vp, scheme) ? { shot: path } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] });
-  }
-  await s.prefer({ 'prefers-color-scheme': 'light' });
-  return runs;
 }
 
 if (import.meta.main && process.argv[2] === 'reverse') {

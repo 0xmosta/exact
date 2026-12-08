@@ -218,6 +218,34 @@ impl<D: DataSource> Presenter<D> {
         root.or(field).or(bars).or(applied)
     }
 
+    pub(crate) fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
+
+    /// Update the presenter's text scale when the agent sets `root-font-size`
+    /// on a host whose bars, buttons or hosted fields follow Android's font
+    /// scale (LLP 1115.001 D8, D9, D11).
+    pub(crate) fn set_agent_text_scale(&mut self, scale: f32) -> Option<String> {
+        if !scale.is_finite() || scale <= 0.0 || self.text_scale == scale {
+            return None;
+        }
+        self.text_scale = scale;
+        let control = if crate::fields::hosting().is_some() {
+            self.scale_field_font(scale)
+        } else if crate::paint::look::material() {
+            match self.host.set_control_text_scale(scale) {
+                Ok(true) => self.after_commit(),
+                Ok(false) => None,
+                Err(e) => Some(e),
+            }
+        } else {
+            None
+        };
+        let bars = self.fit_bars();
+        self.dirty = true;
+        control.or(bars)
+    }
+
     /// The device's settings, as its shell read them (LLP 1115.001 D3.1,
     /// D3.2). What has a door here goes through it, each one a commit only
     /// when its value changed:

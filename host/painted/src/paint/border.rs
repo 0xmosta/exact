@@ -23,7 +23,7 @@ pub(super) static NO_ENV: Env = Env::new(0.0, 0.0, 0.0, 0.0);
 /// A box's radii from top-left clockwise, and the environment the box's rows
 /// resolve against where one of them reads it: a length may read the safe
 /// area where the box is (LLP 1123 D9). Most read none, and keep no copy.
-pub(super) fn radii(
+pub(crate) fn radii(
     node: &NodeRef<'_>,
     kernel: &Kernel,
     s: &StyleProps,

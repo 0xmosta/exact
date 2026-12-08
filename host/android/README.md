@@ -162,8 +162,9 @@ workspace generated under `.exact/shells/` (`scripts/app-shells.mjs`), whose `an
 `exact_js_bake::build_android` for its build script; an app with its own workspace gains the crate from `bun exact.mjs
 update` once its `app.json` names Android. That verb is `build <app> --apk --install`; its
 `test android` and `agent android` drive the APK (`--headless`: the Linux host under `adb shell`), and `verify android`
-runs the tests, reads each visited screen's accessibility tree once (`tree --ax`), and captures the first screen, test
-ends and relaunch light and dark, without `check`, which this host does not observe for yet.
+runs the tests, reads each visited screen's accessibility tree once (`tree --ax`), runs `check` light and dark on the
+first screen, test ends and relaunch, and checks each visited screen at Android's largest text size (`fontScale 2.0`,
+32 dp body) in process without changing device settings.
 
 Release builds link the bake into the Canvas library by default. To reuse a
 compiled host, pass `--split-bake` to one signed production build, for example
@@ -358,7 +359,7 @@ For individual GPU canvas draws in a normally launched development or release ap
 | `prefer` | the handler's: it changes what the app is told (`prefers-color-scheme light` turned Shelf light on a phone in night mode), not the phone's settings |
 | `perf` | the runner's table by plan site. `perf frames health`, `report`, `capture` and `live` read the reader's own frames in the Apple host's formats (above, "Frame timing"); `perf frames track` answers unavailable |
 | `fail fetch`, `pass fetch`, a test's `reload` | work (Shelf's tests use them) |
-| `check` | refused by `agent.mjs` for every Android carrier ("the web and iOS hosts carry it") |
+| `check` | observes the presented boxes, text fit, Material 48 dp targets, overlaps, bars, keyboard, safe area, fold, contrast and cards (`agent android check [light\|dark\|both]`), judged by `scripts/agent-check.mjs` against the device's `screencap` |
 | Launch options | `--plan` selects a local plan and `--url share:?…` claims a share at launch. A test's `at` and a local route URL are the launching intent's data (`am start -d`), which the reader boots at as a link's location (`ExactActivity.launchUrl`). The reader refuses `--world`. It runs at the phone's size, so it refuses `--size` and skips tests that name a size (`--headless` takes one). `resize`, a drag and a wheel were not tried |
 | `tree --ax` | the reader's own answer ("Accessibility", below): what Android has for the window in front, joined to the views |
 

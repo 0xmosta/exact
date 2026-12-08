@@ -33,7 +33,7 @@ pub(crate) struct Accent {
 impl Accent {
     /// What is drawn on the accent: the ink given with it, else the one that
     /// reads on it as it shows over `ground` ([`look::ink_over`]).
-    pub(super) fn ink(&self, ground: impl FnOnce() -> [u8; 4]) -> [u8; 4] {
+    pub(crate) fn ink(&self, ground: impl FnOnce() -> [u8; 4]) -> [u8; 4] {
         self.ink
             .unwrap_or_else(|| look::ink_over(self.color, ground))
     }

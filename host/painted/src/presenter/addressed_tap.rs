@@ -550,7 +550,7 @@ impl<D: DataSource> Presenter<D> {
     /// checkbox, radio, switch, select, file input or range toggles, opens or
     /// moves), a text field (it takes the focus and the caret) or a canvas
     /// that wants input.
-    fn takes_press(&self, id: ViewId) -> bool {
+    pub(super) fn takes_press(&self, id: ViewId) -> bool {
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };

@@ -189,6 +189,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     }
     match op.as_deref() {
         Some("tree") => tree(p, line),
+        Some("check") => p.agent_check(&q),
         Some("keyboard") => p.agent_keyboard(&q),
         // The agent's clock presents no frame (LLP 1079 D4); the display
         // loop's are sampled there (frames.rs). `perf <target>` is the runner's.

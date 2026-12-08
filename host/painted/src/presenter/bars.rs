@@ -1271,6 +1271,28 @@ impl<D: DataSource> Presenter<D> {
         Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")))
     }
 
+    /// Each projected bar's label, frame in page coordinates, and whether it sits
+    /// along the top edge.
+    pub(super) fn bar_frames_in_page(&mut self) -> Vec<(&'static str, Rect4, bool)> {
+        self.sync_bars();
+        let (ox, oy) = self.page_origin();
+        let to_page = |f: [f32; 4]| (f[0] - ox, f[1] - oy, f[2], f[3]);
+        let mut out = Vec::new();
+        if self.sheet_open() {
+            if let Some((_, shown)) = self.bars.sheet_top.as_ref() {
+                out.push(("Material sheet top app bar", to_page(shown.frame), true));
+            }
+            return out;
+        }
+        if let Some(shown) = self.bars.top.as_ref() {
+            out.push(("Material top app bar", to_page(shown.frame), true));
+        }
+        if let Some(shown) = self.bars.bottom.as_ref() {
+            out.push(("Material navigation bar", to_page(shown.frame), false));
+        }
+        out
+    }
+
     /// The bars for the agent's `state`: each one's frame in the window,
     /// what it says, and each target's authored node and box in the window.
     pub fn bars_json(&mut self) -> serde_json::Value {

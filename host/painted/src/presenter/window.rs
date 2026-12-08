@@ -556,6 +556,17 @@ impl<D: DataSource> Presenter<D> {
             .map_or((0.0, 0.0), |frame| (frame[0], frame[1]))
     }
 
+    /// The software keyboard's top edge in page coordinates when open, or `None` when closed.
+    pub(super) fn keyboard_top_in_page(&self) -> Option<f32> {
+        if self.window.keyboard <= 0.0 {
+            return None;
+        }
+        Some(match self.window_policy().1 {
+            Keyboard::Overlays => (self.viewport.1 - self.window.keyboard).max(0.0),
+            Keyboard::ResizesContent | Keyboard::ResizesVisual => self.viewport.1,
+        })
+    }
+
     /// `layout.env`'s insets (LLP 1012 §1): the four safe-area insets the
     /// kernel resolves `env()` with, and the keyboard's overlap.
     pub(super) fn env_insets(&self) -> [f32; 5] {

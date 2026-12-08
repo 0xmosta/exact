@@ -295,7 +295,7 @@ const androidDriverSession = (raw, { plainTree = PIXEL_FIRST_PLAIN, surface = nu
   return { host: 'android', tree: (target, options) => axTree(driver, target, options) };
 };
 
-const ANDROID_NOTICE = "not on Android yet: check's findings (each screen is captured unjudged, light and dark: look at them), the largest text size, the scrolling probe (iOS's), a test end's reload (the web's)";
+const ANDROID_NOTICE = "not on Android yet: the scrolling probe (iOS's), a test end's reload (the web's)";
 const ANDROID_UNNAMED = '  unnamed  unnamed-btn: a button with no name: a screen reader says only its role; give it aria-label="…", or aria-labelledby="<id>" of the text that labels it';
 
 test('Android axHere reads recorded Pixel 10 Pro XL replies, counts findings, honours verify.accept and --strict, and drops tree --ax from the notice', async () => {
@@ -658,18 +658,34 @@ test('Android incomplete reads and open surface windows keep findings and never 
   assert.deepEqual([rMismatch.exit, rMismatch.problems, rMismatch.axUnread], [1, 1, 1]);
 });
 
-test('Android checkHere reads tree --ax once before light/dark captures and attaches it as non-enumerable runs.ax', async () => {
+test('Android checkHere reads tree --ax once before light/dark checks and attaches it as non-enumerable runs.ax', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-verify-ax-android-'));
   const png = encodePng({ width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) });
   const order = [], written = [];
+  let scheme = 'light', rootFont = 16;
   try {
     const s = {
       host: 'android',
-      carrier: { screenshot: async (path) => { order.push('screenshot'); written.push(path); writeFileSync(path, png); } },
+      tagged: (r) => r,
+      carrier: {
+        screenshot: async (path) => { order.push('screenshot'); written.push(path); writeFileSync(path, png); return { screenshot: path, w: 443, h: 986 }; },
+        reveal: async () => ({ scrolled: false }),
+      },
       clock: async () => {},
       state: async () => ({}),
       layout: async () => ({ viewport: { w: 443, h: 986 } }),
-      prefer: async (facts) => { order.push(`prefer:${facts['prefers-color-scheme']}`); return {}; },
+      prefer: async (facts = {}) => {
+        if (facts['prefers-color-scheme']) { scheme = facts['prefers-color-scheme']; order.push(`prefer:${scheme}`); }
+        if (facts['root-font-size'] != null) { rootFont = facts['root-font-size']; order.push(`font:${rootFont}`); }
+        return { media: { 'prefers-color-scheme': scheme }, page: { 'root-font-size': rootFont } };
+      },
+      op: async (req) => {
+        if (req.op === 'check') {
+          order.push(`check:${scheme}`);
+          return { scheme, target: 48, viewport: { x: 0, y: 0, w: 443, h: 986 }, capture: { x: 0, y: 0, w: 443, h: 986 }, items: [] };
+        }
+        return { nodes: [] };
+      },
       logs: async () => ({ lines: [] }),
       tree: async (_target, opts) => {
         if (opts?.ax) { order.push('tree --ax'); return pixelReply(PIXEL_FIRST_RAW); }
@@ -681,7 +697,9 @@ test('Android checkHere reads tree --ax once before light/dark captures and atta
     assert.deepEqual(Object.keys(end.runs), ['0', '1']);
     assert.equal(end.runs.ax?.source, 'android');
     assert.deepEqual(end.runs.ax?.findings.map((f) => f.testId), ['unnamed-btn']);
-    assert.ok(order.indexOf('tree --ax') >= 0 && order.indexOf('tree --ax') < order.indexOf('prefer:light'), order.join(' -> '));
+    assert.ok(order.indexOf('tree --ax') >= 0 && order.indexOf('tree --ax') < order.indexOf('check:light'), order.join(' -> '));
+    assert.equal(end.large?.rootFontSize, 32);
+    assert.equal(rootFont, 16);
 
     // If a painted dialog closes between testEnd's earlier `state` read and `tree --ax` (same tags), verify uses
     // the modal decision from `axTree` and never reapplies the stale modal onto the closed screen.

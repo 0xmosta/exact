@@ -237,15 +237,9 @@ One report: the build if it built, compiler warnings (as contract build prints t
 once, naming the screens it was on), tree --ax's (each screen's accessibility tree, read once), the relaunch, then
 "verify: clean" or "verify: N problems". A clean verify is done. One screenshot of each screen goes to .exact/verify/ (the first screen's per width and scheme, each
 test's named by the test, the relaunch's): look at them when the features work.
-Large    each of those screens again at the largest text size (ios: the simulator's, put back
-         after; web: a 53 px root, iOS's body there, at 390x844, and the tests run again there
-         to read up to 12 screens they pass through). Reports spills past an edge, squeezing and
-         overlap, with remedies that give text room. The web comparison leaves out content iOS
-         projects into its navigation bar and its tab bar. A smaller or fixed font is the tell, as is a line-clamp
-         in a list's row or hyphens="auto" on several words (a UILabel hyphenates only a word longer
-         than its line; grouped list rows hyphenate as cells do). Counted ("3 at the largest text size"), never failing.
+Large    each of those screens again at the largest text size (ios: simulator setting, restored after; android: in-process 2.0x fontScale, 32 dp body, restored after; web: 53 px root at 390x844, plus up to 12 toured screens). Reports spills, squeezing and overlap, with remedies that give text room. The web omits iOS projected bars. A smaller or fixed font is a tell, as is a list row's line-clamp or hyphens="auto" on several words. Counted ("3 at the largest text size"), never failing.
 Duo      ios: by default runs the tests again on an unambiguous existing iPhone Duo simulator (iOS 27.1+): boots it headless by default if shut down, installs the development build on it and runs with scratch app data, folds and turns it through its poses and keyboard check, restores its keyboard setting and flat pose, shuts it down if this run booted it, and leaves .exact/simulator unchanged. Skips with a note when none or several match; --duo <udid|name> remembers in .exact/duo; --duo none (or EXACT_DUO=none) skips.
-Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); android: the APK, light and dark, plus each screen's accessibility tree (tree --ax). Neither checks, reads the largest text or scrolls yet, and windows does not read the accessibility tree yet.
+Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); no check, tree --ax, largest text or scroll probe yet. android: APK, checked light and dark, at largest text size (fontScale 2.0, 32 dp), plus tree --ax; no scroll probe or test-end reload yet.
 Scroll   ios: ~15 s of real touches on a long first-screen list, once per build (host/apple/feel): "like UIKit", or
          a counted finding per metric the app can fix; Exact's own one uncounted line; load > cores: physics only.
 Runs     to completion: exit 1 when the build, a test, a launch or the relaunch fails; the findings (check's, tree --ax's, the

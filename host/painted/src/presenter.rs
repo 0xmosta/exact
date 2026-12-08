@@ -40,6 +40,7 @@ mod arrive;
 mod back;
 pub mod bars;
 mod build_channel;
+mod check;
 mod checks;
 pub mod clipboard;
 mod clock;

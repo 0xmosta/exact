@@ -18,6 +18,7 @@ struct PreferState {
     frame_partitions: Option<fn() -> Option<bool>>,
     presented: Option<Option<bool>>,
     root_font_size: Option<f64>,
+    text_scale: Option<f32>,
     display_scale: Option<f32>,
     system_scheme: Option<bool>,
     modes: Vec<(String, String)>,
@@ -205,6 +206,17 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
         p.host_mut().log(format!("gpu: {e}"));
     }
     preferences.dark = dark;
+    if let Some(px) = root_font_size.filter(|_| p.device().is_some()) {
+        preferences.accessibility_text_size = (px / 16.0) >= 1.3;
+    }
+    let text_scale = root_font_size
+        .filter(|_| {
+            crate::paint::look::material()
+                || p.has_bars()
+                || crate::fields::hosting().is_some()
+                || p.device().is_some()
+        })
+        .map(|px| (px / 16.0) as f32);
     let next = PreferState {
         fold: next_fold,
         preferences,
@@ -215,6 +227,7 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
             .filter(|_| !page_facts.contains_key("iframe-partition")),
         presented: presented.map(Some),
         root_font_size,
+        text_scale,
         display_scale,
         system_scheme: media.contains_key("prefers-color-scheme").then_some(dark),
         modes: pins.iter().map(|&(a, v)| (a.into(), v.into())).collect(),
@@ -344,6 +357,7 @@ fn rollback<D: DataSource>(
         assert!(a.system_scheme == b.system_scheme && a.display_scale == b.display_scale);
         assert!(b.display_scale.is_none_or(|s| p.brush.scale == s));
         assert!(a.root_font_size.map(|x| x as f32) == b.root_font_size.map(|x| x as f32));
+        assert!(a.text_scale == b.text_scale);
         assert!(match (a.frame_partitions, b.frame_partitions) {
             (Some(x), Some(y)) => fn_addr_eq(x, y),
             (x, y) => x.is_none() && y.is_none(),
@@ -366,6 +380,7 @@ fn read_state<D: DataSource>(p: &Presenter<D>, s: &PreferState) -> PreferState {
         frame_partitions: p.frame_partitions,
         presented: s.presented.map(|_| r.presented().preferred),
         root_font_size: s.root_font_size.map(|_| r.host_root_font_size()),
+        text_scale: s.text_scale.map(|_| p.text_scale()),
         display_scale: s.display_scale.map(|_| r.display_scale() as f32),
         system_scheme: s.system_scheme.map(|_| p.scheme.1),
         modes: Vec::new(),
@@ -424,7 +439,14 @@ fn set<D: DataSource>(
             refused
         }
         4 => s.presented.and_then(|v| p.prefer_presented(v)),
-        5 => s.root_font_size.and_then(|px| p.set_root_font_size(px)),
+        5 => {
+            if let Some(px) = s.root_font_size {
+                if let Some(e) = p.set_root_font_size(px) {
+                    return Some(e);
+                }
+            }
+            s.text_scale.and_then(|scale| p.set_agent_text_scale(scale))
+        }
         6 => s.display_scale.and_then(|d| p.resize_scaled(w, h, d)),
         7 => s.system_scheme.and_then(|d| {
             p.set_system_scheme(d);

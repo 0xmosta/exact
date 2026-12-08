@@ -146,7 +146,7 @@ export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs
   const vp = obs.viewport, items = obs.items ?? [], found = [], palette = paletteOf(obs);
   const pixel = png && capture ? sampler(png, capture) : null;
   const add = (kind, it, detail, hint) => found.push({ kind, id: it.id ?? null, ...(it.of != null ? { of: it.of } : {}), name: it.name, text: it.text, box: [r0(it.x), r0(it.y), r0(it.w), r0(it.h)], detail, ...(hint ? { hint } : {}) });
-  const unit = host === 'web' ? 'px' : 'pt';
+  const unit = host === 'web' ? 'px' : host === 'android' ? 'dp' : 'pt';
   const targets = new Map(items.filter(it => it.control && !it.disabled).map(it => [it, tapTarget(it)]));
   // A control observed by its slop alone (`tapAreaOnly`) shows none of its box: it holds no label and stays over nothing.
   const controls = items.filter((it) => it.control && !it.overlay && !it.tapAreaOnly);
@@ -430,7 +430,7 @@ export function report(runs, trees, host) {
 export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
   const word = args[0] ?? 'current';
   if (!['current', 'light', 'dark', 'both'].includes(word) || args.length > 1) throw new MalformedOperation('check [light|dark|both]: the presented screen, judged in text; `check dark` under prefers-color-scheme dark, `check both` under each');
-  if (!['web', 'ios', 'host-ios'].includes(s.host)) throw new Error(`check: the web and iOS hosts carry it, not ${s.host}`);
+  if (!['web', 'ios', 'host-ios', 'android'].includes(s.host)) throw new Error(`check: the web, iOS and Android hosts carry it, not ${s.host}`);
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-check-'));
   // The web's wasm target answers the runner's op table, which has no `check`: name that, not the wire's reply.
   const first = await s.op({ op: 'check' }).catch((e) => {
@@ -443,7 +443,12 @@ export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
   try {
     for (const scheme of asked) {
       let obs = first;
-      if (scheme !== first.scheme || preferred) { await s.prefer({ 'prefers-color-scheme': scheme }); preferred = scheme; obs = await s.op({ op: 'check' }); }
+      if (scheme !== first.scheme || preferred) {
+        await s.prefer({ 'prefers-color-scheme': scheme });
+        if (s.host === 'android') await s.clock('settle').catch(() => {});
+        preferred = scheme;
+        obs = await s.op({ op: 'check' });
+      }
       const pathFor = viewport => shots?.(viewport, scheme) ?? resolve(dir, `${scheme}.png`);
       let picture = await checkPicture(s, obs, pathFor);
       if (picture.incomplete) {
@@ -462,15 +467,20 @@ export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
       // The tree as this scheme shows it: a view only one scheme shows is named, and accepted, by its own testId.
       const nodes = new Map(((await s.op({ op: 'tree' })).nodes ?? []).map((n) => [n.id, n]));
       trees.push(nodes);
-      runs.push({ ...run, findings: judge(obs, png, { host: s.host === 'web' ? 'web' : 'ios', nodes, capture }), ...(obs.advice ? { advice: obs.advice } : {}) });
+      const judgeHost = s.host === 'web' ? 'web' : s.host === 'android' ? 'android' : 'ios';
+      runs.push({ ...run, findings: judge(obs, png, { host: judgeHost, nodes, capture }), ...(obs.advice ? { advice: obs.advice } : {}) });
       // A capture kept for a person or an agent to look at is a pixel a point once judged, as `agent`'s are: a third of an iPhone's pixels each way.
-      if (shots && taken?.scale > 1) {
-        const w = display ? taken.w : png.width / taken.scale, h = display ? taken.h : png.height / taken.scale;
+      const scale = taken?.scale ?? (capture?.w > 0 ? png.width / capture.w : 1);
+      if (shots && scale > 1.01) {
+        const w = display ? taken.w : png.width / scale, h = display ? taken.h : png.height / scale;
         writeFileSync(path, encodePng(shrink(png, Math.round(w), Math.round(h))));
       }
     }
   } finally {
-    if (preferred && preferred !== first.scheme) await s.prefer({ 'prefers-color-scheme': first.scheme }).catch(() => {});
+    if (preferred && preferred !== first.scheme) {
+      await s.prefer({ 'prefers-color-scheme': first.scheme }).catch(() => {});
+      if (s.host === 'android') await s.clock('settle').catch(() => {});
+    }
     rmSync(dir, { recursive: true, force: true });
   }
   const result = settle(runs, trees, accept, s.host);
@@ -479,7 +489,7 @@ export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
 
 async function checkPicture(s, obs, pathFor) {
   // Keep UIKit's menu substitutes hidden through capture and release them before a retry.
-  const held = s.host !== 'web';
+  const held = s.host === 'ios' || s.host === 'host-ios';
   let path, taken, releaseFailed = false;
   try {
     if (held) obs = await s.op({ op: 'check', capture: true });
