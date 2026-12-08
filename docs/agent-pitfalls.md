@@ -2080,8 +2080,10 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   frame without `partition=` answers `NotSupportedError`, an `evaluate` that
   opens `alert`, `confirm` or `prompt` answers only once the dialog is answered
   (so call `handleUserPrompt` after `userpromptopened=` without awaiting it
-  first), `expression` is one expression (`callFunction` takes statements), and
-  `result` is typed as a record (`as unknown as string`).
+  first), `expression` is one expression (`callFunction` takes statements),
+  `functionDeclaration` (in `addPreloadScript` and `callFunction`) is a string
+  of source, since natively `fn.toString()` gives Hermes's `[bytecode]` stub,
+  and `result` is typed as a record (`as unknown as string`).
   (LLP 1020.002, stage 4, 2026-10-25; updated for `rust.data.packages` in #2291.)
 
 - **A local PDF in an `iframe` is no web page on Apple.** An unsandboxed,
