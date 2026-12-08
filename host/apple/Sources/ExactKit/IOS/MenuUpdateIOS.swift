@@ -151,6 +151,7 @@ extension Presenter {
     /// `showModal(id)`, `close(id)` from an action (LLP 1115 D6): a
     /// confirmation by its id, the platform's alert or sheet (MenusIOS).
     func dialogCommand(_ name: String, _ id: String) {
+        noteSharedIDs(name, [id])
         if name == "showModal" { menus.showModal(id) } else { menus.closeModal(id) }
     }
 }

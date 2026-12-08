@@ -3533,7 +3533,13 @@ component expansion — two `dialog` elements not on exclusive arms of one `if` 
 its own `id` (a component takes it as a prop; under a `for`, build it from the
 row's key like ``id=`edit-${e.id}` `` and pass the same string to `showModal`),
 or move the `dialog` out of the repetition. An `id` computed at run time is
-never refused.
+never refused. If two mounted elements do end up with one, `showModal`,
+`close`, the popover commands and a button's `commandfor` or `popovertarget`
+take the first in tree order on every host, as `document.getElementById` does,
+and then act only if that element is one they act on. On every host an
+action's command says so in the journal, for its `id` and for a popover
+command's `source`. A button's `commandfor` or `popovertarget` journals
+nothing, as in the browser.
 
 On the Mac a `dialog` that is not a confirmation is a sheet on its window, as
 iOS's is a sheet (LLP 1115.002 D7.2): AppKit centres it, dims the window under

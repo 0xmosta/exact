@@ -368,7 +368,7 @@ extension ListRowsPerRowIOSTests {
         XCTAssertTrue(p.navigationHost.searchResult(named: "results", in: routeNode) === resultsList)
     }
 
-    /// A bar item finds its popover target by name (`Invocation`: the lowest view id) and reads
+    /// A bar item finds its popover target by name (`Invocation`: the first in tree order) and reads
     /// it whole, not by where its row sits (`ListRowsIOSTests.testWhatAHeaderButtonNamesIsReadInsideTheRows`).
     /// Moving the row that holds it syncs menus and leaves the navigation projection as a full
     /// sync computes it; destroying the target syncs navigation.

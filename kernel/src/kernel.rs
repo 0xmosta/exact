@@ -1072,6 +1072,58 @@ impl Kernel {
             .collect()
     }
 
+    /// Of `views`, the one first in tree order (preorder from the roots in
+    /// attach order): the one `document.getElementById` finds among them.
+    /// A view under no root comes after every attached one, and a view the
+    /// kernel does not hold after those, the lowest id first in each.
+    /// `None` only for no views; one view alone is answered without a walk.
+    pub fn first_in_tree_order(&self, views: impl IntoIterator<Item = ViewId>) -> Option<ViewId> {
+        let mut views = views.into_iter();
+        let first = views.next()?;
+        let Some(second) = views.next() else {
+            return Some(first);
+        };
+        [first, second]
+            .into_iter()
+            .chain(views)
+            .min_by_key(|&view| {
+                let path = self.arena.slot_of(view).map(|slot| self.tree_path(slot));
+                let rank = match path {
+                    Some(Some(_)) => 0,
+                    Some(None) => 1,
+                    None => 2,
+                };
+                (rank, path.flatten(), view)
+            })
+    }
+
+    /// Whether `key`'s node is in the tree: a root, or under one.
+    pub fn in_tree(&self, key: NodeKey) -> bool {
+        (self.arena.resolve(key)).is_some_and(|slot| self.tree_path(slot).is_some())
+    }
+
+    /// Where `slot` stands in the tree: its root's place among the roots,
+    /// then its place among each parent's children down to it, which order
+    /// as preorder does (an ancestor's path is a prefix of its
+    /// descendants'). `None` for a slot under no root.
+    fn tree_path(&self, slot: u32) -> Option<Vec<usize>> {
+        let mut path = Vec::new();
+        let mut at = slot;
+        while let Some(parent) = self.arena.parent(at) {
+            let place = self.arena.child_index(at);
+            debug_assert_eq!(self.arena.children(parent).get(place), Some(&at));
+            path.push(place);
+            assert!(
+                path.len() < self.arena.slot_count(),
+                "a parent chain has no cycle"
+            );
+            at = parent;
+        }
+        path.push(self.arena.roots().iter().position(|&root| root == at)?);
+        path.reverse();
+        Some(path)
+    }
+
     /// Every node carrying `test_id`, in structural tree order.
     pub fn find_by_test_id(&self, test_id: &str) -> Vec<NodeKey> {
         let mut hits = crate::sorted::SlotSet::default();

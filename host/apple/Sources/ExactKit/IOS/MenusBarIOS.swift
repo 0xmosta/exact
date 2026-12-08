@@ -99,7 +99,7 @@ extension MenuHost {
         let open = isOpen(invocation.target)
         if open, invocation.action == .show { return true }
         lightDismiss(node)
-        if open { drop(name) } else {
+        if open { drop(invocation.target.id) } else {
             guard let target = targetRef.wrappedValue, live(target), target.props["id"] == name else { return false }
             agentShow(target, named: name, from: node.id, invoked: true)
         }
@@ -136,7 +136,7 @@ extension MenuHost {
         let targetRef = NodeRef(wrappedValue: target)
         lightDismiss(node)
         guard let current = targetRef.wrappedValue, live(current), current.props["id"] == name else { return false }
-        if !isOpen(current) { agentShow(current, named: name, from: node.id, invoked: true) } else { drop(name) }
+        if !isOpen(current) { agentShow(current, named: name, from: node.id, invoked: true) } else { drop(current.id) }
         return true
     }
 }

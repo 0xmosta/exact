@@ -645,6 +645,7 @@ package final class MenuHost: NSObject {
     /// In its turn among AppKit's sheet calls, as `show` is: a `hidePopover` asked after a `showPopover` that
     /// waits there follows it.
     func action(_ name: String, _ args: [Any]) {
+        presenter?.noteSharedIDs(name, args)
         let picked = pickedMenuRow
         SheetTransitions.perform { [weak self, weak row = picked?.row, weak opener = picked?.opener] in
             self?.actionNow(name, args, picked: row.flatMap { r in opener.map { (r, $0) } })
@@ -652,11 +653,11 @@ package final class MenuHost: NSObject {
     }
     private func actionNow(_ name: String, _ args: [Any], picked: (row: NodeView, opener: NodeView)? = nil) {
         guard let presenter, let id = args.first as? String,
-              let pop = presenter.carrying("popover").first(where: { $0.props["id"] == id }) else {
+              let pop = presenter.element(named: id), pop.props["popover"] != nil else {
             self.presenter?.session?.log("\(name) refused: no popover has that id"); return
         }
         let sourceId = args.count > 1 ? args[1] as? String : nil
-        let source = sourceId.flatMap { id in presenter.views.values.first { $0.props["id"] == id } }
+        let source = sourceId.flatMap(presenter.element(named:))
         if sourceId != nil && source == nil { presenter.session?.log("\(name) refused: no source has that id"); return }
         if showsModally(pop) { presenter.session?.log("\(name) ignored: \(id) is open as a modal dialog"); return }
         let open = showsAsPopover(pop)
@@ -841,7 +842,7 @@ package final class MenuHost: NSObject {
             guard let self, let presenter = self.presenter, let source, self.live(source), self.contextPopover(source, run: run) == name,
                   !source.formDisabled, !source.inert, !self.hidden(source), presenter.hosts(source.window),
                   run.map({ !presenter.inlineInert($0) }) ?? true else { return }
-            guard let pop = presenter.carrying("popover").first(where: { $0.props["id"] == name && !self.isConfirmation($0) }) else {
+            guard let pop = presenter.element(named: name), pop.props["popover"] != nil, !self.isConfirmation(pop) else {
                 presenter.session?.log("context menu \(name) refused: no popover has that id")
                 return
             }

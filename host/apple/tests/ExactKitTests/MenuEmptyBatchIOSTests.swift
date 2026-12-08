@@ -257,7 +257,7 @@ final class MenuEmptyBatchIOSTests: XCTestCase {
         XCTAssertEqual(overlayA.accessibilityLabel ?? "", "", "lifted popover leaves parent label empty during mountsChanged()")
 
         for p in [actual, oracle] {
-            p.menus.drop("float-pop")
+            p.menus.drop(3)
         }
 
         let beforeCloseBatch = actual.menus.kept.syncCount

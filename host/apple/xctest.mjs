@@ -413,6 +413,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/split-back-guard.contract'), '-o', env[`${prefix}_SPLIT_BACK_GUARD_PLAN`] = resolve(dir, 'split-back-guard.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-placeholder.contract'), '-o', env[`${prefix}_SPLIT_PLACEHOLDER_PLAN`] = resolve(dir, 'split-placeholder.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/dialog-sheet-reads.contract'), '-o', env[`${prefix}_DIALOG_SHEET_READS_PLAN`] = resolve(dir, 'dialog-sheet-reads.plan')]);
+  // ConfirmationAlertIOSTests': two confirmations that share a computed id.
+  contract([resolve(root, 'host/apple/tests/fixtures/shared-dialog-id.contract'), '-o', env[`${prefix}_SHARED_DIALOG_ID_PLAN`] = resolve(dir, 'shared-dialog-id.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/route-backdrop.contract'), '-o', env[`${prefix}_ROUTE_BACKDROP_PLAN`] = resolve(dir, 'route-backdrop.plan')]);
   // RouteAllocationIOSTests': a route's controller allocation and vertical bar (LLP 1123 D4).
   contract([resolve(root, 'host/apple/tests/fixtures/route-allocation.contract'), '-o', env[`${prefix}_ROUTE_ALLOCATION_PLAN`] = resolve(dir, 'route-allocation.plan')]);

@@ -448,3 +448,27 @@ chromeTest('a close request made while another commit writes joins that commit a
     many: { ran: 400, followed: 400, open: 0, later: 1, poisoned: false },
   });
 }, 30_000);
+
+// An `id` two live elements carry names the first in tree order, as `getElementById` takes it, and the journal says
+// so, as on the native hosts: for `showModal`, `close`, and a popover command's source. A leaving element is not one.
+chromeTest('a shared id names the first in tree order and the journal says so', async () => {
+  const res = await inRuntime(async () => {
+    const { modalCommand, popoverCommand } = await import('/host/web/navigation/popover.js');
+    const { liveById } = await import('/host/web/navigation/routes.js');
+    document.body.insertAdjacentHTML('beforeend', '<dialog id="edit"></dialog><dialog id="edit"></dialog>'
+      + '<div id="menu" popover></div><div id="menu" popover data-exiting></div><button id="at"></button><button id="at"></button>');
+    const said = [];
+    const say = (line) => said.push(line);
+    modalCommand(liveById('edit'), 'edit', 'showModal', say);
+    const opened = [...document.querySelectorAll('dialog')].map((d) => d.open);
+    modalCommand(liveById('edit'), 'edit', 'close', say);
+    popoverCommand('showPopover', 'menu', 'at', say);
+    return { opened, closed: [...document.querySelectorAll('dialog')].some((d) => d.open), said };
+  });
+  const note = (what) => `${what}: 2 elements have that id; it names the first in tree order`;
+  expect(res).toEqual({
+    opened: [true, false],
+    closed: false,
+    said: [note('showModal "edit"'), note('close "edit"'), note('showPopover source "at"')],
+  });
+}, 30_000);

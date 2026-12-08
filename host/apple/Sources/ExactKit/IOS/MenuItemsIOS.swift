@@ -88,7 +88,7 @@ extension MenuHost {
                         return DispatchQueue.main.async {
                             guard current() != nil, target.incarnation == targetToken, presenter.views[target.id] === target else { return }
                             let from = openerRef.wrappedValue.flatMap { presenter.views[$0.id] === $0 ? $0.id : nil }
-                            if self.isOpen(target) { if invocation.action == .toggle { self.drop(name) } } else { self.agentShow(target, named: name, from: from) }
+                            if self.isOpen(target) { if invocation.action == .toggle { self.drop(target.id) } } else { self.agentShow(target, named: name, from: from) }
                         }
                     }
                     #if os(tvOS)

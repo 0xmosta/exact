@@ -598,15 +598,25 @@ impl<D: DataSource> Host<D> {
         for op in layer_ops {
             // A dialog by the rule a button's `commandfor` names it by.
             let named = match op {
-                ById::ShowModal(_) | ById::Close(_) => self.element(op.id()),
+                // As the web's: `showModal` is a dialog's, or an alertdialog popover's.
+                ById::ShowModal(_) => self.commanded("showModal", op.id()).filter(|&node| {
+                    (self.runner.kernel().node(node))
+                        .is_some_and(|n| exact_kernel::invocation::shows_modally(&n))
+                }),
+                ById::Close(_) => self.commanded("close", op.id()),
                 _ => self.find(|n| n.props.str(PropId::Id) == Some(op.id())),
             };
             let Some(node) = named else {
-                if let ById::PictureInPictureRefused(id) = op {
-                    self.runner.log(format!(
+                let refused = match op {
+                    ById::ShowModal(id) => format!(
+                        "showModal \"{id}\" refused: no dialog or alertdialog popover has that id"
+                    ),
+                    ById::PictureInPictureRefused(id) => format!(
                         "requestPictureInPicture \"{id}\" refused: no live node with that id"
-                    ));
-                }
+                    ),
+                    _ => continue,
+                };
+                self.runner.log(refused);
                 continue;
             };
             match op {
@@ -1247,9 +1257,13 @@ impl<D: DataSource> Host<D> {
             .map(|(.., modal)| *modal)
     }
 
-    /// The element an action's command names by `id`, by a button's rule
-    /// (`exact_kernel::invocation::element`).
-    fn element(&self, name: &str) -> Option<ViewId> {
+    /// The element an action's `command` names by `id`, by a button's rule
+    /// (`invocation::element`), journaling an `id` several elements carry.
+    fn commanded(&mut self, command: &str, name: &str) -> Option<ViewId> {
+        let note = exact_kernel::invocation::duplicate_note(self.runner.kernel(), command, name);
+        if let Some(note) = note {
+            self.runner.log(note);
+        }
         let kernel = self.runner.kernel();
         let key = exact_kernel::invocation::element(kernel, name)?;
         kernel.node_by_key(key).map(|node| node.id)

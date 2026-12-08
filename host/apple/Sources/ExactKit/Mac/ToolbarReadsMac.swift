@@ -33,6 +33,8 @@ struct BarReads {
     var nodes = Set<UInt32>()
     var names = Set<String>()
     package var controls = false
+    /// A name it read is carried more than once: where each sits in the tree says which one it names.
+    var ordered = false
 }
 
 /// What NavigationHost, the split, the dialogs and the sidebar decided that
@@ -121,7 +123,7 @@ extension WindowToolbarHost {
             case .destroy:
                 if !nodes.isEmpty, nodes.contains(id) { return true }
             case .children:
-                if nodes.contains(id) || op.ids.contains(where: nodes.contains) || unplaced(id) { return true }
+                if reads.ordered || nodes.contains(id) || op.ids.contains(where: nodes.contains) || unplaced(id) { return true }
             case .present:
                 // A painted face folds its nodes' presented opacity into the item's image (`MacBarFace`).
                 if op.property == "opacity", nodes.contains(id) { return true }
@@ -205,9 +207,10 @@ extension WindowToolbarHost {
             if node.kind == "control" { r.controls = true }
         }
         // Every view carrying `name` as its `id`, whether the reader takes it or not (an invocation
-        // refuses a view with no `popover`, and resolves to the lowest id): any of them can become the one.
+        // refuses a view with no `popover`, and resolves to the first in tree order): any of them can become the one.
         func named(_ name: String) {
             guard r.names.insert(name).inserted else { return }
+            if presenter.chrome.carriers(name).count > 1 { r.ordered = true }
             for id in (presenter.chrome.named[name] ?? []).sorted() { if let view = presenter.views[id] { subtree(view) } }
         }
         func subtree(_ node: NodeView) {
@@ -241,7 +244,7 @@ extension WindowToolbarHost {
         }
         for header in [header, beside].compactMap({ $0 }) { subtree(header.header) }
         for carrier in presenter.carrying("toolbarPlacement") { subtree(carrier) }
-        // The paragraphs whose runs carry a name read (`invocationElement` finds runs too): a run losing it
+        // The paragraphs whose runs carry a name read (`Presenter.named` finds runs too): a run losing it
         // is a paragraph op there. One pass over the page's runs for all the names, again if one adds a name.
         var looked = 0
         while looked < r.names.count, !presenter.inlineOwners.isEmpty {

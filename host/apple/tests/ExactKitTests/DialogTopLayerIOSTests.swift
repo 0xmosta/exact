@@ -206,7 +206,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
         let delivered = window?.hitTest(sheet.view.convert(popAt, to: window), with: nil)
         XCTAssertTrue(delivered === pop || delivered?.isDescendant(of: pop) == true, "\(String(describing: delivered))")
         read(popAt, hit: "point-pop", hits: "point-pop,painted-point")
-        p.menus.drop("point-pop")
+        p.menus.drop(pop.id)
         spin { !p.menus.inTransition }
         sheet.view.isUserInteractionEnabled = false
         XCTAssertNil(sheet.view.hitTest(outside, with: nil))

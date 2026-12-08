@@ -1,4 +1,5 @@
 import { pop, liveById, root } from "./routes.js";
+import { live } from "./lists.js";
 import { syncDocumentScrollLock } from "./scroll.js";
 import { drop, own } from "./inputs.js";
 import { knowsPopoverOpen, openPopover } from "./facts.js";
@@ -147,8 +148,16 @@ function watchAuthoredAlertDialog(dialog) {
   dialog.addEventListener("close", () => unwatchAuthoredAlertDialog(dialog), { once: true });
 }
 
+// An `id` several live elements carry (HTML forbids it; a build refuses what it can see, LLP 1021) names the first in
+// tree order, as `getElementById` takes it, and the journal says so, as on the native hosts.
+function noteShared(method, id, say) {
+  const carriers = [...document.querySelectorAll(`[id="${CSS.escape(id)}"]`)].filter(live).length;
+  if (carriers > 1) say(`${method} "${id}": ${carriers} elements have that id; it names the first in tree order`);
+}
+
 // A dialog stays in the top layer during its authored exit. Its native close then returns focus and fires the event.
 export function modalCommand(element, id, method, say) {
+  noteShared(method, id, say);
   if (element instanceof HTMLDialogElement) {
     if (method === "close") {
       if (!leaveDialog(element)) {
@@ -174,6 +183,8 @@ export function modalCommand(element, id, method, say) {
 
 // HTML's methods and source, shared by both web targets (LLP 1021 §4).
 export function popoverCommand(method, id, source, say) {
+  noteShared(method, id, say);
+  if (source != null) noteShared(`${method} source`, source, say);
   const pop = liveById(id), anchor = source == null ? null : liveById(source);
   if (!pop?.hasAttribute("popover")) {
     return say(`${method} "${id}" refused: no popover has that id`);

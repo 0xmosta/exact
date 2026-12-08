@@ -1458,3 +1458,6 @@ fn eager_popover_toggle_preserves_replacement_order_and_revalidates_after_blur()
     );
     assert_eq!(p.host().runner().slot("open"), Some(&Value::Bool(false)));
 }
+
+#[path = "top_invocation_shared_id_tests.rs"]
+mod shared_id;

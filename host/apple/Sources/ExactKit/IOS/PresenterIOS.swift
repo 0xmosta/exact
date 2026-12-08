@@ -1008,6 +1008,7 @@ package final class Presenter {
                     session?.noteAppearance(v)
                 }
             case .children:
+                chrome.place(id, op.ids)
                 if flats.isFlat(id) { if flats.adopt(id, op.ids) { return }; flats.promote(id) }
                 guard let parent = views[id] else { return }
                 placeChildren(parent, op.ids)
@@ -1064,6 +1065,7 @@ package final class Presenter {
                 if let src = views[id] ?? leaving[id]?.view, src.props["contextPopover"] != nil || src.hasInlineContextPopover { contextReferencesChanged = true }
                 #endif
                 owners.applied(op)
+                chrome.unplace(id)
                 if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
                 listRowDependencies?.forget(id)
                 views[id]?.holdGone()
@@ -1081,6 +1083,7 @@ package final class Presenter {
                 let gone = release(id) { $0.forget() }
                 if let gone, !modals.retainsRemovedView(gone), !navigation.retainsRemovedView(gone) { gone.removeFromSuperview() }
             case .roots:
+                chrome.place(roots: op.ids)
                 root.subviews.forEach { $0.removeFromSuperview() }
                 ApplyProfile.time("roots.attach") { accent.attach(op.ids.compactMap { views[UInt32($0)] }) { for r in $0 { root.addSubview(r); regrid(r) } } }
             case .frame, .content, .fieldContent:

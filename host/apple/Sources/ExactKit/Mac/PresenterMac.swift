@@ -1185,7 +1185,7 @@ package final class Presenter {
                 // a view that paints in an appearance of its own says so
                 // (LLP 1062 D4).
                 if v.style["text_color"] != color { session?.noteAppearance(v) }
-            case .children: placeChildren(op, reparented: &reparented, leaving: stage?.destroyed)
+            case .children: chrome.place(id, op.ids); placeChildren(op, reparented: &reparented, leaving: stage?.destroyed)
             case .surface:
                 if let v = views[id] { subsystemTracked.insert(id); session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
             case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
@@ -1219,6 +1219,7 @@ package final class Presenter {
             case .renew: renew(id)
             case .destroy: destroyOne(id, stage: stage, retired: &retired)
             case .roots:
+                chrome.place(roots: op.ids)
                 let children = op.ids.compactMap { views[$0] }
                 dialogs.children(root, children)
                 menus.children(root, children)

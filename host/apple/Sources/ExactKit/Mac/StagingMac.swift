@@ -40,6 +40,7 @@ extension Presenter {
             guard plan.prepared[index] else { continue }
             done += 1
             let op = plan.preparingOp(index), id = op.id
+            if op.op == .children { chrome.place(id, op.ids) } // the reveal's batch holds only what this leaves
             if op.op == .children, plan.large.contains(id) { plan.attachments.append(index); continue }
             if op.op == .children { touched(id, children: true) } else if op.op != .create { touched(id, textChanged: op.op == .props || op.op == .style) }
             switch op.op {
@@ -227,6 +228,7 @@ extension Presenter {
         retiring.reserveCapacity(retiring.count + plan.retiredPlain.count)
         for c in plan.retiredPlain {
             let id = c.id
+            chrome.unplace(id)
             guard let gone = views.removeValue(forKey: id) else { continue }
             if let bubbled { bubbled.cancel(in: gone) }
             if hasReader { session?.text.readerParagraphs.removeValue(forKey: id) }
@@ -243,6 +245,7 @@ extension Presenter {
     }
 
     func destroyOne(_ id: UInt32, stage: StagePlan?, retired: inout Set<UInt32>) {
+        chrome.unplace(id)
         elements.destroyed(id)
         blocks.destroyed(id)
         stickies.forget(id); fixedOverlay.forget(id)

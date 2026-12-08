@@ -150,7 +150,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
 
     private func live(_ node: NodeView) -> Bool { presenter?.views[node.id] === node }
     private func popover(named name: String) -> NodeView? {
-        presenter?.carrying("popover").first { $0.props["id"] == name }
+        presenter?.element(named: name).flatMap { $0.props["popover"] != nil ? $0 : nil }
     }
     private func ours(_ view: UIView) -> [UIContextMenuInteraction] {
         view.interactions.compactMap { $0 as? UIContextMenuInteraction }.filter { $0.delegate === self }

@@ -67,10 +67,66 @@ package struct Invocation {
 
 extension Presenter {
     /// What `source` invokes now, resolving names among this session's views
-    /// (the lowest id among several with one `id`, as `aria-*` references do)
-    /// and then its paragraphs' named runs.
+    /// and its paragraphs' named runs (`named`).
     package func invocation(of source: NodeView) -> Invocation? {
-        Invocation(of: source, element: invocationElement)
+        Invocation(of: source, element: named)
+    }
+
+    /// What an `id` names, as `document.getElementById` finds it (the
+    /// kernel's `invocation::element`): of the views and paragraph runs that
+    /// carry it, the first in tree order (`carriers(_:all:)`). An image in a
+    /// paragraph's text (LLP 1011.002) is a view and a run both: one element,
+    /// a view. Carriers under no root, as a leaving view is, come after the
+    /// rest, the lowest id first. An `option` and a native button's face are
+    /// drawn by their control and reach this host as neither (`option_part`
+    /// in host/apple/src), so the `id` one carries is not seen: only a shared
+    /// `id` can tell (LLP 1021 §4).
+    func named(_ name: String) -> Invocation.Named? {
+        let viewIDs = chrome.named[name] ?? [], runIDs = chrome.inlineNamed[name] ?? []
+        let view = { (id: UInt32) in self.views[id].map(Invocation.Named.view) }
+        if runIDs.isSubset(of: viewIDs), viewIDs.count < 2 { return viewIDs.first.flatMap(view) }
+        if viewIDs.isEmpty, runIDs.count == 1 { return .element }
+        guard let first = carriers(name, all: false).first ?? viewIDs.union(runIDs).min() else { return nil }
+        return viewIDs.contains(first) ? view(first) : .element
+    }
+
+    /// The views and paragraph runs under a root that carry `name` as their
+    /// `id`, in tree order (`ChromeIndex.walk`): a paragraph's runs in their
+    /// order, which places its images among its text. Only the first unless `all`.
+    private func carriers(_ name: String, all: Bool) -> [UInt32] {
+        let carriers = chrome.carriers(name), owners = Set(carriers.compactMap { inlineOwners[$0]?.owner })
+        var found: [UInt32] = [], seen = Set<UInt32>()
+        chrome.walk { id in
+            if carriers.contains(id), seen.insert(id).inserted { found.append(id) }
+            if owners.contains(id) {
+                for run in views[id]?.inlineText ?? [] where carriers.contains(run.id) && seen.insert(run.id).inserted { found.append(run.id) }
+            }
+            return !all && !found.isEmpty
+        }
+        return found
+    }
+
+    /// The view an `id` names (`named`); nil when it names a run, or nothing.
+    package func element(named name: String) -> NodeView? {
+        guard case .view(let view)? = named(name) else { return nil }
+        return view
+    }
+
+    /// The journal's line when an action's `command` names `name` and more
+    /// than one element under a root carries that `id`
+    /// (`invocation::duplicate_note`).
+    func duplicateNote(_ command: String, _ name: String) -> String? {
+        guard chrome.carriers(name).count > 1 else { return nil }
+        let count = carriers(name, all: true).count
+        return count > 1 ? "\(command) \"\(name)\": \(count) elements have that id; it names the first in tree order" : nil
+    }
+
+    /// Says in the journal which of a command's `id`s, its target's and its
+    /// `source`'s, more than one element carries (`duplicateNote`).
+    func noteSharedIDs(_ command: String, _ args: [Any]) {
+        for (index, label) in [command, "\(command) source"].enumerated() where index < args.count {
+            if let name = args[index] as? String, let note = duplicateNote(label, name) { session?.log(note) }
+        }
     }
 
     #if !os(macOS)
@@ -82,22 +138,14 @@ extension Presenter {
         }
         guard source.isButton else { return false }
         if let name = source.props["commandfor"], !name.isEmpty {
-            if invocationElement(name) != nil { return false }
+            if named(name) != nil { return false }
             if ["show-popover", "toggle-popover"].contains(source.props["command"].map(Invocation.asciiLowercased) ?? "") { return true }
         }
-        guard let name = source.props["popovertarget"], !name.isEmpty, invocationElement(name) == nil else { return false }
+        guard let name = source.props["popovertarget"], !name.isEmpty, named(name) == nil else { return false }
         return source.props["popovertargetaction"].map(Invocation.asciiLowercased) != "hide"
     }
     #endif
 
-    private func invocationElement(_ name: String) -> Invocation.Named? {
-        if let view = chrome.named[name]?.min().flatMap({ views[$0] }) { return .view(view) }
-        let run = inlineOwners.values.contains { location in
-            guard let runs = views[location.owner]?.inlineText, runs.indices.contains(location.index) else { return false }
-            return runs[location.index].props["id"] == name
-        }
-        return run ? .element : nil
-    }
 }
 
 

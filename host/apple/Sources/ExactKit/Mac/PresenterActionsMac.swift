@@ -8,7 +8,8 @@ extension Presenter {
     /// `dialog` by its id, in the session's top layer as its invoker's
     /// `command="show-modal"` puts it (DialogsMac).
     func dialogCommand(_ name: String, _ id: String) {
-        guard let dialog = carrying("tag:dialog").first(where: { $0.props["id"] == id }) else {
+        noteSharedIDs(name, [id])
+        guard let dialog = element(named: id), dialog.props["semanticTag"] == "dialog" else {
             if name == "showModal" { session?.log("showModal \(id) refused: no dialog has that id") }
             return
         }

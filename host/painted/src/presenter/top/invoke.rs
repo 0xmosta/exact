@@ -272,7 +272,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(name) = args.first().and_then(exact_plan::Value::as_str) else {
             return;
         };
-        let target = self.element(name).filter(|key| {
+        let target = self.commanded(command, name).filter(|key| {
             (self.host.kernel().node_by_key(*key))
                 .is_some_and(|n| n.props.str(PropId::Popover).is_some())
         });
@@ -283,7 +283,16 @@ impl<D: DataSource> Presenter<D> {
         };
         let source_name = args.get(1).and_then(exact_plan::Value::as_str);
         let source = source_name
-            .and_then(|name| exact_kernel::invocation::source(self.host.kernel(), name))
+            .and_then(|name| {
+                if let Some(note) = exact_kernel::invocation::duplicate_note(
+                    self.host.kernel(),
+                    &format!("{command} source"),
+                    name,
+                ) {
+                    self.host.log(note);
+                }
+                exact_kernel::invocation::source(self.host.kernel(), name)
+            })
             .and_then(|key| self.host.kernel().node_by_key(key).map(|n| n.id));
         if source_name.is_some() && source.is_none() {
             self.host
@@ -316,14 +325,22 @@ impl<D: DataSource> Presenter<D> {
         let Some(name) = args.first().and_then(exact_plan::Value::as_str) else {
             return self.host.log("showModal requires an element id");
         };
-        let target = self.element(name);
-        if target.is_some_and(|key| self.open_mode(key).is_some()) {
+        let target = self.commanded("showModal", name).filter(|key| {
+            (self.host.kernel().node_by_key(*key))
+                .is_some_and(|n| exact_kernel::invocation::shows_modally(&n))
+        });
+        let Some(target) = target else {
+            return self.host.log(format!(
+                "showModal \"{name}\" refused: no dialog or alertdialog popover has that id"
+            ));
+        };
+        if self.open_mode(target).is_some() {
             return self
                 .host
                 .log(format!("showModal \"{name}\" ignored: it is open"));
         }
         let now = self.host.now();
-        self.present(target, name, source, None, SurfaceOpen::Modal, now);
+        self.present(Some(target), name, source, None, SurfaceOpen::Modal, now);
     }
 
     /// `close(id)` from an action: the open surface, when it is that node
@@ -331,11 +348,21 @@ impl<D: DataSource> Presenter<D> {
     /// nothing to a dialog shown as a popover).
     pub(in crate::presenter) fn close_modal(&mut self, args: &[exact_plan::Value]) {
         let name = args.first().and_then(exact_plan::Value::as_str);
-        let target = name.and_then(|name| self.element(name));
+        let target = name.and_then(|name| self.commanded("close", name));
         if let Some(key) = target.filter(|key| self.open_mode(*key) == Some(true)) {
             let now = self.host.now();
             self.close_target(key, now);
         }
+    }
+
+    /// The element an action's `command` names by `id` ([`Self::element`]).
+    /// An `id` more than one element carries is said in the journal.
+    fn commanded(&mut self, command: &str, name: &str) -> Option<NodeKey> {
+        let note = exact_kernel::invocation::duplicate_note(self.host.kernel(), command, name);
+        if let Some(note) = note {
+            self.host.log(note);
+        }
+        self.element(name)
     }
 
     /// A finger held still at (`x`, `y`) for the platform's long-press
