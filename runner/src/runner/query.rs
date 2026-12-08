@@ -3,7 +3,8 @@
 
 use super::{lines, DataError, DataSource, Runner, RunnerError};
 use crate::request::Answer;
-use exact_plan::Value;
+use crate::vm::{self, Env, Frame};
+use exact_plan::{Code, Value};
 
 /// Every executor must be able to carry an argument (LLP 1027 D2).
 pub(super) fn check_arguments(name: &str, args: &[Value]) -> Result<(), RunnerError> {
@@ -45,6 +46,59 @@ pub(super) struct Churn {
 }
 
 impl<D: DataSource> Runner<D> {
+    pub(super) fn env<'a>(&'a self, params: &'a [Value], frames: &'a [Frame]) -> Env<'a> {
+        Env {
+            plan: &self.plan,
+            strings: &self.strings,
+            router: self.router.as_deref(),
+            traversal: None,
+            lists: self.links.lists,
+            format: self.links.format,
+            #[cfg(not(target_arch = "wasm32"))]
+            fold_accents: self.links.fold_accents,
+            geometry: None,
+            slots: &self.slots,
+            derives: &self.derives,
+            resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.value,
+            ),
+            params,
+            frames,
+            now_ms: self.now_ms,
+            pending_resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.pending,
+            ),
+            current_resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.current,
+            ),
+            failed_resources: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.failed_args,
+            ),
+            failed_why: crate::vm::Column::rows(
+                &self.resources[..self.plan.resources.len()],
+                |row| &row.failed_why,
+            ),
+            pending_mutations: &self.pending_mut,
+            failed_mutations: &self.failed_mut,
+            store_dependent_derives: &[],
+            store_dependent_resources: (&[]).into(),
+        }
+    }
+
+    pub(super) fn eval(
+        &self,
+        code: Code,
+        params: &[Value],
+        frames: &[Frame],
+    ) -> Result<Value, RunnerError> {
+        let env = self.env(params, frames);
+        Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
+    }
+
     /// Invalid options deferred until launch, once per resource and explanation.
     pub fn bake_warnings(&self) -> &[String] {
         &self.bake_warnings

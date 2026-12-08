@@ -18,6 +18,8 @@ mod exit;
 mod overrun;
 mod passwords;
 mod polls;
+// Transactional `prefer` across all groups and refusal sites.
+mod prefer;
 // A canvas input's samples across a seek.
 mod sensors;
 // A button's declared chord, pressed before the focus's key handlers.

@@ -82,7 +82,7 @@ impl<D: DataSource> Runner<D> {
         // this one (LLP 1133.010 D5); a refused commit puts it back.
         self.adopt_presence();
         debug_assert!(self.pending_forgets.is_empty());
-        Checkpoint {
+        let checkpoint = Checkpoint {
             store,
             persist_rest: self.persist_rest.clone(),
             slots: self.slots.clone(),
@@ -125,7 +125,9 @@ impl<D: DataSource> Runner<D> {
             refused_args: self.refused_saved(),
             letting: self.letting_len(),
             send_undo: self.send_undo.len(),
-        }
+        };
+        self.install_held();
+        checkpoint
     }
 
     /// After a commit: journal the store's writes if it stood; otherwise

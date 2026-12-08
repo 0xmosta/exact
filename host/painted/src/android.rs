@@ -422,17 +422,27 @@ fn release_pages_of(at: *const c_void) -> usize {
     released
 }
 
-/// The app's loaded libraries (the GPU module, LLP 1009, and the development
-/// bake), each by an address inside it. Their read-only pages go too.
+/// The app's loaded libraries (the GPU modules, LLP 1009, and the development
+/// bake), each by an address inside it, once for each time it was opened.
+/// Their read-only pages go too.
 static MODULES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
-/// `at`'s library is the app's and stays loaded: [`release_library_pages`]
-/// lets go of its pages too.
+/// `at`'s library is the app's: [`release_library_pages`] lets go of its
+/// pages too, until [`release_module_pages_no_more`].
 pub fn release_module_pages_too(at: *const c_void) {
     MODULES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(at as usize);
+}
+
+/// `at`'s library, registered by [`release_module_pages_too`], is about to
+/// close: [`release_library_pages`], which holds the same lock while it reads
+/// each library's headers, reads it no more.
+pub fn release_module_pages_no_more(at: *const c_void) {
+    let mut modules = MODULES.lock().unwrap_or_else(|e| e.into_inner());
+    let k = modules.iter().position(|&m| m == at as usize);
+    modules.swap_remove(k.expect("a library registered before it closes"));
 }
 
 /// [`release_pages_of`] this library and the modules registered with

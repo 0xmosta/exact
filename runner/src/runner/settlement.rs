@@ -612,12 +612,14 @@ impl<D: DataSource> Runner<D> {
                         // arguments it wants, while the boot holds the page's
                         // answers, as a declared resource does (LLP
                         // 1035.005.004 D8). Its ask is dropped: a closed gate
-                        // asks nothing.
+                        // asks nothing. One a host's held geometry brings back
+                        // sleeps on its held state.
                         let paged = (want.as_ref())
                             .filter(|_| states[i].is_none())
                             .and_then(|w| self.seed_member(i, &w.args, &mut Vec::new()));
                         self.forget_deferred(i);
-                        let state = match states[i].take().or(paged) {
+                        let kept = states[i].take().or(paged).or_else(|| self.held_state(i));
+                        let state = match kept {
                             Some(s) => s.sleeping(),
                             None => {
                                 let Some(v) = self.placeholder(i, &row, &resources) else {
@@ -735,9 +737,11 @@ impl<D: DataSource> Runner<D> {
                     // @ref LLP 1048.000 D6 — give an element that a boot from
                     // a page makes the page's answer at its arguments, and
                     // what it read, to which its arguments' provenance below
-                    // adds, as to a declared resource's.
+                    // adds, as to a declared resource's; and one a host's held
+                    // geometry brings back its held state (`measured.rs`).
                     if states[i].is_none() {
-                        states[i] = self.seed_member(i, &args, &mut force);
+                        let seeded = self.seed_member(i, &args, &mut force);
+                        states[i] = seeded.or_else(|| self.held_state(i));
                     }
                     // Store provenance follows the values used to form a
                     // resource query, including through derives. Such a

@@ -55,6 +55,8 @@ pub use intersect::Intersection;
 pub use shown::BlockPlacement;
 mod box_resize;
 mod geometry_facts;
+mod measured;
+pub use measured::Measured;
 mod resize;
 pub use resize::{ResizeRect, UNDELIVERED as RESIZE_UNDELIVERED};
 mod held;
@@ -194,11 +196,11 @@ mod writes;
 use crate::instance::{Ids, InstanceError, InstanceStep, SurfaceUpdate, Tree, Update};
 use crate::request::{Answer, Dispatch, Outcome, Request, RequestClass, RequestOut};
 use crate::store::{Store, StoreWrite};
-use crate::vm::{self, Env, Frame, RowSlots};
+use crate::vm::{self, Frame, RowSlots};
 pub use carry::Carried;
 pub use checkpoint::Checkpoint;
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
-use exact_plan::{ActionsId, Code, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
+use exact_plan::{ActionsId, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
 pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
@@ -1441,52 +1443,6 @@ impl<D: DataSource> Runner<D> {
     /// [`RunnerError::Poisoned`]).
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
-    }
-    fn env<'a>(&'a self, params: &'a [Value], frames: &'a [Frame]) -> Env<'a> {
-        Env {
-            plan: &self.plan,
-            strings: &self.strings,
-            router: self.router.as_deref(),
-            traversal: None,
-            lists: self.links.lists,
-            format: self.links.format,
-            #[cfg(not(target_arch = "wasm32"))]
-            fold_accents: self.links.fold_accents,
-            geometry: None,
-            slots: &self.slots,
-            derives: &self.derives,
-            resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.value,
-            ),
-            params,
-            frames,
-            now_ms: self.now_ms,
-            pending_resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.pending,
-            ),
-            current_resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.current,
-            ),
-            failed_resources: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.failed_args,
-            ),
-            failed_why: crate::vm::Column::rows(
-                &self.resources[..self.plan.resources.len()],
-                |row| &row.failed_why,
-            ),
-            pending_mutations: &self.pending_mut,
-            failed_mutations: &self.failed_mut,
-            store_dependent_derives: &[],
-            store_dependent_resources: (&[]).into(),
-        }
-    }
-    fn eval(&self, code: Code, params: &[Value], frames: &[Frame]) -> Result<Value, RunnerError> {
-        let env = self.env(params, frames);
-        Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
     }
     /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
     pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {

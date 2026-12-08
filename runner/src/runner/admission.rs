@@ -10,13 +10,15 @@ impl<D: DataSource> Runner<D> {
     /// runner (LLP 1030 D7). A refusal puts the store, the slots, and every
     /// settled resource back as they were, and fails what was owed an ask
     /// ([`Runner::commit_again`]). `None` when the list is empty — there
-    /// was nothing to ask.
+    /// was nothing to ask — unless a host putting its facts back holds a
+    /// geometry row that shows another state ([`Runner::hold_measured`]),
+    /// which this commit settles.
     pub(super) fn recommit(
         &mut self,
         which: Vec<usize>,
         what: &str,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        if which.is_empty() {
+        if which.is_empty() && !self.hold_moves_geometry() {
             return Ok(None);
         }
         self.commit_again(which, what).map(Some)
