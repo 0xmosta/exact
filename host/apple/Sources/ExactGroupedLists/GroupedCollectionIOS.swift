@@ -59,6 +59,27 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         if let list = reorderList, !list.proposedMove { list.drop(in: list.source.snapshot()) }
     }
     #endif
+    /// Guards re-entrant `bounds` writes caused by shrinking `super.contentSize.width` ahead of narrower bounds.
+    private var shrinkingContentWidth = false
+    /// A grouped list scrolls only vertically: when its width narrows (via `frame` or `bounds`) before layout updates
+    /// `contentSize.width`, UIKit's automatic inset adjustment treats the horizontal axis as scrollable, turning a
+    /// disappearing horizontal safe area (such as a split sidebar) into a sideways offset jump and animated bounce-back
+    /// during `layoutSubviews` (`UITableView` shrinks `contentSize.width` with width here; iOS 27.1).
+    private func shrinkContentWidthIfNeeded(to nextWidth: CGFloat) {
+        guard !shrinkingContentWidth, nextWidth < super.bounds.width else { return }
+        let width = max(0, nextWidth - max(0, super.contentInset.left) - max(0, super.contentInset.right))
+        guard width < super.contentSize.width else { return }
+        shrinkingContentWidth = true
+        defer { shrinkingContentWidth = false }
+        UIView.performWithoutAnimation { super.contentSize.width = width }
+    }
+    override var frame: CGRect {
+        get { super.frame }
+        set {
+            shrinkContentWidthIfNeeded(to: newValue.width)
+            super.frame = newValue
+        }
+    }
     /// The offset, which UIKit itself also sets (keeping the list at its
     /// start as a safe area reaches it and insets it): inside an animation
     /// UIKit has open it moves only if the last frame showed the list's node,
@@ -67,9 +88,13 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         get { super.bounds }
         set {
             // An offset given since the layout dropped its heights, by a reader or a write, is the one kept
-            if heldOffset != nil, !laying, newValue.origin != super.bounds.origin { heldOffset = newValue.origin }
-            guard Presenter.animationMayBeOpen, let node = owner, let presenter = node.presenter else { return super.bounds = newValue }
-            presenter.moveOrPlace(node) { super.bounds = newValue }
+            if heldOffset != nil, !laying, !shrinkingContentWidth, newValue.origin != super.bounds.origin { heldOffset = newValue.origin }
+            func apply() {
+                shrinkContentWidthIfNeeded(to: newValue.width)
+                super.bounds = newValue
+            }
+            guard Presenter.animationMayBeOpen, let node = owner, let presenter = node.presenter else { return apply() }
+            presenter.moveOrPlace(node, apply)
         }
     }
     /// The list's node, which the collection is the scroll view of.
