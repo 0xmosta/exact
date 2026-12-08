@@ -47,6 +47,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// author did not ask for: it does not keep a later autofocus off
     /// (Accessibility). Tab and `focus(id)` clear it (`chooseFocus`).
     package var focusedBySurfaceTouch = false
+    /// Cached `safe-area-bar: region` flag (`ScrollportBarsIOS.swift`).
+    package internal(set) var isRegionBar = false
     /// A native swipe row's scroll container (`swipeContent`, LLP 1008 §9)
     /// waits for its UIScrollView. UIKit's swipe cell, not the scroll, takes
     /// the row's touches (`SwipeActionsHost`), and a closed row's content
@@ -140,6 +142,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 Self.textTemplateEpoch &+= 1
             }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
+            if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
             var f: UInt8 = 0
@@ -697,6 +700,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     deinit {
         if clipboardListening { presenter?.clipboardHandlerCount -= 1 }
+        if isRegionBar { Self.releaseRegionBar() }
     }
 
     init(id: UInt32, kind: String, presenter: Presenter) {
@@ -980,7 +984,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             let box = surface?.frame ?? ownBox
             let outsideX = point.x < box.minX - outset.left || point.x > box.maxX + outset.right
             let outsideY = point.y < box.minY - outset.top || point.y > box.maxY + outset.bottom
-            if (outsideX || outsideY), let hit = hitRegionBars(at: point, with: event) { return hit }
+            if Self.regionBars > 0, (outsideX || outsideY), let hit = hitRegionBars(at: point, with: event) { return hit }
             if outsideX && (style["overflow_x"]?.string ?? "visible") != "visible" { return nil }
             if outsideY && (style["overflow_y"]?.string ?? "visible") != "visible" { return nil }
             let svgHits = kind == "svg" && presenter?.svg?.hits(id, at: point) == true

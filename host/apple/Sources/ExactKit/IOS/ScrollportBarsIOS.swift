@@ -31,7 +31,9 @@ package final class ScrollportHolder: UIView {
         if self.point(inside: point, with: event) {
             return NodeView.hitChildren(in: self, at: point, with: event)
         }
-        for bar in bars.reversed().compactMap(\.view) where bar.isRegionBar {
+        guard NodeView.regionBars > 0 else { return nil }
+        for entry in bars.reversed() {
+            guard let bar = entry.view, bar.isRegionBar else { continue }
             if let hit = bar.hitTest(convert(point, to: bar), with: event) { return hit }
         }
         return nil
@@ -116,16 +118,56 @@ package enum ScrollportBars {
 }
 
 extension NodeView {
-    /// Whether this box is a D12 `region` bar placed in its owner's native bar layout region.
-    package var isRegionBar: Bool {
-        style["safe_area_bar"]?.string?.split(separator: " ").contains("region") == true
+    /// Live `NodeView`s whose `safe_area_bar` style includes `region`.
+    /// Owned by the main thread; off-main `deinit` dispatches its decrement there.
+    package internal(set) static var regionBars = 0
+    #if DEBUG
+    static var regionBarHitWalksForTests = 0
+    #endif
+
+    private static func styleIsRegionBar(_ value: BatchValue?) -> Bool {
+        guard let raw = value?.string else { return false }
+        return raw == "region" || raw.split(separator: " ").contains("region")
+    }
+
+    private static func decrementRegionBars() {
+        assert(regionBars > 0)
+        if regionBars > 0 { regionBars -= 1 }
+    }
+
+    func syncRegionBar() {
+        assert(Thread.isMainThread)
+        let next = Self.styleIsRegionBar(style["safe_area_bar"])
+        guard next != isRegionBar else { return }
+        isRegionBar = next
+        if next {
+            Self.regionBars += 1
+        } else {
+            Self.decrementRegionBars()
+        }
+        if let holder = superview as? ScrollportHolder {
+            holder.clipsToBounds = !holder.bars.contains { $0.view?.isRegionBar == true }
+        }
+    }
+
+    nonisolated static func releaseRegionBar() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { decrementRegionBars() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { decrementRegionBars() } }
+        }
     }
 
     /// Hit-tests direct D12 `region` bar children when a touch falls outside this box's border box.
     package func hitRegionBars(at point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard Self.regionBars > 0 else { return nil }
+        #if DEBUG
+        Self.regionBarHitWalksForTests += 1
+        #endif
         if let holder = scrollportHolder, !holder.isHidden, holder.isUserInteractionEnabled {
             let p = convert(point, to: holder)
-            for bar in holder.bars.reversed().compactMap(\.view) where bar.isRegionBar {
+            for entry in holder.bars.reversed() {
+                guard let bar = entry.view, bar.isRegionBar else { continue }
                 if let hit = bar.hitTest(holder.convert(p, to: bar), with: event) { return hit }
             }
         }

@@ -738,6 +738,8 @@ extension NodeView {
         // `glassGroupAuto` with it: a row recycled onto a numeric group must
         // not report the old one's `auto` (LLP 1053.000.000.000).
         if glassGroupView != nil { props["glassGroup"] = nil; props["glassGroupAuto"] = nil; syncGlassGroup() }
+        // A parked view must not keep `NodeView.regionBars` above zero.
+        if isRegionBar { style["safe_area_bar"] = nil }
         #if os(iOS)
         if portalRelay != nil { props["declaredParent"] = nil; syncPortalRelay() }
         #endif
