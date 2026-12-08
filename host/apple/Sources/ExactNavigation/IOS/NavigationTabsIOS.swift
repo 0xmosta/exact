@@ -1092,10 +1092,11 @@ extension NavigationHost {
         measuredTablist = nil
     }
 
-    /// After a batch: the projection, unless the batch only moved a list's
-    /// rows and nothing is owed; then what presentations inherit, the
-    /// authored tablist's covers, and, while the tab bar shows an accessory or
-    /// the tablist names one, its pass once the batch ends.
+    /// After a batch: the projection, unless the batch changed nothing it
+    /// reads (`classifyListRows`) and nothing is owed; then what
+    /// presentations inherit, the authored tablist's covers, and, while the
+    /// tab bar shows an accessory or the tablist names one, its pass once the
+    /// batch ends.
     func batchApplied(_ batch: Batch, rowsOnly: Bool) {
         if !rowsOnly || syncOwed { sync(batch) }
         else if batch.ops.isEmpty, !leaveToTabsChange({ $0.layout = true }) {

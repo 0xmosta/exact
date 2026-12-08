@@ -466,7 +466,7 @@ final class NavigationBackIOSTests: XCTestCase {
         XCTAssertEqual(home.navigationItem.backButtonTitle, unauthored, "Back title does not come from Photo")
         XCTAssertNil(navHost.backButtonBar(photo), "Photo is not aimed as UIKit's Back button")
         XCTAssertNotNil(navHost.barButtonItem(photo), "Photo resolves to its own bar button item")
-        XCTAssertNil(ListRowDependencies(session.presenter, scrolls: []).back)
+        XCTAssertNil(ListRowDependencies(session.presenter, routeTargets: []).back)
         XCTAssertFalse(try XCTUnwrap(HeaderShape.bar(of: detail.node, back: "", backIsUIKits: true)).authoredBack)
 
         // Tapping Photo through the agent hits its own bar item and increments `zooms` without popping.

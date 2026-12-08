@@ -865,7 +865,7 @@ package final class Presenter {
         groupedLists?.prepare(batch.ops)
         prepareContexts(batch)
         modals.prepare(batch)
-        navigation.prepare(batch)
+        navigation.prepare(batch, rowsOnly: rowsOnly)
         anchorChanges.reset()
         let capturedScrolls = !rowFill
         if capturedScrolls && !scrollers.isEmpty {

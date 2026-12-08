@@ -307,13 +307,19 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         } else {
             dropHeldValue()
             field?.toldText = nil
-            if differs {
-                writeBarText(query)
-                // A write of the text the binding had reaches a closed bar after the bar's projection applied its
-                // hiding (`valueWritten`)
-                if !controller.isActive, !controller.isBeingPresented, !controller.isBeingDismissed { applyHiding() }
-            }
+            if differs { writeBarText(query) }
+            // No projection follows a write the bar takes itself (`valueWritten`), and a write may drop a held value
+            // the hiding read.
+            applyClosedHiding()
         }
+    }
+
+    /// A closed bar hides on scroll by the text it shows (`applyHiding`), so each change to that text applies it: the
+    /// person's edit, which the app may hear without writing the field's value, and the app's write. An open bar's
+    /// hiding is applied as it closes.
+    private func applyClosedHiding() {
+        guard !dismissing, !controller.isActive, !controller.isBeingPresented, !controller.isBeingDismissed else { return }
+        applyHiding()
     }
 
     /// The text the bar holds: what it shows, or the value it owes over marked text.
@@ -778,6 +784,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         field.typedText(text)
         #if os(iOS)
         flushOwedValue()
+        applyClosedHiding()
         #endif
         field.applyFieldDirection() // a `direction` that came while it composed (LLP 1001 §1)
     }

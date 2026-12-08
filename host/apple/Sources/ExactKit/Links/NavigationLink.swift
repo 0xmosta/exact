@@ -382,7 +382,7 @@ package struct BarLayoutBox {
 /// scroll-to-top; `resolveStatusBar` and the final focus flush close it.
 package protocol NavigationHosting: AnyObject {
     // Lifecycle.
-    func prepare(_ batch: Batch)
+    func prepare(_ batch: Batch, rowsOnly: Bool)
     func installInitialOwner(_ batch: Batch)
     var syncOwed: Bool { get }
     func batchApplied(_ batch: Batch, rowsOnly: Bool)
@@ -775,7 +775,7 @@ package final class NoNavigation: NavigationHosting {
 
     package init(_ presenter: Presenter) { self.presenter = presenter }
 
-    package func prepare(_ batch: Batch) { presenter.elements.checkOwned() }
+    package func prepare(_ batch: Batch, rowsOnly: Bool) { presenter.elements.checkOwned() }
     /// The first frame's projection finds no route and resets, as a sync does.
     package func installInitialOwner(_ batch: Batch) {
         guard !syncing, presenter.session?.view?.window != nil else { return }

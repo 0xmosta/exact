@@ -216,9 +216,9 @@ extension NavigationHost {
         }
     }
 
-    func prepare(_ batch: Batch) {
+    func prepare(_ batch: Batch, rowsOnly: Bool) {
         #if os(iOS)
-        split?.pairedSearch?.results?.prepare(batch)
+        if !rowsOnly || syncOwed { split?.pairedSearch?.results?.readFocus() }
         #endif
         checkOwned()
         presenter.elements.checkOwned()
