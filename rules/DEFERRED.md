@@ -1907,13 +1907,19 @@ reading. Nothing that isn't HTML is added by it.
   with required `label` and optional CSS `backgroundColor`/`color`/
   `borderColor`/`selected` supporting `light-dark()`) and marker stacking
   (`MapMarker.zIndex`) across Web, Apple (iOS/macOS/tvOS), and Android.
-  Arbitrary Contract-subtree marker views (LLP 1133.021 §11) and
-  `MapMarker.image` + `anchor` stay refused/deferred.
+  Arbitrary Contract-subtree marker views (LLP 1133.021 §11) stay refused.
   **Expanded (Charlie, 2026-12-05, #3305; LLP 1133.021 D4–D5):** `exact-map`
   accepts `apple.mapType` (`standard`, `satellite`, `hybrid`, `mutedStandard`)
-  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS, and
+  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS,
   `android.mapType` (`normal`, `satellite`, `hybrid`, `terrain`) and
-  `android.mapId` (creation-time Google Cloud map ID) on Android.
+  `android.mapId` (creation-time Google Cloud map ID) on Android, and
+  `MapMarker.image` (`MapMarkerImage` with app `assets/` `src`, required
+  `width`/`height` in `1..128` CSS px, optional `anchor: MapMarkerAnchor(x, y)`
+  defaulting to `(0.5, 1.0)`, and optional `selected` asset path with `1.06×`
+  scale fallback about the anchor; `image` wins over `badge`, and a missing
+  image draws the platform's default marker) across Apple, Android and web.
+  Tinting, rotation, clustering, remote marker image URLs and Contract subtrees
+  as markers stay out.
 - **Expanded (Charlie, 2026-10-26, "Accept r5, services first
   (Recommended)", waived; LLP 1133.033 §13 question 9):** a foreground
   service the host keeps on Android, claimed by a package for a capture
