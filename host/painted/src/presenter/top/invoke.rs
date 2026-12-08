@@ -283,7 +283,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let source_name = args.get(1).and_then(exact_plan::Value::as_str);
         let source = source_name
-            .and_then(|name| self.element(name))
+            .and_then(|name| exact_kernel::invocation::source(self.host.kernel(), name))
             .and_then(|key| self.host.kernel().node_by_key(key).map(|n| n.id));
         if source_name.is_some() && source.is_none() {
             self.host
@@ -498,7 +498,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// A popover's inset anchor point from its authored `left` or `top` (LLP 1021 D2).
-    pub(super) fn popover_inset_point(
+    pub(in crate::presenter) fn popover_inset_point(
         &self,
         target: Option<NodeKey>,
         modal: bool,
@@ -513,12 +513,16 @@ impl<D: DataSource> Presenter<D> {
     /// Dispatch `toggle` (`closed` -> `open`, preserving any queued `old_open`)
     /// before reading a popover's shape when it currently has no rows (e.g. rows
     /// guarded by `if open` mounted by its own `toggle` handler), matching HTML
-    /// and iOS pull-down menus (#1877). Closes any other open surface first and
-    /// delivers its close toggle so replacement ordering is preserved.
+    /// and iOS pull-down menus (#1877), or when its author painted it, where
+    /// what the handler leaves decides between a card and a menu. With
+    /// `replace`, a popover that is not `manual` first closes the open surface
+    /// it would replace and delivers that close toggle, so replacement
+    /// ordering is preserved.
     pub(super) fn eager_open_popover_toggle(
         &mut self,
         target: Option<NodeKey>,
         invoker: Option<ViewId>,
+        replace: bool,
         now_ms: f64,
     ) -> (bool, Option<NodeKey>) {
         let Some(key) = target else {
@@ -539,10 +543,11 @@ impl<D: DataSource> Presenter<D> {
         if !listens {
             return (false, None);
         }
-        let replaces = self.host.kernel().node_by_key(key).is_some_and(|n| {
-            exact_kernel::PopoverKind::of(&n) == Some(exact_kernel::PopoverKind::Auto)
-                && !self.opens_in_hint_stack(n.id, key, invoker)
-        });
+        let replaces = replace
+            && self.host.kernel().node_by_key(key).is_some_and(|n| {
+                exact_kernel::PopoverKind::of(&n) == Some(exact_kernel::PopoverKind::Auto)
+                    && !self.opens_in_hint_stack(n.id, key, invoker)
+            });
         let replaced_restore =
             if replaces && (self.shape_surface_open() || self.dismissible_alert().is_some()) {
                 let restore = self.replace_surface(invoker, now_ms);
@@ -651,12 +656,12 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         target: Option<NodeKey>,
         name: &str,
-        (invoker, point): (Option<ViewId>, Option<(f32, f32)>),
+        (source, point): (Option<NodeKey>, Option<(f32, f32)>),
         modal: bool,
         now_ms: f64,
         (toggled, replaced): (bool, Option<NodeKey>),
     ) -> bool {
-        let opened = self.alert_present(target, name, invoker, point, modal, now_ms);
+        let opened = self.alert_present(target, name, source, point, modal, now_ms);
         if let (true, Some(r)) = (opened, replaced) {
             if let Some(a) = self.alerts.iter_mut().find(|a| Some(a.key) == target) {
                 a.restore = Some(r);
@@ -666,6 +671,17 @@ impl<D: DataSource> Presenter<D> {
             self.settle_eager_toggle(target, opened);
         }
         opened
+    }
+
+    /// Whether an alert or a modal dialog is open on a windowed shell without
+    /// overlays (Android), where a painted popover does not open over it and
+    /// only an opening menu replaces it (LLP 1035.001 D11).
+    pub(super) fn windowed_modal_open(&self) -> bool {
+        let shell = self.top.open.as_ref();
+        !self.top.overlay.enabled
+            && self.has_windows()
+            && (self.alert_inert()
+                || shell.is_some_and(|o| o.modal || o.kind == super::SurfaceKind::Alert))
     }
 
     /// Finish presenting a shell surface: step remote/desktop alerts, settle or

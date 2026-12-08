@@ -149,15 +149,24 @@ impl Invocation {
 pub fn element(kernel: &Kernel, name: &str) -> Option<NodeKey> {
     match named(kernel, name)? {
         Named::View(node) => Some(node.key),
-        Named::Run => None,
+        Named::Run(_) => None,
     }
 }
 
-/// What an `id` names: a view, or a run of a paragraph, an element no
-/// command acts on (the Apple hosts fold runs into their paragraph's text).
+/// The element a popover's `source` names by `id`, including an inline run of a
+/// paragraph (`text` inside `text`). Among duplicates, a view still wins over a
+/// run, then the lowest node id, matching [`element`].
+pub fn source(kernel: &Kernel, name: &str) -> Option<NodeKey> {
+    match named(kernel, name)? {
+        Named::View(node) | Named::Run(node) => Some(node.key),
+    }
+}
+
+/// What an `id` names: a view, or a run of a paragraph (accepted as a popover
+/// `source`, refused as a command target).
 enum Named<'a> {
     View(NodeRef<'a>),
-    Run,
+    Run(NodeRef<'a>),
 }
 
 /// The element an `id` names: among several, a view before an inline run
@@ -178,5 +187,9 @@ fn named<'a>(kernel: &'a Kernel, name: &str) -> Option<Named<'a>> {
         .filter_map(|key| kernel.node_by_key(key))
         .map(|node| (run(&node), node))
         .min_by_key(|(run, node)| (*run, node.id))?;
-    Some(if run { Named::Run } else { Named::View(node) })
+    Some(if run {
+        Named::Run(node)
+    } else {
+        Named::View(node)
+    })
 }

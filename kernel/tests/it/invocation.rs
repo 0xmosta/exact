@@ -135,6 +135,25 @@ fn a_button_invokes_what_the_shared_table_says() {
             "{why}: a menu"
         );
     }
+
+    // `source` admits inline runs while `element` still refuses them, and prefers
+    // a view over a run when both share an id (`fixtures/invocation.tsv`: run 21
+    // and element 23 share `id=ra`; run 22 alone has `id=ronly`).
+    let resolved =
+        |key: Option<exact_kernel::NodeKey>| key.and_then(|k| kernel.node_by_key(k)).map(|n| n.id);
+    assert_eq!(exact_kernel::invocation::element(&kernel, "ronly"), None);
+    assert_eq!(
+        resolved(exact_kernel::invocation::source(&kernel, "ronly")),
+        Some(22)
+    );
+    assert_eq!(
+        resolved(exact_kernel::invocation::element(&kernel, "ra")),
+        Some(23)
+    );
+    assert_eq!(
+        resolved(exact_kernel::invocation::source(&kernel, "ra")),
+        Some(23)
+    );
 }
 
 #[test]

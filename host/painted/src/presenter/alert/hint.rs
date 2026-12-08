@@ -321,7 +321,7 @@ impl<D: DataSource> Presenter<D> {
             |p, a| {
                 a.serial > above
                     && p.alert_stack(a) == Some(PopoverKind::Hint)
-                    && owned(p, a.key, a.hint_owner, a.invoker)
+                    && owned(p, a.key, a.hint_owner, p.invoker_id(a))
             },
             now,
         );

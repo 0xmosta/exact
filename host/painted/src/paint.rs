@@ -276,6 +276,7 @@ pub struct Painter {
     /// Module replies from a replaced kernel must not name its new allocations.
     pub(crate) native_session: u64,
     pub(crate) split: Option<crate::presenter::split::Split>,
+    pub(crate) unculled_geometry: bool,
     pub(crate) window_canvas: Option<ViewId>,
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
@@ -475,6 +476,7 @@ impl Painter {
         Painter {
             native_session: native::new_session(),
             split: None,
+            unculled_geometry: false,
             window_canvas: None,
             gpu_canvases: Default::default(),
             media: Default::default(),
@@ -948,8 +950,7 @@ impl Painter {
         let hit_start = walk.boxes.len();
         walk.boxes.push(PaintedBox {
             baseline: None,
-            text_origin: (node.node_type == NodeType::Text)
-                .then(|| grid::paint_origin((node.frame.x, node.frame.y), offset)),
+            text_origin: None,
             editing: None,
             editing_fit: None,
             rounded_border: None,
@@ -1031,8 +1032,8 @@ impl Painter {
             None => shape::shown_clip(walk.scene, &node, sw, sh),
         };
         let clip_ts = ts.pre_translate(sx, sy);
-        // A clip that draws no area clips the whole box (CSS Masking 1 §5)
-        let hidden = css.draws_nothing();
+        // A clip that draws no area clips the whole box (CSS Masking 1 §5); anchor probes still walk it.
+        let hidden = !self.unculled_geometry && css.draws_nothing();
         let path_clip = !hidden && css.has_path() && self.backend.push_css_clip(&css, clip_ts);
         let pushed_block = walk.fixed.push_block(
             walk.scene.kernel,
@@ -1159,11 +1160,20 @@ impl Painter {
             let focused = walk.scene.focus == Some(node.id);
             self.pressable(node, &surface.outer, focused, ts);
         }
-        let outer = geometry.outer;
-        let content = geometry.content;
+        let (outer, content) = (geometry.outer, geometry.content);
         // Clipped by this box when its overflow is not visible: its children,
         // and a text's own lines (CSS Overflow 3 §3).
         let (ox, oy) = effective_overflow(node);
+        // `clip` clips without being a scroll container (CSS Overflow 3 §3).
+        let scrolls = !matches!(ox, Overflow::Visible | Overflow::Clip)
+            || !matches!(oy, Overflow::Visible | Overflow::Clip);
+        let (sx, sy) = if scrolls {
+            let scroll = walk.scene.scroll.get(&node.id).copied().unwrap_or_default();
+            grid::scroll_offset(scroll, self.grid())
+        } else {
+            (0.0, 0.0)
+        };
+        let child_offset = (offset.0 + sx, offset.1 + sy);
         // A claimed scroller's scrollport reaches with it; its decoration keeps its box (LLP 1123 D13)
         let port = Shape {
             rect: shown.port_reached(surface.outer.rect),
@@ -1179,13 +1189,16 @@ impl Painter {
                 self.record_boxless_audio(node);
             }
             NodeType::Text => {
+                let origin = grid::paint_origin((node.frame.x, node.frame.y), child_offset);
+                walk.boxes[owner].text_origin = Some(origin);
                 if let Some(clip) = &clip {
                     self.backend.push_clip(clip, ts);
                 }
                 let clips = (clip.as_ref(), clip_rect);
                 let placement = fragments::TextPlacement {
                     rect,
-                    origin: walk.boxes[owner].text_origin.unwrap(),
+                    origin,
+                    scroll: (sx as f32, sy as f32),
                     transform: ts,
                 };
                 let baseline = self.text_node(walk, node, &paint, &geometry, placement, clips);
@@ -1356,18 +1369,9 @@ impl Painter {
                 None => own,
             });
         }
-        // `clip` clips without being a scroll container (CSS Overflow 3 §3).
-        let scrolls = !matches!(ox, Overflow::Visible | Overflow::Clip)
-            || !matches!(oy, Overflow::Visible | Overflow::Clip);
-        let child_offset = if scrolls {
-            let grid = self.grid();
-            walk.scroll_grids.push((node.id, grid));
-            let scroll = walk.scene.scroll.get(&node.id).copied().unwrap_or_default();
-            let (sx, sy) = grid::scroll_offset(scroll, grid);
-            (offset.0 + sx, offset.1 + sy)
-        } else {
-            offset
-        };
+        if scrolls {
+            walk.scroll_grids.push((node.id, self.grid()));
+        }
         if paints_self {
             self.alert_title(walk, node, ts, child_offset);
         }

@@ -690,6 +690,8 @@ impl Painter {
         // replayed at another offset would not follow.
         self.rows.active
             && (self.rows.refer.is_some() || self.backend.rows() || self.backend.geometry_rows())
+            && node.node_type.can_hold_children()
+            && node.node_type.lays_out_children()
             && (scrolls(y) || self.rows_wrapper(node.key))
             && zoom::range(node).is_none()
     }

@@ -1025,20 +1025,6 @@ impl<'a> Replay<'a> {
                     if !finite {
                         return Err("nonfinite content paint geometry".into());
                     }
-                    if let Payload::Text(p, ..) = &n.payload {
-                        let query_transform = Transform::from_scale(scale, scale)
-                            .pre_concat(transform)
-                            .pre_scale(1. / scale, 1. / scale);
-                        if !p.prepared_ink_supports((c.0, c.1), scale, query_transform, device_clip)
-                        {
-                            return Err("content-region prepared ink query refused".into());
-                        }
-                    }
-                    let live_hit = scene.kernel.node_by_key(n.key).is_some_and(|node| {
-                        picture.publication.paint_artifact(n.key).is_none_or(|a| {
-                            node.paragraph_stamp().as_ref() == Some(a.request().stamp())
-                        })
-                    });
                     let scroll = n.scroll.map(|old| {
                         let current = scene
                             .kernel
@@ -1050,6 +1036,25 @@ impl<'a> Replay<'a> {
                     if scroll.is_some_and(|s| !s.0.is_finite() || !s.1.is_finite()) {
                         return Err("nonfinite content scroll".into());
                     }
+                    if let Payload::Text(p, ..) = &n.payload {
+                        let (sx, sy) = scroll.unwrap_or((0., 0.));
+                        let query_transform = Transform::from_scale(scale, scale)
+                            .pre_concat(transform)
+                            .pre_scale(1. / scale, 1. / scale);
+                        if !p.prepared_ink_supports(
+                            (c.0 - sx, c.1 - sy),
+                            scale,
+                            query_transform,
+                            device_clip,
+                        ) {
+                            return Err("content-region prepared ink query refused".into());
+                        }
+                    }
+                    let live_hit = scene.kernel.node_by_key(n.key).is_some_and(|node| {
+                        picture.publication.paint_artifact(n.key).is_none_or(|a| {
+                            node.paragraph_stamp().as_ref() == Some(a.request().stamp())
+                        })
+                    });
                     nodes.push(Resolved {
                         geometry,
                         scroll,
@@ -1098,11 +1103,13 @@ impl<'a> Replay<'a> {
                     hit_starts.push(walk.boxes.len());
                     // Containing-block transforms were refused before prepare.
                     let parent = r.transform;
+                    let (sx, sy) = r.scroll.unwrap_or((0., 0.));
                     if r.live_hit {
                         let (x, y, ..) = g.outer.rect;
                         walk.boxes.push(PaintedBox {
                             baseline: None,
-                            text_origin: matches!(n.payload, Payload::Text(..)).then_some((x, y)),
+                            text_origin: matches!(n.payload, Payload::Text(..))
+                                .then_some((x - sx, y - sy)),
                             editing: None,
                             editing_fit: None,
                             rounded_border: if walk.scrollbar_cover {
@@ -1176,9 +1183,9 @@ impl<'a> Replay<'a> {
                             painter.paint_svg(s, n.clips(), n.paint.content_shape(g), parent);
                         }
                         Payload::Text(p, inline, commands) => {
+                            let origin = (g.content.0 - sx, g.content.1 - sy);
                             if r.live_hit {
-                                walk.boxes.last_mut().unwrap().baseline =
-                                    p.baseline_at((g.content.0, g.content.1));
+                                walk.boxes.last_mut().unwrap().baseline = p.baseline_at(origin);
                             }
                             walk.text.insert(n.key, p.clone());
                             for command in commands {
@@ -1191,19 +1198,14 @@ impl<'a> Replay<'a> {
                                             super::inline::paint_inline(
                                                 &mut *painter.backend,
                                                 paint,
-                                                (g.content.0, g.content.1),
+                                                origin,
                                                 parent,
                                             );
                                         }
                                     }
-                                    TextCommand::Ink(ink) => painter.paint_text_ink(
-                                        p,
-                                        ink,
-                                        (g.content.0, g.content.1),
-                                        parent,
-                                        None,
-                                        None,
-                                    ),
+                                    TextCommand::Ink(ink) => {
+                                        painter.paint_text_ink(p, ink, origin, parent, None, None)
+                                    }
                                     TextCommand::End(alpha) => {
                                         if *alpha < 1. {
                                             painter.backend.pop_opacity();
@@ -1212,7 +1214,7 @@ impl<'a> Replay<'a> {
                                 }
                             }
                             if let Some(inline) = inline {
-                                let box_origin = (g.outer.rect.0, g.outer.rect.1);
+                                let box_origin = (g.outer.rect.0 - sx, g.outer.rect.1 - sy);
                                 let placed = inline.place(
                                     box_origin,
                                     g.outer.rect,

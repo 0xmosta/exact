@@ -534,10 +534,6 @@ impl<D: DataSource> Presenter<D> {
             self.top.overlay.pressed = None;
         }
         let click = (clicks.max(1), device);
-        if self.stage_down(x, y, now_ms, event_ms, click) {
-            self.cancel_before_chrome(now_ms, 1)?;
-            return Ok(true);
-        }
         if self.overlay_at(0, (x, y), Some(click), now_ms) {
             self.cancel_before_chrome(now_ms, 2)?;
             return Ok(true);
@@ -551,6 +547,10 @@ impl<D: DataSource> Presenter<D> {
         // Under an open surface of the top layer the page takes no touch.
         if self.top_takes_pointer(x, y, false, now_ms) || self.alert_pointer(x, y, now_ms) {
             return Ok(false);
+        }
+        if self.stage_down(x, y, now_ms, event_ms, click) {
+            self.cancel_before_chrome(now_ms, 1)?;
+            return Ok(true);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);
         // The presenter's double-tap deadline runs on the session clock.

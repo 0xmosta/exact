@@ -3601,13 +3601,16 @@ another option wins. Flips transform margins before percentages resolve there;
 `flip-start` also exchanges `width`/`height`,
 `min-width`/`min-height` and `max-width`/`max-height`.
 
-For a viewport-wide card that follows its source vertically on the web, leave
+For a viewport-wide card that follows its source vertically, leave
 `position-area` unset and write `left=14 right=14 top="anchor(bottom)"`. Open
 it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
 to flip above the source when it overflows below, and use `margin-top` or
 `margin-bottom` for a gap that follows the flip. Both web targets place these
-insets; native builds emit `style-undrawn` (LLP 1159.000) and terminal entries
-refuse them. See [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
+insets natively, and the painted hosts (Linux, Windows, and author-painted
+cards on Android) place a non-menu card with literal block `anchor()` insets
+against a box or inline-run source; Apple builds emit `style-undrawn` (LLP
+1159.000) and terminal entries refuse them. See
+[Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
 
 A route with `navigationPresentation="modal"` is the same sheet on the Mac
 (LLP 1115.002 D7.4), as large as its content (an authored `width` or `height`

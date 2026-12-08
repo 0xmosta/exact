@@ -1030,9 +1030,10 @@ tree, so it is written twice; it belongs in shared Rust.
 - *A non-menu `auto` popover whose author painted its surface* (its own `background-color` or `background-image`, not shaped
   as an alert or menu) opens the same way in the page's top layer (`alert.rs`, LLP 1035.001 D11, #3179): laid out as
   written, with no scrim and a live page beneath; Back, Escape and a press outside close it
-  (the outside press still reaches what is under it). Showing one while a
-  confirmation or modal dialog is open is refused in the journal, and a painted card whose children are buttons stays a
-  native menu. Checked in the presenter's windowed-shell tests on Linux; not run on an Android device yet.
+  (the outside press still reaches what is under it), and a block `anchor()` inset places it against the element that
+  opened it (LLP 1021 D2). Showing one while a confirmation or modal dialog is open is refused in the journal and the
+  alert or dialog stays open; its `toggle` handler runs first, so rows that handler mounts make it a native menu, which
+  opens.
 - Anything else (a chooser with no text, a sheet, a `dialog` its author lays out on the platform's surface, an unpainted
   `auto` popover that is no menu) is refused in the journal, and nothing opens.
 

@@ -497,7 +497,10 @@ impl Painter {
         }
         let parent = self.split_parent(walk.scene.kernel, node);
         let m = spatial_matrix(parent, node, p, (x, y, w, h), offset);
-        if s.backface_visibility == exact_kernel::BackfaceVisibility::Hidden && is_backface(ts, &m)
+        // Anchor geometry probes still walk hidden backfaces to recover the transformed box.
+        if !self.unculled_geometry
+            && s.backface_visibility == exact_kernel::BackfaceVisibility::Hidden
+            && is_backface(ts, &m)
         {
             self.unpainted(walk, node);
             return true;
@@ -555,12 +558,14 @@ impl Painter {
             self.unpainted(walk, node);
             return true;
         };
-        let mut painter = Painter::new(
-            self.text.clone(),
-            self.scale,
-            Box::new(crate::raster::Raster::transparent()),
-        );
+        let offscreen: Box<dyn Backend> = if self.unculled_geometry {
+            Box::new(super::layer::Unpainted::<false>)
+        } else {
+            Box::new(crate::raster::Raster::transparent())
+        };
+        let mut painter = Painter::new(self.text.clone(), self.scale, offscreen);
         painter.dark = self.dark;
+        painter.unculled_geometry = self.unculled_geometry;
         painter.symbols = self.symbols;
         painter.split = self.split.clone();
         painter.placements = self.placements.clone();

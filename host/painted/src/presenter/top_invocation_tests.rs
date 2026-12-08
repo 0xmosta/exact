@@ -1184,6 +1184,159 @@ fn a_toggle_popover_that_mounts_no_menu_still_refuses_and_reverts_open_state() {
     assert_eq!(p.host().runner().slot("toggles"), Some(&Value::Number(3.)));
 }
 
+/// On Android a popover's `toggle` handler runs before its shape is read even
+/// under an open modal dialog, and leaves the dialog open: a card the handler
+/// paints is refused by name and its toggle reverts; rows it mounts make a
+/// painted listbox a menu, which opens as it would from the page
+/// (LLP 1035.001 D11).
+#[test]
+fn under_a_modal_dialog_a_toggle_handler_settles_the_popovers_shape() {
+    let source = r##"style Painted
+  background-color="#ccddee"
+
+component App
+  state listOpen = false
+  state cardOpen = false
+  state cardToggles = 0
+  state picked = ""
+  action ask
+    showModal("dlg")
+  action pick(v: string)
+    picked = v
+  action listToggled(e: ToggleEvent)
+    listOpen = e.newState == "open"
+  action cardToggled(e: ToggleEvent)
+    cardOpen = e.newState == "open"
+    cardToggles = cardToggles + 1
+  view
+    column padding=16 gap=12
+      button press=ask testId="ask" height=40
+        text "Ask"
+      dialog id="dlg" testId="dlg" background-color="#ffffff" padding=16 width=200
+        button popovertarget="card" testId="show-card" height=40
+          text "Card"
+        button popovertarget="list" testId="choose" height=40
+          text "Choose"
+      column id="card" popover="auto" toggle=cardToggled class=(cardOpen ? Painted : none)
+        text "Card"
+      column id="list" popover="auto" toggle=listToggled role="listbox" aria-label="Fruit" background-color="#eeeeee"
+        if listOpen
+          button press=pick("Apple") popovertarget="list" popovertargetaction="hide" role="option" testId="apple"
+            text "Apple"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (400., 800.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.serve_windows(Box::new(Nothing));
+    p.frame();
+    p.tap(id(&p, "ask")).unwrap();
+    p.run_commands(|| ());
+    let dialog = id(&p, "dlg");
+    assert_eq!(p.alert_root(), Some(dialog));
+
+    p.tap(id(&p, "show-card")).unwrap();
+    p.run_commands(|| ());
+    assert_eq!(p.alert_root(), Some(dialog), "the dialog stays open");
+    assert_eq!(
+        p.host().runner().slot("cardOpen"),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        p.host().runner().slot("cardToggles"),
+        Some(&Value::Number(2.))
+    );
+    assert!(
+        (p.host().runner().journal())
+            .any(|l| l.contains("popover \"card\" refused: an alert or a modal dialog is open")),
+        "the card is refused by name"
+    );
+
+    p.tap(id(&p, "choose")).unwrap();
+    p.run_commands(|| ());
+    let shown = p.surface().expect("the listbox opens as a menu");
+    assert_eq!(shown.kind, SurfaceKind::Menu);
+    let titles: Vec<&str> = shown.plan.rows().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, vec!["Apple"]);
+    assert!(!(p.host().runner().journal()).any(|l| l.contains("popover \"list\" refused")));
+}
+
+/// On Android a painted popover's `toggle` handler runs before its shape is
+/// read even when it already holds a row: a handler that replaces the row
+/// with text leaves a card, which opens from the page and is refused by name
+/// under a modal dialog, which stays open (LLP 1035.001 D11).
+#[test]
+fn a_painted_popovers_toggle_handler_runs_before_its_rows_make_it_a_menu() {
+    let source = r##"component App
+  state defined = false
+  action toggled(e: ToggleEvent)
+    defined = e.newState == "open"
+  action ask
+    showModal("dlg")
+  action retry
+    defined = false
+  view
+    column padding=16 gap=12
+      button popovertarget="card" testId="define" height=40
+        text "Define"
+      button press=ask testId="ask" height=40
+        text "Ask"
+      dialog id="dlg" testId="dlg" background-color="#ffffff" padding=16 width=200
+        button popovertarget="card" testId="define-in-dialog" height=40
+          text "Define"
+      column id="card" testId="card" popover="auto" toggle=toggled background-color="#ccddee" padding=16
+        if defined
+          text "A word's meaning"
+        else
+          button press=retry
+            text "Retry"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (400., 800.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.serve_windows(Box::new(Nothing));
+    p.frame();
+    let card = id(&p, "card");
+
+    p.tap(id(&p, "define")).unwrap();
+    p.run_commands(|| ());
+    assert!(p.surface().is_none(), "no menu opens");
+    assert_eq!(p.alert_root(), Some(card), "the card opens as painted");
+    assert_eq!(p.host().runner().slot("defined"), Some(&Value::Bool(true)));
+    p.key_down("Escape", 2.0);
+    p.run_commands(|| ());
+    assert_eq!(p.alert_root(), None);
+    assert_eq!(p.host().runner().slot("defined"), Some(&Value::Bool(false)));
+
+    p.tap(id(&p, "ask")).unwrap();
+    p.run_commands(|| ());
+    let dialog = id(&p, "dlg");
+    assert_eq!(p.alert_root(), Some(dialog));
+    p.tap(id(&p, "define-in-dialog")).unwrap();
+    p.run_commands(|| ());
+    assert_eq!(p.alert_root(), Some(dialog), "the dialog stays open");
+    assert!(p.surface().is_none(), "no menu replaces the dialog");
+    assert_eq!(p.host().runner().slot("defined"), Some(&Value::Bool(false)));
+    assert!(
+        (p.host().runner().journal())
+            .any(|l| l.contains("popover \"card\" refused: an alert or a modal dialog is open")),
+        "the card is refused by name"
+    );
+}
+
 #[test]
 fn eager_popover_toggle_preserves_replacement_order_and_revalidates_after_blur() {
     // 1) Shared active-menu state: switching from A to B closes A before opening B.

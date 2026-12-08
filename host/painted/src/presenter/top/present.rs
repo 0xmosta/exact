@@ -35,9 +35,10 @@ impl<D: DataSource> Presenter<D> {
         let modal = mode == SurfaceOpen::Modal;
         // Its session's roles (LLP 1121 stage 5): the surface's look resolves them.
         let _roles = self.host.runner().bind_roles();
+        // Read before a handler can remove it: a card follows this source.
+        let source = invoker.and_then(|id| self.host.kernel().node(id).map(|n| n.key));
         if self.neutral_alerts() {
-            let point = point.or_else(|| self.popover_inset_point(target, modal));
-            return self.alert_present(target, name, invoker, point, modal, now_ms);
+            return self.alert_present(target, name, source, point, modal, now_ms);
         }
         let mut pop = (target.and_then(|key| self.host.kernel().node_by_key(key)))
             .map(|node| (node.id, node.key, node.parent));
@@ -65,12 +66,20 @@ impl<D: DataSource> Presenter<D> {
         };
         let blocked = popover && !in_hint && !manual && self.alert_or_modal_open();
         let id = pop.map(|(id, ..)| id);
+        let painted_before = self.painted_surface(id, modal);
         if blocked && plan.is_none() && !self.menu_role(id) && self.block_painted(id, name, true) {
             return false;
         }
+        // Its `toggle` handler can mount a menu's rows, paint its surface or,
+        // where it is painted, replace its rows with a card's content, so it
+        // runs before the shape is read, leaving an open alert or modal dialog
+        // to what opens (LLP 1035.001 D11). A menu its author did not paint
+        // keeps HTML's toggle, queued after it opens.
         let (toggled, replaced) =
-            if popover && !in_hint && !manual && !keep_manual && plan.is_none() {
-                self.eager_open_popover_toggle(target, invoker, now_ms)
+            if popover && !in_hint && !manual && !keep_manual && (plan.is_none() || painted_before)
+            {
+                let replace = !self.windowed_modal_open();
+                self.eager_open_popover_toggle(target, invoker, replace, now_ms)
             } else {
                 (false, None)
             };
@@ -79,7 +88,6 @@ impl<D: DataSource> Presenter<D> {
                 .map(|node| (node.id, node.key, node.parent));
             plan = pop.and_then(|(id, ..)| self.surface_plan(id, mode));
         }
-        let point = point.or_else(|| self.popover_inset_point(target, modal));
         let painted = self.painted_surface(pop.map(|(id, ..)| id), modal);
         // A status item's menu is only ever its own window.
         if plan.is_none()
@@ -103,12 +111,13 @@ impl<D: DataSource> Presenter<D> {
             return self.present_overlay(
                 target,
                 name,
-                (invoker, point),
+                (source, point),
                 modal,
                 now_ms,
                 (toggled, replaced),
             );
         }
+        let point = point.or_else(|| self.popover_inset_point(target, modal));
         let shows =
             |parent: Option<ViewId>| !parent.is_some_and(|p| self.host.route_visibility(p).1);
         let refusal = match (pop, &plan) {

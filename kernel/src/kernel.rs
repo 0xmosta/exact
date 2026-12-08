@@ -66,7 +66,7 @@ mod wide;
 pub(crate) use block::{apply as apply_block, publication_start, Blocks};
 pub use block::{
     BlockAxis, BlockMeasure, BlockShown, BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult,
-    FitState, FitStep, HostBlock,
+    FitState, FitStep, HostBlock, TrialState,
 };
 pub use cover::HostCover;
 pub(crate) use cover::{

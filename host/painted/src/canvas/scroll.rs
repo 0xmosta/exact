@@ -414,6 +414,10 @@ pub(super) fn encode_groups(groups: &[(ViewId, (f32, f32))]) -> Option<Vec<i32>>
 }
 
 #[cfg(test)]
+#[path = "scroll_anchor_tests.rs"]
+mod anchor_tests;
+
+#[cfg(test)]
 #[path = "scroll_timeline_tests.rs"]
 mod timeline_tests;
 

@@ -1269,12 +1269,15 @@ impl PaintedInline {
         })
     }
 
-    /// The paragraph's scroll coordinates, before its affine or projective mapping.
+    /// `view`'s box in the paragraph's scroll coordinates, before its affine
+    /// or projective mapping: the union of its non-empty line fragments, or
+    /// with none its last fragment, as Chromium unites an inline's fragments
+    /// for its anchor box (a run of preserved line breaks is its last line's).
     pub(crate) fn local_frame(&self, view: ViewId) -> Option<Rect4> {
-        let mut first = None;
+        let mut last = None;
         let mut bound: Option<Rect4> = None;
         for (r, _) in self.local_fragments(view) {
-            first.get_or_insert(r);
+            last = Some(r);
             if r.2 <= 0. || r.3 <= 0. {
                 continue;
             }
@@ -1291,7 +1294,7 @@ impl PaintedInline {
                 }
             });
         }
-        bound.or(first)
+        bound.or(last)
     }
 
     pub(crate) fn local_baseline(&self, view: ViewId) -> Option<(f32, f32)> {

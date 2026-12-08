@@ -356,6 +356,14 @@ impl<D: DataSource> Presenter<D> {
         press: (u32, &'static str),
     ) -> bool {
         self.stage_cancel(now);
+        // Touches inside an open modal box or painted popover never start
+        // sheet scrim, bar, or drag gestures.
+        if self.alert_inert() || self.grab_sheet().is_none() {
+            return false;
+        }
+        if !self.alerts.is_empty() && self.hit(x, y).is_some_and(|id| self.in_popover(id)) {
+            return false;
+        }
         let Some((sheet, top)) = self.grab_sheet() else {
             return false;
         };

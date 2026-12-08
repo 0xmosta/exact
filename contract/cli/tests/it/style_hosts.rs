@@ -60,13 +60,21 @@ fn it_is_information_like_forma_unreachable() {
 #[test]
 fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
     let view = "component App\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\"\n      column popover=\"auto\" left=14 right=14 top=\"anchor(center)\"\n      column popover=\"auto\" left=14 right=14 bottom=\"anchor(top)\"\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\" inset=10\n      box position=\"fixed\" top=20 bottom=10\n";
-    // Web-only ships no undrawn host.
+    // Web and painted targets (Linux, Windows, Android) ship no undrawn host for literal block anchor() insets.
     assert_eq!(
         undrawn(&app("anchor-web", "\"web\": {}", view)),
         Vec::<String>::new()
     );
-    // Native targets read `anchor_top` / `anchor_bottom`'s `hosts` entries, counting
-    // distinct non-overridden declarations accurately across all hosts.
+    assert_eq!(
+        undrawn(&app(
+            "anchor-painted",
+            "\"linux\": {}, \"windows\": {}, \"android\": {}",
+            view
+        )),
+        Vec::<String>::new()
+    );
+    // Unsupported Apple targets (iOS, tvOS, macOS) read `anchor_top` /
+    // `anchor_bottom`'s `hosts` entries, counting distinct non-overridden declarations.
     let messages = undrawn(&app(
         "anchor-native",
         "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
@@ -88,10 +96,12 @@ fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
         messages[1]
     );
     for msg in &messages {
-        for host in ["ios", "tvos", "macos", "linux", "windows", "android"] {
+        for host in ["ios", "tvos", "macos"] {
             assert!(msg.contains(host), "missing {host} in {msg}");
         }
-        assert!(!msg.contains("host.web"), "unexpected web in {msg}");
+        for placed in ["host.web", "linux", "windows", "android"] {
+            assert!(!msg.contains(placed), "unexpected {placed} in {msg}");
+        }
     }
 
     // Literal anchor() arriving via a component prop reports style-undrawn on Apple targets too.

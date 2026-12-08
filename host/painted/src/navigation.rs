@@ -439,6 +439,27 @@ impl Navigation {
         self.routes.get(&id).copied().unwrap_or_default()
     }
 
+    /// Whether `id` sits inside an inactive route or tab (excluding authored
+    /// `inert`, `visibility: hidden`, and `display: none`).
+    pub fn route_inactive(&self, kernel: &Kernel, id: ViewId) -> bool {
+        if self.routes.is_empty() {
+            return false;
+        }
+        let mut at = Some(id);
+        while let Some(id) = at {
+            let Some(node) = kernel.node(id) else { break };
+            let (hidden, inert) = self
+                .split
+                .visibility(id)
+                .unwrap_or_else(|| self.routes.get(&id).copied().unwrap_or_default());
+            if hidden || inert {
+                return true;
+            }
+            at = node.parent;
+        }
+        false
+    }
+
     pub fn visibility(&self, kernel: &Kernel, id: ViewId) -> (bool, bool) {
         self.visibility_of(kernel, id, true)
     }

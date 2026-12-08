@@ -345,38 +345,47 @@ impl<D: DataSource> Presenter<D> {
         let mut sheet_directions = (false, false);
         let mut nested_sheet = None;
         // A sheet's scrim takes every drag; on the sheet, a drag up or down
-        // follows the sheet/list direction rules in `stage/touch.rs`.
-        match self.stage_claims(x, y) {
-            Some(false) => {
-                return Under {
-                    chain: Vec::new(),
-                    claims: PanSet::ALL,
-                    hard_claims: PanSet::ALL,
-                    sheet: false,
-                    sheet_directions,
-                    nested_sheet,
-                    field: None,
-                }
+        // follows the sheet/list direction rules in `stage/touch.rs`. Touches
+        // inside an open modal box or painted popover bypass sheet claims and
+        // never chain past the top layer into a sheet or its page.
+        if self.alert_inert() || (!self.alerts.is_empty() && self.in_popover(hit)) {
+            if self.alert_inert() || self.stage_claims(x, y).is_some() {
+                chain.retain(|s| s.id != PAGE && self.alert_holds(s.id));
             }
-            Some(true) => {
-                let route = self.top_sheet().map(|(id, _)| id);
-                chain.retain(|s| s.id != PAGE && route.is_some_and(|r| self.is_inside(s.id, r)));
-                if !claims.contains(PanSet::Y) {
-                    let raw = self.sheet_drag_directions(&chain);
-                    sheet_directions = (
-                        raw.0 && !claims.contains(PanSet::DOWN),
-                        raw.1 && !claims.contains(PanSet::UP),
-                    );
-                    if chain.iter().any(|s| s.axes.1 && s.max.1 > 0.) {
-                        nested_sheet = self.nested_sheet_bounds();
+        } else {
+            match self.stage_claims(x, y) {
+                Some(false) => {
+                    return Under {
+                        chain: Vec::new(),
+                        claims: PanSet::ALL,
+                        hard_claims: PanSet::ALL,
+                        sheet: false,
+                        sheet_directions,
+                        nested_sheet,
+                        field: None,
                     }
                 }
-                sheet = sheet_directions == (true, true);
-                if sheet {
-                    claims = claims.union(PanSet::Y);
+                Some(true) => {
+                    let route = self.top_sheet().map(|(id, _)| id);
+                    chain
+                        .retain(|s| s.id != PAGE && route.is_some_and(|r| self.is_inside(s.id, r)));
+                    if !claims.contains(PanSet::Y) {
+                        let raw = self.sheet_drag_directions(&chain);
+                        sheet_directions = (
+                            raw.0 && !claims.contains(PanSet::DOWN),
+                            raw.1 && !claims.contains(PanSet::UP),
+                        );
+                        if chain.iter().any(|s| s.axes.1 && s.max.1 > 0.) {
+                            nested_sheet = self.nested_sheet_bounds();
+                        }
+                    }
+                    sheet = sheet_directions == (true, true);
+                    if sheet {
+                        claims = claims.union(PanSet::Y);
+                    }
                 }
+                None => {}
             }
-            None => {}
         }
         Under {
             chain,

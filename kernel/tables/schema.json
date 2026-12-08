@@ -6517,9 +6517,11 @@
       "layout": true,
       "cold": true,
       "hosts": [
-        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "painted", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" }
+        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
+        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
+        { "host": "android", "fidelity": "best-effort", "why": "places an author-painted (background-color or background-image) non-menu card with literal block anchor() insets against a box or inline-run source; unpainted non-menu popovers, menu-shaped popovers, and subpixel edge rounding differ from Chromium (LLP 1021 D2, LLP 1035.001 D11)" },
+        { "host": "linux", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "windows", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" }
       ],
       "_comment": "@ref LLP 1021 D2: a literal `top` inset that queries a popover's implicit anchor (`anchor(top | center | bottom)`)."
     },
@@ -6530,9 +6532,11 @@
       "layout": true,
       "cold": true,
       "hosts": [
-        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "painted", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" }
+        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
+        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
+        { "host": "android", "fidelity": "best-effort", "why": "places an author-painted (background-color or background-image) non-menu card with literal block anchor() insets against a box or inline-run source; unpainted non-menu popovers, menu-shaped popovers, and subpixel edge rounding differ from Chromium (LLP 1021 D2, LLP 1035.001 D11)" },
+        { "host": "linux", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "windows", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" }
       ],
       "_comment": "@ref LLP 1021 D2: a literal `bottom` inset that queries a popover's implicit anchor (`anchor(top | center | bottom)`)."
     },

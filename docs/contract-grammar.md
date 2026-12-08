@@ -4697,10 +4697,12 @@ fallback arguments, percentages, logical sides, class, state, and media rules,
 templates and conditionals, queries outside the popover's own box,
 positions other than `fixed`, and combinations with `position-area`. A computed
 inset that evaluates to `anchor()` at run time is unset and journaled as
-`popover-anchor-inset`. Both web targets (JS and wasm) place these insets;
-Apple and painted native builds emit `style-undrawn` from the schema's `hosts`
-record (LLP 1159.000), and terminal entries refuse them with
-`terminal-anchor-inset`.
+`popover-anchor-inset`. Both web targets (JS and wasm) place these insets
+natively, and the painted hosts (Linux, Windows, and author-painted cards on
+Android) place a non-menu card with literal block `anchor()` insets against a
+box or inline-run source (`best-effort` in `contract vocab top`/`bottom`);
+Apple builds emit `style-undrawn` from the schema's `hosts` record (LLP
+1159.000), and terminal entries refuse them with `terminal-anchor-inset`.
 
 ### Frame trace fields
 

@@ -97,7 +97,7 @@ pub use kernel::{
     HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, KeyboardTracking,
     NodeRef, Overscan, OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight,
     RegionKind, ReservedRegion, ScrollGeometry, ScrollTerms, SessionUpdate, StickyConstraint,
-    TablePlace, VerticalBarEdge, WindowCorners, WindowMap,
+    TablePlace, TrialState, VerticalBarEdge, WindowCorners, WindowMap,
 };
 pub use layout::{LayoutAnchor, LayoutReceipt};
 pub use motion::{motion_node, MotionSync};

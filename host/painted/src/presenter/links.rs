@@ -319,10 +319,8 @@ impl<D: DataSource> Presenter<D> {
         let (tx, ty) = b.text_origin?;
         let (mut px, mut py) = (sx - tx, sy - ty);
         let lines = if let Some(fragments) = kernel.fragments(node.key) {
-            let rect = b.scroll_rect();
-            let fragment = fragments
-                .iter()
-                .find(|g| g.contains(sx - rect.0, sy - rect.1))?;
+            // Columns move with the text's own scroll, as its origin does.
+            let fragment = fragments.iter().find(|g| g.contains(px, py))?;
             px -= fragment.dx;
             py -= fragment.dy;
             fragment.lines.0 as usize..fragment.lines.1 as usize

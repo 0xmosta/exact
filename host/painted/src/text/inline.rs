@@ -275,7 +275,8 @@ impl Paragraph {
         let mut out = Vec::new();
         let mut insertion = None;
         let mut previous = None;
-        for (i, line) in self.layout_runs().enumerate() {
+        let mut lines = self.layout_runs().enumerate().peekable();
+        while let Some((i, line)) = lines.next() {
             let base = ownership.base(self, &line);
             let logical_end = line
                 .glyphs
@@ -339,6 +340,29 @@ impl Paragraph {
                     spans.push(span);
                 }
             }
+            // A hard break the run owns ends this line: its fragment here is
+            // empty, at the line's logical end, as Chrome's client rectangle
+            // of a preserved line break is (on an empty line where alignment
+            // put it, as an empty run's insertion box is). The paragraph's
+            // final break has no hard line after it. Flowed text collapses its
+            // hard breaks.
+            let ends_hard_line = lines
+                .peek()
+                .is_none_or(|(_, next)| next.line_i != line.line_i);
+            if spans.is_empty() && start < end && !flowed && ends_hard_line {
+                let ended = ownership.hard[line.line_i].end;
+                let next = ownership.hard.get(line.line_i + 1);
+                let broken = ended..next.map_or(ownership.text.len(), |h| h.start);
+                if broken.start < end && start < broken.end {
+                    let x = (line.glyphs.iter())
+                        .find(|g| g.end as usize == logical_end)
+                        .map_or(
+                            line.line_x,
+                            |g| if g.level % 2 == 1 { g.x } else { g.x + g.w },
+                        );
+                    spans.push((x, x));
+                }
+            }
             spans.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut merged: Vec<(f32, f32)> = Vec::new();
             for (lo, hi) in spans {
@@ -353,7 +377,7 @@ impl Paragraph {
                     .map(|(lo, hi)| (i, rect(lo, line.line_y, hi - lo))),
             );
             if start == end && insertion.is_none() && line.glyphs.is_empty() && base == start {
-                insertion = Some((i, rect(0., line.line_y, 0.)));
+                insertion = Some((i, rect(line.line_x, line.line_y, 0.)));
             }
         }
         if start == end {
