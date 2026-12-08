@@ -252,7 +252,7 @@ pub struct FontFaceDecl {
     pub weight: Option<[u16; 2]>,
     /// Italic, rather than normal.
     pub italic: bool,
-    /// App-relative TTF/OTF source.
+    /// App-relative TTF, OTF or WOFF2 source.
     pub source: String,
     /// Where.
     pub span: Span,

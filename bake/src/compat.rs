@@ -360,6 +360,7 @@ pub(crate) fn compatibility_id_inner(
     crate::icon_rules::apply(&mut compat, ships, entries)?;
     crate::atom_faces::apply(&mut compat, ships, entries);
     crate::drop_accept_endings::apply(&mut compat, platform, target, ships, entries);
+    crate::font_formats::apply(&mut compat, platform, target, ships);
     if shipped().any(exact_runner::viewport::plan_reads_fullscreen) {
         compat.inputs["viewportFullscreen"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);

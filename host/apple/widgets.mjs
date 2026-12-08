@@ -505,7 +505,9 @@ export function widgetCompilation({ entries, platform, activities, alarm, source
 }
 
 /** Copy bundled font files from the app's `assets/` tree into the widget extension
- * so custom fonts resolve via AssetResolver and UIAppFonts (LLP 1156.008.000 D6.8). */
+ * so custom fonts resolve via AssetResolver (LLP 1156.008.000 D6.8). Returns the ones
+ * UIAppFonts lists: Core Text registers TrueType and OpenType files, and a WOFF2 face
+ * is decoded where it is read (LLP 1019 D5). */
 export function copyWidgetFonts(resources, extensionResources) {
   const assetsRoot = resolve(resources, 'assets');
   if (!existsSync(assetsRoot)) return [];
@@ -514,11 +516,11 @@ export function copyWidgetFonts(resources, extensionResources) {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const from = resolve(dir, entry.name), rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(from, rel);
-      else if (entry.isFile() && /\.(?:ttf|otf|ttc)$/i.test(entry.name)) {
+      else if (entry.isFile() && /\.(?:ttf|otf|ttc|woff2)$/i.test(entry.name)) {
         const dest = resolve(extensionResources, 'assets', rel);
         mkdirSync(dirname(dest), { recursive: true });
         copyFileSync(from, dest);
-        fonts.push(`assets/${rel}`);
+        if (!/\.woff2$/i.test(entry.name)) fonts.push(`assets/${rel}`);
       }
     }
   };

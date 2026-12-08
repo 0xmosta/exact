@@ -79,6 +79,7 @@ pub mod style;
 pub mod svg_image;
 pub mod textflow;
 pub mod watch_sync;
+pub mod woff2;
 
 pub use host::{Host, HostError};
 

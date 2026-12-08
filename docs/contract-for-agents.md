@@ -402,7 +402,7 @@ compile complete examples, parse authored tests, and check local links.
 | `fn name(arg: T): U = expr` | File | Effect-free, nonrecursive expression function |
 | `style Name` | File | Literal style attributes |
 | `keyframes Name` | File | Constant animation frames |
-| `font "Family" = "path.ttf"` | File | Bundled family; block form supports faces |
+| `font "Family" = "path.ttf"` | File | Bundled family from a TTF, OTF or WOFF2 file; block form supports faces |
 | `routes nav` | Root file | Route table and implicit router state |
 | `component Name` | File | Root (first component) or reusable child |
 | `test "description"` | Test file, normally | Agent interaction steps; not a plan assertion block |

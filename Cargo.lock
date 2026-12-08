@@ -1276,6 +1276,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-svg-file",
+ "exact-woff2",
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
@@ -1864,6 +1865,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-textflow",
+ "exact-woff2",
  "foldhash 0.2.0",
  "group",
  "ibex2",
@@ -2416,6 +2418,7 @@ dependencies = [
  "exact-svg-raster",
  "exact-textflow",
  "exact-update",
+ "exact-woff2",
  "fontconfig-parser",
  "fontique",
  "getrandom 0.3.4",
@@ -2757,6 +2760,13 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "exact-woff2"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
 ]
 
 [[package]]

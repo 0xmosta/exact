@@ -11,7 +11,7 @@ impl Parser {
         let name = self.str_lit("a declared family name")?;
         self.names.names.insert(span, name_span);
         if self.eat_punct("=") {
-            let source = self.str_lit("a TTF or OTF source path")?;
+            let source = self.str_lit("a TTF, OTF or WOFF2 source path")?;
             self.newline()?;
             return Ok(FontDecl {
                 name,
@@ -67,7 +67,7 @@ impl Parser {
                 false
             };
             p.expect_punct("=")?;
-            let source = p.str_lit("a TTF or OTF source path")?;
+            let source = p.str_lit("a TTF, OTF or WOFF2 source path")?;
             p.newline()?;
             Ok(FontFaceDecl {
                 weight: Some([low, high]),

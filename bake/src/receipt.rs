@@ -1035,6 +1035,9 @@ fn artifact_graph(
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));
     }
+    if let Some(formats) = crate::font_formats::required(plan, platform, target) {
+        requires.insert("fontFormats".into(), formats);
+    }
     // @ref LLP 1048.003 D6 — an older runner cannot boot an empty source fallback.
     if plan.resources.iter().any(|r| {
         r.placeholder

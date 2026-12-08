@@ -325,6 +325,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-svg-file",
+ "exact-woff2",
  "icu_locale",
  "serde_json",
  "sha2",
@@ -947,6 +948,13 @@ dependencies = [
  "ureq-proto",
  "utf8-zero",
  "webpki-roots",
+]
+
+[[package]]
+name = "exact-woff2"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
 ]
 
 [[package]]

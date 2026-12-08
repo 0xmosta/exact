@@ -80,22 +80,14 @@ impl Lowerer<'_> {
                     );
                 }
                 let source = Path::new(&face.source);
-                let lower = face.source.to_ascii_lowercase();
-                if lower.ends_with(".woff2") {
-                    return err(
-                        "lower-font-format",
-                        format!("`{}` is WOFF2; v1 font sources are TTF or OTF", face.source),
-                        face.span,
-                    );
-                }
                 let extension = source
                     .extension()
                     .and_then(|x| x.to_str())
                     .map(str::to_ascii_lowercase);
-                if !matches!(extension.as_deref(), Some("ttf" | "otf")) {
+                if !matches!(extension.as_deref(), Some("ttf" | "otf" | "woff2")) {
                     return err(
                         "lower-font-format",
-                        format!("`{}` is not a TTF or OTF source", face.source),
+                        format!("`{}` is not a TTF, OTF or WOFF2 source", face.source),
                         face.span,
                     );
                 }
@@ -148,7 +140,7 @@ impl Lowerer<'_> {
                     message: format!("font source `{}` is unreadable: {e}", face.source),
                     span: face.span,
                 })?;
-                if !canonical.starts_with(root) || std::fs::File::open(&canonical).is_err() {
+                if !canonical.starts_with(root) {
                     return err(
                         "lower-font-unreadable",
                         format!(
@@ -158,12 +150,42 @@ impl Lowerer<'_> {
                         face.span,
                     );
                 }
+                let bytes = std::fs::read(&canonical).map_err(|e| LowerError {
+                    id: "lower-font-unreadable",
+                    message: format!("font source `{}` is unreadable: {e}", face.source),
+                    span: face.span,
+                })?;
+                // A file that is not one font is refused here rather than
+                // left for a native host to fall back from (LLP 1019 D5).
+                let sfnt = exact_woff2::sfnt(&bytes).map_err(|e| LowerError {
+                    id: "lower-font-format",
+                    message: format!("font source `{}` is refused: {e}", face.source),
+                    span: face.span,
+                })?;
+                // The name says the format, so the plan says what a native
+                // binary must decode (`fontFormats`) and the web's preload
+                // and served type are true.
+                let woff2 = exact_woff2::is_woff2(&bytes);
+                if woff2 != (extension.as_deref() == Some("woff2")) {
+                    let (is, named) = if woff2 {
+                        ("a WOFF2 file", "`.woff2`")
+                    } else {
+                        ("a TrueType or OpenType font", "`.ttf` or `.otf`")
+                    };
+                    return err(
+                        "lower-font-format",
+                        format!(
+                            "font source `{}` is refused: it is {is}, so its name must end in {named}",
+                            face.source
+                        ),
+                        face.span,
+                    );
+                }
                 // `@font-face`'s `auto` descriptors are the file's own
-                // ranges: a static face is normal width at 400.
-                let axes = std::fs::read(&canonical)
-                    .map(|bytes| crate::font_axes::read(&bytes))
-                    .unwrap_or_default();
-                // (Unread, it is recorded as no length any file has, so the
+                // ranges, a WOFF2 file's those of the font it compresses: a
+                // static face is normal width at 400.
+                let axes = crate::font_axes::read(&sfnt);
+                // (Without metadata, it is recorded as no length any file has, so the
                 // write check never trusts its faces: Grok's D1 round 3.)
                 if face.weight.is_none() {
                     let m = std::fs::metadata(&canonical).ok();

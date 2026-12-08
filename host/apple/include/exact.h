@@ -425,6 +425,14 @@ typedef struct ExactFontCatalog {
 
 typedef void (*ExactFontsFn)(void *ctx, const ExactFontCatalog *catalog);
 
+/* A declared face whose file is WOFF2, decoded to the font it compresses
+ * (LLP 1019 D5). Calls `answer` once, with `ctx`, before returning: with the
+ * font, returning 1, or with why the bytes are not a WOFF2 font this decodes,
+ * as UTF-8, returning 0. The bytes live only for that call. A null `bytes`
+ * or `answer` returns 0 and calls nothing. */
+typedef void (*ExactFontAnswerFn)(void *ctx, const uint8_t *bytes, size_t len);
+uint8_t exact_font_sfnt(const uint8_t *bytes, size_t len, void *ctx, ExactFontAnswerFn answer);
+
 /* A request's reply is queued (LLP 1016 D2): called on the executor's
  * thread, carrying only ctx; the host hops to the runtime's thread and calls
  * exact_pump. May be NULL: replies then wait for the next exact_pump. A

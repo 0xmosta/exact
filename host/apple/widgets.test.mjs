@@ -76,10 +76,13 @@ test('widget entitlements omit associated-domains and widget packaging bundles a
     const res = resolve(dir, 'app-res'), ext = resolve(dir, 'ext-res');
     mkdirSync(resolve(res, 'assets/fonts'), { recursive: true });
     writeFileSync(resolve(res, 'assets/fonts/Brand.ttf'), 'font-bytes');
+    writeFileSync(resolve(res, 'assets/fonts/Brand-Bold.woff2'), 'woff2-bytes');
     writeFileSync(resolve(res, 'assets/logo.png'), 'not-a-font');
     const fonts = copyWidgetFonts(res, ext);
+    // A WOFF2 face is copied for the plan's path, and decoded where it is read, not registered (LLP 1019 D5).
     assert.deepEqual(fonts, ['assets/fonts/Brand.ttf']);
     assert.equal(readFileSync(resolve(ext, 'assets/fonts/Brand.ttf'), 'utf8'), 'font-bytes');
+    assert.equal(readFileSync(resolve(ext, 'assets/fonts/Brand-Bold.woff2'), 'utf8'), 'woff2-bytes');
     const iosInfo = widgetExtensionInfo({ id: 'com.exact.demo', displayName: 'Demo', dir, manifest }, { CFBundleVersion: '1', CFBundleShortVersionString: '1.0', MinimumOSVersion: '17.0', UIDeviceFamily: [1], CFBundleSupportedPlatforms: ['iPhoneOS'] }, 'ios', fonts);
     assert.match(iosInfo, /<key>UIAppFonts<\/key>/);
     assert.match(iosInfo, /<string>assets\/fonts\/Brand\.ttf<\/string>/);

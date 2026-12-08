@@ -5,8 +5,8 @@
 // they are geometry over shaped text, with no drawing or platform view API.
 // One Core Text engine measures and paints: TextKit wrapped about 5× slower,
 // and measuring and painting with different engines costs correctness (exact1 LLP 0418/0430).
-// Each session owns its font catalog and caches (LLP 1031 D12); process-wide
-// Core Text file registration belongs to FontRegistry.
+// Each session owns its font catalog and caches (LLP 1031 D12); a declared
+// face's file and its process-wide registration are FontFiles.swift's.
 #if canImport(UIKit)
 import UIKit
 package typealias PlatformFont = UIFont
@@ -494,33 +494,6 @@ package final class ParagraphInkIndex {
     }
 }
 
-/// CoreText's process-wide registration, once per URL, never undone.
-package enum FontRegistry {
-    nonisolated(unsafe) private static var registered: Set<URL> = []
-    /// The painter and the measurer each register the catalog they install.
-    private static let lock = NSLock()
-
-    package static func register(_ url: URL) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        if registered.contains(url) { return true }
-        var error: Unmanaged<CFError>?
-        let ok = CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error)
-        if ok { registered.insert(url); return true }
-        // A dev reload may repeat the URL; another installed or prior-plan
-        // file may own the same PostScript name. In both cases the URL's own
-        // descriptor still binds this plan to its exact bytes.
-        if let e = error?.takeRetainedValue() as Error? {
-            let ns = e as NSError
-            let tolerated = ns.domain == kCTFontManagerErrorDomain as String
-                && (ns.code == CTFontManagerError.alreadyRegistered.rawValue
-                    || ns.code == CTFontManagerError.duplicatedName.rawValue)
-            if tolerated { registered.insert(url) }
-            return tolerated
-        }
-        return false
-    }
-}
-
 /// A session's text: two engines of one kind, never shared (LLP 1072 §8.1).
 /// This one paints, on main; its `measurer` answers the kernel's
 /// measurements on the owner thread. Each keeps its own fonts, shaped text
@@ -711,11 +684,11 @@ package final class TextEngine {
             }
             guard let source = row.source else { failed.insert(stack); continue }
             guard URL(string: source)?.scheme == nil, !source.hasPrefix("/"),
-                  let descriptors = descriptors(source), let descriptor = descriptors.first else {
+                  let made = descriptors(source), let descriptor = made.descriptors.first else {
                 failed.insert(stack)
                 continue
             }
-            if let url = fontURL(source) { pendingFonts.append(url) }
+            if made.fromFile, let url = fontURL(source) { pendingFonts.append(url) }
             // One declared weight is pinned on the axis now; a range is set
             // per request (`RegisteredFace.drawn`).
             let weights = row.weight...max(row.weight, row.weightMax)
@@ -737,15 +710,6 @@ package final class TextEngine {
         for (index, members) in stacks.enumerated() {
             catalog[index + 8] = members.flatMap { installedMember($0.1, generic: !$0.0) }
         }
-    }
-
-    /// A declared face's descriptors: from its bundled file, else its bytes.
-    private func descriptors(_ source: String) -> [CTFontDescriptor]? {
-        if let file = bundled(source) {
-            return CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor]
-        }
-        guard let bytes = read(source) else { return nil }
-        return CTFontManagerCreateFontDescriptorsFromData(bytes as CFData) as? [CTFontDescriptor]
     }
 
     private func fontURL(_ source: String) -> URL? {

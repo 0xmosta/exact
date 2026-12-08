@@ -1173,6 +1173,13 @@ font "Flex"
 
 These are syntax examples requiring real font files. Apply with
 `font-family="Brand"`. Respect the font's license and use the app's asset layout.
+A file is TTF, OTF or WOFF2, and its name ends in the format it holds
+(`.ttf` or `.otf`, or `.woff2`). The web loads a WOFF2 file as a browser does,
+and the native hosts decode it to the font it compresses. The build refuses a
+file that is not one font a browser would draw: a font collection, which holds
+several, bytes that are not a font or do not decode, and a font without one of
+the tables a browser requires (`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`,
+`OS/2`, `post`, and its glyphs).
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared

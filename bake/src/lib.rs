@@ -14,6 +14,7 @@ pub mod colors;
 pub mod compat;
 mod controls;
 mod drop_accept_endings;
+mod font_formats;
 pub mod host;
 mod icon_rules;
 mod link;

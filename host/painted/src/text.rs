@@ -1361,3 +1361,5 @@ mod live_time_tests;
 
 #[cfg(test)]
 mod variable_face_tests;
+#[cfg(test)]
+mod woff2_face_tests;
