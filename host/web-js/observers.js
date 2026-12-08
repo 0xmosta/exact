@@ -11,6 +11,11 @@ const loads = {};
 // loaded machine delivers it. One with no box (gone, or `display: none`), which a browser may not report, holds
 // nothing; any other, 2 s at most.
 const FIRST_MS = 2000;
+function trackResize(pending) {
+  inflight.n++;
+  pending.then(() => { inflight.n--; });
+}
+
 export function onResize(e, f) {
   if (typeof ResizeObserver !== "function" || globalThis.__exactRender) return;
   onMount(() => {
@@ -27,7 +32,7 @@ export function onResize(e, f) {
         stop = m.observeResize(e, r => {
           Reporting.now = e;
           try { if (!gone && e.isConnected) Origin.asShown(Origin.pageShown(), () => withEvent(null, null, () => f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left]))); } finally { Reporting.now = null; landed(); }
-        });
+        }, say, trackResize);
         Reporting.watched.add(e);
         if (!e.isConnected || !e.getClientRects().length) landed();
         // (`__exactFirstSizeBound`: a test's, to see a release that is no bound's.)

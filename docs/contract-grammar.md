@@ -3105,13 +3105,13 @@ under `display: none` reads 0 by 0). A box that straddles the columns of a
 multi-column flow is one column wide and as tall as its pieces end to end, as
 Chrome reports it, while `frame()` answers its union (LLP 1093 D11). One more
 parameter hears the entry's `contentRect`, a `DOMRectReadOnly`: `x` and `y` the padding's left and top,
-`width`, `height`, `top`, `right`, `bottom`, `left`. The web observes with
-the browser's `ResizeObserver`; a native host delivers after its layout and
-lays out again before the next round, each round only to elements deeper than
-the shallowest the last one reached, as the browser's loop does, so a handler
-that keeps growing its own box cannot spin: what is left is delivered after
-the next layout and the log says `ResizeObserver loop completed with
-undelivered notifications`. Geometry inside the action is `frame(id)`:
+`width`, `height`, `top`, `right`, `bottom`, `left`. The web delivers through
+the browser's `ResizeObserver` before paint. Native hosts follow the same depth
+limit. Each round lays out again and delivers only to elements deeper than the
+shallowest the previous round reached. The web rechecks shallower boxes at the
+next layout. Both journal `ResizeObserver loop completed with undelivered
+notifications` for measurements carried over. An action can read geometry
+with `frame(id)`.
 
 ```text
 action fit(w: number, h: number)

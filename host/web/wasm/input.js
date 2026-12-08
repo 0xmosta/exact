@@ -73,6 +73,15 @@ export function rootStop(el, first) {
   if (first) el.removeAttribute("tabindex");
   else el.tabIndex = 0;
 }
+function trackResize(pending) {
+  host.mediaAttaching.add(pending);
+  host.sizes.add(pending);
+  pending.then(() => {
+    host.mediaAttaching.delete(pending);
+    host.sizes.delete(pending);
+  });
+}
+
 export function attach(el, id, handlers) {
   el.dataset.view = String(id);
   el.exactHandlers = handlers;
@@ -299,15 +308,14 @@ export function attach(el, id, handlers) {
       const first = new Promise((r) => {
         landed = r;
       });
-      host.mediaAttaching.add(first);
-      host.sizes.add(first);
-      first.finally(() => {
-        host.mediaAttaching.delete(first);
-        host.sizes.delete(first);
-      });
+      trackResize(first);
       el.exactResize = landed;
       (loadOnce(host, "resizes", () => Promise.all([loadAfterPaint("./resize-glue.js", "observeResize"), host.geometryLoading?.catch(() => {})]).then(([o]) => o))).then((observe) => {
-        observe(el, (r) => {
+        if (views.get(id) !== el || retiredViews.has(el)) {
+          landed();
+          return;
+        }
+        const stop = observe(el, (r) => {
           try {
             if (views.get(id) === el && !retiredViews.has(el)) {
               send(host.wasm.exact_dispatch(id, 39, writeIn(`${r.x},${r.y},${r.width},${r.height}`), now()));
@@ -315,7 +323,11 @@ export function attach(el, id, handlers) {
           } finally {
             landed();
           }
-        });
+        }, log, trackResize);
+        el.exactResize = () => {
+          stop();
+          landed();
+        };
         if (!el.isConnected || !el.getClientRects().length) {
           landed();
         } else {
