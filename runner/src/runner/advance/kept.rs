@@ -9,12 +9,13 @@ use crate::failure::Failure;
 use crate::held::Held;
 
 /// What a held resource's ask ended with: a shape-checked value (with any
-/// staged sampled-source cursor) or a failure.
+/// staged sampled-source cursor) or a failure, and whether a driver fault
+/// failed one of the ask's own requests or `fail source` failed it.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
 pub(in crate::runner) enum Kept {
     Value(Held, Option<f64>),
-    Failure(Failure),
+    Failure(Failure, bool),
 }
 
 impl<D: DataSource> Runner<D> {
@@ -30,7 +31,7 @@ impl<D: DataSource> Runner<D> {
     fn push_kept(&mut self, label: &str, mut req: PendingReq, end: Kept) {
         let what = match end {
             Kept::Value(..) => "answer",
-            Kept::Failure(_) => "failure",
+            Kept::Failure(..) => "failure",
         };
         self.log(format!(
             "{label}: its {what} is kept while {} is held (ticket {})",
@@ -53,7 +54,7 @@ impl<D: DataSource> Runner<D> {
     /// fails. The hold counts the result once the commit that keeps it stands.
     pub(in crate::runner) fn keep_end(&mut self, p: PendingReq, end: Kept) -> u64 {
         debug_assert!(self.should_keep(&p) && p.kept.is_none());
-        debug_assert!(p.reask_at.is_none() || matches!(end, Kept::Failure(_)));
+        debug_assert!(p.reask_at.is_none() || matches!(end, Kept::Failure(..)));
         debug_assert!(
             p.write.is_none()
                 && p.stream_meta.is_none()
@@ -109,6 +110,17 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// A driver fault failed request `ticket`, as the fault table counts a
+    /// failure: a failure its ask ends with, in this turn or a later one, is
+    /// the test's when a release publishes it (LLP 1146 D4). Marked where the
+    /// runner dispatches the request or ends it, since an immediate fixture's
+    /// failure is counted on a transport thread that knows no ask.
+    pub(in crate::runner) fn fault_failed(&mut self, ticket: u64) {
+        if let Some(p) = self.pending.get_mut(ticket) {
+            p.faulted = true;
+        }
+    }
+
     /// Keeps settlement's at-once results on fresh tickets in answer order (LLP 1103 D5a).
     pub(in crate::runner) fn keep_settled_asks(
         &mut self,
@@ -161,7 +173,7 @@ impl<D: DataSource> Runner<D> {
         }
         let resource = self.target_name(Target::Resource(i));
         let why = format!(
-            "hold source {source}: {resource} was answered at once, which this runner does not keep yet"
+            "hold source {source}: {resource} must answer at once, since nothing can stand in for it while it is pending"
         );
         Err(RunnerError::Data {
             resource,
@@ -231,7 +243,13 @@ impl<D: DataSource> Runner<D> {
         debug_assert!(handles.is_none() || matches!(kept, Kept::Value(..)));
         let answering = std::mem::replace(&mut self.churn.answering, true);
         let out = self.arrived(|r| match kept {
-            Kept::Failure(why) => r.release_failed_as_asked(ticket, target, why),
+            Kept::Failure(why, arranged) => {
+                let out = r.release_failed_as_asked(ticket, target, why);
+                if let (true, Target::Resource(i)) = (arranged, target) {
+                    r.count_arranged(i);
+                }
+                out
+            }
             Kept::Value(value, cursor) => {
                 r.land_reply(ticket, "its kept answer", handles, |r, p| {
                     let Target::Resource(i) = target else {

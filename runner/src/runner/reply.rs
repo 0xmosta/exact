@@ -879,6 +879,7 @@ impl<D: DataSource> Runner<D> {
             next.reasks = previous.reasks;
             next.effects |= next.continuation.is_some() && effects;
             next.replay_unsafe |= previous.is_replay_unsafe();
+            next.faulted |= previous.faulted;
         });
     }
 }

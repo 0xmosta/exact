@@ -124,6 +124,7 @@ impl Parser {
                         | Step::AnswerStream { .. }
                         | Step::AnswerSource { .. }
                         | Step::HoldFetch { .. }
+                        | Step::HoldSource { .. }
                         | Step::Prefer { .. }
                         | Step::PreferExtension { .. }
                 )
@@ -1003,6 +1004,17 @@ impl Parser {
                 self.expect_word("stream")?;
                 let prefix = self.launch_str("drop stream", "a URL prefix")?;
                 Step::DropStream { prefix, span }
+            }
+            // @ref LLP 1103 D5a — `hold source <name>`, `release source <name>`.
+            "hold" if self.at_ident("source") => {
+                self.next();
+                let source = self.source_fault_name("hold source")?;
+                Step::HoldSource { source, span }
+            }
+            "release" if self.at_ident("source") => {
+                self.next();
+                let source = self.source_fault_name("release source")?;
+                Step::ReleaseSource { source, span }
             }
             "hold" => self.hold_or_release_fetch(true, span)?,
             "release" => self.hold_or_release_fetch(false, span)?,

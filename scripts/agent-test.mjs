@@ -254,6 +254,16 @@ export function targetsIn(nodes, limit = 12) {
  * sessions are the Mac's and the iPhone's. */
 export const testScope = (host) => ({ mac: 'macos', host: 'macos', 'host-ios': 'ios' })[host] ?? host;
 
+/** Why a test that holds or releases a source cannot run on `host`, or null where it can: only the native runner keeps
+ * a held source's results (LLP 1103 D5a), and the web refuses the steps and a launch table that holds one. */
+export function sourceHoldRefusal(t, host) {
+  if (DRIVEN_NATIVE_HOSTS.has(host)) return null;
+  const st = t.steps.flatMap((x) => [x, ...(x.steps ?? [])]).find((x) => x.op === 'hold-source' || x.op === 'release-source');
+  if (!st) return null;
+  const native = [...DRIVEN_NATIVE_HOSTS].filter((h) => testScope(h) === h).join(', ');
+  return `line ${st.line}: ${st.op.replace('-', ' ')} is unavailable on the web: only the native runner keeps a held source's results; scope the test with \`test ${JSON.stringify(t.name)} on ${native}\``;
+}
+
 /** What an authored `pick` that found no picker held says to do first. A tap on the file input holds one on the
  * web, and on Linux only when the input has an id; macOS and iOS hold one for `showPicker(id)` alone. */
 export const pickHint = (host) => host === 'web'
@@ -640,6 +650,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
     : step.op === 'rotate' ? `rotate ${step.orientation}`
     : step.op === 'fold' ? `fold ${step.degrees}`
     : step.op === 'presence' ? `presence ${step.answer}`
+    : step.op === 'release-source' ? `release source ${step.source}`
     : step.op === 'ticket' ? (step.text !== undefined ? `type ${JSON.stringify(`@${step.target}`)} ${JSON.stringify(step.text)}` : `tap ${JSON.stringify(`@${step.target}`)} ${/^\S+$/.test(step.choice) ? step.choice : JSON.stringify(step.choice)}`)
     : (step.op === 'tap' && positionedTap(step)?.operation) || `${step.op} ${JSON.stringify(step.target)}${step.op === 'type' ? ` ${JSON.stringify(step.text)}` : ''}`;
   const location = at => `${at.file}:${at.line}:${at.col}`;
@@ -708,14 +719,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
   const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
-  if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
   // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
   const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: launched });
-  // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
-  const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
-  const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
-  const atStart = await Promise.all(shared.map((o) => backendHead(o)));
-  const clocks = await Promise.all(shared.map(o => backendClock(o)));
   let schema = '';
   try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
   // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
@@ -732,7 +737,27 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const scope = testScope(host), inScope = (t) => !t.hosts || t.hosts.includes(scope);
   const tests = authored.tests.map((t, index) => ({ ...t, index }))
     .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
-  const activeTests = tests.filter(inScope);
+  // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
+  // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
+  const unlaunched = (t) => {
+    if (!inScope(t)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+    const refusal = sourceHoldRefusal(t, host);
+    return refusal && { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] };
+  };
+  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
+  const outcome = () => {
+    const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
+    if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
+    return { passed: results.length - failed - skipped, failed, skipped, results };
+  };
+  const activeTests = tests.filter((t) => !unlaunched(t));
+  if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
+  if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
+  // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
+  const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
+  const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
+  const atStart = await Promise.all(shared.map((o) => backendHead(o)));
+  const clocks = await Promise.all(shared.map(o => backendClock(o)));
   // Native runs use the origin their build selected (LLP 1142 D13), else the scaffold's declared one, else app.ts's
   // evaluated grants and any Rust crate grants recorded in the host's built receipt.
   const nativeFaults = host !== 'web' && hasFetchPrefixSteps(activeTests)
@@ -741,7 +766,6 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const active = backendFetchPrefixes(activeTests, granted.length ? granted : nativeFaults.origins, { host, backend: nativeFaults.backend, unavailable: nativeFaults.unavailable });
   const reseeded = active.filter(t => t.steps.some(s => s.op === 'fresh')).length;
   if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
-  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const id = selected.id, chrome = host === 'web' && (browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome') === 'chrome';
   const base = isDevice ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(scopedSelected, launched), host === 'macos' || host === 'mac' ? macAppGroup(scopedSelected, launched) : null);
   // A run's own names where the driver can remove them; a simulator's (one drive at a time: a launch ends the
@@ -756,7 +780,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   for (const t of tests) {
     const n = t.index;
     if (done) break;
-    if (!inScope(t)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
+    const unrun = unlaunched(t);
+    if (unrun) { landed(unrun); continue; }
     const failures = [], expectedRefusals = [], index = n;
     const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
@@ -900,13 +925,15 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       }
       const notes = waiting ? [`reload: waited for ${waiting} storage operation${waiting === 1 ? '' : 's'}`] : [];
       // The fault table as it is now, not as it was at launch (LLP 1103 D3): a cleared or spent fault stays so.
-      // A page whose table no fetch or fault request made yet still has its launch's; an unreadable state is an error.
+      // A page whose table no fetch or fault request made yet still has its launch's. A native runner loads its table
+      // at boot, so there a state without one has an empty one (a launch's only hold released), which the relaunch
+      // carries, the drive's own table included. An unreadable state is an error.
       const now = await s.state().catch((e) => { throw new Error(`reload: could not read the fault table to carry: ${e.message}`); });
       const failFetch = now.faults ? faultSpecOf(now.faults, { allowHoldSource: DRIVEN_NATIVE_HOSTS.has(host) }) : undefined;
       facts.epoch = await reached();
       if (s.host === 'web') { await s.carrier.reset({ keep: true, failFetch, substitutes, epoch: facts.epoch }); s.now = 0; s.contact = null; resetLogs(s); }
       else {
-        const environment = { ...(env ?? {}), ...fixture };
+        const environment = { ...(env ?? {}), ...fixture, EXACT_AGENT_FAIL_FETCH: '' };
         if (now.store?.some(name => name.startsWith('exact.state.#window.'))) {
           const id = randomUUID().replaceAll('-', '');
           const reply = await s.op({ op: 'saveWindow', id });
@@ -914,7 +941,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           environment.EXACT_AGENT_RESTORE_WINDOW = id;
         }
         await s.close();
-        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? facts.failFetch, env: environment, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? '', env: environment, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
       }
       s.notes = notes;
       // A module's permission is the runner's, which starts again, as a phone keeps a granted one across a restart.
@@ -1050,6 +1077,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'fail-fetch': case 'answer-fetch': case 'pass-fetch':
           case 'hold-fetch': case 'release-fetch':
           case 'fail-source': case 'pass-source': case 'answer-source':
+          case 'hold-source': case 'release-source':
           case 'answer-stream': case 'pass-stream': case 'drop-stream':
             await runFaultStep(st, { s, n, leading, beforeData, loaded, host, early, unfired, unfiredSource, armed, armedSources, data });
             break;
@@ -1353,7 +1381,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           default: failures.push(`${at}: unknown step ${st.op}`);
         }
         if (closedAt == null) await mutationClock().advance(s, properties.length ? async (state, delta) => {
-          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session'].includes(st.op)) {
+          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session', 'release-source'].includes(st.op)) {
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
           } else held.set(s.session, state);
         } : undefined);
@@ -1411,9 +1439,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
   }
-  const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
-  if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-  return { passed: results.length - failed - skipped, failed, skipped, results };
+  return outcome();
 }
 
 /** The same persistence/fault behavior as an authored test's web reload. A native drive is one launch, so the

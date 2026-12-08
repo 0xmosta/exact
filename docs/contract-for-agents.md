@@ -9243,7 +9243,12 @@ loading UI or test `exactTimeout` / `AbortSignal.timeout` deterministically
 without a live server, use `hold fetch "<prefix>" [method <M>]` to park matching
 admitted requests across `clock data` and `clock settle`, then advance virtual
 time with `clock +<ms>` or dispatch parked requests against the current fault
-table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). For HTTP(S)
+table with `release fetch "<prefix>" [method <M>]` (LLP 1158.000). To see a
+screen where one source has not answered and others have, `hold source <name>`
+keeps the results of the resources that read it, leaving them pending and showing
+what they showed (a fresh ask, what it shows before any answer) until `release source
+<name>` publishes them in the order they became ready (LLP 1103 D5a; native hosts
+only). For HTTP(S)
 `exactStream` event and byte streams, use `answer stream "<prefix>" [method POST]
 with 200` followed by indented `event`, `bytes`, `end` or `fail` lines with
 cumulative `after <ms>` delays, and `pass stream "<prefix>"` to disarm it.

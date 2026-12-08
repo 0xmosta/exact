@@ -53,6 +53,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::AnswerStream { .. } => "answer stream",
         Step::AnswerSource { .. } => "answer source",
         Step::HoldFetch { .. } => "hold fetch",
+        Step::HoldSource { .. } => "hold source",
         _ => "",
     }
 }
@@ -123,6 +124,9 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
         return x == y;
     }
     if let (Step::AnswerSource { source: x, .. }, Step::AnswerSource { source: y, .. }) = (a, b) {
+        return x == y;
+    }
+    if let (Step::HoldSource { source: x, .. }, Step::HoldSource { source: y, .. }) = (a, b) {
         return x == y;
     }
     if let (Some(x), Some(y)) = (secret_slot(a), secret_slot(b)) {

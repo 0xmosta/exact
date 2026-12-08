@@ -231,6 +231,19 @@ impl Fault {
             && self.same_prefix(&other.prefix)
             && self.method == other.method
     }
+
+    /// Whether arming this rule removes `other`, as `prefer` arms a rule and
+    /// a launch line follows the lines before it: the same rule, or a hold on
+    /// the source this armed scripted answer answers (LLP 1103 D5a). A
+    /// passed answer answers nothing, so it ends no hold.
+    fn replaces(&self, other: &Fault) -> bool {
+        other.same(self)
+            || (self.family == FaultFamily::Source
+                && self.armed
+                && self.source_value.is_some()
+                && other.family == FaultFamily::HoldSource
+                && other.prefix == self.prefix)
+    }
 }
 
 /// The session's fault table.
@@ -243,7 +256,7 @@ pub struct Faults {
     parsed: Arc<[Fault]>,
 }
 
-fn counts_as_failure(response: Option<&Response>) -> bool {
+pub(in crate::runner) fn counts_as_failure(response: Option<&Response>) -> bool {
     response.is_none_or(|r| r.status >= 400)
 }
 
@@ -293,8 +306,19 @@ impl Faults {
     /// every fetch, `<prefix>\t<times>` that many; a reload carries the rest
     /// as `<prefix>\t<times>\t<left>\t<hits>\t<armed>\t<response>\t<failureHits>`
     /// (`-` for no count, `armed` 1 or 0, empty response for a failure),
-    /// which [`Faults::spec`] writes.
+    /// which [`Faults::spec`] writes. The lines arm in order, as `prefer`
+    /// arms rules ([`Fault::replaces`]).
     pub fn parse(spec: &str) -> Result<Faults, String> {
+        Faults::parse_admitting(spec, |_| Ok(()))
+    }
+
+    /// [`Faults::parse`] for a consumer that carries only the families
+    /// `admits` takes: a line of another family is refused with its reason
+    /// even when a later line would replace it.
+    pub fn parse_admitting(
+        spec: &str,
+        admits: impl Fn(FaultFamily) -> Result<(), String>,
+    ) -> Result<Faults, String> {
         let count = |field: Option<&str>| -> Result<Option<u32>, String> {
             match field.unwrap_or("-") {
                 "-" => Ok(None),
@@ -407,6 +431,7 @@ impl Faults {
                     (FaultFamily::Fetch, Some(Arc::new(r)), ms, None, None, None)
                 }
             };
+            admits(family)?;
             let default_failures = match family {
                 FaultFamily::Fetch => {
                     if counts_as_failure(response.as_deref()) {
@@ -466,8 +491,7 @@ impl Faults {
                         .into(),
                 );
             }
-            faults.retain(|f| f.family != family || !f.same_prefix(&prefix) || f.method != method);
-            faults.push(Fault {
+            let fault = Fault {
                 family,
                 prefix: prefix.to_string(),
                 method,
@@ -482,7 +506,9 @@ impl Faults {
                 message,
                 source_value,
                 arm: next_arm(),
-            });
+            };
+            faults.retain(|f| !fault.replaces(f));
+            faults.push(fault);
         }
         table_fits(&faults)?;
         Ok(Faults {
@@ -514,12 +540,8 @@ impl Faults {
         let old = table.iter().find(|f| f.same(&entry));
         entry.failure_hits = old.map_or(0, |f| f.failure_hits);
         (entry.armed, entry.arm) = (true, next_arm());
-        let clear_hold = entry.family == FaultFamily::Source && entry.source_value.is_some();
         let mut next = table.clone();
-        next.retain(|f| {
-            !f.same(&entry)
-                && !(clear_hold && f.family == FaultFamily::HoldSource && f.prefix == entry.prefix)
-        });
+        next.retain(|f| !entry.replaces(f));
         next.push(entry);
         table_fits(&next)?;
         *table = next;
@@ -799,6 +821,15 @@ impl Faults {
         (self.table().iter()).any(|f| f.family == FaultFamily::HoldSource)
     }
 
+    /// The asks `fail source` has failed for `source`: re-arming keeps the
+    /// count, so it rises exactly when one fails an ask of `source`.
+    pub(super) fn source_failures(&self, source: &str) -> u64 {
+        (self.table().iter())
+            .filter(|f| f.family == FaultFamily::Source && f.prefix == source)
+            .map(|f| u64::from(f.failure_hits))
+            .sum()
+    }
+
     /// Whether `other` holds the same sources under the same armings. A
     /// native replacement booted under the holds it was carried commits only
     /// while the live table has exactly those (LLP 1103 D5a): a result it kept
@@ -833,11 +864,14 @@ impl Faults {
 
     /// Parse `spec`, refusing empty tables and entries outside [`FaultFamily::Source`].
     pub fn parse_source_only(spec: &str) -> Result<Faults, String> {
-        let parsed = Faults::parse(spec)?;
-        let ok =
-            !parsed.is_empty() && (parsed.table().iter()).all(|f| f.family == FaultFamily::Source);
-        ok.then_some(parsed)
-            .ok_or_else(|| "faults: only source rules are allowed in a checkpoint".into())
+        const ONLY: &str = "faults: only source rules are allowed in a checkpoint";
+        let parsed = Faults::parse_admitting(spec, |family| match family {
+            FaultFamily::Source => Ok(()),
+            _ => Err(ONLY.into()),
+        })?;
+        (!parsed.is_empty())
+            .then_some(parsed)
+            .ok_or_else(|| ONLY.into())
     }
 
     /// Launch fault table merged with a development checkpoint's remaining `Source` rules by name,
@@ -1215,6 +1249,10 @@ impl<D: DataSource> Runner<D> {
         if let Some(fixture) = response {
             let seq = r.ticket;
             let deferred = after_ms > 0 && self.now_ms.is_finite() && self.holds(r.ticket);
+            // An immediate fixture's failure is counted where its work runs.
+            if !deferred && counts_as_failure(Some(&fixture)) {
+                self.fault_failed(r.ticket);
+            }
             if deferred {
                 self.delay_fetch_fixture_credit(
                     r.ticket,
@@ -1284,6 +1322,7 @@ impl<D: DataSource> Runner<D> {
         }
         self.faults
             .take_method(&request.url, &request.method, answers)?;
+        self.fault_failed(r.ticket);
         let message = format!("fetch failed (driver fault): {}", request.url);
         self.log(message.clone());
         Some(Dispatch::Run(Work::Now(Box::new(move || {

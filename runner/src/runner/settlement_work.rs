@@ -1416,22 +1416,47 @@ impl<D: DataSource> Runner<D> {
         })
     }
 
+    /// `hold` is, when the source is held, how many asks `fail source` had
+    /// failed for it before this one: more now means it failed this one.
     pub(super) fn settle_failure(
         &mut self,
         i: usize,
         args: &[Value],
         failure: crate::failure::Failure,
-        hold: bool,
+        hold: Option<u64>,
         keep_order: &mut usize,
     ) -> Result<(RequestEffect, bool), RunnerError> {
-        if hold {
+        if let Some(before) = hold {
             self.source_fault_ask = None;
-            return Ok((
-                self.keep_now(i, args, Kept::Failure(failure), keep_order)?,
-                true,
-            ));
+            let source = self.plan.str(self.resource_row(i).source);
+            let kept = Kept::Failure(failure, self.faults.source_failures(source) > before);
+            return Ok((self.keep_now(i, args, kept, keep_order)?, true));
         }
         self.record_failure(i, args.to_vec(), failure);
         Ok((RequestEffect::Answered, false))
+    }
+
+    /// Settle derives and resources in plan order, retrying pending inputs until
+    /// all settle or a cycle refuses the commit. At boot a resource can take a
+    /// compiled answer whose arguments match (LLP 1038 D5).
+    pub(in crate::runner) fn settle(&mut self, boot: bool) -> Result<(), RunnerError> {
+        self.settle_with_flags(boot, None, &[], false)
+    }
+
+    pub(in crate::runner) fn settle_with_mutations_unsynced(
+        &mut self,
+        boot: bool,
+        mutations_unsynced: bool,
+    ) -> Result<(), RunnerError> {
+        self.settle_with_flags(boot, None, &[], mutations_unsynced)
+    }
+
+    pub(in crate::runner) fn settle_with_read(
+        &mut self,
+        boot: bool,
+        ordinary: Option<usize>,
+        waiting: &[usize],
+    ) -> Result<(), RunnerError> {
+        self.settle_with_flags(boot, ordinary, waiting, false)
     }
 }

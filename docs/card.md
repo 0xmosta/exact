@@ -102,7 +102,7 @@ tap "intro" drag 0 -170 over 400 hold 200
 rotate <orientation>
 back
 presence allow (cancel, fail, lockout, invalidated)
-fail, pass, hold, release fetch · drop stream
+fail, pass, hold, release fetch/source · drop stream
 answer fetch, answer stream, pass stream, answer source
 request POST "/items" {…} as grace expect 409
 size 390x844, at "/item/7#moves", epoch, time-zone, locale, seed, before data

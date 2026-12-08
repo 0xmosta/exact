@@ -387,8 +387,13 @@ export async function preferWeb({ media, page = {}, fold = {}, mode = {}, emulat
 
 export function faultRequest(op, args) {
   if (op === 'hold' || op === 'release') {
+    // LLP 1103 D5a: the native runner keeps the source's results until `release source`.
+    if (args[0] === 'source') {
+      if (args.length !== 2 || !args[1] || /[\0\t\r\n]/.test(args[1])) throw new MalformedOperation(`${op} source <name>`);
+      return { op: 'prefer', faults: { [`${op}Source`]: args[1] } };
+    }
     if (args[0] !== 'fetch' || !args[1] || /[\t\r\n]/.test(args[1])) {
-      throw new MalformedOperation(`${op} fetch <url-prefix> [method <METHOD>]`);
+      throw new MalformedOperation(`${op} fetch <url-prefix> [method <METHOD>] or ${op} source <name>`);
     }
     if (args.length === 2) return { op: 'prefer', faults: { [op]: args[1] } };
     if (args.length === 4 && args[2] === 'method' && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(args[3])) {

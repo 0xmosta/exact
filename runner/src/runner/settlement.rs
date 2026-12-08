@@ -29,31 +29,7 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// Settle derives and resources in plan order, retrying pending inputs until
-    /// all settle or a cycle refuses the commit. At boot a resource can take a
-    /// compiled answer whose arguments match (LLP 1038 D5).
-    pub(super) fn settle(&mut self, boot: bool) -> Result<(), RunnerError> {
-        self.settle_with_flags(boot, None, &[], false)
-    }
-
-    pub(super) fn settle_with_mutations_unsynced(
-        &mut self,
-        boot: bool,
-        mutations_unsynced: bool,
-    ) -> Result<(), RunnerError> {
-        self.settle_with_flags(boot, None, &[], mutations_unsynced)
-    }
-
-    pub(super) fn settle_with_read(
-        &mut self,
-        boot: bool,
-        ordinary: Option<usize>,
-        waiting: &[usize],
-    ) -> Result<(), RunnerError> {
-        self.settle_with_flags(boot, ordinary, waiting, false)
-    }
-
-    fn settle_with_flags(
+    pub(super) fn settle_with_flags(
         &mut self,
         boot: bool,
         ordinary: Option<usize>,
@@ -1038,6 +1014,8 @@ impl<D: DataSource> Runner<D> {
                             let ledger = self.ledger_answer(i, mark.as_ref());
                             let held = ledger.is_none()
                                 && self.faults.source_held(self.plan.str(row.source));
+                            let held_at = held
+                                .then(|| self.faults.source_failures(self.plan.str(row.source)));
                             self.note_activation_ask(i, &args);
                             let asked = match ledger.unwrap_or_else(|| self.query_caused(i, &args))
                             {
@@ -1077,7 +1055,7 @@ impl<D: DataSource> Runner<D> {
                                         i,
                                         &args,
                                         crate::failure::Failure::of(&e),
-                                        held && valid_args,
+                                        held_at.filter(|_| valid_args),
                                         &mut keep_order,
                                     )?;
                                     force.retain(|forced| *forced != i);
@@ -1205,7 +1183,13 @@ impl<D: DataSource> Runner<D> {
                                     let failure =
                                         crate::failure::Failure::source(code, why, reason);
                                     (work.effects[slot], work.pending_res[slot]) = self
-                                        .settle_failure(i, &args, failure, held, &mut keep_order)?;
+                                        .settle_failure(
+                                            i,
+                                            &args,
+                                            failure,
+                                            held_at,
+                                            &mut keep_order,
+                                        )?;
                                     kept
                                 }
                                 // A turn over its budget (`overrun.rs`): the
@@ -1249,7 +1233,13 @@ impl<D: DataSource> Runner<D> {
                                         work.pending_res[slot] = true;
                                     } else {
                                         (work.effects[slot], work.pending_res[slot]) = self
-                                            .settle_failure(i, &args, why, held, &mut keep_order)?;
+                                            .settle_failure(
+                                                i,
+                                                &args,
+                                                why,
+                                                held_at,
+                                                &mut keep_order,
+                                            )?;
                                     }
                                     kept
                                 }

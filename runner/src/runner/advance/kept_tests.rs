@@ -20,7 +20,8 @@ mod now_tests;
 /// as a string, or as an option (`NONE`, `SOME:<s>`), `BAD_SHAPE` as a number,
 /// or `OVERRUN` as a turn over its budget; `feed` answers at once while `now` or
 /// `fail_now` is set and watches `watch_topic` when set. `post_get` POSTs then
-/// GETs on `NEXT:<id>`; `stream` and `upload` stream. `observe` answers at once
+/// GETs on `NEXT:<id>`, and takes its first failed turn while `recover` is set
+/// as `NEXT:retry`; `stream` and `upload` stream. `observe` answers at once
 /// and records its joined arguments in `observed`. `cache` and `peek` read
 /// `token` when asked, and `cache` writes it when answered, as does a body
 /// ending in `!`. `open` answers at once whether `token` is unwritten; once it
@@ -35,6 +36,7 @@ struct Fixture {
     in_flight: Option<usize>,
     watch_topic: Option<&'static str>,
     catch_timeout: bool,
+    recover: bool,
     held_source: Option<&'static str>,
     overlay_writes: bool,
     timer_fired: usize,
@@ -129,6 +131,9 @@ impl DataSource for Fixture {
                 kind: FailureKind::Timeout,
                 ..
             } if self.catch_timeout => return Ok(Answer::Now(Value::str("caught-timeout"))),
+            Outcome::Failed { .. } if source == "post_get" && std::mem::take(&mut self.recover) => {
+                "NEXT:retry".to_owned()
+            }
             Outcome::Response(r) if r.body == b"OVERRUN" => {
                 return Err(DataError::Overrun("over its budget".into()))
             }

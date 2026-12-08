@@ -4,7 +4,7 @@ use exact_kernel::{Kernel, NodeType};
 use exact_plan::{builder::PlanBuilder, TypeKind, Value};
 
 type Ans = Result<Answer, DataError>;
-const WHY: &str = "was answered at once, which this runner does not keep yet";
+const WHY: &str = "must answer at once, since nothing can stand in for it while it is pending";
 
 enum Feed {
     Now(Value),
@@ -641,4 +641,104 @@ fn a_held_store_reader_failing_through_the_seam_is_asked_once() {
     assert_eq!(r.data().1, 2);
     assert!(r.release_source("feed").unwrap().error.is_none());
     assert!(r.failed_resources().len() == 1 && r.failed_resources()[0].1.contains("seam"));
+}
+
+/// A failure kept under a hold is the test's only when a driver fault failed
+/// its own ask: one of its requests, an earlier turn's included, or the ask
+/// itself through `fail source`. The release that publishes it counts it
+/// `arranged` beside the refusal. A fault that failed another resource's
+/// request while it was asked does not (LLP 1103 D5a, LLP 1146 D4).
+#[test]
+fn a_kept_failure_is_arranged_only_when_a_fault_failed_its_own_ask() {
+    use super::{boot, compiled, reply, ticket, Fixture};
+    use crate::FailureKind;
+    let source = "component App\n  resource a = feed(\"a\") as shape string\n  \
+                  resource o = other(\"o\") as shape string\n  action redo\n    refresh a\n    \
+                  refresh o\n  view\n    text \"held\"\n";
+    let mut r = boot(contract::compile(source).unwrap(), Fixture::default());
+    r.measure(true, false);
+    for q in r.take_requests() {
+        r.fulfill(q.ticket, reply("A")).unwrap();
+    }
+    let offline = || Outcome::Failed {
+        kind: FailureKind::Network,
+        message: "offline".into(),
+    };
+    let release = |r: &mut Runner<Fixture>, source: &str| {
+        assert!(r.kept_requests().len() == 1 && r.release_source(source).unwrap().error.is_none());
+        let counts = r.failure_counts();
+        let f = counts.iter().find(|(name, _)| *name == "a").unwrap().1;
+        (f.count, f.arranged)
+    };
+    // `fail fetch` fails `o`'s request while `a`'s is out; `a`'s fails on its own.
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let sent = r.take_requests();
+    r.faults().arm("https://example.test/other/", None).unwrap();
+    let o = sent.iter().find(|q| q.target == "o").unwrap();
+    assert!(r.fault_dispatch(o).is_some());
+    r.fulfill(o.ticket, offline()).unwrap();
+    r.fulfill(ticket(&sent, "a"), offline()).unwrap();
+    assert_eq!(release(&mut r, "feed"), (1, 0));
+    // `fail fetch` fails `a`'s own request.
+    assert!(r.faults().pass("https://example.test/other/"));
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let sent = r.take_requests();
+    r.faults().arm("https://example.test/feed/", None).unwrap();
+    let a = sent.iter().find(|q| q.target == "a").unwrap();
+    assert!(r.fault_dispatch(a).is_some());
+    r.fulfill(a.ticket, offline()).unwrap();
+    r.fulfill(ticket(&sent, "o"), reply("O")).unwrap();
+    assert_eq!(release(&mut r, "feed"), (2, 1));
+    let state = crate::agent::handle(&r, r#"{"op":"state"}"#);
+    assert!(
+        state.contains(r#""a":{"count":2,"arranged":1,"first":"#),
+        "{state}"
+    );
+    // At once: `fail source`, then the source's own failure.
+    assert!(r.faults().pass("https://example.test/feed/"));
+    r.faults().hold_source("feed").unwrap();
+    r.faults()
+        .arm_source("feed", Some("arranged"), None)
+        .unwrap();
+    r.act("redo", vec![]).unwrap();
+    for q in r.take_requests() {
+        r.fulfill(q.ticket, reply("O")).unwrap();
+    }
+    assert_eq!(release(&mut r, "feed"), (3, 2));
+    assert!(r.faults().pass_source("feed"));
+    r.data().fail_now = true;
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    for q in r.take_requests() {
+        r.fulfill(q.ticket, reply("O")).unwrap();
+    }
+    assert_eq!(release(&mut r, "feed"), (4, 2));
+
+    // A fault failed the first turn; the source took it and asked again, and
+    // the next turn failed without one.
+    let recover = Fixture {
+        recover: true,
+        ..Fixture::default()
+    };
+    let mut r = boot(
+        compiled("  resource a = post_get(\"p\") as shape string\n"),
+        recover,
+    );
+    r.measure(true, false);
+    let asked = r.take_requests()[0].ticket;
+    r.fulfill(asked, reply("P")).unwrap();
+    r.faults().hold_source("post_get").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let post = r.take_requests();
+    r.faults()
+        .arm("https://example.test/post_get/", None)
+        .unwrap();
+    assert!(r.fault_dispatch(&post[0]).is_some());
+    r.fulfill(post[0].ticket, offline()).unwrap();
+    let get = r.take_requests();
+    assert!(get.len() == 1 && get[0].request.url.ends_with("/post_get/get/retry"));
+    r.fulfill(get[0].ticket, offline()).unwrap();
+    assert_eq!(release(&mut r, "post_get"), (1, 1));
 }

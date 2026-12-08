@@ -1225,8 +1225,12 @@ checking its result. Scope tests with `on` to hosts that support the operation.
 
 `expect no failures` fails when, since the test launched or its last `expect no failures`, a
 resource was refused while no `fail fetch` fired, a send failed that no `expect refusal` names,
-or the runner said a resource was asked again and again (LLP 1146 D4). Without it, a test
-still prints those as `unarranged:` notes, and verify counts them as findings.
+or the runner said a resource was asked again and again (LLP 1146 D4). A failure `hold source`
+kept is refused when `release source` publishes it, and is the test's only when a fault failed
+the ask it ended: `fail source` failed the ask, or a `fail fetch`, a failing `answer fetch` or a
+`hold fetch` timeout failed one of its requests. A fault that failed something else meanwhile
+does not count. Without it, a test still prints those as `unarranged:` notes, and verify counts
+them as findings.
 
 Properties live beside the scripts in a test file; a file declaring a component
 cannot declare a property. They compile to nothing an app runs. `contract verify`
@@ -1316,8 +1320,10 @@ spelling in the test file. Suggested properties use the same component names.
 `contract test <file>` emits an object with `tests` and `properties` arrays. Each
 property carries `kind`, `name`, its declaration `line` and parsed `lines`; each
 line has its source `line` and an `op` (`expect-state`, `only-writes`, `command`).
-Values carry a `kind` and, for numbers, strings and bools, a `value`. The device
-runner currently reads the scripts; property checking on a device is a later lane.
+Values carry a `kind` and, for numbers, strings and bools, a `value`. A device
+drive checks each `always` line at boot and after each `tap`, `type`, `key`,
+`presence`, `ticket`, `fold`, `rotate`, `session`, `clock`, `reload` and
+`release source` step; it does not check `after` or `never refuses`.
 
 `expect refusal "saved"` names a mutation slot or a resource, after `clock data` or
 `clock settle` lands its send or request. It asserts one observed refusal since the previous such assertion for
@@ -1586,6 +1592,35 @@ a release that matches neither an armed hold nor a parked fetch fails the step.
 `reload` keeps armed holds and drops ended-session parked fetches. Held fetches
 are not supported on the wasm web host.
 
+`hold source <name>` (LLP 1103 D5a) holds what each resource that reads the
+source would publish. Each ask is still made, sent and answered, with every
+effect, but the value or failure it ends with is kept: the resource stays
+pending and shows what it showed while other sources answer and the screen
+settles. One asked fresh shows what it shows before any answer, as on a device
+whose source has not answered yet: `pending(r)` is true, and `current(r)` is
+false while it shows its `else` or its type's zero, true while it shows a
+build-time answer for its arguments.
+`release source <name>` ends the hold and publishes each kept result in the
+order it became ready, each its own commit, as its reply would have landed
+then; with no hold armed for the source, the step fails. A valid
+`answer source` for the source also ends its hold. Leading a test or the file,
+`hold source` is armed before the app's first data load; later it is a step.
+Leading lines apply in order: an `answer source` after a `hold source` ends the
+hold, and a `hold source` after an `answer source` keeps the answer's result
+pending until the release.
+`clock data` and `clock settle` wait for a held source's requests until their
+results are kept, never for a kept result, and `state.pending` lists a kept
+result with `"hold": "source"`, which `clock held` does not wait for. A
+stream's messages and a mutation's reply are not held. An `else <source>()`
+placeholder must answer at once, so holding its source refuses the commit by
+name.
+Unknown and runner-owned sources, geometry facts and a source no resource reads
+are refused at compile time. `reload` keeps an armed hold and lets go of the
+results kept before it. Only the native runner holds a source (macOS, iOS,
+Linux, Android and Windows): on the web a test with either step fails at that
+line, so scope it with `on`. `contract verify` checks a test only up to either
+step, since its synchronous oracle keeps no result; run the test on a host drive.
+
 `answer stream "<prefix>" [method POST] with <status> [header "<name>" "<value>"]…`
 answers matching HTTP(S) `exactStream` requests (event streams and byte streams)
 without opening the network (LLP 1103). Like `answer fetch`, it may lead a test
@@ -1628,8 +1663,9 @@ any source site it names.
 A leading line supplies the answer at boot. A test's leading line replaces the
 file's default for that source. After boot the line changes the answer and asks
 the source's live readers again in one commit. Lean and `--js` replay the
-changes in order. On a device, `agent --test` reports tests that require these
-oracle answers as skipped.
+changes in order. On a device, `agent --test` gives the answer through the
+driver's fault table: a leading line at launch, a later one as a step that
+`clock data` lands.
 
 `request POST "/polls/1/votes" {"option": 2} as bob`
 (LLP 1116.006 D8) is the driver, not the app, writing through the app's server as

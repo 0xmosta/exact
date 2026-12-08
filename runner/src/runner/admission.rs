@@ -387,7 +387,8 @@ impl<D: DataSource> Runner<D> {
             // While its source is held, the failure is kept, and the request's
             // end commits without it (LLP 1103 D5a).
             Some(p) if self.should_keep(&p) => {
-                let kept = self.keep_end(p, super::advance::kept::Kept::Failure(why));
+                let arranged = p.faulted;
+                let kept = self.keep_end(p, super::advance::kept::Kept::Failure(why, arranged));
                 // Kept outside the commit, it stands whatever the commit does.
                 self.kept_stands(kept, target, None);
                 return self.commit_again(Vec::new(), "a kept failure").map(Some);

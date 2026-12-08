@@ -51,7 +51,14 @@ impl Parser {
     /// Parse `hold fetch "<prefix>" [method <METHOD>]` or `release fetch "<prefix>" [method <METHOD>]` (LLP 1158.000).
     pub(super) fn hold_or_release_fetch(&mut self, hold: bool, span: Span) -> R<Step> {
         let verb = if hold { "hold fetch" } else { "release fetch" };
-        self.expect_word("fetch")?;
+        if !self.at_ident("fetch") {
+            let word = if hold { "hold" } else { "release" };
+            return self.err(
+                "syntax-expected-step",
+                format!("`{word}` takes `fetch` or `source`: `{word} fetch \"https://api.example.com/\"` or `{word} source loadItems`"),
+            );
+        }
+        self.next();
         let prefix = self.launch_str(verb, "a URL prefix")?;
         if prefix.contains(['\t', '\r', '\n']) {
             return Err(SyntaxError {

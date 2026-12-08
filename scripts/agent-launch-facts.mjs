@@ -150,7 +150,8 @@ const faultFailureCount = (f) => f.failureHits ?? (
 );
 
 /** What has failed so far, to compare with an earlier mark (`unarranged`): each resource's refusals (`state.failures`,
- * a development build's) and its latest reason, each send's failure, how often each fault fired, and the journal's cursor. */
+ * a development build's, less its `arranged` ones: kept failures a release published whose own ask a fault failed, LLP
+ * 1103 D5a) and its latest reason, each send's failure, how often each fault fired, and the journal's cursor. */
 export async function failureMark(s) {
   const state = await s.state();
   const journal = (await s.op({ op: 'logs', since: Number.MAX_SAFE_INTEGER }).catch(() => null))?.next ?? 0;
@@ -159,7 +160,7 @@ export async function failureMark(s) {
   const faults = new Map();
   for (const f of list) faults.set(faultMarkKey(f), (faults.get(faultMarkKey(f)) ?? 0) + faultFailureCount(f));
   return {
-    failures: Object.fromEntries(Object.entries(state.failures ?? {}).map(([name, f]) => [name, f.count])),
+    failures: Object.fromEntries(Object.entries(state.failures ?? {}).map(([name, f]) => [name, f.count - (f.arranged ?? 0)])),
     failed: state.failed ?? {},
     mutations: state.mutationFailures ?? {},
     faults: Object.fromEntries(faults),
@@ -231,6 +232,11 @@ export function leadingFaultStep(st, facts, armed, armedSources, early) {
     add(faultSpecOf([{ family: 'hold', prefix: st.prefix, ...(st.method != null ? { method: st.method } : {}), hits: 0, failureHits: 0, armed: true }]));
     return true;
   }
+  // Only the native runner holds a source (LLP 1103 D5a); `sourceHoldRefusal` fails such a test on the web before it launches.
+  if (st.op === 'hold-source') {
+    add(faultSpecOf([{ family: 'holdSource', prefix: st.source, times: null, left: null, hits: 0, failureHits: 0, armed: true }], { allowHoldSource: true }));
+    return true;
+  }
   return false;
 }
 
@@ -272,6 +278,13 @@ export async function runFaultStep(st, { s, n, leading, beforeData, loaded, host
       return;
     case 'pass-source':
       await send({ passSource: st.source });
+      return;
+    case 'hold-source':
+      if (n < leading) return;
+      await send({ holdSource: st.source });
+      return;
+    case 'release-source':
+      await send({ releaseSource: st.source });
       return;
     case 'answer-source':
       if (n < leading) return;

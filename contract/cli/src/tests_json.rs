@@ -533,6 +533,14 @@ fn step_json(step: &Step, s: &mut String) {
                 q(method, s);
             }
         }
+        Step::HoldSource { source, .. } => {
+            s.push_str("{\"op\":\"hold-source\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseSource { source, .. } => {
+            s.push_str("{\"op\":\"release-source\",\"source\":");
+            q(source, s);
+        }
         Step::PassSource { source, .. } => {
             s.push_str("{\"op\":\"pass-source\",\"source\":");
             q(source, s);

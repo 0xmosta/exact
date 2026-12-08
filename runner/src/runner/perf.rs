@@ -202,6 +202,22 @@ impl<D: DataSource> Runner<D> {
         f.last = now;
     }
 
+    /// Resource `i`'s refusal, counted just now, was the test's: a release
+    /// published a failure kept from an ask a driver fault failed (LLP 1103
+    /// D5a). Counted while measuring.
+    pub(super) fn count_arranged(&mut self, i: usize) {
+        if self.ids.work.sites.is_empty() {
+            return;
+        }
+        let site = self.resource_site(i);
+        let f = self.ids.work.failures.get_mut(site);
+        let counted = f.filter(|f| f.arranged < f.count);
+        debug_assert!(counted.is_some(), "an arranged refusal is one counted");
+        if let Some(f) = counted {
+            f.arranged += 1;
+        }
+    }
+
     /// Resource `i`'s data source was asked (LLP 1146 D3): counted while measuring.
     pub(super) fn count_ask(&mut self, i: usize) {
         if self.ids.work.sites.is_empty() {

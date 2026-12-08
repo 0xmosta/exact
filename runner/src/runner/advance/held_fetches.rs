@@ -119,6 +119,7 @@ impl<D: DataSource> Runner<D> {
             let ms = h.original_timeout_ms.unwrap_or(0);
             self.faults
                 .count_hold_timeout(&h.rule_prefix, h.rule_method.as_deref());
+            self.fault_failed(h.req.ticket);
             self.log(format!(
                 "fetch timed out while held (driver fault): {}",
                 h.req.request.url
@@ -197,6 +198,7 @@ impl<D: DataSource> Runner<D> {
                     let ms = h.original_timeout_ms.unwrap_or(0);
                     self.faults
                         .count_hold_timeout(&h.rule_prefix, h.rule_method.as_deref());
+                    self.fault_failed(h.req.ticket);
                     self.log(format!(
                         "fetch timed out while held (driver fault): {}",
                         h.req.request.url

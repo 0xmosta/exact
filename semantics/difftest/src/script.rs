@@ -410,6 +410,12 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
                 .into(),
         );
     }
+    if matches!(step, Step::HoldSource { .. } | Step::ReleaseSource { .. }) {
+        return Err(
+            "a source hold is the native runner's, outside the synchronous Lean oracle (LLP 1103 D5a); run on a host drive"
+                .into(),
+        );
+    }
     if !delivered_kind(step.kind()) {
         return Err(format!(
             "{} is not delivered by the synchronous oracle",

@@ -1771,6 +1771,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Driving and testing
 
+- **A screen works under `clock data` but, on a device, reads one resource's
+  placeholder after another has answered.** Sources answer in no fixed order,
+  and a test that waits for all of them never sees the moment between. A view
+  that made a list from `window` once `live.active` was true made it from
+  `window`'s `else empty()` (an `estimated-item-height` of 0) when `live`
+  answered first, and the runner refused it. Reach that state with `hold source
+  feedWindow` leading the test: `window` stays pending in its placeholder while
+  `liveRow` answers, and `release source feedWindow` publishes the kept result
+  (native hosts; [grammar](contract-grammar.md#authored-tests)). (expo/exact#3073.)
+
 - **`bun test` fails on an `@exact/*` import with `Export named '…' not found in module '…/exact.json'`.**
   Capability packages export `./exact.json` from `package.json`, and Exact's build generates their
   TypeScript binding from that declaration. Outside Exact's build, register `mock.module` (throwing on
