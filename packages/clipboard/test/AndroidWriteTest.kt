@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
 
 /** The Android writes (LLP 1133.006 D7, expo/exact#1588): what lands on the clip, and each refusal. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [Host::class, AndroidWriteTest.Board::class])
+@Config(sdk = [29, 34], manifest = Config.NONE, shadows = [Host::class, AndroidWriteTest.Board::class])
 class AndroidWriteTest {
     /** The clipboard service, which a test can make refuse the next clip as Binder or the system would. */
     @Implements(ClipboardManager::class)
