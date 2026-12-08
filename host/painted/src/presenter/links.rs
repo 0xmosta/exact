@@ -3,13 +3,12 @@
 //! as the web's same-document link and Apple's `ExactSession.follow` do. A
 //! path naming one of the app's routes is a location for the navigation
 //! root's `navigate`; an `http`, `https`, `mailto` or `tel` target leaves
-//! the app: the host's shell opens it (LLP 1115.001 D5), and a host with no
-//! shell, which has no browser, logs it instead.
+//! the app: the host's shell (LLP 1115.001 D5) or its URL opener opens it,
+//! and a host with neither, which has no browser, logs it instead.
 use super::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-pub(super) type UrlOpener = Box<dyn Fn(&str) -> Result<(), String>>;
 pub(super) type FileViewer =
     Box<dyn Fn(&str, &str, Option<&[std::path::PathBuf; 3]>, &str) -> Result<(), String>>;
 
@@ -40,11 +39,6 @@ pub(super) enum InlineHit {
 pub(super) type InlineBoxes = HashMap<ViewId, Rc<crate::paint::inline_frame::PaintedInline>>;
 
 impl<D: DataSource> Presenter<D> {
-    /// Use the window's default browser, mail app or dialer for external links.
-    pub fn set_url_opener(&mut self, open: impl Fn(&str) -> Result<(), String> + 'static) {
-        self.url_opener = Some(Box::new(open));
-    }
-
     /// Use the desktop carrier's native file previewer for `showFile(path, title=)` (LLP 1069.012).
     pub fn set_file_viewer(
         &mut self,
@@ -706,9 +700,9 @@ impl<D: DataSource> Presenter<D> {
         if self.leave(target) {
             return;
         }
-        // No browser, mail or phone app on the headless/DRM host.
+        // Neither a shell nor a URL opener: no browser, mail app or dialer.
         self.host.log(format!(
-            "openURL {target}: the Linux host has no browser to open it in"
+            "openURL {target}: this host has no browser to open it in"
         ));
     }
 

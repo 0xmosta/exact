@@ -212,6 +212,7 @@ pub use pointer::PointerKind;
 #[cfg(target_os = "android")]
 #[doc(hidden)]
 pub use requests::android::attach as attach_android_module;
+pub use requests::open_url::UrlAnswer;
 pub use requests::{AgentTurn, Handed, Haptic, Pick, Request};
 pub use scrollers::{PanSet, Scroller, Under, PAGE};
 pub use stage::SHEET_HANDLE;
@@ -326,7 +327,7 @@ pub struct Presenter<D: DataSource> {
     field_reveal: bool,
     window_focus: Option<exact_kernel::NodeKey>,
     clipboard: Option<Box<dyn clipboard::Clipboard>>,
-    url_opener: Option<links::UrlOpener>,
+    url_opener: Option<requests::open_url::UrlOpener>,
     file_viewer: Option<links::FileViewer>,
     window_closer: Option<Box<dyn Fn()>>,
     window_focuser: Option<Box<dyn Fn()>>,

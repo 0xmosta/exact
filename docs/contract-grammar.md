@@ -2460,8 +2460,8 @@ write it from `/`. On the web, `#help` keeps the page's path and query,
 including an empty `?`. `?tab=b` keeps the path and replaces the query. When
 the router handles a plain click, these references use the visit shown by the
 app. A link to an absolute URL (`https://…`, `//…`) leaves the app: natively
-it opens in the system browser (the Linux host has none and
-logs it), and on the web in a new
+it opens in the system browser (Linux's headless, DRM and VNC hosts have
+none and log it), and on the web in a new
 browsing context (`target="_blank" rel="external noopener"`), so the app is
 still there when the reader comes back. A `rel` you write keeps its tokens; the
 host adds `noopener` (and `external` for an absolute URL's default target) only
@@ -4621,6 +4621,17 @@ headless Linux host has no browser, clipboard, editor or dev menu: its
 `openURL`, `copyText`, `format`, `reload`, `close`, `fastSeek` and `load` are
 journaled as unsupported there (it has no media player), and `haptic` does nothing. Its `selectText` focuses the field
 with its whole text selected, which the next typed key or Backspace replaces.
+In a Wayland or X11 window, Linux hands `openURL` and a link out to the desktop's
+handler for the scheme, as a GTK app does: `gio open`, else `xdg-open` where
+GLib's tools are not installed. On Wayland the handler takes an activation
+token from the window, so the compositor lets the browser come to the front; a
+handler GIO starts over D-Bus (GNOME Web, for one) gets none, and may open
+without coming forward. `openURL(url, id)` hears `failed` when neither program
+is installed. Otherwise it hears `gio`'s answer when `gio` exits, which it does
+once the handler has started: `opened`, or `failed` when it could not open the
+URL (no application is registered for its scheme). `xdg-open` is answered
+`opened` as it starts, since outside a desktop environment it knows it runs the
+browser itself until the browser is closed.
 On Android the same host has the platform behind it (LLP 1115.001 D5): `openURL` and a
 link out open the browser, the mail app or the dialer. `openURL` also opens declared schemes. `copyText` writes the clipboard,
 `haptic` and `-exact-press-haptic` play, and `share` shows the Sharesheet; notifications

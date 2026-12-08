@@ -25,7 +25,7 @@ use exact_runner::ControlValue;
 
 #[cfg(target_os = "android")]
 pub(super) mod android;
-mod open_url;
+pub(super) mod open_url;
 pub(crate) mod packages;
 #[cfg(test)]
 mod packages_tests;
