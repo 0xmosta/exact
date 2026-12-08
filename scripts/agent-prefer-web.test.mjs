@@ -38,6 +38,8 @@ shape Viewport
   prefersColorScheme: string
   pointer: string
   hover: string
+  anyPointer: string[]
+  anyHover: string
   displayMode: string
   gpuTier: string
   devicePosture: string
@@ -59,6 +61,7 @@ component App
   view
     column background-color="surface.page" testId="root"
       text \`\${vp.prefersReducedMotion}|\${vp.prefersColorScheme}|\${vp.pointer}|\${vp.hover}|\${vp.displayMode}|\${vp.gpuTier}|\${vp.devicePosture}|\${vp.horizontalViewportSegments}x\${vp.verticalViewportSegments}|\${vp.safeAreaTop},\${vp.safeAreaRight},\${vp.safeAreaBottom},\${vp.safeAreaLeft}\` testId="vp"
+      text \`\${vp.anyPointer.join(",")}|\${vp.anyHover}\` testId="any"
       text \`\${vp.segments.map((s) => s.width).join(",")}\` testId="segw"
       text \`\${pg.onLine}|\${pg.presented}\` testId="pg"
       view width="1rem" height="1rem" testId="rem"
@@ -765,6 +768,36 @@ for (const target of ['js', 'wasm']) {
       expect(await observe(session)).toEqual(beforeGap);
       expect((await session.carrier.evaluate(() => document.querySelector('[data-testid="segw"]')?.textContent))).toBe('190,190');
       await session.prefer({ segments: '1x1', gap: '0' });
+
+      // `prefer any-pointer` and `prefer any-hover` (LLP 1069.000 D6): substitute, survive reload,
+      // clear when primary changes alone, refuse inconsistent pairs, roll back on late refusal, and clear on session reset.
+      const readAny = () => session.carrier.evaluate(() => document.querySelector('[data-testid="any"]')?.textContent);
+      expect(await readAny()).toBe('fine|hover');
+      const rHybrid = await session.prefer({ 'any-pointer': 'fine coarse' });
+      expect([rHybrid.media['any-pointer'], rHybrid.media['any-hover'], await readAny()]).toEqual(['coarse fine', 'hover', 'coarse,fine|hover']);
+      await session.carrier.reset({ keep: true });
+      expect(await readAny()).toBe('coarse,fine|hover');
+
+      // Conflict with primary pointer or hover refuses without changing the live page.
+      await expect(session.prefer({ 'any-pointer': 'coarse' })).rejects.toThrow('primary pointer (fine)');
+      await expect(session.prefer({ 'any-hover': 'none' })).rejects.toThrow('primary input hovers');
+      expect(await readAny()).toBe('coarse,fine|hover');
+
+      // Changing primary pointer + hover without naming any-pointer / any-hover resets both overrides.
+      const rTouch = await session.prefer({ pointer: 'coarse', hover: 'none' });
+      expect([rTouch.media['any-pointer'], rTouch.media['any-hover'], await readAny()]).toEqual(['coarse', 'none', 'coarse|none']);
+
+      // Coarse primary with secondary fine + hover, then late refusal rollback preserves it across reload.
+      const rMixed = await session.prefer({ 'any-pointer': 'coarse fine', 'any-hover': 'hover' });
+      expect([rMixed.media['any-pointer'], rMixed.media['any-hover'], await readAny()]).toEqual(['coarse fine', 'hover', 'coarse,fine|hover']);
+      await expect(session.prefer({ pointer: 'fine', hover: 'hover', 'any-pointer': 'fine', mode: 'bogus=nope' })).rejects.toThrow(/prefer mode:/);
+      expect(await readAny()).toBe('coarse,fine|hover');
+      await session.carrier.reset({ keep: true });
+      expect(await readAny()).toBe('coarse,fine|hover');
+
+      // Session reset clears anyInput and touch emulation back to desktop defaults.
+      await session.carrier.reset({ session: true });
+      expect(await readAny()).toBe('fine|hover');
     } finally { await session.close(); }
   }, 240_000);
 }

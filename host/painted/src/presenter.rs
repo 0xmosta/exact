@@ -195,7 +195,7 @@ mod swipe_tests;
 mod visibility_tests;
 
 pub use clock::{wall_since, Wall};
-pub use device::{touch_only, Device, Pointing};
+pub use device::{desktop_pointing_input, pointing_input, touch_only, Device, Pointing};
 pub use exact_runner::{ScreenOrientation, ScreenReader};
 pub use hosted::action as field_action;
 use painter::cpu_info;

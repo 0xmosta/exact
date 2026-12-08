@@ -35,7 +35,7 @@ const systemLibraries = message => [...new Set([...message.matchAll(/\b(lib[\w.+
 
 export async function preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode = {} }) {
   if (Object.hasOwn(pageFacts, 'safe-area')) throw new Error(`prefer safe-area: ${name} uses the device's insets; choose Chromium to set them`);
-  const unsupported = Object.entries(media).find(([key, value]) => key === 'display-mode' || key === 'pointer' || key === 'hover' || (key === 'prefers-reduced-transparency' && value !== 'no-preference') || (key === 'prefers-contrast' && !['more', 'no-preference'].includes(value)));
+  const unsupported = Object.entries(media).find(([key, value]) => key === 'display-mode' || key === 'pointer' || key === 'hover' || key === 'any-pointer' || key === 'any-hover' || (key === 'prefers-reduced-transparency' && value !== 'no-preference') || (key === 'prefers-contrast' && !['more', 'no-preference'].includes(value)));
   if (unsupported) throw new Error(`${name} prefer cannot emulate ${unsupported[0]} ${unsupported[1]} through Playwright`);
   if (pageFacts['display-scale'] != null && pageFacts['display-scale'] !== 1) throw new Error(`${name} prefer cannot set display-scale ${pageFacts['display-scale']}: a browser's scale is fixed when it launches, and Playwright's is 1 here`);
   await checkWebInputs(pageFacts, mode, () => page.evaluate(checkModeInPage, mode), 1);

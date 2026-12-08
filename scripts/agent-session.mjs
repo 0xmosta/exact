@@ -836,7 +836,8 @@ export async function open({
     /** The device facts by their web names (LLP 1061 D5; LLP 1069.000 D6), grouped on the wire as LLP 1069.007 D2
      * groups them. `media`: `{"prefers-reduced-motion": "reduce"}`, `"prefers-reduced-transparency"` likewise,
      * `"prefers-contrast": "more"|"less"|"custom"|"no-preference"`, `"prefers-color-scheme": "dark"|"light"` (the
-     * system's; an app's `setScheme` still wins). `page`: `"visibility-state": "visible"|"hidden"` and `frozen`;
+     * system's; an app's `setScheme` still wins), `"pointer": "coarse"|"fine"|"none"`, `"hover": "hover"|"none"`,
+     * `"any-pointer": "none"|"coarse"|"fine"|"coarse fine"`, `"any-hover": "hover"|"none"`. `page`: `"visibility-state": "visible"|"hidden"` and `frozen`;
      * each substitutes a fact and its defined transitions, not process suspension (LLP 1012 §1). Also `online`,
      * `can-share`, `can-share-files`, `can-share-pictures`, `can-open-files` and `has-focus` `"true"|"false"`,
      * `"root-font-size"` in px (what `rem` follows), `"bold-text"` `"true"|"false"` (Apple's Bold Text, refused by

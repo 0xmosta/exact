@@ -1,5 +1,5 @@
 import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, notifyKeyboardGeometry, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
-import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
+import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferAnyInput, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
 import { loadOnce } from '../load-once.js';
@@ -617,7 +617,7 @@ function agentReply(request) {
           return finish({ error: `prefer mode: ${checked.error}` });
         }
         let prep, presentedChanged = false, modesChanged = false, tagThrew = false;
-        const apply = ({ page, font, fold, display, modePins }, restoring = false) => {
+        const apply = ({ page, font, fold, display, anyInput, modePins }, restoring = false) => {
           let out = null;
           const failed = preferSteps(restoring, [
             () => page && pageFacts.prefer(page),
@@ -627,6 +627,7 @@ function agentReply(request) {
               if (display === null) delete globalThis.__exactDisplayMode;
               else if (display !== undefined) globalThis.__exactDisplayMode = display;
             },
+            () => { if (anyInput !== undefined) preferAnyInput(anyInput); },
             () => pageChanged(),
             // `presented` is the runner's latch, not a page bit (LLP 1069.000 D6)
             () => {
@@ -658,7 +659,7 @@ function agentReply(request) {
         try {
           prep = preparePrefer(request, () => pageFacts.read(), document.documentElement);
           prep.before.modePins = pins && checked?.modes ? Object.keys(request.mode).filter((a) => Object.hasOwn(checked.modes, a)).map((a) => `${a}=${checked.modes[a]}`).join(",") || undefined : undefined;
-          const modes = apply({ page: request.page, fold: prep.nextFold, display: prep.display, modePins: request.mode ? pins : undefined });
+          const modes = apply({ page: request.page, fold: prep.nextFold, display: prep.display, anyInput: prep.anyInput, modePins: request.mode ? pins : undefined });
           if (modes?.error) return finish({ error: `prefer mode: ${modes.error}${rollback()}` });
           // @ref LLP 1121 D13 — the mode group: checked before any fact is set, the runner's `setMode`s in one commit after the rest
           const raw = {

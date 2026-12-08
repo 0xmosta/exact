@@ -65,6 +65,10 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
     let mut retier = None;
     let mut presented = None;
     let mut dark = p.scheme.1;
+    let mut pointer_set = false;
+    let mut hover_set = false;
+    let mut any_pointer: Option<u8> = None;
+    let mut any_hover: Option<bool> = None;
     for (name, value) in media {
         match (name.as_str(), value.as_str().unwrap_or_default()) {
             ("prefers-reduced-motion", v @ ("reduce" | "no-preference")) => {
@@ -84,6 +88,7 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
             ("prefers-color-scheme", v @ ("light" | "dark")) => dark = v == "dark",
             // @ref LLP 1132 D10 — the primary input, as a touch screen or a mouse sets them.
             ("pointer", v @ ("fine" | "coarse" | "none")) => {
+                pointer_set = true;
                 preferences.pointer = match v {
                     "coarse" => exact_runner::Pointer::Coarse,
                     "none" => exact_runner::Pointer::None,
@@ -91,11 +96,17 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
                 }
             }
             ("hover", v @ ("hover" | "none")) => {
+                hover_set = true;
                 preferences.hover = match v {
                     "none" => exact_runner::Hover::None,
                     _ => exact_runner::Hover::Hover,
                 }
             }
+            // @ref LLP 1069.000 D6 — every pointer accuracy and hover capability present.
+            ("any-pointer", v) if parse_any_pointer(v).is_some() => {
+                any_pointer = parse_any_pointer(v);
+            }
+            ("any-hover", v @ ("hover" | "none")) => any_hover = Some(v == "hover"),
             // @ref LLP 1100 D10 — this host draws sRGB and SDR only.
             ("color-gamut", "srgb") | ("dynamic-range", "standard") => {}
             ("color-gamut" | "dynamic-range", v) => {
@@ -113,6 +124,15 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
                 };
             }
         }
+    }
+    if let Err(message) = apply_any_input(
+        &mut preferences,
+        pointer_set,
+        hover_set,
+        any_pointer,
+        any_hover,
+    ) {
+        return error(&message);
     }
     for (name, value) in page_facts {
         let text = value
@@ -212,6 +232,7 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
     );
     let keyword = |on: bool| if on { "reduce" } else { "no-preference" };
     let fold = p.host().runner().viewport().fold;
+    let (any_pointer_reply, any_hover_reply) = any_input_keywords(preferences);
     let reply = serde_json::json!({"media": {
         "prefers-reduced-motion": keyword(preferences.reduced_motion),
         "prefers-reduced-transparency": keyword(preferences.reduced_transparency),
@@ -221,6 +242,8 @@ pub(super) fn prefer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
         "dynamic-range": "standard",
         "pointer": preferences.pointer.keyword(),
         "hover": preferences.hover.keyword(),
+        "any-pointer": any_pointer_reply,
+        "any-hover": any_hover_reply,
     }, "page": {
         "visibility-state": page.visibility_state(),
         "online": page.on_line,
@@ -479,4 +502,91 @@ fn parse_fold<D: DataSource>(
         return Err(error("the device decides (it has a fold)"));
     }
     Ok((posture, cols, rows, rects))
+}
+
+fn parse_any_pointer(value: &str) -> Option<u8> {
+    let mut words = value.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("none"), None, None) => Some(0),
+        (Some("coarse"), None, None) => Some(exact_runner::Preferences::EXTRA_COARSE),
+        (Some("fine"), None, None) => Some(exact_runner::Preferences::EXTRA_FINE),
+        (Some("coarse"), Some("fine"), None) | (Some("fine"), Some("coarse"), None) => {
+            Some(exact_runner::Preferences::EXTRA_COARSE | exact_runner::Preferences::EXTRA_FINE)
+        }
+        _ => None,
+    }
+}
+
+fn any_pointer_keyword(mask: u8) -> &'static str {
+    match mask & (exact_runner::Preferences::EXTRA_COARSE | exact_runner::Preferences::EXTRA_FINE) {
+        0 => "none",
+        1 => "coarse",
+        2 => "fine",
+        _ => "coarse fine",
+    }
+}
+
+fn apply_any_input(
+    preferences: &mut exact_runner::Preferences,
+    pointer_set: bool,
+    hover_set: bool,
+    any_pointer: Option<u8>,
+    any_hover: Option<bool>,
+) -> Result<(), String> {
+    use exact_runner::{Hover, Pointer, Preferences};
+    let ptr_mask = Preferences::EXTRA_COARSE | Preferences::EXTRA_FINE;
+    let primary_ptr = match preferences.pointer {
+        Pointer::Coarse => Preferences::EXTRA_COARSE,
+        Pointer::Fine => Preferences::EXTRA_FINE,
+        Pointer::None => 0,
+    };
+    if let Some(ap) = any_pointer {
+        if ap & primary_ptr != primary_ptr {
+            return Err(format!(
+                "prefer: any-pointer {}: must include the primary pointer ({})",
+                any_pointer_keyword(ap),
+                preferences.pointer.keyword()
+            ));
+        }
+        preferences.extra_input = (preferences.extra_input & !ptr_mask) | (ap & !primary_ptr);
+    } else if pointer_set {
+        preferences.extra_input &= !ptr_mask;
+    }
+    if let Some(ah) = any_hover {
+        if !ah && preferences.hover == Hover::Hover {
+            return Err(
+                "prefer: any-hover none: cannot be none while the primary input hovers".into(),
+            );
+        }
+        preferences.extra_input = (preferences.extra_input & !Preferences::EXTRA_HOVER)
+            | if ah && preferences.hover == Hover::None {
+                Preferences::EXTRA_HOVER
+            } else {
+                0
+            };
+    } else if hover_set {
+        preferences.extra_input &= !Preferences::EXTRA_HOVER;
+    }
+    Ok(())
+}
+
+fn any_input_keywords(preferences: exact_runner::Preferences) -> (&'static str, &'static str) {
+    use exact_runner::{Hover, Pointer, Preferences};
+    let primary_ptr = match preferences.pointer {
+        Pointer::Coarse => Preferences::EXTRA_COARSE,
+        Pointer::Fine => Preferences::EXTRA_FINE,
+        Pointer::None => 0,
+    };
+    let primary_hov = if preferences.hover == Hover::Hover {
+        Preferences::EXTRA_HOVER
+    } else {
+        0
+    };
+    let mask = (preferences.extra_input & 7) | primary_ptr | primary_hov;
+    let hover = if mask & Preferences::EXTRA_HOVER != 0 {
+        "hover"
+    } else {
+        "none"
+    };
+    (any_pointer_keyword(mask), hover)
 }

@@ -119,7 +119,7 @@ package enum DisplayPreferences {
     /// iPadOS answers, while keeping its touch screen in `anyPointer` (LLP
     /// 1069.000 D1).
     static var input: Preferences {
-        if let agentInput { return agentInput.intersection([.coarsePointer, .noPointer, .noHover]) }
+        if let agentInput { return agentInput.normalizedInput }
         #if os(iOS)
         return touchScreenInput(mouse: mouse.flatMap { ($0 as AnyObject).perform(NSSelectorFromString("current"))?.takeUnretainedValue() })
         #else

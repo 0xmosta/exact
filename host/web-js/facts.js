@@ -14,7 +14,7 @@
 //   surface's published record, decoded against each reader's shape.
 import { data, Resources, commit, R, Refusal, Kept, say, Sounds } from "./rt.js";
 import * as rt from "./rt.js";
-import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, rootFullscreen, preferences, UPDATES, updateCode, anyInputCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, drawnBox, launchPlatform } from "./navigation.js";
+import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, rootFullscreen, preferences, UPDATES, updateCode, anyInputCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, preferAnyInput, drawnBox, launchPlatform } from "./navigation.js";
 
 const asShown = (shown, f) => rt.Origin ? rt.Origin.asShown(shown, f) : f();
 const pageShown = () => rt.Origin ? rt.Origin.pageShown() : true;
@@ -94,6 +94,7 @@ export function viewport(readers) {
   // Its `display-mode` is always the substitute (LLP 1039 D7).
   (globalThis.exact ??= {}).fold = { prefer: (f) => preferFold(f && Object.keys(f).length ? f : null), env: foldEnv };
   globalThis.exact.displayMode = { prefer: (mode) => { preferDisplayMode(mode); changed(); } };
+  globalThis.exact.anyInput = { prefer: (value) => { preferAnyInput(value); changed(); } };
 }
 /** `viewport` with `exactViewport().fullscreen` (LLP 1039 D7): imported only by plans that declare `fullscreen`, so
  * plans without it bundle neither `rootFullscreen` nor the `fullscreenchange` listener. */

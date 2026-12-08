@@ -31,7 +31,7 @@ import {
   netFlags,
 } from './agent-launch.mjs';
 import { worldFile } from './agent-inspect.mjs';
-import { LAUNCH_MEDIA, displayModeCarrier, preferWeb } from './agent-prefer.mjs';
+import { LAUNCH_MEDIA, anyInputCarrier, displayModeCarrier, preferWeb } from './agent-prefer.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -559,9 +559,11 @@ async function openWebUnlocked({
     await installFaults(facts.failFetch);
     // `prefer display-mode`'s substitute (LLP 1039 D7), set in each new document before the page's scripts run, as
     // CDP's emulated media are in place at boot: a reload keeps it, and a new session starts without it.
-    const carrierState = { touch: false, displayMode: null, safeArea: undefined, fold: { posture: 'continuous', cols: 1, rows: 1, gap: 0 } };
+    const carrierState = { touch: false, displayMode: null, anyInput: null, safeArea: undefined, fold: { posture: 'continuous', cols: 1, rows: 1, gap: 0 } };
     const carryDisplayMode = displayModeCarrier(call, carrierState, value =>
       `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactDisplayMode = ${JSON.stringify(value)};`);
+    const carryAnyInput = anyInputCarrier(call, carrierState, value =>
+      `if (window === window.top && location.origin === ${JSON.stringify(page.origin)}) globalThis.__exactAnyInput = ${JSON.stringify(value)};`);
     // Display preferences are the agent's from launch, never the machine's (LLP 1069.007 D2); `prefer` changes them.
     const emulated = { ...LAUNCH_MEDIA };
     await call('Emulation.setEmulatedMedia', {
@@ -678,6 +680,7 @@ async function openWebUnlocked({
             carrierState.safeArea = undefined;
           }
           await carryDisplayMode(null);
+          await carryAnyInput(null);
           for (const name of Object.keys(emulated)) delete emulated[name];
           Object.assign(emulated, LAUNCH_MEDIA);
           await call('Emulation.setEmulatedMedia', {
@@ -737,7 +740,7 @@ async function openWebUnlocked({
       },
       // the browser's emulation through CDP, the glue's substitute where it offers none (agent-prefer.mjs)
       prefer(media, page, fold, mode) {
-        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, call, evaluate, frame, ask, scale });
+        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale });
       },
       // A click with modifiers named holds them as a keyboard does (`heldForClick`; Charlie, 2026-10-07).
       input(id, kind, opts) {

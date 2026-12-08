@@ -3,10 +3,10 @@
 import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { LAUNCH_MEDIA, PREFERENCES, checkModeInPage, displayFeatures, displayModeCarrier, mediaHeard, parsePreferArgs, preferGroups, preferWeb } from './agent-prefer.mjs';
+import { LAUNCH_MEDIA, PREFERENCES, anyInputCarrier, checkModeInPage, displayFeatures, displayModeCarrier, mediaHeard, parsePreferArgs, preferGroups, preferWeb } from './agent-prefer.mjs';
 import { preferPlaywright } from './agent-playwright.mjs';
 import { MalformedOperation } from './agent-keys.mjs';
-import { checkDisplayMode, checkFold, checkPage, displayMode, evenSegments, foldBits, foldEnv, FOLD_EVENT, MAX_FOLD_AXIS, MAX_SEGMENT_RECTS, pageReporter, preferDisplayMode, preferFold, preferences, preferSteps, preparePrefer, rootFullscreen } from '../host/web/navigation/environment.js';
+import { anyInputCode, checkAnyInput, checkDisplayMode, checkFold, checkPage, displayMode, evenSegments, foldBits, foldEnv, FOLD_EVENT, MAX_FOLD_AXIS, MAX_SEGMENT_RECTS, mergeAnyInput, pageReporter, preferAnyInput, preferDisplayMode, preferFold, preferences, preferSteps, preparePrefer, rootFullscreen } from '../host/web/navigation/environment.js';
 import { glueDeclarations } from '../host/web/tests/glue-fixture.mjs';
 import { fixture as surfaceFixture } from '../host/web/tests/surface.mjs';
 
@@ -1415,4 +1415,76 @@ test('preferPlaywright cross product leaves emulated media and page facts unchan
   expect(rbErr?.message).toContain('rollback failed: persistent frame failure');
   expect(appliedScheme).toBe('light');
   expect(rbEmulated['prefers-color-scheme']).toBe('light');
+});
+
+test('prefer any-pointer and any-hover normalize, validate against primary, roll back, and refuse on Playwright', async () => {
+  expect(preferGroups({ 'any-pointer': 'fine coarse', anyHover: 'hover' }).media).toEqual({ 'any-pointer': 'coarse fine', 'any-hover': 'hover' });
+  expect(preferGroups({ anyPointer: 'none', 'any-hover': 'none' }).media).toEqual({ 'any-pointer': 'none', 'any-hover': 'none' });
+  for (const bad of ['both', '', 'coarse coarse', 'none fine']) {
+    expect(() => preferGroups({ 'any-pointer': bad })).toThrow(MalformedOperation);
+  }
+  expect(() => preferGroups({ 'any-hover': 'maybe' })).toThrow(MalformedOperation);
+
+  // Environment substitute overrides matchMedia and joins with primary bits.
+  const savedMM = globalThis.matchMedia;
+  globalThis.matchMedia = q => ({ matches: q === '(any-pointer: coarse)', addEventListener() {}, removeEventListener() {} });
+  try {
+    expect(anyInputCode(0)).toBe(3 | 4); // fine primary + coarse matchMedia + hover
+    preferAnyInput({ pointer: 2 });
+    expect(anyInputCode(0)).toBe(2 | 4); // substitute suppresses coarse matchMedia
+    preferAnyInput({ pointer: 3, hover: 4 });
+    expect(anyInputCode(32 | 128)).toBe(3 | 4); // coarse primary + fine + hover substitute
+    preferAnyInput({ hover: 0 });
+    expect(anyInputCode(32 | 128)).toBe(1); // coarse primary + no-hover substitute
+    preferAnyInput(null);
+    expect(globalThis.__exactAnyInput).toBeUndefined();
+  } finally { globalThis.matchMedia = savedMM; delete globalThis.__exactAnyInput; }
+
+  // preferWeb: carrier script, conflict refusal, primary reset, and rollback on ask error.
+  const state = { touch: false, displayMode: null, anyInput: null };
+  const scripts = new Map();
+  let nextScript = 1;
+  const call = async (method, params = {}) => {
+    if (method === 'Page.addScriptToEvaluateOnNewDocument') { const id = `s${nextScript++}`; scripts.set(id, params.source); return { identifier: id }; }
+    if (method === 'Page.removeScriptToEvaluateOnNewDocument') { scripts.delete(params.identifier); return {}; }
+    return {};
+  };
+  const carryAnyInput = anyInputCarrier(call, state, v => `globalThis.__exactAnyInput = ${JSON.stringify(v)};`);
+  const saved = globalThis.matchMedia;
+  globalThis.matchMedia = q => ({ matches: state.touch ? q === '(pointer: coarse)' || q === '(hover: none)' : q === '(pointer: fine)' || q === '(hover: hover)', addEventListener() {} });
+  const evalFake = async expr => (0, eval)(expr);
+  let failAsk = null;
+  const askFake = async req => {
+    if (failAsk) return { error: failAsk };
+    const patch = checkAnyInput(req.media);
+    if (patch) preferAnyInput(mergeAnyInput(globalThis.__exactAnyInput ?? null, patch));
+    return { page: {}, fold: {} };
+  };
+  try {
+    const r1 = await preferWeb({ media: { 'any-pointer': 'coarse fine' }, emulated: {}, state, carryAnyInput, call, evaluate: evalFake, frame: async () => {}, ask: askFake });
+    expect([r1.media['any-pointer'], r1.media['any-hover']]).toEqual(['coarse fine', 'hover']);
+    expect(scripts.size).toBe(1);
+
+    // Conflict with primary pointer or hover refuses before any call or mutation.
+    await expect(preferWeb({ media: { 'any-pointer': 'coarse' }, emulated: {}, state, carryAnyInput, call, evaluate: evalFake, frame: async () => {}, ask: askFake })).rejects.toThrow('primary pointer (fine)');
+    await expect(preferWeb({ media: { 'any-hover': 'none' }, emulated: {}, state, carryAnyInput, call, evaluate: evalFake, frame: async () => {}, ask: askFake })).rejects.toThrow('primary input hovers');
+    expect(globalThis.__exactAnyInput).toEqual({ pointer: 3 });
+
+    // Late refusal rolls back touch emulation, carrier script, and live global.
+    failAsk = 'injected late any-input refusal';
+    await expect(preferWeb({ media: { pointer: 'coarse', hover: 'none', 'any-pointer': 'coarse fine', 'any-hover': 'hover' }, emulated: {}, state, carryAnyInput, call, evaluate: evalFake, frame: async () => {}, ask: askFake })).rejects.toThrow('injected late any-input refusal');
+    failAsk = null;
+    expect(state.touch).toBe(false);
+    expect(state.anyInput).toEqual({ pointer: 3 });
+    expect(globalThis.__exactAnyInput).toEqual({ pointer: 3 });
+
+    // Changing pointer without any-pointer clears the prior override.
+    const r2 = await preferWeb({ media: { pointer: 'coarse', hover: 'none' }, emulated: {}, state, carryAnyInput, call, evaluate: evalFake, frame: async () => {}, ask: askFake });
+    expect([r2.media['any-pointer'], r2.media['any-hover'], state.anyInput, scripts.size]).toEqual(['coarse', 'none', null, 0]);
+  } finally { globalThis.matchMedia = saved; delete globalThis.__exactAnyInput; }
+
+  // Playwright refuses any-pointer and any-hover beside pointer and hover.
+  for (const media of [{ 'any-pointer': 'coarse fine' }, { 'any-hover': 'hover' }]) {
+    await expect(preferPlaywright({ name: 'firefox', emulated: {}, page: {}, frame: async () => {}, ask: async () => ({}), media, pageFacts: {} })).rejects.toThrow('through Playwright');
+  }
 });

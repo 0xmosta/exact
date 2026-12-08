@@ -488,9 +488,38 @@ pub struct Pointing {
 /// `pointer: coarse` and `hover: none`: an absolute device that reports
 /// touch and no left button, beside no mouse or touchpad.
 pub fn touch_only(devices: &[Pointing]) -> bool {
+    pointing_input(devices).0 == exact_runner::Pointer::Coarse
+}
+
+/// Primary pointer, primary hover, and extra `any-pointer`/`any-hover` bits
+/// for a desktop host's observed pointing devices (LLP 1069.000 D1):
+///
+/// - Touch screen alone: `coarse`, `none`, no extra bits (`["coarse"]`, `"none"`).
+/// - Cursor (mouse or touchpad) plus touch screen: `fine`, `hover`,
+///   `EXTRA_COARSE` (`["coarse", "fine"]`, `"hover"`).
+/// - Cursor alone or no pointing device observed: `fine`, `hover`, no extra
+///   bits (`["fine"]`, `"hover"`).
+pub fn desktop_pointing_input(
+    has_touch: bool,
+    has_cursor: bool,
+) -> (exact_runner::Pointer, exact_runner::Hover, u8) {
+    match (has_touch, has_cursor) {
+        (true, false) => (exact_runner::Pointer::Coarse, exact_runner::Hover::None, 0),
+        (true, true) => (
+            exact_runner::Pointer::Fine,
+            exact_runner::Hover::Hover,
+            exact_runner::Preferences::EXTRA_COARSE,
+        ),
+        (false, _) => (exact_runner::Pointer::Fine, exact_runner::Hover::Hover, 0),
+    }
+}
+
+/// Classify evdev [`Pointing`] devices into `(pointer, hover, extra_input)`
+/// using [`desktop_pointing_input`] (LLP 1069.000 D1).
+pub fn pointing_input(devices: &[Pointing]) -> (exact_runner::Pointer, exact_runner::Hover, u8) {
     let screen = |d: &Pointing| d.absolute && d.touch && !d.left;
     let cursor = |d: &Pointing| d.relative || (d.absolute && d.left);
-    devices.iter().any(screen) && !devices.iter().any(cursor)
+    desktop_pointing_input(devices.iter().any(screen), devices.iter().any(cursor))
 }
 
 #[cfg(test)]

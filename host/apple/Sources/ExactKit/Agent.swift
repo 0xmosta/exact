@@ -824,6 +824,8 @@ public final class Agent {
         var displayMode = session.displayModeOverride
         var (gamut, high) = (DisplayPreferences.gamut, DisplayPreferences.highDynamicRange)
         var input = DisplayPreferences.input
+        var pointerSet = false, hoverSet = false
+        var anyPointer: UInt8?, anyHover: Bool?
         var screenReader = DisplayPreferences.screenReader
         for (name, value) in media ?? [:] {
             switch (name, value) {
@@ -838,10 +840,17 @@ public final class Agent {
             case ("dynamic-range", "standard"), ("dynamic-range", "high"): high = value == "high"
             // @ref LLP 1132 D10 — the primary input, the wire's bits 5–7.
             case ("pointer", "fine"), ("pointer", "coarse"), ("pointer", "none"):
+                pointerSet = true
                 input.subtract([.coarsePointer, .noPointer])
                 input.formUnion(value == "coarse" ? .coarsePointer : value == "none" ? .noPointer : [])
             case ("hover", "hover"), ("hover", "none"):
+                hoverSet = true
                 if value == "none" { input.insert(.noHover) } else { input.remove(.noHover) }
+            // @ref LLP 1069.000 D6 — every pointer accuracy and hover capability present.
+            case ("any-pointer", _) where Preferences.parseAnyPointer(value) != nil:
+                anyPointer = Preferences.parseAnyPointer(value)
+            case ("any-hover", "hover"), ("any-hover", "none"):
+                anyHover = value == "hover"
             default:
                 let message = "prefer: \(name): \(value) is not a preference this host sets"
                 // A real preference this host does not set stays a delivery refusal.
@@ -849,6 +858,9 @@ public final class Agent {
                 return ["malformed": true, "error": message]
             }
         }
+        let anyResolved = input.applyingAnyInput(pointerSet: pointerSet, hoverSet: hoverSet, anyPointer: anyPointer, anyHover: anyHover)
+        if let message = anyResolved.error { return ["error": message] }
+        if let resolved = anyResolved.value { input = resolved }
         var facts = PageFacts.agent
         var boldText: Bool?, presented: Bool?
         #if os(iOS) && targetEnvironment(simulator)
@@ -942,6 +954,7 @@ public final class Agent {
         pageFacts["ask-siri"] = systemAskSiri ? "available" : "unavailable"
         #endif
         let keyword = { (on: Bool) in on ? "reduce" : "no-preference" }
+        let anyInput = DisplayPreferences.input.anyInputKeywords
         var reply: [String: Any] = ["media": ["prefers-reduced-motion": keyword(DisplayPreferences.reducedMotion),
                           "prefers-reduced-transparency": keyword(DisplayPreferences.reducedTransparency),
                           "prefers-contrast": DisplayPreferences.contrast,
@@ -950,7 +963,9 @@ public final class Agent {
                           "color-gamut": DisplayPreferences.gamut,
                           "dynamic-range": DisplayPreferences.highDynamicRange ? "high" : "standard",
                           "pointer": DisplayPreferences.input.contains(.noPointer) ? "none" : DisplayPreferences.input.contains(.coarsePointer) ? "coarse" : "fine",
-                          "hover": DisplayPreferences.input.contains(.noHover) ? "none" : "hover"],
+                          "hover": DisplayPreferences.input.contains(.noHover) ? "none" : "hover",
+                          "any-pointer": anyInput.pointer,
+                          "any-hover": anyInput.hover],
                 "page": pageFacts,
                 "fold": presenter.fold.env]
         if let modes { reply["mode"] = modes }

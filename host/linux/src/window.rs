@@ -16,6 +16,7 @@ mod fullscreen;
 mod input;
 mod instance;
 mod open_url;
+mod pointing;
 mod signals;
 mod spec;
 mod tray;
@@ -133,6 +134,7 @@ pub(super) fn run<D: DataSource + Default>(
         error: None,
         closed: Rc::new(Cell::new(false)),
         launch: Rc::default(),
+        pointing: pointing::PointingState::default(),
     };
     let result = app.run(events);
     // Release tray, window surface, and single-instance registration while finishing presenter teardown.
@@ -198,6 +200,8 @@ struct App<'a, D: DataSource> {
     closed: Rc<Cell<bool>>,
     /// Where an app the window starts gets its activation token.
     launch: Rc<activate::Launch>,
+    /// Observed desktop pointing capabilities (Wayland seats, evdev, or X11 touch).
+    pointing: pointing::PointingState,
 }
 
 /// Presenter state that persists across window surface hide/recreate cycles.
@@ -366,6 +370,14 @@ impl<D: DataSource + Default> App<'_, D> {
                 .preferences
                 .get_or_insert_with(Default::default)
                 .reduced_motion = true;
+        }
+        if !self.config.agent {
+            self.pointing
+                .set_probed(crate::input::Input::probe_pointing());
+            self.pointing.apply_to(
+                self.config.preferences.get_or_insert_with(Default::default),
+                false,
+            );
         }
         exact_runner::page::set_awaits_present(true);
         self.config.mark_the_persons_acts();
@@ -891,6 +903,15 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                             let host_now = session.presenter.host().now();
                             view.input.ended(&mut session.presenter, press, host_now)
                         }
+                        drop::Heard::Capabilities(seats) => {
+                            self.pointing.set_seats(seats);
+                            let mut prefs =
+                                session.presenter.host().runner().viewport().preferences;
+                            if self.pointing.apply_to(&mut prefs, self.config.agent) {
+                                warn(session.presenter.set_preferences(prefs));
+                            }
+                            Ok(())
+                        }
                         heard => {
                             if let Some(drops) = view.drops.as_mut() {
                                 drops.heard(&mut session.presenter, heard);
@@ -1036,6 +1057,13 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             }
             event => {
                 session.caret.input(&event, now);
+                if let WindowEvent::Touch(_) = &event {
+                    self.pointing.note_touch();
+                    let mut prefs = session.presenter.host().runner().viewport().preferences;
+                    if self.pointing.apply_to(&mut prefs, self.config.agent) {
+                        warn(session.presenter.set_preferences(prefs));
+                    }
+                }
                 if let WindowEvent::Occluded(occluded) = &event {
                     view.occluded = *occluded;
                 }

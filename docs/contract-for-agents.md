@@ -7943,8 +7943,8 @@ on iOS; Android reads them as `"on-drag"` and `"interactive"`.
 `exactViewport().pointer` (`fine`, `coarse`, `none`) and `.hover` (`hover`,
 `none`) are CSS's media features for the primary input: the web's media queries;
 `fine` and `hover` on macOS, Linux and Windows, and `coarse` and `none` on
-Android's touch screen and on a Linux one with no mouse or touchpad, read once
-at launch; on iOS `coarse` and `none`, or `fine` and `hover` while an iPad has
+Android's touch screen and on a Linux or Windows touch device with no mouse or
+touchpad; on iOS `coarse` and `none`, or `fine` and `hover` while an iPad has
 a trackpad or mouse attached; `none` and `none` on tvOS and on Android TV.
 `exactViewport().anyPointer` (`string[]`, `"coarse"` then `"fine"` for whichever
 are present, or `[]`) and `.anyHover` (`"hover"` or `"none"`) are CSS's
@@ -7956,18 +7956,24 @@ device class, and snapshots refuse both fields. On iPadOS, `anyPointer` keeps
 "fine"]` and `"hover"`); a Mac running an iPad app and Mac Catalyst answer
 `["fine"]` and `"hover"`. Android reports a mouse or touchpad that is
 connected, on phones and tablets; a television answers `[]`, `none` whatever is
-attached, and a drive answers the device class alone. Linux and Windows answer
-their primary input alone for now. Use
+attached. Linux (DRM/KMS evdev, Wayland `wl_seat` capabilities, and X11 evdev
+or touch events) and Windows (`GetSystemMetrics(SM_DIGITIZER)` /
+`SM_MOUSEPRESENT` and `GetPointerDevices`, refreshed on `WM_DEVICECHANGE`)
+report touch screens beside mice and touchpads (`["coarse", "fine"]`, `"hover"`)
+and touch-only devices (`["coarse"]`, `"none"`). Under the agent each starts at
+the device class's reading without probing host hardware. Use
 `anyPointer.includes("coarse")` to keep a custom control finger-sized while an
 iPad's trackpad comes and goes, as the web's neutral look does with
 `any-pointer: coarse`; use `pointer == "coarse"` for primary-input controls such
 as a game's on-screen stick (`game/recipes/touch-controls.md`), never by
-platform. Under the agent each is the device class's from launch; `prefer
-pointer coarse` and `prefer hover none` substitute the primary pair (and the
-two `any` fields follow it), while `prefer` cannot substitute `any-pointer` or
-`any-hover` separately yet. Chrome emulates a touch screen, so it takes
-`coarse` with `none` and `fine` with `hover`, and refuses `pointer none`; the
-Firefox and WebKit carriers refuse both.
+platform. Under the agent, `prefer pointer coarse` and `prefer hover none`
+substitute the primary pair (and the two `any` fields follow when omitted);
+`prefer any-pointer <none|coarse|fine|"coarse fine">` and `prefer any-hover
+<hover|none>` substitute them separately (refusing combinations that exclude
+the primary input). Chrome emulates a touch screen for the primary pair
+(`coarse` with `none` and `fine` with `hover`, refusing `pointer none`) and
+substitutes `any-pointer` and `any-hover` in the page; the Firefox and WebKit
+carriers refuse all four.
 `exactViewport().accessibilityTextSize` is true while the person's text size is one
 of iOS's accessibility sizes (AX1 to AX5, UIKit's `isAccessibilityCategory`), where
 UIKit's own views drop decoration and stack what sat side by side; it is an Exact

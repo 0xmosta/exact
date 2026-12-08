@@ -81,7 +81,7 @@ function dropStreams(prefix) {
   }
   return { dropped: true };
 }
-import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
+import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
 import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
@@ -832,7 +832,7 @@ export function install(exact, { passive = false } = {}) {
         if (why) return finish({ error: `prefer mode: ${why}` });
         const pageApi = exact.page ?? ownPage();
         const checkFoldSize = !Object.keys(req.page ?? {}).some(k => k !== 'display-scale');
-        let prep, foldChanged = false, displayChanged = false, modesChanged = false, tagThrew = false;
+        let prep, foldChanged = false, displayChanged = false, anyInputChanged = false, modesChanged = false, tagThrew = false;
         const apply = (target, restoring = false) => {
           let facts, fold;
           const failed = preferSteps(restoring, [
@@ -855,6 +855,11 @@ export function install(exact, { passive = false } = {}) {
               else if (target.display !== undefined) (exact.displayMode?.prefer ?? preferDisplayMode)(target.display);
             },
             () => {
+              if (restoring && !anyInputChanged) return;
+              if (!restoring && target.anyInput !== undefined) anyInputChanged = true;
+              if (target.anyInput !== undefined) (exact.anyInput?.prefer ?? preferAnyInput)(target.anyInput);
+            },
+            () => {
               if (!target.pins?.length) return;
               if (!restoring) modesChanged = true;
               const bad = exact.modes?.set(target.pins);
@@ -872,7 +877,7 @@ export function install(exact, { passive = false } = {}) {
           prep = preparePrefer(req, () => pageApi.read(), document.documentElement, checkFoldSize);
           const beforeModes = pins.length ? exact.modes?.read() ?? {} : null;
           prep.before.pins = beforeModes ? pins.filter(([a]) => Object.hasOwn(beforeModes, a)).map(([a]) => [a, beforeModes[a]]) : null;
-          return apply({ page: req.page ?? {}, display: prep.display, pins: pins.length ? pins : null });
+          return apply({ page: req.page ?? {}, display: prep.display, anyInput: prep.anyInput, pins: pins.length ? pins : null });
         } catch (e) {
           const back = prep ? apply(modesChanged ? prep.before : { ...prep.before, pins: null }, true) : '';
           return finish({ error: `${e?.message ?? String(e)}${back}`, ...(e?.malformed === true ? { malformed: true } : {}) }, !tagThrew);

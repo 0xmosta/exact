@@ -1016,6 +1016,8 @@ impl Dispatch<WlSeat, ()> for Listener {
             _ => {}
         }
         let pointer = capabilities.contains(wl_seat::Capability::Pointer);
+        entry.touch = capabilities.contains(wl_seat::Capability::Touch);
+        entry.capabilities_known = true;
         match (pointer, entry.pointer.is_some()) {
             (true, false) => {
                 entry.pointer = Some(Pointer {
@@ -1036,6 +1038,7 @@ impl Dispatch<WlSeat, ()> for Listener {
             }
             _ => {}
         }
+        state.report_capabilities();
     }
 }
 

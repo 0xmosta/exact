@@ -53,6 +53,9 @@ mod window;
 #[path = "window/fullscreen.rs"]
 mod window_fullscreen;
 #[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
+#[path = "window/pointing.rs"]
+mod window_pointing;
+#[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
 #[path = "window/spec.rs"]
 mod window_spec;
 #[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
