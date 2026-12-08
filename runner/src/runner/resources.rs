@@ -83,6 +83,9 @@ pub(crate) struct ResourceRow {
     /// to `exact-native:`), so an app whose grants keep no answers keeps
     /// none for it (LLP 1069.008.000 D7).
     pub(super) native_caller: bool,
+    /// Its newest ask's first turn, run in the asking commit, wrote the
+    /// store: asked again from its start, it would write again (`overrun.rs`).
+    pub(super) first_turn_wrote: bool,
     /// The host has been handed a stream for this resource in this runner.
     pub(super) streamed: bool,
     /// Granted secret names read by this resource's asks in this run.
@@ -447,18 +450,49 @@ impl<D: DataSource> Runner<D> {
             Target::Resource(i) => Some(self.resource_site(i)),
             Target::Mutation(_) | Target::Sent(_, _) => None,
         };
-        let mut answer = self.with_source_store(Some(call), |r| {
+        let writes_before = self.store.writes().len();
+        self.store.take_continued();
+        let answer = self.with_source_store(Some(call), |r| {
             r.store.set_resource_site(site);
             let out = r
                 .data
                 .answer_for_site(target, site, &mut r.store, source, args);
             r.store.set_resource_site(None);
             out
-        })?;
+        });
+        // A first turn run here, in the asking commit: what it wrote past its
+        // answer's first `await` (an `await` of a settled promise) a browser
+        // writes outside every commit, so it stands when this commit is
+        // refused (`rewrite_continued`) and asks the name's failed readers
+        // again (LLP 1146 §2.3).
+        if let Some((since, at)) = self.store.take_continued() {
+            debug_assert!((writes_before..=self.store.writes().len()).contains(&at));
+            self.hold_continued(target, at);
+            if self.store.revision() != since {
+                self.ask_failed_readers(Some(target), since);
+            }
+        }
+        if let Target::Resource(i) = target {
+            self.resources[i].first_turn_wrote = self.store.writes().len() != writes_before;
+        }
+        let mut answer = answer?;
         if let Answer::Later(request) = &mut answer {
             request.call = crate::CallId(Some(call));
         }
         Ok(answer)
+    }
+
+    /// Join to `force` the resources the settlement pass being made asked
+    /// again ([`Runner::answer_call`]), which its end would otherwise
+    /// overwrite: whether there were any.
+    pub(super) fn take_forced(&mut self, force: &mut Vec<usize>) -> bool {
+        let asked = std::mem::take(&mut self.refresh_next);
+        for &i in &asked {
+            if !force.contains(&i) {
+                force.push(i);
+            }
+        }
+        !asked.is_empty()
     }
 
     pub(super) fn keepable(target: Target, request: &Request) -> bool {

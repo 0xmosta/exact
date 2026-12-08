@@ -174,6 +174,7 @@ impl Store {
     pub fn observe_any_secret_read(&self) {
         self.reads.set(self.reads.get() + 1);
         *self.secret_reads.borrow_mut() = StoreReadSet::All;
+        self.turn_read(None);
     }
 
     /// Granted secret names read since the last take.
@@ -184,6 +185,7 @@ impl Store {
     pub(super) fn record_secret_read(&self, name: &str) {
         debug_assert!(self.is_granted(name));
         self.secret_reads.borrow_mut().record(name);
+        self.turn_read(Some(name));
     }
 
     pub(super) fn secret_name(name: &str) -> Option<&str> {

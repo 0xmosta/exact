@@ -796,7 +796,10 @@ fn a_lease_inside_a_lease_is_refused() {
 }
 
 // A lease let go at a GET after a tentative write, or whose body throws after a
-// partial write under an outer catch, leaves no value for the next lease.
+// partial write under an outer catch, leaves no value for the next lease. The
+// store forgets the partial write at once, as the wasm web host does: what the
+// lease's grant read and that forgetting are the lease's, not the answer's
+// writes (`Store::sync_leased`).
 #[test]
 fn an_unfinished_lease_leaves_no_tentative_value_for_the_next() {
     for placement in [Placement::Main, Placement::Worker] {
@@ -808,8 +811,12 @@ fn an_unfinished_lease_leaves_no_tentative_value_for_the_next() {
         assert_eq!(text(leased(&mut m, &mut s, 1, "read-a", &woke)), "empty");
 
         *keychain.0.lock().unwrap() = Some(OLD.into());
+        let mut s = store();
         let caught = leased(&mut m, &mut s, 2, "partial", &woke);
         assert_eq!(text(caught), "caught:body failed");
+        assert_eq!(s.get("token"), None, "{placement:?}");
+        assert_eq!(s.take_synced(), 2, "{placement:?}");
+        assert_eq!(s.take_writes().len(), 3, "{placement:?}");
         assert_eq!(text(leased(&mut m, &mut s, 3, "read-b", &woke)), "empty");
     }
 }
@@ -822,6 +829,7 @@ fn a_lease_arms_at_its_requests_call_and_not_at_an_unchanged_write() {
         let (mut m, keychain, woke) = keychain_module(placement, OLD);
         let mut s = store();
         leased(&mut m, &mut s, 0, "unawaited", &woke);
+        assert_eq!(s.get("token"), None, "{placement:?}");
         assert_eq!(text(leased(&mut m, &mut s, 1, "read-a", &woke)), "empty");
 
         *keychain.0.lock().unwrap() = Some(OLD.into());
@@ -830,6 +838,7 @@ fn a_lease_arms_at_its_requests_call_and_not_at_an_unchanged_write() {
             text(leased(&mut m, &mut s, 2, "unchanged", &woke)),
             "caught:unchanged"
         );
+        assert_eq!(s.get("token"), Some(OLD), "{placement:?}");
         assert_eq!(text(leased(&mut m, &mut s, 3, "read-b", &woke)), OLD);
     }
 }

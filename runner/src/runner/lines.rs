@@ -200,6 +200,12 @@ pub(super) fn store_write(name: &str, kept: bool) -> String {
     text!("{} {}", if kept { "store" } else { "forget" }, name)
 }
 
+/// A write past an answer's first `await` that the store refused to make
+/// again after a refused commit (`module_work.rs`), by name only.
+pub(super) fn store_write_lost(name: &str, why: &str) -> String {
+    text!("store {} lost with the refused commit: {}", name, why)
+}
+
 pub(super) fn kept(ticket: u64, name: &str) -> String {
     text!(
         "keep request {} ({}): the same request for newer arguments",

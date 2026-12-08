@@ -478,6 +478,19 @@ for (const placement of ['main', 'worker']) test(`${placement}: an answer that y
   } finally { realm.done(); }
 });
 
+// What an answer wrote before its first `await` is the asking commit's, which the realm marks (js/web/src/writes.rs);
+// what it wrote after, past a settled promise too, a browser writes outside every commit.
+for (const placement of ['main', 'worker']) test(`${placement}: the realm marks what an answer wrote before its first await`, async () => {
+  const realm = await moduleRealm(`store.set('token', 'before');
+  return (async () => { await null; store.set('token', 'after'); throw new Error('refused'); })();`, { placement, secrets: true });
+  try {
+    const answered = await race(realm.ask('mark'));
+    expect(answered.tag).toBe(2);
+    const writes = answered.writes.map(([name, value, , before]) => [name, value, before === true]);
+    expect(writes).toEqual([['token', 'before', true], ['token', 'after', false]]);
+  } finally { realm.done(); }
+});
+
 // The prelude asks at load whether the host has a local listener (LLP 1133.005), outside any answer: the page's
 // realm answers that ask, no (''), the one call newly let through; what it refused outside an answer it still
 // refuses (a journal line, 13, and the clock, 21, were already answered there).

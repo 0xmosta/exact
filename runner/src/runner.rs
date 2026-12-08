@@ -322,7 +322,8 @@ struct PendingReq {
     effects: bool,
     /// A held HTTP write may reach its server after handoff even if let go.
     held_http_write: bool,
-    /// An earlier round may have changed its server; the answer cannot be replayed.
+    /// An earlier round may have changed its server, or left a store write
+    /// standing (`reply.rs`): the answer cannot be replayed.
     replay_unsafe: bool,
     /// The sequence when its answer was first asked; its later rounds keep
     /// it. Only an answer asked after a write landed retires that write.

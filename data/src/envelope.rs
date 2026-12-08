@@ -24,9 +24,12 @@ pub fn snapshot(store: &Store, grants: &str) -> Vec<(String, Vec<u8>)> {
     store.call_snapshot(Store::new(grants, []).granted())
 }
 
-/// One turn's reply: the writes it made to `local`, in order; how many
-/// device observations it made; its `console` lines; and the answer — a
-/// value, the next request (a yield at storage or `fetch`), or an error.
+/// One turn's reply: the writes it made to `local`, in order, whether they
+/// stand ([`Store::stand_writes`]), where the turn went on past its answer's
+/// first `await` ([`Store::continue_answer`]) and how many were a lease's
+/// sync ([`Store::sync_leased`]); how many device
+/// observations it made; its `console` lines; and the answer — a value, the
+/// next request (a yield at storage or `fetch`), or an error.
 pub fn encode(result: Result<Answer, DataError>, local: &mut Store, logs: Vec<String>) -> Outcome {
     encode_optional(result.map(Some), vec![], local, logs)
 }
@@ -38,6 +41,7 @@ pub fn encode_optional(
     local: &mut Store,
     logs: Vec<String>,
 ) -> Outcome {
+    let continued = local.take_continued().map(|(_, at)| at);
     let writes: Vec<Json> = local
         .take_writes()
         .into_iter()
@@ -65,6 +69,9 @@ pub fn encode_optional(
         "native_calls": local.native_calls(),
         "topics": local.take_topics(),
         "announced": local.take_announced(),
+        "stand": local.take_stand_writes(),
+        "continued": continued,
+        "synced": local.take_synced(),
         "writes": writes,
         "logs": logs
     });
@@ -106,6 +113,22 @@ pub fn encode_optional(
     })
 }
 
+/// A call's first turn run at dispatch (on a worker, or as an ordered set's
+/// member) lands in its reply's commit, which an error refuses. What it
+/// wrote past its answer's first `await` stands whatever that commit does, as
+/// a browser writes it outside every commit ([`Store::continue_answer`]); a
+/// turn whose executor did not say where that `await` fell had none. What it
+/// wrote before is the asking commit's, which asks no failed reader again.
+/// Run inline it would land in that commit, which an answer that fails only
+/// its resource or goes over its budget leaves standing (LLP 1027.000 D3):
+/// so then it stands here too.
+pub fn first_turn(result: &Result<Option<Answer>, DataError>, local: &mut Store) {
+    if matches!(result, Err(DataError::Failed(..) | DataError::Overrun(_))) {
+        local.stand_writes();
+    }
+    local.continue_answer();
+}
+
 /// Whether an outcome is a turn's reply.
 pub fn is_turn(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Response(r) if r.headers.iter().any(|(k, v)| k == HEADER.0 && v == HEADER.1))
@@ -113,8 +136,10 @@ pub fn is_turn(outcome: &Outcome) -> bool {
 
 /// Commit a turn's reply into the live store, inside the runner's
 /// transaction: its observations, its writes in order, then the answer. The
-/// writes stand even when the answer is an error, as the browser's do; the
-/// runner rolls its transaction back. `logs` receives the turn's `console`.
+/// writes are applied even when the answer is an error; a refused
+/// transaction undoes them unless they stand ([`Store::stand_writes`]) or
+/// follow the answer's first `await` ([`Store::continue_answer`]). `logs`
+/// receives the turn's `console`.
 pub fn apply(
     outcome: Outcome,
     store: &mut Store,
@@ -194,7 +219,28 @@ pub fn apply_optional(
             store.announce_topic(topic);
         }
     }
-    for write in json["writes"].as_array().into_iter().flatten() {
+    if json["stand"].as_bool() == Some(true) {
+        store.stand_writes();
+    }
+    let writes = json["writes"].as_array().map_or(&[][..], Vec::as_slice);
+    let continued = match json["continued"].as_u64() {
+        None => None,
+        Some(at) => Some(
+            (usize::try_from(at).ok())
+                .filter(|at| *at <= writes.len())
+                .ok_or_else(|| unavailable("turn reply: `continued` is past its writes"))?,
+        ),
+    };
+    let synced = usize::try_from(json["synced"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX);
+    if synced > writes.iter().filter(|w| w[2] == true).count() {
+        return Err(unavailable(
+            "turn reply: `synced` names more writes than were durable",
+        ));
+    }
+    for (at, write) in writes.iter().enumerate() {
+        if continued == Some(at) {
+            store.continue_answer();
+        }
         let name = write[0]
             .as_str()
             .ok_or_else(|| unavailable("turn reply: an invalid write"))?;
@@ -206,6 +252,10 @@ pub fn apply_optional(
             _ => return Err(unavailable("turn reply: an invalid store value")),
         }
     }
+    if continued == Some(writes.len()) {
+        store.continue_answer();
+    }
+    store.count_synced(synced);
     if let Some(error) = json.get("error") {
         return Err(error_from(error));
     }
@@ -511,6 +561,61 @@ mod tests {
     /// The host work these tests hand out (LLP 1047.001 D12).
     struct TestWork;
     impl exact_runner::HostWork for TestWork {}
+
+    /// Whether a turn's writes stand, and where it went on past its answer's
+    /// first `await`, cross with them. A first turn run at dispatch stands
+    /// when its answer fails only its resource or goes over its budget, and
+    /// went on at its end unless its executor said where.
+    #[test]
+    fn standing_writes_and_the_first_await_cross() {
+        let grants = "secret.keep k\nsecret.keep j";
+        let first = |result: Result<Option<Answer>, DataError>, drained: bool| {
+            let mut local = Store::new(grants, []);
+            local.set("k", "v").unwrap();
+            if drained {
+                local.continue_answer();
+            }
+            local.set("j", "w").unwrap();
+            first_turn(&result, &mut local);
+            let refused = result.is_err();
+            let outcome = encode_optional(result, vec![], &mut local, Vec::new());
+            let mut store = Store::new(grants, []);
+            let applied = apply_optional(outcome, &mut store, &mut Vec::new(), &mut Vec::new());
+            assert_eq!(applied.is_err(), refused);
+            assert_eq!((store.get("k"), store.get("j")), (Some("v"), Some("w")));
+            (store.take_stand_writes(), store.take_continued())
+        };
+        let failed = DataError::Failed(FailureCode::Error, "no".into(), String::new());
+        assert_eq!(first(Err(failed), true), (true, Some((1, 1))));
+        let over = DataError::Overrun("over its budget".into());
+        assert_eq!(first(Err(over), false), (true, Some((2, 2))));
+        assert!(!first(Err(DataError::Unavailable("no".into())), false).0);
+        assert!(!first(Ok(Some(Answer::Now(Value::Unit))), false).0);
+        let mut resumed = Store::new(grants, []);
+        resumed.stand_writes();
+        resumed.set("k", "v").unwrap();
+        let outcome = encode(Err(unavailable("no")), &mut resumed, Vec::new());
+        let mut store = Store::new(grants, []);
+        assert!(apply(outcome, &mut store, &mut Vec::new()).is_err());
+        assert!(store.take_stand_writes(), "a resumed turn's word crosses");
+        assert_eq!(store.take_continued(), None, "it went on from its start");
+    }
+
+    /// A worker's resumed turn writes a snapshot of the store as dispatched.
+    /// Keeping the value the snapshot held is still a write, made again in
+    /// the live store, which may hold another value by then.
+    #[test]
+    fn a_resumed_turn_s_unchanged_write_crosses_to_a_changed_store() {
+        let grants = "secret.keep k";
+        let mut local = Store::new(grants, [("k".into(), b"dispatched".to_vec())]);
+        local.stand_writes();
+        local.set("k", "dispatched").unwrap();
+        let outcome = encode(Err(unavailable("refused")), &mut local, Vec::new());
+        let mut live = Store::new(grants, [("k".into(), b"changed".to_vec())]);
+        assert!(apply(outcome, &mut live, &mut Vec::new()).is_err());
+        assert_eq!(live.get("k"), Some("dispatched"));
+        assert!(live.take_stand_writes());
+    }
 
     #[test]
     fn preload_and_prefetch_types_are_checked_at_the_envelope() {

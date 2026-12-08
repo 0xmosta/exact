@@ -315,6 +315,7 @@ impl<D: DataSource + 'static> Placed<D> {
                         };
                     let mut local = Store::new(&grants, snapshot);
                     local.set_facts(facts);
+                    let first = outcome.is_none();
                     let result = match &mut source {
                         Err(e) => Err(e.clone()),
                         Ok(source) => match instance.as_ref().and_then(|i| i.failure()) {
@@ -324,6 +325,9 @@ impl<D: DataSource + 'static> Placed<D> {
                             }),
                         },
                     };
+                    if first {
+                        envelope::first_turn(&result, &mut local);
+                    }
                     sync_taint(&source, &name);
                     if source.as_mut().is_ok_and(|s| s.take_storage_changed()) {
                         storage_changed.store(true, std::sync::atomic::Ordering::Release);

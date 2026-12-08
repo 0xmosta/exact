@@ -1708,7 +1708,9 @@ A large response needs a parse that yields. On native hosts each turn of an
 answer has 100 ms of its own (CPU) time by default: from its call, or from the `fetch` or
 storage step it awaited, until it next awaits one. A turn over that is refused;
 a resource keeps its value and is asked again twice before it fails, so a parse
-that passes its tests on a 300 KB thread fails on a 1 MB one. For an indivisible
+that passes its tests on a 300 KB thread fails on a 1 MB one. An answer that has
+written the store fails at once, since asking it again would repeat the write.
+For an indivisible
 call such as signing, `app.ts` can set one source’s budget with
 `export const turnBudgets = { signOrder: 400 }` (100 to 1000 ms).
 `await scheduler.yield()` (the web's [Prioritized Task
@@ -1980,7 +1982,17 @@ on a development build's `local-network` line (LLP 1133.036 D5) is another thing
 A token, a password or a key the module keeps is a secret, not a file: grant
 `secret.keep <name>` (one line per name, `secret.keep signal.token`) and use
 `store.set(name, value)`, `store.get(name)` (a string, or `null`) and
-`store.forget(name)` in an answer (LLP 1018). It is the Keychain on Apple; on the
+`store.forget(name)` in an answer (LLP 1018). A write the answer makes after an
+`await` stands, as a `localStorage` write does: every host keeps it whether
+the answer rejects, answers outside its shape or the commit that asked is
+refused, and the resources that read the name are asked again, a
+failed one too. On native hosts the code after an `await` of an already settled
+promise runs before the commit that asked ends; if that code reads a name the
+commit wrote before the `await`, a refusal of the commit undoes all of that
+turn's writes past that `await`.
+A write before the answer's first `await` goes with the commit
+that asked: it stands when the answer fails its resource, a failed reader of the
+name stays failed, and a refusal of that commit undoes it. It is the Keychain on Apple; on the
 web, the page's `localStorage`, readable by any script on that origin; on Linux,
 unencrypted files in the app's data directory, retained across launches (an app
 without an ID keeps them in memory). A drive keeps it, by default,

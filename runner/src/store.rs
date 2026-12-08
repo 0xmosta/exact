@@ -17,6 +17,7 @@ mod facts;
 mod observations;
 mod presence;
 mod socket;
+mod standing;
 mod worker;
 pub use facts::CallFacts;
 pub use observations::StoreReadSet;
@@ -141,6 +142,8 @@ pub struct Store {
     /// cell, so a wrapper dispatching a recorded turn scopes its call on the
     /// store it was handed.
     call: std::cell::Cell<Option<u64>>,
+    /// Which writes of the turn being run stand, and which are not its answer's.
+    turn: standing::Turn,
     /// Each entry's value before its first write since the open checkpoint:
     /// what a refused transaction puts back. A checkpoint costs what the
     /// transaction writes, not the store's size.
@@ -433,6 +436,7 @@ impl Store {
             clock_ms: 0.0,
             epoch_at_zero: 0.0,
             call: std::cell::Cell::new(None),
+            turn: standing::Turn::default(),
             undo: Vec::new(),
             copied: 0,
         }
@@ -696,7 +700,8 @@ impl Store {
     /// the grant. Keeping what is already kept changes nothing, as Web
     /// Storage's `setItem` does nothing then: no revision and no write, so a
     /// source that writes as it answers does not make the store's readers
-    /// stale with a value they already have.
+    /// stale with a value they already have. In code past an answer's first
+    /// `await` it is still a write (`standing.rs`).
     ///
     /// A presence name in its locked state (locked, pending, or absent under
     /// a mandatory line) keeps nothing here: the write carries the value to
@@ -716,6 +721,7 @@ impl Store {
         if !self.values.contains_key(&unavailable)
             && self.values.get(name).map(Vec::as_slice) == Some(value.as_bytes())
         {
+            self.unchanged_write(name, value);
             return Ok(());
         }
         if self.values.contains_key(&unavailable) {

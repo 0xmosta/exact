@@ -282,6 +282,55 @@ test("web-js Store invalidates only resources that read the written secret name"
   }
 });
 
+// As natively (js/tests/it/continued.rs), LLP 1146 §2.3.
+test("an answer's write after its await stands when the answer then rejects, and asks the name's readers again", async () => {
+  const { commit, data } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  const asks = { refused: 0, marked: 0 };
+  let answer;
+  data.answer = (source, _args, store) => {
+    const readNames = new Set();
+    const call = { reads: readNames };
+    const facade = createSecretFacade(store, twoSecrets, () => null, null, readNames, call);
+    asks[source]++;
+    if (source === "refused") {
+      answer = (async () => {
+        await null;
+        facade.set("a", "marked");
+        throw new Error("refused");
+      })();
+      answer.call = call;
+      return answer;
+    }
+    return { v: facade.get("a") ?? "none", store: facade.read, reads: readNames, call };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    let refused, marked;
+    commit(() => {
+      refused = res("refused", "refused", () => [], undefined, undefined, "s", "");
+      marked = res("marked", "marked", () => [], undefined, undefined, "s", "");
+      refused();
+      marked();
+    }, "boot");
+    // The runtime's handlers on the answer were added in the commit, so they run before this one: by then the write
+    // has asked its readers again and the failure has landed.
+    await expect(answer).rejects.toThrow("refused");
+    expect([refused.f(), refused.e()?.[1]]).toEqual([true, "refused"]);
+    expect(Store.get("a")).toBe("marked");
+    expect(asks).toEqual({ refused: 1, marked: 2 });
+    expect(marked()).toBe("marked");
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
 test("failed Rust parse with prior nameless read keeps wildcard invalidation and drains TS throw flags", async () => {
   const { commit, data } = await import("./rt.js");
   const { res, Resources } = await import("./resources.js");

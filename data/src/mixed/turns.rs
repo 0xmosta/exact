@@ -280,6 +280,31 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         report
     }
 
+    /// Record an ordered member's call; it runs at dispatch, one turn at a
+    /// time per set, against the store as committed then.
+    pub(super) fn record(
+        &mut self,
+        set: usize,
+        k: Key,
+        recorded: Recorded,
+    ) -> Result<Answer, DataError> {
+        let instance = self.generations[k.0 as usize].clone();
+        let token = self.token()?;
+        let fetch = match &recorded {
+            Recorded::Resume { fetch, .. } => *fetch,
+            _ => None,
+        };
+        self.recorded.insert(token, (set, recorded));
+        self.stages
+            .entry((k, fetch))
+            .or_default()
+            .push_back(Stage::Turn(token));
+        let mut request = Request::source_turn::<crate::host_work::OrderedTurn>(token);
+        request.fetch = fetch;
+        request.module = instance;
+        Ok(Answer::Later(request))
+    }
+
     pub(super) fn child_answer(
         &mut self,
         rust: bool,

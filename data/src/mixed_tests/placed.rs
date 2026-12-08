@@ -571,3 +571,20 @@ fn keepalive_on_a_worker_child_s_work_reaches_parse_refused_on_its_own_lane() {
         assert_eq!(crossed.is_ordered(), ordered, "{why}");
     }
 }
+
+/// A main member of an ordered set runs its first turn at dispatch, so the
+/// turn lands in the commit of its reply, which its failure refuses. On the
+/// runner's thread the commit that asked would stand (LLP 1027.000 D3), so
+/// what the turn wrote stands here too.
+#[test]
+fn an_ordered_first_turn_that_fails_leaves_its_writes_standing() {
+    let (js, rust) = (Source::new("js"), Source::new("rust"));
+    let mut mixed = Mixed::new(Proxy::new(js), rust, &["js"], &["failing"]).unwrap();
+    let grants = "secret.keep js\nsecret.keep rust\nsecret.keep shared";
+    let mut store = Store::new(grants, []);
+    let t = token(mixed.answer(&mut store, "failing", &[]).unwrap());
+    let outcome = run(mixed.dispatch(t, &store));
+    assert!(mixed.parse(&mut store, "failing", &[], outcome).is_err());
+    assert_eq!(store.get("rust"), Some("written"));
+    assert!(store.take_stand_writes());
+}

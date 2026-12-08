@@ -402,7 +402,7 @@ impl<D: DataSource> Runner<D> {
 
     pub(super) fn fulfill_inner(
         &mut self,
-        p: PendingReq,
+        mut p: PendingReq,
         outcome: Outcome,
     ) -> Result<CommitReceipt, RunnerError> {
         if self.poisoned {
@@ -419,6 +419,9 @@ impl<D: DataSource> Runner<D> {
         };
         self.store.take_topics();
         self.store.take_secret_reads();
+        self.store.take_stand_writes();
+        self.store.take_continued();
+        self.store.take_synced();
         self.snapshot_sockets();
         // A live module source's answer may name when it goes stale (LLP
         // 1133.015 D7), whether Contract or data code reads it.
@@ -437,6 +440,7 @@ impl<D: DataSource> Runner<D> {
         let obs_before = self.store.observations();
         let facts_before = self.store.fact_reads();
         let revision_before = self.store.revision();
+        let writes_before = self.store.writes().len();
         let (stale_before_parse, module_wait_active) = match p.target {
             Target::Resource(i) => (
                 self.resources[i].state.as_ref().is_some_and(|s| {
@@ -514,13 +518,48 @@ impl<D: DataSource> Runner<D> {
                 error,
             });
         }
-        // The reply to a request with effects keeps its writes even if the
-        // commit fails, as a browser's continuation does (LLP 1146 D2).
-        if p.effects {
-            self.module_work.standing = Some(self.store.checkpoint());
-        }
-        if self.store.revision() != revision_before {
-            self.ask_failed_readers(Some(p.target), revision_before);
+        // What the turn wrote stands, whatever the commit then does, when its
+        // source says so (`Store::stand_writes`: a TypeScript answer's turn
+        // after an `await`, which may then fail or answer outside its shape)
+        // or it takes the reply to a request with effects, keeping what the
+        // server did: a browser runs either outside every commit (LLP 1146
+        // §2.3). Otherwise what a first turn run at dispatch wrote past its
+        // answer's first `await` stands (`Store::continue_answer`), made again
+        // after a refusal (`rewrite_continued`). A name the turn wrote asks
+        // its failed readers again, but for what it wrote before that
+        // `await`, the asking commit's.
+        let continued = self.store.take_continued();
+        let asks_from = continued.map_or(revision_before, |(rev, _)| rev);
+        debug_assert!((revision_before..=self.store.revision()).contains(&asks_from));
+        let writes_after = self.store.writes().len();
+        let stands_from = match (self.store.take_stand_writes() || p.effects, continued) {
+            (true, _) => {
+                debug_assert!(self.module_work.standing.is_none());
+                debug_assert!(self.module_work.continued.is_empty());
+                self.module_work.standing = Some((self.store.checkpoint(), asks_from));
+                writes_before
+            }
+            (false, Some((_, at))) => {
+                debug_assert!((writes_before..=writes_after).contains(&at));
+                self.hold_continued(p.target, at);
+                at
+            }
+            (false, None) => writes_after,
+        };
+        // A re-ask after a turn over its budget runs the answer from its start
+        // and would make a write that stands a second time: this turn's, when
+        // it stands whatever the commit does, and, for the answer's later
+        // rounds, any this turn made once its commit stands. A removal of an
+        // absent name is a write too, though it changes no revision. A lease's
+        // sync is not the answer's write: the re-ask syncs again
+        // (`Store::sync_leased`).
+        let synced = self.store.take_synced();
+        debug_assert!(synced <= writes_after - writes_before);
+        let own = writes_after - writes_before - synced;
+        let replayable = own == 0 || stands_from == writes_after;
+        p.replay_unsafe |= own != 0;
+        if self.store.revision() != asks_from {
+            self.ask_failed_readers(Some(p.target), asks_from);
         }
         // A socket mapper stages for this commit (LLP 1016.000 D7).
         // An answer sends whatever its turn staged (2026-10-18 amendment).
@@ -528,7 +567,7 @@ impl<D: DataSource> Runner<D> {
             self.store.take_sockets();
         }
         self.stage_answer(p.target);
-        self.overrun.replied = matches!(parsed, Err(DataError::Overrun(_)));
+        self.overrun.replied = matches!(parsed, Err(DataError::Overrun(_))) && replayable;
         if let (Target::Resource(i), Err(DataError::DeferredAtBake { fact, .. }), false) =
             (p.target, &parsed, p.is_replay_unsafe())
         {

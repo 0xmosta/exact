@@ -187,7 +187,12 @@ function init(message) {
 
 function begin(request) {
   context = {owner:{}, store:new Map(request.store), grants:new Set(request.grants), reads:[], writes:[], externalRead:false,entropy:false,clockRead:false,topics:[], requests:new Map(), clock:request.clock, epoch:request.epoch};
-  if (request.op === 'answer') return JSON.parse(self.__exact_call(request.source, JSON.stringify(request.args)));
+  if (request.op === 'answer') {
+    const answer = JSON.parse(self.__exact_call(request.source, JSON.stringify(request.args)));
+    // Made before its first `await`, these are the asking commit's (js/web/src/writes.rs).
+    for (const write of context.writes) write[3] = true;
+    return answer;
+  }
   const parked = pending.get(key(request));
   if (!parked) throw new Error('reply for an answer not in flight');
   pending.delete(key(request));

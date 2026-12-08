@@ -28,6 +28,8 @@ pub(super) struct Checkpoint {
     pending_mut: Vec<bool>,
     refresh_next: Vec<usize>,
     dirty_members: Vec<usize>,
+    /// A settlement owed at once ([`Runner::keep_refused_writes`]).
+    readers_owed: bool,
     writes: super::writes::Writes,
     unsent: Vec<Unsent>,
     reconciling: Vec<usize>,
@@ -81,6 +83,9 @@ impl<D: DataSource> Runner<D> {
         self.begin_asks();
         self.derives_evaluated = 0;
         self.copied_at_checkpoint = self.store.copied_bytes();
+        // What an answer wrote past its first `await` before this commit is
+        // not this commit's to make again.
+        self.module_work.continued.clear();
         let store = self.store.checkpoint();
         // What the presence backend moved since the last commit shows in
         // this one (LLP 1133.010 D5); a refused commit puts it back.
@@ -112,6 +117,7 @@ impl<D: DataSource> Runner<D> {
             pending_mut: self.pending_mut.clone(),
             refresh_next: self.refresh_next.clone(),
             dirty_members: self.dirty_members.clone(),
+            readers_owed: self.module_work.readers_owed,
             writes: self.writes.clone(),
             unsent: self.unsent.clone(),
             reconciling: self.reconciling.clone(),
@@ -189,6 +195,7 @@ impl<D: DataSource> Runner<D> {
                 self.samples_refused();
                 self.kept_settled.clear();
                 self.restore_store_refused(c.store);
+                self.rewrite_continued();
                 self.persist_rest = c.persist_rest;
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 self.apply_failed_sockets();
@@ -200,7 +207,7 @@ impl<D: DataSource> Runner<D> {
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 // What the refused commit asked is let go with it.
                 self.forgot = true;
-                let store_rev = c.store.revision;
+                let refused_from = c.store.revision;
                 let kept = self.restore_store_refused(c.store);
                 self.persist_rest = c.persist_rest;
                 self.slots = c.slots;
@@ -228,9 +235,8 @@ impl<D: DataSource> Runner<D> {
                 }
                 self.refresh_next = c.refresh_next;
                 self.deferred_reply = None;
-                if kept {
-                    self.ask_failed_readers(None, store_rev);
-                }
+                self.module_work.readers_owed = c.readers_owed;
+                self.keep_refused_writes(kept, refused_from);
                 // Ids stay unique: a rolled-back send's id is never reused.
                 let seq = self.writes.seq;
                 self.writes = c.writes;
@@ -359,7 +365,8 @@ impl<D: DataSource> Runner<D> {
     /// Run an action: its body, its sends, its writes, settlement, the
     /// update — one commit. What it kept in the store is journaled once the
     /// commit stands and rolled back with everything else when it does not
-    /// (LLP 1018 D1): nothing reaches the host from a refused action.
+    /// (LLP 1018 D1), but for what an answer it asked wrote past its first
+    /// `await`, which stands (LLP 1146 §2.3).
     pub(super) fn run_action(
         &mut self,
         action: ActionsId,
@@ -1203,6 +1210,10 @@ impl<D: DataSource> Runner<D> {
                     // (new arguments: a new streak after a turn over its budget)
                     p.reasks = 0;
                 }
+                // The request now answers the newer call, whose replay is
+                // unsafe only for its own first turn's writes or admitted
+                // effects (`is_replay_unsafe`): the older call's are not its own.
+                p.replay_unsafe = self.resources[i].first_turn_wrote;
                 p.call = request.call.0;
                 p.inspection_generation = self.resources[i].inspection.request;
                 let (ticket, upload) = (p.ticket, p.upload);
@@ -1319,7 +1330,7 @@ impl<D: DataSource> Runner<D> {
                 .map(str::to_string),
             effects: request.has_effects(),
             held_http_write: request.is_held() && request.is_unsafe_http(),
-            replay_unsafe: false,
+            replay_unsafe: matches!(target, Target::Resource(i) if self.resources[i].first_turn_wrote),
             write: match target {
                 Target::Mutation(_) | Target::Sent(..) => self.asked_write(target),
                 Target::Resource(_) => None,

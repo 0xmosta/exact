@@ -21,14 +21,17 @@ use exact_plan::Value;
 
 /// The re-ask being committed: its resource, the re-asks its streak has made
 /// with it, and its arguments; whether the reply being landed was refused
-/// by its own turn over its budget; and whether that reply answers the
-/// launch's own ask, which a refresh in its turn ends (`force_refresh`), as
-/// it ends a pending request's.
+/// by its own turn over its budget, leaving no write standing (`reply.rs`);
+/// whether that reply answers the launch's own ask, which a refresh in its
+/// turn ends (`force_refresh`), as it ends a pending request's; and whether
+/// the re-ask's commit was refused with a write its answer made past its
+/// first `await` standing (`rewrite_continued`).
 #[derive(Default)]
 pub(super) struct Overrun {
     pub(super) reasking: Option<(usize, usize, Vec<Value>)>,
     pub(super) replied: bool,
     pub(super) launch: bool,
+    pub(super) wrote: bool,
 }
 
 /// How long after each refusal the resource is asked again: spaced, so a spike
@@ -233,9 +236,10 @@ impl<D: DataSource> Runner<D> {
     /// Ask again, forced, the resource wait `ticket` holds, as a commit of its
     /// ask's origin and invocation; the re-ask counts in its streak as it is
     /// made. A refused commit's rollback restores the wait intact, and it is
-    /// due again after the next delay, that re-ask counted; its streak spent,
-    /// the resource fails as on a third turn over its budget, and that commit
-    /// is the receipt.
+    /// due again after the next delay, that re-ask counted. Its streak spent,
+    /// or a write its answer made standing through the refusal, which asking
+    /// again would make twice, the resource fails as on a third turn over its
+    /// budget, and that commit is the receipt.
     pub(super) fn reask(&mut self, ticket: u64) -> Result<CommitReceipt, RunnerError> {
         let p = self.pending.get(ticket).expect("a wait due");
         let (Target::Resource(i), reasks) = (p.target, p.reasks) else {
@@ -253,6 +257,7 @@ impl<D: DataSource> Runner<D> {
             result
         });
         self.launch.clear();
+        let wrote = std::mem::take(&mut self.overrun.wrote);
         let refused = match &result {
             Err(e) => Some(Failure::of(e).message),
             // Stood without asking it (a source not ready): its forced ask
@@ -269,7 +274,7 @@ impl<D: DataSource> Runner<D> {
         let Some(why) = refused.filter(|_| self.pending.contains_ticket(ticket)) else {
             return result;
         };
-        match reask_after(reasks + 1) {
+        match reask_after(reasks + 1).filter(|_| !wrote) {
             Some(after) => {
                 let at = self.refused_at() + after;
                 if let Some(p) = self.pending.get_mut(ticket) {

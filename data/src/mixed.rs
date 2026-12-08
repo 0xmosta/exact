@@ -385,26 +385,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         Ok(answer)
     }
 
-    /// Record an ordered member's call; it runs at dispatch, one turn at a
-    /// time per set, against the store as committed then.
-    fn record(&mut self, set: usize, k: Key, recorded: Recorded) -> Result<Answer, DataError> {
-        let instance = self.generations[k.0 as usize].clone();
-        let token = self.token()?;
-        let fetch = match &recorded {
-            Recorded::Resume { fetch, .. } => *fetch,
-            _ => None,
-        };
-        self.recorded.insert(token, (set, recorded));
-        self.stages
-            .entry((k, fetch))
-            .or_default()
-            .push_back(Stage::Turn(token));
-        let mut request = Request::source_turn::<crate::host_work::OrderedTurn>(token);
-        request.fetch = fetch;
-        request.module = instance;
-        Ok(Answer::Later(request))
-    }
-
     /// Start a recorded turn: a worker child records and dispatches its own
     /// job; a main child computes here, now, against a snapshot, and its
     /// envelope goes round through the host like any other reply.
@@ -527,6 +507,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             };
         }
         let mut local = turns::child_store(&grants, store, call);
+        let first = matches!(recorded, Recorded::Answer { .. });
         let result = match recorded {
             Recorded::WorkerTurn { .. } => unreachable!("a worker turn belongs to a worker"),
             Recorded::Answer {
@@ -555,6 +536,9 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 outcome,
             ),
         };
+        if first {
+            envelope::first_turn(&result, &mut local);
+        }
         self.record_turn_obs(token, rust, &local, &result);
         let outcome = envelope::encode_optional(result, vec![], &mut local, Vec::new());
         Dispatch::Run(Work::Now(Box::new(move || outcome)))

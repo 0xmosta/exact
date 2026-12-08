@@ -102,6 +102,7 @@ impl Store {
             self.announced.get_mut().truncate(before.announced);
             self.sockets.truncate(before.sockets);
             self.answer_sockets.truncate(before.answer_sockets);
+            self.turn = Default::default();
         }
         valid
     }
