@@ -355,7 +355,7 @@ component DuoLab
                         button press=checkOpen("/keyboard/search") testId="keyboard-open-search"
                           text "Open header search"
                         row
-                          text `Last committed search: ${checkCommitted == "" ? "(empty)" : checkCommitted}. Blurs: ${checkBlurs}.`
+                          text `Last committed search: ${checkCommitted == "" ? "(empty)" : checkCommitted}. Blurs: ${checkBlurs}.` font-variant-numeric="tabular-nums"
                       section
                         header
                           text "Native returning focus"
@@ -386,7 +386,7 @@ component DuoLab
                       column class=ReadingBody gap=16
                         text "Type sample text. Try a cancelled swipe, a completed swipe, and the native Back button."
                         input id="keyboard-editor" hatch="keyboard-field" value=checkEditor input=checkWriteEditor placeholder="Type here" aria-label="Editor" testId="keyboard-editor" width="100%" box-sizing="border-box"
-                        button press=checkDismissBack testId="keyboard-dismiss-back"
+                        button press=checkDismissBack buttonStyle="tinted" align-self="flex-start" testId="keyboard-dismiss-back"
                           text "Dismiss keyboard and go Back"
                         text "If a blank band appears, tap Share immediately. The file keeps the recent geometry from before the share sheet."
                   if entry.name == "keyboard-form"
@@ -399,7 +399,7 @@ component DuoLab
                       section
                         for r in keyboardRows key=r.id
                           row
-                            text `Row ${r.id + 1}`
+                            text `Row ${r.id + 1}` font-variant-numeric="tabular-nums"
                       section
                         row
                           input id="keyboard-last" hatch="keyboard-field" value=checkLast input=checkWriteLast placeholder="Last field" aria-label="Last field" testId="keyboard-last" flex=1
@@ -507,8 +507,8 @@ component DuoLab
                   if entry.name == "note"
                     column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
                       row align-items="center" gap=12 padding-left=16 padding-right=16 padding-top=12
-                        button press=back testId="note-back" padding=8 border-radius=8 background-color="-exact-tertiary-fill"
-                          text "Back" font-size=14 font-weight=600 color="AccentColor"
+                        button press=back buttonStyle="gray" testId="note-back"
+                          text "Back"
                         text "Note" font-size=20 font-weight=700 testId="note-title"
                       text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note padding-top=8 testId="note-description"
                     // Partially folded like a laptop (two segments down), the sheet keeps below the
@@ -530,8 +530,8 @@ component DuoLab
                       scroll flex=1 min-height=0 box-sizing="border-box" overflow-x="hidden" -exact-safe-area-ignore="container" padding-left=sheetPadLeft padding-right=sheetPadRight padding-bottom=sheetPadBottom testId="note-fields"
                         column gap=12
                           row gap=12 align-items="center"
-                            button press=dismiss testId="note-dismiss" padding=10 border-radius=8 background-color="-exact-tertiary-fill"
-                              text "Dismiss the keyboard" font-size=14 font-weight=600
+                            button press=dismiss buttonStyle="tinted" testId="note-dismiss"
+                              text "Dismiss the keyboard"
                             text (noteFocused ? "editing" : "idle") testId="note-state" font-size=13 color="-exact-secondary-label"
                           input appearance="none" value=title input=writeTitle focus=focusIn blur=focusOut placeholder="Title" testId="note-title-input" aria-label="Title" width="100%" box-sizing="border-box" padding=10 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16
                           textarea appearance="none" value=draft input=write focus=focusIn blur=focusOut placeholder="Write, then fold" testId="note-textarea" aria-label="Note" width="100%" min-height=96 box-sizing="border-box" padding=12 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16 line-height="22px"
@@ -577,13 +577,13 @@ component Facts
         row gap=12 align-items="baseline" white-space="nowrap" overflow="hidden"
           row gap=4 align-items="baseline" flex-shrink=0
             text "across" class=Note font-size=12 padding=0
-            text `${viewport.horizontalViewportSegments}` class=Fact font-size=13 testId="fact-h"
+            text `${viewport.horizontalViewportSegments}` class=Fact font-size=13 font-variant-numeric="tabular-nums" testId="fact-h"
           row gap=4 align-items="baseline" flex-shrink=0
             text "down" class=Note font-size=12 padding=0
-            text `${viewport.verticalViewportSegments}` class=Fact font-size=13 testId="fact-v"
+            text `${viewport.verticalViewportSegments}` class=Fact font-size=13 font-variant-numeric="tabular-nums" testId="fact-v"
         row gap=4 align-items="baseline" white-space="nowrap" overflow="hidden"
           text "viewport" class=Note font-size=12 padding=0
-          text `${viewport.width}×${viewport.height}` class=Fact font-size=13 testId="fact-size"
+          text `${viewport.width}×${viewport.height}` class=Fact font-size=13 font-variant-numeric="tabular-nums" testId="fact-size"
 
 component ItemList
   props

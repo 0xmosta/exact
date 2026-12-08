@@ -67,7 +67,7 @@ component GeometryScreen
           if looping
             Loop()
           else
-            button press=startLoop testId="sa-geometry-loop"
+            button press=startLoop buttonStyle="tinted" align-self="flex-start" testId="sa-geometry-loop"
               text "Start a box that grows by its own width"
 
 // A box one point wider than its last width: a chain of corrections that stops at the bound and goes on after an input
@@ -76,5 +76,5 @@ component Loop
   derive w = match grown.frame { case some(f) => f.width, case none => 0 }
   view
     column gap=4
-      text `Grown to ${pt(w)} points; it holds at eight corrections until a tap, a rotation or a fold` testId="sa-geometry-grown"
+      text `Grown to ${pt(w)} points; it holds at eight corrections until a tap, a rotation or a fold` font-variant-numeric="tabular-nums" testId="sa-geometry-grown"
       column id="sa-geometry-grower" width=(w + 1) height=8 background-color="-exact-system-orange" aria-hidden=true testId="sa-geometry-grower"

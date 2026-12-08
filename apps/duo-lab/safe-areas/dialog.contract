@@ -16,9 +16,9 @@ component DialogScreen
       scroll flex=1 min-height=0 testId="dialog-scroll"
         column padding=16 gap=8
           text "Open the centred dialog, then the banner. Both are drawn in the document's top layer and measure the session's band where they lie."
-          button command="show-modal" commandfor=`dialog-centred-${routeKey}` testId="dialog-open-centred"
+          button command="show-modal" commandfor=`dialog-centred-${routeKey}` buttonStyle="tinted" align-self="flex-start" testId="dialog-open-centred"
             text "Open the centred dialog"
-          button popovertarget="dialog-banner" testId="dialog-open-banner"
+          button popovertarget="dialog-banner" buttonStyle="tinted" align-self="flex-start" testId="dialog-open-banner"
             text "Show the banner"
           Reading(id="dialog-session", label="Session's insets", value=relationSaid(chain, "session"))
           ContentRoot(id="dialog-root", name="dialog")
@@ -27,10 +27,10 @@ component DialogScreen
           text "A centred dialog lies clear of every band."
           Expect(id="dialog-centred-top", says="It observes no safe area at the top", got=safe(centred, "top"), want=some(0))
           Expect(id="dialog-centred-bottom", says="nor at the bottom", got=safe(centred, "bottom"), want=some(0))
-          button command="close" commandfor=`dialog-centred-${routeKey}` testId="dialog-centred-close"
+          button command="close" commandfor=`dialog-centred-${routeKey}` buttonStyle="bordered" align-self="flex-start" testId="dialog-centred-close"
             text "Close"
       column id="dialog-banner" popover="manual" position="fixed" top=0 left=0 right=0 padding=16 background-color="-exact-secondary-background" testId="dialog-banner"
         text "A banner along the top edge reads the session's band where it overlaps it."
         Expect(id="dialog-banner-top", says="It observes the session's top inset", got=safe(banner, "top"), want=relationInset(chain, "session", "top"))
-        button popovertarget="dialog-banner" popovertargetaction="hide" testId="dialog-banner-close"
+        button popovertarget="dialog-banner" popovertargetaction="hide" buttonStyle="bordered" align-self="flex-start" testId="dialog-banner-close"
           text "Hide"

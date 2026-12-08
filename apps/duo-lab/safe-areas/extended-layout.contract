@@ -38,13 +38,13 @@ component ExtendedLayoutScreen
       scroll id="sa-extended-scroll" flex=1 min-height=0 testId="sa-extended-scroll"
         column padding=16 gap=4
           row gap=8 flex-wrap="wrap"
-            button press=choose("all") aria-pressed=(edges == "all") testId="sa-extended-all"
+            button press=choose("all") buttonStyle=(edges == "all" ? "filled" : "bordered") aria-pressed=(edges == "all") testId="sa-extended-all"
               text "All"
-            button press=choose("none") aria-pressed=(edges == "none") testId="sa-extended-none"
+            button press=choose("none") buttonStyle=(edges == "none" ? "filled" : "bordered") aria-pressed=(edges == "none") testId="sa-extended-none"
               text "None"
-            button press=choose("top") aria-pressed=(edges == "top") testId="sa-extended-top"
+            button press=choose("top") buttonStyle=(edges == "top" ? "filled" : "bordered") aria-pressed=(edges == "top") testId="sa-extended-top"
               text "Top"
-            button press=toggleOpaque aria-pressed=opaque testId="sa-extended-opaque"
+            button press=toggleOpaque buttonStyle=(opaque ? "filled" : "bordered") aria-pressed=opaque testId="sa-extended-opaque"
               text "Under opaque bars"
           text "The text below keeps its place in the window as the route's view moves between the bars." id="sa-extended-text" testId="sa-extended-text"
           Readout(label="The route's view in the window: top and bottom", value=`${pt(frameTop(view))} ${pt(frameBottom(view))}`, expected=(native ? (edges == "none" and not verticalBar ? "its top at the navigation bar's bottom" : "its top at the window's, under the bar") : "unavailable on the web"), ok=(native ? (edges == "none" and not verticalBar ? frameTop(view) > 0 : near(frameTop(view), 0)) : true), testId="sa-extended-view")
