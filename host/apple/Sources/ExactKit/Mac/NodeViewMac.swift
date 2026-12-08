@@ -948,6 +948,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         return layerBoxEligible && !Capture.capturing && !drawsPaint
     }
     package override func updateLayer() {
+        #if EXACT_AGENT
+        // A read's write asked for this display, and nothing was pending (`CALayer.showsHeldMotion`).
+        guard layer?.showsHeldMotion != true else { return }
+        #endif
         // AppKit has rewritten the layer's geometry by now: the authored
         // transform goes back on (as after `layout()`).
         applyTransform()

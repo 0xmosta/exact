@@ -1359,8 +1359,10 @@ first differing point relative to the box.
 `expect layout "status-mark" height <= 24` bounds a node's laid-out `width` or `height` with
 `==`, `<=` or `>=`. The size is that of the box `agent <host> layout <target>` prints as `space
 viewport`: points (CSS pixels on the web) at two decimals, with a presentation transform folded
-in (LLP 1012). A failure names the size and the box, so an image a column stretched to its own
-width fails its test: `height of "status-mark" is 310, expected <= 24 (its box is 420×310)`.
+in (LLP 1012): a box a running `animation` moves is read where the test clock shows it, on every
+host, and `expect sample` reads its pixels the same way. A failure names the size and the box,
+so an image a column stretched to its own width fails its test:
+`height of "status-mark" is 310, expected <= 24 (its box is 420×310)`.
 A size that comes from text, a platform control or the window differs by host: bound it, and
 keep `==` for a size the app sets.
 The same step reads `x` or `left`, `y` or `top`, `right`, `bottom`, `centerX`, and

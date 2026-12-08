@@ -565,6 +565,11 @@ extension NodeView {
     /// scale takes them off until it lands. A view flying on after its exit
     /// released it holds no animations, and marks nothing for its id.
     package func applyTransform() {
+        #if EXACT_AGENT
+        // A read holds its held motion on the layer until it puts the model back (`CALayer.showsHeldMotion`), and
+        // `draw(_:)` calls this in the display the read's write asks for.
+        guard layer?.showsHeldMotion != true else { return }
+        #endif
         let flying = flightLook?.scale != nil && presenter?.views[id] === self
         routeGlassTransform()
         let ownsTransform = presenter?.boxAnimations.playsTransform(id, flying: flying, clock: presenter?.session?.clock) == true

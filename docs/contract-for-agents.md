@@ -6746,8 +6746,9 @@ Mounting an interactive descendant returns a running transform to sampling.
 On macOS, a box with `backdrop-filter` keeps its transform sampled so the
 blur's sampling region follows it. Rounded background colours stay sampled
 because AppKit can paint their fill on a separate layer or into an image.
-The agent's clock still seeks these animations; taking the clock returns
-transitions to the engine.
+The agent's clock still seeks these animations, and `layout` and `sample`
+read them where they are shown; taking the clock returns transitions to the
+engine.
 
 As in CSS, a `transition` or `animation` value's units, keywords and function
 names read in any ASCII case (`0.3S EASE` is `0.3s ease`), as do a `keyframes`

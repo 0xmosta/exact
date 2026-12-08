@@ -342,7 +342,8 @@ extension Agent {
             space["baseline"] = Agent.r2(box(host, region: CGRect(origin: baseline, size: .zero)).minY)
         }
         if let w = host.window, let content = w.contentView {
-            let inWindow = host.convert(local, to: nil)
+            // Drawn, as `viewport` is: AppKit's conversion leaves out each box's layer transform.
+            let inWindow = host.drawnRect(local)
             space["window"] = rect(NSRect(x: inWindow.origin.x, y: content.frame.height - inWindow.maxY, width: inWindow.width, height: inWindow.height))
             let onScreen = w.convertToScreen(inWindow)
             let top = NSScreen.screens.first?.frame.maxY ?? onScreen.maxY

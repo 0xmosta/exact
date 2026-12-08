@@ -612,6 +612,11 @@ extension Agent {
     func nativeSubviews(_ id: UInt32, depth: Int, limit: Int, plan: Bool) -> [String: Any] {
         let runner = runnerNode(id, plan: plan)
         if let e = runner["error"] { return ["error": e] }
+        // A stale id is refused before a layer is read.
+        return showingHeldMotion { nativeSubviews(id, runner: runner, depth: depth, limit: limit, plan: plan) }
+    }
+
+    private func nativeSubviews(_ id: UInt32, runner: [String: Any], depth: Int, limit: Int, plan: Bool) -> [String: Any] {
         var reply: [String: Any]
         var root: UIView?, rootKind = "view", flatOnly: UInt32?
         if presenter.textHost(id) != nil {

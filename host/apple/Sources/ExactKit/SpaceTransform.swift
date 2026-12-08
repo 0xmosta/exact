@@ -291,13 +291,18 @@ extension NodeView {
     /// `p` in this node's coordinates in `top`'s (the window's when nil):
     /// `descend` the other way. With `includeSelf == false`, skips this node's
     /// own geometry and layer plane and applies only intermediate ancestors up to `top`.
+    /// A `top` in another window (a sheet's or a popover's, and the page's)
+    /// takes the point through the screen, as `convertAcross` takes a rect.
     func ascend(_ p: NSPoint, to top: NSView?, includeSelf: Bool = true) -> NSPoint {
         var p = includeSelf ? (viewGeometry.map { p.applying($0) } ?? p) : p, v: NSView = self
         while v !== top, let sup = v.superview {
             p = (includeSelf || v !== self) ? ((v as? NodeView)?.plane.map { NodeView.map($0, p) } ?? v.convert(p, to: sup)) : v.convert(p, to: sup)
             v = sup
         }
-        return v === top ? p : top?.convert(p, from: v) ?? v.convert(p, to: nil)
+        guard v !== top else { return p }
+        guard let top else { return v.convert(p, to: nil) }
+        guard let theirs = v.window, let mine = top.window, theirs !== mine else { return top.convert(p, from: v) }
+        return top.convert(mine.convertPoint(fromScreen: theirs.convertPoint(toScreen: v.convert(p, to: nil))), from: nil)
     }
 
     /// Whether this box has a non-identity layer plane without allocating its

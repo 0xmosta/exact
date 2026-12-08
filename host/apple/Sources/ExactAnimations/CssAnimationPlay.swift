@@ -96,6 +96,9 @@ extension CssAnimations {
                 a.speed = 0
                 a.timeOffset = at
                 a.beginTime = 0
+                #if EXACT_AGENT
+                a.holdsContractMotion = true
+                #endif
             }
         } else {
             a.beginTime = layer.convertTime(ExactEnv.t0 + start + delay, from: nil)

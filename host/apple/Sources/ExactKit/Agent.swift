@@ -403,7 +403,7 @@ public final class Agent {
             tree = MediaLink.pictureDecorate?(self, tree) ?? tree // LLP 1042 §9.1
             #endif
             emit(session.canvases.decorate(req, tree))
-        case "layout": emit(tagged(layout(req)))
+        case "layout": emit(tagged(showingHeldMotion { layout(req) }))
         #if os(iOS) || os(tvOS)
         case "boxes": emit(tagged(boxes()))
         #else

@@ -311,7 +311,7 @@ extension Agent {
         }
         session.drainForRead()
         guard !presenterBehindRunner else { return ["error": behind] }
-        let reply = read()
+        let reply = showingHeldMotion(read)
         guard reply["error"] == nil, reply["malformed"] == nil, presenterBehindRunner else { return reply }
         return ["error": behind]
     }
