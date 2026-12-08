@@ -74,6 +74,11 @@ impl Zooms {
         self.by.values().any(|zoom| zoom.rested != 1.)
     }
 
+    /// Whether `id` (of `key`) is a zoomable container (excluded from region parts).
+    pub(super) fn zoomable(&self, id: ViewId, key: NodeKey) -> bool {
+        self.by.get(&id).is_some_and(|zoom| zoom.key == key)
+    }
+
     /// What `id`'s pictures are decoded at beyond the device scale: the
     /// product of the zooms the zoomable containers it is painted under last
     /// rested at.

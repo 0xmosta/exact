@@ -318,7 +318,7 @@ pub struct Painter {
     pub(crate) overlays: BTreeMap<ViewId, Arc<Pixmap>>,
     pub(crate) top_surface: Option<TopSurface>,
     pub(crate) scrollbars: scrollbar::State,
-    viewport: (f32, f32),
+    pub(crate) viewport: (f32, f32),
     /// How far the window reaches past each edge of the viewport (`bleed.rs`).
     pub(crate) bands: [f32; 4],
     cpu_ms: Option<f64>,
@@ -1274,7 +1274,8 @@ impl Painter {
             // its source's first frame.
             NodeType::Video => {
                 let edge = geometry.content_edge();
-                if !self.media.framed.contains(&node.key) {
+                if !self.poster_hidden(node) {
+                    self.row_image(node.id, walk.scene.images.get(&node.id));
                     self.picture(walk, node, content, edge, ts);
                 }
                 self.native(walk, node, &edge, ts)

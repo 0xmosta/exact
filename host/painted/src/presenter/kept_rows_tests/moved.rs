@@ -687,3 +687,31 @@ fn inline_frame_retained_rows_keep_initial_and_scrolled_viewport_origins() {
         }
     }
 }
+
+/// A video's poster is drawn from a picture as an image is: its row records
+/// again when that picture changes, as when the part it was drawn from goes
+/// (`image::parts`).
+#[test]
+fn a_posters_row_records_again_when_its_picture_changes() {
+    let (mut p, heard) = kept(concat!(
+        "component App\n  view\n    scroll width=100 height=100\n      column\n",
+        "        video src=\"a.mp4\" testId=\"video\" width=100 height=50 flex-shrink=0\n",
+        "        box width=100 height=200 flex-shrink=0\n",
+    ));
+    let video = view_id(&p, "video");
+    let picture = || {
+        let charge = exact_raster::Gate::new().session().reserve_allocation(32);
+        let pixels = tiny_skia::Pixmap::new(2, 4).unwrap();
+        Arc::new(Bitmap::new(pixels, (2, 4), charge.unwrap().charge()))
+    };
+    p.images.bitmaps.insert(video, picture());
+    p.frame();
+    let recorded = heard.borrow().begun.len();
+    p.repaint();
+    p.frame();
+    assert_eq!(heard.borrow().begun.len(), recorded);
+    p.images.bitmaps.insert(video, picture());
+    p.repaint();
+    p.frame();
+    assert!(heard.borrow().begun.len() > recorded);
+}

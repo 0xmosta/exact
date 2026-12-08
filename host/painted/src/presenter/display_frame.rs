@@ -29,6 +29,8 @@ struct Identity {
 }
 #[derive(Debug)]
 pub(super) struct Witness {
+    /// Submitted frame identity that produced this witness (`State::submitted`).
+    submitted: u64,
     epoch: u64,
     /// `Kernel::layouts()` when this picture was painted (catches safe-area/insets layouts at unchanged epoch).
     layouts: u64,
@@ -198,6 +200,8 @@ pub(crate) struct State {
     #[cfg(target_os = "linux")]
     ahead: Option<Rc<Identity>>,
     acknowledged: Option<Rc<Witness>>,
+    /// Monotonic id of the last succeeded frame submitted for `origin`.
+    submitted: u64,
     /// Menu geometry retained while the acknowledged boxes are out for painting.
     pub(crate) menu: Option<crate::paint::control::MenuPaint>,
 }
@@ -281,6 +285,16 @@ impl State {
     pub(super) fn viewport(&self) -> Option<(f32, f32)> {
         self.active
             .then(|| self.witness().map_or((0., 0.), |a| a.viewport))
+    }
+    /// Whether the acknowledged picture's boxes match the latest submitted
+    /// frame of this session, the live kernel `epoch`, and `viewport`.
+    pub(super) fn boxes_current(&self, epoch: u64, viewport: (f32, f32)) -> bool {
+        self.witness().is_some_and(|w| {
+            w.epoch == epoch
+                && w.viewport.0.to_bits() == viewport.0.to_bits()
+                && w.viewport.1.to_bits() == viewport.1.to_bits()
+                && w.submitted == self.submitted
+        })
     }
     /// Whether the acknowledged picture matches the live document, motion,
     /// viewport and display scale (always true when no display is attached).
@@ -543,6 +557,7 @@ impl<D: DataSource> Presenter<D> {
         let limits = self.collection_scroll_limits();
         let kernel = self.host.kernel();
         let mut witness = Witness {
+            submitted: 0,
             epoch: kernel.epoch(),
             layouts: kernel.layouts(),
             presented: self.host.presented_generation,
@@ -633,7 +648,7 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
-        let picture = Picture {
+        let mut picture = Picture {
             paint: self.brush.replace_presentation(old_paint),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             committed: self.brush.numerals.committed,
@@ -655,6 +670,10 @@ impl<D: DataSource> Presenter<D> {
             self.discard_picture(picture);
             self.repaint();
             return None;
+        }
+        if self.last_frame_succeeded {
+            self.display.submitted += 1;
+            picture.witness.submitted = self.display.submitted;
         }
         let identity = Rc::new(Identity {
             origin: self.display.origin.clone(),
@@ -823,6 +842,7 @@ impl<D: DataSource> Presenter<D> {
                 // A keyboard rose under the field being edited before this
                 // picture: these are the boxes that show where it left it.
                 self.reveal_owed();
+                self.recheck_stale_parts();
                 if let Some(pixels) = pixels.filter(|_| self.host.content_region().is_some()) {
                     let before = self.host.content_region().unwrap().publication_painted();
                     self.last_region_frame = Some(pixels.clone());

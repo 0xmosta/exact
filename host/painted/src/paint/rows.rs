@@ -251,7 +251,7 @@ pub(super) struct Rows {
     pub(super) frame: u64,
     /// [`sticky_parents`] and the walk it was found for.
     sections: Option<(u64, Rc<IdSet<ViewId>>)>,
-    sticky_scrollers: Option<IdSet<ViewId>>,
+    pub(super) sticky_scrollers: Option<IdSet<ViewId>>,
     /// Nodes that are, or contain, a vertical scroller eligible for its own group.
     pub(super) scroller_ancestors: Option<(u64, Rc<IdSet<ViewId>>)>,
     /// The controls' own states and choices the kept rows drew
@@ -261,6 +261,8 @@ pub(super) struct Rows {
     active: bool,
     recording: Option<Capture>,
     pub(super) uncached_drag: IdSet<ViewId>,
+    /// The nodes above a picture drawn from its part (`image::parts`).
+    pub(super) part_ancestors: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.
     pins: HashMap<u32, std::rc::Weak<RowPin>>,
@@ -648,22 +650,6 @@ impl Painter {
             .groups
             .push((id, walk.boxes.len(), walk.boxes.len()));
         self.rows.open_groups.push(at);
-    }
-
-    /// A sticky box moves with its constraint, independently of the group.
-    pub(super) fn group_can_move(&mut self, kernel: &Kernel, id: ViewId) -> bool {
-        !self.pixel_grid
-            || !self
-                .rows
-                .sticky_scrollers
-                .get_or_insert_with(|| {
-                    kernel
-                        .sticky_nodes()
-                        .into_iter()
-                        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
-                        .collect()
-                })
-                .contains(&id)
     }
 
     pub(super) fn group_end(&mut self, walk: &Walk<'_, '_>) {
