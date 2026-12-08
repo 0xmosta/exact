@@ -1452,10 +1452,7 @@ export function applyBatch(batch) {
     host.frameSampler?.batch(batch.seq, outer ? performance.now() - began : 0);
   }
 }
-// @ref LLP 1123 D6, D17 — the page laid out a commit's batch: the runner answers again each geometry fact whose box it
-// moved, in a commit of its own, until a layout moves none or D6's bound holds them. Record watched elements resized by
-// each correction so their asynchronous ResizeObserver reports continue the chain rather than resetting it, and follow
-// scrolls once a frame while geometry facts are active.
+// @ref LLP 1123 D6, D17 — re-answer geometry facts moved by a commit batch until layout settles or D6's bound holds.
 let settling = false, scrollFollowFrame = 0, scrollFollowListening = false;
 function ensureGeometryFollow() {
   if (scrollFollowListening || typeof addEventListener !== "function") return;
@@ -1470,9 +1467,7 @@ function ensureGeometryFollow() {
       });
     }
   }, { capture: true, passive: true });
-  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) {
-    addEventListener(type, () => { host.geometryRenew = true; }, { capture: true, passive: true });
-  }
+  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) addEventListener(type, () => { host.geometryRenew = true; }, { capture: true, passive: true });
 }
 export function settleGeometry(mode = 0) {
   if (settling || !host.wasm?.exact_geometry_settled || !host.geometry) return;
@@ -1489,18 +1484,10 @@ export function settleGeometry(mode = 0) {
         for (const [e, s] of before) if (e.isConnected && boxSize(e) !== s) own.add(e);
       }
     }
-  } finally {
-    settling = false;
-  }
+  } finally { settling = false; }
 }
-export function send(len) {
-  return sendBatch(len).timers;
-}
+export const send = (len) => sendBatch(len).timers;
 export function sendBatch(len) {
   host.sending++;
-  try {
-    return applyBatch(JSON.parse(readOut(len)));
-  } finally {
-    host.sending--;
-  }
+  try { return applyBatch(JSON.parse(readOut(len))); } finally { host.sending--; }
 }
