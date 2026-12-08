@@ -3,6 +3,7 @@ package exact.clipboard
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +20,11 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29, 34], manifest = Config.NONE)
 class AndroidHtmlTest {
+    private companion object {
+        /** The sample's links that Chromium keeps and Node and Android drop (an IPv4 tail with a leading zero or a hex part,
+         * kept by Chromium against WHATWG): 114 authorities of part a and 8 of part c, each as http and mailto. */
+        const val IPV6_CHROMIUM_ONLY = 244
+    }
     private val vectors = JSONArray(File("../../../packages/clipboard/test/html-vectors.json").readText())
     private val allowed = ("a b blockquote br caption code dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i ins kbd li mark ol p pre s " +
         "small span strong sub sup table tbody td th thead tfoot tr u ul").split(" ").toSet()
@@ -199,6 +205,99 @@ class AndroidHtmlTest {
             assertEquals(href, "<a>x</a>", sanitizeHtml("<a href=\"$href\">x</a>").html)
         }
         assertEquals("<a href=\"mailto://exam%25ple.com\">x</a>", sanitizeHtml("<a href=\"mailto://exam%25ple.com\">x</a>").html)
+    }
+
+    /** `ipv6-hosts.mjs`'s generator, here again so the authorities are made, not read: parts a to d, deduplicated and
+     * sorted. The test holds the count and digest of each part to the file's, so the two cannot drift. */
+    private object Ipv6Sample {
+        val pieces = listOf("", "0", "1", "ffff", "FFFF", "10000", "g", "1.2.3.4", "01.2.3.4", "0x1.2.3.4", "256.1.1.1", "1.2.3", "1.2.3.4.5")
+        val separators = listOf(":", "::", ":::")
+        val ends = listOf("") + separators
+        val suffixes = listOf(":0", ":65535", ":65536", "%25x")
+
+        fun tuples(alphabet: List<String>, n: Int): Sequence<List<String>> = sequence {
+            if (n == 0) { yield(emptyList()); return@sequence }
+            val at = IntArray(n)
+            while (true) {
+                yield(at.map { alphabet[it] })
+                var k = n - 1
+                while (k >= 0) { at[k]++; if (at[k] == alphabet.size) { at[k] = 0; k-- } else break }
+                if (k < 0) return@sequence
+            }
+        }
+
+        fun join(lead: String, pieces: List<String>, seps: List<String>, trail: String) =
+            lead + pieces.indices.joinToString("") { pieces[it] + (seps.getOrNull(it) ?: "") } + trail
+
+        /** mulberry32, as the script draws it. */
+        class Random(seed: Int) {
+            private var a = seed
+            fun next(): Double {
+                a += 0x6d2b79f5
+                var t = (a xor (a ushr 15)) * (1 or a)
+                t = (t + (t xor (t ushr 7)) * (61 or t)) xor t
+                return ((t xor (t ushr 14)).toLong() and 0xffffffffL).toDouble() / 4294967296.0
+            }
+        }
+
+        fun parts(seed: Int, sample: Int): Map<String, List<String>> {
+            val a = linkedSetOf<String>(); val b = linkedSetOf<String>(); val c = linkedSetOf<String>(); val d = linkedSetOf<String>()
+            for (n in 1..3) for (lead in ends) for (trail in ends) for (p in tuples(pieces, n)) for (s in tuples(separators, n - 1)) a += "[${join(lead, p, s, trail)}]"
+            for (n in 4..9) for (last in listOf("1", "1.2.3.4")) for (lead in ends) for (trail in ends) for (s in tuples(separators, n - 1)) {
+                val host = join(lead, List(n - 1) { "1" } + last, s, trail)
+                b += "[$host]"
+                if (n <= 6) for (suffix in suffixes) d += if (suffix.startsWith("%")) "[$host$suffix]" else "[$host]$suffix"
+            }
+            val random = Random(seed)
+            fun <T> pick(list: List<T>) = list[(random.next() * list.size).toInt()]
+            repeat(sample) {
+                val n = 4 + (random.next() * 6).toInt()
+                val lead = pick(ends); val trail = pick(ends)
+                val p = mutableListOf<String>(); val s = mutableListOf<String>()
+                for (k in 0 until n) { p += pick(pieces); if (k < n - 1) s += pick(separators) }
+                c += "[${join(lead, p, s, trail)}]"
+            }
+            return mapOf("a" to a.sorted(), "b" to b.sorted(), "c" to c.sorted(), "d" to d.sorted())
+        }
+
+        fun digest(list: List<String>) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(list.joinToString("\n").toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    @Test fun ipv6HostsAgainstTheWeb() {
+        // A bounded sample of the IPv6 grammar (ipv6-hosts.mjs), not a proof: Android keeps no link that Chromium's web
+        // host or Node's `new URL` drops, and every link Chromium keeps and Android drops is one Node drops too (the
+        // class LLP 1133.006 D1 declares: Chromium keeps against WHATWG, Android must not follow it).
+        val file = JSONObject(File("../../../packages/clipboard/test/ipv6-hosts.json").readText())
+        val generator = file.getJSONObject("generator")
+        val parts = Ipv6Sample.parts(generator.getInt("seed"), generator.getInt("sample"))
+        val violations = mutableListOf<String>()
+        var chromiumOnly = 0
+        for ((name, list) in parts) {
+            val part = file.getJSONObject("parts").getJSONObject(name)
+            assertEquals("part $name count", part.getInt("count"), list.size)
+            assertEquals("part $name digest", part.getString("sha256"), Ipv6Sample.digest(list))
+            fun keeps(engine: String, scheme: String): (String) -> Boolean {
+                val listed = part.getJSONObject(engine).getJSONObject(scheme)
+                val kept = listed.optJSONArray("kept")?.let { a -> (0 until a.length()).map(a::getString).toSet() }
+                val dropped = listed.optJSONArray("dropped")?.let { a -> (0 until a.length()).map(a::getString).toSet() }
+                return { authority -> kept?.contains(authority) ?: !dropped!!.contains(authority) }
+            }
+            for (scheme in listOf("http", "mailto")) {
+                val chromium = keeps("chromium", scheme); val node = keeps("node", scheme)
+                for (authority in list) {
+                    val href = "$scheme://$authority/"
+                    val android = sanitizeHtml("<a href=\"$href\">x</a>").html != "<a>x</a>"
+                    if (android && (!chromium(authority) || !node(authority))) violations += href
+                    if (!android && chromium(authority)) {
+                        chromiumOnly++
+                        if (node(authority)) violations += "dropped though Node keeps it: $href"
+                    }
+                }
+            }
+        }
+        assertTrue(violations.take(20).joinToString("\n"), violations.isEmpty())
+        assertEquals("links Chromium keeps and Android and Node drop", IPV6_CHROMIUM_ONLY, chromiumOnly)
     }
 
     @Test fun whatItWritesReadsBackUnchangedWithOnlyTheAllowlist() {

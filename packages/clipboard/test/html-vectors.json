@@ -1899,5 +1899,65 @@
   },
   "web": "<b>x</b>",
   "apple": "<b>x</b>"
+ },
+ {
+  "name": "href IPv6 2001:db8::",
+  "input": "<a href=\"http://[2001:db8::]/\">docs</a>",
+  "android": {
+   "html": "<a href=\"http://[2001:db8::]/\">docs</a>",
+   "text": "docs"
+  },
+  "web": "<a href=\"http://[2001:db8::]/\">docs</a>",
+  "apple": "<a href=\"http://[2001:db8::]/\">docs</a>"
+ },
+ {
+  "name": "href IPv6 ::",
+  "input": "<a href=\"http://[::]/\">docs</a>",
+  "android": {
+   "html": "<a href=\"http://[::]/\">docs</a>",
+   "text": "docs"
+  },
+  "web": "<a href=\"http://[::]/\">docs</a>",
+  "apple": "<a href=\"http://[::]/\">docs</a>"
+ },
+ {
+  "name": "href IPv6 1::",
+  "input": "<a href=\"http://[1::]/\">docs</a>",
+  "android": {
+   "html": "<a href=\"http://[1::]/\">docs</a>",
+   "text": "docs"
+  },
+  "web": "<a href=\"http://[1::]/\">docs</a>",
+  "apple": "<a href=\"http://[1::]/\">docs</a>"
+ },
+ {
+  "name": "href IPv6 ::1:",
+  "input": "<a href=\"http://[::1:]/\">docs</a>",
+  "android": {
+   "html": "<a>docs</a>",
+   "text": "docs"
+  },
+  "web": "<a>docs</a>",
+  "apple": "<a href=\"http://[::1:]/\">docs</a>"
+ },
+ {
+  "name": "href IPv6 :::",
+  "input": "<a href=\"http://[:::]/\">docs</a>",
+  "android": {
+   "html": "<a>docs</a>",
+   "text": "docs"
+  },
+  "web": "<a>docs</a>",
+  "apple": "<a href=\"http://[:::]/\">docs</a>"
+ },
+ {
+  "name": "href IPv6 1:::",
+  "input": "<a href=\"http://[1:::]/\">docs</a>",
+  "android": {
+   "html": "<a>docs</a>",
+   "text": "docs"
+  },
+  "web": "<a>docs</a>",
+  "apple": "<a href=\"http://[1:::]/\">docs</a>"
  }
 ]
