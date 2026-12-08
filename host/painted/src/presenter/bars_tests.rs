@@ -1438,10 +1438,7 @@ fn modal_sheet_header_projects_inside_sheet_and_leaves_page_bar_untouched() {
     let ax = p.reader_access(1.0, true).unwrap();
     assert!(!ax.is_empty());
     // Pointer touch inside the sheet bar's Cancel button closes the sheet without hitting the page bar.
-    let (px, py) = (
-        cancel_box.0 + cancel_box.2 / 2.0 - page[0],
-        cancel_box.1 + cancel_box.3 / 2.0 - page[1],
-    );
+    let (px, py) = centre(cancel_box, page);
     let t = p.host().now();
     assert!(p.pointer_down(px, py, t).unwrap());
     assert!(p.pointer_up(px, py, t + 20.).unwrap());
@@ -1449,5 +1446,46 @@ fn modal_sheet_header_projects_inside_sheet_and_leaves_page_bar_untouched() {
     assert!(
         p.top_sheet().is_none(),
         "sheet header Cancel closed the sheet"
+    );
+}
+
+/// The centre of `rect`, a box in the window, in the page's points.
+fn centre(rect: (f32, f32, f32, f32), page: [f32; 4]) -> (f32, f32) {
+    (
+        rect.0 + rect.2 / 2.0 - page[0],
+        rect.1 + rect.3 / 2.0 - page[1],
+    )
+}
+
+/// A mouse hovering off the sheet header's Cancel while a finger holds it
+/// (Android hears both at once) leaves the finger's press, which the header
+/// took before routing: its lift still closes the sheet. The mouse leaving
+/// meanwhile is remembered, so nothing hovers where it was once the finger
+/// lifts.
+#[test]
+fn a_mouse_hovering_while_a_finger_holds_a_sheet_header_button_leaves_its_press() {
+    let (mut p, _) = barred(SHELF);
+    tap(&mut p, "add-book").unwrap();
+    let open = p.host().now() + 1000.;
+    p.tick(open);
+    let _ = p.frame();
+    let cancel = p
+        .bar_box(id(&p, "add-cancel"))
+        .expect("sheet bar button box");
+    let (x, y) = centre(cancel, p.chrome().frame);
+    let t = p.host().now();
+    p.pointer_hover(PointerKind::Mouse, Some((x, y + 100.)), t)
+        .unwrap();
+    p.set_pointer_kind(PointerKind::Touch);
+    assert!(p.pointer_down(x, y, t + 5.).unwrap());
+    p.pointer_hover(PointerKind::Mouse, Some((x, y + 200.)), t + 10.)
+        .unwrap();
+    p.pointer_hover(PointerKind::Mouse, None, t + 15.).unwrap();
+    assert_eq!(p.hover_point(), None, "the mouse left");
+    assert!(p.pointer_up(x, y, t + 20.).unwrap());
+    p.run_commands(|| Nothing);
+    assert!(
+        p.top_sheet().is_none(),
+        "the finger's Cancel closed the sheet"
     );
 }

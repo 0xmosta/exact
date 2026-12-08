@@ -5176,7 +5176,7 @@
       "field": "cursor",
       "codec": "enum:Cursor",
       "inherited": true,
-      "_comment": "CSS cursor (inherited), every keyword but image cursors: the web writes it, Windows (LLP 1015.000) and macOS map it to a system cursor."
+      "_comment": "CSS cursor (inherited), every keyword but image cursors: the web writes it, Linux, Windows (LLP 1015.000), Android and macOS map it to a system cursor."
     },
     {
       "bit": 172,

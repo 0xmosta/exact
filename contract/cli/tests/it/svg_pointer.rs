@@ -158,13 +158,13 @@ fn svg_pointer_host_gate_refuses_unimplemented_targets() {
         set_hosts(&format!(r#""{host}":{{}}"#));
         let desc = format!("{host} (app.json `host.{host}`)");
         for (src, attr) in &cases {
-            let blocked = (*attr == "hover" && matches!(host, "android" | "macos" | "ios"))
+            let blocked = (*attr == "hover" && matches!(host, "macos" | "ios"))
                 || (*attr == "cursor" && host == "macos");
             if blocked {
                 let tail = if *attr == "hover" {
-                    "It works on the web, Linux and Windows; `hover` on the `svg` works on macOS and iOS, while Android forwards no mouse hover yet"
+                    "It works on the web, Linux, Windows and Android, and `hover` on the `svg` works on macOS and iOS"
                 } else {
-                    "It works on the web, Linux and Windows, and `cursor` on the `svg` works everywhere today"
+                    "It works on the web, Linux, Windows and Android, and `cursor` on the `svg` works on macOS"
                 };
                 let want = format!(
                     "`{attr}` on an SVG element is not implemented on {desc} yet (LLP 1055.000 D17). {tail}"
@@ -175,17 +175,19 @@ fn svg_pointer_host_gate_refuses_unimplemented_targets() {
             }
         }
     }
-    // An `android/` target crate also blocks SVG shape `hover` while admitting `cursor`.
+    // An `android/` target crate admits both.
     set_hosts(r#""web":{}"#);
     std::fs::create_dir_all(dir.join("android")).unwrap();
     std::fs::write(dir.join("android/Cargo.toml"), "[package]\nname = \"a\"\n").unwrap();
-    gate_err(&cases[0].0, gate, "android (the `android/` crate)");
-    compile(&cases[1].0).unwrap_or_else(|e| panic!("android crate cursor: {e}"));
+    for (src, attr) in &cases[..2] {
+        compile(src).unwrap_or_else(|e| panic!("android crate {attr}: {e}"));
+    }
     std::fs::remove_dir_all(dir.join("android")).unwrap();
 
     set_hosts(r#""android":{},"ios":{},"macos":{}"#);
-    let all = "android (app.json `host.android`), ios (app.json `host.ios`), macos (app.json `host.macos`)";
-    gate_err(&cases[0].0, gate, all);
+    let all = "on ios (app.json `host.ios`), macos (app.json `host.macos`) yet";
+    let msg = gate_err(&cases[0].0, gate, all);
+    assert!(!msg.contains("android ("), "{msg}");
     let msg = gate_err(&cases[1].0, gate, "macos (app.json `host.macos`)");
     assert!(!msg.contains("ios") && !msg.contains("android"), "{msg}");
     let defs = app("", "defs hover=enter");
@@ -235,7 +237,7 @@ fn svg_pointer_host_gate_refuses_unimplemented_targets() {
     check_nested_refused(&nested_cursor, "macos (app.json `host.macos`)");
     check_nested_ok(&cases[3].0);
     set_hosts(r#""android":{}"#);
-    check_nested_refused(&nested_hover, "android (app.json `host.android`)");
+    check_nested_ok(&nested_hover);
     check_nested_ok(&nested_cursor);
     // A conflicting web-only manifest beside `views/detail.contract` cannot hide the owning app's macOS target.
     std::fs::write(

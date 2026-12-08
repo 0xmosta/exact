@@ -84,11 +84,11 @@ fn handler_refusal(event: &str) -> Cow<'static, str> {
     }
 }
 
-/// Staged refusal while Android, macOS and iOS lack shape `hover` and macOS
-/// lacks shape `cursor` (LLP 1055.000 D17); deleted when those slices land.
+/// Staged refusal while macOS and iOS lack shape `hover` and macOS lacks
+/// shape `cursor` (LLP 1055.000 D17); deleted when those slices land.
 fn check_pointer_host(attr: &str, span: Span) -> Result<(), LowerError> {
     let blocked: &[&str] = match attr {
-        "hover" => &["android", "ios", "macos"],
+        "hover" => &["ios", "macos"],
         "cursor" => &["macos"],
         _ => return Ok(()),
     };
@@ -101,8 +101,8 @@ fn check_pointer_host(attr: &str, span: Span) -> Result<(), LowerError> {
         return Ok(());
     }
     let tail = match attr {
-        "hover" => "It works on the web, Linux and Windows; `hover` on the `svg` works on macOS and iOS, while Android forwards no mouse hover yet",
-        _ => "It works on the web, Linux and Windows, and `cursor` on the `svg` works everywhere today",
+        "hover" => "It works on the web, Linux, Windows and Android, and `hover` on the `svg` works on macOS and iOS",
+        _ => "It works on the web, Linux, Windows and Android, and `cursor` on the `svg` works on macOS",
     };
     let msg = format!(
         "`{attr}` on an SVG element is not implemented on {} yet (LLP 1055.000 D17). {tail}",

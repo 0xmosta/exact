@@ -225,6 +225,8 @@ mod timers;
 #[cfg(target_os = "android")]
 pub use device::{configure, set_fine_pointer, window, Told};
 #[cfg(target_os = "android")]
+pub use input::ICON_UNCHANGED;
+#[cfg(target_os = "android")]
 #[path = "canvas/http_engine.rs"]
 pub(crate) mod http_engine;
 #[cfg(target_os = "android")]
@@ -1183,6 +1185,8 @@ pub struct CanvasHost<D: DataSource> {
     told_visit: Option<Arc<str>>,
     /// The reader's window and what it was last told to draw around the page.
     shell: device::Shell,
+    /// The mouse or pen over the reader's view, and the icon it shows.
+    hovering: input::Hovering,
     /// Pictures the reader will report presented (LLP 1003.001 D9), by token.
     presents: present::Pictures,
     primed: present::Primed,
@@ -1223,6 +1227,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.p.hold_collections(false);
         if std::mem::take(&mut self.responding) {
             self.p.slice_collections(self.feed, None, 0.0);
+        }
+        // A paint, not a move of the last one (`follow_hover`).
+        if frame.is_some() && self.moved == 0 {
+            self.follow_hover();
         }
         frame
     }
@@ -1414,31 +1422,6 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.moved += 1;
         self.moved_at = at;
         Some(ops)
-    }
-
-    /// Whether this host runs, for now, on a thread that only boots it: its
-    /// GPU canvases wait (see `canvas_jni!`'s `startAsync`). Clearing it
-    /// owes a frame.
-    pub fn set_borrowed(&mut self, borrowed: bool) {
-        if self.borrowed && !borrowed {
-            self.force = true;
-            self.owed_surfaces = true;
-        }
-        self.borrowed = borrowed;
-    }
-
-    /// Its session's roles as this thread's, or (`false`) no longer: a host
-    /// handed between threads (`startAsync`'s boot thread to the one that
-    /// runs it) leaves one and takes the other (LLP 1121 stage 5).
-    pub fn roles_here(&mut self, here: bool) {
-        let runner = self.p.host_mut().runner_mut();
-        if here {
-            // A reload on this thread boots a runner that awaits its present too.
-            present::await_present();
-            runner.install_roles();
-        } else {
-            runner.uninstall_roles();
-        }
     }
 
     /// Milliseconds until the next timer or sampled motion edge, if any.

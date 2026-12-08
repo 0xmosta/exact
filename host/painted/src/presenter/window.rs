@@ -549,7 +549,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Where the page's top left is in the window, points: (0, 0) where
     /// the shell told no window or the page covers it.
-    pub(super) fn page_origin(&self) -> (f32, f32) {
+    pub(crate) fn page_origin(&self) -> (f32, f32) {
         self.window
             .frame
             .map_or((0.0, 0.0), |frame| (frame[0], frame[1]))

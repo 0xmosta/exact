@@ -58,6 +58,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.paint_by = None;
         self.travel = crate::travel::Travel::default();
         self.forget_chrome();
+        self.hovering = Default::default();
         // A keyboard animation the last reader told of is not this one's
         self.p.set_keyboard_progress(None);
         // The pointer, device settings and colours as the new reader read them:

@@ -237,18 +237,17 @@ object Native {
      * moves on when the app scrolled it (a `scrollTop` write, a reveal): the reader then takes this offset and ends
      * its fling. A scroller the reader knew that is not among them is gone. */
     @JvmStatic external fun scrollers(): IntArray?
-    /** A touch (0 down, 1 up, 2 move, 3 cancel) at the view's pixels, and what touched: the event's tool type
-     * ([android.view.MotionEvent.getToolType]), with bit 8 (`0x100`) on down marking an arrival-time `isPrimary` bit
-     * at bit 9 (`0x200`). A finger is reported to the app as a touch that hovers nothing and leaves no focus ring, a
+    /** A touch (0 down, 1 up, 2 move, 3 cancel) at the view's pixels, and what touched: its down's tool type, a
+     * touchpad's click the mouse ([tool]), with bit 8 (`0x100`) on down marking an arrival-time `isPrimary` bit at
+     * bit 9 (`0x200`). A finger is reported to the app as a touch that hovers nothing and leaves no focus ring, a
      * mouse as a mouse (LLP 1115.001 D7.4). Action 4 is no new touch: the one that is down has been held still for the
      * system's long-press time ([android.view.ViewConfiguration.getLongPressTimeout]). A node with `draggable` nearer
      * than any menu asks for its drag (request kind 23, LLP 1094.000 D7); else what names a context menu there opens
      * it (D10), and a move past the touch slop then lifts the node's drag. That touch presses nothing when it lifts.
-     * Actions 6 and 7 report stylus proximity movement and exit. [at] is the event time in uptime nanoseconds, or -1
-     * for a reader action. A shared list release returns its id, offset speed in px/s and the x/y coefficients mapping
-     * view velocity to list velocity. The last three words are float bits. Every other touch returns null.
-     * A move's [crossing] carries its physical direction, plus bit 4 for a tie or unordered axes.
-     * Bit 5 alone marks slop crossed without an owner. Zero marks an ordinary sample. */
+     * [at] is the event time in uptime nanoseconds, or -1 for a reader action. A shared list release returns its id,
+     * offset speed in px/s and the x/y coefficients mapping view velocity to list velocity. The last three words are
+     * float bits. Every other touch returns null. A move's [crossing] carries its physical direction, plus bit 4 for a
+     * tie or unordered axes. Bit 5 alone marks slop crossed without an owner. Zero marks an ordinary sample. */
     @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
      * [id] ([android.view.MotionEvent.getPointerId]); [tool] carries the same low-byte tool type and down primary bits
@@ -264,10 +263,24 @@ object Native {
      * The reader reads it after each sample it sends while it waits, and so knows which sample decided ([Scrolling]). */
     @JvmStatic external fun paired(): IntArray?
     /** Whether a finger, a pen or a mouse button is down on the view: true at the touch's down, before the reader
-     * routes it, and false at its last lift or the system's cancel. A scroll, a field or a hosted view takes a touch
-     * that is still down, and exact2 then hears a cancel and no up ([touch]); a replacement waits for the finger
-     * itself (LLP 1029.000.002 D9). Whether one was waiting for this lift, and so wants a turn. */
-    @JvmStatic external fun touching(on: Boolean): Boolean
+     * routes it, with what touched ([tool], as [touch]'s), and false at its last lift or the system's cancel. A
+     * scroll, a field or a hosted view takes a touch that is still down, and exact2 then hears a cancel and no up
+     * ([touch]), or nothing of it; a replacement waits for the finger itself (LLP 1029.000.002 D9). A finger or a pen
+     * ends the hover of a mouse resting over the view, and a mouse or pen resting there hovers nothing until the touch
+     * lifts ([hover]); the mouse's own press keeps its hover. Whether a turn is wanted: for the hover that ended, or at
+     * the lift, for a replacement waiting for it or a pointer resting there. */
+    @JvmStatic external fun touching(on: Boolean, tool: Int): Boolean
+    /** A mouse or touchpad with no button down, or a pen above the screen ([pen]), moved over the view to ([x], [y]),
+     * the window's pixels, or left it ([left]) ([Hover], LLP 1055.000 D17): what is under it is hovered and hears it
+     * move, as under a desktop's mouse, with the pen's own `pointerType`. [at] is the sample time in uptime
+     * nanoseconds, or -1, so a stylus keeps one proximity identity across hover exit and touchdown. While a touch is
+     * down ([touching]) a move hovers nothing; once the touch lets go, what rests there is hovered. */
+    @JvmStatic external fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** The [android.view.PointerIcon] type for the view to show under the mouse or pen, asked after each turn: the CSS
+     * `cursor` there; [Hover.HIDE] for `cursor: none` (`TYPE_NULL`); -1 for the platform's own (`auto`, over a view
+     * the page hosts, and once the pointer left); or [Hover.UNCHANGED] (0) while the view shows what it was last
+     * given. A hover, and a frame that moved what is under the pointer, change it. */
+    @JvmStatic external fun pointerIcon(): Int
     /** What happened in the window the reader made for surface [serial] of the top layer ([Surfaces], LLP 1115.001
      * D10), on the host's thread: a touch ([what] 0 down, 1 up, 2 move, 3 cancel) at ([x], [y]), pixels from the
      * window's own top left; the system dismissed the window (8: a tap outside a menu, Back, Escape); the reader

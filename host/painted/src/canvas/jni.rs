@@ -734,14 +734,16 @@ macro_rules! canvas_jni {
             }
 
             /// Whether a touch is down on the view, before the reader routes
-            /// it (`touching`). Whether a replacement waited for the lift.
+            /// it, and the tool type of its down (`touching`). Whether a turn
+            /// is wanted.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_touching(
                 _env: *mut JNIEnv,
                 _class: jclass,
                 on: jboolean,
+                tool: jint,
             ) -> jboolean {
-                flag(with(|h| h.touching(on == JNI_TRUE)).unwrap_or(false))
+                flag(with(|h| h.touching(on == JNI_TRUE, tool)).unwrap_or(false))
             }
 
             /// A finger past the touch's first (0 down, 1 up, 2 move, 3

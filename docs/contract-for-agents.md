@@ -7474,12 +7474,13 @@ time; for content on every host, position an ordinary box over the `svg`.
 An SVG element that renders (all except definitions, filter primitives and
 `tspan`) takes `press` and `hover` on the painted shape by `pointer-events`, and
 any SVG element may set inherited `cursor` (LLP 1055.000 D17). Shape `hover` and
-`cursor` work on the web, Linux and Windows, except Linux and Windows do not hit
-SVG `text` yet; apps shipping Android, macOS or iOS refuse inner `hover`
-(`lower-svg-pointer-host`), and macOS also refuses inner `cursor`. On the outer
-`svg`, both compile everywhere (`hover` runs on web, macOS, iOS, Linux and
-Windows, while Android forwards no mouse hover yet; `cursor` applies on web,
-macOS, Linux and Windows). `focus`, `blur`, `tabindex`, `role`, `aria-*`, other
+`cursor` work on the web, Linux, Windows and Android (`hover` under a mouse, a
+touchpad or a pen above the screen; `cursor` as described under `cursor`), except
+that Linux, Windows and Android do not hit SVG `text` yet; apps shipping
+macOS or iOS refuse inner `hover` (`lower-svg-pointer-host`), and macOS also
+refuses inner `cursor`. On the outer `svg`, both compile everywhere (`hover` runs
+on web, macOS, iOS, Linux, Windows and Android; `cursor` applies on web, macOS,
+Linux, Windows and Android). `focus`, `blur`, `tabindex`, `role`, `aria-*`, other
 handlers and state blocks (`:hover`, `:active`, `:focus-visible`) are refused on
 SVG elements: put other `svg`-accepted handlers or a label on `svg`, use a
 companion box (such as a legend row) for focus and accessibility, and drive
@@ -9873,8 +9874,14 @@ change in the laid-out box using the existing measured projection.
 `cursor` takes CSS cursor keywords (`pointer`, `grab`, `grabbing`, etc.) and
 inherits, including onto SVG elements. Web emits CSS; macOS maps to `NSCursor`
 with system artwork stand-ins where needed; the Linux and Windows windows set the
-system cursor of that name (with `none` falling back to the default arrow); iOS,
-tvOS, Android and the Linux console ignore the hint (LLP 1001). URLs are refused.
+system cursor of that name (with `none` falling back to the default arrow);
+Android shows the system `PointerIcon` of that name, or its nearest (`progress`
+waits, `not-allowed` is no-drop, `move` is all-scroll and a one-sided resize is
+its axis's double arrow), under a mouse or a touchpad, and under a pen above the
+screen only where Android shows a pen's pointer icon (Android 14 and later, on a
+device that enables it); over an `iframe` or a native view, that view's own
+shows, as an iframe's page sets its own; iOS, tvOS and the Linux console ignore
+the hint (LLP 1001). URLs are refused.
 
 Omit `font-family` for the platform's font. `font-family` accepts literal CSS fallback lists and choices of them, including
 `"Inter, system-ui, sans-serif"` and quoted names. A family declared with

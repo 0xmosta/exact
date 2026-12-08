@@ -287,17 +287,14 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) touching(true)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) touching(true, e.tool(0))
         val taken = textSelection.touch(e) || contacts.touch(e)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) touching(false)
         return taken
     }
 
-    override fun onHoverEvent(e: MotionEvent): Boolean = contacts.hover(e) || super.onHoverEvent(e)
-
-    private fun touching(on: Boolean) {
-        if (!started) return
-        owner?.touching(on) ?: if (Native.touching(on)) pump() else Unit
+    private fun touching(on: Boolean, tool: Int = MotionEvent.TOOL_TYPE_UNKNOWN) {
+        if (started) owner?.touching(on, tool) ?: if (Native.touching(on, tool)) pump() else Unit
     }
 
     /** A mouse's wheel with `ctrl` held zooms the zoomable scroller under the pointer about it (LLP 1057.001.000 §5),
@@ -307,21 +304,20 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             !e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) || !started) return super.onGenericMotionEvent(e)
         val notch = android.view.ViewConfiguration.get(context).scaledVerticalScrollFactor / Device.scale(context)
         val (x, y, dy) = Triple(e.x, e.y, -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * notch)
-        val o = owner
-        if (o != null) o.call { Native.zoomWheel(x, y, dy) } else { Native.zoomWheel(x, y, dy); pump() }
+        owner?.call { Native.zoomWheel(x, y, dy) } ?: run { Native.zoomWheel(x, y, dy); pump() }
         return true
     }
 
-    /** Ask for the hit on the engine's thread. */
+    internal val hover = Hover(this)
+    /** A hover exact2 heard goes on to the views under the page; for TalkBack, [Access] speaks of it, not this view. */
+    override fun onHoverEvent(e: MotionEvent): Boolean = !hover.heard(e) && super.onHoverEvent(e)
+
     internal fun ask(x: Float, y: Float, tool: Int, then: (IntArray) -> Unit) {
-        val o = owner
-        if (o != null) o.under(x, y, tool) { u, at -> scrolling.replied(u, at); then(u) } else then(Native.under(x, y, tool))
+        owner?.under(x, y, tool) { u, at -> scrolling.replied(u, at); then(u) } ?: then(Native.under(x, y, tool))
     }
 
-    /** [Native.snapsAround], on exact2's thread when it has one. */
     internal fun snapsAround(id: Int, vertical: Boolean, release: Float, projected: Float, then: (IntArray) -> Unit) {
-        val o = owner
-        if (o != null) o.snapsAround(id, vertical, release, projected, then) else then(Native.snapsAround(id, vertical, release, projected))
+        owner?.snapsAround(id, vertical, release, projected, then) ?: then(Native.snapsAround(id, vertical, release, projected))
     }
 
     /** Whether the touch that is down is a hosted field's that asked to keep it ([Fields.keeps]): no scroll takes it. */
@@ -918,6 +914,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         // exact2 runs on this thread (owner=0): its bindings are checked here, as the owner checks them after a turn.
         Formas.turned()
         Native.chrome()?.let(chrome)
+        hover.show(Native.pointerIcon())
         val told = Native.scrollers()
         // Only a driver's scroll or a stream moves the feed a driver scrolls.
         val driven = if (stream != null || drove) Native.driven() else null

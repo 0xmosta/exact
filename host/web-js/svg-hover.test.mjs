@@ -565,7 +565,7 @@ jsTest('pre-activation clicks on a hovered SVG shape replay to its press ancesto
   mkdirSync(nestedOut, { recursive: true });
   const nestedContract = resolve(nestedViews, 'detail.contract');
   writeFileSync(nestedContract, `component Detail\n  state hot = false\n  action enter(h: bool)\n    hot = h\n  view\n    svg width=20 height=20\n      rect width=10 height=10 hover=enter\n`);
-  for (const [host, wantBlocked] of [['macos', true], ['android', true], ['web', false]]) {
+  for (const [host, wantBlocked] of [['macos', true], ['android', false], ['web', false]]) {
     writeFileSync(resolve(nestedApp, 'app.json'), JSON.stringify({ app: { id: 'test.nested-svg', name: 'Nested' }, host: { [host]: {} } }));
     const r = spawnSync(cmd, ['js', nestedContract, '-o', nestedOut, '--app', nestedApp], { encoding: 'utf8', env });
     if (wantBlocked) {

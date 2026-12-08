@@ -1180,12 +1180,14 @@ impl<D: DataSource> Presenter<D> {
             _ => (0., 0.),
         };
         self.surfaces.pointer = Some((view, x, y));
-        // The agent's hover is a mouse with nothing held, as everywhere.
+        // The agent's hover is a mouse with nothing held, as everywhere; a
+        // pen is a pen, above the screen or on it, as on the web.
         let hover = phase == "move" && buttons & 1 == 0;
-        let kind = if (self.surfaces.finger || self.direct()) && !hover {
-            "touch"
-        } else {
-            "mouse"
+        let kind = match self.pointer_kind() {
+            _ if self.surfaces.finger && !hover => "touch",
+            crate::presenter::PointerKind::Pen => "pen",
+            _ if self.direct() && !hover => "touch",
+            _ => "mouse",
         };
         let pointer = self.held_keys(json!({"t":"pointer","id":1,"phase":phase,"kind":kind,"buttons":buttons,"x":x-ox,"y":y-oy,"dx":dx,"dy":dy,"at":at}));
         self.surfaces.input(view, pointer)

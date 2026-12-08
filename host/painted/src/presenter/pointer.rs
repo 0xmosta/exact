@@ -109,6 +109,9 @@ pub(crate) struct Contacts {
     /// Physical arrival-time `isPrimary` for the next Android down, consumed once and cleared on exit.
     pub(crate) down_primary: Option<bool>,
     pub(super) primary_at: Option<(f32, f32)>,
+    /// A pen is above the screen, where the shell hears it hover
+    /// ([`Presenter::pointer_hover`]); its next contact puts it on the screen.
+    pub(super) pen_above: bool,
     /// Held pointer button bits whose contact was cancelled while still down.
     pub(super) cancelled: u32,
     pub(super) fingers: BTreeMap<i32, Finger>,
@@ -366,15 +369,22 @@ impl<D: DataSource> Presenter<D> {
     /// that knows, with each contact. Finger and pen presses leave no focus ring.
     pub fn set_pointer_kind(&mut self, kind: PointerKind) {
         self.pointer_kind = kind;
+        self.pointers.pen_above = false;
     }
 
     pub(crate) fn pointer_kind(&self) -> PointerKind {
         self.pointer_kind
     }
 
-    /// Whether the pointer's contact is direct (a finger or a pen).
+    /// Whether the pointer touches the screen itself (a finger, a pen on
+    /// it): it is nowhere between contacts, so nothing is hovered. A pen the
+    /// shell hears above the screen hovers, as a pen does on the web.
     pub(crate) fn direct(&self) -> bool {
-        self.pointer_kind != PointerKind::Mouse
+        match self.pointer_kind {
+            PointerKind::Mouse => false,
+            PointerKind::Touch => true,
+            PointerKind::Pen => !self.pointers.pen_above,
+        }
     }
 
     pub(super) fn pointer_can_hover(&self) -> bool {
@@ -485,10 +495,10 @@ impl<D: DataSource> Presenter<D> {
         }
         let k = self.pointer_kind;
         let id = self.pointers.pen_id(k).unwrap_or_else(|| {
-            if self.direct() {
-                self.pointers.primary.1.max(2)
-            } else {
+            if k == PointerKind::Mouse {
                 1
+            } else {
+                self.pointers.primary.1.max(2)
             }
         });
         (k, id, self.contact_is_primary(k, false))

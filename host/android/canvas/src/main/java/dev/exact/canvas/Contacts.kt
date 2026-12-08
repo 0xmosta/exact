@@ -165,9 +165,6 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         field = false; engine = false
     }
 
-    fun hover(e: MotionEvent): Boolean =
-        Exact.toolBit(e.getToolType(0)) == 2 && touch(e)
-
     private fun enqueue(e: MotionEvent, primary: Boolean?) {
         val last = pending.lastOrNull()?.event
         if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE &&
@@ -183,7 +180,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) hold(null)
         if (!view.started) {
             if (pending.isNotEmpty() || e.actionMasked == MotionEvent.ACTION_DOWN) enqueue(e, isPrimary)
-            if (pending.size > 240) {
+            if (pending.size > HELD) {
                 for (held in pending) held.event.recycle()
                 pending.clear()
             }
@@ -191,35 +188,13 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         }
         if (waiting) {
             enqueue(e, isPrimary)
-            // Abandon an unanswered hit with a definite recipient, including the field's held down.
-            if (pending.size > 240) {
-                serial++; waiting = false; hold(null)
-                if (field) view.fields?.let { it.under(it.serial, 0) }
-                field = false; engine = true
-                dropCandidate(); module.clear(); hostedAxes = 0; policy = TouchPolicy.NONE; scrollsAlong = null
-                scrolling.yieldToHosted()
-                drain()
-            }
-            return true
-        }
-        val hover = when (e.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> 6
-            MotionEvent.ACTION_HOVER_EXIT -> 7
-            else -> null
-        }
-        if (hover != null) {
-            val owner = view.owner
-            val (x, y, pen) = Triple(e.x, e.y, e.getToolType(0))
-            val at = e.sampleNanos(e.historySize)
-            if (owner == null) { Native.touch(hover, x, y, pen, at, 0); view.pump() }
-            else if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE) owner.hoverMove(x, y, pen, at)
-            else owner.touch(hover, x, y, pen, 0, at, null)
+            if (pending.size > HELD) abandon()
             return true
         }
         val down = e.actionMasked == MotionEvent.ACTION_DOWN
         if (down) {
             module.clear(); dropCandidate(); hostedAxes = 0; policy = TouchPolicy.NONE; hold(null); releaseInterception()
-            downX = e.x; downY = e.y; downTime = e.downTime; tool = e.getToolType(0)
+            downX = e.x; downY = e.y; downTime = e.downTime; tool = e.tool(0)
             primary = e.getPointerId(0)
             engine = false; field = false; scrollsAlong = null
             view.fingers.began(e)
@@ -420,8 +395,29 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         candidateEvents.clear()
     }
 
-    /** The events held behind a hit reply, in order. A long press whose time came while they were held goes before
-     * the first of them at or past that time, as it would have had the reply come at once. */
+    /** Abandon an unanswered hit with [HELD] events behind it for a definite recipient, including the field's held
+     * down. */
+    private fun abandon() {
+        serial++; waiting = false; hold(null)
+        if (field) view.fields?.let { it.under(it.serial, 0) }
+        field = false; engine = true
+        dropCandidate(); module.clear(); hostedAxes = 0; policy = TouchPolicy.NONE; scrollsAlong = null
+        scrolling.yieldToHosted()
+        drain()
+    }
+
+    /** Whether hover [e] ([Hover.heard]) waits behind the events held for a hit reply, at ([x], [y]), the window's
+     * pixels as it came: the pointer moved after them, so exact2 hears it after them ([drain]). */
+    fun holds(e: MotionEvent, x: Float, y: Float): Boolean {
+        if (!waiting || pending.isEmpty()) return false
+        pending.addLast(Queued(MotionEvent.obtain(e).also { it.setLocation(x, y) }, null))
+        if (pending.size > HELD) abandon()
+        return true
+    }
+
+    /** The events held behind a hit reply, in order, a hover among them told as it came ([holds]). A long press whose
+     * time came while they were held goes before the first of them at or past that time, as it would have had the
+     * reply come at once. */
     private fun drain() {
         while (view.started && !waiting && !stopped && pending.isNotEmpty()) {
             if (heldAt > 0L && pending.first().event.eventTime >= heldAt) {
@@ -430,7 +426,10 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                 continue
             }
             val q = pending.removeFirst()
-            try { touch(q.event, q.primary) } finally { q.event.recycle() }
+            try { if (q.event.isHover) view.hover.told(q.event, q.event.x, q.event.y) else touch(q.event, q.primary) } finally { q.event.recycle() }
         }
     }
 }
+
+/** The events [Contacts] holds behind a hit reply at most: past them it abandons the reply. */
+private const val HELD = 240

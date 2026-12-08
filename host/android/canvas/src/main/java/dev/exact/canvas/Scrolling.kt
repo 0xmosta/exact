@@ -281,7 +281,7 @@ internal class Scrolling(private val view: ExactView) {
             down = MotionEvent.obtain(e)
             tracker?.recycle()
             tracker = VelocityTracker.obtain().also { it.addMovement(e) }
-            pointer = e.getPointerId(0); tool = e.getToolType(0); primary = pointer; partner = -1
+            pointer = e.getPointerId(0); tool = e.tool(0); primary = pointer; partner = -1
             downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; sameOrigin = true; openAxes = TouchPolicy.ALL
             unpair()
             serial++
@@ -436,7 +436,7 @@ internal class Scrolling(private val view: ExactView) {
             aside {
                 val first = o.events[0]
                 tracker = VelocityTracker.obtain().also { it.addMovement(first) }
-                pointer = first.getPointerId(0); tool = first.getToolType(0); primary = pointer; partner = -1
+                pointer = first.getPointerId(0); tool = first.tool(0); primary = pointer; partner = -1
                 downX = first.x; downY = first.y; lastX = first.x; lastY = first.y
                 mode = WATCHING; openAxes = TouchPolicy.ALL; sameOrigin = true
                 if (w.size >= 3) {

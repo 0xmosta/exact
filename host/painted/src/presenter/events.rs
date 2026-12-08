@@ -1042,20 +1042,90 @@ impl<D: DataSource> Presenter<D> {
     /// under a resting pointer is hovered, as a browser's hover follows
     /// layout and scrolling without a move (a synthetic mouse move's
     /// boundary events; #139). Only a pointer that has moved (a display's
-    /// boot-time cursor hovers nothing), and nothing while a button or a
-    /// contact is down. Never inside `frame()`: its pixels and witness are
-    /// the tree it painted.
+    /// boot-time cursor hovers nothing), and no hover event while a button
+    /// or a contact is down. The `:hover` looks (LLP 1121 D8) and the wash
+    /// of the control under the point follow it all the same, as a move's
+    /// do. Never inside `frame()`: its pixels and witness are the tree it
+    /// painted.
     pub fn follow_pointer(&mut self) {
         let Some(at) = self.hover_point else { return };
-        if self.contact.is_some() || self.pointer_held.is_some() || self.pointer_buttons != 0 {
-            // No hover event while held, but a `:hover` look follows the point (LLP 1121 D8).
-            let hit = self.hit(at.0, at.1);
-            self.refresh_looks(Some(hit));
-            return;
+        if !self.held_down() {
+            if let Some(error) = self.hover_at(Some(at), self.host.now()) {
+                self.host.log(error);
+            }
         }
-        if let Some(error) = self.hover_at(Some(at), self.host.now()) {
-            self.host.log(error);
+        self.refresh_feedback();
+    }
+
+    /// Where a mouse or a pen above the screen rests over the view, as last
+    /// moved or followed; `None` once it left, or under a finger.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn hover_point(&self) -> Option<(f32, f32)> {
+        self.hover_point
+    }
+
+    /// Whether a button or a contact is down, which then owns the pointer:
+    /// one the presenter routed; one a sheet's scrim or header button took
+    /// before routing, which makes no contact (`stage_down`); and a touch
+    /// the shell says is down on its view, whoever it gave the touch to (a
+    /// scroll, a field, a hosted view; [`Presenter::set_touching`]).
+    fn held_down(&self) -> bool {
+        self.contact.is_some()
+            || self.pointer_held.is_some()
+            || self.pointer_buttons != 0
+            || self.pressed & super::pointer::POINTER_BUTTONS != 0
+            || self.touching
+    }
+
+    /// A mouse with no button down, or a pen above the screen, which the
+    /// shell hears apart from its contacts (Android's hover events), moved
+    /// to (`x`, `y`) or left the view (`None`): it hovers, and its moves are
+    /// heard as a desktop mouse's are, with its own `pointerType`. While a
+    /// contact or a button is down the pointer is that contact's: a move
+    /// changes nothing, and a leave only ends the hover, so the contact's
+    /// lift finds nothing to hover again.
+    pub fn pointer_hover(
+        &mut self,
+        kind: PointerKind,
+        at: Option<(f32, f32)>,
+        now_ms: f64,
+    ) -> Result<(), String> {
+        debug_assert_ne!(kind, PointerKind::Touch, "a finger hovers nothing");
+        let held = self.held_down();
+        if !held {
+            self.pointer_kind = kind;
+            self.pointers.pen_above = kind == PointerKind::Pen && at.is_some();
         }
+        let Some((x, y)) = at else {
+            let error = self.hover_at(None, now_ms);
+            self.refresh_feedback();
+            debug_assert!(self.hover_point.is_none());
+            return error.map_or(Ok(()), Err);
+        };
+        if held {
+            return Ok(());
+        }
+        debug_assert!(!self.direct());
+        self.pointer_move(x, y, now_ms).map(drop)
+    }
+
+    /// The pointer [`Presenter::pointer_hover`] moved rests at (`x`, `y`)
+    /// of the page as it is placed now: the page moved under it in the
+    /// window, or a contact that held the pointer let go. It hovers what is
+    /// there with the boundary events a browser sends when a page moves
+    /// under a resting pointer, and no move ([`Presenter::follow_pointer`]).
+    /// While a button or a contact is down the pointer is that contact's,
+    /// and only its `:hover` look follows the page.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn pointer_rest(&mut self, kind: PointerKind, (x, y): (f32, f32)) {
+        debug_assert_ne!(kind, PointerKind::Touch, "a finger hovers nothing");
+        debug_assert!(x.is_finite() && y.is_finite());
+        if !self.held_down() {
+            self.pointer_kind = kind;
+            self.pointers.pen_above = kind == PointerKind::Pen;
+            self.hover_point = Some((x, y));
+        }
+        self.follow_pointer();
     }
 
     /// The agent's hover (`tap … hover`, LLP 1012): the pointer to the node's

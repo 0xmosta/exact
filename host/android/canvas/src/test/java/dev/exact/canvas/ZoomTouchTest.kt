@@ -43,7 +43,7 @@ class ZoomTouchTest {
             return false
         }
         @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float, waitMs: Long, paired: Paired?) = false
-        @Implementation fun touching(on: Boolean) {}
+        @Implementation fun touching(on: Boolean, tool: Int) {}
         @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int): Int {
             val m = moved.getOrPut(id) { FloatArray(2) }
             m[0] += dx; m[1] += dy

@@ -2,7 +2,7 @@
 //! store, before the first frame.
 
 use super::reader::monotonic_ns;
-use super::{agent, colors, device, surface, CanvasHost, MOVES};
+use super::{agent, colors, device, present, surface, CanvasHost, MOVES};
 use crate::delivery::Opener;
 use exact_runner::DataSource;
 use std::path::Path;
@@ -206,12 +206,38 @@ impl<D: DataSource + Default> CanvasHost<D> {
             gpu_waiting: false,
             responding: false,
             shell: Default::default(),
+            hovering: Default::default(),
         };
         // The page's place in the window, once its root is known (D3.3).
         if let Some(told) = told {
             host.set_window(told);
         }
         Ok(host)
+    }
+
+    /// Whether this host runs, for now, on a thread that only boots it: its
+    /// GPU canvases wait (see `canvas_jni!`'s `startAsync`). Clearing it
+    /// owes a frame.
+    pub fn set_borrowed(&mut self, borrowed: bool) {
+        if self.borrowed && !borrowed {
+            self.force = true;
+            self.owed_surfaces = true;
+        }
+        self.borrowed = borrowed;
+    }
+
+    /// Its session's roles as this thread's, or (`false`) no longer: a host
+    /// handed between threads (`startAsync`'s boot thread to the one that
+    /// runs it) leaves one and takes the other (LLP 1121 stage 5).
+    pub fn roles_here(&mut self, here: bool) {
+        let runner = self.p.host_mut().runner_mut();
+        if here {
+            // A reload on this thread boots a runner that awaits its present too.
+            present::await_present();
+            runner.install_roles();
+        } else {
+            runner.uninstall_roles();
+        }
     }
 }
 

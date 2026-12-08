@@ -71,9 +71,16 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     private var session: Boolean? = null
     private var lastDragBoost = 0L
 
-    /** A press, release or key arrived: the threads that answer it clocked up now. (A host library without these
-     * calls, an older exact2, goes without.) */
+    /** A press, release or key arrived: the moves and hovers queued before it are told before it ([endMoves]), and the
+     * threads that answer it clocked up now. */
     fun input() {
+        endMoves()
+        clockUp()
+    }
+
+    /** The threads that answer input clocked up now. (A host library without these calls, an older exact2, goes
+     * without.) */
+    private fun clockUp() {
         if (!boost || session == false) return
         try {
             val made = session ?: Native.hintSession(intArrayOf(thread.threadId, android.os.Process.myPid()), 4_000_000L).also { session = it }
@@ -85,7 +92,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     fun dragInput() {
         held(true)
         val now = System.nanoTime()
-        if (now - lastDragBoost >= 100_000_000L) { lastDragBoost = now; input() }
+        if (now - lastDragBoost >= 100_000_000L) { lastDragBoost = now; clockUp() }
     }
 
     /** mainfast=0: the main thread wakes for a release where the scheduler puts it, to compare. Otherwise it is kept to
@@ -705,31 +712,18 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** A move's point, and where the word for a pair that comes after it goes, with its sample ([Paired]). */
     private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long, val paired: Paired?, val h: Int, val crossing: Int)
     /** The primary finger's moves queued for the exact thread as one batch, which the next move joins: null once the
-     * exact thread takes it or another touch event is queued after it, so no move is told before an event that came
-     * first. Guarded by [lock]; the main thread writes only the open batch. */
+     * exact thread takes it or another touch event or other input ([input]) is queued after it, so no move is told
+     * before an event that came first. Guarded by [lock]; the main thread writes only the open batch. */
     private var moves: ArrayList<TouchSample>? = null
-    private class HoverMove(val x: Float, val y: Float, val tool: Int, val at: Long)
-    private class HoverBatch(var latest: HoverMove)
-    private var hoverBatch: HoverBatch? = null
-    fun endMoves() = synchronized(lock) { moves = null; hoverBatch = null }
-
-    /** One position per queued hover batch. Stylus hover has no velocity history to replay. */
-    fun hoverMove(x: Float, y: Float, tool: Int, at: Long) {
-        val sample = HoverMove(x, y, tool, at)
-        val batch = synchronized(lock) {
-            moves = null
-            val open = hoverBatch
-            if (open != null) { open.latest = sample; return }
-            HoverBatch(sample).also { hoverBatch = it }
-        }
-        call {
-            val last = synchronized(lock) {
-                if (hoverBatch === batch) hoverBatch = null
-                batch.latest
-            }
-            Native.touch(6, last.x, last.y, last.tool, last.at, 0)
-        }
-    }
+    /** One hover for the exact thread ([Native.hover]): a point, or the pointer leaving the view. */
+    private class Hovering(val x: Float, val y: Float, val pen: Boolean, val left: Boolean, val at: Long)
+    /** The hovers queued for the exact thread ([hover]), in order. A point after a point replaces it, as a leave after a
+     * leave does, so the run alternates points and leaves: each time the pointer came over the view and left it is
+     * heard, however far behind the exact thread is. At most [HOVERS] wait; past that the oldest point and leave go, so
+     * what the pointer did last is heard. Null once the exact thread takes them or a touch event or other input is
+     * queued after them, as [moves]. Guarded by [lock]. */
+    private var hovered: ArrayDeque<Hovering>? = null
+    fun endMoves() = synchronized(lock) { moves = null; hovered = null }
 
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
      * in this frame), else published when it is. Whether it was answered. A move joins the batch still queued before
@@ -739,9 +733,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (action == 2) {
             val batch = ArrayList<TouchSample>()
             synchronized(lock) {
-                hoverBatch = null
+                hovered = null
                 val open = moves
-                val to = open ?: batch.also { moves = it }
+                val to = open ?: batch.also { moves = it; hovered = null }
                 if (history != null) for (h in 0 until history.historySize)
                     to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool,
                         history.historyNanos(h), paired, h, if (h == crossingSample) crossing else 0))
@@ -783,7 +777,36 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** [Native.touching] on the exact thread, in order with the touch's own events and waiting for nothing: a
      * replacement the finger held applies in the frame this then produces. */
-    fun touching(on: Boolean) { endMoves(); handler.post { if (Native.touching(on)) produce() } }
+    fun touching(on: Boolean, tool: Int) { endMoves(); handler.post { if (Native.touching(on, tool)) produce() } }
+
+    /** A mouse's or a pen's hover ([Native.hover]) on the exact thread, in order with the touch's events and other
+     * input and waiting for nothing. It joins the hovers still queued ([hovered]), so a thread behind the display takes
+     * the pointer's latest point between its comings and goings, and one turn runs for each run of hovers between two
+     * touch events or other input. */
+    fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) {
+        val told = Hovering(x, y, pen, left, at)
+        val queued = ArrayDeque<Hovering>(HOVERS)
+        synchronized(lock) {
+            val open = hovered
+            val to = open ?: queued.also { hovered = it; moves = null }
+            if (to.lastOrNull()?.left == left) to.removeLast()
+            else if (to.size == HOVERS) { to.removeFirst(); to.removeFirst() }
+            to.addLast(told)
+            check(to.size <= HOVERS) { "${to.size} hovers queued" }
+            if (open != null) return
+        }
+        handler.post {
+            // Once let go here, no later hover writes it: the next queues its own.
+            val run = synchronized(lock) { if (hovered === queued) hovered = null; queued.toList() }
+            check(run.isNotEmpty()) { "a queued hover with none" }
+            for (h in run) Native.hover(h.x, h.y, h.pen, h.left, h.at)
+            produce()
+        }
+    }
+
+    /** Called on the main thread with the pointer icon exact2 names for the view ([Native.pointerIcon]) when that
+     * changed: asked after each turn, so a frame that moved what is under the pointer changes it too. */
+    @Volatile var pointerIcon: (Int) -> Unit = {}
 
     /** ahead=0: off. What the press of the touch that is down would open is laid out ahead of its release (exact2's
      * `ahead`: its text shaped, in a scratch tree; nothing shown or committed), a slice of at most [AHEAD_US] of
@@ -960,6 +983,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 }
             }
         } else if (c != null) postMain { chrome(c) }
+        val icon = Native.pointerIcon()
+        if (icon != Hover.UNCHANGED) postMain { pointerIcon(icon) }
         requests(if (cold != null) mainNow else main)
         schedule()
     }
@@ -1053,6 +1078,9 @@ private const val LEAD_PX = 1e6f
 private const val SETTLE_MS = 100L
 /** A slice of laying a press's screen out ahead: the microseconds it may shape for. */
 private const val AHEAD_US = 1500
+/** The hovers queued for exact2's thread at most ([Owner.hover]): the last four times the pointer came over the view and
+ * left it. */
+private const val HOVERS = 8
 
 /** Calls the reader makes outside [ExactView]'s own (keys, Back, GPU surfaces): to the [Owner] when there is one. */
 internal object Exact {

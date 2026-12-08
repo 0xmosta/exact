@@ -591,6 +591,7 @@ open class ExactActivity : Activity() {
         view.chrome = { c -> chrome(c) }
         view.asked = { r -> requests.perform(r) }
         view.owner = owner
+        owner?.pointerIcon = view.hover::show
         requests.view = view
         Exact.answered = { view.onPublished() }
         Exact.turned = { pumpReader() }
@@ -1134,7 +1135,7 @@ open class ExactActivity : Activity() {
         moduleOwners?.unsubscribe()
         if (::view.isInitialized) view.stopMainWakes()
         Exact.reader = null
-        Exact.owner?.let { it.published = {}; it.asked = null; it.chrome = {} }
+        Exact.owner?.let { it.published = {}; it.asked = null; it.chrome = {}; it.pointerIcon = {} }
         Exact.answered = {}
         Exact.turned = {}
     }

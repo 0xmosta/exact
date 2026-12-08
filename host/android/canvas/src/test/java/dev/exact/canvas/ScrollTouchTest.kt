@@ -71,7 +71,8 @@ class ScrollTouchTest {
         var waits = 0
         /** What exact2 was told of the touch itself: down, then lifted. */
         val touching = ArrayList<Boolean>()
-        @Implementation fun touching(on: Boolean) { touching.add(on) }
+        @Implementation fun touching(on: Boolean, tool: Int) { touching.add(on) }
+        @Implementation fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long) {}
         /** Each move in a step of its own, as a thread that keeps up takes them. */
         @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int): Int {
             moved[id] = (moved[id] ?: 0f) + dx + dy
