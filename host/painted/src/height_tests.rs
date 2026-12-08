@@ -314,7 +314,7 @@ fn viewport_translate_receipt_free_resize_set_window_display_and_press_present()
     assert_eq!(p.host.presented(anim_id).translate, (0., 300.));
 
     assert_eq!(
-        p.set_window_display((400., 800.), 2., DisplayMode::Fullscreen, None),
+        p.set_window_display((400., 800.), 2., DisplayMode::Fullscreen, true, None),
         None
     );
     assert!(p.host.kernel().restated_is_empty());
@@ -444,6 +444,7 @@ fn viewport_translate_basis_before_commit_mounts_at_new_size_coalesces_equal_tar
             500.,
             2.,
             exact_runner::viewport::DisplayMode::Fullscreen,
+            true,
             None,
         )
         .is_some());
@@ -646,7 +647,7 @@ component App
             .is_err());
         assert!(p.host.kernel().region_text_request() == Some(&pending));
         assert!(p
-            .set_window_display((400., 600.), 1., DisplayMode::Fullscreen, None)
+            .set_window_display((400., 600.), 1., DisplayMode::Fullscreen, true, None)
             .is_some());
         assert!(p.host.kernel().region_text_request() == Some(&pending));
     }

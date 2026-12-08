@@ -12,6 +12,7 @@ mod accessibility;
 mod activate;
 mod caret;
 mod drop;
+mod fullscreen;
 mod input;
 mod instance;
 mod open_url;
@@ -156,6 +157,7 @@ enum Event {
     Quit,
     Hide,
     Focus,
+    Fullscreen(bool),
     Settings(WindowSettings),
     Access(accesskit_winit::Event),
     Drag(drop::Heard),
@@ -203,6 +205,7 @@ struct Session<D: DataSource> {
     presenter: Presenter<D>,
     title: WindowTitle,
     caret: caret::Blink,
+    fullscreen: fullscreen::WindowFullscreen,
     presented: bool,
 }
 
@@ -216,7 +219,6 @@ struct SurfaceView {
     window: Rc<Window>,
     drops: Option<drop::Drops>,
     input: input::Input,
-    extent: (u32, u32, f32),
     focused: bool,
     /// The compositor said nothing of the window can be seen.
     occluded: bool,
@@ -305,8 +307,6 @@ impl<D: DataSource + Default> App<'_, D> {
             window.set_visible(true);
             (window, access, surface)
         };
-        let phys = window.inner_size();
-        let scale = window.scale_factor() as f32;
         let output_surface = wayland
             .then(|| crate::rotation::surface_data(&window))
             .flatten();
@@ -332,7 +332,6 @@ impl<D: DataSource + Default> App<'_, D> {
             window,
             drops,
             input,
-            extent: (phys.width, phys.height, scale),
             focused: false,
             occluded: false,
         })
@@ -342,15 +341,20 @@ impl<D: DataSource + Default> App<'_, D> {
         let token = self.startup_token.take();
         let had_startup_token = token.is_some();
         let view = self.create_surface(events, self.config.size, &self.app_name, token)?;
-        let (width, height, scale) = view.extent;
+        let phys = view.window.inner_size();
+        let scale = view.window.scale_factor() as f32;
+        let initial_fullscreen = view.window.fullscreen().is_some();
         self.config.scale = scale;
         self.config.clock_started = Some(self.started);
         let defaults = self.config.preferences;
         let dark = self.settings.dark;
-        self.config
-            .preferences
-            .get_or_insert_with(Default::default)
-            .orientation = crate::rotation::screen(&view.window, view.output_surface.as_deref());
+        {
+            let prefs = self.config.preferences.get_or_insert_with(Default::default);
+            prefs.orientation =
+                crate::rotation::screen(&view.window, view.output_surface.as_deref());
+            prefs.display_mode = fullscreen::display_mode(initial_fullscreen);
+            prefs.fullscreen = initial_fullscreen;
+        }
         if let Some(dark) = dark {
             self.config
                 .preferences
@@ -369,14 +373,22 @@ impl<D: DataSource + Default> App<'_, D> {
         if let Some(watchdog) = self.x11_watchdog.as_ref() {
             watchdog.set_armed(false);
         }
-        let boot = boot_presenter::<D>(self.config, (width as f32 / scale, height as f32 / scale));
+        let boot = boot_presenter::<D>(
+            self.config,
+            (phys.width as f32 / scale, phys.height as f32 / scale),
+        );
         self.config.preferences = defaults;
         let (mut presenter, warning) = boot?;
         warn(warning);
         presenter.presents_pictures(true);
         presenter.set_live_clock(Some(wall_since(self.started)));
         presenter.set_system_scheme(dark.unwrap_or_else(|| defaults.unwrap_or_default().dark));
-        presenter.refuse_window_fullscreen();
+        let fullscreen_proxy = self.proxy.clone();
+        presenter.set_window_fullscreen(move |enter| {
+            fullscreen_proxy
+                .send_event(Event::Fullscreen(enter))
+                .map_err(|_| "the window loop has ended".into())
+        });
         warn(spec::apply_initial_desktop_page(&mut presenter));
 
         let closed = self.closed.clone();
@@ -424,6 +436,10 @@ impl<D: DataSource + Default> App<'_, D> {
             presenter,
             title: WindowTitle::default(),
             caret: caret::Blink::default(),
+            fullscreen: fullscreen::WindowFullscreen::new(
+                (phys.width, phys.height, scale),
+                initial_fullscreen,
+            ),
             presented: false,
         });
         self.view = Some(view);
@@ -472,6 +488,9 @@ impl<D: DataSource + Default> App<'_, D> {
             session
                 .caret
                 .update(&mut session.presenter, false, self.settings.cursor, now);
+            session
+                .fullscreen
+                .on_hidden(&mut session.presenter, logical, scale);
             warn(spec::apply_hide_page(&mut session.presenter));
         }
     }
@@ -514,6 +533,10 @@ impl<D: DataSource + Default> App<'_, D> {
             prefs.orientation = orientation;
             warn(session.presenter.set_preferences(prefs));
         }
+        let now = self.started.elapsed().as_secs_f64() * 1000.0;
+        session
+            .fullscreen
+            .on_shown(view.window.as_ref(), &mut session.presenter, now);
         self.lifecycle.mark_shown();
         warn(spec::apply_show_page(&mut session.presenter, false));
         self.view = Some(view);
@@ -611,6 +634,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 prefs.orientation = orientation;
                 warn(session.presenter.set_preferences(prefs));
             }
+            session.fullscreen.sync(
+                view.window.as_ref(),
+                &mut session.presenter,
+                now,
+                fullscreen::UpdateSource::External,
+            );
             view.input.finish_ime_events(&mut session.presenter);
         }
 
@@ -740,6 +769,20 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             }
             Event::Focus => {
                 self.bring_forward(events);
+                return;
+            }
+            Event::Fullscreen(enter) => {
+                if let Some(session) = self.session.as_mut() {
+                    let window = self.view.as_ref().map(|view| view.window.as_ref());
+                    if session
+                        .fullscreen
+                        .command(window, &mut session.presenter, now, enter)
+                    {
+                        if let Some(view) = self.view.as_ref() {
+                            view.window.request_redraw();
+                        }
+                    }
+                }
                 return;
             }
             Event::TrayActivationToken(token) => {
@@ -983,6 +1026,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                session.fullscreen.sync(
+                    view.window.as_ref(),
+                    &mut session.presenter,
+                    now,
+                    fullscreen::UpdateSource::External,
+                );
                 view.window.request_redraw();
             }
             event => {
@@ -1031,25 +1080,34 @@ fn draw_frame<D: DataSource + Default>(
     mut x11_watchdog: Option<&mut X11StartupWatchdog>,
 ) -> Result<(), String> {
     let now = started.elapsed().as_secs_f64() * 1000.0;
-    let size = view.window.inner_size();
-    let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-    else {
-        return Ok(());
-    };
-    let scale = view.window.scale_factor() as f32;
-    let extent = (size.width, size.height, scale);
-    let p = &mut session.presenter;
     if !session.presented {
         if let Some(watchdog) = x11_watchdog.as_deref() {
             watchdog.set_armed(false);
         }
     }
-    if extent != view.extent {
-        // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
-        let viewport = (size.width as f32 / scale, size.height as f32 / scale);
-        warn(p.person_resized(now, viewport, scale));
-        view.extent = extent;
+    if session
+        .fullscreen
+        .publish_draw(view.window.as_ref(), &mut session.presenter, now)
+        == fullscreen::DrawFit::Refused
+    {
+        if !session.presented {
+            if let Some(watchdog) = x11_watchdog.as_deref() {
+                watchdog.set_armed(true);
+            }
+        }
+        return Ok(());
     }
+    let size = view.window.inner_size();
+    let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+    else {
+        if !session.presented {
+            if let Some(watchdog) = x11_watchdog.as_deref() {
+                watchdog.set_armed(true);
+            }
+        }
+        return Ok(());
+    };
+    let p = &mut session.presenter;
     if p.wants_frames() {
         warn(p.follow_local_offset());
         warn(p.animation_frame(now));

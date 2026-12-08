@@ -906,24 +906,24 @@ fn person_window_display_renews_only_on_an_installed_change() {
 
     // Non-person display update (e.g. a queued full-screen command) never renews the budget.
     assert!(p
-        .set_window_display((960., 540.), 1., DisplayMode::Fullscreen, None)
+        .set_window_display((960., 540.), 1., DisplayMode::Fullscreen, true, None)
         .is_none());
     assert_eq!(hero(&p), spent);
 
     // Refused and unchanged person updates renew nothing.
     let now = p.host.now();
     assert!(p
-        .person_window_display(now, (0., 540.), 1., DisplayMode::Fullscreen, None)
+        .person_window_display(now, (0., 540.), 1., DisplayMode::Fullscreen, true, None)
         .is_some());
     assert_eq!(hero(&p), spent);
     assert!(p
-        .person_window_display(now, (960., 540.), 1., DisplayMode::Fullscreen, None)
+        .person_window_display(now, (960., 540.), 1., DisplayMode::Fullscreen, true, None)
         .is_none());
     assert_eq!(hero(&p), spent);
 
     // An installed native scale-and-size change renews once even when mode and area stay equal.
     assert!(p
-        .person_window_display(now, (640., 360.), 1.5, DisplayMode::Fullscreen, None)
+        .person_window_display(now, (640., 360.), 1.5, DisplayMode::Fullscreen, true, None)
         .is_none());
     assert_eq!(hero(&p), spent + 8.);
 }

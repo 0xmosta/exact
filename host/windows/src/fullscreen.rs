@@ -494,13 +494,7 @@ impl<P: Copy> Fullscreen<P> {
         mut publish: impl FnMut(&mut Self, &mut Presenter<D>, UpdateSource) -> Result<(), String>,
     ) -> bool {
         debug_assert!(request.is_none() || source == UpdateSource::Command);
-        let published_fullscreen = presenter
-            .host()
-            .runner()
-            .viewport()
-            .preferences
-            .display_mode
-            == DisplayMode::Fullscreen;
+        let published_fullscreen = presenter.host().runner().viewport().preferences.fullscreen;
         let prior_placement = self.placement;
         let prior_monitor = window
             .observation()
@@ -611,13 +605,7 @@ impl<P: Copy> Fullscreen<P> {
             }
             return false;
         }
-        let now_fullscreen = presenter
-            .host()
-            .runner()
-            .viewport()
-            .preferences
-            .display_mode
-            == DisplayMode::Fullscreen;
+        let now_fullscreen = presenter.host().runner().viewport().preferences.fullscreen;
         self.settle_pending(now_fullscreen);
         if had_pending_exit
             && !now_fullscreen
@@ -682,11 +670,12 @@ impl<P: Copy> Fullscreen<P> {
         let runner = p.host().runner();
         let extent_changed = current_scale != frame.scale || p.viewport() != viewport;
         let display_changed = runner.viewport().preferences.display_mode != mode
+            || runner.viewport().preferences.fullscreen != self.confirmed
             || runner.kernel().env().titlebar_area != area;
         if !display_changed && !extent_changed {
             self.command_pending = false;
             self.refused_draw = None;
-            self.settle_pending(mode == DisplayMode::Fullscreen);
+            self.settle_pending(self.confirmed);
             return Ok(None);
         }
         let person = !self.command_pending
@@ -696,16 +685,16 @@ impl<P: Copy> Fullscreen<P> {
                 UpdateSource::Draw => extent_changed,
             };
         let error = if person {
-            p.person_window_display(now, viewport, scale, mode, area)
+            p.person_window_display(now, viewport, scale, mode, self.confirmed, area)
         } else {
-            p.set_window_display(viewport, scale, mode, area)
+            p.set_window_display(viewport, scale, mode, self.confirmed, area)
         };
         if let Some(error) = error {
             return Err(error);
         }
         self.command_pending = false;
         self.refused_draw = None;
-        self.settle_pending(mode == DisplayMode::Fullscreen);
+        self.settle_pending(self.confirmed);
         Ok(Some(frame.scale))
     }
 

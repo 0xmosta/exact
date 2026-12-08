@@ -1167,10 +1167,15 @@ export function namedActions(table) {
 }
 /** The host commands, by name; a loaded piece adds its own (list.js `scrollIntoView`). */
 export const Hosts = {
-  // media.js's where a plan has media; without any, the same refusal
-  requestFullscreen: id =>
-    id === undefined ? say('requestFullscreen refused: not built on this host yet')
-    : Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
+  // media.js's where a plan has media; bare `requestFullscreen()` asks for document full screen (LLP 1069.010).
+  requestFullscreen: id => {
+    if (id !== undefined) return Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`);
+    const root = globalThis.document?.documentElement;
+    if (!root?.requestFullscreen) return say('requestFullscreen refused: fullscreen API is unavailable');
+    if (document.fullscreenElement === root) return;
+    try { root.requestFullscreen()?.catch?.(e => say(`requestFullscreen refused: ${e?.name ?? e}`)); }
+    catch (e) { say(`requestFullscreen refused: ${e?.name ?? e}`); }
+  },
   scrollIntoView: (id, block, inline, behavior, ...row) => {
     if (row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
     const e = liveById(id);

@@ -50,6 +50,9 @@ mod vnc_auth;
 #[cfg(target_os = "linux")]
 mod window;
 #[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
+#[path = "window/fullscreen.rs"]
+mod window_fullscreen;
+#[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
 #[path = "window/spec.rs"]
 mod window_spec;
 #[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]

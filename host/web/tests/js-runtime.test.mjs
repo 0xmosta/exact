@@ -824,13 +824,12 @@ test('indexOf and split are the web methods, on the caller\'s list steps', async
   expect(B.x_split('a,b', ',', 65534, 6)).toEqual(['a', 'b']);
 });
 
-test('requestFullscreen names the refusal for the window and for a missing video', async () => {
-  const { Hosts, journal } = await import(resolve(dir, 'rt.js'));
-  Hosts.requestFullscreen();
-  expect(journal.at(-1).replace(/^t=\S+ /, '')).toBe('requestFullscreen refused: not built on this host yet');
-  Hosts.requestFullscreen('player');
-  expect(journal.at(-1).replace(/^t=\S+ /, '')).toBe('requestFullscreen: refused: no video with id "player"');
-});
+test('requestFullscreen asks document root, skips repeat entry, journals refusals, and checks video id', async () => {
+  const { Hosts, journal } = await import(resolve(dir, 'rt.js')), saved = globalThis.document, calls = [], last = () => journal.at(-1).replace(/^t=\S+ /, ''), root = { requestFullscreen: () => (calls.push('ok'), Promise.resolve()) };
+  try { globalThis.document = { documentElement: {}, fullscreenElement: null }; Hosts.requestFullscreen(); expect(last()).toBe('requestFullscreen refused: fullscreen API is unavailable');
+    globalThis.document = { documentElement: root, fullscreenElement: null }; Hosts.requestFullscreen(); globalThis.document.fullscreenElement = root; Hosts.requestFullscreen(); expect(calls).toEqual(['ok']);
+    root.requestFullscreen = () => Promise.reject(new TypeError('gesture')); globalThis.document.fullscreenElement = null; Hosts.requestFullscreen(); await Promise.resolve(); expect(last()).toBe('requestFullscreen refused: TypeError'); Hosts.requestFullscreen('player'); expect(last()).toBe('requestFullscreen: refused: no video with id "player"');
+  } finally { globalThis.document = saved; } });
 
 // `@exact/notifications`' web implementation (LLP 1133.004): it asks permission once and posts through the
 // Notification API, now or at `showTrigger` while the page is open; a tag's `closeNotification` takes away a shown or

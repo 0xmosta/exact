@@ -608,12 +608,13 @@ fn a_window_publishes_full_screen_and_the_client_extent_together() {
   width: number
   height: number
   displayMode: string
+  fullscreen: bool
   devicePixelRatio: option<number>
 component App
   resource v = exactViewport() as shape V
   view
     main
-      if (v.width >= 960) == (v.displayMode == "fullscreen")
+      if (v.width >= 960) == (v.displayMode == "fullscreen") && v.fullscreen == (v.displayMode == "fullscreen")
         input aria-label="Name" testId="name"
       box width="env(titlebar-area-width, 40px)" height="env(titlebar-area-height, 40px)" testId="titlebar"
 "#,
@@ -623,16 +624,18 @@ component App
     let windowed = (
         DisplayMode::WindowControlsOverlay,
         "window-controls-overlay",
+        false,
         (800., 600.),
         1.,
         Some(area),
         (150., 32.),
     );
-    for (mode, css_mode, size, scale, area, expected_bar) in [
+    for (mode, css_mode, fullscreen, size, scale, area, expected_bar) in [
         windowed,
         (
             DisplayMode::Fullscreen,
             "fullscreen",
+            true,
             (960., 540.),
             1.,
             Some(hidden_overlay),
@@ -642,6 +645,7 @@ component App
         (
             DisplayMode::Fullscreen,
             "fullscreen",
+            true,
             (1280., 720.),
             1.5,
             Some(hidden_overlay),
@@ -650,6 +654,7 @@ component App
         (
             DisplayMode::Fullscreen,
             "fullscreen",
+            true,
             (1920., 1080.),
             1.,
             None,
@@ -660,7 +665,10 @@ component App
         let field = p.host().kernel().find_by_test_id("name");
         assert_eq!(field.len(), 1);
         let since = journal_end(&p);
-        assert_eq!(p.set_window_display(size, scale, mode, area), None);
+        assert_eq!(
+            p.set_window_display(size, scale, mode, fullscreen, area),
+            None
+        );
         assert_eq!(p.viewport(), size);
         let frame = p.frame();
         assert_eq!(
@@ -677,7 +685,7 @@ component App
             v,
             serde_json::json!({
                 "width": size.0 as u32, "height": size.1 as u32,
-                "displayMode": css_mode, "devicePixelRatio": dpr
+                "displayMode": css_mode, "fullscreen": fullscreen, "devicePixelRatio": dpr
             })
         );
         assert_eq!(commits, 1);
@@ -685,9 +693,9 @@ component App
         let bar = frame_of(&p, "titlebar");
         assert_eq!((bar.2, bar.3), expected_bar);
     }
-    // A refused viewport rolls back both the title-bar area and the display scale.
+    // A refused viewport rolls back the title-bar area, display scale, display mode, and fullscreen bit.
     assert!(p
-        .set_window_display((0., 600.), 2., DisplayMode::Fullscreen, None)
+        .set_window_display((0., 600.), 2., DisplayMode::Fullscreen, true, None)
         .is_some());
     assert_eq!(p.host().kernel().env().titlebar_area, Some(area));
     assert_eq!(p.host().runner().display_scale(), 1.0);
@@ -695,6 +703,7 @@ component App
         p.host().runner().viewport().preferences.display_mode,
         DisplayMode::WindowControlsOverlay
     );
+    assert!(!p.host().runner().viewport().preferences.fullscreen);
 }
 
 #[test]
@@ -718,14 +727,14 @@ component App
     );
     let hidden = Some(exact_kernel::Rect::default());
     assert_eq!(
-        p.set_window_display((1920., 1080.), 1., DisplayMode::Fullscreen, hidden),
+        p.set_window_display((1920., 1080.), 1., DisplayMode::Fullscreen, true, hidden),
         None
     );
     let field = p.host().kernel().find_by_test_id("name");
     assert_eq!(field.len(), 1);
     let since = journal_end(&p);
     assert_eq!(
-        p.set_window_display((1280., 720.), 1.5, DisplayMode::Fullscreen, hidden),
+        p.set_window_display((1280., 720.), 1.5, DisplayMode::Fullscreen, true, hidden),
         None
     );
     let (v, commits) = viewport(&p, since);
@@ -761,6 +770,7 @@ fn a_title_bar_area_change_dirties_a_frame_without_viewport_readers() {
             (400., 800.),
             1.,
             DisplayMode::WindowControlsOverlay,
+            false,
             Some(area)
         ),
         None
@@ -773,6 +783,7 @@ fn a_title_bar_area_change_dirties_a_frame_without_viewport_readers() {
             (400., 800.),
             1.,
             DisplayMode::WindowControlsOverlay,
+            false,
             Some(wider)
         ),
         None
@@ -1122,6 +1133,7 @@ component App
         (640., 700.),
         1.25,
         exact_runner::viewport::DisplayMode::Fullscreen,
+        true,
         None,
     );
     record("set_window_display_ok", &mut p, e);
@@ -1130,6 +1142,7 @@ component App
         (640., 580.),
         1.25,
         exact_runner::viewport::DisplayMode::Browser,
+        false,
         None,
     );
     record("person_window_display_ok", &mut p, e);
@@ -1242,7 +1255,14 @@ component App
             }
             _ => {
                 t_ms += ((next() % 250) + 50) as f64;
-                p.person_window_display(t_ms, (w, h), sc, mode, None)
+                p.person_window_display(
+                    t_ms,
+                    (w, h),
+                    sc,
+                    mode,
+                    mode == exact_runner::viewport::DisplayMode::Fullscreen,
+                    None,
+                )
             }
         };
         t_ms = t_ms.max(p.host.now());

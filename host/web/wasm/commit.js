@@ -974,7 +974,9 @@ function runCommand(op, openingOffsets) {
       });
     }
   } else if (op.name === "requestFullscreen" && !op.args?.length) {
-    log("requestFullscreen refused: not built on this host yet");
+    const root = globalThis.document?.documentElement;
+    if (!root?.requestFullscreen) log("requestFullscreen refused: fullscreen API is unavailable");
+    else if (document.fullscreenElement !== root) try { root.requestFullscreen()?.catch?.((e) => log(`requestFullscreen refused: ${e?.name ?? e}`)); } catch (e) { log(`requestFullscreen refused: ${e?.name ?? e}`); }
   } else if (op.name === "requestFullscreen") {
     const el = [...views.values()].find((el) => el.id === op.args?.[0] && el.exactMedia);
     if (!el) {

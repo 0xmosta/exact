@@ -1423,3 +1423,77 @@ component App
         .is_some());
     assert_eq!(hero(&p), after_press + 16.);
 }
+
+#[test]
+fn fullscreen_fact_publishes_atomically_and_rolls_back_on_refusal() {
+    let mut h = SyncHarness::new(
+        r#"shape V
+  width: number
+  displayMode: string
+  fullscreen: bool
+component App
+  resource v = exactViewport() as shape V
+  view
+    text `${v.width}|${v.displayMode}|${v.fullscreen}` testId="out"
+"#,
+        window(true),
+    );
+    let label = |p: &Presenter<()>| {
+        let k = p.host().kernel();
+        let node = k.node_by_key(k.find_by_test_id("out")[0]).unwrap();
+        node.props
+            .str(exact_kernel::PropId::Text)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let device_fs = |h: &mut SyncHarness| {
+        #[cfg(not(windows))]
+        let reply = crate::window_agent::answer_window(
+            &mut h.p,
+            r#"{"op":"state"}"#,
+            h.scale as f32,
+            h.fullscreen.reported_fullscreen(),
+        );
+        #[cfg(windows)]
+        let reply = crate::window::agent::answer_window(
+            &mut h.p,
+            r#"{"op":"state"}"#,
+            h.scale as f32,
+            h.fullscreen.reported_fullscreen(),
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        (
+            parsed["device"]["fullscreen"].as_bool().unwrap(),
+            parsed["windows"][0]["fullScreen"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!(label(&h.p), "800|standalone|false");
+    assert_eq!(device_fs(&mut h), (false, false));
+
+    assert!(!h.sync(Some(true), UpdateSource::Command, 1.));
+    assert_eq!(label(&h.p), "1920|fullscreen|true");
+    assert_eq!(device_fs(&mut h), (true, true));
+
+    assert!(!h.sync(Some(false), UpdateSource::Command, 2.));
+    assert_eq!(label(&h.p), "800|standalone|false");
+    assert_eq!(device_fs(&mut h), (false, false));
+
+    let mut trapped = SyncHarness::new(
+        r#"shape V
+  fullscreen: bool
+component App
+  resource v = exactViewport() as shape V
+  action noop
+    let _ = 0
+  task watch key=v.fullscreen ? 0 / 0 : 1
+    after(1000, noop)
+  view
+    text (v.fullscreen ? "full" : "win") testId="out"
+"#,
+        window(true),
+    );
+    assert!(trapped.sync(Some(true), UpdateSource::Command, 1.));
+    assert!(!trapped.p.host().runner().viewport().preferences.fullscreen);
+    assert_eq!(label(&trapped.p), "win");
+    assert_eq!(device_fs(&mut trapped), (false, false));
+}

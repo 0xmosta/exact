@@ -311,13 +311,14 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    /// Publish the size, scale, display mode and title-bar area of one window frame.
+    /// Publish the size, scale, display mode, full-screen state and title-bar area of one window frame.
     pub(crate) fn set_window_display(
         &mut self,
         width: f32,
         height: f32,
         scale: f32,
         mode: exact_runner::viewport::DisplayMode,
+        fullscreen: bool,
         area: Option<exact_kernel::Rect>,
     ) -> Option<String> {
         let before = self.runner.kernel().env().titlebar_area;
@@ -334,7 +335,7 @@ impl<D: DataSource> Host<D> {
                 None,
                 None,
                 Some((mode, Some(scale))),
-                None,
+                Some(fullscreen),
             )
         });
         if receipt.is_err() && before != area {
