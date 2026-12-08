@@ -6747,8 +6747,10 @@ grid's top-left: the binding hears `pinch` on the way to 0.5, then one
 For drawing and pointer-tracking, `pointerdown`, `pointermove` and `pointerup`
 hand an action that takes it a `PointerEvent` (`offsetX`/`offsetY` from the
 node's content box, `button` and `buttons`, `pressure`, `pointerType`,
-`pointerId`, and `clientX`/`clientY` from the viewport, `frame()`'s space), on
+`pointerId`, `isPrimary`, and `clientX`/`clientY` from the viewport, `frame()`'s space), on
 any node, a canvas included; set `touch-action="none"` on a drawing surface.
+To track one contact, use `isPrimary` to admit the first touch or pen of
+its type in the window, then track its `pointerId` until it ends.
 The web browser fixes `touch-action` when the touch starts. On iOS, the host
 reads it when UIKit asks whether the pan may begin, so a write in that touch's
 `pointerdown` applies there. For the same behavior on every host, set `none` before the

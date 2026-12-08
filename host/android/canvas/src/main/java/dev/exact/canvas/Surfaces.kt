@@ -37,7 +37,7 @@ import java.nio.IntBuffer
 @SuppressLint("ViewConstructor")
 internal class Pane(
     context: Context, private val faces: HashMap<List<Int>, Font>,
-    private val touch: (Int, Float, Float) -> Unit, internal var key: ((Int) -> Unit)?,
+    private val touch: (Int, Float, Float, Int) -> Unit, internal var key: ((Int) -> Unit)?,
     private val picture: (Int, Int, Int) -> Bitmap = { id, w, h -> makePicture(id, w, h, false) },
 ) : View(context) {
     private val fonts = HashMap<Int, Font>()
@@ -130,6 +130,11 @@ internal class Pane(
         if (drawn == 0L) drawn = SystemClock.uptimeMillis()
     }
 
+    private fun activeTools(e: MotionEvent): Int {
+        val lifted = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        return (0 until e.pointerCount).fold(0) { m, i -> if (i == lifted) m else m or Exact.toolBit(e.getToolType(i)) }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         // One press, from the first finger's down ([MotionEvent.ACTION_DOWN]) to the last one's lift
@@ -141,7 +146,7 @@ internal class Pane(
             else -> return true
         }
         if (action == 1) Exact.touched = e.eventTime
-        touch(action, e.x, e.y)
+        touch(action, e.x, e.y, when (action) { 0, 1 -> e.getToolType(e.actionIndex); 2 -> activeTools(e); else -> 0 })
         return true
     }
 
@@ -278,7 +283,7 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
     }
 
     private fun open(serial: Int, what: Int, flags: Int, frame: IntArray, radius: Float, elevation: Float, stream: IntBuffer) {
-        val pane = Pane(activity, faces, { action, x, y -> Exact.surface(serial, action, x, y) }, { key -> Exact.surface(serial, key, 0f, 0f) }) { id, w, h -> picture(id, w, h) }
+        val pane = Pane(activity, faces, { action, x, y, tool -> Exact.surface(serial, action, x, y, tool) }, { key -> Exact.surface(serial, key, 0f, 0f) }) { id, w, h -> picture(id, w, h) }
         pane.radius = radius
         if (log) {
             val asked = SystemClock.uptimeMillis() - Exact.touched

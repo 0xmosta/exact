@@ -81,44 +81,51 @@ impl<D: DataSource> Presenter<D> {
         if self.shape_surface_open() || !self.brush.scrollbars.enabled {
             return false;
         }
-        if let Some((key, vertical, grab)) = self.brush.scrollbars.drag {
-            let bar = self
-                .brush
-                .scrollbars
-                .bars
-                .iter()
-                .find(|b| (b.key, b.vertical) == (key, vertical))
-                .copied();
-            if phase == 1 {
-                self.brush.scrollbars.drag = None;
-                self.brush.scrollbars.pressed = false;
+        if phase != 0 {
+            if self.brush.scrollbars.pressed != Some(self.pointer_kind) {
+                return false;
             }
-            if let Some(bar) = bar.filter(|b| {
-                self.host
-                    .kernel()
-                    .node_by_key(key)
-                    .is_some_and(|n| n.id == b.id)
-                    && self.alert_allows(b.id)
-                    && !self.host.route_visibility(b.id).1
-            }) {
-                let mut to = self.scroll_of(bar.id);
-                let value = bar.scroll_offset(bar.destination(bar.coordinate(x, y), grab));
-                if vertical {
-                    to.1 = value;
-                } else {
-                    to.0 = value;
+            if let Some((key, vertical, grab)) = self.brush.scrollbars.drag {
+                let bar = self
+                    .brush
+                    .scrollbars
+                    .bars
+                    .iter()
+                    .find(|b| (b.key, b.vertical) == (key, vertical))
+                    .copied();
+                if phase == 1 {
+                    self.brush.scrollbars.drag = None;
+                    self.brush.scrollbars.pressed = None;
                 }
-                self.scroll_to(bar.id, to);
-            } else {
-                self.brush.scrollbars.drag = None;
+                if let Some(bar) = bar.filter(|b| {
+                    self.host
+                        .kernel()
+                        .node_by_key(key)
+                        .is_some_and(|n| n.id == b.id)
+                        && self.alert_allows(b.id)
+                        && !self.host.route_visibility(b.id).1
+                }) {
+                    let mut to = self.scroll_of(bar.id);
+                    let value = bar.scroll_offset(bar.destination(bar.coordinate(x, y), grab));
+                    if vertical {
+                        to.1 = value;
+                    } else {
+                        to.0 = value;
+                    }
+                    self.scroll_to(bar.id, to);
+                } else {
+                    self.brush.scrollbars.drag = None;
+                }
+                self.dirty = true;
+                return true;
             }
-            self.dirty = true;
-            return true;
+            if phase == 1 {
+                self.brush.scrollbars.pressed = None;
+                return true;
+            }
+            return false;
         }
-        if phase == 1 {
-            return std::mem::take(&mut self.brush.scrollbars.pressed);
-        }
-        if phase != 0 || !self.display.contains(x, y) {
+        if !self.display.contains(x, y) {
             return false;
         }
         self.boxes();
@@ -133,7 +140,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(bar) = bar else {
             return false;
         };
-        self.brush.scrollbars.pressed = true;
+        self.brush.scrollbars.pressed = Some(self.pointer_kind);
         if contains(&bar, bar.thumb, x, y) {
             self.brush.scrollbars.drag = Some((
                 bar.key,
@@ -141,6 +148,7 @@ impl<D: DataSource> Presenter<D> {
                 bar.coordinate(x, y) - bar.start(bar.thumb),
             ));
         } else {
+            self.brush.scrollbars.drag = None;
             let direction = if bar.coordinate(x, y) < bar.start(bar.thumb) {
                 -1.
             } else {
@@ -647,7 +655,7 @@ mod tests {
                 p.wheel_at(x, y, offset.0, offset.1);
                 assert_eq!(p.scroll_of(bar.id), offset);
                 let dragging = p.brush.scrollbars.drag.is_some();
-                let pressed = p.brush.scrollbars.pressed;
+                let pressed = p.brush.scrollbars.pressed.is_some();
                 if redraw {
                     p.frame();
                 }

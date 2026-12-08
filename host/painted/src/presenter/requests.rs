@@ -83,7 +83,7 @@ pub enum Request {
     /// shows for a confirmation or a menu, with its picture, or that it
     /// closed. A statement, told when it changes (`top.rs`). The shell says
     /// what happens in the window by a call of its own
-    /// ([`Presenter::surface_event`]), not by this request's id.
+    /// ([`Presenter::surface_tool`]), not by this request's id.
     Surface(super::top::Surface),
     /// Whether a displayed element says `wakelock="screen"` (LLP 1125 D11):
     /// the shell keeps the screen on while it does. A statement, told when it

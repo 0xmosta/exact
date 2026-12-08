@@ -147,7 +147,8 @@ open class ExactActivity : Activity() {
             root.access.touched()
             requests.surfaces?.answers?.touched()
         }
-        return super.dispatchTouchEvent(event)
+        return if (::view.isInitialized) view.fingers.inWindow(event) { super.dispatchTouchEvent(event) }
+        else super.dispatchTouchEvent(event)
     }
 
     override fun onCreate(state: Bundle?) {

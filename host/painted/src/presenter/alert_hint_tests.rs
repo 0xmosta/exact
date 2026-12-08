@@ -921,18 +921,18 @@ fn shell_menu_and_select_pointer_anchor_and_back_order_with_hint() {
             p.pointer_up(px, py, 210.).unwrap();
         } else {
             let serial = p.surface().unwrap().serial;
-            p.surface_event(
+            p.surface_tool(
                 serial,
                 0,
-                disabled.0 + disabled.2 / 2.,
-                disabled.1 + disabled.3 / 2.,
+                (disabled.0 + disabled.2 / 2., disabled.1 + disabled.3 / 2.),
+                1,
                 200.,
             );
-            p.surface_event(
+            p.surface_tool(
                 serial,
                 1,
-                disabled.0 + disabled.2 / 2.,
-                disabled.1 + disabled.3 / 2.,
+                (disabled.0 + disabled.2 / 2., disabled.1 + disabled.3 / 2.),
+                1,
                 210.,
             );
         }
@@ -946,24 +946,24 @@ fn shell_menu_and_select_pointer_anchor_and_back_order_with_hint() {
             // dismisses the newer hint first and keeps the shell menu open, then closes the menu.
             act(&mut p, "showTip");
             let serial = p.surface().unwrap().serial;
-            p.surface_event(serial, top::event::ESCAPE, 0., 0., 220.);
+            p.surface_tool(serial, top::event::ESCAPE, (0., 0.), 0, 220.);
             p.frame();
             assert!(
                 p.alert_roots().is_empty() && p.surface().map(|s| s.node) == Some(shell_menu),
-                "first surface_event(ESCAPE) must close newer hint and keep shell menu open"
+                "first surface_tool(ESCAPE) must close newer hint and keep shell menu open"
             );
-            p.surface_event(serial, top::event::ESCAPE, 0., 0., 230.);
+            p.surface_tool(serial, top::event::ESCAPE, (0., 0.), 0, 230.);
             p.frame();
             assert!(
                 p.surface().is_none(),
-                "second surface_event(ESCAPE) must close shell menu"
+                "second surface_tool(ESCAPE) must close shell menu"
             );
 
             // Android system outside-dismiss on PopupWindow also closes an independent hint.
             tap(&mut p, "shell-btn");
             act(&mut p, "showTip");
             let serial = p.surface().unwrap().serial;
-            p.surface_event(serial, top::event::DISMISSED, 0., 0., 240.);
+            p.surface_tool(serial, top::event::DISMISSED, (0., 0.), 0, 240.);
             p.frame();
             assert!(
                 p.surface().is_none() && p.alert_roots().is_empty(),

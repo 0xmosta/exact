@@ -160,7 +160,7 @@ fn a_status_menu_opens_in_its_own_window_and_a_row_chosen_there_presses() {
     // The page's window is outside it: a press there dismisses it, and
     // presses nothing of the page.
     let now = p.host.now();
-    assert!(p.overlay_pointer(0, 10., 10., now));
+    assert!(p.overlay_at(0, (10., 10.), Some((1, "mouse")), now));
     assert!(p.status_menu().is_none());
 }
 
@@ -217,8 +217,26 @@ fn a_status_buttons_press_runs_without_a_menu() {
     let plain = named(&p, "plain");
     let now = p.host.now();
     assert!(!p.open_status_menu(plain, (1920., 1040.), true, false, now));
-    p.status_press(plain, now);
+    p.status_press(plain, now, true);
     assert_eq!(slot(&p, "log"), exact_plan::Value::from("ping "));
+
+    // Pointer tray selection (NIN_SELECT) reports detail 1 and empty device at (0, 0);
+    // keyboard tray selection (NIN_KEYSELECT) reports detail 0 and empty device.
+    const RECORD: &str = r#"component App
+  state log = ""
+  action hit(e: MouseEvent)
+    log = `${log}${e.detail}:${e.pointerType}:${e.clientX},${e.clientY};`
+  view
+    column
+      button -exact-menu="status" id="tray" press=hit testId="plain"
+        text "Tray"
+"#;
+    let mut p = boot(RECORD);
+    let plain = named(&p, "plain");
+    let now = p.host.now();
+    p.status_press(plain, now, true);
+    p.status_press(plain, now + 10., false);
+    assert_eq!(slot(&p, "log"), exact_plan::Value::from("1::0,0;0::0,0;"));
 }
 
 #[test]
@@ -553,6 +571,38 @@ fn status_menu_tree_and_invoke_serve_host_rendered_menus_without_inert_surface()
         }
     )));
     assert!(!p2.status_menu_invoke(tray2, StatusMenuAction::Quit, 1.));
+}
+
+#[test]
+fn detached_status_menu_pointer_ignores_main_window_pointer_kind_and_dismissal_clears_press() {
+    let mut p = boot(TRAY);
+    let tray = named(&p, "tray");
+    // Input A: last main-window input was Touch; press down in detached tray flyout,
+    // switch main window to Mouse, move and release in flyout -> row click succeeds.
+    p.set_pointer_kind(PointerKind::Touch);
+    assert!(p.open_status_menu(tray, (400., 600.), true, false, 1.));
+    let (x, y, w, h) = p.surface().unwrap().targets[0].rect;
+    let (cx, cy) = (x + w / 2., y + h / 2.);
+    p.status_menu_pointer(0, cx, cy, 2.);
+    assert_eq!(p.pointer_kind(), PointerKind::Touch);
+    p.set_pointer_kind(PointerKind::Mouse);
+    p.status_menu_pointer(2, cx + 1., cy, 3.);
+    p.status_menu_pointer(1, cx + 1., cy, 4.);
+    assert!(p.surface().is_none());
+    assert!(!p.overlay_pointer_held());
+    assert_eq!(slot(&p, "log"), exact_plan::Value::from("open "));
+
+    // Input B: press down in detached tray flyout while main window is Touch, then dismiss
+    // via `dismiss_status_menu` -> `top.overlay.pressed` must be cleared so subsequent
+    // main-window Mouse scrollbar/pointer releases are never blocked.
+    p.set_pointer_kind(PointerKind::Touch);
+    assert!(p.open_status_menu(tray, (400., 600.), true, false, 10.));
+    let (x, y, w, h) = p.surface().unwrap().targets[0].rect;
+    p.status_menu_pointer(0, x + w / 2., y + h / 2., 11.);
+    assert!(p.overlay_pointer_held());
+    p.dismiss_status_menu(12.);
+    assert!(p.surface().is_none());
+    assert!(!p.overlay_pointer_held());
 }
 
 #[test]

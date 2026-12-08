@@ -226,13 +226,16 @@ impl<D: DataSource> Presenter<D> {
         *pointer_held = None;
         pointer_path.clear();
         pointers.fingers.clear();
+        pointers.clear_page_down(true);
+        pointers.held_mask = [0; 4];
+        pointers.down_primary = None;
         pointers.primary_at = None;
         pointers.cancelled = 0;
         pads.replaced();
         control_bindings.clear();
         *control_contact = None;
-        if agent_contact.take_held().is_some() {
-            *pressed &= !1;
+        if let Some((_, _, kind)) = agent_contact.take_held() {
+            *pressed &= !kind.press_bit();
         }
         *agent_contact = crate::agent::contact::AgentContact::None;
         parked.clear();

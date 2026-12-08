@@ -186,10 +186,10 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Status button `id`'s own `press`, as a click on its item runs it.
-    pub fn status_press(&mut self, id: ViewId, now_ms: f64) {
-        self.press_point = None;
-        self.dispatch_press(id, now_ms, true);
+    /// Status button `id`'s own `press`, as a pointer (`pointer`) or keyboard selection runs it.
+    pub fn status_press(&mut self, id: ViewId, now_ms: f64, pointer: bool) {
+        let s = pointer.then_some(((0., 0.), (1, "")));
+        self.with_press(s, |p| p.dispatch_press(id, now_ms, pointer));
     }
 
     /// Open status button `id`'s menu in its host's window, whose screen
@@ -252,7 +252,7 @@ impl<D: DataSource> Presenter<D> {
         raster.page([0; 4]);
         raster.begin(open.layout.size.0, open.layout.size.1, scale);
         let feedback = look::Feedback {
-            pressed: open.pressed,
+            pressed: open.pressed.map(|p| p.0),
             focused: open.focused,
             hovered: open.hovered,
             ripple: None,
@@ -267,7 +267,9 @@ impl<D: DataSource> Presenter<D> {
     pub fn status_menu_pointer(&mut self, phase: i32, x: f32, y: f32, now_ms: f64) {
         self.advance_overdue(now_ms);
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
-            self.menu_pointer(phase, x, y, now_ms);
+            self.with_pointer(PointerKind::Mouse, |p| {
+                p.menu_pointer(phase, (x, y), (phase == 0).then_some((1, "")), now_ms);
+            });
         }
     }
 

@@ -1,5 +1,6 @@
 //! Pointer focus, canvas action ownership, and restored contact routing.
 use super::{ControlBinding, DataSource, Presenter, Value};
+use crate::presenter::pointer::{press_event, Press};
 use exact_kernel::{ControlKind, NodeRef, NodeType, PropId, ViewId};
 use exact_plan::EventKind;
 use exact_runner::Event;
@@ -853,11 +854,19 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
+    pub(crate) fn with_press<R>(&mut self, s: Option<Press>, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.press_point = s;
+        let out = f(self);
+        self.press_point = None;
+        out
+    }
+
     /// Pointer activation returns HUD button focus to its input canvas after press.
     pub fn press_at(&mut self, x: f32, y: f32, now_ms: f64) -> Option<ViewId> {
         self.advance_overdue(now_ms);
         self.touched();
-        self.defer_role_recovery(|p| p.press_at_after_down(x, y, now_ms, None))
+        let s = Some(((x, y), (1, self.pointer_kind().label())));
+        self.defer_role_recovery(|p| p.with_press(s, |p| p.press_at_after_down(x, y, now_ms, None)))
     }
 
     /// A geometric press after down; Material contacts keep their down target.
@@ -885,7 +894,6 @@ impl<D: DataSource> Presenter<D> {
         focus_before_down: Option<Option<ViewId>>,
         mouse_click: bool,
     ) -> Option<ViewId> {
-        self.press_point = Some((x, y));
         self.note_press_from(hit, focus_before_down.unwrap_or(self.focus));
         let focus = focus_before_down.is_none() && !self.pointerdown_prevents_focus(hit);
         let click = mouse_click.then(|| self.mouse_press_target(hit)).flatten();
@@ -934,18 +942,7 @@ impl<D: DataSource> Presenter<D> {
         if focus {
             self.focus_for_press(hit, (x, y), now_ms, self.direct());
         }
-        if self.press_range(hit, (x, y)) {
-            if let Some(target) = click {
-                self.dispatch_press(target, now_ms, true);
-            }
-            return Some(hit);
-        }
-        let control = if mouse_click {
-            self.click_control(hit, now_ms, click, true)
-        } else {
-            self.toggle_control(hit, now_ms)
-        };
-        if control {
+        if self.press_control_at(hit, (x, y), now_ms, click, mouse_click) {
             return Some(hit);
         }
         let (target, link) = if mouse_click {
@@ -1043,15 +1040,12 @@ impl<D: DataSource> Presenter<D> {
             .is_some_and(|view| self.canvas_pointer(view, "down", 1, x, y, at))
     }
 
-    /// A press's event: the modifiers held, and the point the pointer path
+    /// A press's event: the modifiers held, and the sample the pointer path
     /// that sent it left (`press_point`), taken so no later press reads it.
     /// A key's press has none, as a browser's synthetic click is at 0, 0.
     pub(crate) fn press_event(&mut self, pointer: bool) -> Event {
-        let point = self.press_point.take();
-        Event::pressed(exact_runner::MouseEvent::from_point(
-            point.filter(|_| pointer).map(|(x, y)| (x.into(), y.into())),
-            self.modifiers(),
-        ))
+        let sample = self.press_point.take().filter(|_| pointer);
+        press_event(sample, self.modifiers())
     }
 
     /// Press `target` as its activation does at `now_ms`: by a pointer, or

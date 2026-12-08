@@ -2,6 +2,7 @@
 use super::*;
 
 struct PaintedMenuPress {
+    owner: PointerKind,
     origin: (f32, f32),
     direct: bool,
     moved: bool,
@@ -21,9 +22,9 @@ impl PaintedMenuPress {
 }
 
 #[derive(Default)]
-pub(super) struct State {
+pub(in crate::presenter) struct State {
     pub enabled: bool,
-    pressed: bool,
+    pub(in crate::presenter) pressed: Option<PointerKind>,
     painted_menu: Option<PaintedMenuPress>,
     select_back_held: bool,
     keyboard: bool,
@@ -53,7 +54,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(in crate::presenter) fn overlay_pointer_cancel(&mut self) {
-        self.top.overlay.pressed = false;
+        self.top.overlay.pressed = None;
         self.top.overlay.painted_menu = None;
         self.top.overlay.select_back_held = false;
         if !self.top.overlay.enabled {
@@ -77,7 +78,16 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(crate) fn overlay_pointer_held(&self) -> bool {
-        self.top.overlay.pressed || self.top.overlay.painted_menu.is_some()
+        self.top.overlay.pressed.is_some() || self.top.overlay.painted_menu.is_some()
+    }
+
+    pub(in crate::presenter) fn painted_menu_owner(&self) -> Option<PointerKind> {
+        self.top.overlay.painted_menu.as_ref().map(|p| p.owner)
+    }
+
+    fn take_overlay_press(&mut self) -> bool {
+        let k = self.pointer_kind;
+        self.top.overlay.pressed.take_if(|p| *p == k).is_some()
     }
 
     pub(crate) fn select_mouse_back(&mut self, down: bool, now: f64) -> bool {
@@ -187,7 +197,7 @@ impl<D: DataSource> Presenter<D> {
             raster.page([0; 4]);
             raster.begin(open.layout.size.0, open.layout.size.1, self.brush.scale);
             let feedback = look::Feedback {
-                pressed: open.pressed,
+                pressed: open.pressed.map(|p| p.0),
                 focused: open.focused.filter(|_| {
                     !cfg!(target_os = "windows")
                         || open.kind != SurfaceKind::Alert
@@ -245,11 +255,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// Capture the whole click, including the release after an outside
     /// dismissal. The page's whole window is outside a status item's menu.
-    pub(in crate::presenter) fn overlay_pointer(
+    pub(crate) fn overlay_at(
         &mut self,
         phase: i32,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
+        c: Option<Click>,
         now: f64,
     ) -> bool {
         if !self.top.overlay.enabled {
@@ -276,6 +286,7 @@ impl<D: DataSource> Presenter<D> {
                     self.top.overlay.painted_menu = (open.is_some()
                         && self.point_in_viewport(x, y))
                     .then_some(PaintedMenuPress {
+                        owner: self.pointer_kind,
                         origin: (x, y),
                         direct: self.contact_is_direct(),
                         moved: false,
@@ -283,14 +294,22 @@ impl<D: DataSource> Presenter<D> {
                     open.is_some()
                 }
                 2 => {
-                    let Some(press) = self.top.overlay.painted_menu.as_mut() else {
+                    let Some(press) = self
+                        .top
+                        .overlay
+                        .painted_menu
+                        .as_mut()
+                        .filter(|p| p.owner == self.pointer_kind)
+                    else {
                         return false;
                     };
                     press.check_slop(x, y, self.slop);
                     true
                 }
                 1 => {
-                    let Some(mut press) = self.top.overlay.painted_menu.take() else {
+                    let k = self.pointer_kind;
+                    let Some(mut press) = self.top.overlay.painted_menu.take_if(|p| p.owner == k)
+                    else {
                         return false;
                     };
                     press.check_slop(x, y, self.slop);
@@ -310,7 +329,7 @@ impl<D: DataSource> Presenter<D> {
             }
             return !self.page_pointer_captured();
         }
-        self.menu_pointer(phase, x, y, now)
+        self.menu_pointer(phase, (x, y), c, now)
     }
 
     /// Whether the page holds the pointer that is down: a contact, a press
@@ -319,21 +338,36 @@ impl<D: DataSource> Presenter<D> {
     fn page_pointer_captured(&self) -> bool {
         self.contact.is_some()
             || self.pointer_held.is_some()
-            || self.brush.scrollbars.pressed
+            || self.brush.scrollbars.pressed.is_some()
             || self.brush.scrollbars.drag.is_some()
     }
 
     /// A pointer at (`x`, `y`) in the space the open surface's frame is in.
-    pub(super) fn menu_pointer(&mut self, phase: i32, x: f32, y: f32, now: f64) -> bool {
+    pub(super) fn menu_pointer(
+        &mut self,
+        phase: i32,
+        at: (f32, f32),
+        c: Option<Click>,
+        now: f64,
+    ) -> bool {
         if phase == 0 {
             self.overlay_input(false);
         }
         self.sync_surface();
         let Some(open) = self.top.open.as_ref() else {
-            return phase == 1 && std::mem::take(&mut self.top.overlay.pressed);
+            return phase == 1 && self.take_overlay_press();
         };
+        if phase != 0
+            && self
+                .top
+                .overlay
+                .pressed
+                .is_some_and(|p| p != self.pointer_kind)
+        {
+            return true;
+        }
         let [left, top, width, height] = open.frame.map(|v| v as f32 / open.scale);
-        let (vx, vy) = (x, y);
+        let (vx, vy) = at;
         let (x, y) = (vx - left, vy - top);
         let inside = x >= 0. && y >= 0. && x < width && y < height;
         let (before, detached, modal, order, manual) = (
@@ -353,7 +387,7 @@ impl<D: DataSource> Presenter<D> {
                     && self.hint_over_surface(vx, vy, min_serial, !inside)
             };
         let open = self.top.open.as_mut().unwrap();
-        let (scrollbar, changed) = if over_alert && !self.top.overlay.pressed {
+        let (scrollbar, changed) = if over_alert && self.top.overlay.pressed.is_none() {
             (false, false)
         } else {
             open.layout.menu_pointer(phase, x, y)
@@ -365,8 +399,10 @@ impl<D: DataSource> Presenter<D> {
         if scrollbar {
             open.hovered = None;
             open.pressed = None;
-            if phase == 0 || phase == 1 {
-                self.top.overlay.pressed = phase == 0;
+            if phase == 0 {
+                self.top.overlay.pressed = Some(self.pointer_kind);
+            } else if phase == 1 {
+                self.take_overlay_press();
             }
             return true;
         }
@@ -382,8 +418,8 @@ impl<D: DataSource> Presenter<D> {
         }
         match phase {
             0 if inside && !over_alert => {
-                self.surface_touch(0, x, y, now);
-                self.top.overlay.pressed = self.top.open.is_some();
+                self.surface_touch(0, (x, y), c, now);
+                self.top.overlay.pressed = self.top.open.is_some().then_some(self.pointer_kind);
             }
             0 => {
                 let taken = if detached {
@@ -392,12 +428,15 @@ impl<D: DataSource> Presenter<D> {
                 } else {
                     self.top_takes_pointer(vx, vy, inside, now)
                 };
-                self.top.overlay.pressed = taken && self.top.open.is_none();
+                self.top.overlay.pressed =
+                    (taken && self.top.open.is_none()).then_some(self.pointer_kind);
                 return taken;
             }
-            1 if std::mem::take(&mut self.top.overlay.pressed) => self.surface_touch(1, x, y, now),
+            1 if self.take_overlay_press() => self.surface_touch(1, (x, y), None, now),
             1 if manual || self.page_pointer_captured() => return false,
-            2 if self.top.overlay.pressed => self.surface_touch(2, x, y, now),
+            2 if self.top.overlay.pressed == Some(self.pointer_kind) => {
+                self.surface_touch(2, (x, y), None, now)
+            }
             2 if over_alert || self.page_pointer_captured() || manual && !inside => return false,
             2 => {
                 let open = self.top.open.as_mut().unwrap();

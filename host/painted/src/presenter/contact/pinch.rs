@@ -50,6 +50,16 @@ impl Pinch {
         self.plane.map_point(&mut p);
         (p.x - self.centre.0, p.y - self.centre.1)
     }
+
+    fn drop_finger(&mut self, id: u64) -> bool {
+        let Some(other) = self.second.take() else {
+            return false;
+        };
+        if id == self.first.0 {
+            self.first = other;
+        }
+        true
+    }
 }
 
 fn focused(values: [Value; 2], from: Point, to: Point, k: f64) -> [Value; 2] {
@@ -315,6 +325,12 @@ impl<D: DataSource> Presenter<D> {
         self.reader.pair.take()
     }
 
+    fn cancel_pinch(&mut self, now: f64) -> Result<bool, String> {
+        self.pointer_released();
+        self.pointer_cancel(now)?;
+        Ok(true)
+    }
+
     /// A finger in a paired hold moved, lifted or was cancelled. One finger left down pans
     /// from its own position. Only the last lift dispatches the release.
     pub fn transform_finger(
@@ -325,12 +341,27 @@ impl<D: DataSource> Presenter<D> {
         now: f64,
         event: f64,
     ) -> Result<bool, String> {
-        let Some(c) = self.contact.as_mut() else {
+        let Some(owner) = self
+            .contact
+            .as_ref()
+            .and_then(|c| c.pinch.and(Some(c.press.0)))
+        else {
             return Ok(false);
         };
-        let Some(mut p) = c.pinch else {
-            return Ok(false);
-        };
+        self.with_pointer(owner, |p| {
+            p.step_pinch(finger, companion, action, (now, event))
+        })
+    }
+
+    fn step_pinch(
+        &mut self,
+        finger: Finger,
+        companion: Option<Finger>,
+        action: i32,
+        (now, event): (f64, f64),
+    ) -> Result<bool, String> {
+        let c = self.contact.as_mut().unwrap();
+        let mut p = c.pinch.unwrap();
         let previous = p;
         let pending = c.hold.is_none();
         let (id, at) = finger;
@@ -355,9 +386,7 @@ impl<D: DataSource> Presenter<D> {
             return Ok(true);
         }
         if action == 3 {
-            self.pointer_released();
-            self.pointer_cancel(now)?;
-            return Ok(true);
+            return self.cancel_pinch(now);
         }
         let (focus, span) = p.measure();
         if pending {
@@ -386,17 +415,12 @@ impl<D: DataSource> Presenter<D> {
                     .is_some_and(|s| (p.first.1 == p.starts[0]) != (s.1 == p.starts[1]));
             if p.scrolling.is_none() && (!past_slop || ambiguous) {
                 if action == 1 {
-                    if let Some(other) = p.second.take() {
-                        if id == p.first.0 {
-                            p.first = other;
-                        }
-                        p.anchor = p.measure();
-                        p.began = event;
-                        c.pinch = Some(p);
-                    } else {
-                        self.pointer_released();
-                        self.pointer_cancel(now)?;
+                    if !p.drop_finger(id) {
+                        return self.cancel_pinch(now);
                     }
+                    p.anchor = p.measure();
+                    p.began = event;
+                    c.pinch = Some(p);
                 }
                 return Ok(true);
             }
@@ -420,21 +444,12 @@ impl<D: DataSource> Presenter<D> {
                         fingers: [Some(p.first.0), p.second.map(|s| s.0)],
                         origin: self.contact.as_ref().unwrap().origin,
                     });
-                    self.pointer_released();
-                    self.pointer_cancel(now)?;
+                    self.cancel_pinch(now)?;
                 } else {
                     let (x, y) = self.scroll_of(target);
                     self.scroll_to(target, if axis == 0 { (x - dx, y) } else { (x, y - dy) });
-                    if action == 1 {
-                        if let Some(other) = p.second.take() {
-                            if id == p.first.0 {
-                                p.first = other;
-                            }
-                        } else {
-                            self.pointer_released();
-                            self.pointer_cancel(now)?;
-                            return Ok(true);
-                        }
+                    if action == 1 && !p.drop_finger(id) {
+                        return self.cancel_pinch(now);
                     }
                     p.anchor = p.measure();
                     self.contact.as_mut().unwrap().pinch = Some(p);
@@ -442,14 +457,10 @@ impl<D: DataSource> Presenter<D> {
                 return Ok(true);
             }
             if self.transform_revision(p.binding) != Some(p.revision) {
-                self.pointer_released();
-                self.pointer_cancel(now)?;
-                return Ok(true);
+                return self.cancel_pinch(now);
             }
             let Some(held) = self.begin_transform_drag(p.binding, now, p.began)? else {
-                self.pointer_released();
-                self.pointer_cancel(now)?;
-                return Ok(true);
+                return self.cancel_pinch(now);
             };
             let HeldKind::Transform { pair, .. } = held.kind else {
                 unreachable!()
@@ -466,10 +477,7 @@ impl<D: DataSource> Presenter<D> {
             // Membership changes the centroid. Only motion at the lift adds a sample.
             let moved = pending || previous.position() != p.position();
             p.values = p.position();
-            let other = p.second.take().unwrap();
-            if id == p.first.0 {
-                p.first = other;
-            }
+            p.drop_finger(id);
             p.anchor = p.measure();
             c.position = p.first.1;
             c.pinch = Some(p);

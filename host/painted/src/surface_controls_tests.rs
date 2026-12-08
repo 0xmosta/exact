@@ -1254,6 +1254,7 @@ fn agent_primary_mouse_after_touch_preserves_device_identity_and_refusal_atomici
     let raw = find(&p, "raw");
     crate::agent::answer(&mut p, &format!(r#"{{"op":"tap","id":{raw}}}"#));
     assert_eq!(last_input(&p).2["kind"], "touch");
+    p.set_pointer_kind(crate::presenter::PointerKind::Touch);
     for (mode, buttons) in [("mouse", 1), ("contextmenu", 2)] {
         let reply: Value = serde_json::from_str(&crate::agent::answer(
             &mut p,
@@ -1261,6 +1262,7 @@ fn agent_primary_mouse_after_touch_preserves_device_identity_and_refusal_atomici
         ))
         .unwrap();
         assert_eq!(reply["delivery"], "presenter", "{reply}");
+        assert_eq!(p.pointer_kind(), crate::presenter::PointerKind::Touch);
         let (_, _, up) = last_input(&p);
         let down: Value = unsafe {
             let abi = &p.surfaces.abis[""];

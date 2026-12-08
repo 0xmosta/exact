@@ -179,6 +179,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         }
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!running) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) touchDown = true
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touchDown = false
         return try { contacts.dispatch(event) { super.dispatchTouchEvent(event) } } finally { timerReport() }
@@ -263,6 +264,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             return
         }
         val frames = android.view.Choreographer.getInstance()
+        touchDown = false
         scrolling.stopped()
         contacts.stop()
         touching(false) // a stopped activity hears no lift
@@ -285,18 +287,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        // Where the platform delivers the touch, before [Contacts] gives it to a scroll, a field or a hosted view.
         if (e.actionMasked == MotionEvent.ACTION_DOWN) touching(true)
         val taken = textSelection.touch(e) || contacts.touch(e)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) touching(false)
         return taken
     }
 
-    /** exact2 is told whether a touch is down on this view ([Native.touching]). */
+    override fun onHoverEvent(e: MotionEvent): Boolean = contacts.hover(e) || super.onHoverEvent(e)
+
     private fun touching(on: Boolean) {
         if (!started) return
-        val o = owner
-        if (o != null) o.touching(on) else if (Native.touching(on)) pump()
+        owner?.touching(on) ?: if (Native.touching(on)) pump() else Unit
     }
 
     /** A mouse's wheel with `ctrl` held zooms the zoomable scroller under the pointer about it (LLP 1057.001.000 §5),
@@ -499,6 +500,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         booting = false
         if (!ok) viewTreeObserver.removeOnPreDrawListener(bootDraw)
         started = ok
+        if (ok && running && touchDown) touching(true)
         contacts.started()
         invalidate()
     }
@@ -1457,8 +1459,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     /** hw=1: each picture moves to GPU memory (a hardware bitmap, as Coil's are), made on the worker; the slots drawing it
-     * are recorded again with it. Without, a picture is a heap bitmap plus the texture HWUI uploads from it.
-     */
+     * are recorded again with it. Without, a picture is a heap bitmap plus the texture HWUI uploads from it. */
     private val hardware = (context as Activity).intent.getStringExtra("hw") == "1"
     private fun harden(id: Int, bmp: Bitmap) {
         if (worker.isShutdown) return

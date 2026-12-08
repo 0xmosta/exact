@@ -25,7 +25,7 @@ class OwnerTouchTest {
     @Implements(Native::class, isInAndroidSdk = false)
     class Host {
         companion object {
-            /** What exact2 heard, in order: "touch <action> <x>" or "finger <action> <x>". */
+            /** What exact2 heard, in order: "<source> <action> <x>". */
             val told: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
             /** Run on exact2's thread as it hears each touch, before recording it. */
             @Volatile var hearing: ((Int) -> Unit)? = null
@@ -37,6 +37,12 @@ class OwnerTouchTest {
             }
             @JvmStatic @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float) {
                 told.add("finger $action ${x.toInt()}")
+            }
+            @JvmStatic @Implementation fun bar(which: Int, what: Int, x: Float, y: Float, tool: Int) {
+                told.add("bar $what ${x.toInt()}")
+            }
+            @JvmStatic @Implementation fun surface(serial: Int, what: Int, x: Float, y: Float, tool: Int) {
+                told.add("surface $what ${x.toInt()}")
             }
             /** What exact2 heard last when it decides what a pair is ([Native.paired]). */
             var deciding: String? = null
@@ -102,6 +108,40 @@ class OwnerTouchTest {
         touch(0, 0)
         touch(2, 1)
         assertEquals(listOf("touch 0 0", "touch 2 1"), heard())
+    }
+
+    @Test fun penHoverKeepsOnlyTheLatestMoveBeforeEachContactBoundary() {
+        fun hover(x: Int) = owner.hoverMove(x.toFloat(), 0f, MotionEvent.TOOL_TYPE_STYLUS, x.toLong())
+        touch(6, 0)
+        for (x in 1..100) hover(x)
+        touch(7, 100)
+        finger(0, 100)
+        finger(1, 100)
+        touch(6, 100)
+        hover(101)
+        hover(102)
+        touch(0, 103)
+        assertEquals(listOf("touch 6 0", "touch 6 100", "touch 7 100", "finger 0 100", "finger 1 100",
+            "touch 6 100", "touch 6 102", "touch 0 103"), heard())
+    }
+
+    @Test fun barAndSurfaceEventsCloseThePendingHoverBatch() {
+        fun hover(x: Int) = owner.hoverMove(x.toFloat(), 0f, MotionEvent.TOOL_TYPE_STYLUS, x.toLong())
+        val previous = Exact.owner
+        Exact.owner = owner
+        try {
+            hover(5)
+            Exact.bar(1, 0, 10f, 0f)
+            Exact.bar(1, 1, 10f, 0f)
+            hover(20)
+            Exact.surface(1, 0, 30f, 0f)
+            Exact.surface(1, 1, 30f, 0f)
+            hover(40)
+            assertEquals(listOf("touch 6 5", "bar 0 10", "bar 1 10", "touch 6 20",
+                "surface 0 30", "surface 1 30", "touch 6 40"), heard())
+        } finally {
+            Exact.owner = previous
+        }
     }
 
     /** exact2's word for a pair goes where the move that sent the point it came after asked, with that point's sample,

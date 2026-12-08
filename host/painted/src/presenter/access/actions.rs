@@ -113,7 +113,7 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         let prior_focus = self.focus;
-        if let Some(done) = self.surface_tap(view, None) {
+        if let Some(done) = self.surface_tap(view, None, false) {
             if done.is_err() {
                 return false;
             }

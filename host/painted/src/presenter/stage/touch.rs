@@ -55,6 +55,7 @@ pub(in crate::presenter) enum Gesture {
         what: super::bars::What,
         cancelled: bool,
         contact: Contact,
+        press: (u32, &'static str),
     },
     /// A contact on a sheet that moves it once past the slop.
     Drag {
@@ -78,12 +79,21 @@ pub(in crate::presenter) enum Gesture {
 /// driver reads a contact (`agent/contact.rs`).
 #[derive(Debug, Clone, Copy)]
 pub(in crate::presenter) struct Contact {
+    pub(in crate::presenter) owner: PointerKind,
     pub(in crate::presenter) at: (f32, f32),
     pub(in crate::presenter) event_ms: f64,
     pub(in crate::presenter) delivered_ms: f64,
 }
 
 impl Gesture {
+    fn owner(&self) -> PointerKind {
+        match self {
+            Gesture::Scrim { contact, .. }
+            | Gesture::Bar { contact, .. }
+            | Gesture::Drag { contact, .. } => contact.owner,
+        }
+    }
+
     fn contact(&mut self) -> &mut Contact {
         match self {
             Gesture::Scrim { contact, .. }
@@ -343,7 +353,9 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         now: f64,
         event: f64,
+        press: (u32, &'static str),
     ) -> bool {
+        self.stage_cancel(now);
         let Some((sheet, top)) = self.grab_sheet() else {
             return false;
         };
@@ -351,6 +363,7 @@ impl<D: DataSource> Presenter<D> {
         let handle = sheet.handle > 0.0 && y < top + sheet.top_inset + sheet.handle;
         let (left, width) = self.sheet_span();
         let contact = Contact {
+            owner: self.pointer_kind,
             at: (x, y),
             event_ms: event,
             delivered_ms: now,
@@ -366,6 +379,7 @@ impl<D: DataSource> Presenter<D> {
                 what,
                 cancelled: false,
                 contact,
+                press,
             });
             return true;
         }
@@ -433,6 +447,14 @@ impl<D: DataSource> Presenter<D> {
         event: f64,
         slop: Slop,
     ) -> bool {
+        if self
+            .stage
+            .gesture
+            .as_ref()
+            .is_none_or(|g| g.owner() != self.pointer_kind)
+        {
+            return false;
+        }
         if let Some(gesture) = &mut self.stage.gesture {
             if let Gesture::Drag {
                 sampled_ms,
@@ -444,6 +466,7 @@ impl<D: DataSource> Presenter<D> {
                 *sampled_ms = event;
             }
             *gesture.contact() = Contact {
+                owner: self.pointer_kind,
                 at: (x, y),
                 event_ms: event,
                 delivered_ms: now,
@@ -531,6 +554,14 @@ impl<D: DataSource> Presenter<D> {
     /// A contact up: a press on the scrim dismisses; a drag settles on the
     /// detent its speed carries it to, or out of the window.
     pub(in crate::presenter) fn stage_up(&mut self, x: f32, y: f32, now: f64, event: f64) -> bool {
+        if self
+            .stage
+            .gesture
+            .as_ref()
+            .is_none_or(|g| g.owner() != self.pointer_kind)
+        {
+            return false;
+        }
         if let Some(Gesture::Drag {
             moving: true,
             sampled_ms,
@@ -556,11 +587,12 @@ impl<D: DataSource> Presenter<D> {
                 index,
                 what,
                 cancelled,
+                press,
                 ..
             } => {
                 self.sheet_bar_ripple(None, now);
                 if !cancelled && self.sheet_bar_target_at(x, y).map(|a| a.0) == Some(index) {
-                    self.bar_choose(what, now);
+                    self.bar_choose(what, Some(((0., 0.), press)), now);
                 }
                 true
             }
@@ -598,11 +630,7 @@ impl<D: DataSource> Presenter<D> {
     /// A down lets go of any contact before it, but keeps the drag
     /// `stage_down` began for this one.
     pub(in crate::presenter) fn cancel_before_down(&mut self, now: f64) -> Result<(), String> {
-        let gesture = self.stage.gesture.take();
-        let result = self.pointer_cancel(now);
-        self.pointers.cancelled &= !1;
-        self.stage.gesture = gesture;
-        result
+        self.cancel_before_chrome(now, 1)
     }
 
     pub(in crate::presenter) fn stage_cancel(&mut self, now: f64) {

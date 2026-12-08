@@ -339,9 +339,10 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn retained_press_target(&mut self, target: &Target, now_ms: f64) -> Option<ViewId> {
         let binding = self.prepare_retained_target(target, None, now_ms)?;
         let view = self.host.kernel().node_by_key(target.key)?.id;
+        let press = self.press_event(true);
         match self
             .host
-            .dispatch_retained(target.key, &binding, EventKind::Press, None)
+            .dispatch_retained(target.key, &binding, press, None)
         {
             Ok(false) => return None,
             Err(error) => self.host.log(error),
@@ -369,9 +370,14 @@ impl<D: DataSource> Presenter<D> {
         let Some(binding) = self.prepare_retained_target(target, Some(token), now_ms) else {
             return Ok(false);
         };
+        let event = match target.kind {
+            EventKind::Swiperight => Event::Swiperight,
+            EventKind::Swipeleft => Event::Swipeleft,
+            _ => return Ok(false),
+        };
         let accepted = self
             .host
-            .dispatch_retained(target.key, &binding, target.kind, Some(token));
+            .dispatch_retained(target.key, &binding, event, Some(token));
         if accepted != Ok(false) {
             if let Some(error) = self.after_commit() {
                 return Err(error);

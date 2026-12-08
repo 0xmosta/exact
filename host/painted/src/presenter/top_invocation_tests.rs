@@ -241,11 +241,11 @@ fn a_material_menu_taller_than_its_window_scrolls() {
     assert!(offset(&p) > 0.);
     // A finger drags the rows back down: the menu scrolls, and no row is chosen.
     let serial = menu(&p).serial;
-    p.surface_event(serial, 0, 40., 40., 2.);
-    p.surface_event(serial, 2, 40., 44., 3.);
+    p.surface_tool(serial, 0, (40., 40.), 1, 2.);
+    p.surface_tool(serial, 2, (40., 44.), 1, 3.);
     assert!(offset(&p) > 0., "within the touch slop nothing scrolls");
-    p.surface_event(serial, 2, 40., 400., 4.);
-    p.surface_event(serial, 1, 40., 400., 5.);
+    p.surface_tool(serial, 2, (40., 400.), 1, 4.);
+    p.surface_tool(serial, 1, (40., 400.), 1, 5.);
     assert_eq!(offset(&p), 0.);
     assert!(in_view(&p, 0));
     assert!(p.surface().is_some(), "a drag chooses no row");
@@ -255,8 +255,8 @@ fn a_material_menu_taller_than_its_window_scrolls() {
         let (x, y, w, h) = menu(&p).layout.targets[0].rect;
         (x + w / 2., y + h / 2.)
     };
-    p.surface_event(serial, 0, x, y, 6.);
-    p.surface_event(serial, 1, x, y, 7.);
+    p.surface_tool(serial, 0, (x, y), 1, 6.);
+    p.surface_tool(serial, 1, (x, y), 1, 7.);
     p.run_commands(|| ());
     assert_eq!(p.host().runner().slot("said"), Some(&Value::str("renamed")));
 }
@@ -319,9 +319,9 @@ fn desktop_menu_overflow_keeps_focus_pointer_and_accessibility_inside_the_window
         p.wheel_at(left + 20., top + 20., 0., -1000.);
         visible(&p, 0);
         let x = left + width - 7.;
-        p.overlay_pointer(0, x, top + 8., 6.);
-        p.overlay_pointer(2, x, top + height - 8., 7.);
-        p.overlay_pointer(1, x, top + height - 8., 8.);
+        p.overlay_at(0, (x, top + 8.), Some((1, "mouse")), 6.);
+        p.overlay_at(2, (x, top + height - 8.), None, 7.);
+        p.overlay_at(1, (x, top + height - 8.), None, 8.);
         visible(&p, 3);
         assert!(p.surface().is_some(), "dragging the thumb chooses no item");
         p.surface_key("End", 9.);
@@ -333,8 +333,8 @@ fn desktop_menu_overflow_keeps_focus_pointer_and_accessibility_inside_the_window
         let target = open.layout.targets[0].rect;
         let x = open.frame[0] as f32 / open.scale + target.0 + 8.;
         let y = open.frame[1] as f32 / open.scale + target.1 + 8.;
-        p.overlay_pointer(0, x, y, 11.);
-        p.overlay_pointer(1, x, y, 12.);
+        p.overlay_at(0, (x, y), Some((1, "mouse")), 11.);
+        p.overlay_at(1, (x, y), None, 12.);
         assert!(p.surface().is_none());
         assert_eq!(p.host().runner().slot("said"), Some(&Value::str("renamed")));
     }
@@ -389,7 +389,7 @@ fn desktop_alert_pointer_motion_preserves_focus_and_tab_follows_visual_order() {
         open.layout.targets[open.focused.unwrap()].node
     };
     assert_eq!(focused(&p), cancel);
-    p.overlay_pointer(2, 1., 1., 1.);
+    p.overlay_at(2, (1., 1.), None, 1.);
     assert_eq!(focused(&p), cancel);
     let open = p.top.open.as_ref().unwrap();
     let index = open
@@ -401,30 +401,33 @@ fn desktop_alert_pointer_motion_preserves_focus_and_tab_follows_visual_order() {
     let target = open.layout.targets[index].rect;
     let x = open.frame[0] as f32 / open.scale + target.0 + 8.;
     let y = open.frame[1] as f32 / open.scale + target.1 + 8.;
-    p.overlay_pointer(2, x, y, 1.1);
+    p.overlay_at(2, (x, y), None, 1.1);
     assert_eq!(focused(&p), cancel);
     assert_eq!(p.top.open.as_ref().unwrap().hovered, Some(index));
     let revision = p.top.open.as_ref().unwrap().revision;
     p.dirty = false;
-    p.overlay_pointer(2, x + 1., y + 1., 1.2);
+    p.overlay_at(2, (x + 1., y + 1.), None, 1.2);
     assert_eq!(p.top.open.as_ref().unwrap().revision, revision);
     assert!(!p.dirty, "unchanged hover does not repaint the overlay");
     p.pointer_lost(1.21).unwrap();
     assert_eq!(p.top.open.as_ref().unwrap().hovered, None);
     assert_eq!(focused(&p), cancel);
-    p.overlay_pointer(0, x, y, 1.22);
+    p.overlay_at(0, (x, y), Some((1, "mouse")), 1.22);
     p.pointer_cancel(1.23).unwrap();
     assert_eq!(p.top.open.as_ref().unwrap().pressed, None);
-    p.overlay_pointer(1, x, y, 1.24);
+    p.overlay_at(1, (x, y), None, 1.24);
     assert!(
         p.surface().is_some(),
         "a lost capture cannot activate on release"
     );
-    p.overlay_pointer(0, x, y, 1.3);
-    assert_eq!(p.top.open.as_ref().unwrap().pressed, Some(index));
-    p.overlay_pointer(2, 1., 1., 1.4);
+    p.overlay_at(0, (x, y), Some((1, "mouse")), 1.3);
+    assert_eq!(
+        p.top.open.as_ref().unwrap().pressed.map(|p| p.0),
+        Some(index)
+    );
+    p.overlay_at(2, (1., 1.), None, 1.4);
     assert_eq!(p.top.open.as_ref().unwrap().pressed, None);
-    p.overlay_pointer(1, x, y, 1.5);
+    p.overlay_at(1, (x, y), None, 1.5);
     assert!(
         p.surface().is_some(),
         "dragging away cancels the button press"
@@ -473,10 +476,10 @@ fn windows_dialog_focus_outline_follows_input_without_losing_action() {
         assert_eq!(keep, id(&p, "dpm-keep"));
         let x = open.frame[0] as f32 / open.scale + 30.;
         let y = open.frame[1] as f32 / open.scale + 40.;
-        p.overlay_pointer(2, x, y, 5.);
+        p.overlay_at(2, (x, y), None, 5.);
         assert!(outlined(&mut p), "hover does not hide keyboard feedback");
-        p.overlay_pointer(0, x, y, 6.);
-        p.overlay_pointer(1, x, y, 7.);
+        p.overlay_at(0, (x, y), Some((1, "mouse")), 6.);
+        p.overlay_at(1, (x, y), None, 7.);
         assert!(!outlined(&mut p), "a body click hides the ring");
         let open = p.top.open.as_ref().unwrap();
         assert_eq!(open.layout.targets[open.focused.unwrap()].node, keep);
@@ -558,8 +561,8 @@ fn windows_dialog_casts_a_shadow_outside_its_hit_area() {
         far > near + 10,
         "the dialog casts a soft shadow: {near}, {far}"
     );
-    p.overlay_pointer(0, x as f32, bottom as f32 + 20., 1.);
-    p.overlay_pointer(1, x as f32, bottom as f32 + 20., 2.);
+    p.overlay_at(0, (x as f32, bottom as f32 + 20.), Some((1, "mouse")), 1.);
+    p.overlay_at(1, (x as f32, bottom as f32 + 20.), None, 2.);
     assert_eq!(
         p.top.open.as_ref().unwrap().frame,
         [left, top, width, height]
@@ -737,7 +740,7 @@ fn choose(p: &mut Presenter<()>, name: &str) {
         .expect("a row for it")
         .rect;
     for action in [0, 1] {
-        p.surface_event(serial, action, x + w / 2.0, y + h / 2.0, 0.0);
+        p.surface_tool(serial, action, (x + w / 2.0, y + h / 2.0), 1, 0.0);
     }
     p.run_commands(|| ());
 }
@@ -755,7 +758,7 @@ fn surface_key(p: &mut Presenter<()>, overlay: bool, name: &str) {
             _ => panic!("unexpected key {name}"),
         };
         let serial = p.surface().unwrap().serial;
-        p.surface_event(serial, event, 0., 0., 0.);
+        p.surface_tool(serial, event, (0., 0.), 0, 0.);
     }
     p.run_commands(|| ());
 }
@@ -934,7 +937,7 @@ fn a_shell_dismissal_fires_cancel_but_cannot_keep_the_window_open() {
     assert_eq!(p.surface().unwrap().serial, serial);
     assert!(p.system_back(0.));
     assert_eq!(p.surface().unwrap().serial, serial);
-    p.surface_event(serial, top::event::DISMISSED, 0., 0., 0.);
+    p.surface_tool(serial, top::event::DISMISSED, (0., 0.), 0, 0.);
     p.run_commands(|| ());
     assert!(p.surface().is_none());
     assert_eq!(p.focus(), Some(id(&p, "open-dpm")));
@@ -950,7 +953,7 @@ fn a_shell_dismissal_fires_cancel_but_cannot_keep_the_window_open() {
     assert_eq!(events, "cancel,cancel,cancel,close,");
     invoke(&mut p, "open-dpm");
     let reopened = p.surface().unwrap().serial;
-    p.surface_event(serial, top::event::DISMISSED, 0., 0., 0.);
+    p.surface_tool(serial, top::event::DISMISSED, (0., 0.), 0, 0.);
     assert_eq!(p.surface().unwrap().serial, reopened);
 }
 

@@ -10,14 +10,22 @@ impl<D: DataSource> Presenter<D> {
 
     /// What the shell says happened in the window of surface `serial`
     /// ([`event`]): a touch at (`x`, `y`) of the surface, in points from
-    /// its top left; a key; a dismissal; a refusal. What it says of a
-    /// surface that is no longer the one open is dropped.
-    pub fn surface_event(&mut self, serial: u32, what: i32, x: f32, y: f32, now_ms: f64) {
+    /// its top left, with Android's `MotionEvent` tool type; a key; a
+    /// dismissal; a refusal. What it says of a surface that is no longer the
+    /// one open is dropped.
+    pub fn surface_tool(&mut self, serial: u32, what: i32, at: (f32, f32), tool: i32, now_ms: f64) {
         self.advance_overdue(now_ms);
-        self.defer_role_recovery(|p| p.surface_event_inner(serial, what, x, y, now_ms));
+        self.defer_role_recovery(|p| p.surface_tool_inner(serial, what, at, tool, now_ms));
     }
 
-    fn surface_event_inner(&mut self, serial: u32, what: i32, x: f32, y: f32, now_ms: f64) {
+    fn surface_tool_inner(
+        &mut self,
+        serial: u32,
+        what: i32,
+        (x, y): (f32, f32),
+        tool: i32,
+        now_ms: f64,
+    ) {
         // A press in the surface's own window reaches no `pointer_down`. Its
         // lift, its cancel or the window's end ends it; a key does not.
         match what {
@@ -52,7 +60,7 @@ impl<D: DataSource> Presenter<D> {
             _ => {}
         }
         match what {
-            0..=3 => self.surface_touch(what, x, y, now_ms),
+            0..=3 => self.surface_touch(what, (x, y), Some((1, pointer::tool_label(tool))), now_ms),
             event::DISMISSED => {
                 let open = self.top.open.as_ref().unwrap();
                 let (node, modal, order) = (open.node, open.modal, open.order);
@@ -154,7 +162,13 @@ impl<D: DataSource> Presenter<D> {
     /// chosen when the finger lifts in it. A finger that leaves its row
     /// lets go of it. In a menu taller than its window, a finger that moves
     /// past the touch slop scrolls the rows instead, and chooses none.
-    pub(super) fn surface_touch(&mut self, action: i32, x: f32, y: f32, now_ms: f64) {
+    pub(super) fn surface_touch(
+        &mut self,
+        action: i32,
+        (x, y): (f32, f32),
+        c: Option<Click>,
+        now_ms: f64,
+    ) {
         // A manual select a modal box makes inert takes a touch as cancelled:
         // it chooses nothing, whenever the box opened.
         let action = if self.manual_surface_inert() {
@@ -209,12 +223,12 @@ impl<D: DataSource> Presenter<D> {
                 .target_at(x, y)
                 .filter(|i| open.layout.targets[*i].enabled)
         };
-        let before = open.pressed;
+        let before = open.pressed.map(|p| p.0);
         let mut chosen = None;
         let mut scrolled = false;
         match action {
             0 => {
-                open.pressed = at;
+                open.pressed = at.map(|i| (i, c.unwrap_or((1, ""))));
                 open.drag = open.layout.menu_scroll().map(|_| (y, y, false));
                 if let Some(index) = at.filter(|_| ripples) {
                     let point = open.layout.targets[index].held_at(x, y);
@@ -232,10 +246,14 @@ impl<D: DataSource> Presenter<D> {
                 }
                 open.drag = Some((start, if moving { y } else { last }, moving));
             }
-            2 if open.pressed != at => open.pressed = None,
+            2 if before != at => open.pressed = None,
             2 => {}
             1 => {
-                chosen = open.pressed.take().filter(|pressed| Some(*pressed) == at);
+                chosen = open
+                    .pressed
+                    .take()
+                    .filter(|p| Some(p.0) == at)
+                    .map(|(i, p)| (i, c.unwrap_or(p)));
                 open.drag = None;
             }
             _ => {
@@ -252,13 +270,13 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
-        if open.pressed != before || scrolled {
+        if open.pressed.map(|p| p.0) != before || scrolled {
             open.revision += 1;
             self.executor.notify();
         }
-        if let Some(index) = chosen {
-            let point = self.surface_client((x, y));
-            self.choose(index, now_ms, point);
+        if let Some((index, click)) = chosen {
+            let pressed = self.surface_client((x, y)).map(|pt| (pt, click));
+            self.choose(index, now_ms, pressed);
         }
     }
 
@@ -357,6 +375,7 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         id: ViewId,
         aim: Option<(f32, f32)>,
+        ptr: bool,
     ) -> Option<Result<String, String>> {
         if self.top.open.is_none() && !self.alerts.is_empty() {
             return self.alert_outside_tap(id);
@@ -423,8 +442,11 @@ impl<D: DataSource> Presenter<D> {
                     self.sync_surface();
                 }
                 if let Some(index) = self.live_surface_row(serial, id, row_key) {
-                    let point = local.and_then(|at| self.surface_client(at));
-                    self.choose(index, now, point);
+                    let pressed = ptr
+                        .then(|| local.and_then(|at| self.surface_client(at)))
+                        .flatten()
+                        .map(|p| (p, (1, pointer::HOST_POINTER_KIND.label())));
+                    self.choose(index, now, pressed);
                 }
                 Ok(format!("{{\"tapped\":{id},\"surface\":{serial}}}"))
             }
@@ -465,12 +487,12 @@ mod tests {
         let open = p.top.open.as_ref().unwrap();
         let (serial, (x, y, w, h)) = (open.serial, open.layout.targets[0].rect);
         let (x, y) = (x + w / 2., y + h / 2.);
-        p.surface_event(serial, 0, x, y, 1.);
-        p.surface_event(serial, event::DOWN, 0., 0., 2.);
+        p.surface_tool(serial, 0, (x, y), 1, 1.);
+        p.surface_tool(serial, event::DOWN, (0., 0.), 0, 2.);
         assert_eq!(p.interaction_hold(), Some("pointer"));
-        p.surface_event(serial, 2, x, y, 3.);
+        p.surface_tool(serial, 2, (x, y), 1, 3.);
         assert_eq!(p.interaction_hold(), Some("pointer"));
-        p.surface_event(serial, 3, x, y, 4.);
+        p.surface_tool(serial, 3, (x, y), 1, 4.);
         assert_eq!(p.interaction_hold(), None);
     }
 }

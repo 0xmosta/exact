@@ -773,8 +773,9 @@ macro_rules! canvas_jni {
                 what: jint,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) {
-                with(|h| h.surface(serial as u32, what, x, y));
+                with(|h| h.surface(serial as u32, what, x, y, tool));
             }
 
             /// What the reader is told of the app's bars (LLP 1115.001
@@ -802,8 +803,9 @@ macro_rules! canvas_jni {
                 what: jint,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) {
-                with(|h| h.bar(which, what, x, y));
+                with(|h| h.bar(which, what, x, y, tool));
             }
 
             /// What the reader is told of the accessibility tree (LLP

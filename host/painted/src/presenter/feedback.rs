@@ -78,7 +78,7 @@ impl<D: DataSource> Presenter<D> {
         // A finger hovers nothing; a held contact is not also a hover (but
         // for a `:hover` look, as CSS's is).
         let hit = match self.hover_point {
-            Some((x, y)) if !self.direct() => self.hit(x, y),
+            Some((x, y)) if self.pointer_can_hover() => self.hit(x, y),
             _ => None,
         };
         let hover = hit

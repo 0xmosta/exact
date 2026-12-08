@@ -38,13 +38,40 @@ impl<D: DataSource> Presenter<D> {
     /// refuses the toggle leaves it where it was; an unbound one keeps its
     /// own state here.
     pub(crate) fn toggle_control(&mut self, id: ViewId, now_ms: f64) -> bool {
-        let press = self
-            .host
+        let press = self.control_press_target(id);
+        self.toggle_control_with_press(id, now_ms, press, false)
+    }
+
+    fn control_press_target(&self, id: ViewId) -> Option<ViewId> {
+        self.host
             .runner()
             .handlers_of(id)
             .contains(&EventKind::Press)
-            .then_some(id);
-        self.toggle_control_with_press(id, now_ms, press, false)
+            .then_some(id)
+    }
+
+    pub(crate) fn press_control_at(
+        &mut self,
+        id: ViewId,
+        point: (f32, f32),
+        now_ms: f64,
+        click: Option<ViewId>,
+        mouse_click: bool,
+    ) -> bool {
+        let target = if mouse_click {
+            click
+        } else {
+            self.control_press_target(id)
+        };
+        let control = self.host.kernel().node(id).map(|node| node.key);
+        if self.press_range(id, point) {
+            if let Some(target) = target.filter(|_| control.is_some_and(|key| self.input_live(key)))
+            {
+                self.dispatch_press(target, now_ms, true);
+            }
+            return true;
+        }
+        self.click_control(id, now_ms, target, mouse_click)
     }
 
     /// Whether a date or time control's press opens the platform's picker:
@@ -78,26 +105,27 @@ impl<D: DataSource> Presenter<D> {
         if !clicks {
             return false;
         }
-        let press = (self.host.runner().handlers_of(id))
-            .contains(&EventKind::Press)
-            .then_some(id);
-        self.click_control(id, now_ms, press, false)
+        self.click_control(id, now_ms, self.control_press_target(id), false)
     }
 
-    /// A click at `id`, a control: its `press` (a pointer's when
-    /// `pointer`), then its default action.
+    /// Activate a control and deliver its `press`. Direct taps carry their release point.
     pub(crate) fn click_control(
         &mut self,
         id: ViewId,
         now_ms: f64,
         press: Option<ViewId>,
-        pointer: bool,
+        mouse_click: bool,
     ) -> bool {
         use exact_kernel::ControlKind;
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
         let kind = ControlKind::of(node.node_type, node.props);
+        let pointed = mouse_click || self.press_point.is_some();
+        if kind == Some(ControlKind::Radio) {
+            self.activate_radio(id, now_ms, press, pointed);
+            return true;
+        }
         if matches!(
             kind,
             Some(
@@ -113,7 +141,7 @@ impl<D: DataSource> Presenter<D> {
             }
             let key = node.key;
             return self.defer_role_recovery(|p| {
-                p.dispatch_control_press(press, now_ms, pointer);
+                p.dispatch_control_press(press, now_ms, pointed);
                 // Picker and menu defaults read the committed control, which its
                 // click may have removed, disabled or replaced.
                 let Some(node) = p.host.kernel().node_by_key(key).filter(|node| {
@@ -125,7 +153,7 @@ impl<D: DataSource> Presenter<D> {
                 p.toggle_control_with_press(node.id, now_ms, None, false)
             });
         }
-        self.toggle_control_with_press(id, now_ms, press, pointer)
+        self.toggle_control_with_press(id, now_ms, press, mouse_click)
     }
 
     fn toggle_control_with_press(
@@ -183,7 +211,7 @@ impl<D: DataSource> Presenter<D> {
         if exact_kernel::ControlKind::of(node.node_type, node.props)
             == Some(exact_kernel::ControlKind::Radio)
         {
-            self.activate_radio(id, now_ms, if mouse_click { press } else { None });
+            self.check_radio(id, now_ms);
             return true;
         }
         let bound = node.props.bool(PropId::Checked);
@@ -233,7 +261,8 @@ impl<D: DataSource> Presenter<D> {
             self.dispatch_press(target, now_ms, true);
             return true;
         }
-        let press = self.press_event(false);
+        let sample = self.press_point.take();
+        let press = pointer::press_event(sample, self.modifiers());
         if let Some(e) = self.host.dispatch_at(target, press, now_ms) {
             eprintln!("exact: {e}");
         }

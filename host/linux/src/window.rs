@@ -743,7 +743,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                         let host_now = session.presenter.host().now();
                         session
                             .presenter
-                            .person(host_now, |p| p.status_press(node, host_now));
+                            .person(host_now, |p| p.status_press(node, host_now, false));
                     }
                 }
                 return;

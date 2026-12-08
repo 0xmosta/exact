@@ -54,7 +54,7 @@ fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
     let again = told(&mut p);
     assert_eq!((again.len(), again[0].0, again[0].1), (1, serial, 1));
     // The shell could not make it: it closes, the page is live again.
-    p.surface_event(serial, event::REFUSED, 0.0, 0.0, 0.0);
+    p.surface_tool(serial, event::REFUSED, (0.0, 0.0), 0, 0.0);
     assert!(p.surface().is_none());
     assert_eq!(says(&p, "was refused"), 1);
     tap(&mut p, "poke").unwrap();
@@ -425,7 +425,7 @@ fn a_menu_row_and_an_alert_button_ripple_and_are_told_at_each_instant() {
         let serial = shown.serial;
         let (x, y, w, h) = shown.targets.iter().find(|t| t.node == node).unwrap().rect;
         p.clock(1000.);
-        p.surface_event(serial, 0, x + w / 2.0, y + h / 2.0, 1000.);
+        p.surface_tool(serial, 0, (x + w / 2.0, y + h / 2.0), 1, 1000.);
         assert_eq!(told(&mut p).len(), 1, "{trigger}: pressed");
         assert_eq!(last().data(), rest.data(), "{trigger}: nothing at first");
         assert!(
@@ -439,8 +439,8 @@ fn a_menu_row_and_an_alert_button_ripple_and_are_told_at_each_instant() {
         assert_ne!(held.data(), rest.data(), "{trigger}: the wave at rest");
         assert!(!p.needs_animation_frame(), "{trigger}: at rest");
         // Lifted outside the row: it chooses nothing, and the wave leaves.
-        p.surface_event(serial, 2, 0.5, 0.5, 1500.);
-        p.surface_event(serial, 1, 0.5, 0.5, 1500.);
+        p.surface_tool(serial, 2, (0.5, 0.5), 1, 1500.);
+        p.surface_tool(serial, 1, (0.5, 0.5), 1, 1500.);
         assert!(p.surface().is_some(), "{trigger}: nothing chosen");
         assert!(p.needs_animation_frame());
         p.clock(1700.);

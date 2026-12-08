@@ -414,6 +414,10 @@ impl<D: DataSource> Presenter<D> {
     /// System Back at `now_ms`: whether the app took it. `false` is the
     /// shell's to act on (Android finishes the activity).
     pub fn system_back(&mut self, now_ms: f64) -> bool {
+        self.system_back_with(now_ms, false)
+    }
+
+    pub(super) fn system_back_with(&mut self, now_ms: f64, pointer: bool) -> bool {
         self.advance_overdue(now_ms);
         // D6 step 2: an open select's menu, or an open surface of the top
         // layer (D10), closes before any route is asked, where its own rule
@@ -425,7 +429,7 @@ impl<D: DataSource> Presenter<D> {
         if self.close_painted_menu() || self.dismiss_surface(now_ms) {
             return true;
         }
-        self.route_back(now_ms)
+        self.route_back(now_ms, pointer)
     }
 
     /// A stale callback may finish its own preview, but cannot start or move another layer's.
@@ -465,7 +469,7 @@ impl<D: DataSource> Presenter<D> {
             return -1;
         }
         let taken = match kind {
-            1 | 2 => self.route_back(now_ms),
+            1 | 2 => self.route_back(now_ms, false),
             3 => self.alert_close_request(now_ms),
             4 => self.close_painted_menu(),
             5 => self.dismiss_shape_surface(now_ms),
@@ -474,7 +478,7 @@ impl<D: DataSource> Presenter<D> {
         i32::from(taken)
     }
 
-    fn route_back(&mut self, now_ms: f64) -> bool {
+    fn route_back(&mut self, now_ms: f64, pointer: bool) -> bool {
         let Some(back) = self.back() else {
             // A TV's remote has no Escape key: its Back is one (LLP 1115.001.003 D3).
             if self.remote_back(now_ms) {
@@ -496,7 +500,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let error = match back {
             Back::Press(control) => {
-                self.activate_with(control, now_ms, false);
+                self.activate_with(control, now_ms, pointer);
                 None
             }
             // A Back by the root's `navigate` or a pop starts no work of the person's (LLP 1123

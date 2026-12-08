@@ -122,7 +122,9 @@ impl<D: DataSource + Default + 'static> App<D> {
                         continue;
                     };
                     match tray::does(heard.event, item.press, item.menu, item.disabled) {
-                        Does::Press => p.person(now, |p| p.status_press(item.node, now)),
+                        Does::Press { keyboard } => {
+                            p.person(now, |p| p.status_press(item.node, now, !keyboard))
+                        }
                         Does::Menu { keyboard } => {
                             let icon = tray.shell.as_ref().and_then(|shell| shell.rect(heard.icon));
                             let (anchor, scale) = Flyout::anchor(icon, heard.at);

@@ -61,18 +61,18 @@ impl<D: DataSource> Host<D> {
         &mut self,
         key: NodeKey,
         binding: &exact_runner::runner::ActionBinding,
-        kind: exact_plan::EventKind,
+        event: Event,
         held: Option<HoldToken>,
     ) -> Result<bool, String> {
+        let kind = match event.bare() {
+            Event::Press | Event::PressWith(_) => exact_plan::EventKind::Press,
+            Event::Swiperight => exact_plan::EventKind::Swiperight,
+            Event::Swipeleft => exact_plan::EventKind::Swipeleft,
+            _ => return Ok(false),
+        };
         if !self.retained_input_eligible(key, binding, kind, held) {
             return Ok(false);
         }
-        let event = match kind {
-            exact_plan::EventKind::Press => Event::Press,
-            exact_plan::EventKind::Swiperight => Event::Swiperight,
-            exact_plan::EventKind::Swipeleft => Event::Swipeleft,
-            _ => return Ok(false),
-        };
         let result = self
             .runner
             .dispatch_bound(binding, event.acted(self.in_act()));

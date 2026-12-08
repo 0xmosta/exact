@@ -13,7 +13,7 @@ mod accessibility_model;
 mod appearance;
 #[cfg(windows)]
 mod caret;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod clicks;
 pub mod clipboard;
 #[cfg_attr(not(windows), allow(dead_code))]

@@ -706,7 +706,28 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * exact thread takes it or another touch event is queued after it, so no move is told before an event that came
      * first. Guarded by [lock]; the main thread writes only the open batch. */
     private var moves: ArrayList<TouchSample>? = null
-    private fun endMoves() = synchronized(lock) { moves = null }
+    private class HoverMove(val x: Float, val y: Float, val tool: Int, val at: Long)
+    private class HoverBatch(var latest: HoverMove)
+    private var hoverBatch: HoverBatch? = null
+    fun endMoves() = synchronized(lock) { moves = null; hoverBatch = null }
+
+    /** One position per queued hover batch. Stylus hover has no velocity history to replay. */
+    fun hoverMove(x: Float, y: Float, tool: Int, at: Long) {
+        val sample = HoverMove(x, y, tool, at)
+        val batch = synchronized(lock) {
+            moves = null
+            val open = hoverBatch
+            if (open != null) { open.latest = sample; return }
+            HoverBatch(sample).also { hoverBatch = it }
+        }
+        call {
+            val last = synchronized(lock) {
+                if (hoverBatch === batch) hoverBatch = null
+                batch.latest
+            }
+            Native.touch(6, last.x, last.y, last.tool, last.at, 0)
+        }
+    }
 
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
      * in this frame), else published when it is. Whether it was answered. A move joins the batch still queued before
@@ -716,6 +737,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (action == 2) {
             val batch = ArrayList<TouchSample>()
             synchronized(lock) {
+                hoverBatch = null
                 val open = moves
                 val to = open ?: batch.also { moves = it }
                 if (history != null) for (h in 0 until history.historySize)
@@ -1179,22 +1201,29 @@ internal object Exact {
     /** What happened in the window of surface [serial] of the top layer ([Surfaces], [Native.surface], LLP 1115.001
      * D10): told on exact2's thread, in order. exact2 answers with the surface painted again or closed (a request,
      * [Requests]) and with whatever a chosen row's handler changed in the page (a stream). */
-    fun surface(serial: Int, what: Int, x: Float, y: Float) {
+    fun surface(serial: Int, what: Int, x: Float, y: Float, tool: Int = 0) {
         val o = owner
         if (o != null) {
+            o.endMoves()
             if (what != 2) o.input()
-            val deliver = { Native.surface(serial, what, x, y) }
+            val deliver = { Native.surface(serial, what, x, y, tool) }
             if (what == Surfaces.DISMISSED && backHandoff != null) o.sync(f = deliver) else o.call(deliver)
         }
-        else { Native.surface(serial, what, x, y); mainThreadTurned() }
+        else { Native.surface(serial, what, x, y, tool); mainThreadTurned() }
     }
+
+    internal fun toolBit(tool: Int) = when (tool) { MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> 2; MotionEvent.TOOL_TYPE_MOUSE -> 4; else -> 1 }
 
     /** What happened in bar [which] ([Bars], [Native.bar], LLP 1115.001 D11): told on exact2's thread, in order.
      * exact2 answers with the bar painted again (a target lit) and with whatever the press changed in the page. */
-    fun bar(which: Int, what: Int, x: Float, y: Float) {
+    fun bar(which: Int, what: Int, x: Float, y: Float, tool: Int = 0) {
         val o = owner
-        if (o != null) { if (what != 2) o.input(); o.call { Native.bar(which, what, x, y) } }
-        else { Native.bar(which, what, x, y); mainThreadTurned() }
+        if (o != null) {
+            o.endMoves()
+            if (what != 2) o.input()
+            o.call { Native.bar(which, what, x, y, tool) }
+        }
+        else { Native.bar(which, what, x, y, tool); mainThreadTurned() }
     }
 
     /** What an accessibility service asks of node [id] of the tree exact2 last told ([Access], [Native.accessAct],

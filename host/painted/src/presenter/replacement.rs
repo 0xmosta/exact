@@ -222,7 +222,17 @@ impl<D: DataSource> Presenter<D> {
     /// `pointer_up` here: its routing took the touch (Android's reader, a
     /// second finger on Windows) or the system cancelled it.
     pub fn pointer_released(&mut self) {
-        self.buttons_released(1);
+        self.buttons_released(self.pointer_kind.press_bit());
+    }
+
+    /// Every direct touch and pen contact on the window ended (Windows `Touches`).
+    pub fn touches_released(&mut self) {
+        self.buttons_released(pointer::DIRECT_BUTTONS);
+    }
+
+    /// Every primary contact of `kind` on the window ended with no `pointer_up` here.
+    pub fn device_released(&mut self, kind: PointerKind) {
+        self.buttons_released(kind.press_bit());
     }
 
     /// The shell's word that buttons `bits` (as [`Presenter::pointer_aux`]
@@ -231,8 +241,19 @@ impl<D: DataSource> Presenter<D> {
     pub fn buttons_released(&mut self, bits: u32) {
         self.pressed &= !bits;
         self.pointers.cancelled &= !bits;
-        if bits & 1 != 0 {
+        if self
+            .agent_contact
+            .kind()
+            .is_some_and(|k| bits & k.press_bit() != 0)
+        {
             self.agent_contact = crate::agent::contact::AgentContact::None;
+        }
+        if bits & pointer::PRIMARY_BUTTONS != 0
+            && !self.touching
+            && self.pressed & pointer::DIRECT_BUTTONS == 0
+        {
+            self.pointers
+                .clear_page_down(self.pointers.fingers.is_empty());
         }
     }
 
@@ -242,22 +263,21 @@ impl<D: DataSource> Presenter<D> {
     /// scroll, a field or a hosted view takes a touch that is still down,
     /// and no up follows it here ([`Presenter::set_touching`] says when the
     /// finger lifts).
-    pub fn reader_touch(
+    pub fn reader_touch_device(
         &mut self,
         action: i32,
-        x: f32,
-        y: f32,
-        now: f64,
-        at: f64,
+        (x, y): (f32, f32),
+        device: &'static str,
+        (now, at): (f64, f64),
     ) -> Result<(), String> {
-        self.reader_touch_with_crossing(action, x, y, (now, at), None)
+        self.reader_touch_with_crossing(action, (x, y), device, (now, at), None)
     }
 
     pub(crate) fn reader_touch_with_crossing(
         &mut self,
         action: i32,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
+        device: &'static str,
         (now, at): (f64, f64),
         crossing: Option<i32>,
     ) -> Result<(), String> {
@@ -273,7 +293,8 @@ impl<D: DataSource> Presenter<D> {
                         }
                     }
                 }
-                self.pointer_down_at(x, y, now, at).map(|_| ())
+                self.pointer_down_counted(x, y, now, at, (1, device))
+                    .map(|_| ())
             }
             1 => {
                 self.reader.lifting_touch = true;
@@ -291,8 +312,11 @@ impl<D: DataSource> Presenter<D> {
                 Ok(())
             }
             _ => {
-                self.pointer_released();
-                self.pointer_cancel(now)
+                let bits = self.pointer_kind.press_bit()
+                    | self.contact_owner().map_or(0, PointerKind::press_bit);
+                let r = self.pointer_cancel(now);
+                self.buttons_released(bits);
+                r
             }
         }
     }
@@ -321,6 +345,9 @@ impl<D: DataSource> Presenter<D> {
     /// replacement was waiting, and so wants a turn.
     pub fn set_touching(&mut self, on: bool) -> bool {
         self.touching = on;
+        if !on && self.pressed & pointer::DIRECT_BUTTONS == 0 {
+            self.pointers.clear_page_down(true);
+        }
         let freed = !on && self.host.end_drag_layers();
         if freed {
             self.dirty = true;

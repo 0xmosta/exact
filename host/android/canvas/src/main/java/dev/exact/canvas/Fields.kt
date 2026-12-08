@@ -863,7 +863,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
     private var state = NONE
     private var target: Field? = null
-    private val held = ArrayList<MotionEvent>()
+    private val held = ArrayList<Pair<MotionEvent, Boolean?>>()
     /** The touch being held or routed, counted: an answer for one that ended is not taken for the next. */
     var serial = 0
         private set
@@ -887,7 +887,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
      * A touch event of the reader's view: whether it is a field's to have, so that exact2 does not hear it. A down in
      * a field's box is held, with what follows it, until exact2 says what is under it ([under]).
      */
-    fun touch(e: MotionEvent): Boolean {
+    fun touch(e: MotionEvent, primary: Boolean? = null): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             drop()
             val f = at(e.x, e.y) ?: return false
@@ -895,11 +895,11 @@ internal class Fields(context: Context) : FrameLayout(context) {
             keeps = false
             target = f
             state = HOLDING
-            held.add(MotionEvent.obtain(e))
+            held.add(MotionEvent.obtain(e) to primary)
             return true
         }
         when (state) {
-            HOLDING -> held.add(MotionEvent.obtain(e))
+            HOLDING -> held.add(MotionEvent.obtain(e) to primary)
             OWNED -> {
                 send(e)
                 if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) { state = NONE; target = null }
@@ -927,13 +927,14 @@ internal class Fields(context: Context) : FrameLayout(context) {
             Exact.fieldInput(f.id, f.generation, 1)
         } else { state = NONE; target = null }
         var scrolled = false
-        for ((k, e) in events.withIndex()) {
+        for ((k, item) in events.withIndex()) {
+            val (e, primary) = item
             scrolled = scrolled || (k > 0 && scrolls())
             if (scrolled) { e.recycle(); continue }
             if (own) {
                 send(e)
                 if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) { state = NONE; target = null }
-            } else view?.fingers?.relay(e)
+            } else view?.fingers?.relay(e, primary)
             e.recycle()
         }
         return own
@@ -956,7 +957,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     private fun drop() {
-        for (e in held) e.recycle()
+        for ((e, _) in held) e.recycle()
         held.clear()
         state = NONE; target = null
     }

@@ -6,31 +6,47 @@
 
 #[cfg(target_os = "android")]
 use super::{CanvasHost, Section};
-use crate::presenter::{PointerKind, Presenter};
+use crate::presenter::{pointer, PointerKind, Presenter};
 use exact_runner::DataSource;
 
+/// High bits on Android's `tool` carry arrival-time `isPrimary` (bit 8 known, bit 9 primary).
+pub(crate) fn decode_tool(tool: i32) -> (i32, Option<bool>) {
+    (
+        tool & 0xff,
+        (tool & 0x100 != 0).then_some(tool & 0x200 != 0),
+    )
+}
+
+#[cfg(target_os = "android")]
 pub(super) fn pointer_kind(tool: i32) -> PointerKind {
-    match tool {
-        3 => PointerKind::Mouse,
-        2 | 4 => PointerKind::Pen,
-        _ => PointerKind::Touch,
-    }
+    pointer::tool_device(decode_tool(tool).0).unwrap_or(PointerKind::Touch)
 }
 
 /// Translate one Android touch sample (physical pixels and Android's tool type)
-/// into presenter input: 0 down, 1 up, 2 move, 3 cancel, 4 long press.
-pub(super) fn deliver_touch<D: DataSource>(
+/// into presenter input: 0 down, 1 up, 2 move, 3 cancel, 4 long press,
+/// 6 stylus hover, 7 stylus proximity exit.
+pub(crate) fn deliver_touch<D: DataSource>(
     p: &mut Presenter<D>,
     scale: f32,
     action: i32,
     point: (f32, f32),
     tool: i32,
-    (now, at): (f64, f64),
+    (now, at, at_ns): (f64, f64, i64),
     crossing: Option<i32>,
 ) -> ((f32, f32), Result<(), String>) {
     debug_assert!(scale.is_finite() && scale > 0.0);
-    p.set_pointer_kind(pointer_kind(tool));
+    let (raw, primary) = decode_tool(tool);
+    let kind = pointer::tool_device(raw);
     let (x, y) = (point.0 / scale, point.1 / scale);
+    if kind == Some(PointerKind::Pen) {
+        p.pointers.android_pen_sample(action, at_ns);
+    }
+    if matches!(action, 6 | 7) {
+        debug_assert_eq!(kind, Some(PointerKind::Pen));
+        return ((x, y), p.pen_hover((action == 6).then_some((x, y)), now));
+    }
+    p.set_pointer_kind(kind.unwrap_or(PointerKind::Touch));
+    p.pointers.down_primary = (action == 0).then_some(primary).flatten();
     let r = if matches!(action, 1 | 2) {
         p.transform_finger((u64::MAX, (x, y)), None, action, now, at)
     } else {
@@ -40,9 +56,16 @@ pub(super) fn deliver_touch<D: DataSource>(
         if took {
             Ok(())
         } else {
-            p.reader_touch_with_crossing(action, x, y, (now, at), crossing.filter(|_| tool != 3))
+            p.reader_touch_with_crossing(
+                action,
+                (x, y),
+                pointer::tool_label(raw),
+                (now, at),
+                crossing.filter(|_| raw != 3),
+            )
         }
     });
+    p.pointers.down_primary = None;
     ((x, y), r)
 }
 
@@ -104,6 +127,22 @@ impl<D: DataSource + Default> CanvasHost<D> {
         crossing: i32,
     ) -> Option<[i32; 4]> {
         let _s = Section::begin(c"exact touch");
+        if matches!(action, 6 | 7) {
+            let now = self.now();
+            let (_, result) = deliver_touch(
+                &mut self.p,
+                self.scale,
+                action,
+                (x, y),
+                tool,
+                (now, now, at_ns),
+                None,
+            );
+            if let Err(error) = result {
+                self.p.host_mut().log(error);
+            }
+            return None;
+        }
         if action == 5 {
             let now = self.now();
             let at = self.input_clock.android(false, at_ns, now);
@@ -122,11 +161,22 @@ impl<D: DataSource + Default> CanvasHost<D> {
             self.lead = false;
             self.travel.stopped();
         }
+        if action == 0 {
+            self.p.pointers.other_fingers.clear();
+        }
         let now = self.now();
         let at = self.input_clock.android(action == 0, at_ns, now);
         let scale = self.scale;
         let ((x, y), r) = self.p.person_if(now, action != 3, |p| {
-            deliver_touch(p, scale, action, (x, y), tool, (now, at), Some(crossing))
+            deliver_touch(
+                p,
+                scale,
+                action,
+                (x, y),
+                tool,
+                (now, at, at_ns),
+                Some(crossing),
+            )
         });
         self.touched(action, x, y, now, r);
         if waited {
@@ -175,39 +225,43 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The reader waits on what a second finger makes of the touch.
         let waited = action == 0 || self.p.waits_on_pair();
         let now = self.now();
+        let (raw, is_primary) = decode_tool(tool);
+        let kind = pointer::tool_device(raw).unwrap_or(PointerKind::Touch);
         let scale = self.scale;
-        let event = self.input_clock.android(false, at_ns, now);
+        let mut routed = false;
         let (took_force, cancel_primary) = self.p.person_if(now, action != 3, |p| {
             let taken = p.canvas_finger(id, action, x / scale, y / scale, now);
             if taken {
                 return (false, false);
             }
             let pos = (x / scale, y / scale);
-            let id = id as u64;
+            let event = self.input_clock.android(false, at_ns, now);
+            let fid = id as u64;
             let own = u64::try_from(peer).unwrap_or(u64::MAX);
             let first = (own, (primary.0 / scale, primary.1 / scale));
             let peer = primary.0.is_finite().then_some(first);
-            let result = if action == 0 && tool != 1 {
+            let result = if action == 0 && raw != 1 {
                 Ok(p.tracking_transform_pinch())
             } else {
-                p.transform_finger((id, pos), peer, action, now, event)
+                p.transform_finger((fid, pos), peer, action, now, event)
                     .and_then(|took| {
                         if !took && action == 0 && peer.is_some_and(|p| p.0 == u64::MAX) {
-                            p.begin_transform_pinch(first, id, pos, event)
+                            p.begin_transform_pinch(first, fid, pos, event)
                         } else {
                             Ok(took)
                         }
                     })
             };
-            let tool_kind = match tool {
-                3 => PointerKind::Mouse,
-                2 | 4 => PointerKind::Pen,
-                _ => PointerKind::Touch,
-            };
             match result {
                 Ok(false) => {
-                    let took = crate::presenter::pointer::finger(
-                        p, id as i32, action, pos.0, pos.1, tool_kind, now,
+                    routed = true;
+                    let took = pointer::android_finger(
+                        p,
+                        id,
+                        action,
+                        pos,
+                        (kind, is_primary),
+                        (now, at_ns),
                     );
                     if took {
                         (action != 2, false)
@@ -229,6 +283,11 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if cancel_primary {
             self.touch(3, x, y, 0, -1, 0);
         }
+        if !routed && action == 0 && kind != PointerKind::Mouse {
+            self.p.pointers.other_fingers.insert(id, kind);
+        } else if !routed && matches!(action, 1 | 3) {
+            self.p.pointers.other_fingers.remove(&id);
+        }
         if waited {
             self.p.note_pair(self.scale);
         }
@@ -243,7 +302,6 @@ impl<D: DataSource + Default> CanvasHost<D> {
 
 #[cfg(test)]
 mod tests {
-    use super::deliver_touch;
     use crate::presenter::top::SurfacePainter;
     use crate::presenter::{PainterChoice, PointerKind, Presenter};
     use std::path::PathBuf;
@@ -285,6 +343,162 @@ mod tests {
             .and_then(|v| v.as_str())
             .expect("string slot")
             .to_string()
+    }
+
+    fn deliver_touch(
+        p: &mut Presenter<()>,
+        scale: f32,
+        action: i32,
+        point: (f32, f32),
+        tool: i32,
+        (now, at): (f64, f64),
+        crossing: Option<i32>,
+    ) -> ((f32, f32), Result<(), String>) {
+        super::deliver_touch(p, scale, action, point, tool, (now, at, -1), crossing)
+    }
+
+    #[test]
+    fn a_stylus_contact_lifts_without_hover_and_proximity_can_enter_and_leave() {
+        let source = r#"component App
+  state log = ""
+  action hover(over: bool)
+    log = `${log}h(${over});`
+  action press(e: MouseEvent)
+    log = `${log}p(${e.pointerType});`
+  view
+    button "Pad" width=100 height=100 hover=hover press=press
+"#;
+        let scale = 2.;
+        let mut p = boot(source, scale, true);
+        let sample = |p: &mut Presenter<()>, action, now| {
+            deliver_touch(p, scale, action, (50., 50.), 2, (now, now), None)
+                .1
+                .unwrap();
+        };
+        sample(&mut p, 0, 1.);
+        sample(&mut p, 2, 2.);
+        sample(&mut p, 1, 3.);
+        assert_eq!(slot_str(&p, "log"), "p(pen);");
+        sample(&mut p, 6, 4.);
+        sample(&mut p, 6, 5.);
+        assert_eq!(slot_str(&p, "log"), "p(pen);h(true);");
+        sample(&mut p, 7, 6.);
+        p.follow_pointer();
+        assert_eq!(slot_str(&p, "log"), "p(pen);h(true);h(false);");
+    }
+
+    #[test]
+    fn android_stylus_proximity_keeps_one_pointer_id_through_contact() {
+        let source = r#"component App
+  state log = ""
+  action down(e: PointerEvent)
+    log = `${log}d(${e.pointerType}#${e.pointerId});`
+  action up(e: PointerEvent)
+    log = `${log}u(${e.pointerType}#${e.pointerId});`
+  action move(e: PointerEvent)
+    log = `${log}m(${e.pointerType}#${e.pointerId});`
+  view
+    box width=100 height=100 pointerdown=down pointerup=up pointermove=move
+"#;
+        let mut p = boot(source, 1., true);
+        // Android gives the hover exit and touchdown one sample time even if
+        // the presenter handles them at different times.
+        for (now, (tool, action, at_ns)) in [
+            (1, 0, 1_000_000),
+            (1, 1, 2_000_000),
+            (2, 6, 3_000_000),
+            (2, 7, 4_000_000),
+            (2, 0, 4_000_000),
+            (2, 1, 5_000_000),
+            (2, 6, 6_000_000),
+            (2, 7, 7_000_000),
+            (2, 6, 8_000_000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = now as f64 + 1.;
+            super::deliver_touch(
+                &mut p,
+                1.,
+                action,
+                (50., 50.),
+                tool,
+                (now, now, at_ns),
+                None,
+            )
+            .1
+            .unwrap();
+        }
+        assert_eq!(
+            slot_str(&p, "log"),
+            "d(touch#2);u(touch#2);m(pen#3);d(pen#3);u(pen#3);m(pen#3);m(pen#4);"
+        );
+    }
+
+    #[test]
+    fn android_stylus_keeps_its_hover_id_when_a_finger_is_held() {
+        use crate::presenter::{pointer, PointerKind};
+
+        let mut p = boot(
+            r#"component App
+  state log = ""
+  action down(e: PointerEvent)
+    log = `${log}d(${e.pointerType}#${e.pointerId});`
+  action up(e: PointerEvent)
+    log = `${log}u(${e.pointerType}#${e.pointerId});`
+  action move(e: PointerEvent)
+    log = `${log}m(${e.pointerType}#${e.pointerId});`
+  view
+    box width=100 height=100 pointerdown=down pointerup=up pointermove=move
+"#,
+            1.,
+            true,
+        );
+        for (now, (tool, action, at_ns)) in
+            [(2, 6, 1_000_000), (1, 0, 2_000_000), (2, 7, 3_000_000)]
+                .into_iter()
+                .enumerate()
+        {
+            let now = now as f64 + 1.;
+            super::deliver_touch(
+                &mut p,
+                1.,
+                action,
+                (50., 50.),
+                tool,
+                (now, now, at_ns),
+                None,
+            )
+            .1
+            .unwrap();
+        }
+        assert!(pointer::android_finger(
+            &mut p,
+            7,
+            0,
+            (25., 25.),
+            (PointerKind::Pen, Some(true)),
+            (4., 3_000_000),
+        ));
+        assert!(pointer::android_finger(
+            &mut p,
+            7,
+            1,
+            (25., 25.),
+            (PointerKind::Pen, None),
+            (5., 4_000_000),
+        ));
+        super::deliver_touch(&mut p, 1., 6, (25., 25.), 2, (6., 6., 4_000_000), None)
+            .1
+            .unwrap();
+        super::deliver_touch(&mut p, 1., 1, (50., 50.), 1, (7., 7., 5_000_000), None)
+            .1
+            .unwrap();
+        assert_eq!(
+            slot_str(&p, "log"),
+            "m(pen#2);d(touch#3);d(pen#2);u(pen#2);m(pen#2);u(touch#3);"
+        );
     }
 
     fn view_id(p: &Presenter<()>, test_id: &str) -> u32 {
@@ -559,5 +773,97 @@ mod tests {
         .unwrap();
         assert_eq!(reply["tapped"], pad, "{reply}");
         assert_eq!(slot_str(&p, "at"), "held 30,20");
+    }
+
+    #[test]
+    fn android_touch_reports_pointer_type_and_detail_one() {
+        let source = r##"component App
+  state log = ""
+  action pressed(e: MouseEvent)
+    log = `${log}${e.detail}:${e.pointerType};`
+  view
+    main width="100%" height="100%"
+      button "Hit" press=pressed testId="btn" width=200 height=80
+"##;
+        let scale = 2.0_f32;
+        let mut p = boot(source, scale, true);
+        let (x, y, w, h) = p.rect_of(view_id(&p, "btn")).unwrap();
+        let px = ((x + w / 2.) * scale, (y + h / 2.) * scale);
+        // Tool 1 = finger (touch), tool 2 = stylus (pen), tool 3 = mouse, tool 0 = unknown ("").
+        for (i, tool) in [1, 2, 3, 0].into_iter().enumerate() {
+            let t = i as f64 * 100.;
+            deliver_touch(&mut p, scale, 0, px, tool, (t, t), None)
+                .1
+                .unwrap();
+            deliver_touch(&mut p, scale, 1, px, tool, (t + 10., t + 10.), None)
+                .1
+                .unwrap();
+        }
+        assert_eq!(slot_str(&p, "log"), "1:touch;1:pen;1:mouse;1:;");
+    }
+
+    #[test]
+    fn android_tool_arrival_primary_bits_override_later_bar_changes() {
+        let source = r#"component App
+  state seen = ""
+  action note(tag: string, e: PointerEvent)
+    seen = `${seen} ${tag}:${e.pointerType}=${e.isPrimary}`
+  view
+    column width=400 height=300
+      box pointerdown=note("d") pointermove=note("m") pointerup=note("u") testId="pad" width=200 height=120
+      box testId="bg" width=200 height=120
+"#;
+        let mut p = boot(source, 1.0, true);
+        let primary_finger = 1 | 0x100 | 0x200;
+        let secondary_finger = 1 | 0x100;
+        // Bar hold arrived after the queued page down: arrival-time primary bit still yields true.
+        p.bar_tool(crate::presenter::bars::TOP, 0, (20., 20.), 1, 1.);
+        deliver_touch(&mut p, 1., 0, (50., 50.), primary_finger, (2., 2.), None)
+            .1
+            .unwrap();
+        deliver_touch(&mut p, 1., 2, (60., 50.), 1, (3., 3.), None)
+            .1
+            .unwrap();
+        deliver_touch(&mut p, 1., 1, (60., 50.), 1, (4., 4.), None)
+            .1
+            .unwrap();
+        // Bar lifted before the queued secondary page down replayed: arrival-time secondary bit yields false.
+        p.bar_tool(crate::presenter::bars::TOP, 1, (20., 20.), 1, 5.);
+        deliver_touch(&mut p, 1., 0, (50., 50.), secondary_finger, (6., 6.), None)
+            .1
+            .unwrap();
+        deliver_touch(&mut p, 1., 1, (50., 50.), 1, (7., 7.), None)
+            .1
+            .unwrap();
+        // Unhandled down on `bg` with primary bit must clear `down_primary` before the next secondary contact.
+        deliver_touch(&mut p, 1., 0, (50., 180.), primary_finger, (8., 8.), None)
+            .1
+            .unwrap();
+        assert!(p.pointers.down_primary.is_none());
+        assert!(crate::presenter::pointer::finger(
+            &mut p,
+            1,
+            0,
+            50.,
+            50.,
+            crate::presenter::PointerKind::Touch,
+            9.
+        ));
+        assert!(crate::presenter::pointer::finger(
+            &mut p,
+            1,
+            1,
+            50.,
+            50.,
+            crate::presenter::PointerKind::Touch,
+            10.
+        ));
+        deliver_touch(&mut p, 1., 1, (50., 180.), 1, (11., 11.), None)
+            .1
+            .unwrap();
+        assert_eq!(
+            slot_str(&p, "seen"),
+            " d:touch=true m:touch=true u:touch=true d:touch=false u:touch=false d:touch=false u:touch=false"
+        );
     }
 }

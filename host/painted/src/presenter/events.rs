@@ -1061,6 +1061,7 @@ impl<D: DataSource> Presenter<D> {
     /// projected center, as a mouse moved there — never a press.
     pub fn hover(&mut self, id: ViewId) -> Result<String, String> {
         let (x, y) = self.pointer_target(id, None)?;
+        self.set_pointer_kind(PointerKind::Mouse);
         self.set_pointer(Some((x, y)));
         if let Some(error) = self.hover_at(Some((x, y)), self.host.now()) {
             return Err(error);
@@ -1154,7 +1155,7 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// An explicit mouse click; ordinary agent taps remain fingers.
+    /// An explicit mouse click, including on hosts whose ordinary tap uses touch.
     pub(crate) fn mouse_click(
         &mut self,
         id: ViewId,
@@ -1173,21 +1174,24 @@ impl<D: DataSource> Presenter<D> {
             return Err(format!("view {id} does not carry canvas {kind} input"));
         }
         let now = self.host.now();
-        self.set_pointer(Some((x, y)));
-        self.pointer_move(x, y, now)?;
-        if secondary {
-            self.pointer_aux(2, true, x, y, now);
-            self.pointer_aux(2, false, x, y, now);
-            if self.desktop_overlays() {
-                self.agent_contextmenu_at((x, y))?;
+        self.with_pointer(PointerKind::Mouse, |p| -> Result<(), String> {
+            p.set_pointer(Some((x, y)));
+            p.pointer_move(x, y, now)?;
+            if secondary {
+                p.pointer_aux(2, true, x, y, now);
+                p.pointer_aux(2, false, x, y, now);
+                if p.desktop_overlays() {
+                    p.agent_contextmenu_at((x, y))?;
+                }
+            } else {
+                // The click lifts whatever its down did, so no press is left held.
+                let down = p.pointer_down(x, y, now);
+                let up = p.pointer_up(x, y, now);
+                down?;
+                up?;
             }
-        } else {
-            // The click lifts whatever its down did, so no press is left held.
-            let down = self.pointer_down(x, y, now);
-            let up = self.pointer_up(x, y, now);
-            down?;
-            up?;
-        }
+            Ok(())
+        })?;
         Ok(format!(
             "{{\"tapped\":{id},\"{kind}\":true,\"at\":[{},{}],\"delivery\":\"presenter\"}}",
             num(r2(x)),

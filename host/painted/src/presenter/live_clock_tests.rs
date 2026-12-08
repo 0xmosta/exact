@@ -557,7 +557,7 @@ fn retained_input_clock_runs_due_timer_before_action_and_arms_from_input() {
     );
     assert_eq!(
         p.host
-            .dispatch_retained(key, &binding, exact_plan::EventKind::Press, None),
+            .dispatch_retained(key, &binding, exact_runner::Event::Press, None),
         Ok(true)
     );
     assert_eq!(p.host.runner().slot("fired"), Some(&Value::Number(1.)));
@@ -695,7 +695,7 @@ fn retained_input_clock_keeps_live_release_time_and_coalesces_missed_beats() {
         p.host.dispatch_retained(
             key,
             &binding,
-            exact_plan::EventKind::Swiperight,
+            exact_runner::Event::Swiperight,
             Some(held.token)
         ),
         Ok(true)

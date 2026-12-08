@@ -1269,7 +1269,8 @@ impl<D: DataSource> Presenter<D> {
 
     /// A service acts on node `id` of the tree last told ([`act`]):
     /// whether anything took it. A press is the presenter's own, at the
-    /// node's middle, as the agent's `tap` is; a held press opens the
+    /// node's middle, as the agent's `tap` is, with `detail` 0, `pointerType`
+    /// `""`, and `(0, 0)` (LLP 1021 D2); a held press opens the
     /// node's context menu, as a finger held on it does; a scroller scrolls
     /// by what it shows, less a little kept in view; a range steps, or is
     /// set to `value`, and a drawn slider or spin button steps by its
@@ -1296,7 +1297,7 @@ impl<D: DataSource> Presenter<D> {
                 self.access_menu_scroll(action == act::FORWARD)
             }
             (act::CLICK, _) if node.flags & flag::CLICK != 0 && live(self) => {
-                let done = self.tap(node.view);
+                let done = self.tap_as(node.view, None, false);
                 if let Err(e) = &done {
                     self.host.log(format!("accessibility: press: {e}"));
                 }

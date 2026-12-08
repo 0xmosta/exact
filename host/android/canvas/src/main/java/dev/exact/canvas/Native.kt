@@ -236,21 +236,22 @@ object Native {
      * its fling. A scroller the reader knew that is not among them is gone. */
     @JvmStatic external fun scrollers(): IntArray?
     /** A touch (0 down, 1 up, 2 move, 3 cancel) at the view's pixels, and what touched: the event's tool type
-     * ([android.view.MotionEvent.getToolType]). A finger is reported to the app as a touch that hovers nothing and
-     * leaves no focus ring, a mouse as a mouse (LLP 1115.001 D7.4). Action 4 is no new touch: the one that is down
-     * has been held still for the system's long-press time ([android.view.ViewConfiguration.getLongPressTimeout]).
-     * A node with `draggable` nearer than any menu asks for its drag (request kind 23, LLP 1094.000 D7); else what
-     * names a context menu there opens it (D10), and a move past the touch slop then lifts the node's drag. That touch
-     * presses nothing when it lifts. [at] is the event time in uptime nanoseconds, or -1 for a reader action. A shared list release returns its
-     * id, offset speed in px/s and the x/y coefficients mapping view velocity to list velocity. The last
-     * three words are float bits. Every other touch returns null. */
-    /** A move's [crossing] carries its physical direction, plus bit 4 for a tie or unordered axes.
+     * ([android.view.MotionEvent.getToolType]), with bit 8 (`0x100`) on down marking an arrival-time `isPrimary` bit
+     * at bit 9 (`0x200`). A finger is reported to the app as a touch that hovers nothing and leaves no focus ring, a
+     * mouse as a mouse (LLP 1115.001 D7.4). Action 4 is no new touch: the one that is down has been held still for the
+     * system's long-press time ([android.view.ViewConfiguration.getLongPressTimeout]). A node with `draggable` nearer
+     * than any menu asks for its drag (request kind 23, LLP 1094.000 D7); else what names a context menu there opens
+     * it (D10), and a move past the touch slop then lifts the node's drag. That touch presses nothing when it lifts.
+     * Actions 6 and 7 report stylus proximity movement and exit. [at] is the event time in uptime nanoseconds, or -1
+     * for a reader action. A shared list release returns its id, offset speed in px/s and the x/y coefficients mapping
+     * view velocity to list velocity. The last three words are float bits. Every other touch returns null.
+     * A move's [crossing] carries its physical direction, plus bit 4 for a tie or unordered axes.
      * Bit 5 alone marks slop crossed without an owner. Zero marks an ordinary sample. */
     @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
-     * [id] ([android.view.MotionEvent.getPointerId]). The canvas holding the touch takes it where it lands on that
-     * canvas. [peer] is another finger down and ([peerX], [peerY]) where it was at the same sample: -1 the touch's own,
-     * NaN none. A transform binding takes both positions from this event while both fingers are down. */
+     * [id] ([android.view.MotionEvent.getPointerId]); [tool] carries the same low-byte tool type and down primary bits
+     * as [touch]. The canvas holding the touch takes it where it lands; [peer] is another finger down and ([peerX],
+     * [peerY]) where it was at the same sample (-1 the touch's own, NaN none) for paired transform bindings. */
     @JvmStatic external fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float)
     /** After a finger's down, or a touch or finger while the reader waits on a pair on a transform: what exact2 made of
      * the pair, once, or null while it is undecided (`Presenter::note_pair`). Each way the pair ends is told, at the
@@ -270,7 +271,7 @@ object Native {
      * window's own top left; the system dismissed the window (8: a tap outside a menu, Back, Escape); the reader
      * could not make it (9); a key (16 Enter, 17 Tab, 18 Shift+Tab, 19 to 22 the arrows up, down, left and right, 23
      * Space). What is said of a surface that is no longer the one open is dropped. */
-    @JvmStatic external fun surface(serial: Int, what: Int, x: Float, y: Float)
+    @JvmStatic external fun surface(serial: Int, what: Int, x: Float, y: Float, tool: Int)
     /** What exact2 tells the reader of its bars ([Bars], LLP 1115.001 D11), when that is not what this last returned
      * (else null): a route's header as Material's top app bar and the navigation root's tablist as its navigation
      * bar, each painted by exact2 and shown over the page. A count, then for each bar which it is (1 the top app
@@ -278,10 +279,10 @@ object Native {
      * many: its picture, an op stream of its own, whole. A bar a statement leaves out is gone. Taken with each
      * stream, so a bar and the page under it change in one frame. */
     @JvmStatic external fun bars(): IntArray?
-    /** What happened in bar [which] (1 the top app bar, 2 the navigation bar), on the host's thread: a touch ([what]
-     * 0 down, 1 up, 2 move, 3 cancel) at ([x], [y]), pixels from the bar's own top left. exact2 knows what is
-     * there: the Up arrow goes Back, a header's button and a destination are pressed. */
-    @JvmStatic external fun bar(which: Int, what: Int, x: Float, y: Float)
+    /** What happened in bar [which] (1 top, 2 bottom), on the host's thread: a touch ([what] 0 down, 1 up, 2 move,
+     * 3 cancel) at ([x], [y]) px, with `MotionEvent` tool type on down/up and active-tool mask (1 touch, 2 pen, 4 mouse;
+     * 0 unset) on moves/pointer changes. exact2 handles Up, header buttons, and tabs. */
+    @JvmStatic external fun bar(which: Int, what: Int, x: Float, y: Float, tool: Int)
     /** What exact2 tells the reader of the accessibility tree ([Access], LLP 1115.001 D13), when that is not what
      * this last returned (else null). Called only while an accessibility service is on; exact2 builds nothing
      * otherwise. [again]: the reader holds nothing of the tree (it was made again, or a service was just turned on)

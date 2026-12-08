@@ -2914,7 +2914,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one frame record (the action takes it or leaves it) | on an `iframe`: `currententrychange`, `navigatesuccess` and `navigateerror` (`FrameNavigation`), `capture` (`FrameCapture`), `download` (`FrameDownload`), `newwindow` (`FrameNewWindow`) and `userpromptopened` (`FrameUserPrompt`) |
 | Zero or one `MIDIMessageEvent` (the action takes it or leaves it) | `midimessage`, on an element with `midiinputs=` ([MIDI](#midi-exactmidi-sendmidi-midimessage)) |
 | Zero or one `KeyboardGeometryEvent` (the action takes it or leaves it) | `keyboardgeometrychange`, on the root `main`: `height` (number), the committed resting overlap `exactViewport().keyboardHeight` now holds, in logical points (iOS, Android API 31+, web; macOS, desktop Linux, Windows and tvOS emit none outside `keyboard height`) |
-| Zero or one `MouseEvent` (the action takes it or leaves it) | `press`: `shiftKey`, `ctrlKey`, `altKey`, `metaKey`, `clientX` and `clientY` (the point in viewport CSS px), `detail` (click count) and `pointerType` (`mouse`, `pen`, `touch`, or `""` when unknown). A keyboard, scripted, or assistive activation without a pointer has `detail == 0`, `pointerType == ""` and a point at 0, 0. Both web targets report the click count and device, including on presses replayed during page activation, where the point is 0, 0. macOS and iOS report them from the click or touch that made the press: on a node, an inline run, an SVG element, a native button, a checkbox or, on macOS, a switch, sidebar row or native list row (checkboxes, macOS switches, iOS SVG elements and custom iOS alert openers stay at 0, 0); the agent's tap reports `1` and `mouse` (macOS) or `touch` (iOS), `0` and `""` on a macOS sidebar row or standard iOS grouped list row (at 0, 0 with no modifiers) and on what it paints for a platform control pressed with no click or touch (`NSMenu`/`UIMenu` rows, iOS pull-down openers, and what iOS's bars show as their own: a route's or a sheet's header buttons, bottom toolbar buttons and root tabs), and `0` and `""` on tvOS. A press the platform hands with no click or touch reports `0` and `""`: a key's, VoiceOver's, the tvOS remote's Select, and those of native controls whose callback carries no event: on macOS, toolbar items, segmented controls, table headers, menu and status items, alert and sheet buttons and spring-loading; on iOS, `UIAction` menu items, pull-down menu openers, alert and action-sheet buttons, navigation and tab bar items, segmented controls, search scopes, grouped list detail buttons and non-touch row selections, swipe actions, switches and spring-loading (a touch on a standard iOS grouped list row reports `1`, `""`, where it lifted and the modifiers held). Other hosts currently report `1` and `""` for a pointer press (LLP 1021 D2). |
+| Zero or one `MouseEvent` (the action takes it or leaves it) | `press`: `shiftKey`, `ctrlKey`, `altKey`, `metaKey`, `clientX` and `clientY` (the point in viewport CSS px), `detail` (click count) and `pointerType` (`mouse`, `pen`, `touch`, or `""` when unknown). A keyboard, scripted, or assistive activation without a pointer has `detail == 0`, `pointerType == ""` and a point at 0, 0. Both web targets report the click count and device, including on presses replayed during page activation, where the point is 0, 0. macOS and iOS report them from the click or touch that made the press: on a node, an inline run, an SVG element, a native button, a checkbox or, on macOS, a switch, sidebar row or native list row (checkboxes, macOS switches, iOS SVG elements and custom iOS alert openers stay at 0, 0); the agent's tap reports `1` and `mouse` (macOS) or `touch` (iOS), `0` and `""` on a macOS sidebar row or standard iOS grouped list row (at 0, 0 with no modifiers) and on what it paints for a platform control pressed with no click or touch (`NSMenu`/`UIMenu` rows, iOS pull-down openers, and what iOS's bars show as their own: a route's or a sheet's header buttons, bottom toolbar buttons and root tabs), and `0` and `""` on tvOS. A press the platform hands with no click or touch reports `0` and `""`: a key's, VoiceOver's, the tvOS remote's Select, and those of native controls whose callback carries no event: on macOS, toolbar items, segmented controls, table headers, menu and status items, alert and sheet buttons and spring-loading; on iOS, `UIAction` menu items, pull-down menu openers, alert and action-sheet buttons, navigation and tab bar items, segmented controls, search scopes, grouped list detail buttons and non-touch row selections, swipe actions, switches and spring-loading (a touch on a standard iOS grouped list row reports `1`, `""`, where it lifted and the modifiers held). Linux and Windows count consecutive mouse clicks. The Linux window uses dispatch time when the input supplies no native timestamp, including on X11. Terminal clicks, Android pointer presses, and plain agent taps on the painted hosts report `1`. Windows' tray icons and menus report `pointerType == ""` (LLP 1021 D2). |
 | None | `enterpictureinpicture`, `leavepictureinpicture`, `beforeunload`, `cancel`, `close`, `scrollend`, `scrolldragstart`, `focus`, `blur`, `submit`, `load`, `dblclick`, `swipe`, `refresh`, `loadedmetadata`, `play`, `playing`, `pause`, `ended`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange`, `canplay`, `reachstart`, `reachend` |
 
 On text fields and textareas, `input` reports every edit. An `input` handler
@@ -2922,7 +2922,11 @@ should update raw draft state so live search, validation and button enablement
 follow typing. `change` reports a committed value: Enter or blur for a text
 field, the end of editing for a textarea. Its handler should normalize the
 draft. Use `submit` for explicit submission. Checkboxes, switches and selects
-use `change` when a value is chosen.
+use `change` when a value is chosen. On painted hosts, a checkbox's pointer
+press reports the point where the pointer lifted. In the terminal, pointer
+presses report viewport columns and rows. An addressed tap uses a cell where
+a click reaches the requested node. A covered node with no reachable cell
+refuses the tap.
 
 A dialog's `close=action` runs after dismissal and focus restoration on the web,
 macOS and iOS, whether an action, an invoker button or Escape closed it. It takes
@@ -3198,6 +3202,11 @@ anything from `press`, `pan`, `swipe`, `reorder` or scrolling (which remain
 single-pointer), so a drawing or multi-touch control surface sets
 `touch-action="none"`, as on the web, or a touch that scrolls is cancelled.
 
+On Android, a stylus that reports proximity can hover before contact and
+after release, including while a finger is down. When hover moves queue up,
+the last position is delivered before the next exit or contact change.
+Leaving proximity ends hover.
+
 A node removed while it holds a pointer hears nothing more of it, and no node
 takes its place: neither one rendered where it was nor the one under the
 pointer. For a drag that re-renders what it drags, such as a card moved
@@ -3227,10 +3236,10 @@ An action that takes one more parameter than the binding captures gets a
 | `buttons` | DOM's bits: 1 primary, a touch or a pen in contact; 2 secondary; 4 auxiliary; 8 back; 16 forward; 0 on `pointerup` and a hover |
 | `pressure` | 0 to 1: a pen's or a pressed touch's force where the platform measures one, else 0.5 while down and 0 while not |
 | `pointerType` | `mouse`, `pen` or `touch` |
-| `pointerId` | 1 for the mouse; a touch or pen has its own while down |
+| `pointerId` | 1 for the mouse. A touch or pen has its own while down. On Android a pen keeps its ID as it moves between hover and contact. |
 | `clientX`, `clientY` | The point from the viewport, CSS px: `frame()`'s space, so a hit test against `frame` needs no scroll bookkeeping (LLP 1094 D11) |
 | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` | The modifier keys held (a hardware keyboard's, on iPadOS) |
-| `isPrimary` | True for the mouse and for the first touch or pen of its type held in the window. A secondary contact stays secondary after the primary lifts. Both web targets, macOS, iOS and tvOS report it, with `false` on `contextmenu`. Hosts that do not report primary status treat each contact as primary (LLP 1005 §3). |
+| `isPrimary` | True for the mouse and for the first touch or pen of its type held in the window. A secondary contact stays secondary after the primary lifts. Both web targets, macOS, iOS, tvOS, Linux, Windows and Android report it, with `false` on `contextmenu`. Hosts that do not report primary status treat each contact as primary (LLP 1005 §3). |
 
 ```text
 action stroke(e: PointerEvent)

@@ -79,7 +79,7 @@ pub(crate) struct State {
     /// Hovered ports by owner and axis, with the one whose track takes the pointer.
     pub hovered: Vec<(exact_kernel::NodeKey, bool, bool)>,
     pub drag: Option<(exact_kernel::NodeKey, bool, f32)>,
-    pub pressed: bool,
+    pub pressed: Option<crate::presenter::PointerKind>,
     pub bars: Vec<Bar>,
     pub limits: BTreeMap<ViewId, f32>,
 }

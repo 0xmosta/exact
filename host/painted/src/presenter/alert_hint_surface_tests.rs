@@ -95,8 +95,8 @@ fn blur_mutating_shell_menu_rows_does_not_panic_and_resolves_by_key() {
         } else {
             let serial = p.surface().unwrap().serial;
             let (px, py) = (row_a.0 + row_a.2 / 2., row_a.1 + row_a.3 / 2.);
-            p.surface_event(serial, 0, px, py, 50.);
-            p.surface_event(serial, 1, px, py, 60.);
+            p.surface_tool(serial, 0, (px, py), 1, 50.);
+            p.surface_tool(serial, 1, (px, py), 1, 60.);
         }
         p.run_commands(|| ());
         p.frame();
@@ -686,8 +686,8 @@ fn a_select_inside_a_hint_chooses_an_option_and_keeps_the_hint_open() {
                 opt_b_rect.0 + opt_b_rect.2 / 2.,
                 opt_b_rect.1 + opt_b_rect.3 / 2.,
             );
-            p.surface_event(serial, 0, px, py, 80.);
-            p.surface_event(serial, 1, px, py, 90.);
+            p.surface_tool(serial, 0, (px, py), 1, 80.);
+            p.surface_tool(serial, 1, (px, py), 1, 90.);
         }
         p.run_commands(|| ());
         p.frame();
@@ -719,7 +719,7 @@ fn a_select_inside_a_hint_chooses_an_option_and_keeps_the_hint_open() {
         if host == "windowed" {
             click(&mut p, "in-tip", 220.);
             let serial = p.surface().unwrap().serial;
-            p.surface_event(serial, top::event::DISMISSED, 0., 0., 290.);
+            p.surface_tool(serial, top::event::DISMISSED, (0., 0.), 0, 290.);
             p.frame();
             assert!(
                 p.select_surface().is_none() && p.alert_roots() == vec![tip],
@@ -1006,8 +1006,8 @@ fn a_covered_invoker_a_nested_hint_toggle_and_a_detached_status_menu() {
             p.pointer_up(left + ax, top + ay, 350.).unwrap();
         } else {
             let serial = p.surface().unwrap().serial;
-            p.surface_event(serial, 0, ax, ay, 340.);
-            p.surface_event(serial, 1, ax, ay, 350.);
+            p.surface_tool(serial, 0, (ax, ay), 1, 340.);
+            p.surface_tool(serial, 1, (ax, ay), 1, 350.);
         }
         p.run_commands(|| ());
         p.frame();

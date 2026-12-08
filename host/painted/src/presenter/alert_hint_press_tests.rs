@@ -36,8 +36,8 @@ fn press_row(p: &mut Presenter<()>, host: &str, node: ViewId) {
         p.pointer_down(vx, vy, 500.).unwrap();
         p.pointer_up(vx, vy, 550.).unwrap();
     } else {
-        p.surface_event(serial, 0, x, y, 500.);
-        p.surface_event(serial, 1, x, y, 550.);
+        p.surface_tool(serial, 0, (x, y), 1, 500.);
+        p.surface_tool(serial, 1, (x, y), 1, 550.);
     }
     p.run_commands(|| ());
     p.frame();

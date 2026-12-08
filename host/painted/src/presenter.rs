@@ -207,6 +207,7 @@ pub use painter::SubmittedAppleFrame;
 pub use painter::{set_custom_painter, PainterChoice, PainterFactory, PainterInfo};
 pub(crate) use palette::reported_accent;
 pub use palette::{material, ContrastPalette, Material, Palette, ReaderPalette, MATERIAL_ROLES};
+pub use pointer::finger as secondary_pointer;
 pub use pointer::PointerKind;
 #[cfg(target_os = "android")]
 #[doc(hidden)]
@@ -260,7 +261,7 @@ pub struct Presenter<D: DataSource> {
     /// What is pressed as the shell delivered it, whatever became of its
     /// contact, by bit: 1 the primary button or first touch
     /// ([`Presenter::pointer_down`]); 2, 4, 8 and 16 `pointer_aux`'s; 32 and
-    /// 64 a touch on the shell's top and bottom bar ([`Presenter::bar_event`]).
+    /// 64 a touch on the shell's top and bottom bar ([`Presenter::bar_tool`]).
     pub(crate) pressed: u32,
     /// A touch is down on the shell's view, by its own word
     /// ([`Presenter::set_touching`]).
@@ -363,15 +364,15 @@ pub struct Presenter<D: DataSource> {
     hover_point: Option<(f32, f32)>,
     /// The node holding the pointer's `pointerdown` until it lifts.
     pointer_held: Option<exact_kernel::NodeKey>,
-    /// Where the last pointer press was, its `clientX`/`clientY` (LLP 1021 D2).
-    pub(crate) press_point: Option<(f32, f32)>,
+    /// The last pointer press: viewport point, click count and device (LLP 1021 D2).
+    pub(crate) press_point: Option<pointer::Press>,
     /// Bubbling path from `pointer_held` up for `pointerdown`/`pointerup`/`pointercancel`.
     pointer_path: Vec<exact_kernel::NodeKey>,
     /// During a pointer or wheel walk, defer retired-contact cancel until it ends.
     pointer_walking: bool,
     /// Held primary pointer buttons (DOM bits) and active multi-touch contacts (#3002).
     pointer_buttons: u8,
-    pointers: pointer::Contacts,
+    pub(crate) pointers: pointer::Contacts,
     pub(crate) pads: crate::surfaces::controls::PadRoute,
     pub(crate) control_bindings: BTreeMap<(u32, u32), crate::surfaces::ControlBinding>,
     pub(crate) control_contact: Option<(ViewId, f32, f32)>,

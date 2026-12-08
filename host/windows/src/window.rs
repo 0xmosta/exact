@@ -1200,9 +1200,10 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.serve_overdue::<DEVELOPMENT>(events) {
             return;
         }
-        let button_position = match &event {
-            WindowEvent::MouseInput { state, button, .. } => self.clicks.position(*state, *button),
-            _ => None,
+        use crate::clicks::ButtonSample;
+        let button_sample = match &event {
+            WindowEvent::MouseInput { state, button, .. } => self.clicks.message(*state, *button),
+            _ => ButtonSample::Absent,
         };
         let elapsed = self.now();
         let Some(p) = &mut self.presenter else { return };
@@ -1313,24 +1314,31 @@ impl<D: DataSource + Default + 'static> App<D> {
             WindowEvent::CursorLeft { .. } => {
                 self.tooltip.clear();
                 self.pointer_inside = false;
-                // Windows captures pressed buttons. Preserve the drag until its
-                // captured mouse-up, even outside the window; blur cancels it.
-                if self.buttons == 0 {
-                    let _ = p.pointer_lost(now);
-                }
+                // Windows captures pressed buttons. Preserve drags and active
+                // touchscreen/pen contacts until release; blur cancels them.
+                self.touches.cursor_left(p, self.buttons, now);
             }
-            WindowEvent::MouseInput { state, button, .. } => {
+            WindowEvent::MouseInput { state, button, .. } => 'mouse: {
                 self.tooltip.clear();
                 self.web.take_keyboard();
-                let (x, y) = if let Some((px, py)) = button_position {
-                    self.pointer = (px as f32 / self.scale as f32, py as f32 / self.scale as f32);
-                    self.pointer_inside = self.window.as_ref().is_some_and(|window| {
-                        let size = window.inner_size();
-                        px >= 0 && py >= 0 && (px as u32) < size.width && (py as u32) < size.height
-                    });
-                    self.pointer
-                } else {
-                    (x, y)
+                let ((x, y), time_ms) = match button_sample {
+                    ButtonSample::Native((px, py), time_ms) => {
+                        self.pointer =
+                            (px as f32 / self.scale as f32, py as f32 / self.scale as f32);
+                        self.pointer_inside = self.window.as_ref().is_some_and(|window| {
+                            let size = window.inner_size();
+                            px >= 0
+                                && py >= 0
+                                && (px as u32) < size.width
+                                && (py as u32) < size.height
+                        });
+                        (self.pointer, Some(time_ms))
+                    }
+                    ButtonSample::Absent => ((x, y), None),
+                    ButtonSample::Lost => {
+                        self.clicks.cancel_lost(p, &mut self.buttons, now);
+                        break 'mouse;
+                    }
                 };
                 let down = state == ElementState::Pressed;
                 p.set_pointer_kind(PointerKind::Mouse);
@@ -1349,6 +1357,9 @@ impl<D: DataSource + Default + 'static> App<D> {
                     _ => 0,
                 };
                 let released = !down && self.buttons & bit != 0;
+                if !down && !released {
+                    break 'mouse;
+                }
                 if down {
                     self.buttons |= bit;
                 } else {
@@ -1356,7 +1367,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                 }
                 let clicks = (button == MouseButton::Left && down).then(|| {
                     let at = (f64::from(x) * self.scale, f64::from(y) * self.scale);
-                    self.clicks.down(at, Instant::now())
+                    self.clicks.down(at, time_ms)
                 });
                 let buttons = self.buttons;
                 // A button is the person's act

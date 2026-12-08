@@ -152,7 +152,9 @@ impl<D: DataSource> Presenter<D> {
         if self.brush.scrollbars.drag.take().is_some() {
             self.dirty = true;
         }
-        self.brush.scrollbars.pressed = false;
+        if let Some(owner) = self.brush.scrollbars.pressed.take() {
+            self.pointers.cancelled |= self.pressed & owner.press_bit();
+        }
         // A wheel takes over a recognized UI gesture, leaving pending presses
         // and game pointer capture intact (LLP 1015.002, 1057.001 §6).
         if self.contact_canvas().is_none() && self.contact_has_gesture() {

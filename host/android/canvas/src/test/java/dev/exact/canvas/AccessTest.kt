@@ -636,7 +636,7 @@ class AccessTest {
         assertNull(queryNode(decorativeHatch, Access.HOST, reportIds = true, includeNotImportant = true)!!.viewIdResourceName)
 
         // A PopupWindow surface (no android.R.id.content in its rootView) still gates viewIdResourceName on FLAG_REPORT_VIEW_IDS.
-        val pane = Pane(activity, HashMap(), { _, _, _ -> }, null)
+        val pane = Pane(activity, HashMap(), { _, _, _, _ -> }, null)
         pane.access = Access(pane).also {
             it.told(Access.Told(statement(listOf(Said(1, 0, Access.OPTION, "Soup", flags = Access.CLICK, testId = "opt-soup")))))
         }

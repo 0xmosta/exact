@@ -19,9 +19,10 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         return try { send() } finally { driving = null }
     }
     internal val sequence get() = serial
+    private class Queued(val event: MotionEvent, val primary: Boolean?)
     private val module = ModuleContact { target, matrix -> view.natives?.transform(target, matrix) == true }
-    private val pending = ArrayDeque<MotionEvent>()
-    private val candidateEvents = ArrayList<MotionEvent>()
+    private val pending = ArrayDeque<Queued>()
+    private val candidateEvents = ArrayList<Queued>()
     private var candidate: View? = null
     private var originX = 0f
     private var originY = 0f
@@ -60,7 +61,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                 // Let queued pointers preempt the menu before sending the long-press action to the owner.
                 view.ask(downX, downY, tool) {
                     if (token == serial && !stopped) {
-                        if (pending.any { it.actionMasked == MotionEvent.ACTION_POINTER_DOWN }) {
+                        if (pending.any { it.event.actionMasked == MotionEvent.ACTION_POINTER_DOWN }) {
                             finishHold(null)
                         } else {
                             DragOut.held(downTime); view.forward(4, downX, downY, tool, -1L, at = -1L)
@@ -113,7 +114,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
 
     private fun finishHold(words: IntArray?) {
         waiting = false
-        val additional = pending.any { it.actionMasked == MotionEvent.ACTION_POINTER_DOWN }
+        val additional = pending.any { it.event.actionMasked == MotionEvent.ACTION_POINTER_DOWN }
         if (!additional && words != null && longPressesIn(words) != longPresses) {
             dropCandidate(); module.cancel(); hostedAxes = 0
             if (!TouchPolicy.decode(words[0]).arrange) endEngine() // A lifted reorder row still follows this contact.
@@ -143,7 +144,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         stopped = true; serial++; waiting = false
         view.textSelection.stop()
         hold(null)
-        for (e in pending) e.recycle()
+        for (q in pending) q.event.recycle()
         pending.clear(); dropCandidate(); module.clear(); hostedAxes = 0; policy = TouchPolicy.NONE; scrollsAlong = null; releaseInterception()
         if (field) view.fields?.cancel()
         if (engine) view.forward(3, downX, downY, tool, 0L, at = -1L)
@@ -164,19 +165,32 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         field = false; engine = false
     }
 
-    fun touch(e: MotionEvent): Boolean {
+    fun hover(e: MotionEvent): Boolean =
+        Exact.toolBit(e.getToolType(0)) == 2 && touch(e)
+
+    private fun enqueue(e: MotionEvent, primary: Boolean?) {
+        val last = pending.lastOrNull()?.event
+        if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE &&
+            last?.actionMasked == MotionEvent.ACTION_HOVER_MOVE && last.deviceId == e.deviceId) {
+            pending.removeLast().event.recycle()
+        }
+        pending.addLast(Queued(MotionEvent.obtain(e), primary))
+    }
+
+    fun touch(e: MotionEvent, arrivedPrimary: Boolean? = null): Boolean {
         if (stopped) return true
+        val isPrimary = arrivedPrimary ?: view.fingers.downPrimary(e)
         if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) hold(null)
         if (!view.started) {
-            if (pending.isNotEmpty() || e.actionMasked == MotionEvent.ACTION_DOWN) pending.addLast(MotionEvent.obtain(e))
+            if (pending.isNotEmpty() || e.actionMasked == MotionEvent.ACTION_DOWN) enqueue(e, isPrimary)
             if (pending.size > 240) {
-                for (held in pending) held.recycle()
+                for (held in pending) held.event.recycle()
                 pending.clear()
             }
             return true
         }
         if (waiting) {
-            pending.addLast(MotionEvent.obtain(e))
+            enqueue(e, isPrimary)
             // Abandon an unanswered hit with a definite recipient, including the field's held down.
             if (pending.size > 240) {
                 serial++; waiting = false; hold(null)
@@ -188,6 +202,20 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             }
             return true
         }
+        val hover = when (e.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> 6
+            MotionEvent.ACTION_HOVER_EXIT -> 7
+            else -> null
+        }
+        if (hover != null) {
+            val owner = view.owner
+            val (x, y, pen) = Triple(e.x, e.y, e.getToolType(0))
+            val at = e.sampleNanos(e.historySize)
+            if (owner == null) { Native.touch(hover, x, y, pen, at, 0); view.pump() }
+            else if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE) owner.hoverMove(x, y, pen, at)
+            else owner.touch(hover, x, y, pen, 0, at, null)
+            return true
+        }
         val down = e.actionMasked == MotionEvent.ACTION_DOWN
         if (down) {
             module.clear(); dropCandidate(); hostedAxes = 0; policy = TouchPolicy.NONE; hold(null); releaseInterception()
@@ -196,7 +224,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             engine = false; field = false; scrollsAlong = null
             view.fingers.began(e)
             val caughtFling = scrolling.touch(e)
-            field = !caughtFling && view.fields?.touch(e) == true
+            field = !caughtFling && view.fields?.touch(e, isPrimary) == true
             val token = ++serial
             val scrollToken = scrolling.serial
             val fieldToken = view.fields?.serial ?: 0
@@ -223,8 +251,8 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                         if (finger != null && candidate !== finger.target) candidate = null
                         originX = Float.fromBits(words[at + 10]); originY = Float.fromBits(words[at + 11])
                         if (candidate != null) {
-                            if (caughtFling) { engine = true; view.fingers.relay(first); hold(first) }
-                            candidateEvents.add(MotionEvent.obtain(first))
+                            if (caughtFling) { engine = true; view.fingers.relay(first, isPrimary); hold(first) }
+                            candidateEvents.add(Queued(MotionEvent.obtain(first), isPrimary))
                             if (!contextPending) admit()
                         }
                     }
@@ -241,13 +269,13 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             } else {
                 inlineReply = view.owner?.ask { Native.under(x, y, downTool) } ?: Native.under(x, y, downTool)
             }
-            if (token == serial && !stopped && !field && !caughtFling) { engine = true; view.fingers.relay(e) }
+            if (token == serial && !stopped && !field && !caughtFling) { engine = true; view.fingers.relay(e, isPrimary) }
             dispatchingDown = false
             inlineReply?.let(::hit)
             return true
         }
         if (candidate != null) {
-            candidateEvents.add(MotionEvent.obtain(e))
+            candidateEvents.add(Queued(MotionEvent.obtain(e), isPrimary))
             if (candidateEvents.size >= 240 || e.actionMasked == MotionEvent.ACTION_CANCEL) admit(false)
             else if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) admit()
             else {
@@ -289,7 +317,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             hold(null); return true
         }
         if (openAxes != scrolling.openAxes && scrollsAlong == false) scrollsAlong = null
-        if (field && view.fields?.touch(e) == true) { hold(null); return true }
+        if (field && view.fields?.touch(e, isPrimary) == true) { hold(null); return true }
         val exactCross = scrolling.engineCrossing
         val forwarded = prefix?.count ?: 0
         if (module.owned) {
@@ -301,11 +329,11 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             }
             return true
         }
-        val action = view.fingers.touch(e, exactCross, forwarded)
+        val action = view.fingers.touch(e, exactCross, forwarded, isPrimary)
         if (action < 0) return true
         if (action != 2 || cross != null) hold(null)
         if (action == 1) Exact.touched = e.eventTime
-        if (engine) view.fingers.forward(e, action, exactCross, includeHistory = forwarded == 0)
+        if (engine) view.fingers.forward(e, action, exactCross, includeHistory = forwarded == 0, primary = isPrimary)
         if (action == 1 || action == 3) engine = false
         return true
     }
@@ -360,9 +388,9 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         val events = candidateEvents.toList()
         candidateEvents.clear(); candidate = null
         hold(null)
-        if (offer && module.begin(v, events.first(), originX, originY, place = view.natives?.placesFrame(v) != true)) {
+        if (offer && module.begin(v, events.first().event, originX, originY, place = view.natives?.placesFrame(v) != true)) {
             hostedAxes = view.natives?.dragAxes(v) ?: 0
-            pendingDrive?.offered(v, events.first())
+            pendingDrive?.offered(v, events.first().event)
             scrolling.hosted()
             // Android starts its long-click timer on down. Keep Exact's contact until movement chooses an axis,
             // so a native button can recognize a hold without taking the surrounding row's swipe.
@@ -373,8 +401,8 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             if (scrolling.dragging) endEngine()
         }
         // A declined down leaves the scroller's tracker intact, including a down that stopped a fling.
-        for (e in events.drop(1)) touch(e)
-        for (e in events) e.recycle()
+        for (q in events.drop(1)) touch(q.event, q.primary)
+        for (q in events) q.event.recycle()
     }
 
     private fun releaseInterception() { view.natives?.requestDisallowInterceptTouchEvent(false) }
@@ -388,7 +416,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
 
     private fun dropCandidate() {
         candidate = null
-        for (e in candidateEvents) e.recycle()
+        for (q in candidateEvents) q.event.recycle()
         candidateEvents.clear()
     }
 
@@ -396,13 +424,13 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
      * the first of them at or past that time, as it would have had the reply come at once. */
     private fun drain() {
         while (view.started && !waiting && !stopped && pending.isNotEmpty()) {
-            if (heldAt > 0L && pending.first().eventTime >= heldAt) {
+            if (heldAt > 0L && pending.first().event.eventTime >= heldAt) {
                 view.removeCallbacks(held)
                 held.run()
                 continue
             }
-            val e = pending.removeFirst()
-            try { touch(e) } finally { e.recycle() }
+            val q = pending.removeFirst()
+            try { touch(q.event, q.primary) } finally { q.event.recycle() }
         }
     }
 }

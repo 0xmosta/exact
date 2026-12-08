@@ -7,7 +7,7 @@
 //!
 //! The shape rule (`top/shape.rs`) reads the subtree's title, message, buttons
 //! or menu items, `top/look.rs` paints Material's component into an op stream,
-//! and `requests.rs` (kind 7) sends it to the shell; [`Presenter::surface_event`]
+//! and `requests.rs` (kind 7) sends it to the shell; [`Presenter::surface_tool`]
 //! receives pointer, key and dismissal events back. While open, modal surfaces
 //! make the page inert and restore focus on close; Back/Escape fire `cancel` on
 //! modal dialogs before closing unless prevented, and system Back checks open
@@ -92,7 +92,7 @@ impl Surface {
 }
 
 /// What the shell says happened in a surface's window, beside a touch
-/// (0 down, 1 up, 2 move, 3 cancel): the numbers [`Presenter::surface_event`]
+/// (0 down, 1 up, 2 move, 3 cancel): the numbers [`Presenter::surface_tool`]
 /// takes.
 pub mod event {
     /// The system dismissed the window: a tap outside a menu, Back, Escape.
@@ -118,6 +118,8 @@ pub mod event {
     /// Escape, on a hardware keyboard.
     pub const ESCAPE: i32 = 24;
 }
+
+use pointer::{Click, Press};
 
 /// The surface that is open.
 pub(super) struct Open {
@@ -160,8 +162,8 @@ pub(super) struct Open {
     frame: [i32; 4],
     scale: f32,
     origin: u32,
-    /// The row under the finger, and the row a keyboard focused.
-    pressed: Option<usize>,
+    /// The row under the finger (with its click count and device), and the row a keyboard focused.
+    pressed: Option<(usize, Click)>,
     /// The ripple of the last row a finger held (LLP 1115.001 D9), and the
     /// clock the shell was last told it at.
     ripple: Option<(usize, Ripple)>,
@@ -214,7 +216,7 @@ pub(super) struct HintList {
 /// What the presenter keeps of the top layer.
 #[derive(Default)]
 pub(super) struct State {
-    overlay: overlay::State,
+    pub(super) overlay: overlay::State,
     pub(in crate::presenter) menu_serial: u32,
     /// The shell's painter: `Some` on a host whose shell makes windows.
     painter: Option<Box<dyn SurfacePainter>>,
@@ -306,7 +308,7 @@ impl<D: DataSource> Presenter<D> {
             clip: open.layout.menu_clip(),
             scroll: open.layout.menu_scroll(),
             targets: &open.layout.targets,
-            pressed: open.pressed,
+            pressed: open.pressed.map(|p| p.0),
             texts: open.layout.texts(),
         })
     }
@@ -349,6 +351,8 @@ impl<D: DataSource> Presenter<D> {
         self.brush.alerts.clear();
         self.host.top_layer(self.has_windows());
         self.top.status = None;
+        self.top.overlay.pressed = None;
+        self.clear_painted_menu_pointer();
         self.top.aside = None;
         if self.top.open.take().is_some() {
             self.surface_changed();
@@ -628,6 +632,7 @@ impl<D: DataSource> Presenter<D> {
         self.update_hosted_back();
         if open.detached {
             self.top.status = None;
+            self.top.overlay.pressed = None;
         }
         self.report_top_layer();
         self.queue_surface_closed(open.key, open.modal);
@@ -740,12 +745,12 @@ impl<D: DataSource> Presenter<D> {
         ))
     }
 
-    /// Row `index` chosen; `pressed`, where a pointer chose it, in the page.
-    pub(super) fn choose(&mut self, index: usize, now_ms: f64, pressed: Option<(f32, f32)>) {
+    /// Row `index` chosen; `pressed`, the pointer sample that chose it.
+    pub(super) fn choose(&mut self, index: usize, now_ms: f64, pressed: Option<Press>) {
         self.defer_role_recovery(|p| p.choose_inner(index, now_ms, pressed));
     }
 
-    fn choose_inner(&mut self, index: usize, now_ms: f64, pressed: Option<(f32, f32)>) {
+    fn choose_inner(&mut self, index: usize, now_ms: f64, pressed: Option<Press>) {
         if let Some(select) = self.select_surface() {
             self.choose_option(select, index, now_ms);
             return;
@@ -768,10 +773,7 @@ impl<D: DataSource> Presenter<D> {
             .contains(&EventKind::Press)
             && !row.cancel
         {
-            let press = Event::pressed(exact_runner::MouseEvent::from_point(
-                pressed.map(|(x, y)| (x.into(), y.into())),
-                self.modifiers(),
-            ));
+            let press = pointer::press_event(pressed, self.modifiers());
             let error = self.host.dispatch_at(row.node, press, now_ms);
             if let Some(e) = error.or(self.after_commit()) {
                 eprintln!("exact: {e}");
@@ -1287,7 +1289,7 @@ impl<D: DataSource> Presenter<D> {
         let layout = &open.layout;
         let (now, still) = self.surface_clock();
         let feedback = look::Feedback {
-            pressed: open.pressed,
+            pressed: open.pressed.map(|p| p.0),
             focused: open.focused,
             hovered: open.hovered,
             ripple: open

@@ -188,15 +188,15 @@ fn a_key_a_surface_window_leaves_takes_the_pages_path() {
     tap(&mut p, "open");
     act(&mut p, "showTip");
     let serial = p.surface().unwrap().serial;
-    p.surface_event(serial, top::event::ENTER, 0., 0., 10.);
+    p.surface_tool(serial, top::event::ENTER, (0., 0.), 0, 10.);
     p.run_commands(|| ());
     p.frame();
     assert_eq!((count(&p, "presses"), count(&p, "itemHits")), (1., 0.));
-    p.surface_event(serial, top::event::ESCAPE, 0., 0., 20.);
+    p.surface_tool(serial, top::event::ESCAPE, (0., 0.), 0, 20.);
     p.frame();
     assert!(p.alert_roots().is_empty());
     assert_eq!(p.surface().map(|s| s.node), Some(menu));
-    p.surface_event(serial, top::event::ESCAPE, 0., 0., 30.);
+    p.surface_tool(serial, top::event::ESCAPE, (0., 0.), 0, 30.);
     p.frame();
     assert!(p.surface().is_none());
 
@@ -206,7 +206,7 @@ fn a_key_a_surface_window_leaves_takes_the_pages_path() {
     assert_eq!(p.surface().map(|s| s.node), Some(msel));
     assert_eq!(p.alert_roots(), vec![id(&p, "plain-tip")]);
     let serial = p.surface().unwrap().serial;
-    p.surface_event(serial, top::event::ESCAPE, 0., 0., 40.);
+    p.surface_tool(serial, top::event::ESCAPE, (0., 0.), 0, 40.);
     p.frame();
     assert!(p.alert_roots().is_empty());
     assert_eq!(p.surface().map(|s| s.node), Some(msel));
@@ -536,9 +536,9 @@ fn a_surface_window_leaves_input_it_cannot_take() {
     let shown = p.surface().expect("the select stays open");
     let (serial, (x, y, w, h)) = (shown.serial, shown.targets[1].rect);
     let (x, y) = (x + w / 2., y + h / 2.);
-    p.surface_event(serial, 0, x, y, 10.);
-    p.surface_event(serial, 1, x, y, 20.);
-    p.surface_event(serial, top::event::DOWN, 0., 0., 30.);
+    p.surface_tool(serial, 0, (x, y), 1, 10.);
+    p.surface_tool(serial, 1, (x, y), 1, 20.);
+    p.surface_tool(serial, top::event::DOWN, (0., 0.), 0, 30.);
     p.run_commands(|| ());
     p.frame();
     assert_eq!(picked(&p), Some(&Value::str("a")));
@@ -549,7 +549,7 @@ fn a_surface_window_leaves_input_it_cannot_take() {
     act(&mut p, "showTip");
     let serial = p.surface().unwrap().serial;
     for what in [top::event::TAB, top::event::DOWN, top::event::RIGHT] {
-        p.surface_event(serial, what, 0., 0., 40.);
+        p.surface_tool(serial, what, (0., 0.), 0, 40.);
     }
     assert_eq!(p.desktop_surface_access().and_then(|(row, _)| row), None);
     assert_eq!(p.surface().map(|s| s.node), Some(id(&p, "menu")));

@@ -136,7 +136,7 @@ fn a_group_in_a_menu_is_a_section_headed_by_its_label() {
     let serial = p.surface().unwrap().serial;
     let (x, y, w, h) = target.rect;
     for action in [0, 1] {
-        p.surface_event(serial, action, x + w / 2.0, y + h / 2.0, 0.0);
+        p.surface_tool(serial, action, (x + w / 2.0, y + h / 2.0), 1, 0.0);
     }
     p.run_commands(|| ());
     let said = id(&p, "said");

@@ -25,7 +25,7 @@
 //! a bar and the page under it change in one frame
 //! ([`Presenter::reader_bars`]): each bar's frame in the window and its
 //! picture, when either is not what the shell was last told. In, one call
-//! ([`Presenter::bar_event`]): a touch in a bar at its own points.
+//! ([`Presenter::bar_tool`]): a touch in a bar at its own points.
 //!
 //! **What a touch does.** The Up arrow goes Back, in Back's order (D6,
 //! [`Presenter::system_back`]). A header's button is pressed as a touch in
@@ -1002,25 +1002,22 @@ impl<D: DataSource> Presenter<D> {
         (stack.len() == 1 && stack[0] == shows).then_some(shows)
     }
 
-    /// A person chose what `what` is. Its press carries no point: the bar is
-    /// the shell's, outside the page, and a popover it opens hangs from the
+    /// A person chose what `what` is. Its press carries `(0, 0)` page coordinates:
+    /// the bar is the shell's, outside the page, and a popover it opens hangs from the
     /// item (`surface_anchor`), as the Mac's toolbar item's (LLP 1021 D2).
-    pub(super) fn bar_choose(&mut self, what: What, now_ms: f64) {
-        self.press_point = None;
+    pub(super) fn bar_choose(&mut self, what: What, press: Option<pointer::Press>, now: f64) {
+        let ptr = press.is_some();
+        self.press_point = press;
         match what {
-            What::Up => {
-                self.system_back(now_ms);
-            }
+            What::Up => _ = self.system_back_with(now, ptr),
             What::Item(node) => {
                 if self.top_invoker(node) == Some(node) {
-                    self.invoke(node, now_ms, true);
-                    return;
-                }
-                // A handlerless link takes the item's press (LLP 1141.004 D1).
-                if let Some(link) = self.link_on(node) {
-                    self.follow_press_link(node, link, now_ms);
+                    self.invoke(node, now, ptr);
+                } else if let Some(link) = self.link_on(node) {
+                    // A handlerless link takes the item's press (LLP 1141.004 D1).
+                    self.follow_press_link(node, link, now);
                 } else {
-                    self.activate(node, now_ms);
+                    self.activate_with(node, now, ptr);
                 }
             }
             What::Tab(node) => {
@@ -1038,9 +1035,9 @@ impl<D: DataSource> Presenter<D> {
                         .collect()
                 });
                 if (self.host.runner().handlers_of(node)).contains(&EventKind::Press) {
-                    self.press_then_follow(node, now_ms, true);
+                    self.press_then_follow(node, now, ptr);
                 } else if let Some(key) = self.host.kernel().node(node).map(|n| n.key) {
-                    self.follow_invocation(key, node, now_ms);
+                    self.follow_invocation(key, node, now);
                 }
                 let scroller = root
                     .filter(|route| self.reselected_root(node) == Some(*route))
@@ -1065,21 +1062,33 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
+        self.press_point = None;
     }
 
     /// What the shell says happened in bar `which` ([`TOP`], [`BOTTOM`]):
     /// a touch (0 down, 1 up, 2 move, 3 cancel) at (`x`, `y`), points from
-    /// the bar's own top left. A target is lit while a finger holds it and
-    /// chosen when the finger lifts in it; a finger that leaves it lets go.
-    pub fn bar_event(&mut self, which: i32, action: i32, x: f32, y: f32, now_ms: f64) {
-        self.advance_overdue(now_ms);
+    /// the bar's own top left, with Android's `MotionEvent` tool type. A
+    /// target is lit while a finger holds it and chosen when the finger lifts
+    /// in it; a finger that leaves it lets go.
+    pub fn bar_tool(&mut self, which: i32, action: i32, (x, y): (f32, f32), tool: i32, now: f64) {
+        self.advance_overdue(now);
         // The finger itself, which a move off its target leaves down: only
         // its lift or its cancel ends it. Each bar is a view of its own, with
         // a finger of its own.
-        let bit = if which == BOTTOM { 64 } else { 32 };
+        let (bit, slot) = if which == BOTTOM { (64, 1) } else { (32, 0) };
+        let m = &mut self.pointers.held_mask[slot];
         match action {
-            0 => self.pressed |= bit,
-            1 | 3 => self.pressed &= !bit,
+            0 => {
+                self.pressed |= bit;
+                *m = pointer::tool_device(tool)
+                    .unwrap_or(PointerKind::Touch)
+                    .bit();
+            }
+            2 if tool != 0 && self.pressed & bit != 0 => *m = (tool as u8) & 3,
+            1 | 3 => {
+                self.pressed &= !bit;
+                *m = 0;
+            }
             _ => {}
         }
         // Under a sheet the bars are the page's, under its scrim, and inert.
@@ -1101,7 +1110,7 @@ impl<D: DataSource> Presenter<D> {
         });
         let at = at.map(|(index, what, point)| {
             if action == 0 {
-                let now = now_ms.max(self.host.now());
+                let now = now.max(self.host.now());
                 self.bars.ripple = Some((which, index, Ripple::new(Some(point), now)));
                 self.bars.rippled = None;
             }
@@ -1122,7 +1131,7 @@ impl<D: DataSource> Presenter<D> {
         }
         if self.bars.pressed != before {
             if self.bars.pressed.is_none() {
-                let now = now_ms.max(self.host.now());
+                let now = now.max(self.host.now());
                 if let Some((_, _, ripple)) = &mut self.bars.ripple {
                     ripple.release(now, false);
                 }
@@ -1131,7 +1140,7 @@ impl<D: DataSource> Presenter<D> {
             self.executor.notify();
         }
         if let Some(what) = chosen {
-            self.bar_choose(what, now_ms);
+            self.bar_choose(what, Some(((0., 0.), (1, pointer::tool_label(tool)))), now);
         }
     }
 
@@ -1246,7 +1255,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The agent's `tap` on a node a bar stands for: its target is chosen,
     /// as a finger lifting in it chooses it. `None` for any other node.
-    pub(super) fn bar_tap(&mut self, id: ViewId) -> Option<Result<String, String>> {
+    pub(super) fn bar_tap(&mut self, id: ViewId, ptr: bool) -> Option<Result<String, String>> {
         self.sync_bars();
         let (which, target) = self.bar_target(id)?;
         let name = match which {
@@ -1257,7 +1266,8 @@ impl<D: DataSource> Presenter<D> {
         if !target.enabled {
             return Some(Err(format!("view {id} is disabled in the {name} bar")));
         }
-        self.bar_choose(target.what, self.host.now());
+        let sample = ptr.then_some(((0., 0.), (1, pointer::HOST_POINTER_KIND.label())));
+        self.bar_choose(target.what, sample, self.host.now());
         Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")))
     }
 

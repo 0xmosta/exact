@@ -28,11 +28,25 @@ impl<D: DataSource> Presenter<D> {
     /// center, else the point of its box nearest the center that does — or
     /// refused; one without never presses a control inside it.
     pub fn tap_at(&mut self, id: ViewId, at: Option<(f32, f32)>) -> Result<String, String> {
-        self.advance_overdue(self.host.now());
-        self.defer_role_recovery(|p| p.tap_at_inner(id, at))
+        self.with_pointer(pointer::HOST_POINTER_KIND, |p| p.tap_as(id, at, true))
     }
 
-    fn tap_at_inner(&mut self, id: ViewId, at: Option<(f32, f32)>) -> Result<String, String> {
+    pub(super) fn tap_as(
+        &mut self,
+        id: ViewId,
+        at: Option<(f32, f32)>,
+        ptr: bool,
+    ) -> Result<String, String> {
+        self.advance_overdue(self.host.now());
+        self.defer_role_recovery(|p| p.tap_as_inner(id, at, ptr))
+    }
+
+    fn tap_as_inner(
+        &mut self,
+        id: ViewId,
+        at: Option<(f32, f32)>,
+        ptr: bool,
+    ) -> Result<String, String> {
         self.boxes();
         self.touched();
         // A painted select list takes the tap before its holder can; visible
@@ -99,13 +113,13 @@ impl<D: DataSource> Presenter<D> {
                 (Some(at), Some(rect)) => Some(tap_point_in_box(id, at, rect)?),
                 _ => None,
             };
-            if let Some(result) = self.surface_tap(id, aim) {
+            if let Some(result) = self.surface_tap(id, aim, ptr) {
                 return result;
             }
         }
         // What a shell's bar stands for is chosen in the bar: the page
         // holds no box for it.
-        if let Some(result) = self.bar_tap(id) {
+        if let Some(result) = self.bar_tap(id, ptr) {
             return result;
         }
         if (live_menu.is_none() && !self.alert_allows(id))
@@ -277,13 +291,13 @@ impl<D: DataSource> Presenter<D> {
             ));
         }
         let had_contact = self.contact_position().is_some();
-        let activated = self.press_at(x, y, now);
+        let sample = ptr.then_some(((x, y), (1, self.pointer_kind().label())));
+        let activated = self.with_press(sample, |p| p.press_at_after_down(x, y, now, None));
         self.hatch_tapped(mark, x, y);
-        if had_contact
-            && self.contact_position().is_none()
-            && self.agent_contact.take_held().is_some()
-        {
-            self.pointer_released();
+        if had_contact && self.contact_position().is_none() {
+            if let Some((_, _, kind)) = self.agent_contact.take_held() {
+                self.buttons_released(kind.press_bit());
+            }
         }
         if actual.is_some() && activated.is_none() {
             return Err(format!("view {id} did not accept activation"));

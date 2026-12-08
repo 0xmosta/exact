@@ -315,18 +315,6 @@ class ScrollTouchTest {
         }
     }
 
-    /** A scroll takes the touch and exact2 hears its cancel with the finger still down: the reader tells exact2 of
-     * the touch itself, before it routes it, until the last lift (LLP 1029.000.002 D9). */
-    @Test fun exact2IsToldTheFingerIsDownUntilItLifts() {
-        down(400f)
-        answer(reply(scroller(1, 0f)))
-        move(390f); move(370f); move(350f)
-        assertEquals("the scroll took the touch", listOf(0, 2, 3), thread.touches)
-        assertEquals("the finger is still down", listOf(true), thread.touching)
-        up(350f)
-        assertEquals(listOf(true, false), thread.touching)
-    }
-
     @Test fun aLateAnswerTakesTheWayTheFingerWentPastTheSlop() {
         val (soon, late) = both(reply(scroller(1, 0f))) { move(390f); move(370f); move(350f) }
         assertEquals(50f - slop, soon.first[1]!!, 0.01f)
