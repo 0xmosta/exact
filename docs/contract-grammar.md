@@ -3929,20 +3929,30 @@ edits from other edits; the value includes the current composing text.
 `compositionstart=` and `compositionend=` on a plain text `input` (`type`
 absent or `text`, `search`, `email`, `url` or `tel`) or a plain `textarea` (no
 `markup`) each pass the field's full value as a string. `compositionstart` runs
-at the DOM `compositionstart`. `compositionend` runs once per session, on
+when the input method opens a session (at the DOM `compositionstart` on the
+web). `compositionend` runs once per session, on
 commit or cancellation, after any `input` its commit causes and before any
-later `beforeinput`, `input`, `key`, `change` or `blur` of that field. A field
-that runs a query from both `input` and `compositionend` should deduplicate by
-value.
+later `beforeinput`, `input`, `key`, `change` or `blur` of that field. A
+`compositionstart` handler that moves the focus, disables the field or makes it
+read-only ends the session as it begins, so `compositionend` follows at once
+with the same value. A field that loses the focus while it composes keeps the
+composed text, committed within its `maxlength`. A field that runs a query
+from both `input` and `compositionend` should deduplicate by value.
 
-The web JS target delivers both events; the web wasm target ignores them;
-native targets, the terminal and watchOS refuse both attributes by name at
-build time. Three known differences apply on the web JS target: a field removed
-while it composes hears no `compositionend`, as it hears no `blur`; a rewrite
-the app's `value` held while composing is written after `compositionend` and is
-not in the end's text; where the app's own reconciliation takes focus from a
-composing field (for example by disabling it), `change` runs before
-`compositionend`, as `change` runs before `blur` there. On macOS and iOS the commit of what is composed as it stands changes no
+The web JS, web wasm, Linux, Windows and Android targets deliver both events;
+macOS, iOS, tvOS, the terminal and watchOS refuse both attributes by name at
+build time. Known differences: a field removed while it composes hears no
+`compositionend`, as it hears no `blur`; a rewrite the app's `value` held while
+composing is not in the end's text and shows once the composition ends, which on
+the web is after `compositionend`'s handler and a focus move it makes, so the
+`change` that move causes carries the composed text there and the app's value
+elsewhere; on Android and on Windows with RichEdit (`EXACT_INK_RICHEDIT=1`), the
+system's field has begun a composition before `compositionstart` runs, so a
+`setSelectionRange` or `setRangeText` its handler runs does not move what the
+composition replaces, as it does in Chrome, on Linux and on painted Windows
+fields; on the web JS target, where the app's own reconciliation takes focus from a composing
+field (for example by disabling it), `change` runs before `compositionend`, as
+`change` runs before `blur` there. On macOS and iOS the commit of what is composed as it stands changes no
 text and is not another `input`; `change` is still the end of the editing. An
 action that writes the value it was handed back (a controlled input) changes
 nothing in the field, and the

@@ -1157,6 +1157,12 @@ impl<D: DataSource + Default + 'static> App<D> {
             return;
         }
         self.flush_wheel_and_sync();
+        // What an editor reported precedes this event: a commit precedes the
+        // click outside the editor that ended it, or a Tab or an Enter the
+        // editor leaves to the window.
+        if self.fields_unread() {
+            self.field_edits(self.now());
+        }
         if let (Some(access), Some(window)) = (&mut self.accessibility, &self.window) {
             access.process_event(window, &event);
         }

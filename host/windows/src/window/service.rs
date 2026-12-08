@@ -9,7 +9,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-pub(super) fn editor_input<D: DataSource + 'static>(
+pub(super) fn editor_input<D: DataSource + Default + 'static>(
     owner: Rc<OnceCell<Weak<RefCell<App<D>>>>>,
     handled: Rc<Cell<bool>>,
 ) -> crate::ime::EditorHook {
@@ -21,7 +21,7 @@ pub(super) fn editor_input<D: DataSource + 'static>(
     )
 }
 
-pub(super) fn editor_input_with<D: DataSource + 'static>(
+pub(super) fn editor_input_with<D: DataSource + Default + 'static>(
     owner: Rc<OnceCell<Weak<RefCell<App<D>>>>>,
     handled: Rc<Cell<bool>>,
     enabled: impl Fn() -> bool + 'static,
@@ -32,11 +32,22 @@ pub(super) fn editor_input_with<D: DataSource + 'static>(
             if let Some(app) = owner.get().and_then(Weak::upgrade) {
                 if let Ok(mut app) = app.try_borrow_mut() {
                     app.flush_wheel_from_callback();
+                    // A field keeps each composition's end until the
+                    // presenter reads it: one that holds many between two
+                    // services is read before this message can end another.
+                    if exact_ink::device::d3d11::fields::backlogged() {
+                        let now = app.now();
+                        app.field_edits(now);
+                    }
                 }
             }
         }
         let consumed = editor(message);
-        handled.set(handled.get() || consumed);
+        // A report the editor made, such as the end of a composition that a
+        // click outside it ended, is read before the window delivers the
+        // event that follows it.
+        let unread = exact_ink::device::d3d11::fields::unread();
+        handled.set(handled.get() || consumed || unread);
         if consumed {
             if let Some(app) = owner.get().and_then(Weak::upgrade) {
                 if let Ok(app) = app.try_borrow() {
@@ -282,7 +293,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         let at_ms = self.now();
         self.sync_wheel_input();
         // The windowless editor consumes input before winit can deliver it.
-        if self.field_input.get() {
+        if self.fields_unread() {
             self.flush_wheel_and_sync();
             self.field_edits(at_ms);
         }
@@ -427,7 +438,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.ended {
             return false;
         }
-        if self.field_input.get() || self.touches.has_cancel() || self.appearance.pending() {
+        if self.fields_unread() || self.touches.has_cancel() || self.appearance.pending() {
             return true;
         }
         let now = Instant::now();
@@ -619,8 +630,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         let _span = crate::probe::Span::new("carrier service", causes);
         crate::probe::sample();
         let now = self.now();
+        // What the editors reported came before the timers due now.
+        self.field_edits(now);
         self.deliver_due_timers(now);
-        self.field_edits(self.now());
         if let Some(p) = self.presenter.as_mut() {
             p.timer_visibility(self.minimized || self.occluded || self.hidden);
             if !self.config.agent {
@@ -763,7 +775,14 @@ impl<D: DataSource> App<D> {
         }
     }
 
-    fn field_edits(&mut self, now: f64) {
+    /// Whether an editor took input or made a report the presenter has not
+    /// read, such as the end of a composition that retiring it or making its
+    /// field read-only made outside its message hook.
+    pub(super) fn fields_unread(&self) -> bool {
+        self.field_input.get() || exact_ink::device::d3d11::fields::unread()
+    }
+
+    pub(super) fn field_edits(&mut self, now: f64) {
         self.field_input.set(false);
         if let Some(p) = &mut self.presenter {
             p.windows_field_edits(now);

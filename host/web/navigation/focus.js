@@ -154,7 +154,10 @@ export function focusController({ ready, elements, inert, removed = (el) => !el.
   };
 }
 // Field and focus commands run after the batch's nodes and values commit; their handlers may dispatch an action.
-export function runFocusCommands(commands, { root, ready, inertAncestor, log }) {
+// `aim(to, from)` hears each focus move a command makes, whatever holds the focus: `to` the element that takes it (null
+// for a blur), `from` the id of the one a `blur(id)` takes it from (undefined: whichever holds it). A served page that
+// replays early events reads it (document-glue.js), where the focus may have moved on since they were made.
+export function runFocusCommands(commands, { root, ready, inertAncestor, log, aim }) {
   for (const { name, args } of commands) {
     if (name === "scrollIntoView") {
       // `Element.scrollIntoView()` by the element's id, after the batch's layout (minesweeper F3)
@@ -173,6 +176,7 @@ export function runFocusCommands(commands, { root, ready, inertAncestor, log }) 
     if (name === "blur") {
       // `blur()` drops whatever holds focus; `blur(id)` only when that node holds it.
       const active = document.activeElement;
+      if (ready) aim?.(null, args?.length ? args[0] : undefined);
       if (ready && active && active !== document.body && (!args?.length || active.id === args[0])) {
         active.blur();
       }
@@ -204,7 +208,21 @@ export function runFocusCommands(commands, { root, ready, inertAncestor, log }) 
       log(`selectText "${args[0]}" refused: not a text editor`);
       continue;
     }
-    el.focus();
+    // Only an element that takes the focus moves it (a label, or a node with no tabindex, takes none), whether or not
+    // its focus handlers then move the focus on.
+    if (aim) {
+      let took = document.activeElement === el;
+      const taken = () => { took = true; };
+      el.addEventListener?.("focus", taken);
+      try {
+        el.focus();
+      } finally {
+        el.removeEventListener?.("focus", taken);
+      }
+      if (took || document.activeElement === el) aim(el);
+    } else {
+      el.focus();
+    }
     if (selectText && document.activeElement === el) {
       el.select();
     }

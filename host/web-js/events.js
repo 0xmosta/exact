@@ -23,13 +23,14 @@ import {
   pressSample,
   keyboardInset,
   onKeyboard,
+  compositionSession,
   moveDialogExitLast,
 } from './navigation.js';
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, Reporting, say, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput, advancing, FIRE_LIMIT, useAdvanceFocus } from './clock.js';
 import { Mutations } from './resources.js';
 import { start, adoptDropTarget, adopting } from './mount.js';
-import { Ids, Hooks } from './tree.js';
+import { Ids, Hooks, releaseHeld } from './tree.js';
 import { input, Sh } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
 // `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
@@ -345,43 +346,15 @@ export const onBeforeInput = (e, kind, f, l) =>
 export const onComposition = (e, kind, f) => {
   let s = e.$compose;
   if (!s) {
-    const compInput = ev => /composition/i.test(ev.inputType ?? '');
-    const active = () => e.ownerDocument?.activeElement === e;
-    const deliver = (k, value) => {
-      const h = s[k], run = () => e.isConnected && !h[1]?.gone && withEvent(null, null, () => h[0](value));
-      if (h) (Flushing || Publishing) ? FocusQueue.push(run) : run();
-    };
-    const afterInput = ev => { if (s.pending && compInput(ev)) { s.text = e.value; if (!/^delete/i.test(ev.inputType)) flush(); } };
-    const clear = () => { s.pending = false; clearTimeout(s.timer); e.removeEventListener('input', afterInput); };
-    const flush = () => { if (s.pending) { clear(); deliver('compositionend', s.text); } };
-    const close = () => { if (s.pending) flush(); else if (s.open) { s.open = s.pre = false; deliver('compositionend', e.value); } };
-    // A field already focused at bind time (adoption) may already be composing.
-    s = e.$compose = { open: false, pre: active(), pending: false, text: '', timer: 0, blurs: 0, clear };
-    e.addEventListener('compositionstart', () => {
-      const b = s.blurs, focused = active();
-      close();
-      s.pre = false;
-      if (!e.isConnected || s.blurs !== b || (focused && !active()) || e.disabled || e.readOnly || (!s.compositionstart && !s.compositionend)) return;
-      s.open = true;
-      deliver('compositionstart', e.value);
+    s = e.$compose = compositionSession(e, {
+      has: k => !!s[k],
+      live: () => e.isConnected,
+      deliver: (k, value) => {
+        const h = s[k], run = () => e.isConnected && !h[1]?.gone && withEvent(null, null, () => h[0](value));
+        if (h) (Flushing || Publishing) ? FocusQueue.push(run) : run();
+      },
+      release: () => releaseHeld(e),
     });
-    e.addEventListener('compositionend', () => {
-      if (!s.open && !s.pre) return;
-      s.open = s.pre = false;
-      if (!s.compositionend || !e.isConnected) return;
-      s.pending = true;
-      s.text = e.value;
-      s.timer = setTimeout(flush, 0);
-      e.addEventListener('input', afterInput);
-    }, true);
-    e.addEventListener('beforeinput', ev => { if (!compInput(ev)) { if (s.pending) flush(); else if (!ev.isComposing) { s.pre = false; close(); } } }, true);
-    e.addEventListener('input', ev => {
-      if (s.pending) compInput(ev) ? (s.text = e.value) : flush();
-      else if (ev.isComposing && (s.compositionstart || s.compositionend)) s.open = true;
-    }, true);
-    e.addEventListener('keydown', flush, true);
-    e.addEventListener('change', ev => { if (s.pending) flush(); else if (s.open && ev.isTrusted && !active()) close(); }, true);
-    e.addEventListener('blur', () => { s.blurs++; s.pre = false; close(); }, true);
   }
   const own = Owner;
   s[kind] = [f, own];

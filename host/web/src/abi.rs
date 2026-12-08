@@ -530,8 +530,9 @@ impl<D: DataSource> Bridge<D> {
             // their targets, toggle (50), scrollend (51), a file drag's enter
             // and leave (55, 56), a paste with files (57), an iframe's record (58), an atom's press (59),
             // a left swipe (61), a scroll drag's start (62) and release (63), a drag source's start (69) and end
-            // (70), `dragover` (71) and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73 => {
+            // (70), `dragover` (71), `keyboardgeometrychange` (73), and
+            // `compositionstart` and `compositionend` (74, 75) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 | 73..=75 => {
                 match Event::of_host_kind(kind, &payload) {
                     Ok(event) => event,
                     Err(error) => return self.refuse(error),

@@ -479,3 +479,54 @@ fn a_keyed_reveal_after_a_relative_scroll_waits_for_the_browser() {
         "{reply}"
     );
 }
+
+#[test]
+fn compositionstart_and_compositionend_dispatch_through_web_abi() {
+    crate::link::link_for_tests();
+    let plan = contract::compile(
+        r#"component App
+  state log = ""
+  action s(v: string)
+    log = `${log}[s:${v}]`
+  action e(v: string)
+    log = `${log}[e:${v}]`
+  view
+    column
+      input testId="field" value="" compositionstart=s compositionend=e
+      text log testId="log"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    let len = bridge.boot(&plan, Data, 400., 400., "/");
+    let boot = output(&bridge, len);
+    assert_eq!(boot["error"], Json::Null);
+    let field_op = boot["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["op"] == "create" && op["tag"] == "input")
+        .unwrap();
+    let handlers: Vec<&str> = field_op["handlers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    assert_eq!(handlers, ["compositionstart", "compositionend"]);
+    let view = field_op["id"].as_u64().unwrap() as u32;
+    let n = bridge.input_write("seed".as_bytes());
+    let len = bridge.dispatch(view, 74, n, 10.);
+    assert_eq!(output(&bridge, len)["error"], Json::Null);
+    let n = bridge.input_write("seed日".as_bytes());
+    let len = bridge.dispatch(view, 75, n, 20.);
+    let done = output(&bridge, len);
+    assert_eq!(done["error"], Json::Null);
+    let log_text = done["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|op| op["set"]["text"].as_str());
+    assert_eq!(log_text, Some("[s:seed][e:seed日]"));
+}

@@ -158,8 +158,10 @@ const BOOL =
     /^(partition|appleAllowsBackForwardNavigationGestures|appleAllowsMagnification|appleInactiveSchedulingPolicy)$/i;
 /** A loaded piece's own handling of a prop (symbols.js's `src`): true when handled. */
 export const PropHooks = {};
-// Which field composes, for a piece loaded later (LLP 1114.007).
-if (typeof addEventListener === 'function')
+// Which field composes, for a piece loaded later (LLP 1114.007). A `compositionstart` handler that takes the focus
+// hands the composition, and its end, to the field that took it (Chromium), which hears its composing edits and no
+// start: the field it left composes no more.
+if (typeof addEventListener === 'function') {
   for (const [type, on] of [
     ['compositionstart', true],
     ['compositionend', false],
@@ -171,9 +173,39 @@ if (typeof addEventListener === 'function')
       },
       true,
     );
+  addEventListener(
+    'input',
+    ev => {
+      if (ev.isComposing) ev.target.exactComposing = true;
+    },
+    true,
+  );
+  addEventListener(
+    'blur',
+    ev => {
+      if (ev.target.exactComposing) ev.target.exactComposing = false;
+    },
+    true,
+  );
+}
 const Composing = new WeakSet(),
   Held = new WeakMap(),
   HeldTask = new WeakMap();
+// `e`'s composition ended: once its last `input` is heard, the value the app wrote meanwhile is written.
+function heldEnded(e) {
+  clearTimeout(HeldTask.get(e));
+  HeldTask.set(
+    e,
+    setTimeout(() => {
+      Composing.delete(e);
+      if (Held.has(e)) writeValue(e, ...Held.get(e));
+      e.exactDecorations?.sync();
+    }, 0),
+  );
+}
+/** The app ended `e`'s composition, which the browser may compose on (navigation/controls.js `compositionSession`):
+ * the field holds the app's values no more. */
+export const releaseHeld = e => Composing.has(e) && heldEnded(e);
 function writeValue(e, v, replace) {
   // An option's getter may equal its label without carrying an explicit value.
   if (e.localName === 'option') {
@@ -183,22 +215,21 @@ function writeValue(e, v, replace) {
   // the app's `value` never ends a composition (LLP 1115.000 §5, ruling 6; the wasm host's `writeValue`, glue.js):
   // another value written while a field's text composes is held, the last one, and written when the composition has
   // ended and its last `input` was heard.
+  // A `compositionstart` handler that takes the focus hands the composition to the field that took it (Chromium), and
+  // no `compositionend` reaches this one: a field composes only while it holds the focus. One that takes the field's
+  // editing ends the hold (`releaseHeld`); this start listener captures, so it runs before that handler's.
   if (!HeldTask.has(e) && (e.localName === 'input' || e.localName === 'textarea')) {
     HeldTask.set(e, 0);
-    e.addEventListener('compositionstart', () => {
-      clearTimeout(HeldTask.get(e));
-      Composing.add(e);
-    });
-    e.addEventListener('compositionend', () => {
-      HeldTask.set(
-        e,
-        setTimeout(() => {
-          Composing.delete(e);
-          if (Held.has(e)) writeValue(e, ...Held.get(e));
-          e.exactDecorations?.sync();
-        }, 0),
-      );
-    });
+    e.addEventListener(
+      'compositionstart',
+      () => {
+        clearTimeout(HeldTask.get(e));
+        if (e.ownerDocument.activeElement === e) Composing.add(e);
+      },
+      true,
+    );
+    e.addEventListener('compositionend', () => heldEnded(e));
+    e.addEventListener('blur', () => Composing.has(e) && heldEnded(e));
   }
   if (e.value !== v && Composing.has(e)) {
     Held.set(e, [v, replace]);

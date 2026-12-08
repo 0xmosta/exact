@@ -126,6 +126,12 @@ pub enum Event {
     FieldSelectionChange(String, super::FieldSelection),
     /// The proposed edit, before the host changes its buffer.
     BeforeInput(String, super::FieldSelection, super::InputDetails),
+    /// An input method's composition session opened on a plain text field,
+    /// carrying the field's full value (LLP 1005).
+    Compositionstart(String),
+    /// An input method's composition session ended on commit or cancellation,
+    /// carrying the field's full value after any committing `input` (LLP 1005).
+    Compositionend(String),
     /// Markdown toolbar facts. Selection offsets remain local to the editor.
     Select {
         /// Space-separated active format names.
@@ -901,6 +907,8 @@ impl<D: DataSource> Runner<D> {
             Event::Media(kind, _) | Event::Clipboard(kind, ..) => kind.name(),
             Event::SelectionChange { .. } | Event::FieldSelectionChange(..) => "selectionchange",
             Event::BeforeInput(..) => "beforeinput",
+            Event::Compositionstart(_) => "compositionstart",
+            Event::Compositionend(_) => "compositionend",
             Event::Navigate(_) => "navigate",
             Event::HeightRelease { .. } => "heightrelease",
             Event::TransformGeometry { .. } => "transformgeometry",
@@ -1040,6 +1048,16 @@ impl<D: DataSource> Runner<D> {
                 (EventKind::Selectionchange, None, "selectionchange")
             }
             Event::BeforeInput(..) => (EventKind::Beforeinput, None, "beforeinput"),
+            Event::Compositionstart(value) => (
+                EventKind::Compositionstart,
+                Some(Value::str(value)),
+                "compositionstart",
+            ),
+            Event::Compositionend(value) => (
+                EventKind::Compositionend,
+                Some(Value::str(value)),
+                "compositionend",
+            ),
             Event::Press | Event::PressWith(_) => (EventKind::Press, None, "press"),
             Event::Input(_) => (EventKind::Input, control, "input"),
             Event::Change(_) => (EventKind::Change, control, "change"),
@@ -1395,5 +1413,57 @@ mod scroll_anchor_and_idle_action_tests {
         assert!(receipt.created.is_empty() && receipt.touched.is_empty());
         let receipt2 = r.act("noop", vec![Value::Number(42.0)]).unwrap();
         assert!(receipt2.epoch > epoch0);
+    }
+
+    #[test]
+    fn compositionstart_and_compositionend_deliver_field_value_with_captured_args() {
+        let plan = contract::compile(
+            r#"component App
+  state log = ""
+  action note(tag: string, value: string)
+    log = `${log}[${tag}:${value}]`
+  view
+    column
+      input testId="field" value="" compositionstart=note("s") compositionend=note("e")
+      input testId="plain" value=""
+      text log testId="log"
+"#,
+        )
+        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        let id = |tid: &str| {
+            let k = r.kernel();
+            k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
+        };
+        let (field, plain, log) = (id("field"), id("plain"), id("log"));
+        assert!(!observed(&Event::Compositionstart(String::new())));
+        assert!(!observed(&Event::Compositionend(String::new())));
+        r.dispatch(field, Event::Compositionstart("seed".into()))
+            .unwrap();
+        r.dispatch(field, Event::Compositionend("seed日".into()))
+            .unwrap();
+        assert_eq!(
+            r.kernel()
+                .node(log)
+                .unwrap()
+                .props
+                .str(exact_kernel::PropId::Text),
+            Some("[s:seed][e:seed日]")
+        );
+        assert!(matches!(
+            r.dispatch(plain, Event::Compositionstart(String::new())),
+            Err(RunnerError::NoHandler {
+                event: "compositionstart",
+                ..
+            })
+        ));
+        assert!(matches!(
+            r.dispatch(plain, Event::Compositionend(String::new())),
+            Err(RunnerError::NoHandler {
+                event: "compositionend",
+                ..
+            })
+        ));
     }
 }

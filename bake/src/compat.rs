@@ -361,6 +361,10 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["eventRecordFields"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    if shipped().any(crate::receipt::binds_composition) {
+        compat.inputs["compositionEvents"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     // A cohort's receipt is frozen with the shape its binary answers push's
     // subscription in, so a binary that answers another starts its own stream.
     for plan in shipped() {
@@ -424,7 +428,10 @@ pub(crate) fn check_web_only<'a>(
     use exact_plan::{BindingKind::Prop, EventKind::*};
     use std::collections::BTreeSet;
     let comp_p = platform.map(|p| [p, "android"][usize::from(target.contains("android"))]);
-    let (do_comp, do_set) = (comp_p.is_some_and(|p| p != "web"), platform != Some("web"));
+    let (do_comp, do_set) = (
+        comp_p.is_some_and(|p| !matches!(p, "web" | "linux" | "windows" | "android")),
+        platform != Some("web"),
+    );
     let (mut comp, mut set) = (BTreeSet::new(), BTreeSet::new());
     for p in plans {
         let hs = p.handlers.iter().filter(|_| do_comp);

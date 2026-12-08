@@ -82,7 +82,7 @@ struct SeatPointer {
     heard: u32,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum Preedit {
     #[default]
     Idle,
@@ -338,29 +338,7 @@ impl Input {
         now_ms: f64,
     ) -> Result<(), String> {
         match event {
-            WindowEvent::Focused(focused) => {
-                let activated = !self.focused && focused;
-                self.focused = focused;
-                self.previous_click = None;
-                if !focused {
-                    presenter.ime_end();
-                    presenter.pointer_lost(now_ms)?;
-                    self.release_all();
-                    self.session = None;
-                    self.preedit = Preedit::Idle;
-                    presenter.forget_pads();
-                }
-                if activated {
-                    let occluded = self.occluded;
-                    presenter.person_changed(now_ms, |p| {
-                        p.set_window_active(true);
-                        p.surface_lifecycle(occluded, false);
-                    });
-                } else {
-                    presenter.set_window_active(focused);
-                    presenter.surface_lifecycle(self.occluded, !focused);
-                }
-            }
+            WindowEvent::Focused(focused) => self.window_focused(presenter, focused, now_ms)?,
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 presenter.surface_lifecycle(occluded, !self.focused);
@@ -451,6 +429,42 @@ impl Input {
             _ => {}
         }
         self.update_ime(presenter, window);
+        Ok(())
+    }
+
+    /// The window took or lost the keyboard focus. A field composing as it
+    /// loses it commits what it composed (`Presenter::ime_leave`), as
+    /// Chromium commits a composition on GTK's focus-out; a preedit already
+    /// cleared in this turn (`Preedit::Clearing`) finishes cancelling first so
+    /// focus loss does not commit it. The input method's own session is
+    /// dropped, so nothing it sends after reaches the field.
+    fn window_focused<D: DataSource>(
+        &mut self,
+        presenter: &mut Presenter<D>,
+        focused: bool,
+        now_ms: f64,
+    ) -> Result<(), String> {
+        let activated = !self.focused && focused;
+        self.focused = focused;
+        self.previous_click = None;
+        if !focused {
+            self.finish_ime_events(presenter);
+            presenter.pointer_lost(now_ms)?;
+            self.release_all();
+            self.session = None;
+            self.preedit = Preedit::Idle;
+            presenter.forget_pads();
+        }
+        if activated {
+            let occluded = self.occluded;
+            presenter.person_changed(now_ms, |p| {
+                p.set_window_active(true);
+                p.surface_lifecycle(occluded, false);
+            });
+        } else {
+            presenter.set_window_active(focused);
+            presenter.surface_lifecycle(self.occluded, !focused);
+        }
         Ok(())
     }
 
@@ -1251,5 +1265,124 @@ mod tests {
             .0
             .iter()
             .any(|node| node.view == submitted && node.name == "你好"));
+    }
+
+    #[test]
+    fn wayland_ime_delivers_compositionstart_and_compositionend_for_commit_cancel_and_direct_commit(
+    ) {
+        let plan = contract::compile(
+            r#"component App
+  state text = ""
+  state log = ""
+  action s(v: string)
+    log = `${log}[s:${v}]`
+  action i(v: string, e: InputEvent)
+    text = v
+    log = `${log}[i:${v}:${e.isComposing}]`
+  action e(v: string)
+    log = `${log}[e:${v}]`
+  action c(v: string)
+    log = `${log}[c:${v}]`
+  action b
+    log = `${log}[b]`
+  view
+    column width=320 height=160
+      input testId="editor" value=text input=i change=c blur=b compositionstart=s compositionend=e width=240 height=32
+      input testId="other" value="" width=240 height=32
+      text log testId="log"
+"#,
+        )
+        .unwrap();
+        let (mut presenter, error) = Presenter::boot_with(
+            &plan.encode(),
+            (),
+            (320., 160.),
+            1.,
+            Default::default(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        presenter.frame();
+        let editor = view(&presenter, "editor");
+        let other = view(&presenter, "other");
+        let log_view = view(&presenter, "log");
+        presenter.tap(editor).unwrap();
+        presenter.frame();
+        let mut input = Input {
+            allowed: presenter.ime_target(),
+            ..Default::default()
+        };
+        input.ime(&mut presenter, Ime::Enabled);
+        input.ime(&mut presenter, Ime::Preedit("n".into(), Some((1, 1))));
+        input.ime(&mut presenter, Ime::Preedit("に".into(), Some((3, 3))));
+        input.ime(&mut presenter, Ime::Preedit(String::new(), None));
+        input.ime(&mut presenter, Ime::Commit("日".into()));
+        input.ime(&mut presenter, Ime::Preedit(String::new(), None));
+        input.finish_ime_events(&mut presenter);
+        // Cancel after preedit.
+        input.ime(&mut presenter, Ime::Preedit("か".into(), Some((3, 3))));
+        input.ime(&mut presenter, Ime::Preedit(String::new(), None));
+        input.finish_ime_events(&mut presenter);
+        // Direct commit without preedit.
+        input.ime(&mut presenter, Ime::Commit("!".into()));
+        input.finish_ime_events(&mut presenter);
+        // A click on another field during preedit ends the composition, keeping
+        // the text composed, before the field's change and blur.
+        input.ime(&mut presenter, Ime::Preedit("あ".into(), Some((3, 3))));
+        let (ox, oy, ow, oh) = presenter.rect_of(other).unwrap();
+        input.pointer = Some((ox + ow / 2., oy + oh / 2.));
+        input
+            .button_in_act(&mut presenter, true, 1, true, 10.)
+            .unwrap();
+        input
+            .button_in_act(&mut presenter, true, 1, false, 11.)
+            .unwrap();
+        let heard = presenter
+            .access_tree()
+            .0
+            .into_iter()
+            .find(|node| node.view == log_view)
+            .map(|node| node.name)
+            .unwrap_or_default();
+        assert_eq!(
+            heard,
+            "[s:][i:n:true][i:に:true][i:日:false][e:日][s:日][i:日か:true][i:日:true][e:日][s:日][i:日!:false][e:日!][s:日!][i:日!あ:true][e:日!あ][c:日!あ][b]"
+        );
+        // The window losing the focus during preedit commits what is composed
+        // before the field's change and blur.
+        presenter.tap(editor).unwrap();
+        input.allowed = presenter.ime_target();
+        input.ime(&mut presenter, Ime::Enabled);
+        input.ime(&mut presenter, Ime::Preedit("い".into(), Some((3, 3))));
+        input.window_focused(&mut presenter, false, 12.).unwrap();
+        let tree = presenter.access_tree().0;
+        let named = |view| tree.iter().find(|node| node.view == view).unwrap();
+        let heard = &named(log_view).name;
+        assert!(
+            heard.ends_with("[b][s:日!あ][i:日!あい:true][e:日!あい][c:日!あい][b]"),
+            "{heard}"
+        );
+        assert_eq!(named(editor).value, "日!あい");
+        // Focus loss arriving in the same turn as an empty preedit (`Clearing`)
+        // resolves the pending cancellation rather than committing the cleared text.
+        input.window_focused(&mut presenter, true, 12.5).unwrap();
+        presenter.tap(editor).unwrap();
+        input.allowed = presenter.ime_target();
+        input.ime(&mut presenter, Ime::Enabled);
+        input.ime(&mut presenter, Ime::Preedit("う".into(), Some((3, 3))));
+        input.ime(&mut presenter, Ime::Preedit(String::new(), None));
+        assert_eq!(input.preedit, Preedit::Clearing);
+        input.window_focused(&mut presenter, false, 13.).unwrap();
+        let tree = presenter.access_tree().0;
+        let named = |view| tree.iter().find(|node| node.view == view).unwrap();
+        let heard = &named(log_view).name;
+        assert!(
+            heard.ends_with(
+                "[b][s:日!あい][i:日!あいう:true][i:日!あい:true][e:日!あい][c:日!あい][b]"
+            ),
+            "{heard}"
+        );
+        assert_eq!(named(editor).value, "日!あい");
     }
 }

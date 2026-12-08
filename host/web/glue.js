@@ -578,6 +578,14 @@ for (const [type, on] of [["compositionstart", true], ["compositionend", false]]
     e.target.exactComposing = on;
   }, true);
 }
+// A `compositionstart` handler that takes the focus hands the composition, and its end, to the field that took it
+// (Chromium), which hears its composing edits and no start: the field it left composes no more.
+addEventListener("input", (e) => {
+  if (e.isComposing) e.target.exactComposing = true;
+}, true);
+addEventListener("blur", (e) => {
+  if (e.target.exactComposing) e.target.exactComposing = false;
+}, true);
 // which field composes, for a piece loaded later (LLP 1114.007)
 host.markupModule = undefined;
 host.decorationsModule = undefined;

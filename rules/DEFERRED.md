@@ -169,9 +169,9 @@ keyboard fact or Tab stop is admitted.
 `compositionend=`, each handing its action the field's full value when an
 input method's session opens and when it ends (by commit or cancellation),
 with `compositionend` delivered after any `input` that commit causes. The web
-JS target delivers both; native targets, the terminal and watchOS refuse them
-by name pending their slices, and the web wasm target ignores them until its
-slice. The admission excludes `compositionupdate`, the Markdown editor,
+JS, web wasm, Linux, Windows and Android targets deliver both; macOS, iOS,
+tvOS, the terminal and watchOS refuse them by name pending their slices. The
+admission excludes `compositionupdate`, the Markdown editor,
 `KeyboardEvent.keyCode` and changes to bound-value write-back.
 
 **Authored set position and size (`aria-posinset`, `aria-setsize`, Charlie,

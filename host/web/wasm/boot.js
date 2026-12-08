@@ -455,6 +455,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     el.exactResize?.();
     el.exactIntersect?.();
     el.exactPanRetire?.();
+    el.exactComposeClear?.();
   }
   if (HAS_PACKAGE_VIEWS) {
     host.packageViews?.dispose();

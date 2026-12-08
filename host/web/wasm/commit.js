@@ -1,7 +1,7 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
 import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
-import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists } from "./views.js";
+import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
 import { attach, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
@@ -129,6 +129,7 @@ function apply(batch) {
         el.exactIntersect?.();
         el.exactResize?.();
         el.exactPanRetire?.();
+        el.exactComposeClear?.();
       }
     }
   }
@@ -646,6 +647,7 @@ function apply(batch) {
             el.exactIntersect?.();
             el.exactResize?.();
             el.exactPanRetire?.();
+            el.exactComposeClear?.();
             el.exactMarkup?.destroy();
             el.exactDecorations?.destroy();
             el.exactLiveTime?.destroy();
@@ -807,6 +809,7 @@ function apply(batch) {
   applyJumps();
   host.listSelection?.after();
   syncLists();
+  if (host.disabledFocus?.size) blurDisabledFocus();
   // A command can scroll a page scroller mounted in this batch.
   if (firstRelativeScroll !== Infinity) {
     markScrollDocument();
@@ -942,7 +945,7 @@ function runCommand(op, openingOffsets) {
   } else if (["showPopover", "hidePopover", "togglePopover"].includes(op.name)) {
     popoverCommand(op.name, op.args?.[0], op.args?.[1], log);
   } else if (focusCommands.has(op.name)) {
-    runFocusCommands([op], { root, ready: host.inputReady, inertAncestor, log });
+    runFocusCommands([op], { root, ready: host.inputReady, inertAncestor, log, aim: host.page?.aim });
   } else if (op.name === "preventDefault") {
     host.keyEvent?.preventDefault();
     if (host.keyEvent?.type === "beforeunload") {

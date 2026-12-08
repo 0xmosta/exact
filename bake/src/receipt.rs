@@ -178,6 +178,7 @@ pub(crate) fn emit(
             "atomFace",
             "viewportFullscreen",
             "eventRecordFields",
+            "compositionEvents",
             "dropAcceptEndings",
             "listedInput",
             "forgetState",
@@ -1018,6 +1019,9 @@ fn artifact_graph(
     if plan.needs_extended_event_records() {
         requires.insert("eventRecordFields".into(), json!(true));
     }
+    if binds_composition(plan) {
+        requires.insert("compositionEvents".into(), json!(true));
+    }
     if exact_runner::uses::forgets_state(plan) {
         requires.insert("forgetState".into(), json!(true));
     }
@@ -1436,6 +1440,16 @@ fn surface_arguments(plan: &exact_plan::Plan, declared: &Declared) -> Result<(),
         "{}: a source changed after the GPU product compiled and before the Contract bake read it (an edit while the build ran); build again",
         each.collect::<Vec<_>>().join("; ")
     ))
+}
+
+/// Whether `plan` binds `compositionstart=` or `compositionend=`.
+pub(crate) fn binds_composition(plan: &exact_plan::Plan) -> bool {
+    plan.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            exact_plan::EventKind::Compositionstart | exact_plan::EventKind::Compositionend
+        )
+    })
 }
 
 fn hash(bytes: &[u8]) -> String {

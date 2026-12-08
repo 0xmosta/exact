@@ -580,7 +580,8 @@ macro_rules! canvas_jni {
 
             /// The reader's field `id` holds `value` after its edit number
             /// `seq`, with its selection at `start` to `end` (UTF-16
-            /// units): the person's edit, composing text included.
+            /// units): the person's edit, composing text included, and
+            /// `composing` when the field composes after it.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_fieldEdited(
                 env: *mut JNIEnv,
@@ -591,18 +592,20 @@ macro_rules! canvas_jni {
                 value: jstring,
                 start: jint,
                 end: jint,
+                composing: jboolean,
             ) {
                 let value = $crate::canvas::field::text(env, value);
                 let (edit, selection) = (
                     (generation as u32, seq as u32),
                     (start.max(0) as u32, end.max(0) as u32),
                 );
-                with(|h| h.field_edited(id as u32, edit, &value, selection));
+                let composing = composing == JNI_TRUE;
+                with(|h| h.field_edited(id as u32, edit, &value, selection, composing));
             }
 
             /// The reader's field `id` began to compose, holding `value`,
-            /// or its composition ended: told before the edit that began
-            /// or ended it (`Presenter::reader_field_composing`).
+            /// or its composition ended: told before the edit that began it,
+            /// or after any edit that ended it (`Presenter::reader_field_composing`).
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_fieldComposing(
                 env: *mut JNIEnv,

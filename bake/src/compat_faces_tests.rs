@@ -43,38 +43,88 @@ const TARGETS: [(&str, &str); 5] = [
 ];
 
 #[test]
-fn native_bakes_refuse_composition_handlers_by_name_and_web_admits_them() {
+fn unsupported_bakes_refuse_composition_handlers_and_supported_ones_admit_them() {
     let dir = app("composition");
+    let plain_src = "component App\n  view\n    input value=\"\"\n";
     let src = "component App\n  action a(v: string)\n    let x = v\n  view\n    input value=\"\" compositionstart=a compositionend=a\n";
     let source = dir.join("app.contract");
-    std::fs::write(&source, src).unwrap();
     let mut manifest = Manifest::read(&dir).unwrap();
     manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
     let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+
+    // Without composition handlers, `compositionEvents` is absent from compat inputs and requires.
+    std::fs::write(&source, plain_src).unwrap();
+    let plain_bytes = contract::compile_path(&source).unwrap().encode();
+    let installed_linux = id("linux", "x86_64-unknown-linux-gnu").unwrap();
+    assert!(installed_linux.inputs.get("compositionEvents").is_none());
+    let plain_graph = crate::receipt::plan_graph(
+        &plain_bytes,
+        &installed_linux.inputs,
+        "x86_64-unknown-linux-gnu",
+        &dir,
+    )
+    .unwrap();
+    assert!(plain_graph["artifacts"][0]["requires"]["compositionEvents"].is_null());
+
+    std::fs::write(&source, src).unwrap();
     let msg = "does not support compositionend, compositionstart";
     for (p, t) in TARGETS.into_iter().chain([
         ("linux", "x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64-linux-android"),
         ("windows", "x86_64-pc-windows-gnu"),
     ]) {
-        assert!(
-            id(p, t).map_or_else(|e| p != "web" && e.ends_with(msg), |_| p == "web"),
-            "{p}/{t}"
-        );
+        let supported = matches!(p, "web" | "linux" | "windows" | "android");
+        match id(p, t) {
+            Ok(compat) => {
+                assert!(supported, "{p}/{t} should have refused");
+                assert_eq!(compat.inputs["compositionEvents"], serde_json::json!(true));
+            }
+            Err(e) => {
+                assert!(!supported && e.ends_with(msg), "{p}/{t}: {e}");
+            }
+        }
     }
-    let err = id("web", "aarch64-linux-android").unwrap_err();
-    assert!(
-        err.contains("android does not support compositionend, compositionstart"),
-        "{err}"
-    );
+    let expanded_linux = id("linux", "x86_64-unknown-linux-gnu").unwrap();
+    assert_ne!(expanded_linux.id, installed_linux.id);
+    assert!(id("web", "aarch64-linux-android").is_ok());
+
     let bytes = contract::compile_path(&source).unwrap().encode();
+    let linux_graph = crate::receipt::plan_graph(
+        &bytes,
+        &installed_linux.inputs,
+        "x86_64-unknown-linux-gnu",
+        &dir,
+    )
+    .unwrap();
+    assert_eq!(
+        linux_graph["artifacts"][0]["requires"]["compositionEvents"],
+        serde_json::json!(true)
+    );
+    let android_graph = crate::receipt::plan_graph(
+        &bytes,
+        &serde_json::json!({"platform": "android"}),
+        "aarch64-linux-android",
+        &dir,
+    )
+    .unwrap();
+    assert_eq!(
+        android_graph["artifacts"][0]["requires"]["compositionEvents"],
+        serde_json::json!(true)
+    );
+
     std::fs::create_dir(dir.join("app")).unwrap();
     std::fs::rename(&source, dir.join("app/app.contract")).unwrap();
     assert!(id("macos", "aarch64-apple-darwin")
         .unwrap_err()
         .ends_with(msg));
-    let inputs = serde_json::json!({"platform": "linux"});
-    let err = crate::receipt::plan_graph(&bytes, &inputs, "x86_64-unknown-linux-gnu", &dir);
-    assert!(err.unwrap_err().ends_with(msg));
+    for (p, t) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+    ] {
+        let inputs = serde_json::json!({"platform": p});
+        let err = crate::receipt::plan_graph(&bytes, &inputs, t, &dir);
+        assert!(err.unwrap_err().ends_with(msg), "{p}/{t}");
+    }
 }
 
 #[test]
@@ -167,25 +217,19 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
     let combined_path = dir.join("app/app.contract");
     std::fs::write(&combined_path, combined_src).unwrap();
     let combined_bytes = contract::compile_path(&combined_path).unwrap().encode();
-    let web_android_both = id("web", "aarch64-linux-android").unwrap_err();
-    assert!(
-        web_android_both.contains("android does not support compositionstart")
-            && !web_android_both.contains("aria-posinset")
-            && !web_android_both.contains("scrollBy"),
-        "{web_android_both}"
+    let web_android_both = id("web", "aarch64-linux-android").unwrap();
+    assert_eq!(web_android_both.inputs["platform"], "web");
+    assert_eq!(
+        web_android_both.inputs["compositionEvents"],
+        serde_json::json!(true)
     );
-    let web_android_graph_both = crate::receipt::plan_graph(
+    assert!(crate::receipt::plan_graph(
         &combined_bytes,
         &web_android_receipt["inputs"],
         "aarch64-linux-android",
         &dir,
     )
-    .unwrap_err();
-    assert!(
-        web_android_graph_both.contains("android does not support compositionstart")
-            && !web_android_graph_both.contains("aria-posinset"),
-        "{web_android_graph_both}"
-    );
+    .is_ok());
     let web_wasm_both = id("web", "wasm32-unknown-unknown").unwrap();
     assert_eq!(web_wasm_both.inputs["platform"], "web");
     assert!(crate::receipt::plan_graph(
@@ -196,24 +240,36 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
     )
     .is_ok());
     for (p, t, comp_who, set_who, apple_scroll) in [
-        ("linux", "x86_64-unknown-linux-gnu", "linux", "linux", false),
-        ("ios", "aarch64-apple-ios", "ios", "ios", true),
-        ("macos", "aarch64-apple-darwin", "macos", "macos", true),
-        ("ios", "aarch64-apple-tvos", "ios", "tvos", true),
-        ("ios", "aarch64-linux-android", "android", "android", true),
+        ("linux", "x86_64-unknown-linux-gnu", None, "linux", false),
+        ("ios", "aarch64-apple-ios", Some("ios"), "ios", true),
+        (
+            "macos",
+            "aarch64-apple-darwin",
+            Some("macos"),
+            "macos",
+            true,
+        ),
+        ("ios", "aarch64-apple-tvos", Some("ios"), "tvos", true),
+        ("windows", "x86_64-pc-windows-gnu", None, "windows", false),
+        ("ios", "aarch64-linux-android", None, "android", true),
     ] {
         let err = id(p, t).unwrap_err();
+        let comp_ok = match comp_who {
+            Some(who) => err.contains(&format!("{who} does not support compositionstart")),
+            None => !err.contains("compositionstart"),
+        };
         assert!(
-            err.contains(&format!("{comp_who} does not support compositionstart"))
-                && check_err(set_who, &err)
-                && (err.contains("scrollBy(x, y)") == apple_scroll),
+            comp_ok && check_err(set_who, &err) && (err.contains("scrollBy(x, y)") == apple_scroll),
             "compat {p}/{t}: {err}"
         );
         let inputs = serde_json::json!({"platform": p});
         let graph_err = crate::receipt::plan_graph(&combined_bytes, &inputs, t, &dir).unwrap_err();
+        let graph_comp_ok = match comp_who {
+            Some(who) => graph_err.contains(&format!("{who} does not support compositionstart")),
+            None => !graph_err.contains("compositionstart"),
+        };
         assert!(
-            graph_err.contains(&format!("{comp_who} does not support compositionstart"))
-                && check_err(set_who, &graph_err),
+            graph_comp_ok && check_err(set_who, &graph_err),
             "graph {p}/{t}: {graph_err}"
         );
     }

@@ -1474,10 +1474,10 @@ test.skipIf(!process.env.EXACT_RUST_BAKE_TEST)('a linked Rust bake changes its p
   } finally { rmSync(dir,{recursive:true,force:true}); }
 },300000);
 
-test('classifyArtifacts refuses a plan requiring dropAcceptEndings or fieldControlSize on a cohort without it', () => {
+test('classifyArtifacts refuses a plan requiring dropAcceptEndings, compositionEvents or fieldControlSize on a cohort without it', () => {
   const cohort = (extra = {}) => ({ sources: {}, binary: 'same', compat: { inputs: { store: { L: 'A' }, ...extra } } });
   const candidate = (requires) => ({ binary: { sha256: 'same' }, graph: { sources: {}, artifacts: [{ name: 'app.plan', requires }] } });
-  for (const key of ['dropAcceptEndings', 'fieldControlSize']) {
+  for (const key of ['dropAcceptEndings', 'compositionEvents', 'fieldControlSize']) {
     const refused = classifyArtifacts(candidate({ [key]: true }), cohort());
     assert.equal(refused.bundle, false, key);
     assert.ok(refused.needsBinary.some((line) => line.includes(key)), key);

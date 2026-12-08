@@ -50,11 +50,18 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// The reader's field `id` holds `value` after its edit `seq`, its
-    /// selection at `start` to `end`.
-    pub fn field_edited(&mut self, id: u32, edit: (u32, u32), value: &str, selection: (u32, u32)) {
+    /// selection at `start` to `end`, composing after it or not.
+    pub fn field_edited(
+        &mut self,
+        id: u32,
+        edit: (u32, u32),
+        value: &str,
+        selection: (u32, u32),
+        composing: bool,
+    ) {
         let now = self.now();
         self.p.person(now, |p| {
-            p.reader_field_edited(id, edit, value, selection, now)
+            p.reader_field_edited(id, edit, value, selection, composing, now)
         });
         self.force = true;
     }
@@ -64,7 +71,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
     pub fn field_composing(&mut self, id: u32, generation: u32, composing: bool, value: &str) {
         let now = self.now();
         self.p.person(now, |p| {
-            p.reader_field_composing(id, generation, composing, value)
+            p.reader_field_composing(id, generation, composing, value, now)
         });
         self.force = true;
     }

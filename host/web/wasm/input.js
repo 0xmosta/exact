@@ -1,5 +1,5 @@
 import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
 import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce, pasteFiles } from '../load-once.js';
@@ -141,13 +141,17 @@ export function attach(el, id, handlers) {
       }
     }));
   };
+  let heldEnded;
   // with nothing focused a key or a clipboard event targets `<body>`, outside the app, where the DOM's `window` listeners hear it: the first root's handlers hear any event whose target is `<body>` or `<html>` (never a node a flow forwards a copy to, detached), on `<html>` as it bubbles, so after the shortcuts and before the document's defaults, its `keycapture` before its `key` (rt.js `atBody`)
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    on("compositionstart", () => {
-      clearTimeout(compositionFlush.get(el));
+    if (el.exactComposing) {
       composing.add(el);
-    });
-    on("compositionend", () => {
+    }
+    // A `compositionstart` handler that takes the focus hands the composition to the field that took it (Chromium),
+    // and no `compositionend` reaches this one: a field composes only while it holds the focus. One that takes the
+    // field's editing ends the hold (`compositionSession`'s `release`).
+    heldEnded = () => {
+      clearTimeout(compositionFlush.get(el));
       compositionFlush.set(el, setTimeout(() => {
         composing.delete(el);
         if (views.get(id) !== el || retiredViews.has(el)) {
@@ -159,6 +163,18 @@ export function attach(el, id, handlers) {
         markupPending.delete(el);
         syncMarkup(el);
       }, 0));
+    };
+    on("compositionstart", () => {
+      clearTimeout(compositionFlush.get(el));
+      if (el === document.activeElement) {
+        composing.add(el);
+      }
+    });
+    on("compositionend", heldEnded);
+    on("blur", () => {
+      if (composing.has(el)) {
+        heldEnded();
+      }
     });
   }
   if (el.localName === "img" && (handlers.includes("load") || handlers.includes("error"))) {
@@ -411,6 +427,23 @@ export function attach(el, id, handlers) {
           "Meta+"
         ].filter((_, i) => held[i]).join("")}\n${k}\n${href}\n${source}`), now()));
       });
+    } else if ((kind === "compositionstart" || kind === "compositionend") && !el.$compose) {
+      const live = () => el.isConnected && views.get(id) === el && !retiredViews.has(el);
+      const has = (k) => el.exactHandlers?.includes(k);
+      const s = el.$compose = compositionSession(el, {
+        has,
+        live,
+        deliver: (k, value) => {
+          if (has(k) && host.inputReady && live()) {
+            send(host.wasm.exact_dispatch(id, k === "compositionstart" ? 74 : 75, writeIn(value), now()));
+          }
+        },
+        release: () => composing.has(el) && heldEnded(),
+      });
+      el.exactComposeClear = () => {
+        s.clear();
+        s.open = s.pre = false;
+      };
     } else if (kind === "beforeinput" || kind === "selectionchange" && sourceField(el)) {
       controlEvent(el, kind, on, (k, text, e) => {
         const outer = host.keyEvent;

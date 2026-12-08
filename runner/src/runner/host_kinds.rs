@@ -160,8 +160,10 @@ impl Event {
     /// 51 (scrollend, none), 52 (field selectionchange), 53/54
     /// (beforeinput/input metadata), 60 (historyswipe), 61 (swipeleft,
     /// none), 62 and 63 (a scroll drag's start, none, and its release,
-    /// `ScrollDrag`), or 66 (swipe, none; 64 is the Apple host's look
-    /// states, which reach no runner event) from its UTF-8 payload.
+    /// `ScrollDrag`), 66 (swipe, none; 64 is the Apple host's look
+    /// states, which reach no runner event), 73 (keyboardgeometrychange), or
+    /// 74 and 75 (`compositionstart` and `compositionend`, the field's full
+    /// text) from its UTF-8 payload.
     pub fn of_host_kind(kind: u32, payload: &str) -> Result<Event, &'static str> {
         match kind {
             // A key's down (6), up (43) or capture (44, #140): the chord, then its code,
@@ -247,6 +249,9 @@ impl Event {
                 .filter(|h| h.is_finite() && *h >= 0.0)
                 .map(Event::KeyboardGeometryChange)
                 .ok_or("invalid keyboard geometry event"),
+            // @ref LLP 1005 — plain text field composition session start (74) and end (75).
+            74 => Ok(Event::Compositionstart(payload.into())),
+            75 => Ok(Event::Compositionend(payload.into())),
             57 => Event::paste_files_payload(payload).ok_or("invalid clipboard event"),
             // @ref LLP 1020.002 D2, D5 — an iframe's guest: its event, then the record.
             58 => super::event::frame_navigation::FrameNavigation::parse(payload)
@@ -785,6 +790,18 @@ mod tests {
                 "{bad}"
             );
         }
+        assert_eq!(
+            Event::of_host_kind(74, "seed\nline"),
+            Ok(Event::Compositionstart("seed\nline".into()))
+        );
+        assert_eq!(
+            Event::of_host_kind(75, "日"),
+            Ok(Event::Compositionend("日".into()))
+        );
+        assert_eq!(
+            Event::of_host_kind(75, ""),
+            Ok(Event::Compositionend(String::new()))
+        );
         assert_eq!(
             Event::of_host_kind(99, "").err(),
             Some("unknown event kind")

@@ -1189,8 +1189,8 @@ internal object Exact {
         field { Native.media(id, slot, generation, session, event, payload, state) }
 
     fun fieldFocused(id: Int, generation: Int, focused: Boolean) = field { Native.fieldFocused(id, generation, focused) }
-    fun fieldEdited(id: Int, generation: Int, seq: Int, value: String, start: Int, end: Int) =
-        field { Native.fieldEdited(id, generation, seq, value, start, end) }
+    fun fieldEdited(id: Int, generation: Int, seq: Int, value: String, start: Int, end: Int, composing: Boolean) =
+        field { Native.fieldEdited(id, generation, seq, value, start, end, composing) }
     fun fieldComposing(id: Int, generation: Int, composing: Boolean, value: String) =
         field { Native.fieldComposing(id, generation, composing, value) }
     fun fieldScrolled(id: Int, generation: Int, x: Int, y: Int) = field { Native.fieldScrolled(id, generation, x, y) }

@@ -721,14 +721,15 @@ impl<D: DataSource> Presenter<D> {
         self.watch_focus(next);
         self.dirty = true;
         let run_events = |p: &mut Self| {
-            // A typed field commits as it loses the focus, before its `blur`.
-            let (mut error, mut dispatched) = match previous {
-                Some(id) => match p.commit_text(id, now_ms) {
-                    Some(result) => (result, true),
-                    None => (None, false),
-                },
-                None => (None, false),
+            let (mut dispatched, mut error) = match previous {
+                Some(id) => p.ime_leave(id, now_ms, service != FocusService::None),
+                None => (false, None),
             };
+            // A typed field commits as it loses the focus, before its `blur`.
+            if let Some(result) = previous.and_then(|id| p.commit_text(id, now_ms)) {
+                error = error.or(result);
+                dispatched = true;
+            }
             let mut events = Vec::new();
             if let Some(id) =
                 previous.filter(|&id| p.host.runner().handlers_of(id).contains(&EventKind::Blur))
