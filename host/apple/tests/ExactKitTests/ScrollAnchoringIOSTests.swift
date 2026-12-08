@@ -357,5 +357,61 @@ final class ScrollAnchoringIOSTests: XCTestCase {
             XCTAssertEqual(moving.contentOffset.y, 500, accuracy: 0.5)
         }
     }
+
+    /// A band/chrome-only `OwnerBlocks.tell()` update (where the owner's containing block did not
+    /// resize, e.g. UIKit's navigation bar retracting or expanding during a scroll) must not run
+    /// CSS scroll anchoring to shift `contentOffset` against live safe-area-padded layout — doing
+    /// so feeds straight back into UIKit's scroll-coupled bar observer and locks `CA::Transaction`.
+    /// When the owner's containing block actually resizes, scroll anchoring remains active.
+    func testBandOnlyOwnerUpdateSuppressesScrollAnchoringWhileResizedOwnerKeepsIt() throws {
+        let (p, sv) = fixture(top: 200)
+        defer { p.reset(); window.isHidden = true }
+
+        // Band-only update (`resizedOwners: []`): content shifts +58 pt as safe-area top grows,
+        // without changing any authored style key on the scroller's ancestors.
+        p.owners.applyFromOwners(resizedOwners: []) {
+            p.apply(wireBatch(rows(header: 106)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "band-only owner update must not counter-scroll")
+
+        // Band-only update on an unrelated resized owner ID still suppresses anchoring for owner 1.
+        p.owners.applyFromOwners(resizedOwners: [999]) {
+            p.apply(wireBatch(rows(header: 48)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "unrelated resized owner still suppresses anchoring")
+
+        // Actual resize of owner 1 keeps CSS scroll anchoring active.
+        p.owners.applyFromOwners(resizedOwners: [1]) {
+            p.apply(wireBatch(rows(header: 106)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 258, accuracy: 0.5, "resized owner keeps scroll anchoring")
+
+        // Ordinary non-owner batch keeps CSS scroll anchoring active.
+        p.apply(wireBatch(rows(header: 48)))
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "non-owner batch keeps scroll anchoring")
+    }
+
+    /// A `scrollFollowEnd` scroller scrolled mid-list suppresses reading-anchor shifts during a
+    /// band-only owner update, while one resting at the end still stays pinned to the end.
+    func testBandOnlyOwnerUpdateSuppressesFollowEndMidListAnchoringWhileKeepingEndPinning() throws {
+        let (p, sv) = fixture(top: 200)
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollFollowEnd": "true"]]]))
+
+        // Mid-list: band-only shift leaves contentOffset alone.
+        sv.contentOffset.y = 200
+        p.owners.applyFromOwners(resizedOwners: []) {
+            p.apply(wireBatch(rows(header: 106)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "mid-list follow-end skips reading anchor on band-only update")
+
+        // At end: end-pinning still tracks the grown content maximum.
+        let endBefore = sv.contentSize.height - sv.bounds.height
+        sv.contentOffset.y = endBefore
+        p.owners.applyFromOwners(resizedOwners: []) {
+            p.apply(wireBatch(rows(header: 156)))
+        }
+        XCTAssertEqual(sv.contentOffset.y, endBefore + 50, accuracy: 0.5, "at-end follow-end stays pinned at end")
+    }
 }
 #endif

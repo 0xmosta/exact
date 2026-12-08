@@ -10,7 +10,7 @@ extension OwnerBlocks {
         // need full publication or registration. The unchanged fast paths share `tell()`'s
         // post-take tail via `syncAfterTake()`.
         guard viewChanges == 0, !resetting, !presenter.resetting, !presenter.applying,
-              !Owner.shared.isServingMain, let session = presenter.session,
+              !isDeferringTell, !Owner.shared.isServingMain, let session = presenter.session,
               session.state != .destroyed, session.isIdle, !session.fillInFlight,
               awaiting.isEmpty, !revealOwed, !ownerWritesDirty, !hasBeforeTake else { return false }
         if !pending.isEmpty || (samplesOwners && toldSession == nil) { return false }

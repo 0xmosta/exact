@@ -915,9 +915,10 @@ extension NodeView {
         followedScroll = nil
         readingAnchors.removeAll(keepingCapacity: true)
         scrollAnchor = nil
+        let suppressAnchoring = presenter?.owners.suppressesScrollAnchoring(for: self) == true
         guard props["scrollFollowEnd"] == "true", let sv = scrollView else {
             activeReadingAnchor = nil; anchoredScrollTop = nil; retainedScrollTop = nil
-            if let sv = scrollView {
+            if !suppressAnchoring, let sv = scrollView {
                 if groupedOwner {
                     // UIKit quantizes offsets independently of fractional insets.
                     // A rounding difference at the start is not a reading anchor.
@@ -938,7 +939,7 @@ extension NodeView {
                           (retainedScrollTop == nil && sv.contentOffset.y >= maximum - 1) || followingEndAnimated,
                           abs(capturedTop + sv.adjustedContentInset.top) <= 0.5,
                           scrollPortInsets(sv).top)
-        guard let followedScroll, !followedScroll.end, followedScroll.top + sv.adjustedContentInset.top > 0.5 else { return }
+        guard !suppressAnchoring, let followedScroll, !followedScroll.end, followedScroll.top + sv.adjustedContentInset.top > 0.5 else { return }
         // A scroll by the reader invalidates the prior choice. Anchoring's
         // own adjustment does not: keep the same surviving row across batches.
         if anchoredScrollTop.map({ PixelGrid.same($0, sv.contentOffset.y, in: sv) }) == true, let node = activeReadingAnchor,

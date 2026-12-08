@@ -24,6 +24,7 @@ extension NodeView {
             if top >= r.maxY - 1 { return }
         }
         // No anchor at the scroll origin (spec §2.2): content inserted there shows.
+        guard presenter?.blocks.suppressesScrollAnchoring(for: self) != true else { return }
         let half = sv.scrollReadBackHalfPixel
         guard sv.contentShift.y > 0 ? top - sv.contentShift.y < r.minY - 0.5 : top > r.minY + half else { return }
         scrollAnchor = ScrollAnchoring.anchor(in: self, space: doc, port: doc.convert(sv.visibleScrollport, from: sv.contentView), focused: focused())

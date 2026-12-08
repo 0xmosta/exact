@@ -207,7 +207,7 @@ final class BuiltInControlKinds: ControlKinding {
         #if !os(tvOS)
         if let s = control as? UISwitch {
             (s as? ExactSwitch)?.owner = owner
-            if let on, s.isOn != on { s.setOn(on, animated: s.window != nil) }
+            if let on, s.isOn != on { s.setOn(on, animated: s.window != nil && owner.presenter?.showed(owner) == true) }
             assign(s, \.onTintColor, owner.accentUIColor())
             return
         }

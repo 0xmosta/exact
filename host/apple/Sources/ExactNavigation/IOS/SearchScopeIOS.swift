@@ -81,13 +81,21 @@ extension NavigationHost {
             }
             return
         }
+        let isNew = c.subtitleSegments == nil
         let segments = c.subtitleSegments ?? {
             let made = SubtitleSegments(host: self, route: c)
             c.subtitleSegments = made
             return made
         }()
-        segments.place(in: c)
-        segments.apply(list)
+        if isNew {
+            UIView.performWithoutAnimation {
+                segments.apply(list)
+                segments.place(in: c)
+            }
+        } else {
+            segments.apply(list)
+            segments.place(in: c)
+        }
     }
 
     /// D1: the next child the author shows in flow after a header the bar

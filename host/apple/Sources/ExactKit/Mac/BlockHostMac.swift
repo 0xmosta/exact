@@ -303,6 +303,29 @@ package final class BlockHost {
     /// a sheet keeps what it showed while it leaves (SheetsMac.swift).
     var onDestroyed: ((NodeView) -> Void)?
 
+    /// True while applying a batch returned by `BlockHost.tell()`, with the owner IDs whose containing block changed.
+    private var inTell = false
+    private var tellResizedOwners: Set<UInt32> = []
+    var isInTell: Bool { inTell }
+    var currentResizedOwners: Set<UInt32> { tellResizedOwners }
+
+    func applyFromOwners(resizedOwners: Set<UInt32> = [], _ work: () -> Void) {
+        let prevInTell = inTell
+        let prevResized = tellResizedOwners
+        inTell = true
+        tellResizedOwners = resizedOwners
+        defer {
+            inTell = prevInTell
+            tellResizedOwners = prevResized
+        }
+        work()
+    }
+
+    func suppressesScrollAnchoring(for node: NodeView) -> Bool {
+        guard inTell else { return false }
+        return !tellResizedOwners.contains { presenter?.views[$0].map { node.isDescendant(of: $0) } == true }
+    }
+
     /// The runtime is replaced: every hosted block leaves its container and no state carries over.
     func reset() {
         for entry in entries.values {
@@ -317,6 +340,8 @@ package final class BlockHost {
         pending.removeAll()
         toldSession = nil
         turns = 0
+        inTell = false
+        tellResizedOwners.removeAll()
     }
 
     /// Whether `view` lies inside any hosted content owner's subtree.
@@ -370,7 +395,8 @@ package final class BlockHost {
                     return
                 }
             }
-            session.apply(batch)
+            let resized = Set(blocks.compactMap { $0.1 == nil ? nil : $0.0 })
+            self.applyFromOwners(resizedOwners: resized) { session.apply(batch) }
         }
     }
 

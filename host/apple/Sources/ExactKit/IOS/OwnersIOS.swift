@@ -354,6 +354,18 @@ package final class OwnerBlocks {
     /// so `noteBatch(_:)` does not bump `contentEpoch` for a sheet drag, presentation motion, or own publication.
     private var inTell = false
     var isInTell: Bool { inTell }
+    /// Owner root IDs whose containing block changed in the last `take(shown:)` and during the current `applyFromOwners`.
+    private var lastTakenResizedOwners: Set<UInt32> = []
+    private var tellResizedOwners: Set<UInt32> = []
+    var takenResizedOwners: Set<UInt32> { lastTakenResizedOwners }
+    var currentResizedOwners: Set<UInt32> { tellResizedOwners }
+    /// Tracks consecutive synchronous `tell()` passes that re-dirty a clean owner view's layout,
+    /// deferring out of `CA::Transaction::commit()` if a layout/scroll oscillation ever fails to converge.
+    private var tellDepth = 0
+    private var selfDirtyTellStreak = 0
+    private var deferNextTell = false
+    private var deferredTellScheduled = false
+    var isDeferringTell: Bool { deferNextTell }
 
     /// Whether `batch` contains only `navigationSelectedDetent` prop updates/clears, which
     /// alone must not start a fitted transaction when moving away from the fitted stop (LLP 1123 D7).
@@ -392,12 +404,28 @@ package final class OwnerBlocks {
         #endif
     }
 
-    /// Run `work` while suppressing `contentEpoch` bumps for owner-block-only applies.
-    package func applyFromOwners(_ work: () -> Void) {
-        let prev = inTell
+    /// Run `work` while suppressing `contentEpoch` bumps for owner-block-only applies and recording
+    /// which owners actually changed containing-block size (`resizedOwners`).
+    package func applyFromOwners(resizedOwners: Set<UInt32> = [], _ work: () -> Void) {
+        let prevInTell = inTell
+        let prevResized = tellResizedOwners
         inTell = true
-        defer { inTell = prev }
+        tellResizedOwners = resizedOwners
+        defer {
+            inTell = prevInTell
+            tellResizedOwners = prevResized
+        }
         work()
+    }
+
+    /// Whether `node` should skip CSS scroll anchoring and mid-list reading-anchor shifts during the
+    /// current batch: true during an owner-only update whose containing owner did not resize (only its
+    /// safe-area band, bar chrome, or placement changed). Counter-scrolling content that tracks live
+    /// safe-area insets feeds straight back into UIKit's scroll-coupled bar observer and can freeze
+    /// `CA::Transaction::commit()`.
+    func suppressesScrollAnchoring(for node: NodeView) -> Bool {
+        guard inTell else { return false }
+        return !tellResizedOwners.contains { presenter.views[$0].map { node.isDescendant(of: $0) } == true }
     }
 
     /// Sample an owner's live `OwnerUpdateIOS` consistently across `OwnersIOS.take()` and fitted-sheet trials,
@@ -1007,20 +1035,58 @@ package final class OwnerBlocks {
             DispatchQueue.main.async { [weak self] in self?.publish() }
             return
         }
+        if deferNextTell {
+            if !deferredTellScheduled {
+                deferredTellScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.deferredTellScheduled = false
+                    self.deferNextTell = false
+                    self.selfDirtyTellStreak = 0
+                    self.publish()
+                }
+            }
+            return
+        }
         // The native change awaiting this sample ends once what it brought has landed
         let act = awaiting.popLast()
         session.resumeAct(act) {
             let records = takeChanges(shown: true)
             if !records.isEmpty {
+                let resized = lastTakenResizedOwners
                 let batch = session.runtime.blocks(records)
-                if batch.refused || batch.held || batch.busy {
+                let refused = batch.refused || batch.held || batch.busy
+                if refused {
                     callRefused()
+                    if tellDepth == 0 { selfDirtyTellStreak = 0 }
                 } else {
                     callCommitted()
                 }
-                applyFromOwners { session.applyUnlessEmpty(batch, scrolled: true) }
+                var cleanOwners: [UIView] = []
+                if !refused {
+                    forEachShownOwner(includingHeld: true) { owner in
+                        if !owner.view.layer.needsLayout() { cleanOwners.append(owner.view) }
+                    }
+                }
+                tellDepth += 1
+                defer { tellDepth -= 1 }
+                applyFromOwners(resizedOwners: resized) { session.applyUnlessEmpty(batch, scrolled: true) }
+                syncAfterTake()
+                if !refused {
+                    if cleanOwners.contains(where: { $0.layer.needsLayout() }) {
+                        selfDirtyTellStreak += 1
+                        if selfDirtyTellStreak >= 6 {
+                            deferNextTell = true
+                            session.log("owners: deferred self-dirtying layout tell after \(selfDirtyTellStreak) consecutive passes")
+                        }
+                    } else if tellDepth == 1 {
+                        selfDirtyTellStreak = 0
+                    }
+                }
+            } else {
+                if tellDepth == 0 { selfDirtyTellStreak = 0 }
+                syncAfterTake()
             }
-            syncAfterTake()
         }
         revealIfOwed()
     }
@@ -1053,6 +1119,7 @@ package final class OwnerBlocks {
     /// them again. It is not told again at once: a refusal answers what the host sent, which sent again would be
     /// refused again.
     package func callRefused() {
+        lastTakenResizedOwners = []
         guard let before = beforeTake else { return }
         beforeTake = nil
         toldState = before
@@ -1107,6 +1174,7 @@ package final class OwnerBlocks {
     }
 
     private func take(shown withShown: Bool) -> Data {
+        lastTakenResizedOwners = []
         guard !resetting, !presenter.resetting, !presenter.applying,
               !Owner.shared.isServingMain, let session = presenter.session,
               session.state != .destroyed, !session.fillInFlight else { return Data() }
@@ -1180,6 +1248,7 @@ package final class OwnerBlocks {
             + toldBarItems.subtracting(items).filter { presenter.views[$0] != nil }.map { ($0, false) }
         toldBarItems = items
         let given = Set(blocks.compactMap { id, block in block == nil ? nil : id })
+        lastTakenResizedOwners = given
         let sideChanges = Set(sideBars.keys).union(toldSideBars.keys).compactMap { id -> (UInt32, (CGFloat, CGFloat))? in
             guard sideBars[id] != toldSideBars[id] || given.contains(id), presenter.views[id] != nil else { return nil }
             let sides = sideBars[id] ?? .zero
@@ -1308,6 +1377,12 @@ package final class OwnerBlocks {
         revealOwed = false
         publishHeld = false
         keyboardTransitioning = false
+        lastTakenResizedOwners = []
+        tellResizedOwners = []
+        tellDepth = 0
+        selfDirtyTellStreak = 0
+        deferNextTell = false
+        deferredTellScheduled = false
     }
 }
 

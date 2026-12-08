@@ -225,7 +225,7 @@ extension ExactSession {
         let blocksOnly = change.screen == nil && change.insets == nil && change.regions == nil
             && change.size == nil && change.segments == nil && change.keyboard == nil && change.aspectFit == nil
         if blocksOnly {
-            presenter.owners.applyFromOwners { applyUnlessEmpty(batch, scrolled: true, resized: false) }
+            presenter.owners.applyFromOwners(resizedOwners: presenter.owners.takenResizedOwners) { applyUnlessEmpty(batch, scrolled: true, resized: false) }
         } else {
             applyUnlessEmpty(batch, scrolled: true, resized: change.size != nil)
         }
