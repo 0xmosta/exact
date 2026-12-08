@@ -887,7 +887,8 @@ impl<D: DataSource> Presenter<D> {
     /// `selectText(id)`: focused, as `focus()` does, and its whole text
     /// selected, as `select()` does — which the next key replaces.
     pub(crate) fn select_text(&mut self, args: &[exact_plan::Value]) {
-        let Some(id) = self.focus_command(args) else {
+        // Only the id: `focus`'s second argument, `preventScroll`, is not `selectText`'s.
+        let Some(id) = self.focus_command(&args[..args.len().min(1)]) else {
             return;
         };
         if self

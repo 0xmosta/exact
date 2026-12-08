@@ -327,11 +327,11 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
      * textarea (3). For a hosted field ([field], LLP 1115.001 D8) the field takes the focus and shows its keyboard
      * only when editable ([state] != 0); a read-only hosted field keeps its focus with the keyboard hidden. For one
      * exact2 paints, this view's ([Keys]). */
-    internal fun keyboard(state: Int, field: Int) {
+    internal fun keyboard(state: Int, field: Int, preventScroll: Boolean = false) {
         val hosted = fields
         // A field in a frame's page took the focus from exact2's: the keyboard up is the page's.
         if (state == 0 && rootView.findFocus() is android.webkit.WebView) { hosted?.blur(false); keys?.show(0, hide = false) }
-        else if (field != 0 && hosted != null) { keys?.show(0, hide = false); hosted.focus(field, keyboard = state != 0) }
+        else if (field != 0 && hosted != null) { keys?.show(0, hide = false); hosted.focus(field, keyboard = state != 0, preventScroll = preventScroll) }
         else { hosted?.blur(state == 0); keys?.show(state) }
     }
 

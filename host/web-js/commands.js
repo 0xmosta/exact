@@ -7,7 +7,7 @@
 // imports the ones its actions name and hands them to rt.js's `useCommands`
 // (emit.rs, LLP 1047.002 D1), so a command no action names is never linked.
 // The compiler reads this file's `export const` names as it is built.
-import { modalCommand, popoverCommand, appRootFontSize, liveById, declaredScheme, openBlank, setFieldSelection, setFieldRangeText } from "./navigation.js";
+import { modalCommand, popoverCommand, appRootFontSize, liveById, declaredScheme, openBlank, setFieldSelection, setFieldRangeText, focusNode, blurNode } from "./navigation.js";
 import { statePrefix, DEVELOPMENT_STORE, Hosts, KeyEvent, Propagating, clock } from './rt.js';
 // A launch service can install its handlers before app() links the commands (LLP 1172.011 E1).
 export const observe = say => Hosts.observe ?? (name => say(`observe ${name}`));
@@ -28,12 +28,10 @@ export const stopPropagation = () => () => {
 // the app's choice kept as asked, with how to apply it, and applied only when the fact is not held.
 const asked = (fact, value, apply, deferred = false) => { const x = globalThis.exact ?? (deferred ? (globalThis.exact = {}) : null); if (!x) return apply(); (x.asked ??= {})[fact] = { value, apply }; if (!x.held?.[fact] && !deferred) apply(); else x.onAsked?.(); };
 // Bare focus is the window's; under the agent it is journaled (LLP 1133.005 D10).
-export const focus = (say, agentMode) => id => id == null
-  ? (agentMode() ? say("focus window") : window.focus()) : liveById(id)?.focus();
-export const blur = () => id => {
-  const a = document.activeElement;
-  if (a && a !== document.body && (id == null || a.id === id)) a.blur();
-};
+export const focus = (say, agentMode) => (id, preventScroll) => id == null
+  ? (agentMode() ? say("focus window") : window.focus())
+  : focusNode(liveById(id), preventScroll === true ? { preventScroll: true } : undefined);
+export const blur = () => id => blurNode(id);
 // The scheme the app chose is kept beside persisted state under "#scheme", as runner/src/runner/held.rs keeps it
 // ("system" forgets it), and asked again as this command is installed, before the plan's first render.
 const keptScheme = () => statePrefix() + "#scheme";
@@ -68,7 +66,7 @@ export const cancelReorder = () => id => globalThis.exact?.cancelReorder?.(id);
 export const selectText = say => id => {
   const e = liveById(id);
   if (typeof e?.select !== "function") return say(`selectText "${id}" refused: ${e ? "not a text editor" : "no live node with that id"}`);
-  e.focus();
+  focusNode(e);
   if (document.activeElement === e) e.select();
 };
 // An absolute http, https, mailto or tel URL in a new browsing context,

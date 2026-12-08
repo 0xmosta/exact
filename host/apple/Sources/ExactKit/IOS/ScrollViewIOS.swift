@@ -347,6 +347,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         set {
             let old = super.bounds
             var newValue = newValue
+            if Self.suppressesFocusScroll { newValue.origin = old.origin }
             // A person's scroll leaves an axis the style hides where it is (CSS `overflow: hidden` scrolls from a
             // script alone): UIKit's writes through a drag and its coast, a bounce off that axis's end among them,
             // keep the offset there, and the host's own land (`writingOffset`). Only inside the axis's range: UIKit's
@@ -570,6 +571,28 @@ package class ScrollView: UIScrollView, SafeIndicators {
         offsetWrites += 1
         defer { offsetWrites -= 1 }
         write()
+    }
+    private static var focusScrollSuppressed = 0
+    package static var suppressesFocusScroll: Bool { focusScrollSuppressed > 0 && offsetWrites == 0 }
+    package static func suppressingFocusScroll<R>(_ body: () -> R) -> R {
+        focusScrollSuppressed += 1; defer { focusScrollSuppressed -= 1 }; return body()
+    }
+    package static func pauseFocusScrollSuppression() -> Int {
+        let saved = focusScrollSuppressed
+        focusScrollSuppressed = 0
+        return saved
+    }
+    package static func resumeFocusScrollSuppression(_ saved: Int) { focusScrollSuppressed = saved }
+    package static func allowingFocusScroll<R>(_ body: () -> R) -> R {
+        let saved = pauseFocusScrollSuppression()
+        defer { resumeFocusScrollSuppression(saved) }
+        return body()
+    }
+    package override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        if !Self.suppressesFocusScroll { super.scrollRectToVisible(rect, animated: animated) }
+    }
+    package override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        if !Self.suppressesFocusScroll { super.setContentOffset(contentOffset, animated: animated) }
     }
     /// Whether a write of the offset is a person's scroll's: UIKit's, through a drag and the coast after it.
     private var holdsHiddenAxes: Bool { Self.offsetWrites == 0 && personIsScrolling }
@@ -1436,6 +1459,37 @@ extension UINavigationItem {
         #else
         false
         #endif
+    }
+}
+
+extension Presenter {
+    /// The action's blur(): drop focus and the keyboard, and any focus still
+    /// waiting to be delivered; blur(html-id) only when that node holds it.
+    /// A bar's search field ends through its search, which holds the end back
+    /// while UIKit moves the bar into search (`HeaderSearch.resign`).
+    func blurElement(_ args: [Any]) {
+        pendingFocus = nil
+        if let name = args.first as? String {
+            guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
+            let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
+            #if os(iOS)
+            cancelFocusForTabMove(of: target)
+            if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
+            #endif
+            if responder.isFirstResponder { _ = responder.resignFirstResponder() }
+            return
+        }
+        // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
+        if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
+    }
+
+    func becomeFocused(_ responder: UIView, preventScroll: Bool) -> Bool {
+        let previous = preventingFocusScroll
+        preventingFocusScroll = preventScroll
+        defer { preventingFocusScroll = previous }
+        return preventScroll
+            ? ScrollView.suppressingFocusScroll { responder.becomeFirstResponder() }
+            : responder.becomeFirstResponder()
     }
 }
 #endif

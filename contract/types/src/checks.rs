@@ -774,6 +774,9 @@ pub(super) fn check_command(
     if matches!(name, "showPopover" | "hidePopover" | "togglePopover") {
         return super::selection::popover_args(name, args, scope, shapes, span);
     }
+    if name == "focus" {
+        return super::selection::focus_args(args, scope, shapes, span);
+    }
     if name == "exitFullscreen" && !args.is_empty() {
         return err(
             "type-exit-fullscreen",

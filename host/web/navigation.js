@@ -10,7 +10,7 @@ export { refreshPreparedLinkHrefs } from "./navigation/urls.js";
 export { renderMarkup } from "./navigation/markup.js";
 export { releaseAssets, devFirst } from "./navigation/assets.js";
 export { deferredFulfill, refusal } from "./navigation/requests.js";
-export { isInputClick, pressPointerType, pressSample, dispatchPressCopy, clickFromInput, focusController, runFocusCommands } from "./navigation/focus.js";
+export { isInputClick, pressPointerType, pressSample, dispatchPressCopy, clickFromInput, focusController, runFocusCommands, focusNode, blurNode, deferFocusReplace, focusPreventedScroll } from "./navigation/focus.js";
 export { modalLayers, openLayers, inertAncestor, stampOpenings } from "./navigation/layers.js";
 export { environment, resolveShortcuts, shortcutKeyboard, formatShortcut, launchPlatform, keyboardInset, preferKeyboardHeight, onKeyboard, fitVisualViewport, onVisualViewport, fold, foldEnv, foldBits, onFold, evenSegments, checkFold, preferFold, FOLD_EVENT, checkDisplayMode, preferDisplayMode, rootFullscreen, preferences, screenOrientation, orientationCode, displayMode, UPDATES, updateCode, anyInputCode, handheld, onPreferences, checkPage, preferSteps, preparePrefer, watchRootFontSize, pageReporter, placeReporter, timeReporter, launchLocation, launchVisits, reportTime, reportPlace } from "./navigation/environment.js";
 export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers, moveDialogExitLast } from "./navigation/popover.js";

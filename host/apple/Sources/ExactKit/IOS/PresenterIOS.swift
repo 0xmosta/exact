@@ -397,13 +397,13 @@ package final class Presenter {
     func issueTouchId() -> Int { nextTouchId += 1; return nextTouchId }
     /// An action's `focus()` (or the agent's) is being delivered: a prevented
     /// touch's view takes it all the same, as on the web and the Mac.
-    var authoredFocus = false
+    var authoredFocus = false, preventingFocusScroll = false
     /// A `key` handler called `stopPropagation()` (`keyDown(at:_:)`, KeyEvents.swift).
     var propagationStopped = false
 
     /// One focus intent, bound to the editor even without an authored id.
     /// Replacing a node with the same HTML id cannot inherit it.
-    private var pendingFocus: (node: NodeView, name: String?, selectText: Bool, reason: String)?
+    var pendingFocus: (node: NodeView, name: String?, selectText: Bool, preventScroll: Bool, reason: String)?
     private var deliveringFocus = false; package lazy var elementScrolls = ElementScrolls(self) // held `scrollIntoView` requests (IntoView.swift)
     var personScrolls = 0, fragmentArm: (activation: Int, scrolls: Int)?, fragmentSeen = 0
     var fragmentHeld: FragmentHold?
@@ -429,7 +429,7 @@ package final class Presenter {
         guard (pending.node.headerField ?? pending.node).window != nil, Self.sized(pending.node) else { return }
         pendingFocus = nil
         deliveringFocus = true
-        focus(pending.node, selectText: pending.selectText)
+        focus(pending.node, selectText: pending.selectText, preventScroll: pending.preventScroll)
         deliveringFocus = false
     }
 
@@ -499,15 +499,18 @@ package final class Presenter {
     /// never silently.
     func focusElement(_ args: [Any], selectText: Bool = false) {
         if !deliveringFocus { pendingFocus = nil }
-        guard args.count == 1, let name = args.first as? String else {
-            session?.log("focus refused: one string argument expected")
+        guard let name = args.first as? String, args.count == 1 || (args.count == 2 && !selectText && args[1] is Bool) else {
+            session?.log("focus refused: expected an element id and optional preventScroll boolean")
             return
         }
+        #if os(tvOS)
+        if args.count == 2 { session?.log("focus \"\(name)\" refused: preventScroll is not supported on tvOS"); return }
+        #endif
         guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else {
             session?.log("focus \"\(name)\" refused: no live node with that id")
             return
         }
-        focus(target, selectText: selectText)
+        focus(target, selectText: selectText, preventScroll: args.count == 2 && (args[1] as? Bool) == true)
     }
 
     /// A hatch's `focus()` on the node it resolved (LLP 1075.003 §3.4).
@@ -522,7 +525,7 @@ package final class Presenter {
 
     /// The node an action's `focus()` last named, delivered yet or not: a field's Return reads it to learn whether its `submit` asked for the keyboard back (LLP 1115.000 D9.2).
     weak var focusAsked: NodeView?
-    private func focus(_ target: NodeView, selectText: Bool) {
+    private func focus(_ target: NodeView, selectText: Bool, preventScroll: Bool = false) {
         authoredFocus = true
         defer { authoredFocus = false }
         focusAsked = target
@@ -533,25 +536,29 @@ package final class Presenter {
         // sheet starts dismissing. The selected route's editor already exists,
         // but cannot receive focus until its controller mounts it in a window.
         if !deliveringFocus, (navigation.defersFocus && !navigation.isArriving(target)) || modals.defersFocus || shown.window == nil {
-            pendingFocus = (target, target.props["id"], selectText, navigation.defersFocus
+            pendingFocus = (target, target.props["id"], selectText, preventScroll, navigation.defersFocus
                 ? "navigation is still transitioning" : modals.defersFocus
                 ? "the sheet is still presenting" : "the target is not mounted")
             flushPendingFocus()
             return
         }
         let textEditor: UIView? = target.textArea ?? target.field
+        var unrealizedGroupedRow = false
         let hidden = sequence(first: shown, next: \.superview).contains { view in
             guard view.isHidden else { return false }
-            // Let text editors leave the host-hidden section for a cell. Other targets
-            // stay refused here, before scrolling to their hidden authored copy.
-            if textEditor != nil, let section = view as? NodeView, groupedLists?.hidSection(section) == true { return false }
+            // Let text editors leave the host-hidden section for a cell unless preventScroll forbids scrolling.
+            if textEditor != nil, let section = view as? NodeView, groupedLists?.hidSection(section) == true {
+                if preventScroll { unrealizedGroupedRow = true }
+                return false
+            }
             return true
         }
         // Require this session's window. Inert comes from the author or a
         // presentation that owns interaction (LLP 1123 D2).
         if let reason = NavigationRules.focusRefusal(mounted: shown.window != nil, disabled: target.formDisabled,
                                                      zeroSize: projectedGrip?.bounds.isEmpty ?? !Self.sized(target),
-                                                     hiddenAncestor: hidden, inertAncestor: target.inert) {
+                                                     hiddenAncestor: hidden, inertAncestor: target.inert)
+            ?? (unrealizedGroupedRow ? "preventScroll cannot realize an offscreen grouped-list row" : nil) {
             session?.log("focus \"\(name)\" refused: \(reason)")
             return
         }
@@ -564,7 +571,7 @@ package final class Presenter {
             session?.log("focus \"\(name)\" refused: not focusable")
             return
         }
-        carryGroupedRow(containing: target)
+        if !preventScroll { carryGroupedRow(containing: target) }
         // A row the collection could not carry still cannot receive focus
         if sequence(first: shown, next: \.superview).contains(where: { $0.isHidden }) {
             session?.log("focus \"\(name)\" refused: hidden ancestor")
@@ -576,31 +583,11 @@ package final class Presenter {
         #if !os(tvOS)
         session?.view?.installKeyboardProbe()
         #endif
-        guard responder.becomeFirstResponder() else {
+        guard becomeFocused(responder, preventScroll: preventScroll) else {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")
             return
         }
         if selectText, responder.isFirstResponder { fieldSelections.selectAll(target) }
-    }
-
-    /// The action's blur(): drop focus and the keyboard, and any focus still
-    /// waiting to be delivered; blur(html-id) only when that node holds it.
-    /// A bar's search field ends through its search, which holds the end back
-    /// while UIKit moves the bar into search (`HeaderSearch.resign`).
-    func blurElement(_ args: [Any]) {
-        pendingFocus = nil
-        if let name = args.first as? String {
-            guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
-            let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
-            #if os(iOS)
-            cancelFocusForTabMove(of: target)
-            if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
-            #endif
-            if responder.isFirstResponder { _ = responder.resignFirstResponder() }
-            return
-        }
-        // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
-        if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
     }
 
     /// The events beyond press and change (LLP 1005 §3).
@@ -683,6 +670,8 @@ package final class Presenter {
         #endif
         guard edited == id, !menus.preservesFocus(id) else { return }
         edited = nil
+        let focusScroll = ScrollView.pauseFocusScrollSuppression()
+        defer { ScrollView.resumeFocusScrollSuppression(focusScroll) }
         var value = value
         // A number input's typed value past `min` or `max` commits as the
         // bound (LLP 1116.008 D5), told as a step is: `input`, then `change`.
@@ -817,6 +806,8 @@ package final class Presenter {
         return true
     }
     func apply(_ batch: Batch) {
+        let focusScroll = ScrollView.pauseFocusScrollSuppression()
+        defer { ScrollView.resumeFocusScrollSuppression(focusScroll) }
         NodeView.scrollLayoutEpoch &+= 1
         defer { NodeView.scrollLayoutEpoch &+= 1 }
         let pressChanged = pressPaintChanges(batch)

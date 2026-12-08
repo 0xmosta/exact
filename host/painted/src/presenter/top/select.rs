@@ -327,7 +327,7 @@ impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn focus_select_row(&mut self, at: usize) {
         let row = (self.top.open.as_ref()).and_then(|o| o.layout.targets.get(at).map(|t| t.node));
         if let Some(row) = row {
-            self.surface_focus(row);
+            self.surface_focus(row, true);
         }
     }
 

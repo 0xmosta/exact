@@ -477,6 +477,49 @@ class FieldsTest {
         assertEquals(-20f, port.getChildAt(0).translationY, 0f)
     }
 
+    @Test fun focusingAnOffscreenHostedFieldDoesNotAskAncestorsToScroll() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fields = Fields(activity)
+        var ancestorScrollRequests = 0
+        val outer = object : FrameLayout(activity) {
+            override fun requestChildRectangleOnScreen(child: android.view.View, rectangle: android.graphics.Rect, immediate: Boolean): Boolean {
+                ancestorScrollRequests++
+                return true
+            }
+        }
+        outer.isFocusableInTouchMode = true
+        outer.addView(fields, FrameLayout.LayoutParams(400, 800))
+        activity.setContentView(outer)
+        fields.told(statement(listOf(Told(1, 0f, 3000f, 200f, 48f, 1, flags = 0, value = "hello"))))
+        val port = fields.getChildAt(0) as FrameLayout
+        val text = port.getChildAt(0) as EditText
+        val rect = android.graphics.Rect(0, 0, 16, 16)
+        val listener = checkNotNull(text.onFocusChangeListener)
+        text.setOnFocusChangeListener { view, hasFocus ->
+            listener.onFocusChange(view, hasFocus)
+            if (hasFocus) text.requestRectangleOnScreen(rect)
+        }
+        fields.focus(1, keyboard = true)
+        assertTrue(text.isFocused)
+        assertEquals(1, ancestorScrollRequests)
+        val exact = android.view.View.MeasureSpec.EXACTLY
+        outer.measure(android.view.View.MeasureSpec.makeMeasureSpec(400, exact),
+            android.view.View.MeasureSpec.makeMeasureSpec(800, exact))
+        outer.layout(0, 0, 400, 800)
+        text.viewTreeObserver.dispatchOnPreDraw()
+        assertNotNull(text.layout)
+        val before = ancestorScrollRequests
+        fields.blur()
+        assertFalse(text.isFocused)
+        fields.focus(1, keyboard = true, preventScroll = true)
+        assertTrue(text.isFocused)
+        assertEquals(before, ancestorScrollRequests)
+        text.viewTreeObserver.dispatchOnPreDraw()
+        assertEquals(before, ancestorScrollRequests)
+        text.requestRectangleOnScreen(rect)
+        assertEquals(before + 1, ancestorScrollRequests)
+    }
+
     @Test fun textareaMeasuredAndPlacedAtOneSnappedPhysicalWidthKeepsLineCount() {
         val before = Fields.context
         Fields.context = RuntimeEnvironment.getApplication()

@@ -18,7 +18,8 @@ use std::fmt;
 mod apple;
 mod value_flow;
 pub use apple::{
-    apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid, ImageSource,
+    apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid,
+    uses_focus_prevent_scroll, ImageSource,
 };
 pub(crate) use value_flow::str_can_be;
 
@@ -32,11 +33,9 @@ pub enum Capability {
     /// gestures that hold a value (a swipe, a height, transform or reorder
     /// drag). CSS plays every other transition.
     Motion,
-    /// Lists the host windows: a `virtualized` list,
-    /// or a handler for a list's edges.
+    /// Lists the host windows: a `virtualized` list, or a handler for a list's edges.
     Collections,
-    /// Drags a host tracks at every commit: height, transform and reorder
-    /// handles. A drag holds a value, so it uses motion too.
+    /// Drags a host tracks at every commit: height, transform and reorder handles (uses motion too).
     Drag,
     /// GPU canvas surfaces: a canvas with a surface, or a resource reading a
     /// surface's record; the host answers both (the GPU module is loaded).

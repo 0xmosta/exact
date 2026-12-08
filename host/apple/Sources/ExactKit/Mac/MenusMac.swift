@@ -220,9 +220,13 @@ package final class MenuHost: NSObject {
     }
     /// A focus command in the opening action chooses AppKit's initial row.
     /// The authored subtree stays hidden while NSMenu presents its items.
-    package func focus(_ node: NodeView) -> Bool {
+    package func focus(_ node: NodeView, preventScroll: Bool = false) -> Bool {
         guard let entry = entries.last(where: { $0.menu != nil && contains($0.popover, node) }),
               let item = entry.menu?.items.first(where: { ($0 as? AccessibleMenuItem)?.owner === node }) else { return false }
+        if preventScroll {
+            presenter?.session?.log("focus refused: preventScroll cannot position a macOS native menu item")
+            return true
+        }
         guard !entry.tracking else {
             presenter?.session?.log("focus refused: NSMenu accepts an initial row in the opening action, not a new highlight during tracking")
             return true

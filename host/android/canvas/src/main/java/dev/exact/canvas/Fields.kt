@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.RenderNode
 import android.graphics.Typeface
 import android.os.Looper
@@ -19,6 +20,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -42,6 +44,43 @@ import kotlin.math.roundToInt
 internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     var selected: ((Int, Int) -> Unit)? = null
     var scrolled: ((Int, Int) -> Unit)? = null
+    private var preventFocusScroll = false
+    // TextView's own pre-draw callback is only registered when it needs to move its caret.
+    private val finishFocusScroll = ViewTreeObserver.OnPreDrawListener {
+        stopPreventingFocusScroll()
+        true
+    }
+
+    private fun stopPreventingFocusScroll() {
+        if (!preventFocusScroll) return
+        viewTreeObserver.removeOnPreDrawListener(finishFocusScroll)
+        preventFocusScroll = false
+    }
+
+    fun takeFocus(preventScroll: Boolean): Boolean {
+        stopPreventingFocusScroll()
+        preventFocusScroll = preventScroll
+        val took = requestFocus()
+        if (preventFocusScroll && took && isAttachedToWindow) {
+            viewTreeObserver.addOnPreDrawListener(finishFocusScroll)
+        } else {
+            stopPreventingFocusScroll()
+        }
+        return took
+    }
+
+    override fun requestRectangleOnScreen(rectangle: Rect, immediate: Boolean): Boolean =
+        !preventFocusScroll && super.requestRectangleOnScreen(rectangle, immediate)
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        if (!focused) stopPreventingFocusScroll()
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+    }
+
+    override fun onDetachedFromWindow() {
+        stopPreventingFocusScroll()
+        super.onDetachedFromWindow()
+    }
 
     /** The node the field is ([Fields.make]). */
     var node = 0
@@ -253,6 +292,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     private var focused: Field? = null
     private var wanted = 0
     private var wantedKeyboard = true
+    private var wantedPreventScroll = false
     private var scheduled = false
     private var flushing = false
     /** `x_log_fields=1` (exact2's EXACT_LOG_FIELDS): each edit told to exact2, with the composing region, to the log. */
@@ -394,7 +434,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
         }
         if (fields.size > seen.size) for (f in fields.values.filter { !seen.contains(it.id) }) release(f)
         view?.nativeOrigins?.tracksFields = fields.isNotEmpty()
-        if (wanted != 0) fields[wanted]?.let { focus(it.id, wantedKeyboard) }
+        if (wanted != 0) fields[wanted]?.let { focus(it.id, wantedKeyboard, wantedPreventScroll) }
         if (log && fields.size != had) Log.i(TAG, "fields: ${w[0]} told, $had held before, ${(System.nanoTime() - began) / 1000} us")
     }
 
@@ -854,13 +894,15 @@ internal class Fields(context: Context) : FrameLayout(context) {
     /** exact2 asks focus for field [id] ([Requests], kind 6): the field takes the focus and shows its keyboard when
      * [keyboard] is true and the field accepts one; otherwise any open keyboard is hidden without blurring the field.
      * A field the reader has not been told of yet takes it when it is. */
-    fun focus(id: Int, keyboard: Boolean = true) {
-        val f = fields[id] ?: run { wanted = id; wantedKeyboard = keyboard; return }
+    fun focus(id: Int, keyboard: Boolean = true, preventScroll: Boolean = false) {
+        wanted = id
+        wantedKeyboard = keyboard
+        wantedPreventScroll = preventScroll
+        val f = fields[id] ?: return
         if (!f.text.isFocused) {
             quiet = true
-            val took = try { f.text.requestFocus() } finally { quiet = false }
+            val took = try { f.text.takeFocus(preventScroll) } finally { quiet = false }
             if (!took) {
-                wanted = id; wantedKeyboard = keyboard
                 if (!keyboard || f.noKeyboard) hide()
                 return
             }

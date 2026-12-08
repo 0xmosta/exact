@@ -1470,7 +1470,7 @@ extension NodeView {
         presenter?.editing = self
         presenter?.fieldSelections.focused(self)
         presenter?.focus(id)
-        presenter?.reveal(self)
+        if let p = presenter, !p.preventingFocusScroll { p.reveal(self) }
         publishMarkupSelection(force: true)
     }
     package func textViewDidEndEditing(_ textView: UITextView) { presenter?.collections.pinsChanged();

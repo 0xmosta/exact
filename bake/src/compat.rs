@@ -326,6 +326,13 @@ pub(crate) fn compatibility_id_inner(
             serde_json::json!(exact_runner::runner::LISTED_INPUT_REVISION);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    if let Some(plan) = ships {
+        if (platform == "tvos" || target.contains("-tvos"))
+            && exact_runner::uses::uses_focus_prevent_scroll(plan)
+        {
+            return Err("`focus(id, preventScroll=…)` is not supported on tvOS: the tvOS focus engine scrolls focused items into view with no public API to suppress it".into());
+        }
+    }
     // From the plan that ships, which the APK's build reads: a TypeScript
     // bake's marks the resources its module answers, which link the host's
     // I/O, and the `app.contract` plan alone does not.
@@ -512,6 +519,7 @@ pub(crate) fn commands_digest() -> String {
             "playSound" => "6",
             "sendMIDI" => "3",
             "scrollBy" => "2|3",
+            "focus" => "0|1|2",
             "scrollIntoView" => "4|7",
             "saveFile" => "3|4",
             _ => "positional",

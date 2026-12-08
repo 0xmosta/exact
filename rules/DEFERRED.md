@@ -198,6 +198,21 @@ table. `aria-owns` and `aria-autocomplete` (2026-12-03), and the column numbers
 and index texts (`aria-colcount`, `aria-colindex`, `aria-colindextext`,
 `aria-rowindextext`; LLP 1166.001 D3), stay out, each refused with its reason.
 
+**Expanded (Charlie, 2026-12-05, #2782):** `focus(id, preventScroll=bool)`
+admits HTML's `FocusOptions.preventScroll` as a literal or computed boolean on
+element focus. The option requires an `id`. When `true`, it skips the command's
+scroll-into-view in ancestor scrollers and the page; on the web it forwards
+HTML's `focus({ preventScroll: true })`, which also skips the browser's
+focus-time scroll inside the field itself. Subsequent editing and caret
+movement, software keyboard avoidance (which may still move a focused editor
+when the keyboard opens or changes size), `autofocus`, and Tab keep their
+ordinary behaviour. Omitting the option or passing `false` preserves ordinary
+focus. tvOS refuses the option at build time because its focus engine owns
+scrolling, and watchOS refuses it when compiling a watch entry because the
+watch handles no `focus` commands; macOS native `NSMenu` items and unrealized
+offscreen iOS grouped-list rows refuse `preventScroll=true` in the journal
+without scrolling.
+
 **Taken off (Charlie, 2026-09-23: "Take off Messages as the Snapback4
 consumer. We don't need that on the list"):** the trade for web rendering
 (LLP 1048, below). Messages is no longer the Snapback4 consumer admitted

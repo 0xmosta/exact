@@ -4,7 +4,7 @@
 // placement, deletion, pending formats, list Return, undo — is the shared
 // exact-markdown-editor crate, in markup-editor.wasm, fetched with this module
 // only when a Markdown textarea mounts.
-import { inertAncestor } from './navigation.js';
+import { inertAncestor, focusNode, deferFocusReplace, focusPreventedScroll } from './navigation.js';
 import { atomBox, atomLook, kindsOf } from './atoms.js';
 
 const NONE = 0xffffffff, HANDLED = 1, SOURCE = 2, PLACE = 4;
@@ -283,6 +283,11 @@ const gutter = css => (parseFloat(css.borderInlineStartWidth) || 0) + (parseFloa
 // Replacing the textarea happens only once this module and its wasm are
 // ready; until then it remains an ordinary, usable source editor.
 function installMarkupEditor(textarea, host) {
+  const hadMarkup = textarea.getAttribute('markup') === 'markdown';
+  if (document.activeElement === textarea && deferFocusReplace(textarea, () => {
+    if (!textarea.isConnected || !host.live(textarea) || (hadMarkup && textarea.getAttribute('markup') !== 'markdown')) return;
+    installMarkupEditor(textarea, host);
+  })) return textarea;
   const el = document.createElement('div');
   for (const attr of textarea.attributes) el.setAttribute(attr.name, attr.value);
   el.classList.add('exact-markdown-editor');
@@ -780,6 +785,7 @@ function installMarkupEditor(textarea, host) {
     if (el.hasAttribute('placeholder')) el.setAttribute('aria-placeholder', el.getAttribute('placeholder')); else el.removeAttribute('aria-placeholder');
     if (disabled && document.activeElement === el) el.blur();
   }
+  const deferredSync = () => { if (!destroyed && el.isConnected && host.live(el)) sync(); };
   function sync(ariaDisabledAuthored = false) {
     if (destroyed) return;
     if (ariaDisabledAuthored) {
@@ -797,7 +803,10 @@ function installMarkupEditor(textarea, host) {
       return;
     }
     // Markdown off: the same source in a plain textarea, the explicit source mode.
-    const native = document.createElement('textarea'), [from, to] = sel(), focused = document.activeElement === el;
+    const focused = document.activeElement === el;
+    if (focused && deferFocusReplace(el, deferredSync)) return;
+    const native = document.createElement('textarea'), [from, to] = sel();
+    const preventScroll = focused && focusPreventedScroll(el);
     for (const attr of el.attributes) if (!ours.includes(attr.name)) native.setAttribute(attr.name, attr.value);
     if (tabIndex !== null) native.setAttribute('tabindex', tabIndex);
     if (ariaDisabled !== null) native.setAttribute('aria-disabled', ariaDisabled);
@@ -806,7 +815,7 @@ function installMarkupEditor(textarea, host) {
     native.value = source; native.exactSourceValue = source;
     native.setSelectionRange(from, to, direction);
     host.replace(native); destroy(); el.replaceWith(native);
-    if (focused && !native.disabled) native.focus();
+    if (focused && !native.disabled) focusNode(native, preventScroll ? { preventScroll: true } : undefined);
   }
   function destroy() {
     if (destroyed) return;
@@ -1064,10 +1073,11 @@ function installMarkupEditor(textarea, host) {
   el.exactMarkup = { sync, format(command, argument = '') { if (destroyed || !writable()) return false; el.focus(); return run(command, String(argument)); }, setValue, destroy, rangeFrame, atoms: atomList };
   configure();
   const initialFocus = document.activeElement === textarea;
+  const initialPreventScroll = initialFocus && focusPreventedScroll(textarea);
   textarea.replaceWith(el);
   host.replace(el);
   el.addEventListener('beforeinput', beforeInput);
-  if (initialFocus) el.focus();
+  if (initialFocus) focusNode(el, initialPreventScroll ? { preventScroll: true } : undefined);
   queueMicrotask(emit);
   return el;
 }

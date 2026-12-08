@@ -54,7 +54,7 @@ component App
           text "More"
         button press=retarget commandfor=subName command="show-popover" testId="to-retargeted"
           text "Elsewhere"
-        button press=keep commandfor="dpm" command="show-modal" testId="to-confirm"
+        button id="to-confirm" press=keep commandfor="dpm" command="show-modal" testId="to-confirm"
           text "Ask first"
       column id="sub" popover="auto" role="menu"
         button disabled=true press=keep popovertarget="sub" popovertargetaction="hide"
@@ -231,6 +231,16 @@ fn a_material_menu_taller_than_its_window_scrolls() {
     };
     let last = menu(&p).layout.targets.len() - 1;
     assert!(!in_view(&p, last));
+    let target = id(&p, "to-confirm");
+    assert_eq!(
+        p.focus_command(&[Value::str("to-confirm"), Value::Bool(true)]),
+        Some(target)
+    );
+    assert_eq!(menu(&p).focused, Some(last));
+    assert_eq!(offset(&p), 0.);
+    assert_eq!(p.focus_command(&[Value::str("to-confirm")]), Some(target));
+    assert!(in_view(&p, last), "ordinary focus reveals the row");
+    p.surface_key("Home", 0.);
     for _ in 0..=last {
         p.surface_key("ArrowDown", 1.);
     }

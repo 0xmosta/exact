@@ -5,7 +5,7 @@
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
-use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Expr, File, Node, Span, Stmt, TemplatePart};
 use exact_kernel::{PropId, StyleId};
 use std::{collections::HashSet, sync::OnceLock};
 
@@ -285,6 +285,42 @@ fn classes<'a>(file: &'a File, own: &'a [Attr], errors: &mut Vec<CompileError>) 
     }
 }
 
+/// Commands the watch entry refuses at compile time: `focus(id, preventScroll=…)`
+/// cannot be honoured because the watch host handles no `focus` command.
+fn check_stmts(stmts: &[Stmt], errors: &mut Vec<CompileError>) {
+    let mut stack = vec![stmts];
+    while let Some(body) = stack.pop() {
+        for stmt in body {
+            match stmt {
+                Stmt::Command { name, args, span }
+                    if name == "focus"
+                        && args.iter().any(|arg| {
+                            matches!(arg, Expr::NamedArg(opt, _, _) if opt == "preventScroll")
+                        }) =>
+                {
+                    errors.push(refusal(
+                        "watch-focus-prevent-scroll",
+                        "`focus(id, preventScroll=…)` is not supported on watchOS: the watch does not handle `focus` commands; remove `preventScroll=` from the watch entry".into(),
+                        *span,
+                    ));
+                }
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    stack.push(otherwise);
+                    stack.push(then);
+                }
+                Stmt::Match { some, none, .. } => {
+                    stack.push(none);
+                    stack.push(&some.1);
+                }
+                Stmt::Call { body, .. } => stack.push(body),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Every refusal in a watch entry's file, each with the edit that admits it.
 pub fn check(file: &File) -> Result<(), Vec<CompileError>> {
     let mut errors = Vec::new();
@@ -300,6 +336,9 @@ pub fn check(file: &File) -> Result<(), Vec<CompileError>> {
         }
     }
     for c in &file.components {
+        for a in &c.actions {
+            check_stmts(&a.body, &mut errors);
+        }
         Node::walk(&c.view).for_each(|n| {
             if let Node::Element {
                 tag,
@@ -545,6 +584,55 @@ mod tests {
                 "{e}"
             );
         }
+    }
+
+    #[test]
+    fn focus_prevent_scroll_is_refused_in_a_watch_entry() {
+        for command in [
+            r#"focus("field", preventScroll=true)"#,
+            r#"focus("field", preventScroll=false)"#,
+            r#"focus("field", preventScroll=(not quiet))"#,
+        ] {
+            let src = format!(
+                "component Root\n  state quiet = true\n  action go\n    if quiet\n      {command}\n  view\n    column\n      input id=\"field\" value=\"\"\n      button press=go\n        text \"Go\"\n"
+            );
+            let app = App::new(&[("watch.contract", &src)]);
+            let entry = crate::manifest::WatchEntry {
+                source: "watch.contract".into(),
+                component: "Root".into(),
+                sync: Default::default(),
+            };
+            let errors = crate::compile_watch(&app.0, &entry).unwrap_err();
+            assert_eq!(
+                errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+                ["watch-focus-prevent-scroll"],
+                "{command}"
+            );
+            assert!(
+                errors[0].message.contains("preventScroll")
+                    && errors[0].message.contains("watchOS"),
+                "{command}: {}",
+                errors[0].message
+            );
+        }
+        // A `use`-imported component is checked too.
+        let imported = App::new(&[
+            (
+                "watch.contract",
+                "use Helper from \"./helper.contract\"\ncomponent Root\n  view\n    Helper()\n",
+            ),
+            (
+                "helper.contract",
+                "component Helper\n  action go\n    focus(\"field\", preventScroll=true)\n  view\n    column\n      input id=\"field\" value=\"\"\n      button press=go\n        text \"Go\"\n",
+            ),
+        ]);
+        assert_eq!(imported.compile("Root"), ["watch-focus-prevent-scroll"]);
+        // Plain `focus(id)` and bare `focus()` keep compiling as on main.
+        let plain = App::new(&[(
+            "watch.contract",
+            "component Root\n  action go\n    focus(\"field\")\n    focus()\n  view\n    column\n      input id=\"field\" value=\"\"\n      button press=go\n        text \"Go\"\n",
+        )]);
+        assert_eq!(plain.compile("Root"), Vec::<String>::new());
     }
 
     #[test]

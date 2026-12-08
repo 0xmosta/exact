@@ -87,6 +87,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override var bounds: CGRect {
         get { super.bounds }
         set {
+            var newValue = newValue
+            if ScrollView.suppressesFocusScroll { newValue.origin = super.bounds.origin }
             // An offset given since the layout dropped its heights, by a reader or a write, is the one kept
             if heldOffset != nil, !laying, !shrinkingContentWidth, newValue.origin != super.bounds.origin { heldOffset = newValue.origin }
             func apply() {
@@ -96,6 +98,12 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
             guard Presenter.animationMayBeOpen, let node = owner, let presenter = node.presenter else { return apply() }
             presenter.moveOrPlace(node, apply)
         }
+    }
+    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        if !ScrollView.suppressesFocusScroll { super.scrollRectToVisible(rect, animated: animated) }
+    }
+    override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        if !ScrollView.suppressesFocusScroll { super.setContentOffset(contentOffset, animated: animated) }
     }
     /// The list's node, which the collection is the scroll view of.
     private var owner: NodeView? { superview as? NodeView }

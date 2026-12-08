@@ -315,7 +315,7 @@ fn alert_horizontal_keys_follow_visual_order_without_changing_tab_order() {
                 ("ArrowLeft", visual[0].node),
                 ("ArrowRight", visual[2].node),
             ] {
-                assert!(p.surface_focus(visual[1].node));
+                assert!(p.surface_focus(visual[1].node, true));
                 assert!(p.surface_key(key, 1.));
                 let open = p.top.open.as_ref().unwrap();
                 assert_eq!(
@@ -324,7 +324,7 @@ fn alert_horizontal_keys_follow_visual_order_without_changing_tab_order() {
                     "{direction}, desktop={desktop}, {key}"
                 );
             }
-            assert!(p.surface_focus(id(&p, "three-save")));
+            assert!(p.surface_focus(id(&p, "three-save"), true));
             assert!(p.surface_key("Tab", 2.));
             let open = p.top.open.as_ref().unwrap();
             assert_eq!(

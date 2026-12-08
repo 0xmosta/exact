@@ -600,3 +600,33 @@ impl EventRecordFields {
         fields
     }
 }
+
+/// `focus()` (window), `focus(id)` or `focus(id, preventScroll=bool)` (element).
+pub(super) fn focus_args(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    span: Span,
+) -> Result<(), TypeError> {
+    let valid = match args {
+        [] => true,
+        [id] if !matches!(id, Expr::NamedArg(..)) => {
+            Ty::String.unify(&infer(id, scope, shapes)?).is_some()
+        }
+        [id, Expr::NamedArg(option, flag, _)]
+            if !matches!(id, Expr::NamedArg(..)) && option == "preventScroll" =>
+        {
+            Ty::String.unify(&infer(id, scope, shapes)?).is_some()
+                && Ty::Bool.unify(&infer(flag, scope, shapes)?).is_some()
+        }
+        _ => false,
+    };
+    if valid {
+        return Ok(());
+    }
+    err(
+        "type-focus",
+        "`focus()` brings the window forward; `focus(id)` or `focus(id, preventScroll=true)` focuses an element (`id` is a string and `preventScroll` is a boolean)",
+        span,
+    )
+}

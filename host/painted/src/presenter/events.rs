@@ -123,6 +123,7 @@ impl<D: DataSource> Presenter<D> {
                     let waiting = self.host.flights.focus == Some(key);
                     if waiting {
                         self.host.flights.focus = None;
+                        self.host.flights.focus_prevent_scroll = false;
                     }
                     if self.focus != Some(id) {
                         return waiting;
@@ -401,7 +402,8 @@ impl<D: DataSource> Presenter<D> {
         self.disabled_blur.push(id);
         let now = self.host.now();
         // Every event first, then one servicing, as a removed focus's path.
-        let (sent, mut error) = self.move_focus_serviced(None, now, FocusService::None, None, true);
+        let (sent, mut error) =
+            self.move_focus_serviced(None, now, FocusService::None, None, true, false);
         if sent {
             error = error.or(self.sync_commit());
         }
@@ -456,6 +458,7 @@ impl<D: DataSource> Presenter<D> {
             .is_none_or(|name| holder.is_some_and(|n| n.props.str(PropId::Id) == Some(name)));
         if applies {
             self.host.flights.focus = None;
+            self.host.flights.focus_prevent_scroll = false;
             self.blur();
         }
     }
@@ -544,6 +547,20 @@ impl<D: DataSource> Presenter<D> {
             eprintln!("exact: focus requires an element id");
             return None;
         };
+        let prevent_scroll = match args.get(1) {
+            None => false,
+            Some(v) if args.len() == 2 => match v.as_bool() {
+                Some(flag) => flag,
+                None => {
+                    eprintln!("exact: focus preventScroll requires a boolean");
+                    return None;
+                }
+            },
+            Some(_) => {
+                eprintln!("exact: focus takes an element id and optional preventScroll boolean");
+                return None;
+            }
+        };
         let kernel = self.host.kernel();
         let found = kernel
             .rows(None)
@@ -557,19 +574,20 @@ impl<D: DataSource> Presenter<D> {
             });
         let reason = match found {
             None => "no live node with that id",
-            Some(id) if self.surface_focus(id) => return Some(id),
+            Some(id) if self.surface_focus(id, !prevent_scroll) => return Some(id),
             Some(id) if !self.focusable(id) => "not focusable",
             Some(id) => {
                 if let Some(reason) = self.focus_refusal(id) {
                     // A flying node is focused when it lands (`focus_landed`).
                     if reason == crate::host::flights::IN_FLIGHT {
                         self.host.flights.focus = self.host.kernel().node(id).map(|n| n.key);
+                        self.host.flights.focus_prevent_scroll = prevent_scroll;
                         return None;
                     }
                     self.host.log(format!("focus \"{name}\" refused: {reason}"));
                     return None;
                 }
-                if let Some(e) = self.focus_and_reveal(id) {
+                if let Some(e) = self.focus_node(id, !prevent_scroll) {
                     eprintln!("exact: {e}");
                 }
                 return (self.focus == Some(id)).then_some(id);
@@ -579,10 +597,19 @@ impl<D: DataSource> Presenter<D> {
         None
     }
 
-    pub(super) fn focus_and_reveal(&mut self, id: ViewId) -> Option<String> {
+    pub(super) fn focus_node(&mut self, id: ViewId, reveal: bool) -> Option<String> {
         let before = self.focus;
-        let error = self.set_focus(Some(id), self.host.now());
-        if before != Some(id) && self.focus == Some(id) {
+        let error = self
+            .move_focus_serviced(
+                Some(id),
+                self.host.now(),
+                FocusService::After,
+                None,
+                true,
+                !reveal,
+            )
+            .1;
+        if reveal && self.focus == Some(id) && before != Some(id) {
             if self.display.allows(self.host.kernel(), id) {
                 self.keep_in_view(id, reveal::Cause::FocusMove);
             } else {
@@ -616,7 +643,7 @@ impl<D: DataSource> Presenter<D> {
     /// Move the focus in DOM order, with both bubbling paths fixed before an
     /// action on either path can change the tree.
     pub(crate) fn set_focus(&mut self, next: Option<ViewId>, now_ms: f64) -> Option<String> {
-        self.move_focus_serviced(next, now_ms, FocusService::After, None, true)
+        self.move_focus_serviced(next, now_ms, FocusService::After, None, true, false)
             .1
     }
 
@@ -626,7 +653,7 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         ring: bool,
     ) -> Option<String> {
-        self.move_focus_serviced(next, now_ms, FocusService::After, Some(ring), true)
+        self.move_focus_serviced(next, now_ms, FocusService::After, Some(ring), true, false)
             .1
     }
 
@@ -639,8 +666,15 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         reveal: bool,
     ) -> Option<String> {
-        self.move_focus_serviced(next, now_ms, FocusService::After, Some(false), reveal)
-            .1
+        self.move_focus_serviced(
+            next,
+            now_ms,
+            FocusService::After,
+            Some(false),
+            reveal,
+            false,
+        )
+        .1
     }
 
     /// [`Self::set_focus`]; `FocusService::None` leaves its handlers' commits to
@@ -655,6 +689,7 @@ impl<D: DataSource> Presenter<D> {
         service: FocusService,
         ring: Option<bool>,
         reveal: bool,
+        prevent_scroll: bool,
     ) -> (bool, Option<String>) {
         if service == FocusService::After {
             self.advance_overdue(now_ms);
@@ -677,6 +712,7 @@ impl<D: DataSource> Presenter<D> {
         // to land, as the later of two `focus()` calls wins on the web.
         if next.is_some() {
             self.host.flights.focus = None;
+            self.host.flights.focus_prevent_scroll = false;
         }
         let previous = self.focus;
         if previous == next {
@@ -709,6 +745,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.focus = next;
         self.focus_reveal = None;
+        self.focus_prevented_scroll = if prevent_scroll { next } else { None };
         if reveal {
             self.field_reveal = true;
         }

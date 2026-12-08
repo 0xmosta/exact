@@ -5,9 +5,12 @@ import { webCompiler } from './module.mjs';
 import { hostFixtureFile, glueNode, glueDeclarations } from '../web/tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { drivable, engineTests } from '../../scripts/coverage.mjs';
 import { builtFile } from './content-names.mjs';
 import { engagement, whenRendered } from '../web/engagement.js';
 import { agentParameters, editQuery } from '../web/agent-parameters.js';
+
+const engineTest = await engineTests(['chromium']);
 
 test('relaunch reloads the browser document and keeps committed storage', async () => {
   const server = Bun.serve({ port: 0, fetch(request) {
@@ -613,3 +616,110 @@ test('the development error shell restores the app scheme before its client', as
     expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe('dark');
   } finally { await browser.close(); server.stop(true); }
 });
+
+// A field below the page's fold inside a scroller, with the JS target's
+// commands and the wasm target's focus commands to drive it.
+const focusPage = () => Bun.serve({ port: 0, fetch(request) {
+  const path = new URL(request.url).pathname;
+  if (path === '/rt.js') return new Response('export const Hosts = {}, KeyEvent = null, Propagating = null, clock = {}; export const DEVELOPMENT_STORE = null; export const statePrefix = () => "exact.state.";', { headers: { 'content-type': 'text/javascript' } });
+  for (const [name, file] of [['commands.js', './commands.js'], ['navigation.js', '../web/navigation.js']]) {
+    if (path === `/${name}`) return new Response(hostFixtureFile(new URL(file, import.meta.url)), { headers: { 'content-type': 'text/javascript' } });
+  }
+  return new Response(`<!doctype html><style>body{margin:0}#page-spacer{height:2400px}#scroller{height:200px;overflow:auto}#inner-spacer{height:3000px}</style>
+    <div id="exact-root">
+      <button id="top">Top</button>
+      <div id="page-spacer"></div>
+      <div id="scroller"><div id="inner-spacer"></div><input id="field" value=""></div>
+    </div>`, { headers: { 'content-type': 'text/html' } });
+} });
+
+engineTest.chromium.each([false, true])('focus(id, preventScroll=true) focuses without scrolling ancestor scroller or page (wasm: %s)', async wasm => {
+  const server = focusPage();
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 420, height: 600 } });
+    await page.goto(server.url.href);
+    const result = await page.evaluate(async wasm => {
+      const root = document.getElementById('exact-root');
+      const scroller = document.getElementById('scroller');
+      const field = document.getElementById('field');
+      const run = wasm
+        ? async (...args) => {
+            const { runFocusCommands } = await import('/navigation.js');
+            runFocusCommands([{ name: 'focus', args }], { root, ready: true, inertAncestor: () => false, log: () => {} });
+          }
+        : async (...args) => {
+            const { focus } = await import('/commands.js');
+            focus(() => {}, () => true)(...args);
+          };
+      const observe = async fn => {
+        const samples = [];
+        const record = () => samples.push([scroller.scrollTop, window.scrollY]);
+        scroller.addEventListener('scroll', record);
+        window.addEventListener('scroll', record);
+        record();
+        await fn();
+        record();
+        for (let i = 0; i < 3; i++) {
+          await new Promise(r => requestAnimationFrame(r));
+          record();
+        }
+        scroller.removeEventListener('scroll', record);
+        window.removeEventListener('scroll', record);
+        return { active: document.activeElement?.id ?? null, samples, scrollerTop: scroller.scrollTop, pageY: window.scrollY };
+      };
+      const prevented = await observe(() => run('field', true));
+      const alreadyFocused = await observe(async () => {
+        await run('field');
+        await run('field', false);
+      });
+      field.blur();
+      const explicitFalse = await observe(() => run('field', false));
+      field.blur();
+      scroller.scrollTop = 0;
+      window.scrollTo(0, 0);
+      const omitted = await observe(() => run('field'));
+      return { prevented, alreadyFocused, explicitFalse, omitted };
+    }, wasm);
+    expect(result.prevented.active).toBe('field');
+    expect(result.prevented.samples.every(([s, p]) => s === 0 && p === 0)).toBe(true);
+    expect(result.alreadyFocused.active).toBe('field');
+    expect(result.alreadyFocused.samples.every(([s, p]) => s === 0 && p === 0)).toBe(true);
+    expect(result.explicitFalse.active).toBe('field');
+    expect(result.explicitFalse.scrollerTop).toBeGreaterThan(2000);
+    expect(result.explicitFalse.pageY).toBeGreaterThan(1500);
+    expect(result.omitted.active).toBe('field');
+    expect(result.omitted.scrollerTop).toBeGreaterThan(2000);
+    expect(result.omitted.pageY).toBeGreaterThan(1500);
+  } finally { await browser.close(); server.stop(true); }
+}, 30000);
+
+// Firefox and WebKit fire no `blur` when the focused element is removed; the
+// record of a `preventScroll` focus must not keep that element alive.
+test.each([false, true])('a removed preventScroll focus target can be collected (wasm: %s)', async wasm => {
+  const server = focusPage();
+  try {
+    for (const engine of await drivable(['chromium', 'firefox', 'webkit'])) {
+      const browser = await suiteBrowser(engine);
+      try {
+        const page = await browser.newPage();
+        await page.goto(server.url.href);
+        expect(await page.evaluate(async wasm => {
+          const field = document.getElementById('field');
+          if (wasm) {
+            const { runFocusCommands } = await import('/navigation.js');
+            runFocusCommands([{ name: 'focus', args: ['field', true] }], { root: document.getElementById('exact-root'), ready: true, inertAncestor: () => false, log: () => {} });
+          } else {
+            (await import('/commands.js')).focus(() => {}, () => true)('field', true);
+          }
+          const focused = document.activeElement === field;
+          window.removed = new WeakRef(field);
+          field.remove();
+          return focused;
+        }, wasm), engine).toBe(true);
+        for (let i = 0; i < 5; i++) await page.requestGC();
+        expect(await page.evaluate(() => window.removed.deref() === undefined), engine).toBe(true);
+      } finally { await browser.close(); }
+    }
+  } finally { server.stop(true); }
+}, 60000);

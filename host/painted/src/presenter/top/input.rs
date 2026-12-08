@@ -133,7 +133,7 @@ impl<D: DataSource> Presenter<D> {
             })
             .map(|row| row.node);
         if let Some(row) = autofocus {
-            self.surface_focus(row);
+            self.surface_focus(row, true);
             return false;
         }
         self.surface_edge(false);
@@ -161,7 +161,7 @@ impl<D: DataSource> Presenter<D> {
             targets.iter().position(eligible)
         };
         if let Some(row) = next.map(|i| targets[i].node) {
-            self.surface_focus(row);
+            self.surface_focus(row, true);
             return;
         }
         if let Some(open) = self.top.open.as_mut().filter(|o| o.focused.is_some()) {

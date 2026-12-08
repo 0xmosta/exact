@@ -316,7 +316,7 @@ impl<D: DataSource> Presenter<D> {
             self.top.status = Some(status);
             let name = self.name_of(parent);
             self.present(Some(parent), &name, None, None, SurfaceOpen::Status, now_ms);
-            self.surface_focus(from);
+            self.surface_focus(from, true);
         }
         true
     }

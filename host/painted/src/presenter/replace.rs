@@ -26,6 +26,7 @@ impl<D: DataSource> Presenter<D> {
             zooms,
             page,
             focus_reveal,
+            focus_prevented_scroll,
             focus_state,
             type_ahead,
             autofocus_from,
@@ -197,6 +198,7 @@ impl<D: DataSource> Presenter<D> {
         *zooms = zoom::Zooms::kept(zooms);
         *page = (0.0, 0.0);
         *focus_reveal = None;
+        *focus_prevented_scroll = None;
         *focus_state = Default::default();
         *type_ahead = Default::default();
         *autofocus_from = None;

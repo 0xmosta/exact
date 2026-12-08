@@ -942,7 +942,7 @@ impl<D: DataSource> Presenter<D> {
     /// leaving the page's focus set aside until the surface closes. A
     /// control focused where the surface left it the keys (beside a manual
     /// select, or in a hint above the surface) gives them up to the row.
-    pub(super) fn surface_focus(&mut self, id: ViewId) -> bool {
+    pub(super) fn surface_focus(&mut self, id: ViewId, reveal: bool) -> bool {
         if self.manual_surface_inert() {
             return false;
         }
@@ -966,7 +966,7 @@ impl<D: DataSource> Presenter<D> {
         else {
             return false;
         };
-        let revealed = open.layout.reveal_menu_target(index);
+        let revealed = reveal && open.layout.reveal_menu_target(index);
         if open.focused != Some(index) || revealed {
             open.focused = Some(index);
             open.revision += 1;

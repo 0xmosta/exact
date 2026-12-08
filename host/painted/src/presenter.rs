@@ -296,6 +296,7 @@ pub struct Presenter<D: DataSource> {
     pub(crate) focus: Option<ViewId>,
     /// A focus command selected a node before its first presented layout.
     pub(crate) focus_reveal: Option<exact_kernel::NodeKey>,
+    pub(crate) focus_prevented_scroll: Option<ViewId>,
     /// What was typed into a menu in its last half second (`tabs.rs`).
     type_ahead: exact_kernel::TypeAhead,
     /// Last connected `focusout` path, group recovery snapshot, and focus move count.
@@ -702,6 +703,7 @@ impl<D: DataSource> Presenter<D> {
             hosts: 0,
             focus: None,
             focus_reveal: None,
+            focus_prevented_scroll: None,
             type_ahead: Default::default(),
             focus_state: Default::default(),
             autofocus_from: None,

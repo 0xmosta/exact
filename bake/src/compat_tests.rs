@@ -1,6 +1,9 @@
 use super::{compatibility_with_trust, Manifest};
 use std::path::Path;
 
+#[path = "compat_focus_tests.rs"]
+mod focus_tests;
+
 #[path = "compat_gpu_tests.rs"]
 mod gpu_tests;
 
@@ -181,50 +184,6 @@ fn activity_state_rides_the_bundle_and_capabilities_require_a_binary() {
         build(&m).id,
         "state shapes and preview values ride the bundle"
     );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn list_scroll_offset_requires_a_new_binary_cohort() {
-    use sha2::{Digest, Sha256};
-    let digest = |list_shape: &str| {
-        let mut h = Sha256::new();
-        for name in contract_syntax::HOST_COMMANDS {
-            let shape = match *name {
-                "share" => "3",
-                "showFile" => "2",
-                "stopSounds" => "1",
-                "setSounds" => "5",
-                "playSounds" => "1:4|5|6",
-                "playSound" => "6",
-                "sendMIDI" => "3",
-                "scrollBy" => "2|3",
-                "scrollIntoView" => list_shape,
-                "saveFile" => "3|4",
-                _ => "positional",
-            };
-            h.update(format!("{name}:{shape}\n"));
-        }
-        h.finalize()[..16]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
-    let dir = app("scroll-offset-cohort");
-    let manifest = Manifest::read(&dir).unwrap();
-    let current = compatibility_with_trust(
-        &dir,
-        "macos",
-        "aarch64-apple-darwin",
-        &manifest,
-        Some(""),
-        "development",
-    )
-    .unwrap();
-    let mut previous = current.inputs.clone();
-    previous["commands"] = serde_json::json!(digest("4|6"));
-    assert_eq!(current.inputs["commands"], digest("4|7"));
-    assert_ne!(current.id, super::compatibility_digest(&previous));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
