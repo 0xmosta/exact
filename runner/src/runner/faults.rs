@@ -27,7 +27,7 @@ use crate::{
 };
 use exact_grants::same_fault_prefix;
 use fault_prefix::url_prefix_match_len;
-pub(in crate::runner) use fault_prefix::url_starts_with_prefix;
+pub(in crate::runner) use fault_prefix::{canonical_http_url, url_starts_with_prefix};
 use fault_share::next_arm;
 pub use fault_share::FaultSnapshot;
 pub(in crate::runner) use fault_spec::check_hold_method;

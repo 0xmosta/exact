@@ -302,7 +302,7 @@ test "unrelated fault preserves the rendered answer"
   } finally { await new Promise(resolve => server.close(resolve)); }
 }, 180_000);
 
-test.each(['declared', 'promise'])('%s rendered sources use HTTP fixtures at launch and reload', async kind => {
+test.each(['declared', 'declared-unnormalized', 'promise'])('%s rendered sources use HTTP fixtures at launch and reload', async kind => {
   const root = fileURLToPath(new URL('..', import.meta.url)), dir = scratch('exact-rendered-fixture-');
   const dist = join(dir, 'dist'), file = join(dir, 'app.test.contract');
   let requests = 0;
@@ -311,15 +311,17 @@ test.each(['declared', 'promise'])('%s rendered sources use HTTP fixtures at lau
     else serveBuildTree(dist, req, res);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`, url = `${origin}/greeting/hello%20world`;
+  const port = server.address().port, origin = `http://127.0.0.1:${port}`;
+  const declaredOrigin = kind === 'declared-unnormalized' ? `http://LOCALHOST:${port}` : origin;
+  const url = `${kind === 'declared-unnormalized' ? `http://localhost:${port}` : origin}/greeting/hello%20world`;
   try {
     writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Rendered Fixture', app: {id: 'test.rendered-fixture', name: 'Rendered Fixture'}, host: {web: {}}, rust: false }));
     writeFileSync(join(dir, 'app.contract'), `routes nav
   home "/" render=build
 shape Greeting
   text: string
-${kind === 'declared' ? `source greeting(name: string) as shape Greeting
-  url "${origin}/greeting/{name}"
+${kind.startsWith('declared') ? `source greeting(name: string) as shape Greeting
+  url "${declaredOrigin}${kind === 'declared-unnormalized' ? '/v1/..' : ''}/greeting/{name}"
 ` : ''}component Rest
   resource greeting = greeting("hello world") as shape Greeting
   view
@@ -337,7 +339,9 @@ export function answer() { return Promise.resolve().then(() => fetch('${url}')).
     const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'rendered-fixture', '--out', dist, '--render', 'js'], {cwd: root, env: {...process.env, EXACT_APP_DIR: dir}, stdout: 'pipe', stderr: 'pipe'});
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
     expect(status, stdout + stderr).toBe(0);
-    expect(readFileSync(join(dist, 'index.html'), 'utf8')).toContain('Live greeting');
+    const html = readFileSync(join(dist, 'index.html'), 'utf8');
+    expect(html).toContain('Live greeting');
+    expect(html).toContain(url);
     expect(requests).toBe(1);
     const result = await runTests({host: 'web', app: dir, file, webDist: dist, url: `${origin}/`, env: {XDG_CACHE_HOME: join(dir, 'cache')}});
     expect(result.results.map(t => t.failures)).toEqual([[]]);

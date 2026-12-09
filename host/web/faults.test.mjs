@@ -1326,8 +1326,16 @@ test('canonical HTTP(S)/WS(S) prefix matching covers mixed case, default ports, 
     expect(prefixMatchLen('http://[0:0:0:0:0:0:0:1]:9/stream', 'http://[::1]:9/stream')).toBe('http://[::1]:9/stream'.length);
     expect(prefixMatchLen('http://[::1]:9/Stream', 'http://[0:0:0:0:0:0:0:1]:9/stream')).toBe(-1);
 
-    // 5. Checkpoint URLs match canonical prefixes, trailing colon stays raw, and partial mixed-case origins do not match.
-    expect(checkpointFaults({ urls: [['https://api.example.com/api/items'], ['https://api.example.com/other']] })).toEqual([0]);
+    // 5. Checkpoint URLs match canonical prefixes (including empty path, dot segments, and unencoded path spaces),
+    //    trailing colon stays raw, and partial mixed-case origins do not match.
+    expect(checkpointFaults({ urls: [
+      ['https://api.example.com/api/items'],
+      ['https://api.example.com/other'],
+      ['HTTPS://API.EXAMPLE.COM:443/v1/../api/items'],
+      ['https://API.EXAMPLE.COM/api/hello world'],
+    ] })).toEqual([0, 2, 3]);
+    expect(prefixMatchLen('http://LOCALHOST:8080', 'http://localhost:8080/')).toBe('http://localhost:8080/'.length);
+    expect(prefixMatchLen('http://LOCALHOST:8080/v1/../greeting/hello%20world', 'http://localhost:8080/greeting/hello%20world')).toBe('http://localhost:8080/greeting/hello%20world'.length);
     expect(prefixMatchLen('http://127.0.0.1:8080/api', 'http://127.0.0.1:')).toBe('http://127.0.0.1:'.length);
     expect(prefixMatchLen('http://127.0.0.1/api', 'http://127.0.0.1:')).toBe(-1);
     for (const [url, prefix] of [

@@ -442,7 +442,9 @@ const sameFaultPrefix = (a, b) => a === b || faultPrefixKey(a) === faultPrefixKe
 function netPrefixMatchLen(url, prefix) {
   const parsedUrl = splitCanonicalNetUrl(url);
   if (parsedUrl) {
-    const [urlOrigin, urlRest] = parsedUrl;
+    let normalized = null;
+    try { normalized = splitCanonicalNetUrl(new URL(url).href); } catch {}
+    const [urlOrigin, urlRest] = normalized ?? parsedUrl;
     const parsedPrefix = splitCanonicalNetUrl(prefix);
     if (parsedPrefix) {
       const [prefixOrigin, prefixRest] = parsedPrefix;

@@ -278,9 +278,10 @@ export async function renderedAnswers(named) {
         if (!text) throw new Error('checkpoint unavailable');
         named.textContent = text;
       }
-      checkpoint(true);
+      checkpoint(!!named.dataset.src);
       return;
     } catch (error) {
+      if (error?.launchFault) throw error;
       launch.report('checkpoint read failed: ' + error, document.documentElement.lang);
       launch.reveal();
       await retryAdoption();
