@@ -1007,20 +1007,31 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     }
 
     func syncDragTypes(_ types: [NSPasteboard.PasteboardType]) {
-        let wants = !types.isEmpty && rows.indices.contains { host.tabNode(at: $0)?.props["springload"] != nil }
+        let wants = !types.isEmpty && rows.indices.contains { host.tabWantsDrag(at: $0) }
         let desired = wants ? types : []
         guard desired != registeredTypes else { return }
         registeredTypes = desired
         if desired.isEmpty { table.unregisterDraggedTypes() } else { table.registerForDraggedTypes(desired) }
     }
 
-    // MARK: AppKit's spring loading on sidebar rows (LLP 1094.002 D5)
+    // MARK: AppKit's drop and spring loading on sidebar rows (LLP 1094.002 D5)
+
+    /// The authored tab behind the row under `point` (in window coordinates), or
+    /// `nil` in a gap between rows, outside the table's visible rect, or while covered.
+    func rowNode(atWindowPoint point: NSPoint) -> (row: Int, node: NodeView)? {
+        guard !table.covered, !table.isHiddenOrHasHiddenAncestor else { return nil }
+        let local = table.convert(point, from: nil)
+        guard table.visibleRect.contains(local) else { return nil }
+        let row = table.row(at: local)
+        guard row >= 0 else { return nil }
+        let cell = table.frameOfCell(atColumn: 0, row: row)
+        guard local.y >= cell.minY, local.y <= cell.maxY else { return nil }
+        guard let node = host.tabNode(at: row) else { return nil }
+        return (row, node)
+    }
 
     private func eligibleRow(for info: NSDraggingInfo) -> (row: Int, node: NodeView)? {
-        guard !table.covered else { return nil }
-        let local = table.convert(info.draggingLocation, from: nil)
-        let row = table.row(at: local)
-        guard row >= 0, let node = host.tabNode(at: row),
+        guard let (row, node) = rowNode(atWindowPoint: info.draggingLocation),
               node.props["springload"] == "true",
               !node.disabled, !node.formDisabled, !node.inert else { return nil }
         if node.handlers.contains("drop"), !host.acceptsDrag(node, info) { return nil }
@@ -1139,17 +1150,33 @@ private final class SidebarSplitView: NSSplitView {
     }
 }
 
-/// The source list's table, which takes no keyboard while a full-screen route covers it
-/// and passes AppKit's spring-loading callbacks to `SidebarList` (LLP 1094.002 D5).
-private final class SidebarTable: NSTableView, NSSpringLoadingDestination {
+/// The source list's table, which takes no keyboard while a full-screen route covers it,
+/// resolves projected sidebar rows to their authored tabs for `FileDrag`, and passes
+/// AppKit's drop and spring-loading callbacks to `FileDrag` and `SidebarList` (LLP 1094.002 D5).
+private final class SidebarTable: NSTableView, NSSpringLoadingDestination, SidebarDragTarget {
     var covered = false
     weak var springList: SidebarList?
 
+    func dragNode(atWindowPoint point: NSPoint) -> NodeView? {
+        springList?.rowNode(atWindowPoint: point)?.node
+    }
+
     override var acceptsFirstResponder: Bool { !covered && super.acceptsFirstResponder }
     override func becomeFirstResponder() -> Bool { !covered && super.becomeFirstResponder() }
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
-    override func draggingEnded(_ sender: NSDraggingInfo) { springList?.springLoadingEnded(sender) }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.prepare(self, sender) == true }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let result = FileDrag.perform(self, sender) { return result }
+        FileDrag.unclaimedDrop(sender)
+        return false
+    }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {}
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        springList?.springLoadingEnded(sender)
+        FileDrag.ended(sender)
+    }
 
     func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
         springList?.springLoadingUpdate(draggingInfo) ?? []

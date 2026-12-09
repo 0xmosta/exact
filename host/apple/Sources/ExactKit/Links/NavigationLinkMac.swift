@@ -153,7 +153,7 @@ package protocol SidebarHosting: AnyObject {
     func shows(_ node: NodeView) -> Bool?
     /// Whether the sidebar shows this tablist's tabs: no segmented control is made of it.
     func adopts(_ tablist: NodeView) -> Bool
-    /// Registers the sidebar's source list for `types` while one of its rows declares `springload` (LLP 1094.002 D5)
+    /// Registers the sidebar's source list for `types` while a row hears drags or declares `springload` (LLP 1094.002 D5)
     func syncDragTypes(_ types: [NSPasteboard.PasteboardType])
     #if EXACT_AGENT
     func hides(_ node: NodeView) -> Bool

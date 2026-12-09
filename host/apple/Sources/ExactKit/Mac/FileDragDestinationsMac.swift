@@ -186,6 +186,11 @@ extension Presenter {
     package func acceptsDrag(_ node: NodeView, _ info: NSDraggingInfo) -> Bool {
         FileDrag.accepts(node, info)
     }
+
+    /// Whether `node` or an authored drop ancestor takes drag events, for sidebar registration in `ExactNavigation`
+    package func nodeTakesDrag(_ node: NodeView) -> Bool {
+        !node.handlers.isDisjoint(with: FileDrag.events) || NodeView.dropTarget(node) != nil
+    }
 }
 
 // The native text editors forward their drag callbacks (LLP 1094.002 D2, D4, D5). Where Exact takes the drag
