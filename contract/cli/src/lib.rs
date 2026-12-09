@@ -1441,10 +1441,15 @@ fn first_frame<D: DataSource>(
     surface::shape(plan)?;
     // The bake answers `presented` false: no picture of it was presented.
     let was = exact_runner::page::set_awaits_present(true);
+    let kernel = if answered {
+        Kernel::with_monospace()
+    } else {
+        Kernel::with_monospace_on_demand()
+    };
     let runner = Runner::boot_with_delivery(
         plan.clone(),
         data,
-        Kernel::with_monospace(),
+        kernel,
         None,
         Vec::new(),
         delivery,

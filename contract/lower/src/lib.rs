@@ -60,6 +60,7 @@ mod keyframes;
 mod lint;
 mod live_time;
 mod logical_sides;
+mod lower_cache;
 mod media;
 mod media_rules;
 mod menu_rows;
@@ -625,6 +626,7 @@ fn lower_body(
         roots,
         params,
     );
+    let _style_cache = lower_cache::scope();
     // The design server's build: what it reads is known (`retention_only`).
     if theme::retained::stops_at_retention() {
         return Err(Vec::new());

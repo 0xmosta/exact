@@ -350,6 +350,7 @@ fn run_compile(all: Vec<String>, warnings_whole: bool) -> (u8, Output) {
         },
         None => None,
     };
+    let _base_scale = crate::base_scale::keep(&plan);
     match emit::emit_with_answers(&plan, sites, dev_reload, baked_answers.as_ref()) {
         Ok(out_files) => {
             let put =
@@ -383,6 +384,7 @@ fn run_compile(all: Vec<String>, warnings_whole: bool) -> (u8, Output) {
                         .map_err(|e| format!("entry plans: {e}"))?;
                     let map_path = dir.join("app.plan.map.json");
                     let _ = std::fs::remove_file(&map_path);
+                    let _ = std::fs::remove_file(dir.join("plan-sources.json"));
                     if let Some(map) = &map {
                         let lookups = dir.join("contract-lookups.json");
                         let paths: Vec<_> = map
@@ -393,6 +395,15 @@ fn run_compile(all: Vec<String>, warnings_whole: bool) -> (u8, Output) {
                         std::fs::write(&lookups, serde_json::json!(paths).to_string())
                             .map_err(|e| format!("{}: {e}", lookups.display()))?;
                         put("app.plan.map.json", map.json(&bytes).as_bytes())?;
+                        let sources: Vec<_> = map
+                            .source_digests()
+                            .into_iter()
+                            .map(|(p, d)| (p.to_string_lossy().into_owned(), d))
+                            .collect();
+                        put(
+                            "plan-sources.json",
+                            serde_json::json!(sources).to_string().as_bytes(),
+                        )?;
                     }
                 }
                 put("symbol-roles.js", symbols::every().as_bytes())?;

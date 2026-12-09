@@ -629,7 +629,7 @@ export const asyncContextHelper=`export default function _asyncToGenerator(fn) {
  * plugin's `resolveId`, but passes them through `transform`: this replaces
  * `asyncToGenerator` there. */
 export function asyncContext() {
-  return { name:'exact-async-context', transform(code,id) { return ASYNC_HELPER.test(id) ? { code:asyncContextHelper, map:null } : null; } };
+  return { name:'exact-async-context', transform:{ filter:{ id:ASYNC_HELPER }, handler() { return { code:asyncContextHelper, map:null }; } } };
 }
 /** The native bundle of a data module, the same for the one-shot producer
  * and the resident compiler. */

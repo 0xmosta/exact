@@ -4,14 +4,41 @@
 
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+#[derive(Default)]
+struct NodeEntry {
+    class: u32,
+    attrs: Vec<(String, String)>,
+}
 
 #[derive(Default)]
 pub(crate) struct Table(
-    BTreeMap<u32, serde_json::Value>,
+    BTreeMap<u32, NodeEntry>,
     BTreeMap<u32, Vec<(u16, String, bool)>>,
     BTreeSet<u32>,
     BTreeMap<u32, Vec<(u16, String)>>,
 );
+
+fn push_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
 
 impl Table {
     /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, a bound z-index's
@@ -83,14 +110,20 @@ impl Table {
 
     /// Node `node`'s static class (`"0"` for none) and the `data-` attributes of its element.
     pub(crate) fn record(&mut self, node: u32, class: &str, attrs: &[(String, String)]) {
-        let marks: Vec<_> = attrs
+        let marks: Vec<(String, String)> = attrs
             .iter()
             .filter(|(name, _)| name.starts_with("data-"))
+            .cloned()
             .collect();
         let class: u32 = class.parse().unwrap_or(0);
         if class != 0 || !marks.is_empty() {
-            self.0
-                .insert(node, serde_json::json!({ "class": class, "attrs": marks }));
+            self.0.insert(
+                node,
+                NodeEntry {
+                    class,
+                    attrs: marks,
+                },
+            );
         }
     }
 
@@ -98,31 +131,79 @@ impl Table {
     /// node. `plan` is the plan it was built from, which a reader checks against its own, and `unnamed` that plan
     /// without the app it names, which a reader whose plan names none checks.
     pub(crate) fn json(&self, plan: &Plan, media: &BTreeMap<u32, usize>, sites: bool) -> String {
-        let mut nodes = self.0.clone();
-        let mut entry = |node: u32, key: &str, value: serde_json::Value| {
-            nodes
-                .entry(node)
-                .or_insert_with(|| serde_json::json!({ "class": 0, "attrs": [] }))[key] = value;
-        };
-        for (node, bound) in &self.1 {
-            entry(*node, "bound", serde_json::json!(bound));
+        let mut all_ids: BTreeSet<u32> = self.0.keys().copied().collect();
+        all_ids.extend(self.1.keys().copied());
+        all_ids.extend(self.2.iter().copied());
+        all_ids.extend(self.3.keys().copied());
+        // Keys match `serde_json::json!` alphabetical order: media, nodes, plan, sites, unnamed.
+        let mut out = String::with_capacity(all_ids.len() * 64 + 128);
+        out.push_str("{\"media\":{");
+        for (idx, (k, v)) in media.iter().enumerate() {
+            if idx != 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "\"{k}\":{v}");
         }
-        for node in &self.2 {
-            entry(*node, "id", true.into());
+        out.push_str("},\"nodes\":{");
+        for (idx, &node) in all_ids.iter().enumerate() {
+            if idx != 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "\"{node}\":{{\"attrs\":[");
+            let entry = self.0.get(&node);
+            if let Some(entry) = entry {
+                for (ai, (k, v)) in entry.attrs.iter().enumerate() {
+                    if ai != 0 {
+                        out.push(',');
+                    }
+                    out.push('[');
+                    push_json_str(&mut out, k);
+                    out.push(',');
+                    push_json_str(&mut out, v);
+                    out.push(']');
+                }
+            }
+            out.push(']');
+            if let Some(bound) = self.1.get(&node) {
+                out.push_str(",\"bound\":[");
+                for (bi, (row, name, shell)) in bound.iter().enumerate() {
+                    if bi != 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "[{row},");
+                    push_json_str(&mut out, name);
+                    let _ = write!(out, ",{shell}]");
+                }
+                out.push(']');
+            }
+            let class = entry.map_or(0, |e| e.class);
+            let _ = write!(out, ",\"class\":{class}");
+            if self.2.contains(&node) {
+                out.push_str(",\"id\":true");
+            }
+            if let Some(texts) = self.3.get(&node) {
+                out.push_str(",\"texts\":[");
+                for (ti, (row, text)) in texts.iter().enumerate() {
+                    if ti != 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "[{row},");
+                    push_json_str(&mut out, text);
+                    out.push(']');
+                }
+                out.push(']');
+            }
+            out.push('}');
         }
-        for (node, texts) in &self.3 {
-            entry(*node, "texts", serde_json::json!(texts));
-        }
-        let mut table = serde_json::json!({
-            "plan": exact_web::document::plan_digest(plan),
-            "sites": sites,
-            "media": media,
-            "nodes": nodes,
-        });
+        out.push_str("},\"plan\":");
+        push_json_str(&mut out, &exact_web::document::plan_digest(plan));
+        let _ = write!(out, ",\"sites\":{sites}");
         if let Some(unnamed) = exact_web::document::unnamed_digest(plan) {
-            table["unnamed"] = unnamed.into();
+            out.push_str(",\"unnamed\":");
+            push_json_str(&mut out, &unnamed);
         }
-        table.to_string()
+        out.push('}');
+        out
     }
 }
 

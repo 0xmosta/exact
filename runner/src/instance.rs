@@ -980,9 +980,20 @@ impl NodeInst {
         let mut dirty_layered = exact_kernel::StyleMask::default();
         let mut changed_layered = Vec::new();
         let mut dup_last: Option<(u32, Value)> = None;
+        let static_key =
+            (fresh && !themed_plan && layered.is_empty() && !u.discard && u.fonts.is_none())
+                .then(|| self.static_style_key(plan, u.sites, &row))
+                .flatten();
+        let skip_styles = static_key
+            .as_deref()
+            .is_some_and(|key| self.try_cached_static_styles(u, &row, key, &mut patch));
+        let mut style_clean = static_key.is_some() && !skip_styles;
         let order = Self::binding_order(u.sites, self.node, &row, mode, fresh || force || u.full);
         for i in order {
             let b = exact_plan::BindingsId(row.bindings.start + i as u32);
+            if skip_styles && plan.binding(b).kind == BindingKind::Style {
+                continue;
+            }
             if !tuned && Some(i) != mode {
                 let pin = mode.and_then(|m| self.emitted(plan, u.sites, m));
                 self.tuple = theme::tuple_of(plan, pin.as_ref(), around);
@@ -1082,45 +1093,23 @@ impl NodeInst {
             let node_type = exact_kernel::NodeType::from_wire(row.node_type)
                 .unwrap_or(exact_kernel::NodeType::View);
             match binding.kind {
-                BindingKind::Prop => match bridge::prop_value(node_type, binding.id, &value) {
-                    Ok((prop, pv)) => {
-                        let id = self.view;
-                        let pv = bridge::icon_source(plan, prop, pv);
-                        let value = match prop {
-                            exact_kernel::PropId::AtomFaces => self.faces(u, i, pv),
-                            exact_kernel::PropId::DecorationStyles => {
-                                Some(self.decoration_styles(u, i, pv))
-                            }
-                            _ => Some(pv),
-                        };
-                        if let Some(value) = value {
-                            u.ops.push(Op::SetProp { value, id, prop })
-                        }
-                    }
-                    Err(
-                        e @ (bridge::BridgeError::PropKind { prop, .. }
-                        | bridge::BridgeError::Unset(prop)),
-                    ) => {
-                        let id = self.view;
-                        if prop == exact_kernel::PropId::AtomFaces {
-                            self.unthemed_faces(u, i);
-                        }
-                        u.ops.push(Op::ClearProp { id, prop });
-                        if matches!(e, bridge::BridgeError::PropKind { .. }) {
-                            u.notes.push(invalid(id, prop.name(), &value));
-                        }
-                    }
-                    Err(e) => return Err(InstanceError::Bridge(e)),
-                },
+                BindingKind::Prop => self.apply_prop_binding(u, i, node_type, &binding, &value)?,
                 BindingKind::Style => {
                     let redo = fresh || forced;
                     if !self.skip_zero_translate(redo, meta, patch.as_deref(), &value, slot) {
+                        let (ops_s, notes_s) = (u.ops.len(), u.notes.len());
                         self.apply_style_binding(u, i, &binding, &value, themed_plan, &mut patch)?;
+                        style_clean &= u.ops.len() == ops_s && u.notes.len() == notes_s;
                     }
                 }
             }
             if let Some(slot) = slot {
                 self.set_emitted(slot, Some(value));
+            }
+        }
+        if style_clean {
+            if let (Some(key), Some(p)) = (static_key, patch.as_deref()) {
+                self.cache_static_styles(u, &row, key, p);
             }
         }
         if !dirty_layered.is_empty() {

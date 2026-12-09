@@ -27,6 +27,8 @@ const MAX_MEM = 256;
 const sharedMem = {
   compilerHash: new Map(),
   staticText: new Map(),
+  fileSha: new Map(),
+  hostImports: new Map(),
 };
 
 function memGet(map, key) {
@@ -68,10 +70,18 @@ const sha = (...parts) => {
   return h.digest('hex');
 };
 
-function fileSha(path) {
+function fileSha(path, useStatCache = false) {
   try {
     const st = statSync(path);
     if (!st.isFile()) return null;
+    if (useStatCache && Date.now() - st.mtimeMs >= 2000) {
+      const stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
+      const hit = memGet(sharedMem.fileSha, path);
+      if (hit && hit.stamp === stamp) return hit.digest;
+      const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
+      memSet(sharedMem.fileSha, path, { stamp, digest });
+      return digest;
+    }
     return createHash('sha256').update(readFileSync(path)).digest('hex');
   } catch { return null; }
 }
@@ -128,12 +138,17 @@ export function compilerFingerprint(compiler) {
   }
 }
 
-function hashPaths(paths) {
+function hashPaths(paths, useStatCache = false) {
   const h = createHash('sha256');
   for (const p of paths) {
     h.update(p);
     h.update('\0');
-    try { h.update(readFileSync(p)); } catch { h.update('<missing>'); }
+    const d = useStatCache ? fileSha(p, true) : null;
+    if (d !== null) {
+      h.update(d);
+    } else {
+      try { h.update(readFileSync(p)); } catch { h.update('<missing>'); }
+    }
     h.update('\0');
   }
   return h.digest('hex');
@@ -143,14 +158,33 @@ function toolDigestWriters(root) {
   return hashPaths([
     resolve(root, 'host/web-js/writers.mjs'),
     resolve(root, 'js/bake/src/__exact_portable.mjs'),
-  ]);
+  ], true);
 }
 
 function toolDigestPageStyle(root) {
-  return hashPaths([resolve(root, 'host/web-js/page-style.mjs')]);
+  return hashPaths([resolve(root, 'host/web-js/page-style.mjs')], true);
 }
 
 function collectHostImports(root, entryRel) {
+  const cacheKey = `${root}\0${entryRel}`;
+  const cached = memGet(sharedMem.hostImports, cacheKey);
+  if (cached) {
+    const now = Date.now();
+    let fresh = true;
+    for (const [full, prevStamp] of cached.stamps) {
+      try {
+        const st = statSync(full);
+        if (!st.isFile() || now - st.mtimeMs < 2000 || `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` !== prevStamp) {
+          fresh = false;
+          break;
+        }
+      } catch {
+        fresh = false;
+        break;
+      }
+    }
+    if (fresh) return cached.files;
+  }
   const pending = [entryRel];
   const seen = new Set();
   const parser = new Bun.Transpiler({ loader: 'js' });
@@ -167,7 +201,20 @@ function collectHostImports(root, entryRel) {
       }
     }
   }
-  return [...seen].sort();
+  const files = [...seen].sort();
+  const stamps = [];
+  let cacheable = true;
+  const now = Date.now();
+  for (const rel of files) {
+    const full = resolve(root, rel);
+    try {
+      const st = statSync(full);
+      if (!st.isFile() || now - st.mtimeMs < 2000) { cacheable = false; break; }
+      stamps.push([full, `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`]);
+    } catch { cacheable = false; break; }
+  }
+  if (cacheable) memSet(sharedMem.hostImports, cacheKey, { files, stamps });
+  return files;
 }
 
 function listTreeFiles(dir, base = dir, out = []) {
@@ -216,12 +263,12 @@ function verifyPackageInputs(pkgInputs) {
   return true;
 }
 
-function snapshotPathStat(path) {
+function snapshotPathStat(path, knownSha = null) {
   try {
     const ls = lstatSync(path);
     const link = ls.isSymbolicLink() ? readlinkSync(path) : null;
     if (ls.isFile() || (ls.isSymbolicLink() && statSync(path).isFile())) {
-      return { exists: true, kind: 'file', link, sha256: fileSha(path) };
+      return { exists: true, kind: 'file', link, sha256: knownSha ?? fileSha(path, true) };
     }
     return { exists: true, kind: 'other', link, sha256: null };
   } catch {
@@ -363,6 +410,8 @@ export function createVirtualGen(root, here, gen, useCache = true) {
       return readFileSync(id, 'utf8');
     },
     plugin() {
+      const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const loadIdRe = new RegExp(`^(?:${[...new Set([gen, realGen])].map(esc).join('|')})[\\\\/][^\\\\/]+$`);
       return {
         name: 'exact-virtual-gen',
         resolveId(source, importer) {
@@ -374,10 +423,13 @@ export function createVirtualGen(root, here, gen, useCache = true) {
           }
           return null;
         },
-        load(id) {
-          const name = nameOfId(id);
-          if (name !== null && files.has(name)) return files.get(name);
-          return null;
+        load: {
+          filter: { id: loadIdRe },
+          handler(id) {
+            const name = nameOfId(id);
+            if (name !== null && files.has(name)) return { code: files.get(name), moduleSideEffects: true };
+            return null;
+          },
         },
       };
     },
@@ -465,7 +517,7 @@ export function createBuildCache(root, env = process.env) {
         resolve(root, 'host/web-js/glue.mjs'),
         resolve(root, 'host/web-js/agent-gate.mjs'),
       ];
-      const key = sha(SCHEMA_VERSION, 'host-mod', name, JSON.stringify(options), hashPaths(sources));
+      const key = sha(SCHEMA_VERSION, 'host-mod', name, JSON.stringify(options), hashPaths(sources, true));
       const hitMem = memGet(mem.hostModules, key);
       if (hitMem !== undefined) return hitMem;
       const dir = bucket('host-modules');
@@ -782,10 +834,24 @@ export function createBuildCache(root, env = process.env) {
       try {
         const realApp = realpathSync.native(appDir);
         const depSet = new Set();
+        const knownDigests = new Map();
         const addPath = p => { if (typeof p === 'string' && p.length > 0) depSet.add(p); };
-        const map = readJsonSafe(resolve(gen, 'app.plan.map.json'));
-        if (!map) return; // Require source map so every Contract/design source is tracked.
-        for (const s of map.sources ?? []) addPath(s.file);
+        const planSources = readJsonSafe(resolve(gen, 'plan-sources.json'));
+        if (Array.isArray(planSources)) {
+          for (const entry of planSources) {
+            if (Array.isArray(entry) && typeof entry[0] === 'string') {
+              addPath(entry[0]);
+              if (typeof entry[1] === 'string') knownDigests.set(entry[0], entry[1]);
+            }
+          }
+        } else {
+          const map = readJsonSafe(resolve(gen, 'app.plan.map.json'));
+          if (!map) return; // Require source map so every Contract/design source is tracked.
+          for (const s of map.sources ?? []) {
+            addPath(s.file);
+            if (typeof s.sha256 === 'string') knownDigests.set(s.file, s.sha256);
+          }
+        }
         const lookups = readJsonSafe(resolve(gen, 'contract-lookups.json'));
         for (const p of lookups ?? []) addPath(p);
         const devSources = readJsonSafe(resolve(gen, 'dev-sources.json'));
@@ -797,27 +863,32 @@ export function createBuildCache(root, env = process.env) {
         addPath(resolve(realApp, 'app.ts'));
         addPath(resolve(realApp, 'data/Cargo.toml'));
         addPath(resolve(realApp, '.exact/surfaces.json'));
-        // Snapshot every tracked path (and its symlink status / absence).
-        const deps = [...depSet].sort().map(p => [p, snapshotPathStat(p)]);
+        // Snapshot every tracked path (and its symlink status / absence), reusing
+        // compiler-verified digests for source files already read during this compile.
+        const deps = [...depSet].sort().map(p => [p, snapshotPathStat(p, knownDigests.get(p) ?? null)]);
         const strings = snapshotStringsDir(realApp);
-        // Copy only files produced by exact-web-js (everything in gen except typescript/rust-module).
+        // Copy & hash outputs produced by exact-web-js in one pass (avoiding a
+        // redundant full-tree read after copying).
         const filesDir = resolve(tmpDir, 'files');
         mkdirSync(filesDir, { recursive: true });
-        for (const entry of readdirSync(gen, { withFileTypes: true })) {
-          if (entry.name === 'typescript' || entry.name === 'rust-module') continue;
-          const src = resolve(gen, entry.name);
-          const dst = resolve(filesDir, entry.name);
-          cpSync(src, dst, { recursive: true, force: true });
-        }
         const outputs = [];
-        const walkOut = (d, rel = '') => {
-          for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-            const full = resolve(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
-            if (e.isDirectory()) walkOut(full, r);
-            else if (e.isFile()) outputs.push([r, fileSha(full)]);
+        const copyAndHash = (srcDir, dstDir, rel = '') => {
+          const entries = readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+          for (const e of entries) {
+            if (!rel && (e.name === 'typescript' || e.name === 'rust-module')) continue;
+            const src = resolve(srcDir, e.name), dst = resolve(dstDir, e.name);
+            const r = rel ? `${rel}/${e.name}` : e.name;
+            if (e.isDirectory()) {
+              mkdirSync(dst, { recursive: true });
+              copyAndHash(src, dst, r);
+            } else if (e.isFile()) {
+              const bytes = readFileSync(src);
+              writeFileSync(dst, bytes);
+              outputs.push([r, createHash('sha256').update(bytes).digest('hex')]);
+            }
           }
         };
-        walkOut(filesDir);
+        copyAndHash(gen, filesDir);
         writeFileSync(resolve(tmpDir, '_meta.json'), JSON.stringify({
           v: SCHEMA_VERSION,
           appDir: realApp,

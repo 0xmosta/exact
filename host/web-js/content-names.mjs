@@ -186,9 +186,9 @@ const propKey = (prop) => (prop.key?.type === 'Literal' ? String(prop.key.value)
 
 /** Collect `{ 'assets/...': '<hash>' }` for non-HTML `assets/` files referenced by media elements in compiled `app.js`
  * (including mount-template parameters and dynamic `P` bindings), leaving non-media paths untouched. */
-export function collectMediaAssetHashes(planCode, assets) {
+export function collectMediaAssetHashes(planCode, assets, parsed = null) {
   if (!planCode || !planCode.includes('assets/')) return null;
-  const program = parseSync('app.js', planCode).program;
+  const program = parsed ? parsed.program : parseSync('app.js', planCode).program;
   const candidates = new Set(), paramSinks = new Set(), excludedLiterals = new Set();
   const calls = [], allStrings = [];
   let hasDynamicMedia = false;
@@ -366,9 +366,9 @@ export function builtFile(dist, name) {
 
 /** Split the browser's copy of the compiled strings initializer only when the other tables save a request's worth.
  * Read its argument from the program's syntax: a translation can contain any of the program's punctuation. */
-export function splitLanguages(plan, files, out) {
+export function splitLanguages(plan, files, out, parsed = null) {
   if (!plan.includes('strings([[')) return null;
-  const {body} = parseSync('app.js', plan).program;
+  const {body} = (parsed ?? parseSync('app.js', plan)).program;
   const app = body.find(node => node.type === 'ExportDefaultDeclaration').declaration;
   const init = app.body.body.find(node => node.expression?.callee?.name === 'strings')?.expression.arguments[0];
   if (!init || init.elements.length < 2) return null;

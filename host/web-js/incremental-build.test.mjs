@@ -507,3 +507,134 @@ test('split-language web builds resolve virtual .gen modules across cold, warm, 
   expect(prodHead).toBeDefined();
   expect(/\.get\((['"`])agent\1\)/.test(prodHead)).toBe(false);
 }, 120_000);
+
+// Regression for #3706: repeated component uses (Button x 250) across label, style,
+// and component-body edits stay byte-for-byte identical to EXACT_NO_CACHE=1 in both
+// the warm dev worker and web-build paths, and multi-file leaf edits match cold builds.
+test('repeated component uses and multi-file leaf edits keep byte-for-byte parity vs EXACT_NO_CACHE=1 (#3706)', async () => {
+  const compiler = resolveCompiler();
+  if (compiler.cmd === 'cargo') throw new Error('build exact-web-js first');
+
+  const dir = makeTemp('exact-inc-3706-');
+  const appDir = join(dir, 'buttons');
+  const cacheDir = join(dir, 'cache-buttons');
+  const distWarm = join(dir, 'dist-warm');
+  const distCold = join(dir, 'dist-cold');
+  mkdirSync(appDir, { recursive: true });
+  writeFileSync(join(appDir, 'app.json'), JSON.stringify({
+    name: 'buttons',
+    app: { id: 'dev.exact.buttons3706', name: 'Buttons' },
+  }));
+
+  const writeButtons = ({ firstLabel = 'Item 0', bg = '#2563eb', pad = 8, count = 250 }) => {
+    const uses = Array.from({ length: count }, (_, i) => `      Button(label=${JSON.stringify(i === 0 ? firstLabel : `Item ${i}`)})`);
+    writeFileSync(join(appDir, 'app.contract'), [
+      'style B',
+      `  padding = ${pad}`,
+      `  background-color = ${JSON.stringify(bg)}`,
+      '  color = "#ffffff"',
+      '  border-radius = 6',
+      '',
+      'component App',
+      '  view',
+      '    column',
+      ...uses,
+      '',
+      'component Button',
+      '  props',
+      '    label: string',
+      '  view',
+      '    button class=B',
+      '      text label',
+      '',
+    ].join('\n'));
+  };
+
+  const saved = {
+    EXACT_APP_DIR: process.env.EXACT_APP_DIR,
+    EXACT_WEB_COMPILER: process.env.EXACT_WEB_COMPILER,
+    EXACT_WEB_CACHE_DIR: process.env.EXACT_WEB_CACHE_DIR,
+    EXACT_NO_CACHE: process.env.EXACT_NO_CACHE,
+    SOURCE_DATE_EPOCH: process.env.SOURCE_DATE_EPOCH,
+  };
+  process.env.EXACT_APP_DIR = appDir;
+  process.env.EXACT_WEB_COMPILER = compiler.cmd;
+  process.env.EXACT_WEB_CACHE_DIR = cacheDir;
+  process.env.SOURCE_DATE_EPOCH = '1700000000';
+  delete process.env.EXACT_NO_CACHE;
+
+  try {
+    const tick = () => new Promise(ok => setTimeout(ok, 15));
+    writeButtons({ firstLabel: 'Item 0', bg: '#2563eb', pad: 8 });
+    const app = resolveApp(null);
+
+    await tick();
+    let res = await devBuild(app, distWarm, () => false, compiler.cmd, null);
+    expect(res.error ?? null).toBeNull();
+
+    // Edit 1 label text
+    writeButtons({ firstLabel: 'Updated 0', bg: '#2563eb', pad: 8 });
+    await tick();
+    res = await devBuild(app, distWarm, () => false, compiler.cmd, () => false);
+    expect(res.error ?? null).toBeNull();
+
+    // Edit shared style B
+    writeButtons({ firstLabel: 'Updated 0', bg: '#1d4ed8', pad: 12 });
+    await tick();
+    res = await devBuild(app, distWarm, () => false, compiler.cmd, () => false);
+    expect(res.error ?? null).toBeNull();
+
+    await stopBuildWorker();
+
+    process.env.EXACT_NO_CACHE = '1';
+    await tick();
+    const cold = await devBuild(app, distCold, () => false, compiler.cmd, null);
+    expect(cold.error ?? null).toBeNull();
+    expectSameOutput(distWarm, distCold, 'repeated Button edits warm dev vs EXACT_NO_CACHE=1');
+    delete process.env.EXACT_NO_CACHE;
+
+    // Multi-file leaf edit parity
+    const mfDir = join(dir, 'multifile');
+    const mfCache = join(dir, 'cache-mf');
+    const mfWarm = join(dir, 'dist-mf-warm');
+    const mfCold = join(dir, 'dist-mf-cold');
+    mkdirSync(mfDir, { recursive: true });
+    writeFileSync(join(mfDir, 'app.json'), JSON.stringify({
+      name: 'multifile',
+      app: { id: 'dev.exact.mf3706', name: 'MultiFile' },
+    }));
+    const imports = [];
+    const calls = [];
+    for (let i = 0; i < 30; i++) {
+      imports.push(`use Leaf${i} from "./leaf${i}.contract"`);
+      calls.push(`      Leaf${i}()`);
+      writeFileSync(join(mfDir, `leaf${i}.contract`), `component Leaf${i}\n  view\n    column padding=8\n      text "Leaf ${i}"\n`);
+    }
+    writeFileSync(join(mfDir, 'app.contract'), [...imports, '', 'component App', '  view', '    column', ...calls, ''].join('\n'));
+
+    process.env.EXACT_APP_DIR = mfDir;
+    process.env.EXACT_WEB_CACHE_DIR = mfCache;
+    const mfApp = resolveApp(null);
+    await tick();
+    res = await devBuild(mfApp, mfWarm, () => false, compiler.cmd, null);
+    expect(res.error ?? null).toBeNull();
+
+    writeFileSync(join(mfDir, 'leaf0.contract'), 'component Leaf0\n  view\n    column padding=12\n      text "Leaf 0 edited"\n');
+    await tick();
+    res = await devBuild(mfApp, mfWarm, () => false, compiler.cmd, () => false);
+    expect(res.error ?? null).toBeNull();
+    await stopBuildWorker();
+
+    process.env.EXACT_NO_CACHE = '1';
+    await tick();
+    const mfColdRes = await devBuild(mfApp, mfCold, () => false, compiler.cmd, null);
+    expect(mfColdRes.error ?? null).toBeNull();
+    expectSameOutput(mfWarm, mfCold, 'multi-file leaf edit warm dev vs EXACT_NO_CACHE=1');
+  } finally {
+    await stopBuildWorker();
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}, 120_000);

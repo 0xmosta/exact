@@ -346,7 +346,9 @@ impl Lowerer<'_> {
         // @ref LLP 1121 D3 — a motion token an expansion carried in (a
         // component's prop, a sheet) is written in before the longhands
         // compose with their shorthand.
-        let timed = crate::motion::attrs(expanded, &crate::theme::motion_tokens());
+        let timed = crate::theme::has_motion_tokens()
+            .then(|| crate::motion::attrs(expanded, &crate::theme::motion_tokens()))
+            .flatten();
         let expanded = timed.as_deref().unwrap_or(expanded);
         let (media_composed, class_len) =
             self.compose_media_animations(expanded, class_len, &class_spans)?;
@@ -363,9 +365,8 @@ impl Lowerer<'_> {
         svg::check_svg_content(tag, in_svg, parent_tag, *span)?;
         // Keep a rejected transform out of the remaining attribute checks,
         // including containing-block validation, while preserving its refusal.
-        let transform_kfs = crate::box_transform::keyframe_names_from_map(&self.keyframes);
         let (boxed, class_len) =
-            match crate::box_transform::lower(tag, in_svg, expanded, &transform_kfs) {
+            match crate::box_transform::lower_with_map(&self.keyframes, tag, in_svg, expanded) {
                 Ok(rows) => (rows, class_len),
                 Err(error) => {
                     self.errors.push(native::name_the_fix(n, error));
@@ -675,7 +676,7 @@ impl Lowerer<'_> {
         let target = target.map(|kind| (kind, tag.as_str(), *span, class));
         let (non_media, media_blocks, class_len) =
             crate::media_rules::extract(expanded, class_len, &class_spans)?;
-        let expanded = non_media.as_slice();
+        let expanded = non_media.as_ref();
         let branches = controls::ClassBranches::new(attrs, &class_spans, &self.styles);
         crate::media_rules::check(tag, expanded, &media_blocks, native_button, &branches)?;
         let states = self.fold_states(
@@ -892,19 +893,51 @@ impl Lowerer<'_> {
                 continue;
             }
             let whole = states.as_ref().is_none_or(|s| index < s.base_len);
-            if let Err(e) = self.attr(
+            let payload_ctrl = contract_syntax::payload_control(tag, attrs);
+            let cache_key = lower_cache::attr_key(
                 tag,
-                contract_syntax::payload_control(tag, attrs),
+                payload_ctrl,
                 a,
-                scope,
-                locals,
-                &mut bindings,
-                &mut handlers,
-                &mut surface,
                 &font,
                 whole,
-            ) {
-                self.errors.push(native::name_the_fix(n, e));
+                whole && self.is_authored_whole(a),
+                self.svg_depth > 0,
+            );
+            if !cache_key
+                .as_ref()
+                .is_some_and(|k| lower_cache::attr_get(k, &mut bindings))
+            {
+                let before = (
+                    bindings.len(),
+                    self.errors.len(),
+                    handlers.len(),
+                    surface.is_some(),
+                    self.texts_used.len(),
+                    self.used_event_fields,
+                );
+                if let Err(e) = self.attr(
+                    tag,
+                    payload_ctrl,
+                    a,
+                    scope,
+                    locals,
+                    &mut bindings,
+                    &mut handlers,
+                    &mut surface,
+                    &font,
+                    whole,
+                ) {
+                    self.errors.push(native::name_the_fix(n, e));
+                } else if let Some(key) = cache_key {
+                    if self.errors.len() == before.1
+                        && handlers.len() == before.2
+                        && surface.is_some() == before.3
+                        && self.texts_used.len() == before.4
+                        && self.used_event_fields == before.5
+                    {
+                        lower_cache::attr_put(key, &bindings[before.0..]);
+                    }
+                }
             }
             let fallback = match &states {
                 Some(s) if index >= s.base_len && index < s.pressed => {
@@ -1140,77 +1173,7 @@ impl Lowerer<'_> {
         // occurrence's slot. A conditional class or state fold with an absent
         // arm keeps the latest earlier implied binding underneath it so
         // per-arm `written` provenance survives.
-        if bindings.len() > 1 {
-            let mut out: Vec<BindingsRow> = Vec::with_capacity(bindings.len());
-            let mut out_origins: Option<Vec<Origin>> =
-                origins.as_ref().map(|o| Vec::with_capacity(o.len()));
-            let mut out_cs: Vec<Option<controls::ControlRowBinding>> =
-                Vec::with_capacity(bindings.len());
-            let mut alive: Vec<bool> = Vec::with_capacity(bindings.len());
-            let mut slots: BTreeMap<(u8, u16), (Option<usize>, Option<usize>)> = BTreeMap::new();
-            let mut orig_iter = origins.take().map(Vec::into_iter);
-            for (index, b) in bindings.into_iter().enumerate() {
-                let origin = orig_iter.as_mut().and_then(Iterator::next);
-                let cs = control_sizes[index];
-                let entry = slots
-                    .entry((b.kind as u8, crate::anchor_inset::cascade_row(&b)))
-                    .or_default();
-                let target = if b.kind == BindingKind::Style && b.written && fallbacks[index] {
-                    match entry.1 {
-                        Some(slot) => Some(slot),
-                        None => {
-                            entry.1 = Some(out.len());
-                            None
-                        }
-                    }
-                } else {
-                    let reuse = match (entry.0.take(), entry.1.take()) {
-                        (Some(a), Some(c)) => {
-                            alive[c] = false;
-                            Some(a)
-                        }
-                        (Some(a), None) | (None, Some(a)) => Some(a),
-                        (None, None) => None,
-                    };
-                    let slot = reuse.unwrap_or(out.len());
-                    if b.kind == BindingKind::Style && !b.written {
-                        entry.0 = Some(slot);
-                    } else {
-                        entry.1 = Some(slot);
-                    }
-                    reuse
-                };
-                match target {
-                    Some(slot) => {
-                        out[slot] = b;
-                        out_cs[slot] = cs;
-                        if let (Some(o), Some(orig)) = (&mut out_origins, origin) {
-                            o[slot] = orig;
-                        }
-                    }
-                    None => {
-                        out.push(b);
-                        out_cs.push(cs);
-                        alive.push(true);
-                        if let (Some(o), Some(orig)) = (&mut out_origins, origin) {
-                            o.push(orig);
-                        }
-                    }
-                }
-            }
-            fn keep<T>(v: &mut Vec<T>, alive: &[bool]) {
-                let mut i = alive.iter();
-                v.retain(|_| *i.next().unwrap());
-            }
-            keep(&mut out, &alive);
-            keep(&mut out_cs, &alive);
-            if let Some(o) = &mut out_origins {
-                keep(o, &alive);
-            }
-            bindings = out;
-            origins = out_origins;
-            control_sizes = out_cs;
-        }
+        lower_cache::dedup_bindings(&mut bindings, &mut origins, &fallbacks, &mut control_sizes);
         controls::prune_inactive_control_size(&mut bindings, &mut origins, &mut control_sizes);
         let handler_refs: Vec<(EventKind, exact_plan::ActionsId, &[Code])> = handlers
             .iter()

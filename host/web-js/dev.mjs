@@ -121,7 +121,12 @@ function devDesign(stage) {
 function mapDesignSource(app, dir) {
   try {
     const file = realpathSync(designPath(app.dir));
-    return JSON.parse(readFileSync(resolve(dir, '.gen', 'app.plan.map.json'), 'utf8')).sources?.find((s) => { try { return realpathSync(s.file) === file; } catch { return false; } })?.sha256 ?? null;
+    const sidecar = resolve(dir, '.gen', 'plan-sources.json'), mapPath = resolve(dir, '.gen', 'app.plan.map.json');
+    if (existsSync(sidecar) && (!existsSync(mapPath) || statSync(sidecar).mtimeMs >= statSync(mapPath).mtimeMs)) {
+      const list = JSON.parse(readFileSync(sidecar, 'utf8'));
+      if (Array.isArray(list)) return list.find(([p]) => { try { return realpathSync(p) === file; } catch { return false; } })?.[1] ?? null;
+    }
+    return JSON.parse(readFileSync(mapPath, 'utf8')).sources?.find((s) => { try { return realpathSync(s.file) === file; } catch { return false; } })?.sha256 ?? null;
   } catch { return null; }
 }
 
@@ -143,7 +148,7 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
   // The app's `file:` packages as their directories hold them, before the build begins: installed during it, they
   // would be sources moved since it began, and it would be set aside (#115).
   try { installedFileDependencies(app.dir); } catch (error) { applyManifest(app, currentManifest(app), { idOnly: true }); return Promise.resolve({ packages: devPackages(stage), error: error.message }); }
-  const began = Date.now(), sources = appSources(app.dir, resolve(dist)).digest, manifest = currentManifest(app), shown = withManifest(app, manifest);
+  const began = Date.now(), sources = appSources(app.dir, resolve(dist), { stat: false }).digest, manifest = currentManifest(app), shown = withManifest(app, manifest);
   // The app's own inputs beside its Contract sources, and which were there.
   const own = [designPath(app.dir) ?? resolve(app.dir, 'app.forma'), resolve(app.dir, 'app.ts'), resolve(app.dir, 'app.json'), resolve(app.dir, '.exact/backend-origin'), resolve(app.dir, '.env.local'), resolve(app.dir, '.env')];
   const there = new Set(own.filter((path) => existsSync(path)));
@@ -200,7 +205,7 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
       let filesBuilt;
       try {
         // `sources` as host/web/build.mjs records it: null when a file came or went while it built.
-        const after = appSources(app.dir, resolve(dist)).digest;
+        const after = appSources(app.dir, resolve(dist), { stat: false }).digest;
         filesBuilt = buildFileCards(stage);
         writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: shown.id, name: shown.displayName },
           manifestSha256: appManifestDigest(shown), files: filesBuilt, sources: after === sources ? after : null,

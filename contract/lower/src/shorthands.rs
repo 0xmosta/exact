@@ -214,14 +214,12 @@ fn vertical_align(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
             span,
         );
     }
-    let mut probe = exact_kernel::StyleProps::default();
     if word.contains('%')
-        || probe
-            .set_dynamic(
-                StyleId::BaselineShift,
-                &exact_kernel::StyleValue::Text(word.as_str().into()),
-            )
-            .is_err()
+        || crate::lower_cache::check_style(
+            StyleId::BaselineShift,
+            &exact_kernel::StyleValue::Text(word.as_str().into()),
+        )
+        .is_err()
     {
         return err(
             "lower-css-shorthand",
@@ -315,13 +313,11 @@ pub(crate) fn border_parts(
                 );
             }
         } else {
-            let mut probe = exact_kernel::StyleProps::default();
-            if probe
-                .set_dynamic(
-                    StyleId::BorderColorTop,
-                    &exact_kernel::StyleValue::Text(word.into()),
-                )
-                .is_err()
+            if crate::lower_cache::check_style(
+                StyleId::BorderColorTop,
+                &exact_kernel::StyleValue::Text(word.into()),
+            )
+            .is_err()
             {
                 // @ref LLP 1116.014 D1 — a role meant is named first.
                 if let Some(edit) = crate::edits::role_hint(word, true) {

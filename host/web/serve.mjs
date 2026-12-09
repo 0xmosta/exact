@@ -1362,7 +1362,7 @@ function settleBuild(dist) {
  * as resolveApp takes it, dot directories but `.env`s, generated types, test reports). `newest`: the latest modification
  * time among them. `digest`: of their paths, which a build's receipt records as `sources`, so that a file come or gone
  * since the build is a change whatever its time; it names no file. As real paths: the app may be named through a link. */
-export function appSources(app, out) {
+export function appSources(app, out, { stat = true } = {}) {
   const real = (p) => { try { return realpathSync(p); } catch { try { return resolve(realpathSync(dirname(p)), basename(p)); } catch { return resolve(p); } } };
   const SKIP = new Set(['node_modules', 'target', 'test-results', 'playwright-report']), cargo = process.env.CARGO_TARGET_DIR ? real(process.env.CARGO_TARGET_DIR) : null;
   let paths = [], newest = 0, root = real(app), output = real(out);
@@ -1370,7 +1370,7 @@ export function appSources(app, out) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const path = resolve(dir, e.name);
       if (SKIP.has(e.name) || (cargo && within(cargo, path)) || (e.name.startsWith('.') && !e.name.startsWith('.env')) || e.name.endsWith('.d.ts') || within(output, path) || path.startsWith(`${output}.`)) continue;
-      if (e.isDirectory()) walk(path); else if (e.isFile()) { paths.push(slashRelative(root, path)); newest = Math.max(newest, statSync(path).mtimeMs); }
+      if (e.isDirectory()) walk(path); else if (e.isFile()) { paths.push(slashRelative(root, path)); if (stat) newest = Math.max(newest, statSync(path).mtimeMs); }
     }
   };
   walk(root); return { newest, digest: sha256(Buffer.from(paths.sort().join('\n'))) };

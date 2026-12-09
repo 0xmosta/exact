@@ -101,25 +101,6 @@ impl Table {
     }
 }
 
-/// Whether node `i` has any dynamic binding (excluding text-only when `only_text`) or `@media` rule.
-pub(crate) fn has_dynamic_or_media(plan: &Plan, i: usize, only_text: bool) -> bool {
-    !plan.media_for(NodesId(i as u32)).is_empty()
-        || plan
-            .nodes
-            .get(i)
-            .unwrap()
-            .bindings
-            .iter()
-            .map(|b| plan.binding(b))
-            .any(|b| {
-                crate::style::literal(plan, plan.code(b.expr)).is_none()
-                    && !(only_text
-                        && b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_kernel::PropId::Text as u16)
-                    && (only_text || b.kind == exact_plan::BindingKind::Style)
-            })
-}
-
 /// Populate `parts.media` for plan node `node_idx` from `plan.media`, lowering each rule's
 /// literal style rows through `exact_web::css::css_text_relative` (preserving theme sentinels
 /// for `modes.rs` substitution and explicit CSS-wide keywords like `unset`).

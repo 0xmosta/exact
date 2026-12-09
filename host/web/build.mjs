@@ -100,22 +100,35 @@ function scanEntries(dir, previous, directories) {
   return entries;
 }
 
-function scanText(path, previous, records) {
+function scanRecord(path, previous, records) {
   const info = statSync(path, { bigint: true });
   const cached = previous?.get(path);
   if (sameScanStamp(info, cached?.stamp)) {
     records.set(path, cached);
-    return cached.text;
+    return cached;
   }
   const at = Date.now(), text = readFileSync(path, 'utf8');
-  if (info.isFile() && oldScanStamp(info, at) && sameScanStamp(scanStat(path), info)) records.set(path, { stamp: scanStamp(info), text });
-  return text;
+  const record = { stamp: scanStamp(info), text, parsed: null };
+  if (info.isFile() && oldScanStamp(info, at) && sameScanStamp(scanStat(path), info)) records.set(path, record);
+  return record;
 }
 
 const digest = path => { try { return createHash('sha256').update(readFileSync(path)).digest('hex'); } catch { return null; } };
+function metadataInput(path) {
+  const info = scanStat(path), at = Date.now(), sha = digest(path);
+  const stamp = info?.isFile() && oldScanStamp(info, at) && sameScanStamp(scanStat(path), info) ? scanStamp(info) : null;
+  return { path, sha, stamp };
+}
+function metadataInputUnchanged(entry) {
+  if (entry.stamp && sameScanStamp(scanStat(entry.path), entry.stamp)) return true;
+  const info = scanStat(entry.path), at = Date.now();
+  if (digest(entry.path) !== entry.sha) return false;
+  if (info?.isFile() && oldScanStamp(info, at) && sameScanStamp(scanStat(entry.path), info)) entry.stamp = scanStamp(info);
+  return true;
+}
 function webMetadata(workspace) {
   const cached = metadataCache.get(workspace);
-  if (cached && cached.inputs.every(([path, bytes]) => digest(path) === bytes)) return cached.metadata;
+  if (cached && cached.inputs.every(metadataInputUnchanged)) return cached.metadata;
   const result = spawnSync('cargo', ['metadata', '--locked', '--offline', '--format-version', '1'], {
     cwd: workspace, env: developmentBuildEnv(), encoding: 'utf8', maxBuffer: 128 << 20,
   });
@@ -125,7 +138,7 @@ function webMetadata(workspace) {
   const metadata = JSON.parse(result.stdout);
   const paths = ['Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '.cargo/config'].map(file => resolve(workspace, file));
   paths.push(...metadata.packages.filter(pkg => !pkg.source).map(pkg => pkg.manifest_path));
-  metadataCache.set(workspace, { metadata, inputs: [...new Set(paths)].map(path => [path, digest(path)]) });
+  metadataCache.set(workspace, { metadata, inputs: [...new Set(paths)].map(metadataInput) });
   return metadata;
 }
 
@@ -269,10 +282,14 @@ export function webSourceRoots(app, js, render = 'rust') {
         else if (scope === 'unit' && name === (runUnit ? 'run' : 'out')) scan(path, previous, next, name, packageName);
       } else if (kind === 'dep-info' && (scope === 'out' || scope === 'profile')) {
         if (!ours(name)) continue;
-        const text = scanText(path, previous?.records, next.records);
-        if (!text.includes(': ')) continue;
+        const record = scanRecord(path, previous?.records, next.records);
+        if (!record.text.includes(': ')) continue;
         for (const { metadata } of workspaces) {
-          const paths = compilerPaths(text, metadata.workspace_root);
+          let paths = record.parsed?.get(metadata.workspace_root);
+          if (!paths) {
+            paths = compilerPaths(record.text, metadata.workspace_root);
+            (record.parsed ??= new Map()).set(metadata.workspace_root, paths);
+          }
           if (!sources.has(paths[0])) continue;
           // Registry inputs belong to their locked packages, not this checkout's source receipt.
           for (const input of paths) if (!/[/\\](registry|git)[/\\](src|checkouts)[/\\]/.test(input)) add(input);
@@ -282,15 +299,23 @@ export function webSourceRoots(app, js, render = 'rust') {
         for (const { packages } of workspaces) {
           const pkg = packages.find(pkg => pkg.name === packageName);
           if (pkg) {
-            const stdout = scanText(path, previous?.records, next.records);
-            for (const input of [...cargoInputPaths(stdout, dirname(pkg.manifest_path)), ...rustBindingInputs(stdout)]) add(input, true);
+            const record = scanRecord(path, previous?.records, next.records);
+            const manifestDir = dirname(pkg.manifest_path);
+            let inputs = record.parsed?.get(manifestDir);
+            if (!inputs) {
+              inputs = [...cargoInputPaths(record.text, manifestDir), ...rustBindingInputs(record.text)];
+              (record.parsed ??= new Map()).set(manifestDir, inputs);
+            }
+            for (const input of inputs) add(input, true);
           }
         }
       } else if (kind === 'kept') {
-        const kept = JSON.parse(scanText(path, previous?.records, next.records));
+        const record = scanRecord(path, previous?.records, next.records);
+        const kept = record.parsed ??= JSON.parse(record.text);
         if (kept.entry && existsSync(resolve(kept.entry, 'inputs.json'))) {
-          const record = JSON.parse(readFileSync(resolve(kept.entry, 'inputs.json'), 'utf8'));
-          for (const [input] of record.files) add(resolve(SDK_ROOT, input), true);
+          const inputRecord = scanRecord(resolve(kept.entry, 'inputs.json'), previous?.records, next.records);
+          const inputs = inputRecord.parsed ??= JSON.parse(inputRecord.text);
+          for (const [input] of inputs.files) add(resolve(SDK_ROOT, input), true);
         }
       }
     }
@@ -318,7 +343,7 @@ export function partitionWebRoots(roots) {
 /** A receipt's `sources` (serve.mjs `appSources`): the app's files as the build ends, or null when one came or went
  * while it built (`atStart`), so that `serve` builds it again. */
 function sourcesBuilt(app, dist, atStart) {
-  const now = appSources(app.dir, dist).digest;
+  const now = appSources(app.dir, dist, { stat: false }).digest;
   return now === atStart ? now : null;
 }
 
@@ -490,7 +515,7 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // What this build reads, and when, as it starts: the next check (webChanges) compares every input
   // changed since then, so a source changed or gone while it compiles, or a build published over it
   // meanwhile, is a change, never taken as built. A site to host is no drive's, and its marker names no source.
-  const inputsAt = Date.now(), inputs = outDir ? null : webInputDigests(app, true, inputRoots), sources = appSources(app.dir, dist).digest;
+  const inputsAt = Date.now(), inputs = outDir ? null : webInputDigests(app, true, inputRoots), sources = appSources(app.dir, dist, { stat: false }).digest;
   // Storage uses the ID in the receipt. The crate name can differ from the app selector.
   const release = outDir ? { flags: ['--production'], env: { EXACT_UPDATE_TRUST: 'production' } } : { flags: [], env: {} };
   const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, '--resolved-app-id', app.id, ...render, ...release.flags, ...(sizes ? ['--sizes'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST:dist, ...release.env } });

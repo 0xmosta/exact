@@ -12,6 +12,14 @@ pub struct SiteIndex {
     pub(super) resolve_keyframes: bridge::KeyframesLink,
     /// Values may contain runner-owned references; only indexing is shared.
     pub(super) constants: RefCell<BTreeMap<u32, Value>>,
+    /// Cached static `StyleProps` patches for nodes whose style bindings are all
+    /// constant literals (keyed by `(style_id, expr_code, written)` sequence).
+    pub(super) static_styles: RefCell<
+        std::collections::HashMap<
+            Vec<(u16, exact_plan::Code, bool)>,
+            (Vec<Value>, Box<StyleProps>),
+        >,
+    >,
 }
 
 /// Per-node binding metadata, indexed by `(node, local_index)` so overlapping
@@ -264,6 +272,7 @@ impl SiteIndex {
             keyframes: bridge::keyframes(plan),
             resolve_keyframes: keyframes,
             constants: RefCell::default(),
+            static_styles: RefCell::default(),
         };
         let deps = Deps::new(plan, &index);
         let mut layered_styles = Vec::with_capacity(plan.nodes.len());
@@ -348,6 +357,7 @@ impl SiteIndex {
             keyframes: bridge::keyframes(plan),
             resolve_keyframes: keyframes,
             constants: RefCell::default(),
+            static_styles: RefCell::default(),
         }
     }
 

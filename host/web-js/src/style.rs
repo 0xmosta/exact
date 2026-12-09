@@ -12,11 +12,13 @@ use exact_kernel::{
     Kernel, NodeType, Op, PropId, PropKind, PropValue, StyleCodec, StyleId, ViewId,
 };
 use exact_plan::{BindingKind, Opcode, Plan};
-use exact_runner::bridge;
 use exact_runner::vm::instructions;
 use exact_web::host::template::{self, Parts};
 
 mod bound;
+mod cache;
+#[cfg(test)]
+use cache::style_binding_error;
 pub(crate) mod owner_rows;
 pub(crate) use bound::binding_literal;
 pub use bound::bound_tokens;
@@ -59,16 +61,18 @@ pub fn canvas_setting(b: &exact_plan::BindingsRow) -> Option<&'static str> {
 /// A literal binding's value, if the code is one push and `Return`.
 pub fn literal(plan: &Plan, code: &[u8]) -> Option<exact_plan::Value> {
     let code = plan.read_code(code).0;
-    let ins: Vec<_> = instructions(code).collect::<Result<_, _>>().ok()?;
-    match ins.as_slice() {
-        [a, r] if r.op == Opcode::Return => match a.op {
-            Opcode::Number => Some(exact_plan::Value::Number(a.number)),
-            Opcode::Bool => Some(exact_plan::Value::Bool(a.args[0] != 0)),
-            Opcode::Str => Some(exact_plan::Value::str(
-                plan.str(exact_plan::StrId(a.args[0] as u32)),
-            )),
-            _ => None,
-        },
+    let mut it = instructions(code);
+    let a = it.next()?.ok()?;
+    let r = it.next()?.ok()?;
+    if it.next().is_some() || r.op != Opcode::Return {
+        return None;
+    }
+    match a.op {
+        Opcode::Number => Some(exact_plan::Value::Number(a.number)),
+        Opcode::Bool => Some(exact_plan::Value::Bool(a.args[0] != 0)),
+        Opcode::Str => Some(exact_plan::Value::str(
+            plan.str(exact_plan::StrId(a.args[0] as u32)),
+        )),
         _ => None,
     }
 }
@@ -146,139 +150,8 @@ pub fn static_tree(
     plan: &Plan,
     sites: &crate::emit::Sites,
 ) -> Result<(Kernel, Vec<Vec<u32>>), String> {
-    let mut kernel: Kernel = template::kernel();
-    let view = |i: usize| -> ViewId { i as u32 + 1 };
-    let mut ops = Vec::new();
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let node_type = NodeType::from_wire(node.node_type).ok_or("unknown node type")?;
-        ops.push(Op::CreateView {
-            id: view(i),
-            node_type,
-        });
-        let mut patch = exact_kernel::StyleProps::default();
-        let mut styled = false;
-        for b in node.bindings.iter() {
-            let row = plan.binding(b);
-            match (row.kind, binding_literal(plan, &row)) {
-                (BindingKind::Prop, Some(v)) => match bridge::prop_value(node_type, row.id, &v) {
-                    Ok((prop, value)) => ops.push(Op::SetProp {
-                        id: view(i),
-                        prop,
-                        value,
-                    }),
-                    Err(bridge::BridgeError::Unset(_)) => {}
-                    Err(e) if crate::emit::said::deferred_prop_refusal(&e) => {}
-                    Err(e) => return Err(format!("node {i}: {e:?}")),
-                },
-                (BindingKind::Prop, None) => {
-                    let prop = PropId::from_wire(row.id).ok_or("unknown prop")?;
-                    if decides_tag(plan, &node, prop) {
-                        ops.push(Op::SetProp {
-                            id: view(i),
-                            prop,
-                            value: sample(prop.kind()),
-                        });
-                    }
-                }
-                // An explicit clear has no own value but still beats host defaults.
-                (BindingKind::Style, Some(v)) if bridge::unsets(row.id, &v) => {
-                    if row.written {
-                        patch
-                            .written
-                            .set(StyleId::from_bit(row.id as u32).ok_or("unknown style")?);
-                        styled = true;
-                    }
-                }
-                // With what the binding says of the row (the author wrote it, or the compiler
-                // implied it: LLP 1115.000 D2), which the page's marks read (`data-exact-said`).
-                (BindingKind::Style, Some(v)) => {
-                    bridge::set_binding_style(&mut patch, &row, &v, plan)
-                        .map_err(|e| style_binding_error(i, e))?;
-                    styled = true;
-                }
-                (BindingKind::Style, None) => {}
-            }
-        }
-        // A side its author binds keeps the other of its pair where the sheet
-        // set it, as css.rs keeps both when the author wrote one (`inline_side`;
-        // the kernel's `inline_relative` reads the bound row's written bit too).
-        for row in node.bindings.iter().map(|b| plan.binding(b)) {
-            let bound = row.kind == BindingKind::Style
-                && row.written
-                && binding_literal(plan, &row).is_none();
-            if let Some(other) = StyleId::from_bit(row.id as u32)
-                .filter(|_| bound)
-                .and_then(other_side)
-            {
-                if patch.mask.has(other) {
-                    patch.written.set(other);
-                }
-            }
-        }
-        if styled {
-            let keyframes = bridge::keyframes(plan);
-            let _ = keyframes.resolve(&mut patch.animation);
-            let _ = keyframes.resolve(&mut patch.rare.exit_animation);
-            ops.push(Op::SetStyle {
-                id: view(i),
-                patch: Box::new(patch),
-            });
-        }
-        // Its host-known state looks (LLP 1121 D8): literal rows, tokens
-        // kept by name, as its own static rows are.
-        let at = plan.looks.partition_point(|l| (l.node.0 as usize) < i);
-        let mut looks = Vec::new();
-        for look in plan.looks[at..]
-            .iter()
-            .take_while(|l| l.node.0 as usize == i)
-        {
-            let mut patch = exact_kernel::StyleProps::default();
-            for row in look.bindings.iter().map(|b| plan.binding(b)) {
-                let v = literal(plan, plan.code(row.expr)).ok_or("a look's row is literal")?;
-                if bridge::unsets(row.id, &v) {
-                    let style = StyleId::from_bit(row.id as u32).ok_or("unknown style")?;
-                    if row.written {
-                        patch.written.set(style);
-                    }
-                    continue;
-                }
-                bridge::set_look_style(&mut patch, look.state, row.id, row.written, &v, plan)
-                    .map_err(|e| style_binding_error(i, e))?;
-            }
-            looks.push((look.state, patch));
-        }
-        if !looks.is_empty() {
-            ops.push(Op::SetLooks { id: view(i), looks });
-        }
-    }
-    let tree = element_children(plan, sites);
-    for (i, children) in tree.iter().cloned().enumerate() {
-        if !children.is_empty() {
-            ops.push(Op::SetChildren {
-                id: view(i),
-                children: children.into_iter().map(|c| view(c as usize)).collect(),
-            });
-        }
-    }
-    ops.push(Op::AttachRoot {
-        id: view(sites.root as usize),
-    });
-    kernel
-        .apply(0, 1, &ops)
-        .map_err(|e| format!("kernel refused the static tree: {e:?}"))?;
-    Ok((kernel, tree))
-}
-
-fn style_binding_error(node: usize, err: bridge::BridgeError) -> String {
-    match err {
-        bridge::BridgeError::StyleKind {
-            style: StyleId::FontFamily,
-            value,
-        } => format!(
-            "node {node}: computed `font-family` cannot take a CSS family string ({value:?}): declare `style` classes with literal `font-family` stacks (or theme tokens) and switch `class` instead"
-        ),
-        other => format!("node {node}: {other:?}"),
-    }
+    let built = cache::build_static_tree(plan, sites)?;
+    Ok((built.kernel, built.tree))
 }
 
 /// Every node's parts, by node index (`None` for a head, which is no element).
@@ -296,8 +169,19 @@ pub(crate) fn project_with_media(
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
-    let (kernel, tree) = static_tree(plan, sites)?;
+    let built = cache::build_static_tree(plan, sites)?;
+    let (kernel, tree, style_ids, looks_ids, dyn_style, dyn_non_text, bound_press_all) = (
+        built.kernel,
+        built.tree,
+        built.style_ids,
+        built.looks_ids,
+        built.dyn_style,
+        built.dyn_non_text,
+        built.bound_press,
+    );
     let view = |i: usize| -> ViewId { i as u32 + 1 };
+    let mut parts_cache =
+        cache::PartsCache::new(&kernel, &tree, sites.root, &style_ids, &looks_ids);
     // A text folds into its box's content (LLP 1007.001) only when the
     // template holds all of it: no bound row or prop but its text, no
     // handler, and not a repeated row (copies would join one block). A box
@@ -308,7 +192,6 @@ pub(crate) fn project_with_media(
     for i in each_rows(plan, sites) {
         repeated[i] = true;
     }
-    let bound = |i: usize, only_text: bool| crate::media::has_dynamic_or_media(plan, i, only_text);
     let parents = {
         let mut p = vec![None; plan.nodes.len()];
         for (i, c) in tree.iter().enumerate() {
@@ -322,11 +205,11 @@ pub(crate) fn project_with_media(
         .map(|i| {
             plan.nodes.get(i).unwrap().handlers.len == 0
                 && !repeated[i]
-                && !bound(i, true)
+                && !dyn_non_text[i]
                 && parents[i].is_some_and(|p| {
                     let button = NodeType::from_wire(plan.nodes.get(p).unwrap().node_type)
                         == Some(NodeType::Pressable);
-                    !bound(p, false) && !(button && parents[p].is_none_or(|g| bound(g, false)))
+                    !dyn_style[p] && !(button && parents[p].is_none_or(|g| dyn_style[g]))
                 })
         })
         .collect();
@@ -337,27 +220,20 @@ pub(crate) fn project_with_media(
             continue;
         }
         let child_may_fold = matches!(tree[i].as_slice(), [c] if may_fold[*c as usize]);
-        let mut bound_press = exact_kernel::StyleMask::default();
-        for binding in node.bindings.iter().map(|b| plan.binding(b)) {
-            if binding.kind == BindingKind::Style
-                && literal(plan, plan.code(binding.expr)).is_none()
-            {
-                for (id, _) in exact_web::css::PRESS_ROWS {
-                    if id as u16 == binding.id {
-                        bound_press.set(id);
-                    }
-                }
-            }
-        }
-        let mut parts = template::parts_with(
-            &kernel,
-            plan,
-            view(i),
-            may_fold[i],
-            child_may_fold,
-            bound_press,
-        )
-        .ok_or("a view the kernel lost")?;
+        let bound_press = bound_press_all[i];
+        let mut parts = parts_cache
+            .parts_with(
+                &kernel,
+                plan,
+                i,
+                view(i),
+                &tree,
+                &parents,
+                may_fold[i],
+                child_may_fold,
+                bound_press,
+            )
+            .ok_or("a view the kernel lost")?;
         let node_ref = kernel.node(view(i)).ok_or("a view the kernel lost")?;
         bound::popover_position(
             plan,

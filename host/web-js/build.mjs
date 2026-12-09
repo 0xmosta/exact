@@ -322,7 +322,10 @@ if (rust && !planPath) {
     await compilePlan([], baked.plan, baked.answers, false);
   }
 }
-const plan = readFileSync(resolve(gen, 'app.js'), 'utf8'), contentFiles = {}, languages = splitLanguages(plan, contentFiles, out);
+const plan = readFileSync(resolve(gen, 'app.js'), 'utf8'), contentFiles = {};
+let parsedPlanCache = null;
+const parsedPlan = () => (parsedPlanCache ??= parseSync('app.js', plan));
+const languages = plan.includes('strings([[') ? splitLanguages(plan, contentFiles, out, parsedPlan()) : null;
 if (!servedFrame) packageStaticTrees(appDir, out, ['assets', 'deck']);
 if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) copyBytes(file, resolve(out, 'assets', name, path));
 // The page's web-served files under `assets/`, before any is hashed: what a package's `context.asset` answers from
@@ -339,7 +342,7 @@ for (const f of runtime) stageJs((f === 'timer-observations.js' || f === 'sha256
 if (production) vgen.write('resources.js', vgen.read('resources.js').replace("import { takeSourceFault, takeSourceAnswer } from './faults.js';", 'const takeSourceFault = () => null, takeSourceAnswer = () => null;'));
 // Specialize the URL boundaries only. Root builds keep the ordinary runtime's bytes.
 if (siteBase !== '/') vgen.applySiteBase(siteBase, runtime);
-const mediaHashes = collectMediaAssetHashes(plan, assets);
+const mediaHashes = plan.includes('assets/') ? collectMediaAssetHashes(plan, assets, parsedPlan()) : null;
 const releasePrefix = production ? releaseStatePrefix(resolvedAppId) : null;
 vgen.bindConstants([['document.js', 'ORIGIN', manifest.app?.origin], ['elements.js', 'ASSET_HASHES', mediaHashes],
   ['rt.js', 'RELEASE_STATE', releasePrefix]]);
@@ -347,7 +350,7 @@ vgen.bindConstants([['document.js', 'ORIGIN', manifest.app?.origin], ['elements.
 if (!devReload) vgen.write('modes.js', withoutDev(hostSrc(resolve(here, 'modes.js'))));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
 if (devReload) for (const f of inspectHooked) vgen.write(f, withInspectHooks(f, hostSrc(resolve(here, f))));
-const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null }), treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : []];
+const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null, parsed: parsedPlan() }), treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : []];
 if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
 // A native module's names and extensions (modules.js, LLP 1133.002 D13), the app's web launch services, and whether
 // external code can write inside `#exact-root` (which keeps every plan-gated path live).
@@ -1025,13 +1028,21 @@ const replay = ts ? (await import(resolve(root, 'js/bake/src/typescript.mjs'))).
 const optionalHookWarning = (id, message) => generatedRoots.some(root => id === resolve(root, 'ts-data.js'))
   && /Import ["`](?:kept|overlay|tools)["`] will always be undefined because there is no matching export/.test(message);
 const { rolldown, RolldownMagicString } = await import('rolldown');
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ownGenIdRe = new RegExp(`^(?:${generatedRoots.map(escRe).join('|')})[\\\\/][^\\\\/]+$`);
+const filteredContentNames = () => {
+  const names = Object.keys(contentFiles);
+  if (!names.length) return [];
+  const plugin = contentNames(contentFiles, exactModule);
+  return plugin.transform ? [{ name: plugin.name, transform: { filter: { code: names }, handler: plugin.transform } }] : [];
+};
 const scopedPlugins = () => [vgen.plugin(), ...(replay ? [replay.rolldown] : []),
   { name: 'exact-mounts', resolveId: (source, importer) => mounted(source, importer), load: production ? productionManifestImports(appDir) : undefined },
   // Under an `--out` inside the app, the nearest package.json to Exact's modules is the app's, whose `"sideEffects": false`
   // would drop each one a bundle imports only to run (ts-link.js). A hook's `true` has Rolldown read the module's own
   // statements whatever a package says; `treeshake.moduleSideEffects` would also hold one imported and unused (faults.js).
-  { name: 'exact-own-effects', transform: (_code, id) => ownGeneratedModule(id) ? { moduleSideEffects: true } : null },
-  { name: 'source-grants', transform: scopedModule }, asyncContext()];
+  { name: 'exact-own-effects', transform: { filter: { id: ownGenIdRe }, handler: (_code, id) => ownGeneratedModule(id) ? { moduleSideEffects: true } : null } },
+  ...(ts ? [{ name: 'source-grants', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: scopedModule } }, asyncContext()] : [])];
 const onLog = (level, log) => {
   if (level === 'warn' && log.code === 'IMPORT_IS_UNDEFINED' && optionalHookWarning(log.id, log.message)) return;
   console.error(log.message);
@@ -1161,7 +1172,7 @@ function cutSheet(chunks) {
 if (how !== 'none' || markdownReaders) {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main-server.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false,
     transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'globalThis.__exactRender': 'true', 'import.meta.exactPageAdmits': 'globalThis.fetch.admitsPageOrigin', 'import.meta.url': JSON.stringify(pathToFileURL(resolve(out, 'app.js')).href) } },
-    plugins: [...scopedPlugins(), contentNames(contentFiles, exactModule)], logLevel: 'warn', onLog });
+    plugins: [...scopedPlugins(), ...filteredContentNames()], logLevel: 'warn', onLog });
   try { shipped.push(...(await b.write({ file: resolve(gen, 'server.js'), format: 'iife', codeSplitting: false })).output.filter(file => file.type === 'chunk')); }
   finally { await b.close(); }
 }
@@ -1199,7 +1210,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 } };
 {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
-    plugins: [...scopedPlugins(), contentNames(contentFiles, exactModule), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
+    plugins: [...scopedPlugins(), ...filteredContentNames(), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
   // In a development reload build, put the TypeScript data module and every
   // helper it imports in one chunk the page really loads. Its emitted bytes,
   // rather than watcher filenames or source mtimes, are the logic revision.

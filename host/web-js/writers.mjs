@@ -287,8 +287,8 @@ export function analyzeWriterFile(file, code) {
  * neither names but to read it. `open` says which kind Exact's code wrote in a way this did not read: a computed tag
  * (every tag counts as made), a computed attribute name (every attribute as written), or an element made from text
  * (both), unless into a shadow root, which the document's sheet does not reach. */
-export function writers(plan, files, { fileCache = null, planned: givenPlanned = null, data = null } = {}) {
-  const planned = givenPlanned ?? planTokens(plan, data);
+export function writers(plan, files, { fileCache = null, planned: givenPlanned = null, data = null, parsed = null } = {}) {
+  const planned = givenPlanned ?? planTokens(plan, data, parsed);
   const tags = new Set(), strings = [], properties = new Set(), built = [], open = { tags: false, attributes: false };
   for (const [file, code] of files) {
     const info = fileCache ? fileCache(file, code, () => analyzeWriterFile(file, code)) : analyzeWriterFile(file, code);
@@ -316,9 +316,9 @@ export function writers(plan, files, { fileCache = null, planned: givenPlanned =
 // key it names, which holds each attribute it writes, static (the call's object) or bound (`P`'s name). `open`: it
 // writes a name this cannot read (a computed tag, or a bound `dataset`'s words, which are any `data-*`), so every name
 // of that kind counts as written.
-function planTokens(code, data = null) {
+function planTokens(code, data = null, givenParsed = null) {
   const tokens = new Set(), open = { tags: false, data: false };
-  const parsed = parseSync('app.js', code);
+  const parsed = givenParsed ?? parseSync('app.js', code);
   if (parsed.errors.length) throw new Error(`writers: the compiled plan did not parse: ${parsed.errors[0].message}`);
   new Visitor({
     CallExpression(node) {

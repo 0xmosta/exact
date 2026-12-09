@@ -16,6 +16,18 @@ impl Em<'_> {
         );
     }
 
+    pub(super) fn take_parts(
+        &mut self,
+        i: u32,
+    ) -> Result<exact_web::host::template::Parts, String> {
+        if i == self.sites.root {
+            self.parts[i as usize].clone()
+        } else {
+            self.parts[i as usize].take()
+        }
+        .ok_or_else(|| "no parts".into())
+    }
+
     pub(super) fn control_site(&mut self, scope: &Scope, i: u32, elem: &str) {
         if scope.frames.iter().any(|f| f.item.is_some())
             && exact_runner::rows::replay_control(
@@ -138,29 +150,35 @@ impl Em<'_> {
     }
 
     pub(super) fn attrs_js(&self, i: u32, attrs: &[(String, String)], scope: &Scope) -> String {
-        let mut entries: Vec<String> = attrs
-            .iter()
-            .map(|(k, v)| {
-                format!(
-                    "{}:{}",
-                    serde_json::to_string(k).unwrap(),
-                    scope.operand(serde_json::to_string(v).unwrap())
-                )
-            })
-            .collect();
+        if attrs.is_empty() && !self.site_attrs {
+            return "0".to_string();
+        }
+        let mut out = String::with_capacity(attrs.len() * 32 + 24);
+        out.push('{');
+        for (idx, (k, v)) in attrs.iter().enumerate() {
+            if idx != 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{}:{}",
+                serde_json::to_string(k).unwrap(),
+                scope.operand(serde_json::to_string(v).unwrap())
+            );
+        }
         if self.site_attrs {
-            let site = if self.next_local_element.is_some() {
-                self.site_number(scope, i)
+            if !attrs.is_empty() {
+                out.push(',');
+            }
+            out.push_str("\"data-site\":");
+            if self.next_local_element.is_some() {
+                out.push_str(&self.site_number(scope, i));
             } else {
-                serde_json::to_string(&i.to_string()).unwrap()
-            };
-            entries.push(format!("\"data-site\":{site}"));
+                let _ = write!(out, "\"{i}\"");
+            }
         }
-        if entries.is_empty() {
-            "0".to_string()
-        } else {
-            format!("{{{}}}", entries.join(","))
-        }
+        out.push('}');
+        out
     }
 
     pub(super) fn site_number(&self, scope: &Scope, n: u32) -> String {

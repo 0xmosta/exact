@@ -829,11 +829,16 @@ pub(super) fn surface_color(plan: &Plan, id: exact_plan::ThemeId) -> String {
 pub fn design(plan: &Plan) -> serde_json::Value {
     use exact_runner::design;
     let tokens = design::tokens(plan);
+    let token_rows = if tokens.is_empty() {
+        Vec::new()
+    } else {
+        rows(plan, &Declared::of(plan), None)
+    };
     serde_json::json!({
         "structure": structure(plan),
         "shape": design::shape(plan),
         "digest": design::digest(&tokens),
-        "tokens": rows(plan, &Declared::of(plan), None),
+        "tokens": token_rows,
     })
 }
 

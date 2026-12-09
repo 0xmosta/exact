@@ -204,6 +204,52 @@ test("a web root's source map names each file by its source's home, else its bas
   expect(unplaced(site)).toBe(unplaced(compiled));
 });
 
+test('siteSourceMap fast path matches canonical compact maps and falls back on non-canonical JSON; contractReadReceipt reads plan-sources.json when fresh', () => {
+  const at = (file, line) => ({ file, line, col: 3, end_col: 12, component: 'Button' });
+  const canonical = {
+    digest: 'a'.repeat(64),
+    nodes: [
+      { ...at('/tmp/my "app"/a.contract', 2), bindings: [{ row: 'color', origin: 'class', class: 'B', at: at('/tmp/my "app"/styles.contract', 4) }] },
+      { ...at('/tmp/other/a.contract', 5), bindings: [] },
+    ],
+    sources: [
+      { file: '/tmp/my "app"/a.contract', sha256: '1'.repeat(64) },
+      { file: '/tmp/other/a.contract', sha256: '2'.repeat(64) },
+      { file: '/tmp/my "app"/styles.contract', sha256: '3'.repeat(64), home: 'styles.contract' },
+    ],
+    slots: [],
+    derives: [],
+    resources: [],
+    actions: [],
+  };
+  const compact = JSON.stringify(canonical);
+  const pretty = JSON.stringify(canonical, null, 2);
+  const fastOut = siteSourceMap(Buffer.from(compact));
+  const fallbackOut = siteSourceMap(Buffer.from(pretty));
+  expect(fastOut).toBe(fallbackOut);
+  expect(JSON.parse(fastOut).sources.map(s => s.file)).toEqual(['a.contract', 'a.contract (2)', 'styles.contract']);
+
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-plan-sources-'));
+  try {
+    writeFileSync(resolve(dir, 'app.plan.map.json'), compact);
+    const fromMap = contractReadReceipt(dir);
+    writeFileSync(resolve(dir, 'plan-sources.json'), JSON.stringify([
+      ['/tmp/my "app"/a.contract', '1'.repeat(64)],
+      ['/tmp/other/a.contract', '2'.repeat(64)],
+      ['/tmp/my "app"/styles.contract', '3'.repeat(64)],
+      ['exact:builtin', '4'.repeat(64)],
+    ]));
+    expect(contractReadReceipt(dir)).toEqual(fromMap);
+    // A stale plan-sources.json older than app.plan.map.json is ignored in favor of the map.
+    writeFileSync(resolve(dir, 'plan-sources.json'), JSON.stringify([['/stale.contract', 'f'.repeat(64)]]));
+    const stale = new Date(Date.now() - 60_000);
+    utimesSync(resolve(dir, 'plan-sources.json'), stale, stale);
+    expect(contractReadReceipt(dir)).toEqual(fromMap);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test.each(['asset edit', 'asset deletion', 'Cargo alias', 'loop fallback', 'loop deletion'])('%s stays a Contract input', kind => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-contract-inputs-'));
   const app = { dir, target: resolve(dir, 'target'), manifest: {} }, dist = resolve(app.target, 'dist');

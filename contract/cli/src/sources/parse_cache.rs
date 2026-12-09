@@ -6,10 +6,112 @@
 use contract_syntax::{File, Partial};
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
+    time::{Duration, SystemTime},
 };
 
 const MAX_ENTRIES: usize = 512;
+const RACY_CLEAN_AGE: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    mtime: SystemTime,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Option<Self> {
+        let mtime = meta.modified().ok()?;
+        Some(Self {
+            len: meta.len(),
+            mtime,
+            #[cfg(unix)]
+            ino: std::os::unix::fs::MetadataExt::ino(meta),
+            #[cfg(unix)]
+            ctime: std::os::unix::fs::MetadataExt::ctime(meta),
+            #[cfg(unix)]
+            ctime_nsec: std::os::unix::fs::MetadataExt::ctime_nsec(meta),
+        })
+    }
+
+    fn racy_clean(&self, now: SystemTime) -> bool {
+        now.duration_since(self.mtime)
+            .is_ok_and(|age| age >= RACY_CLEAN_AGE)
+    }
+}
+
+#[derive(Default)]
+struct TextCache {
+    tick: u64,
+    entries: HashMap<PathBuf, (u64, FileStamp, Arc<str>, String)>,
+}
+
+fn text_cache() -> &'static Mutex<TextCache> {
+    static TEXT_CACHE: OnceLock<Mutex<TextCache>> = OnceLock::new();
+    TEXT_CACHE.get_or_init(|| Mutex::new(TextCache::default()))
+}
+
+/// Read `path` and return `(text, sha256_hex)`, reusing a stat-validated cached
+/// entry when `path` is older than the racy-clean window. Always records the
+/// file observation and bypasses caching when `EXACT_NO_CACHE` is set.
+pub(crate) fn read_with_digest(path: &Path) -> std::io::Result<(Arc<str>, String)> {
+    crate::observe_file(path);
+    if !disabled() {
+        if let Ok(meta) = std::fs::metadata(path) {
+            if let Some(stamp) = FileStamp::of(&meta) {
+                if let Ok(mut guard) = text_cache().lock() {
+                    let next_tick = guard.tick.wrapping_add(1);
+                    if let Some((used, cached_stamp, text, digest)) = guard.entries.get_mut(path) {
+                        if *cached_stamp == stamp {
+                            *used = next_tick;
+                            let out = (Arc::clone(text), digest.clone());
+                            guard.tick = next_tick;
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let before = (!disabled())
+        .then(|| std::fs::metadata(path).ok().and_then(|m| FileStamp::of(&m)))
+        .flatten();
+    let text = std::fs::read_to_string(path)?;
+    let sha = super::load::digest(&text);
+    let arc: Arc<str> = Arc::from(text);
+    if let Some(stamp) = before {
+        let now = SystemTime::now();
+        let after = std::fs::metadata(path).ok().and_then(|m| FileStamp::of(&m));
+        if after == Some(stamp) && stamp.racy_clean(now) {
+            if let Ok(mut guard) = text_cache().lock() {
+                guard.tick = guard.tick.wrapping_add(1);
+                let tick = guard.tick;
+                if guard.entries.len() >= MAX_ENTRIES && !guard.entries.contains_key(path) {
+                    if let Some(oldest) = guard
+                        .entries
+                        .iter()
+                        .min_by_key(|(_, (t, ..))| *t)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.entries.remove(&oldest);
+                    }
+                }
+                guard.entries.insert(
+                    path.to_path_buf(),
+                    (tick, stamp, Arc::clone(&arc), sha.clone()),
+                );
+            }
+        }
+    }
+    Ok((arc, sha))
+}
 
 #[derive(Hash, PartialEq, Eq)]
 struct Key {

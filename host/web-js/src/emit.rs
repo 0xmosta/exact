@@ -884,7 +884,7 @@ impl Em<'_> {
             let _ = write!(self.out, "{hd}({parent},{{{}}});", fields.join(","));
             return Ok(None);
         }
-        let parts = self.parts[i as usize].clone().ok_or("no parts")?;
+        let parts = self.take_parts(i)?;
         // The events whose action a field or control checks against its `value` (events.js `filterInput`).
         let mut filtered: &[EventKind] = &[];
         // `filterInput`'s third argument, which says the node is such a control.
@@ -1061,13 +1061,13 @@ impl Em<'_> {
                 "const {e}={make}({parent},{style_class},{attrs_js},{text},{role},{level});"
             );
         } else {
-            let h = self
-                .uses
-                .rt(if format!("{node_type:?}").starts_with("Svg") {
+            let h = self.uses.rt(
+                if node_type == NodeType::Svg || node_type.is_svg_element() {
                     "hs"
                 } else {
                     "h"
-                });
+                },
+            );
             let _ = write!(
                 self.out,
                 "const {e}={h}({parent},\"{element}\",{style_class},{attrs_js},{text});"

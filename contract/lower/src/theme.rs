@@ -1000,6 +1000,11 @@ pub(crate) fn number_tokens() -> bool {
     })
 }
 
+/// Whether the design declared any motion tokens.
+pub(crate) fn has_motion_tokens() -> bool {
+    MOTION.with(|m| !m.borrow().is_empty())
+}
+
 /// The design's motion tokens while its styles are lowered, by name and
 /// value ([`crate::motion`] writes them in).
 pub(crate) fn motion_tokens() -> Vec<(String, String)> {

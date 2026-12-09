@@ -10,7 +10,7 @@ use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
 use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel::style::sides as box_sides;
-use exact_kernel::{PropId, StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel::{PropId, StyleId, StyleValue, StyleValueError};
 pub(crate) use length_tokens::{call_tokens, fallback_tokens, grid_tokens};
 use std::{cell::Cell, rc::Rc};
 use templates::numeric_template_error;
@@ -398,7 +398,7 @@ fn check_style_inner(
         // A nonzero integer distinguishes a bare numeric string from CSS's unitless zero.
         let accepts = |value: StyleValue| {
             rows.iter()
-                .all(|row| StyleProps::default().set_dynamic(*row, &value).is_ok())
+                .all(|row| crate::lower_cache::check_style(*row, &value).is_ok())
         };
         (accepts(StyleValue::Number(1.0)) && !accepts(StyleValue::Text("1".into())))
             .then(|| accepts(StyleValue::Text("1px".into())))
@@ -719,7 +719,6 @@ fn style_value(
         };
         match literal {
             Some(v) => {
-                let mut probe = StyleProps::default();
                 for row in rows {
                     // `unset`, or `inherit` on an inherited row: the row is
                     // cleared where it binds (feed F1).
@@ -737,7 +736,7 @@ fn style_value(
                             span,
                         );
                     }
-                    if let Err(e) = probe.set_dynamic(*row, &v) {
+                    if let Err(e) = crate::lower_cache::check_style(*row, &v) {
                         if matches!(e, StyleValueError::BadAnchorInset { .. }) {
                             crate::anchor_inset::refuse_value(a, span)?;
                             continue;

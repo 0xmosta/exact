@@ -106,29 +106,27 @@ impl Loader<'_> {
         if let Some(&used) = self.cache.get(&key) {
             return Ok(used);
         }
-        let used_src = match resolved.builtin {
-            Some(text) => text.to_owned(),
-            None => contract_text(&key)
-                .map_or_else(
-                    || {
-                        crate::observe_file(&key);
-                        std::fs::read_to_string(&key)
-                    },
-                    Ok,
-                )
-                .map_err(|e| {
+        let (used_src, used_digest): (std::sync::Arc<str>, String) = match resolved.builtin {
+            Some(text) => (std::sync::Arc::from(text), digest(text)),
+            None => match contract_text(&key) {
+                Some(text) => {
+                    let sha = digest(&text);
+                    (std::sync::Arc::from(text), sha)
+                }
+                None => super::parse_cache::read_with_digest(&key).map_err(|e| {
                     vec![name_error(
                         "contract-use-unreadable",
                         format!("{described}: {}: {e}", key.display()),
                         span,
                     )]
                 })?,
+            },
         };
         let used = self.sources.paths.len();
         self.sources.paths.push(key.clone());
         self.sources.origins.push(resolved.origin.clone());
-        self.sources.digests.push(digest(&used_src));
-        self.sources.texts.push(used_src.as_str().into());
+        self.sources.digests.push(used_digest);
+        self.sources.texts.push(std::sync::Arc::clone(&used_src));
         self.active.push(key.clone());
         if key.file_name().is_some_and(|f| f == "exact.json") {
             // A package's module declaration (LLP 1133.001), whose
@@ -182,10 +180,14 @@ impl Loader<'_> {
 /// The SHA-256 of a source's text, hex.
 pub(super) fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let bytes = Sha256::digest(text.as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
 }
 
 #[cfg(test)]

@@ -317,14 +317,14 @@ pub(crate) fn with_text_styles(
                 let declared = checked.file.routes.as_ref().map(|r| r.span);
                 miswiring::navigation_keys(attrs, visit.regions()[0], declared, fresh, &mut out);
             }
-            // `navigationSplit` as lowering folded it at this instance, where it recorded a constant
-            let split = visit
-                .instance()
-                .and_then(|i| lowered.get(&(span, i, tag.to_owned())));
-            let split = split.and_then(|style| style.as_ref()?.split.as_deref());
+            // `navigationSplit` as lowering folded it at this instance, where it recorded a constant.
             // Where a value is read speaks of a build lowering takes: while lowering, which judges the value and its place,
-            // refuses this build, its refusals stand alone
-            if !refused {
+            // refuses this build, its refusals stand alone.
+            if !refused && has(attrs, "navigationSplit") {
+                let split = visit
+                    .instance()
+                    .and_then(|i| lowered.get(&(span, i, tag.to_owned())))
+                    .and_then(|style| style.as_ref()?.split.as_deref());
                 miswiring::navigation_split(tag, attrs, keyed, keyed && !in_root, split, &mut out);
             }
             let route = in_root && keyed && !has(attrs, "navigationBack");
