@@ -445,5 +445,141 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "no writer outside D14 touched the dialog scrollers")
         #endif
     }
+
+    /// Top-layer modal dialog placement matches `exact-kernel`'s `modal_dialog_occupancy` and
+    /// `top_layer_origin`: it honors `ExactView`'s offset within the window (no gap above the
+    /// keyboard), respects `overlays-content` and `resizes-visual`, and respects
+    /// `-exact-safe-area-ignore` opt-out for the keyboard bottom edge.
+    func testTopLayerDialogPlacementMatchesKernelKeyboardPolicyAndViewportOffset() throws {
+        guard let scene else { throw missing("scene", "a presentation and keyboard need a scene's window") }
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_DIALOG_SHEET_READS_PLAN"], "build.mjs --test --ios compiles the fixture's plan")
+        let session = ExactApp.shared.makeSession(label: "dialog-top-layer-keyboard")
+        self.session = session
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let offsetFrame = CGRect(x: 0, y: 100, width: 402, height: 774)
+        view.frame = offsetFrame
+        host.view.addSubview(view)
+        self.window = window
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: offsetFrame.size).error)
+        view.frame = offsetFrame
+        view.layoutIfNeeded()
+        spin { session.state == .ready && session.presenter.root.window === window && !session.presenter.viewport.bounds.isEmpty }
+        let p = session.presenter
+        kept = p
+
+        // 1. Full-height top-layer dialog in an offset ExactView shrinks flush to the keyboard top.
+        p.dialogCommand("showModal", "painted-full")
+        spin { !p.menus.inTransition && host.presentedViewController is DialogSheetController }
+        let fullTop = try XCTUnwrap(host.presentedViewController as? DialogSheetController)
+        XCTAssertTrue(fullTop.topLayer)
+        let fullDialog = try XCTUnwrap(p.views.values.first { $0.props["id"] == "painted-full" })
+        let fullField = UITextField(frame: CGRect(x: 20, y: 20, width: 160, height: 36))
+        fullTop.view.addSubview(fullField)
+        XCTAssertTrue(fullField.becomeFirstResponder())
+        spin(5) {
+            guard let sample = KeyboardSampleIOS.existing(in: window)?.sample, sample.docked else { return false }
+            let page = p.viewport.convert(p.viewport.pageBounds, to: fullTop.view)
+            let kbTop = fullTop.view.convert(sample.frame, from: window).minY
+            let expectedHeight = kbTop - page.minY
+            return expectedHeight > 0 && abs(fullDialog.bounds.height - expectedHeight) < 1.5
+        }
+        fullTop.view.layoutIfNeeded()
+        let fullSample = try XCTUnwrap(KeyboardSampleIOS.existing(in: window)?.sample)
+        XCTAssertTrue(fullSample.docked)
+        let fullPage = p.viewport.convert(p.viewport.pageBounds, to: fullTop.view)
+        XCTAssertGreaterThanOrEqual(fullPage.minY, 99.5, "ExactView starts at y=100 in the window")
+        let fullKbTop = fullTop.view.convert(fullSample.frame, from: window).minY
+        XCTAssertEqual(fullDialog.frame.minY, fullPage.minY, accuracy: 1.0, "starts at the document viewport origin, not window y=0")
+        XCTAssertEqual(fullDialog.frame.maxY, fullKbTop, accuracy: 1.0, "ends flush with the keyboard top with no gap")
+        XCTAssertEqual(fullDialog.topLayerFrame(in: p.viewport).minY, 0, accuracy: 1.0, "document-space origin matches Kernel::top_layer_origin")
+        fullField.resignFirstResponder()
+        fullField.removeFromSuperview()
+        p.dialogCommand("close", "painted-full")
+        spin { host.presentedViewController == nil && !p.menus.inTransition }
+
+        // 2. Centered top-layer dialog honors keyboardPolicy and -exact-safe-area-ignore opt-outs.
+        p.dialogCommand("showModal", "painted-point")
+        spin { !p.menus.inTransition && host.presentedViewController is DialogSheetController }
+        let top = try XCTUnwrap(host.presentedViewController as? DialogSheetController)
+        XCTAssertTrue(top.topLayer)
+        let dialog = try XCTUnwrap(p.views.values.first { $0.props["id"] == "painted-point" })
+        let root = try XCTUnwrap(p.root.subviews.first as? NodeView)
+        let field = UITextField(frame: CGRect(x: 20, y: 20, width: 160, height: 36))
+        top.view.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(field.becomeFirstResponder())
+        spin(5) { KeyboardSampleIOS.existing(in: window)?.sample?.docked == true && top.scroller.contentInset.bottom > 100 }
+        top.view.layoutIfNeeded()
+        let sample = try XCTUnwrap(KeyboardSampleIOS.existing(in: window)?.sample)
+        let page = p.viewport.convert(p.viewport.pageBounds, to: top.view)
+        let kbTop = top.view.convert(sample.frame, from: window).minY
+        let aboveKeysCenterY = page.minY + (kbTop - page.minY) / 2
+        let fullViewportCenterY = page.midY
+        XCTAssertGreaterThan(abs(fullViewportCenterY - aboveKeysCenterY), 50, "keyboard meaningfully shifts resizes-content center")
+
+        // Default resizes-content: centered in [page.minY, kbTop].
+        XCTAssertEqual(dialog.center.y, aboveKeysCenterY, accuracy: 1.0, "resizes-content centers above keyboard in document viewport space")
+        XCTAssertGreaterThan(top.scroller.contentInset.bottom, 100)
+
+        // 3. Scrolling the top-layer scroller must not shift dialog.center or inflate contentSize on refresh.
+        let centerBeforeScroll = dialog.center
+        let contentSizeBeforeScroll = top.scroller.contentSize
+        top.scroller.contentOffset = CGPoint(x: 0, y: 80)
+        p.dialogs.refreshFittedSheets()
+        XCTAssertEqual(dialog.center.x, centerBeforeScroll.x, accuracy: 0.5, "refreshing a scrolled top-layer dialog keeps center.x stable")
+        XCTAssertEqual(dialog.center.y, centerBeforeScroll.y, accuracy: 0.5, "refreshing a scrolled top-layer dialog keeps center.y stable")
+        XCTAssertEqual(top.scroller.contentSize.width, contentSizeBeforeScroll.width, accuracy: 0.5, "refreshing a scrolled top-layer dialog keeps contentSize.width stable")
+        XCTAssertEqual(top.scroller.contentSize.height, contentSizeBeforeScroll.height, accuracy: 0.5, "refreshing a scrolled top-layer dialog keeps contentSize.height stable")
+        top.scroller.contentOffset = .zero
+
+        // overlays-content: full viewport center and zero keyboard inset.
+        p.apply(wireBatch([["op": "props", "id": Int(root.id), "set": ["interactiveWidget": "overlays-content"], "clear": []]]))
+        XCTAssertEqual(dialog.center.y, fullViewportCenterY, accuracy: 1.0, "overlays-content centers in full viewport")
+        XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5, "overlays-content adds no keyboard scroll inset")
+
+        // resizes-visual: full viewport center (matching modal_dialog_occupancy == 0 / top_layer_origin).
+        p.apply(wireBatch([["op": "props", "id": Int(root.id), "set": ["interactiveWidget": "resizes-visual"], "clear": []]]))
+        XCTAssertEqual(dialog.center.y, fullViewportCenterY, accuracy: 1.0, "resizes-visual centers in full viewport")
+
+        // Restore resizes-content, then opt out with -exact-safe-area-ignore="keyboard" (bit 1 = 2).
+        p.apply(wireBatch([["op": "props", "id": Int(root.id), "set": ["interactiveWidget": "resizes-content"], "clear": []]]))
+        XCTAssertEqual(dialog.center.y, aboveKeysCenterY, accuracy: 1.0)
+        p.apply(wireBatch([["op": "style", "id": Int(dialog.id), "style": Self.painted.merging(["safe_area_ignore": 2]) { $1 }]]))
+        XCTAssertEqual(dialog.center.y, fullViewportCenterY, accuracy: 1.0, "safe_area_ignore=keyboard centers in full viewport")
+        XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5, "safe_area_ignore=keyboard adds no keyboard scroll inset")
+
+        // -exact-safe-area-ignore="top" (bit 2 = 4) does not opt out of the bottom keyboard edge.
+        p.apply(wireBatch([["op": "style", "id": Int(dialog.id), "style": Self.painted.merging(["safe_area_ignore": 4]) { $1 }]]))
+        XCTAssertEqual(dialog.center.y, aboveKeysCenterY, accuracy: 1.0, "safe_area_ignore=top still clears keyboard bottom")
+
+        // -exact-safe-area-ignore="bottom" (bit 4 = 16, no region named) opts out of both container and keyboard bottom.
+        p.apply(wireBatch([["op": "style", "id": Int(dialog.id), "style": Self.painted.merging(["safe_area_ignore": 16]) { $1 }]]))
+        XCTAssertEqual(dialog.center.y, fullViewportCenterY, accuracy: 1.0, "safe_area_ignore=bottom centers in full viewport")
+        XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5)
+
+        // 4. An embedded ExactView ending above the keyboard has 0 page occupancy but keeps scroller's keyboard inset.
+        p.apply(wireBatch([["op": "style", "id": Int(dialog.id), "style": Self.painted.merging(["safe_area_ignore": 0]) { $1 }]]))
+        view.frame = CGRect(x: 0, y: 100, width: 402, height: 300)
+        view.layoutIfNeeded()
+        p.dialogs.refreshFittedSheets()
+        let shortPage = p.viewport.convert(p.viewport.pageBounds, to: top.view)
+        XCTAssertLessThan(shortPage.maxY, kbTop - 20, "embedded ExactView ends above the keyboard")
+        XCTAssertEqual(dialog.center.y, shortPage.midY, accuracy: 1.0, "zero page occupancy centers in embedded page")
+        XCTAssertEqual(top.scroller.contentInset.bottom, top.view.bounds.maxY - kbTop, accuracy: 1.0, "full-screen scroller retains keyboard inset when embedded page ends above keys")
+        view.frame = offsetFrame
+        view.layoutIfNeeded()
+        p.dialogs.refreshFittedSheets()
+
+        // Clearing safe_area_ignore and dismissing keyboard returns to full viewport center with zero inset.
+        XCTAssertEqual(dialog.center.y, aboveKeysCenterY, accuracy: 1.0)
+        field.resignFirstResponder()
+        spin(5) { KeyboardSampleIOS.existing(in: window)?.sample == nil && top.scroller.contentInset.bottom < 0.5 }
+        XCTAssertEqual(dialog.center.y, fullViewportCenterY, accuracy: 1.0)
+        XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5)
+    }
 }
 #endif
