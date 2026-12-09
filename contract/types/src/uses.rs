@@ -2,7 +2,9 @@
 //! root, so a misspelled or mistyped argument is reported at its call site
 //! rather than inside the component it was substituted into.
 
-use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
+use super::{
+    checks, err, err_if_unknown, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types,
+};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use std::collections::BTreeSet;
 
@@ -310,11 +312,11 @@ fn walk_use(
                     let Some(arg) = args.iter().find(|a| a.name == p.name) else {
                         // At a use the root expands, a missing prop is expansion's refusal.
                         if actions {
-                            errors.sink.push(TypeError {
-                                id: "type-missing-prop",
-                                message: target_c.missing_props_message(args),
-                                span: *span,
-                            });
+                            errors.sink.push(TypeError::rejected(
+                                "type-missing-prop",
+                                target_c.missing_props_message(args),
+                                *span,
+                            ));
                         }
                         continue;
                     };
@@ -365,7 +367,8 @@ fn walk_use(
             } => {
                 let lt = infer(list, scope, &types.shapes)?;
                 let Ty::List(item) = lt else {
-                    return err(
+                    return err_if_unknown(
+                        &lt,
                         "type-each-list",
                         format!("`for` needs a list, given `{lt}`"),
                         list.span(),
@@ -383,7 +386,8 @@ fn walk_use(
             } => {
                 let st = infer(subject, scope, &types.shapes)?;
                 let Ty::Option(item) = st else {
-                    return err(
+                    return err_if_unknown(
+                        &st,
                         "type-match-subject",
                         format!("`match` needs an option, given `{st}`"),
                         subject.span(),

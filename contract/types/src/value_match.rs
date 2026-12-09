@@ -2,7 +2,7 @@
 //! parser's rewrite where it binds its subject: each case a literal of the
 //! subject's type, and without `else`, the arms covering an `enum` or a
 //! `bool`.
-use super::{err, Ty, TypeError};
+use super::{err, err_if_unknown, Ty, TypeError};
 use contract_syntax::{value_match_cases, value_match_site, Expr, Span};
 
 /// An expression `match`: `name` bound to the subject, around `body`.
@@ -50,7 +50,8 @@ fn value_rules(
         Ty::Bool => Some(vec!["true".into(), "false".into()]),
         Ty::String | Ty::Number => None,
         _ => {
-            return err(
+            return err_if_unknown(
+                subject,
                 "type-match-subject",
                 format!(
                     "`match` on a value needs a string, number, bool or enum, given `{subject}`"

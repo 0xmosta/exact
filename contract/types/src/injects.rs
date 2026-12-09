@@ -168,15 +168,15 @@ fn check_inject_nodes<'a>(
                         ));
                     }
                     if !can_unify(want, got) {
-                        errors.sink.push(TypeError {
-                            id: "type-provide",
-                            message: format!(
+                        errors.sink.push(TypeError::rejected(
+                            "type-provide",
+                            format!(
                                 "the provided `{}` is `{got}`, but `{name}` injects `{want}`{}",
                                 inject.name,
                                 super::records::nominal_note(got, want, &types.shapes)
                             ),
-                            span: binding.span,
-                        });
+                            binding.span,
+                        ));
                     }
                 }
                 if depth >= 32 {

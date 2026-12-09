@@ -54,14 +54,10 @@ pub(crate) fn reads_own_request(child: &Component) -> Option<TypeError> {
             .iter()
             .find(|r| *r == name)
             .map_or_else(|| format!("`{name}`, which reads a resource"), |r| format!("its resource `{r}`"));
-        Some(TypeError {
-            id: "type-state-reads-request",
-            message: format!(
+        Some(TypeError::rejected("type-state-reads-request", format!(
                 "`state {}` in `{}` reads {request}: a state's initializer runs once, when the instance is made, before its resources are asked, so it would see only the placeholder. Read it in a `derive` or in the view, or set the state from an action that runs once the answer is there",
                 st.name, child.name
-            ),
-            span: st.span,
-        })
+            ), st.span))
     })
 }
 
@@ -95,14 +91,10 @@ pub(crate) fn starts_from_request(ex: &Expanded) -> Vec<TypeError> {
                 "resource" => ("its placeholder", ", set the state from an action that runs once the answer is there"),
                 _ => ("`none`", ""),
             };
-            Some(TypeError {
-                id: "type-state-reads-request",
-                message: format!(
+            Some(TypeError::rejected("type-state-reads-request", format!(
                     "`state {}` in `{}` starts from a prop that reads the {kind} `{}` of `{}`: with no `if`, `match` or `for` between the two, they start together, and a state's initializer runs once, before its instance's requests are asked, so it would see only {seen}. Read the prop in a `derive` or in the view{told}, or use `{}` inside an `if` that waits for the answer",
                     shown(&state.name), name(at), shown(request), name(of), name(at)
-                ),
-                span: ex.instances[at as usize].span,
-            })
+                ), ex.instances[at as usize].span))
         })
         .collect()
 }
@@ -159,11 +151,7 @@ pub(crate) fn repeated_owner(
         .find(|c| &c.name == name)
         .and_then(|c| c.tasks.first())
     {
-        return TypeError {
-            id: "type-child-resource",
-            message: format!("`{name}` declares `task {}`, and this use is under {around}: each row would start its own task. Use the component in a tab, screen or `if` arm; for a data-sized list, keep the task in `{root}` and pass its values and actions to the rows", t.name),
-            span: u.span,
-        };
+        return TypeError::rejected("type-child-resource", format!("`{name}` declares `task {}`, and this use is under {around}: each row would start its own task. Use the component in a tab, screen or `if` arm; for a data-sized list, keep the task in `{root}` and pass its values and actions to the rows", t.name), u.span);
     }
     let Some((r, source)) = first.map(|r| (r.name.as_str(), r.source.as_str())) else {
         // It owns only mutations (D6): each row would send and run its
@@ -172,22 +160,14 @@ pub(crate) fn repeated_owner(
             .and_then(|c| c.mutations.first())
             .map_or("sent", |m| m.name.as_str());
         let example = format!("{}{}", lower_first(name), upper_first(m));
-        return TypeError {
-            id: "type-child-resource",
-            message: format!(
+        return TypeError::rejected("type-child-resource", format!(
                 "`{name}` declares `mutation {m}`, and this use is under {around}: each row would send `{m}` and run its `then` on its own. A component that owns requests is used where its instances are tabs, screens or `if` arms. Declare the mutation in `{root}` (`mutation {example} as shape …`) and pass each row an action that sends it (docs/contract-for-agents.md, \"A feature's requests\")"
-            ),
-            span: u.span,
-        };
+            ), u.span);
     };
     let example = format!("{}{}", lower_first(name), upper_first(r));
-    TypeError {
-        id: "type-child-resource",
-        message: format!(
+    TypeError::rejected("type-child-resource", format!(
             "`{name}` declares `resource {r}`, and this use is under {around}: each row would ask `{source}` on its own, with nothing here saying how many. A component that owns requests is used where its instances are tabs, screens or `if` arms. For one request per row, declare it in `{root}` over the list, `resource {example} = {source}(x) for x in … key=…`, and pass each row its answer as a prop (docs/contract-for-agents.md, \"A feature's requests\")"
-        ),
-        span: u.span,
-    }
+        ), u.span)
 }
 
 /// A package's component that owns a request to a source or send its own
@@ -251,13 +231,9 @@ pub(crate) fn foreign_source(file: &contract_syntax::File, child: &Component) ->
         } else {
             "its answer as a prop"
         };
-        TypeError {
-            id: "type-package-source",
-            message: format!(
+        TypeError::rejected("type-package-source", format!(
                 "`{name}` comes from the package `{package}`, and its {what} asks {asked}, {not}: a package's component owns requests only to its own package's sources, which the app grants. {repair} the request in the app and pass `{name}` {passed}"
-            ),
-            span,
-        }
+            ), span)
     };
     if let Some(r) = child.resources.iter().find(|r| {
         !contract_syntax::inline::DEVICE_FACTS.contains(&r.source.as_str()) && !reads(&r.source)
@@ -343,16 +319,16 @@ pub(crate) fn check_task(
 ) {
     match infer(&t.timer.0, scope, shapes) {
         Ok(Ty::Number | Ty::Unknown) => {}
-        Ok(ty) if t.is_computed_delay() => sink.push(TypeError {
-            id: "type-task-delay",
-            message: format!("an `after` delay is a number of milliseconds; this one is {ty}"),
-            span: t.timer.0.span(),
-        }),
-        Ok(_) => sink.push(TypeError {
-            id: "type-timer",
-            message: "a task needs a number of milliseconds".into(),
-            span: t.timer.2,
-        }),
+        Ok(ty) if t.is_computed_delay() => sink.push(TypeError::rejected(
+            "type-task-delay",
+            format!("an `after` delay is a number of milliseconds; this one is {ty}"),
+            t.timer.0.span(),
+        )),
+        Ok(_) => sink.push(TypeError::rejected(
+            "type-timer",
+            "a task needs a number of milliseconds",
+            t.timer.2,
+        )),
         Err(e) => sink.push(e),
     }
     check_gate(t.gate.as_ref(), t.key.as_ref(), "task", scope, shapes, sink);
@@ -371,24 +347,20 @@ pub(crate) fn check_gate(
     if let Some(gate) = gate {
         match infer(gate, scope, shapes) {
             Ok(Ty::Bool | Ty::Unknown) => {}
-            Ok(ty) => sink.push(TypeError {
-                id: "type-task-gate",
-                message: gate_message(gate, &ty),
-                span: gate.span(),
-            }),
+            Ok(ty) => sink.push(TypeError::rejected(
+                "type-task-gate",
+                gate_message(gate, &ty),
+                gate.span(),
+            )),
             Err(e) => sink.push(e),
         }
     }
     if let Some(key) = key {
         match infer(key, scope, shapes) {
             Ok(Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool | Ty::Unknown) => {}
-            Ok(ty) => sink.push(TypeError {
-                id: "type-task-key",
-                message: format!(
+            Ok(ty) => sink.push(TypeError::rejected("type-task-key", format!(
                     "a {what}'s `key=` is a string, number or bool, as a `for` key is; this one is {ty}"
-                ),
-                span: key.span(),
-            }),
+                ), key.span())),
             Err(e) => sink.push(e),
         }
     }

@@ -98,13 +98,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
     };
     exprs.into_iter().find_map(|e| {
         let (name, span) = inside(e, scope, shapes)?;
-        Some(TypeError {
-            id: "type-call-value",
-            message: format!(
+        Some(TypeError::rejected("type-call-value", format!(
                 "`{name}(…)` is a call of an action: a call is a statement and returns nothing; compute values with `fn`"
-            ),
-            span,
-        })
+            ), span))
     })
 }
 
@@ -306,11 +302,12 @@ pub(super) fn check(
         if lifted_own {
             return Ok(());
         }
-        return err(
+        return Err(TypeError::rejected(
             "syntax-call-target",
             format!("`{}` is not an action", shown(action)),
             *span,
-        );
+        )
+        .provisional_if_absent(action));
     };
     let types = &ct.actions[ci];
     let captures = scope.action_captures(Ref::Action(ci as u32));
@@ -659,11 +656,7 @@ pub(super) fn unquoted_token(
         },
         false => *at,
     };
-    Some(TypeError {
-        id: "type-unknown-name",
-        message: format!("unknown name `{name}`: `-{name}` reads as a minus and a name; if it is a platform token, it is a string: write `\"-{name}\"`"),
-        span,
-    })
+    Some(TypeError::rejected("type-unknown-name", format!("unknown name `{name}`: `-{name}` reads as a minus and a name; if it is a platform token, it is a string: write `\"-{name}\"`"), span))
 }
 
 // Suggestions change only a refusal's text. Global functions have authored
@@ -675,31 +668,31 @@ pub(super) fn unknown_function(
     span: Span,
 ) -> TypeError {
     if name == "color" {
-        return TypeError { id: "type-surface-color", message: "color() belongs in a surface argument and takes one literal design colour token name".into(), span };
+        return TypeError::rejected(
+            "type-surface-color",
+            "color() belongs in a surface argument and takes one literal design colour token name",
+            span,
+        );
     }
     if name == "now" {
-        return TypeError {
-            id: "type-now-renamed",
-            message: contract_syntax::idioms::NOW_REFUSED.into(),
+        return TypeError::rejected(
+            "type-now-renamed",
+            contract_syntax::idioms::NOW_REFUSED,
             span,
-        };
+        );
     }
     // The web's list operations and number formatters Contract refuses
     // (LLP 1017.003 §Diagnostics) say what to do instead.
     if let Some(why) = contract_syntax::idioms::refusal(name) {
-        return TypeError {
-            id: "type-refused-idiom",
-            message: why,
-            span,
-        };
+        return TypeError::rejected("type-refused-idiom", why, span);
     }
     // @ref LLP 1116.014 D1 — an `empty()` outside a resource's `else` is a list's `[]`.
     if name == crate::placeholder::EMPTY {
-        return TypeError {
-            id: "type-unknown-function",
-            message: "write `[]` for an empty list; `empty()` is only a resource's `else`".into(),
+        return TypeError::rejected(
+            "type-unknown-function",
+            "write `[]` for an empty list; `empty()` is only a resource's `else`",
             span,
-        };
+        );
     }
     let mut message = format!(
         "`{name}` is not in the stdlib roster and is not an action; data comes from a `resource`"
@@ -744,11 +737,7 @@ pub(super) fn unknown_function(
         };
         message.push_str(&format!("; did you mean `{candidate}`?"));
     }
-    TypeError {
-        id: "type-unknown-function",
-        message,
-        span,
-    }
+    TypeError::rejected("type-unknown-function", message, span).provisional_if_absent(name)
 }
 
 fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Option<&'a str> {

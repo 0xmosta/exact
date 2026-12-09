@@ -402,6 +402,59 @@ fn a_rejected_enum_initializer_is_independent_of_another_state_error() {
 }
 
 #[test]
+fn a_rejected_enum_assignment_quoting_unknown_is_independent_of_another_state_error() {
+    // An unrelated state refusal leaves `bad` unknown (`?`), while assigning
+    // `"`?`"` to `mode` quotes `` `?` `` in its message. Provisionality is
+    // tracked structurally from `Ty::Unknown`, not by substring search, so
+    // `type-assign` is kept while genuine cascades from `bad` stay suppressed.
+    let file = contract_syntax::parse(
+        r#"component App
+  state bad: number = "wrong"
+  state mode: enum<"on", "off"> = "on"
+  action flip
+    mode = "`?`"
+  action cascade
+    if bad
+      mode = "on"
+  view
+    text `${bad}`
+    button "Flip" press=flip
+"#,
+    )
+    .unwrap();
+    let errors = crate::check_all(&file, false, |_| false, None)
+        .err()
+        .expect("expected initializer and assignment refusals");
+    let ids: Vec<_> = errors.iter().map(|e| e.id).collect();
+    assert_eq!(ids, ["type-state-initializer", "type-assign"], "{errors:?}");
+    assert!(
+        errors[1]
+            .message
+            .contains(r#""`?`" is not a declared member"#),
+        "{:?}",
+        errors[1]
+    );
+
+    // An enum member literally named `` `?` `` does not hide a real mismatch either.
+    let enum_member = contract_syntax::parse(
+        r#"component App
+  state bad: number = "wrong"
+  state tag: enum<"`?`", "off"> = "off"
+  action set
+    tag = "other"
+  view
+    button "Set" press=set
+"#,
+    )
+    .unwrap();
+    let errors = crate::check_all(&enum_member, false, |_| false, None)
+        .err()
+        .expect("expected initializer and assignment refusals");
+    let ids: Vec<_> = errors.iter().map(|e| e.id).collect();
+    assert_eq!(ids, ["type-state-initializer", "type-assign"], "{errors:?}");
+}
+
+#[test]
 fn typed_arms_and_state_writes_still_complete_derives() {
     for expr in [
         "true ? none : some(1)",

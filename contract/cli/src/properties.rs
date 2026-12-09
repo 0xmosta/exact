@@ -982,11 +982,11 @@ pub(crate) fn extract_state_facts(
         false,
         contract_lower::tags::style,
         crate::strings_tables(&crate::app_root(path)?).map_err(|message| {
-            vec![CompileError::from(TypeError {
-                id: "type-test-state",
+            vec![CompileError::from(TypeError::rejected(
+                "type-test-state",
                 message,
-                span: contract_syntax::Span::point(1, 1),
-            })]
+                contract_syntax::Span::point(1, 1),
+            ))]
         })?,
     )
     .map_err(|errors| {
@@ -1040,10 +1040,12 @@ fn check_state_relations(steps: &[&Step], facts: &StateTypes) -> Result<(), Vec<
     use contract_syntax::{StateComparison as C, StateOperand};
     use contract_types::{Ty, TypeError};
     let path_type = |path: &str, span| -> Result<Ty, TypeError> {
-        let bad = || TypeError {
-            id: "type-test-state",
-            message: format!("`state {path}` is not a state path in the app"),
-            span,
+        let bad = || {
+            TypeError::rejected(
+                "type-test-state",
+                format!("`state {path}` is not a state path in the app"),
+                span,
+            )
         };
         let mut parts = path.split('.');
         let name = parts.next().unwrap();
@@ -1093,13 +1095,13 @@ fn check_state_relations(steps: &[&Step], facts: &StateTypes) -> Result<(), Vec<
                     C::AtMost => "<=",
                     C::In => "in",
                 };
-                Err(TypeError {
-                    id: "type-test-state",
-                    message: format!(
+                Err(TypeError::rejected(
+                    "type-test-state",
+                    format!(
                         "cannot compare `state {name}` ({left}) {operator} `state {other}` ({right})"
                     ),
-                    span: *span,
-                })
+                    *span,
+                ))
             }
             Step::ExpectSent {
                 source,
@@ -1127,13 +1129,13 @@ fn check_state_relations(steps: &[&Step], facts: &StateTypes) -> Result<(), Vec<
                     C::AtMost => "<=",
                     C::In => "in",
                 };
-                Err(TypeError {
-                    id: "type-test-state",
-                    message: format!(
+                Err(TypeError::rejected(
+                    "type-test-state",
+                    format!(
                         "cannot compare `sent {source} times` (number) {operator} `state {other}` ({right})"
                     ),
-                    span: *span,
-                })
+                    *span,
+                ))
             }
             _ => unreachable!(),
         };

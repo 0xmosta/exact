@@ -230,14 +230,10 @@ pub(crate) fn check_component(
         if let Some(first) = seen.insert(name.clone(), span) {
             // The survey diary's `mutation exported` and `action exported`:
             // say that the kinds share one set of names.
-            sink.push(TypeError {
-                id: "type-duplicate-name",
-                message: format!(
+            sink.push(TypeError::rejected("type-duplicate-name", format!(
                     "`{name}` is declared twice in `{}` (first on line {}): its props, injects, states, derives, resources, mutations and actions share one set of names; rename one",
                     c.name, first.line
-                ),
-                span,
-            });
+                ), span));
         }
     }
     for p in &c.props {
@@ -506,14 +502,10 @@ pub(crate) fn check_component(
                     // `?` here has no plan type (a source's parameter
                     // is not filled in by another site).
                     if t != Ty::Unknown && !t.is_complete() {
-                        sink.push(TypeError {
-                            id: "type-cannot-infer",
-                            message: format!(
+                        sink.push(TypeError::rejected("type-cannot-infer", format!(
                                 "cannot infer the type of this argument to `{}`: it is `{t}` after every write",
                                 r.source
-                            ),
-                            span: arg.span(),
-                        });
+                            ), arg.span()));
                     }
                     t
                 })
@@ -549,25 +541,17 @@ pub(crate) fn check_component(
             // `else Row(title="…")` (app farm round 1): a shape's call
             // builds a record, and a placeholder is a source's.
             if shapes.declared.contains(&p.source) {
-                sink.push(TypeError {
-                    id: "type-placeholder-shape",
-                    message: format!(
+                sink.push(TypeError::rejected("type-placeholder-shape", format!(
                         "`{}`'s placeholder calls the shape `{}`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
                         r.name, p.source
-                    ),
-                    span: p.span,
-                });
+                    ), p.span));
                 continue;
             }
             if let Some((name, span)) = p.args.iter().find_map(|a| reads_state(a, &scope)) {
-                sink.push(TypeError {
-                    id: "type-placeholder-reads",
-                    message: format!(
+                sink.push(TypeError::rejected("type-placeholder-reads", format!(
                         "`{}`'s placeholder reads `{name}`: a placeholder's arguments are values, answered once at build",
                         r.name
-                    ),
-                    span,
-                });
+                    ), span));
                 continue;
             }
             let values = Scope::default();
@@ -590,14 +574,14 @@ pub(crate) fn check_component(
     let failed = !sink.errors.is_empty();
     for (i, s) in c.states.iter().enumerate() {
         if !ct.slots[i].is_complete() && !(failed && ct.slots[i] == Ty::Unknown) {
-            sink.push(TypeError {
-                id: "type-cannot-infer",
-                message: format!(
+            sink.push(TypeError::rejected(
+                "type-cannot-infer",
+                format!(
                     "cannot infer the type of `{}`: nothing writes a value into it",
                     s.name
                 ),
-                span: s.span,
-            });
+                s.span,
+            ));
         }
     }
     let mut said = Vec::new();
@@ -618,7 +602,7 @@ pub(crate) fn check_component(
                 sink.push(untyped_capture(c, &p.name, p.span));
                 continue;
             }
-            sink.push(TypeError { id: "type-cannot-infer", message: format!("cannot infer the type of parameter `{}`; write `{}: <type>` or call the action from a handler", p.name, p.name), span: p.span });
+            sink.push(TypeError::rejected("type-cannot-infer", format!("cannot infer the type of parameter `{}`; write `{}: <type>` or call the action from a handler", p.name, p.name), p.span));
         }
     }
     // A child's `provide` section and the view type. The expanded root's
@@ -691,14 +675,10 @@ fn hides_fn(c: &Component, p: &Param, ty: &Ty, kind: &str, shapes: &Shapes) -> O
         .chain(chars)
         .collect();
     let what = format!("action {kind} `{name}` (as in `on{on}`)");
-    Some(TypeError {
-        id: "type-prop-hides-fn",
-        message: format!(
+    Some(TypeError::rejected("type-prop-hides-fn", format!(
             "rename the {what} or `fn {name}`: in `{}` the call `{name}(…)` at line {} cannot be both the {kind} and the fn",
             c.name, call.line
-        ),
-        span: p.span,
-    })
+        ), p.span))
 }
 
 /// Resource `i`'s scope: `root` for the root's own and for a use outside
@@ -1107,7 +1087,7 @@ fn refine_params_from_view(
                                 &arg_types,
                             );
                             let (id, span) = ("analyze-handler-arity", a.span);
-                            miscounted.push((ai, TypeError { id, message, span }));
+                            miscounted.push((ai, TypeError::rejected(id, message, span)));
                         }
                         let start = ct.actions[ai].len().saturating_sub(payload.len());
                         for (offset, ty) in payload.into_iter().enumerate() {
@@ -1279,11 +1259,7 @@ fn untyped_capture(c: &Component, capture: &str, declared: Span) -> TypeError {
         None => "cannot infer the type of what this action prop was curried with: bind the action that calls it to a handler or call it from one".into(),
     };
     let span = found.map_or(declared, |(_, (_, binding))| binding);
-    TypeError {
-        id: "type-cannot-infer",
-        message,
-        span,
-    }
+    TypeError::rejected("type-cannot-infer", message, span)
 }
 
 /// The call in `body` that hands `capture` on, as its callee and the
@@ -1324,14 +1300,16 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
     };
     let declared = shapes.resolve_value(declared, &format!("state `{}`", s.name))?;
     let t = infer(value, scope, shapes)?;
-    super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| TypeError {
-        id: "type-state-initializer",
-        message: format!(
-            "{}{}",
-            super::enums::initializer_error(&s.name, &declared, value, &t, shapes),
-            super::records::nominal_note(&declared, &t, shapes)
-        ),
-        span: value.span(),
+    super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {
+        TypeError::rejected(
+            "type-state-initializer",
+            format!(
+                "{}{}",
+                super::enums::initializer_error(&s.name, &declared, value, &t, shapes),
+                super::records::nominal_note(&declared, &t, shapes)
+            ),
+            value.span(),
+        )
     })
 }
 
@@ -1388,11 +1366,7 @@ pub(crate) fn initializer_scope(
     } else {
         format!("`{shown}` is declared after `{state}`; {reads}: declare `{shown}` above `{state}`")
     };
-    Some(TypeError {
-        id: "type-initializer-scope",
-        message,
-        span,
-    })
+    Some(TypeError::rejected("type-initializer-scope", message, span))
 }
 
 /// The longest member chain in `e` rooted at `name`, as written (`board.cols`).

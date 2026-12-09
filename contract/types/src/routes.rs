@@ -381,10 +381,12 @@ pub fn expand_path(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Expr, TypeError> {
-    let unknown = || TypeError {
-        id: "route-unknown",
-        message: "`path()` needs a known route name and its exact parameter count".into(),
-        span,
+    let unknown = || {
+        TypeError::rejected(
+            "route-unknown",
+            "`path()` needs a known route name and its exact parameter count",
+            span,
+        )
     };
     let Some(table) = &shapes.routes else {
         return err("route-unknown", "declare `routes` to use `path()`", span);
@@ -409,11 +411,7 @@ pub fn expand_path(
                 })
                 .collect::<Vec<_>>(),
         )
-        .map_err(|e| TypeError {
-            id: "route-unknown",
-            message: e.message,
-            span,
-        })?;
+        .map_err(|e| TypeError::rejected("route-unknown", e.message, span))?;
     let route = table
         .routes
         .iter()
@@ -434,7 +432,8 @@ pub fn expand_path(
                 ty if ty.is_string() => arg.clone(),
                 Ty::Number => Expr::Template(vec![TemplatePart::Expr(arg.clone())], arg.span()),
                 ty => {
-                    return err(
+                    return err_if_unknown(
+                        &ty,
                         "type-argument",
                         format!("`path()` expects a string or number, given `{ty}`"),
                         arg.span(),

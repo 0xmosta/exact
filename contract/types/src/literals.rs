@@ -11,11 +11,6 @@ use exact_plan::Stdlib;
 const STYLE: &str = "type-format-style";
 const DIGITS: &str = "type-literal-digits";
 
-/// These refusals depend only on the argument's syntax, even if its type is unknown.
-pub(crate) fn is_refusal(id: &str) -> bool {
-    matches!(id, STYLE | DIGITS)
-}
-
 /// A value supplied by an expression can become a literal after component substitution.
 pub(crate) fn has_computed_format_value(name: &str, args: &[Expr]) -> bool {
     let arg = if name == Stdlib::FormatNumber.name() {

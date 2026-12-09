@@ -57,11 +57,11 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
             {
                 let Some(Expr::Str(target, target_span)) = args.get(1) else {
                     if !targets.has_frames {
-                        sink.push(TypeError {
-                            id: "type-post-message",
-                            message: "a canvas target is named literally; string expressions address iframe ids".into(),
-                            span: *span,
-                        });
+                        sink.push(TypeError::rejected(
+                            "type-post-message",
+                            "a canvas target is named literally; string expressions address iframe ids",
+                            *span,
+                        ));
                     }
                     continue;
                 };
@@ -77,11 +77,11 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
                     None
                 };
                 if let Some(message) = message {
-                    sink.push(TypeError {
-                        id: "type-post-message",
+                    sink.push(TypeError::rejected(
+                        "type-post-message",
                         message,
-                        span: *target_span,
-                    });
+                        *target_span,
+                    ));
                 }
             }
             Stmt::If {
