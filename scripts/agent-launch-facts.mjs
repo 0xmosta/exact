@@ -1,5 +1,5 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
-import { faultPayloadKind, faultPrefixKey, faultPrefixPayload, faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { faultPayloadKind, faultPrefixKey, faultPrefixPayload, faultSpecOf, fixtureResponse, fixtureStream, parseFaults, splitCanonicalNetUrl } from '../host/web/faults.js';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { editQuery } from '../host/web/agent-parameters.js';
 
@@ -201,6 +201,70 @@ export function unarranged(was, now, { refusals = [], churn = [] } = {}) {
 /** The runner's churn alerts in journal lines (`query.rs` `count_churn`), without their time stamps. */
 export function churnLines(lines) {
   return (Array.isArray(lines) ? lines : []).map(String).filter((l) => / was asked \d+ times in a second/.test(l)).map((l) => l.replace(/^t=\S+\s+/, ''));
+}
+
+const SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/?\/?$/i;
+
+/** Whether an `answer fetch` / `answer stream` rule overrides a leading `fail fetch` prefix
+ * (`longest` in host/web/faults.js): same canonical origin with a longer path (or same path
+ * with a method), a full URL under a scheme-only prefix, or a longer relative path. Never
+ * matches across distinct hosts or ports (such as `:431` vs `:4311`). */
+export function answerCoversFailPrefix(answerPrefix, failPrefix, answerMethod = undefined) {
+  if (typeof answerPrefix !== 'string' || typeof failPrefix !== 'string' || !answerPrefix || !failPrefix) return false;
+  const parsedFail = splitCanonicalNetUrl(failPrefix);
+  const parsedAns = splitCanonicalNetUrl(answerPrefix);
+  if (parsedFail && parsedAns) {
+    const [failOrigin, failRest] = parsedFail;
+    const [ansOrigin, ansRest] = parsedAns;
+    if (ansOrigin !== failOrigin) return false;
+    return ansRest.startsWith(failRest) && (ansRest.length > failRest.length || (ansRest.length === failRest.length && answerMethod != null));
+  }
+  if (!parsedFail && parsedAns && SCHEME_PREFIX.test(failPrefix)) {
+    return parsedAns[0].startsWith(failPrefix.toLowerCase());
+  }
+  if (!parsedFail && !parsedAns && failPrefix.startsWith('/') && answerPrefix.startsWith('/')) {
+    return answerPrefix.startsWith(failPrefix) && (answerPrefix.length > failPrefix.length || (answerPrefix.length === failPrefix.length && answerMethod != null));
+  }
+  return false;
+}
+
+const flatSteps = (steps) => (steps ?? []).flatMap((st) => (st.op === 'perf' && Array.isArray(st.steps) ? flatSteps(st.steps) : [st]));
+
+/** Per-file tracker for the early `fail fetch` advisory note (#3869):
+ *  - Skips the note when a more specific `answer fetch` / `answer stream` rule covers that
+ *    prefix in the same test (or anywhere in the file, for a file-level `fail fetch` line).
+ *  - Emits any remaining file-level `fail fetch` note at most once per run, while keeping
+ *    per-test leading `fail fetch` notes intact on their own tests. */
+export function createEarlyFetchNote(allTests, { activeIndices = null, resolvePrefix = (p) => p } = {}) {
+  const safeResolve = (prefix) => { try { return resolvePrefix(prefix); } catch { return prefix; } };
+  const answersOf = (steps, resolved) => flatSteps(steps)
+    .filter((st) => st.op === 'answer-fetch' || st.op === 'answer-stream')
+    .map((st) => ({ prefix: resolved ? st.prefix : safeResolve(st.prefix), method: st.method }));
+  const lineCounts = new Map();
+  const fileAnswers = [];
+  for (const [index, t] of (allTests ?? []).entries()) {
+    const seenInTest = new Set();
+    for (const st of flatSteps(t.steps)) {
+      if (st.op === 'fail-fetch' && st.line != null && !seenInTest.has(st.line)) {
+        seenInTest.add(st.line);
+        lineCounts.set(st.line, (lineCounts.get(st.line) ?? 0) + 1);
+      }
+    }
+    fileAnswers.push(...answersOf(t.steps, activeIndices ? activeIndices.has(index) : false));
+  }
+  const notedLines = new Set();
+  return (testSteps, notes) => {
+    const testAnswers = answersOf(testSteps, true);
+    return (st) => {
+      const isFileLevel = st.line != null && (lineCounts.get(st.line) ?? 0) > 1;
+      const answers = isFileLevel ? fileAnswers : testAnswers;
+      if (answers.some((a) => answerCoversFailPrefix(a.prefix, st.prefix, a.method))) return;
+      const dedupeKey = st.line != null ? `${st.line}\0${faultPrefixKey(st.prefix)}` : null;
+      if (dedupeKey && notedLines.has(dedupeKey)) return;
+      if (dedupeKey) notedLines.add(dedupeKey);
+      notes.push(`line ${st.line}: \`fail fetch ${JSON.stringify(st.prefix)}\` is armed before the app has loaded its data, so every first load to it fails; a client that must sync once before it works offline (Snapback4's) cannot open its data at all. To test going offline after a load, put \`clock data\` before it; a launch with no network is what it tests as written`);
+    };
+  };
 }
 
 /** Leading fault/fixture/hold launch step into `facts.failFetch`. Returns true if handled. */

@@ -9312,7 +9312,9 @@ never goes out. Leading the test it is armed before the first data load, so
 "the API is down when the screen opens" is the launch; later it is a step.
 To test going offline after the data loaded (a Snapback4 partition, which
 cannot open before its first sync, is the usual case), put `clock data` first;
-a runner note names a `fail fetch` armed before the data loaded.
+a runner note names a `fail fetch` armed before the data loaded (once per file
+for a file-level line, and skipped when a more specific `answer fetch` covers
+that prefix).
 `times N` fails only the next N; `pass fetch "<prefix>"` stops it; a counted
 fault that never fired fails the test. A fault reaches only fetches that start
 after it: a request already in flight with the same arguments is reused by the
