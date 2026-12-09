@@ -22,7 +22,9 @@ mod completion;
 mod control;
 mod errors;
 mod reply;
+mod reply_batch;
 pub use completion::{Completion, CompletionCapability, CompletionReply, CompletionSubscription};
+pub use reply_batch::{BatchOutcome, ReadyReply};
 #[cfg(test)]
 mod request_set_tests;
 #[cfg(test)]
@@ -470,6 +472,8 @@ pub struct Runner<D: DataSource> {
     )>,
     /// Requests in flight (LLP 1016): indexed by ticket, target, and open sockets.
     pending: in_flight::PendingTable,
+    /// Replies deferred when a coalesced batch stopped on a yield or rollback.
+    deferred_replies: std::collections::VecDeque<reply_batch::DeferredReply>,
     /// This commit let a request go: `conclude` tells the source what is still in flight.
     forgot: bool,
     /// The fetches the app aborted ([`DataSource::take_aborted`]) that name no
@@ -1017,6 +1021,7 @@ impl<D: DataSource> Runner<D> {
             canvas_owner: std::sync::Arc::new(()),
             canvas_captures: Vec::new(),
             pending: in_flight::PendingTable::default(),
+            deferred_replies: std::collections::VecDeque::new(),
             pending_mut: Vec::new(),
             announced: Default::default(),
             native: Native::default(),

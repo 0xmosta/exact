@@ -289,8 +289,7 @@ impl Executor {
     pub fn run(&self, request: RequestOut, work: Option<Work>) -> Result<(), String> {
         self.core.run_owned(request, work)
     }
-    /// Acknowledge a coalesced wake, including turns used by refusal settlement.
-    pub fn begin_pump(&self) {
+    fn ack_wake(&self) {
         if self.wake_pending.load(Ordering::Acquire) {
             self.wake_pending.swap(false, Ordering::AcqRel);
             let mut bytes = [0; 256];
@@ -300,7 +299,17 @@ impl Executor {
                 }
             }
         }
+    }
+    /// Acknowledge a coalesced wake, including turns used by refusal settlement.
+    pub fn begin_pump(&self) {
+        self.ack_wake();
         self.core.begin_pump();
+    }
+    /// Acknowledge a coalesced wake for one pump turn and defer any trailing
+    /// wake for remaining completions until the returned guard drops.
+    pub fn pump_scope(&self) -> pump::PumpScope {
+        self.ack_wake();
+        self.core.pump_scope()
     }
     #[cfg(test)]
     pub(crate) fn take_wake(&self) -> bool {

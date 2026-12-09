@@ -281,11 +281,19 @@ impl<D: DataSource> Runner<D> {
     /// Run an input or a reply that arrives now: what its commits arm takes
     /// its arrival's place (D2), and its handler's arguments observe it.
     pub(super) fn arrived<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
-        self.start_commit();
-        let arrived = std::mem::replace(&mut self.clock.arrived, true);
+        let prev = self.begin_arrived();
         let result = run(self);
-        self.clock.arrived = arrived;
+        self.end_arrived(prev);
         result
+    }
+
+    pub(super) fn begin_arrived(&mut self) -> bool {
+        self.start_commit();
+        std::mem::replace(&mut self.clock.arrived, true)
+    }
+
+    pub(super) fn end_arrived(&mut self, prev: bool) {
+        self.clock.arrived = prev;
     }
 
     /// Whether the host presents frames (LLP 1073 D4): while it does, frame

@@ -264,6 +264,14 @@ impl<D: DataSource> Runner<D> {
     /// socket that is not open are refused while healthy sockets still go.
     pub(super) fn stage_answer(&mut self, target: Target) {
         let staged = self.store.take_answer_sockets();
+        self.stage_answer_ops(target, staged);
+    }
+
+    pub(super) fn stage_answer_ops(
+        &mut self,
+        target: Target,
+        staged: Vec<(usize, crate::SocketOp)>,
+    ) {
         if staged.is_empty() {
             return;
         }

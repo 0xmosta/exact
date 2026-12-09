@@ -76,15 +76,15 @@ pub(super) fn take_secret_entries_copied() -> usize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SettlementWork {
-    pub(super) rows: usize,
-    pub(super) elements: usize,
-    pub(super) members: usize,
-    pub(super) copied: usize,
-    pub(super) publish_visits: usize,
+pub(in crate::runner) struct SettlementWork {
+    pub(in crate::runner) rows: usize,
+    pub(in crate::runner) elements: usize,
+    pub(in crate::runner) members: usize,
+    pub(in crate::runner) copied: usize,
+    pub(in crate::runner) publish_visits: usize,
 }
 
-pub(super) fn reset_work() {
+pub(in crate::runner) fn reset_work() {
     ROW_EXAMINATIONS.with(|c| c.set(0));
     ELEMENTS_EVALUATED.with(|c| c.set(0));
     MEMBERS_SETTLED.with(|c| c.set(0));
@@ -96,7 +96,7 @@ pub(super) fn reset_work() {
     crate::held::reset_copied_elements();
 }
 
-pub(super) fn take_work() -> SettlementWork {
+pub(in crate::runner) fn take_work() -> SettlementWork {
     SettlementWork {
         rows: ROW_EXAMINATIONS.with(|c| c.replace(0)),
         elements: ELEMENTS_EVALUATED.with(|c| c.replace(0)),

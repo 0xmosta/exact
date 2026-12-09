@@ -286,6 +286,10 @@ pub(super) fn fulfilling(ticket: u64, name: &str, summary: &str) -> String {
     text!("fulfil {} ({}) [{}]", ticket, name, summary)
 }
 
+pub(super) fn fulfilling_batch(count: usize, first: u64, last: u64, name: &str) -> String {
+    text!("fulfil {} replies ({}, {}..={})", count, name, first, last)
+}
+
 pub(super) fn dropped(ticket: u64, summary: &str) -> String {
     text!(
         "reply {} dropped: no such request in flight [{}]",

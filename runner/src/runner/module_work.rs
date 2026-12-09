@@ -334,6 +334,15 @@ impl<D: DataSource> Runner<D> {
     /// first `await` in the commit being made, for a refusal to make again.
     pub(super) fn hold_continued(&mut self, writer: Target, at: usize) {
         let read_uncommitted = self.store.take_read_uncommitted();
+        self.hold_continued_with(writer, at, read_uncommitted);
+    }
+
+    pub(super) fn hold_continued_with(
+        &mut self,
+        writer: Target,
+        at: usize,
+        read_uncommitted: bool,
+    ) {
         let held = self.store.writes()[at..].iter().map(|write| Continued {
             writer,
             write: write.clone(),

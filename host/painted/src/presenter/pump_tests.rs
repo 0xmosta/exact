@@ -417,3 +417,68 @@ component App
     let kept = root.join("share/exact/test.exact.unshown/secrets/token");
     assert_eq!(std::fs::read_to_string(kept).unwrap(), "t1");
 }
+
+#[test]
+fn keyed_family_grid_coalesces_replies_with_no_duplicate_wake() {
+    let make_plan = |count: usize| {
+        let rows = count.div_ceil(18);
+        let src = format!(
+            "component App\n  derive keys = range({count})\n  resource files = reply(k) for k in keys key=k as shape number\n  view\n    column\n      for r in range({rows}) key=r\n        row\n          for c in range(18) key=c\n            text `${{match files.at(r * 18 + c) {{ case some(v) => v, case none => 0 }}}}`\n"
+        );
+        contract::compile(&src).unwrap().encode()
+    };
+
+    for (count, first) in [(18usize, 18usize), (40, 32)] {
+        let source = Replies::new();
+        let clock = source.clock.clone();
+        let (mut p, error) = Presenter::boot_with(
+            &make_plan(count),
+            source,
+            (1080., 720.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let (seq, layouts) = (p.host.runner().seq(), p.host.layout_calls);
+        assert_eq!(p.pump_with_clock(0., true, || clock.get()), None);
+        assert_eq!(
+            p.host.runner().data_ref().parsed,
+            (0..first).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            p.host.runner().seq() - seq,
+            1,
+            "count={count}: ready keyed-family answers must coalesce into 1 commit"
+        );
+        assert_eq!(p.host.layout_calls - layouts, 1);
+        if first == count {
+            assert!(
+                !p.executor.take_wake(),
+                "count={count}: draining all ready replies must not post a duplicate wake"
+            );
+        } else {
+            assert!(
+                p.executor.take_wake(),
+                "count={count}: remaining replies must post one trailing wake"
+            );
+            let (seq2, layouts2) = (p.host.runner().seq(), p.host.layout_calls);
+            assert_eq!(p.pump_with_clock(0., true, || clock.get()), None);
+            assert_eq!(
+                p.host.runner().data_ref().parsed,
+                (0..count).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                p.host.runner().seq() - seq2,
+                1,
+                "remaining {count}-{first} keyed-family answers must coalesce into 1 commit"
+            );
+            assert_eq!(p.host.layout_calls - layouts2, 1);
+            assert!(
+                !p.executor.take_wake(),
+                "final empty drain must not post a duplicate wake"
+            );
+        }
+    }
+}
