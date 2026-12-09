@@ -789,7 +789,7 @@ fn share_view_props(
                 ..
             } => {
                 for e in positional {
-                    *e = map_positional(tag, e, &mut share);
+                    *e = map_positional(tag, e, share);
                 }
                 for attr in attrs {
                     if names_action(&attr.value) {

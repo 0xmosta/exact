@@ -754,6 +754,7 @@ fn symlink_forest_compiles_to_the_in_place_plan() {
         m.contains("use Sub, Extra from \"./parts/sub.contract\"")
             && m.contains("use Leaf from \"./leaf.contract\"")
             && !m.contains("no `use` here can reach")
+            && !m.contains("contract fmt --uses")
     };
     assert_eq!(err.id, "contract-use-missing");
     assert!(ok(&err.message), "{err}");
@@ -909,5 +910,98 @@ fn linked_entry_preserves_packages_identities_and_in_app_targets() {
     assert_eq!(plan_bytes(&vs), plan_bytes(&vn));
     let vg = check_graph("vend.contract", real_stage.join("assets/pin.svg"));
     assert!(!has_c(&vg, "nest/assets/pin.svg"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_forma_params_and_linked_out_use_hints() {
+    let base = temp_dir("staged-forma-and-hints");
+    let (src, stage) = (base.join("real"), base.join("stage"));
+    let sub = |name, tok| {
+        format!(
+            "component {name}\n  params\n    {tok}: length = \"4px\"\n  view\n    column padding=\"param.{tok}\"\n      text \"{name}\"\n"
+        )
+    };
+    write_files(
+        &src,
+        &[
+            (
+                "a/sub.contract",
+                &format!("use SubB from \"../b/sub.contract\"\n{}", sub("SubA", "gapA")),
+            ),
+            ("b/sub.contract", &sub("SubB", "gapB")),
+            (
+                "app.contract",
+                "use SubA from \"./a/sub.contract\"\nuse SubB from \"./b/sub.contract\"\ncomponent App\n  view\n    column\n      SubA()\n      SubB()\n",
+            ),
+            (
+                "miss_one.contract",
+                "use SubA from \"./a/sub.contract\"\ncomponent App\n  view\n    column\n      SubA()\n      SubB()\n",
+            ),
+            (
+                "miss_in_app.contract",
+                "use Local from \"./local.contract\"\ncomponent App\n  view\n    column\n      Local()\n      Helper()\n",
+            ),
+        ],
+    );
+    write_files(
+        &stage,
+        &[
+            (
+                "local.contract",
+                "use Helper from \"./helper.contract\"\ncomponent Local\n  view\n    Helper()\n",
+            ),
+            ("helper.contract", "component Helper\n  view\n    text \"h\"\n"),
+            (
+                "in_app_miss.contract",
+                "use Local from \"./local.contract\"\ncomponent App\n  view\n    column\n      Local()\n      Helper()\n",
+            ),
+        ],
+    );
+    for name in ["app.contract", "miss_one.contract", "miss_in_app.contract"] {
+        std::os::unix::fs::symlink(src.join(name), stage.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink(stage.join("local.contract"), src.join("local.contract")).unwrap();
+
+    // `forma_params::params_of` reports staged real-dir imports relative to the entry's real dir.
+    let params = contract::forma_params::params_of(&stage.join("app.contract"));
+    assert!(!params.failed);
+    assert_eq!(
+        params.files,
+        vec!["app.contract", "a/sub.contract", "b/sub.contract"]
+    );
+
+    // Linked-out entries missing a single `use` (target in real dir or in `app_root`) suggest
+    // the `use` line without advertising `contract fmt --uses`, which `fix_uses` refuses.
+    for (entry, expected_use) in [
+        ("miss_one.contract", "use SubB from \"./b/sub.contract\""),
+        (
+            "miss_in_app.contract",
+            "use Helper from \"../stage/helper.contract\"",
+        ),
+    ] {
+        let path = stage.join(entry);
+        let err = contract::compile_path(&path).unwrap_err();
+        assert_eq!(err.id, "contract-use-missing", "{entry}: {err}");
+        assert!(err.message.contains(expected_use), "{entry}: {err}");
+        assert!(
+            !err.message.contains("contract fmt --uses"),
+            "{entry} should not suggest fmt --uses: {err}"
+        );
+        let (written, refused) = contract::fix_uses(&path).unwrap();
+        assert!(written.is_empty() && refused.len() == 1, "{entry}");
+    }
+
+    // An ordinary unlinked entry inside `app_root` still suggests `contract fmt --uses`.
+    let in_app_err = contract::compile_path(&stage.join("in_app_miss.contract")).unwrap_err();
+    assert_eq!(in_app_err.id, "contract-use-missing", "{in_app_err}");
+    assert!(
+        in_app_err
+            .message
+            .contains("`contract fmt --uses in_app_miss.contract` writes it"),
+        "{in_app_err}"
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }

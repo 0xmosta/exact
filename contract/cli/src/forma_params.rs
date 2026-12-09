@@ -100,8 +100,13 @@ pub fn params_of(app_contract: &Path) -> AppParams {
             ..AppParams::default()
         };
     };
-    let dir = app_contract.parent().unwrap_or(Path::new("."));
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let raw_dir = app_contract
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = raw_dir
+        .canonicalize()
+        .unwrap_or_else(|_| raw_dir.to_path_buf());
     match crate::sources::load(app_contract, &src, &root) {
         Ok((file, sources)) => AppParams {
             tokens: params::tokens(&file),
@@ -134,9 +139,22 @@ pub fn params_of(app_contract: &Path) -> AppParams {
             files: sources
                 .paths()
                 .iter()
+                .zip(&sources.origins)
+                .enumerate()
                 // As every answer names a file (`forma_uses::shown`): never
-                // with this machine's directories.
-                .map(|p| crate::forma_uses::shown(p, &dir))
+                // with this machine's directories; format app sources admitted
+                // through a linked-out entry's real directory relative to it.
+                .map(|(id, (p, origin))| {
+                    let base = match (id, origin, sources.entry_real_dir.as_deref()) {
+                        (1.., crate::resolve::Origin::App, Some(real))
+                            if !p.starts_with(&dir) && p.starts_with(real) =>
+                        {
+                            real
+                        }
+                        _ => raw_dir,
+                    };
+                    crate::forma_uses::shown(p, base)
+                })
                 .collect(),
             paths: sources.paths().to_vec(),
             failed: false,

@@ -824,7 +824,7 @@ fn test_substitute(
     value: Option<&str>,
     hosts: &[String],
     declarations: &mut std::collections::BTreeMap<String, serde_json::Value>,
-    mut extra_inputs: Option<&mut Vec<std::path::PathBuf>>,
+    extra_inputs: Option<&mut Vec<std::path::PathBuf>>,
 ) -> Result<(), String> {
     let (extension, name) = key.split_once('.').unwrap();
     let value = value
@@ -891,7 +891,7 @@ fn test_substitute(
         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::btree_map::Entry::Vacant(entry) => {
             let (shapes, inputs) = crate::declaration::agent_shapes_with_inputs(root, package)?;
-            if let Some(out) = extra_inputs.as_deref_mut() {
+            if let Some(out) = extra_inputs {
                 out.extend(inputs);
             }
             entry.insert(shapes)

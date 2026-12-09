@@ -3,6 +3,9 @@
 use exact_kernel::ViewId;
 use exact_plan::bytes::{Reader, Writer};
 
+/// Half-open visible row range `(start, end)`.
+pub type RowRange = (usize, usize);
+
 /// Candidates from one accepted geometry report: a changed visible row range
 /// and/or reached list edges. The second edge may run only after a pure no-op
 /// first action; state changes defer it until settlement.
@@ -13,7 +16,7 @@ pub struct CollectionEdges {
     pub end_after_noop: bool,
     /// New visible row range `(start, end)`, paired with the prior delivered
     /// range so a covered route or refused action can restore it.
-    pub visible_range: Option<(Option<(usize, usize)>, (usize, usize))>,
+    pub visible_range: Option<(Option<RowRange>, RowRange)>,
 }
 
 /// A mounted item's measured main-axis extent: a data wrapper's border

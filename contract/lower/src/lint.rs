@@ -970,11 +970,7 @@ fn lint_components(
                     values::fold_attr_templates(&mut folded, &|e, string_only| {
                         ctx.1.template_constant(e, string_only)
                     });
-                    errors.extend(crate::anchor_inset::filter_folded(
-                        attrs,
-                        &mut folded,
-                        &Default::default(),
-                    ));
+                    errors.extend(crate::anchor_inset::filter_folded(attrs, &mut folded));
                     let attrs = folded.as_ref();
                     if tags::tag(tag).is_none() && !native::is_module_tag(tag) {
                         errors.push(unknown_tag(tag, *span));

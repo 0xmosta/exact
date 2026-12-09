@@ -615,6 +615,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Scripted `source_answer` hook or `answer source` / `fail source` for a Contract listed call,
     /// consulted only when admission selected `Decision::Forward`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn listed_scripted(
         &mut self,
         row: &ModulesRow,

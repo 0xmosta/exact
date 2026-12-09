@@ -3,6 +3,8 @@ use super::*;
 use exact_plan::EventKind;
 
 type SiteParent = (Option<NodesId>, Option<ArmsId>);
+type StaticStyleCache =
+    std::collections::HashMap<Vec<(u16, exact_plan::Code, bool)>, (Vec<Value>, Box<StyleProps>)>;
 
 /// Child sites shared by runners of one immutable plan; evaluated values stay local.
 #[derive(Debug)]
@@ -14,12 +16,7 @@ pub struct SiteIndex {
     pub(super) constants: RefCell<BTreeMap<u32, Value>>,
     /// Cached static `StyleProps` patches for nodes whose style bindings are all
     /// constant literals (keyed by `(style_id, expr_code, written)` sequence).
-    pub(super) static_styles: RefCell<
-        std::collections::HashMap<
-            Vec<(u16, exact_plan::Code, bool)>,
-            (Vec<Value>, Box<StyleProps>),
-        >,
-    >,
+    pub(super) static_styles: RefCell<StaticStyleCache>,
 }
 
 /// Per-node binding metadata, indexed by `(node, local_index)` so overlapping

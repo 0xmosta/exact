@@ -307,7 +307,7 @@ fn mid_batch_failed_outcome_isolates_and_preserves_order() {
     let reqs_s = single.take_requests();
     let reqs_b = batched.take_requests();
     let mut burst = Vec::new();
-    for (rs, rb) in reqs_s.into_iter().zip(reqs_b.into_iter()) {
+    for (rs, rb) in reqs_s.into_iter().zip(reqs_b) {
         let id = req_id(&rs);
         let outcome = if id == 4 {
             Outcome::Failed {
@@ -337,12 +337,16 @@ fn mid_batch_failed_outcome_isolates_and_preserves_order() {
 #[test]
 fn mid_batch_parse_error_and_shape_mismatch_call_parse_once() {
     for (fail_parse_at, bad_shape_at) in [(Some(3), None), (None, Some(3))] {
-        let mut src_s = BatchSource::default();
-        src_s.fail_parse_at = fail_parse_at;
-        src_s.bad_shape_at = bad_shape_at;
-        let mut src_b = BatchSource::default();
-        src_b.fail_parse_at = fail_parse_at;
-        src_b.bad_shape_at = bad_shape_at;
+        let src_s = BatchSource {
+            fail_parse_at,
+            bad_shape_at,
+            ..Default::default()
+        };
+        let src_b = BatchSource {
+            fail_parse_at,
+            bad_shape_at,
+            ..Default::default()
+        };
 
         let mut single = boot(wide_grid_plan(8, 4, 2), src_s);
         let mut batched = boot(wide_grid_plan(8, 4, 2), src_b);
@@ -350,7 +354,7 @@ fn mid_batch_parse_error_and_shape_mismatch_call_parse_once() {
         let reqs_b = batched.take_requests();
 
         let mut burst = Vec::new();
-        for (rs, rb) in reqs_s.into_iter().zip(reqs_b.into_iter()) {
+        for (rs, rb) in reqs_s.into_iter().zip(reqs_b) {
             let id = req_id(&rs);
             let outcome = ok_resp(&format!("v{id}"));
             single.fulfill(rs.ticket, outcome.clone()).unwrap();
@@ -389,7 +393,7 @@ fn mid_batch_derive_trap_rolls_back_and_replays_without_reparsing() {
     let reqs_b = batched.take_requests();
 
     let mut burst = Vec::new();
-    for (rs, rb) in reqs_s.into_iter().zip(reqs_b.into_iter()) {
+    for (rs, rb) in reqs_s.into_iter().zip(reqs_b) {
         let id = req_id(&rs);
         let body = if id == 4 {
             "TRAP".to_string()
@@ -420,12 +424,16 @@ fn mid_batch_derive_trap_rolls_back_and_replays_without_reparsing() {
 
 #[test]
 fn mid_batch_store_write_commits_prior_batch_first() {
-    let mut src_s = BatchSource::default();
-    src_s.grants = "secret.keep tok".into();
-    src_s.write_store_at = Some((3, "tok".into(), "v2".into()));
-    let mut src_b = BatchSource::default();
-    src_b.grants = "secret.keep tok".into();
-    src_b.write_store_at = Some((3, "tok".into(), "v2".into()));
+    let src_s = BatchSource {
+        grants: "secret.keep tok".into(),
+        write_store_at: Some((3, "tok".into(), "v2".into())),
+        ..Default::default()
+    };
+    let src_b = BatchSource {
+        grants: "secret.keep tok".into(),
+        write_store_at: Some((3, "tok".into(), "v2".into())),
+        ..Default::default()
+    };
 
     let mut single = boot(wide_grid_plan(7, 7, 1), src_s);
     let mut batched = boot(wide_grid_plan(7, 7, 1), src_b);
@@ -433,7 +441,7 @@ fn mid_batch_store_write_commits_prior_batch_first() {
     let reqs_b = batched.take_requests();
 
     let mut burst = Vec::new();
-    for (rs, rb) in reqs_s.into_iter().zip(reqs_b.into_iter()) {
+    for (rs, rb) in reqs_s.into_iter().zip(reqs_b) {
         let id = req_id(&rs);
         let outcome = ok_resp(&format!("v{id}"));
         single.fulfill(rs.ticket, outcome.clone()).unwrap();
@@ -457,10 +465,14 @@ fn mid_batch_store_write_commits_prior_batch_first() {
 
 #[test]
 fn mid_batch_answer_later_enqueues_continuation_without_dropping() {
-    let mut src_s = BatchSource::default();
-    src_s.later_at = Some(3);
-    let mut src_b = BatchSource::default();
-    src_b.later_at = Some(3);
+    let src_s = BatchSource {
+        later_at: Some(3),
+        ..Default::default()
+    };
+    let src_b = BatchSource {
+        later_at: Some(3),
+        ..Default::default()
+    };
 
     let mut single = boot(wide_grid_plan(7, 7, 1), src_s);
     let mut batched = boot(wide_grid_plan(7, 7, 1), src_b);
@@ -468,7 +480,7 @@ fn mid_batch_answer_later_enqueues_continuation_without_dropping() {
     let reqs_b = batched.take_requests();
 
     let mut burst = Vec::new();
-    for (rs, rb) in reqs_s.into_iter().zip(reqs_b.into_iter()) {
+    for (rs, rb) in reqs_s.into_iter().zip(reqs_b) {
         let id = req_id(&rs);
         let outcome = if id == 3 {
             ok_resp("FIRST_STEP")

@@ -233,7 +233,8 @@ pub(crate) fn dedup_bindings(
         origins.as_ref().map(|o| Vec::with_capacity(o.len()));
     let mut out_cs: Vec<Option<controls::ControlRowBinding>> = Vec::with_capacity(n);
     let mut alive: Vec<bool> = Vec::with_capacity(n);
-    let mut slots: Vec<((u8, u16), Option<usize>, Option<usize>)> = Vec::with_capacity(n);
+    type CascadeSlot = ((u8, u16), Option<usize>, Option<usize>);
+    let mut slots: Vec<CascadeSlot> = Vec::with_capacity(n);
     let mut orig_iter = origins.take().map(Vec::into_iter);
     for (index, b) in std::mem::take(bindings).into_iter().enumerate() {
         let origin = orig_iter.as_mut().and_then(Iterator::next);

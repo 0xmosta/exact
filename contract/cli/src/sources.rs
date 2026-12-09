@@ -43,6 +43,8 @@ pub(crate) struct Sources {
     paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
     pub(crate) origins: Vec<Origin>,
+    /// The entry's real parent directory when linked out of `app_root` and used to admit app imports.
+    pub(crate) entry_real_dir: Option<PathBuf>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
     /// Every package a `use` reached, by each name it was reached by (one
@@ -753,6 +755,7 @@ impl<'a> Loader<'a> {
                 frame_components: None,
                 paths: vec![first],
                 origins: vec![Origin::App],
+                entry_real_dir: None,
                 digests: vec![digest(src)],
                 homes: Vec::new(),
                 texts: vec![src.into()],

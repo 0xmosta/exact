@@ -108,6 +108,7 @@ fn non_cells(value: &Expr, row: StyleId, out: &mut Vec<String>) {
                 non_cells(no, row, out);
             }
         },
+        Expr::Typed(inner, _, _) => non_cells(inner, row, out),
         _ => {}
     }
 }
@@ -596,8 +597,8 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
     let empty = HashSet::new();
     let empty_names = HashSet::new();
     contract_lower::with_lint_scope(file, || {
-        for c in &file.components {
-            for n in Node::walk(&c.view) {
+        let mut check_view = |view: &[Node]| {
+            for n in Node::walk(view) {
                 let Node::Element {
                     tag, attrs, span, ..
                 } = n
@@ -622,23 +623,26 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
                     &unseen,
                     &mut errors,
                 );
+                classes(file, attrs, &mut errors);
             }
-        }
+        };
         match contract_syntax::inline::expand(file) {
             Ok(expanded) => {
-                for n in Node::walk(&expanded.root.view) {
-                    if let Node::Element { attrs, .. } = n {
-                        classes(file, attrs, &mut errors);
+                check_view(&expanded.root.view);
+                let used: HashSet<&str> = expanded
+                    .instances
+                    .iter()
+                    .map(|i| i.component.as_str())
+                    .collect();
+                for c in &file.components {
+                    if !used.contains(c.name.as_str()) {
+                        check_view(&c.view);
                     }
                 }
             }
             Err(_) => {
                 for c in &file.components {
-                    for n in Node::walk(&c.view) {
-                        if let Node::Element { attrs, .. } = n {
-                            classes(file, attrs, &mut errors);
-                        }
-                    }
+                    check_view(&c.view);
                 }
             }
         }

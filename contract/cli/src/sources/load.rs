@@ -197,6 +197,7 @@ impl super::Sources {
             frame_components: None,
             paths: Vec::new(),
             origins: Vec::new(),
+            entry_real_dir: None,
             imports: Vec::new(),
             packages: Vec::new(),
             consulted: Vec::new(),

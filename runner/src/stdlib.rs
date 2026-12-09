@@ -1413,6 +1413,8 @@ mod tests {
             assert_eq!(eval(Stdlib::Sqrt, x).to_bits(), want.to_bits(), "sqrt({x})");
         }
         assert!(eval(Stdlib::Exp, nan).is_nan());
+        #[allow(clippy::excessive_precision)]
+        let max_finite_exp = 709.782712893383973096;
         for (x, want) in [
             (0.0, 1.0),
             (-0.0, 1.0),
@@ -1420,10 +1422,7 @@ mod tests {
             (-inf, 0.0),
             (1.0, exact_motion::math::exp(1.0)),
             (-1.0, exact_motion::math::exp(-1.0)),
-            (
-                709.782712893383973096,
-                exact_motion::math::exp(709.782712893383973096),
-            ),
+            (max_finite_exp, exact_motion::math::exp(max_finite_exp)),
             (710.0, inf),
             (-745.0, exact_motion::math::exp(-745.0)),
             (-746.0, 0.0),

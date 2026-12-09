@@ -231,8 +231,7 @@ impl Lowerer<'_> {
         let literal_bottom = routes::bottom_toolbar::bottom(attrs);
         let mut authored = std::borrow::Cow::Borrowed(attrs.as_slice());
         values::fold_attr_templates(&mut authored, &constant);
-        let folded_errors =
-            crate::anchor_inset::filter_folded(attrs, &mut authored, &self.non_literal_insets);
+        let folded_errors = crate::anchor_inset::filter_folded(attrs, &mut authored);
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
         let row_flags = grouped::row_flags(attrs);

@@ -249,14 +249,11 @@ impl<D: DataSource> Runner<D> {
         let mut parsed = self.parse_reply_turn(&p_ref, outcome, false, ty);
         let wrote_store = self.store.revision() != parsed.revision_before
             || self.store.writes().len() != parsed.writes_before;
-        let clean_value = match (&parsed.worker, &parsed.parsed) {
+        let clean_value = matches!(
+            (&parsed.worker, &parsed.parsed),
             (Ok(()), Ok(Some(Answer::Now(v))))
-                if !wrote_store && parsed.answer_sockets.is_empty() && self.conforms(v, ty) =>
-            {
-                true
-            }
-            _ => false,
-        };
+                if !wrote_store && parsed.answer_sockets.is_empty() && self.conforms(v, ty)
+        );
 
         if clean_value {
             let Ok(Some(Answer::Now(value))) = parsed.parsed else {

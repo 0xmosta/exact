@@ -86,13 +86,23 @@ fn refused_anchor_prop_matches_written_diagnostic() {
 }
 
 #[test]
-fn anchor_insets_keep_the_authored_popover_check() {
+fn anchor_insets_refuse_none_popover_prop() {
     let written = "component App\n  view\n    column\n      Card(pop=none)\ncomponent Card\n  props\n    pop: option<string>\n  view\n    column popover=pop top=\"anchor(bottom)\"\n";
     let prop = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\", pop=none)\ncomponent Card\n  props\n    pos: string\n    pop: option<string>\n  view\n    column popover=pop top=pos\n";
-    assert_eq!(
-        contract::compile(prop).unwrap().encode(),
-        contract::compile(written).unwrap().encode()
-    );
+    for (label, src) in [("written", written), ("prop", prop)] {
+        let err = contract::compile(src).expect_err(label);
+        assert_eq!(err.id, "lower-anchor-inset", "{label}: {err}");
+        assert!(
+            err.message
+                .contains("placement outside the popover's own box"),
+            "{label}: {err}"
+        );
+    }
+    let valid = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\", pop=some(\"auto\"))\ncomponent Card\n  props\n    pos: string\n    pop: option<string>\n  view\n    column popover=pop top=pos\n";
+    assert!(has_style(
+        &contract::compile(valid).unwrap(),
+        StyleId::AnchorTop
+    ));
     let refused =
         "component App\n  view\n    column\n      column popover=none top=\"anchor(bottom)\"\n";
     assert_eq!(
@@ -110,11 +120,7 @@ fn pruned_branches_and_discarded_slots_keep_their_behaviour() {
     contract::compile(prop_pruned).expect("pruned invalid anchor prop builds");
 
     let discarded = "component App\n  view\n    column\n      Discard()\n        column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=\"anchor(bottom)\"\ncomponent Discard\n  slot\n  view\n    text \"hi\"\n";
-    let err = contract::compile_terminal(discarded).unwrap_err();
-    assert_eq!(
-        (err.id.as_str(), err.span.line),
-        ("terminal-anchor-inset", 5)
-    );
+    contract::compile_terminal(discarded).expect("discarded slot drops before terminal admission");
 }
 
 #[test]
@@ -138,7 +144,7 @@ fn anchor_insets_keep_accompanying_enum_checks() {
     let plan = contract::compile(named_enum).expect("named enum substitutes as literal");
     assert!(has_style(&plan, StyleId::AnchorTop));
     assert!(!has_style(&plan, StyleId::Top));
-    assert_eq!(term_err(named_enum), "lower-anchor-inset");
+    assert_eq!(term_err(named_enum), "terminal-anchor-inset");
 }
 
 #[test]
@@ -183,8 +189,8 @@ fn terminal_profile_keeps_refusals_and_preview_warnings() {
     };
 
     let (res, warns) = run(prop_card);
-    assert_eq!(ids(&res.err().unwrap()), ["lower-anchor-inset"]);
-    assert!(warns.is_empty(), "{warns:?}");
+    res.expect("prop anchor builds in terminal preview");
+    assert_eq!(ids(&warns), ["terminal-anchor-inset"]);
 
     let (res, warns) = run(written_card);
     res.expect("written builds in terminal preview");
@@ -202,10 +208,18 @@ fn terminal_profile_keeps_refusals_and_preview_warnings() {
 
     let (res, warns) = run(&arity(prop_card));
     assert_eq!(ids(&res.err().unwrap()), ["type-arity"]);
-    assert!(warns.is_empty(), "{warns:?}");
+    assert_eq!(ids(&warns), ["terminal-anchor-inset"]);
 
-    assert_eq!(term_err(prop_card), "lower-anchor-inset");
+    assert_eq!(term_err(prop_card), "terminal-anchor-inset");
     assert_eq!(term_err(written_card), "terminal-anchor-inset");
+
+    // Parameter-supplied pixel lengths are caught by terminal admission after component expansion.
+    let prop_len = "component App\n  view\n    column\n      Card(h=30)\ncomponent Card\n  props\n    h: number\n  view\n    column height=h\n      text \"hi\"\n";
+    assert_eq!(term_err(prop_len), "terminal-length");
+
+    // A prop-guarded pixel branch whose condition expands to false is admitted.
+    let prop_dead_len = "component App\n  view\n    column\n      Card(dense=false)\ncomponent Card\n  props\n    dense: bool\n  view\n    column height=(dense ? 30 : \"1lh\")\n      text \"hi\"\n";
+    contract::compile_terminal(prop_dead_len).expect("dead pixel arm after prop expansion builds");
 }
 
 #[test]
