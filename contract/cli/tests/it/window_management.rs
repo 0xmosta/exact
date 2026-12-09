@@ -3,6 +3,7 @@
 //! own implementation, what a Windows app reads with it bound, and what the
 //! declared substitute answers on each target.
 
+use crate::scratch::copy_tree;
 use crate::source::{boxed, Source};
 use exact_runner::{agent, Dispatch, Outcome, Reply, Response, Runner, Work};
 use serde_json::{json, Value as Json};
@@ -26,19 +27,6 @@ component App
 "#;
 
 struct App(PathBuf);
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let from = entry.unwrap().path();
-        let into = to.join(from.file_name().unwrap());
-        if from.is_dir() {
-            copy_tree(&from, &into);
-        } else {
-            std::fs::copy(&from, into).unwrap();
-        }
-    }
-}
 
 impl App {
     fn new(name: &str) -> Self {

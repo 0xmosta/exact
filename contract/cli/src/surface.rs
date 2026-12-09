@@ -75,10 +75,19 @@ pub(super) fn newer_rust_than(app_root: &Path, declaration: &str) -> Option<std:
             return;
         };
         for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
             let path = entry.path();
-            if path.is_dir() {
-                newest(&path, best);
-            } else if path.extension().is_some_and(|e| e == "rs") || path.ends_with("Cargo.toml") {
+            if ft.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !(name.starts_with('.') || name == "target" || name == "node_modules") {
+                    newest(&path, best);
+                }
+            } else if ft.is_file()
+                && (path.extension().is_some_and(|e| e == "rs") || path.ends_with("Cargo.toml"))
+            {
                 if let Ok(at) = entry.metadata().and_then(|m| m.modified()) {
                     if best.as_ref().is_none_or(|(t, _)| at > *t) {
                         *best = Some((at, path));

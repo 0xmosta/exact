@@ -53,17 +53,22 @@ fn sources(dir: &Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        if ft.is_dir() {
             if depth < 6 && !SKIP.contains(&&*name) {
                 sources(&path, depth + 1, out);
             }
-        } else if (name.ends_with(".ts") && !name.ends_with(".d.ts")) || name.ends_with(".rs") {
+        } else if ft.is_file()
+            && ((name.ends_with(".ts") && !name.ends_with(".d.ts")) || name.ends_with(".rs"))
+        {
             out.push(path);
         }
     }

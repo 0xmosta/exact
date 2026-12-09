@@ -600,14 +600,17 @@ pub fn android_write_permissions(
 pub fn app_text(app_root: &Path) -> String {
     fn walk(dir: &Path, out: &mut String) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
             let path = entry.path();
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if path.is_dir() {
+            if ft.is_dir() {
                 if !(name.starts_with('.') || name == "node_modules" || name == "target") {
                     walk(&path, out);
                 }
-            } else if name.ends_with(".contract") || name.ends_with(".rs") {
+            } else if ft.is_file() && (name.ends_with(".contract") || name.ends_with(".rs")) {
                 out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
                 out.push('\n');
             }

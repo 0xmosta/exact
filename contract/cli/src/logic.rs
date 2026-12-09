@@ -522,11 +522,18 @@ fn names_wide_colors() -> bool {
             return false;
         };
         entries.flatten().any(|e| {
+            let Ok(ft) = e.file_type() else {
+                return false;
+            };
             let p = e.path();
-            if p.is_dir() {
-                return scan(&p);
+            if ft.is_dir() {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                return !(name.starts_with('.') || name == "target" || name == "node_modules")
+                    && scan(&p);
             }
-            p.extension().is_some_and(|x| x == "rs")
+            ft.is_file()
+                && p.extension().is_some_and(|x| x == "rs")
                 && std::fs::read_to_string(&p).is_ok_and(|s| {
                     // Inside string literals only: the odd pieces between
                     // quotes on a line.
