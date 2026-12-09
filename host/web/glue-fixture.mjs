@@ -33,7 +33,7 @@ export function fixture(agentMode = true) {
     state, outline, logs, textflow: null, flowLoading: null, flowContexts: [], flowDue: null, flowLanding: false, flowFrames: false, flowWaits: [], flowTolerance: 0, present() {}, lists: new Map(),
     Date: class extends Date { static now() { return 123; } }, performance: { now: () => 10 }, TextEncoder, Uint8Array,
     HTMLInputElement: class {}, HTMLTextAreaElement: class {}, HTMLIFrameElement: class {}, HTMLVideoElement: class {}, HTMLMediaElement: class {},
-    foldBits: () => 0 /* no fold posture (LLP 1078 D6) */,
+    foldBits: () => 0 /* no fold posture (LLP 1078 D6) */, keyboardInset: () => 0,
     document: { activeElement: null, body: {}, querySelector: () => null, getElementById: () => null, documentElement: { scrollWidth: 0, clientWidth: 0, scrollHeight: 0, clientHeight: 0 } }, // boot's last plan's theme: none; a page with nothing to scroll
     innerWidth: 300, innerHeight: 200, devicePixelRatio: 1, scrollX: 0, scrollY: 0,
     routeFlags: () => () => 0, INHERITED_CSS: {}, getComputedStyle: () => ({}), inertAncestor: () => false,
@@ -60,7 +60,7 @@ export function fixture(agentMode = true) {
       exact_plan_fonts: () => '[]', exact_boot: () => '{"ops":[],"timers":true}',
       exact_boot_plan: () => '{"ops":[],"timers":true}', exact_advance: () => '{"ops":[],"clock":16}' },
     devAssets: null, bootAttempt: 0, encoder: new TextEncoder(), location: { pathname: '/', search: '', href: 'https://fixture.invalid/' }, URL,
-    focus: focusController({ ready: () => true, elements: () => [], inert: () => false }), loadGpuIfNeeded() {}, afterPaint: fn => context.requestAnimationFrame(() => context.requestAnimationFrame(fn)), writeIn: value => value, send() {}, messageViews: new Set(), markupModule: null, decorationsModule: null, liveTimeModule: null,
+    focus: focusController({ ready: () => true, elements: () => [], inert: () => false }), loadGpuIfNeeded() {}, afterPaint: fn => context.requestAnimationFrame(() => context.requestAnimationFrame(fn)), writeIn: value => value, send() {}, sendBatch: (...args) => { context.send(...args); return { timers: false, batch: {} }; }, syncViewportFit() {}, messageViews: new Set(), markupModule: null, decorationsModule: null, liveTimeModule: null,
     prepareFonts: async () => [], commitFonts() {}, releaseAssets() {}, appRootFontSize() {} /* no app root rule to drop (LLP 1069.000 D3) */, incarnation: 0,
     // Ordinary boot tests model an already-loaded post-paint scheduler.
     timerFactory: () => ({ update() { events.push('ticker'); }, dispose() {} }),

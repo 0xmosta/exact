@@ -233,10 +233,14 @@ test.skipIf(process.platform === 'win32')('test ios checks a warm seed once, kee
       mkdirSync(linked, { recursive: true });
       writeFileSync(resolve(linked, 'app.plan'), 'original plan');
       writeFileSync(resolve(linked, 'app.module.json'), module);
+      const compat = { id: hash('compat-' + builds).slice(0, 32), inputs: { app: app.id, platform: 'ios' },
+        embedded: { typescript: true, plan: { sha256: hash('original plan') } } };
+      const machO = Buffer.alloc(32);
+      machO.writeUInt32LE(0xfeedfacf, 0);
       mkdirSync(paths.bundle, { recursive: true });
+      writeFileSync(resolve(paths.bundle, paths.executable), Buffer.concat([machO, Buffer.from(JSON.stringify(compat), 'utf8')]));
       writeFileSync(receipt, JSON.stringify({ target: paths.target, started: time.toISOString(),
-        build: { trust: 'development', backendOrigin: process.env.EXACT_BACKEND_ORIGIN ?? origin,
-          compat: { inputs: { platform: 'ios' }, embedded: { plan: { sha256: hash('original plan') } } },
+        build: { trust: 'development', backendOrigin: process.env.EXACT_BACKEND_ORIGIN ?? origin, compat,
           binary: { inputs: [{ path: source, name: 'source.swift', sha256: hash(readFileSync(source)) }], missing: [], directories: [] } } }));
       utimesSync(receipt, time, time);
       return { code: 0, output: '' };

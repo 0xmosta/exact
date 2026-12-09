@@ -903,7 +903,10 @@ public final class ExactView: UIView {
         // moves a split's columns, during a keyboard-only guide update, or on a hinge/region-only
         // fit where forcing `owner.view.layoutIfNeeded()` under `owners.beginViewChange()` would
         // swallow `ArrangementPaneController.viewDidLayoutSubviews()`'s `inPaneLayout` publish.
-        let hingeOrRegionOnly = session.booted && !needsGeometryReport && viewportUnchanged && !ownerChanged
+        let hingeOrRegionChanged = hingeAct != nil || regionRereadNeeded || regionRereadPending
+            || (regions ?? []) != lastRegions || segments != lastFold
+        let hingeOrRegionOnly = hingeOrRegionChanged
+            && session.booted && !needsGeometryReport && viewportUnchanged && !ownerChanged
             && presenter.navigation.bootHolder == nil && screen == lastScreen && insets == lastInsets
             && size == lastSize && !keyboard.changed && !(layoutOwner && ownerLayoutDeferred)
         if let owner = presenter.navigation.primaryOwner ?? presenter.navigation.bootHolder {

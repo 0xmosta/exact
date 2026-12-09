@@ -97,10 +97,26 @@ export const listening = {
 // dom.js renders pages; a drive also needs listeners and the few element
 // reads rt.js's handlers make. They go on dom.js's prototypes, which every
 // document of the process shares, so only a process that drives installs them.
+const NODE_CONSTANTS = {
+  ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11,
+  DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
+  DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32,
+};
+let DOMNode, DOMElement;
 function installDOM() {
   const probe = createDocument();
   const ElementProto = Object.getPrototypeOf(probe.createElement('div'));
   const NodeProto = Object.getPrototypeOf(ElementProto);
+  DOMNode = Object.assign(NodeProto.constructor, NODE_CONSTANTS);
+  DOMElement = ElementProto.constructor;
+  // Expose `parentNode` as a prototype getter so runtime code reading
+  // `Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get` works as in the DOM.
+  const parents = new WeakMap();
+  Object.defineProperty(NodeProto, 'parentNode', {
+    get() { return parents.get(this) ?? null; },
+    set(v) { parents.set(this, v); },
+    configurable: true,
+  });
   Object.assign(NodeProto, listening, {
     contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
     getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
@@ -294,9 +310,8 @@ async function drive(script, c, hostSources, css = '') {
     addEventListener() {}, removeEventListener() {}, navigator: {},
     // Default viewport and CSS globals matching render.mjs / runner/src/viewport.rs.
     innerWidth: 390, innerHeight: 844, devicePixelRatio: 1, CSS: createCSS(),
-    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11,
-      DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
-      DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32 },
+    Node: DOMNode,
+    Element: DOMElement,
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
     getComputedStyle: el => {
       const display = el?.style?.getPropertyValue('display') || (el?.classList?.some(k => hiddenClasses.has(k)) ? 'none' : '');

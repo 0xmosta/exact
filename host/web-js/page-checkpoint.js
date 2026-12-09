@@ -42,7 +42,7 @@ function resetHead() {
 /** The checkpoint keeps the render time and each resource's source and answers. List elements look first at `next`.
  * Owned answers are indexed by instance path. A page rendered at another location, or whose named answers did not
  * come, keeps nothing and is built afresh (`afresh`). */
-function read() {
+function read(strict = false) {
   const el = typeof document !== 'undefined' && document.querySelector('script[type="application/vnd.exact.checkpoint"]');
   if (!el) return { kept: null };
   // A named checkpoint (LLP 1048.007 D10) is empty when its answers did not come (build.mjs). The document shows what
@@ -84,7 +84,7 @@ function read() {
       return [name, source, [value_(args), value_(value), !!again, reads, path ?? undefined, { placeholder, asleep, slept, asked, fail: failed }]];
     });
   } catch (error) {
-    if (error?.launchFault) throw error;
+    if (strict || error?.launchFault) throw error;
     say(`document: the checkpoint doesn't read (${error.message}); rendering fresh`);
     return { kept: null, afresh: true };
   }

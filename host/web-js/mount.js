@@ -985,7 +985,7 @@ export const READER = new Set(['exactViewport', 'exactPage']);
 export const documents = d => {
   Documents = d;
 };
-export const checkpoint = () => (Checkpoint ??= Documents?.read() ?? { kept: null });
+export const checkpoint = strict => (Checkpoint ??= Documents?.read(strict) ?? { kept: null });
 /** A declared resource's page answer when it names `source` and fits `type` (a list's element's: each.js
  * `keptMember`). */
 export function keptAnswer(name, source, type) {

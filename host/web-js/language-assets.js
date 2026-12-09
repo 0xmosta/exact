@@ -278,7 +278,7 @@ export async function renderedAnswers(named) {
         if (!text) throw new Error('checkpoint unavailable');
         named.textContent = text;
       }
-      checkpoint();
+      checkpoint(true);
       return;
     } catch (error) {
       launch.report('checkpoint read failed: ' + error, document.documentElement.lang);

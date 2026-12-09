@@ -150,7 +150,6 @@ extension NavigationHost {
 
     private func prepareSplitColumns(_ wanted: [RouteController], in columns: SplitIOS, forTab: Bool = false) -> [RouteController]? {
         let gen = tabHandoff.generation
-        let initialList = columns.list.stackRoutes.compactMap { $0 as? RouteController }
         let initialSupp = columns.supplementaryRoutes
         let initialDetail = columns.detail.stackRoutes.compactMap { $0 as? RouteController }
         let cols = columns.partition(wanted)
@@ -181,7 +180,7 @@ extension NavigationHost {
             finalList = liveListAfterDetail
         }
         guard let listRoot = finalList.first else {
-            return initialList.isEmpty && wanted.isEmpty ? [] : nil
+            return wanted.isEmpty && finalSupp.isEmpty && finalDetail.isEmpty ? [] : nil
         }
         return [listRoot] + finalSupp + finalDetail
     }

@@ -212,6 +212,8 @@ extension SplitIOSTests {
         XCTAssertEqual(held, true, "the split's layout is UIKit's while it moves the columns")
         until("the split rests collapsed") { split.settledCollapsed && !agent.nativeInFlight() }
         owner.setNeedsLayout()
+        // Unchanged fits fast-skip (`ExactView.fitSession`); resize by 1 pt so the post-move fit runs.
+        view.frame.size.width -= 1
         view.fit()
         XCTAssertFalse(owner.layer.needsLayout(), "a fit lays the split out once the move ends")
     }
