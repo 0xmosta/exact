@@ -31,6 +31,16 @@ pub(crate) fn is_symbol(source: &str) -> bool {
     source.starts_with("symbol:") && file_icon(source).is_none()
 }
 
+/// A computed symbol's name that is no role or icon token this host draws.
+/// The build refuses a literal one. An `sf/` name no role answers to is
+/// left an empty box without a word, as on Apple and the web.
+fn draws_nothing(source: &str) -> bool {
+    let name = source.strip_prefix("symbol:").unwrap_or("");
+    !name.is_empty()
+        && !name.starts_with("sf/")
+        && exact_kernel::symbol_path_in(name, crate::paint::look::symbols()).is_none()
+}
+
 /// Not under `display: none`, itself or an ancestor: a picture there has no
 /// box and nothing to show, so it is not decoded (LLP 1145 D5).
 fn displayed(kernel: &Kernel, id: ViewId) -> bool {
@@ -621,6 +631,9 @@ impl Images {
                 let size = crate::paint::look::symbol_size(&node);
                 if view.source != source || view.symbol_size != Some(size) {
                     if view.source != source {
+                        if draws_nothing(source) {
+                            self.journal.unknown_symbol(source);
+                        }
                         view.assignment += 1;
                         (view.settled, view.errored) = (false, false);
                         (view.size_reported, view.no_destination, view.cleared) =

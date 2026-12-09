@@ -75,6 +75,17 @@ impl RefusalJournal {
         events.extend(view.settle(id, Some(message.unwrap_or(reason))));
     }
 
+    /// An image given a symbol it cannot draw, in the words Apple's and the
+    /// web's hosts journal it (`symbols.js`); the caller says it once per
+    /// node and source.
+    pub(super) fn unknown_symbol(&mut self, source: &str) {
+        if self.enabled && self.lines.len() < MAX_PENDING_LINES {
+            let source = journal_source(source);
+            self.lines
+                .push(format!("image {source} refused: unknown symbol role"));
+        }
+    }
+
     fn record(&mut self, id: ViewId, key: ViewKey, assignment: u64, source: &str, reason: &str) {
         if !self.enabled {
             return;
