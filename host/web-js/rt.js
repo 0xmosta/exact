@@ -1260,6 +1260,7 @@ function command(name, args, from) {
   if (Sounds.own.has(name)) return;
   if (Origin.refused?.(name, cause, args)) return;
   if (!f) { say(`refused: ${name} is not a command this runtime carries`); return; }
+  Hooks.adoptCommand?.(name, args);
   Origin.as(cause, () => (f.cause ? f(cause, ...args) : f.origin ? f(cause.origin, ...args) : f(...args)));
 }
 // `performanceNow()` is elapsed time: the driver's clock under the agent and in a render, else the

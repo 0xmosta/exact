@@ -435,6 +435,135 @@ for (const engine of engines) {
       inflight: 0,
     });
   }, engine));
+
+  engineTest[engine](`host commands targeting waiting sl() dialogs and served elements adopt only their target unit without flushing unrelated slices (${engine})`, () => fixture(async page => {
+    const result = await page.evaluate(async () => {
+      await import('/host/web-js/page-checkpoint.js');
+      const rt = await import('/host/web-js/rt.js');
+      const cmds = await import('/host/web-js/commands.js');
+      rt.useCommands({ showModal: cmds.showModal, close: cmds.close, focus: cmds.focus });
+      const root = document.getElementById('exact-root');
+      root.innerHTML = [
+        '<div>',
+        '<button data-testid="launch" data-exact-on="press">Launch</button>',
+        '<dialog id="search" data-exact-on="close"><!--a1--><!--/a--></dialog>',
+        '<section data-testid="served-section"><input id="served-input" type="text"></section>',
+        '<section data-testid="other-section"><span>Other</span></section>',
+        '</div>',
+      ].join('');
+      rt.checkpoint().kept = new Map();
+
+      const slices = [];
+      const origNow = performance.now.bind(performance);
+      const origScheduler = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+      let nowMs = 1000, stepMs = 100;
+      performance.now = () => (nowMs += stepMs);
+      Object.defineProperty(globalThis, 'scheduler', {
+        value: { postTask(f) { return new Promise(ok => slices.push(() => ok(f()))); } },
+        configurable: true,
+      });
+
+      const dialogOpen = rt.sig(false);
+      let closeHeard = 0;
+      let servedFocusHeard = 0;
+      const openSearch = rt.act(() => {
+        rt.W(dialogOpen, true);
+        rt.C('showModal', ['search']);
+        rt.C('focus', ['search-input']);
+      });
+      const closeSearch = rt.act(() => {
+        rt.C('close', ['search']);
+      });
+      const focusMissing = rt.act(() => {
+        rt.C('focus', ['no-such-id']);
+        rt.C('close', ['no-such-dialog']);
+      });
+      const focusServed = rt.act(() => {
+        rt.C('focus', ['served-input']);
+      });
+
+      try {
+        rt.mount(r => {
+          const wrap = rt.h(r, 'div', 0, 0, 0);
+          const btn = rt.h(wrap, 'button', 0, { 'data-testid': 'launch', 'data-exact-on': 'press' }, 'Launch');
+          rt.on(btn, 'press', () => openSearch(), rt.onPress);
+          rt.sl(wrap, p => {
+            const dlg = rt.h(p, 'dialog', 0, { id: 'search', 'data-exact-on': 'close' }, 0);
+            rt.on(dlg, 'close', () => {
+              closeHeard++;
+              rt.commit(() => rt.W(dialogOpen, false));
+            });
+            rt.when(dlg, dialogOpen, p2 => {
+              rt.h(p2, 'input', 0, { id: 'search-input', type: 'text' }, 0);
+            });
+          });
+          rt.sl(wrap, p => {
+            const sec = rt.h(p, 'section', 0, { 'data-testid': 'served-section' }, 0);
+            const inp = rt.h(sec, 'input', 0, { id: 'served-input', type: 'text' }, 0);
+            rt.on(inp, 'focus', () => { servedFocusHeard++; });
+          });
+          rt.sl(wrap, p => {
+            const sec = rt.h(p, 'section', 0, { 'data-testid': 'other-section' }, 0);
+            rt.h(sec, 'span', 0, 0, 'Other');
+          });
+        });
+
+        openSearch();
+        const modal = document.getElementById('search');
+        const openAfterCommand = modal?.open ?? false;
+        const activeInModal = document.activeElement?.id ?? null;
+        const otherStillWaitingAfterModal = !root.querySelector('[data-testid="other-section"]').$exactTree;
+
+        closeSearch();
+        await new Promise(ok => setTimeout(ok, 0));
+        const openAfterClose = document.getElementById('search')?.open ?? true;
+        const inputGoneAfterClose = !document.getElementById('search-input');
+
+        focusMissing();
+        const otherStillWaitingAfterMissing = !root.querySelector('[data-testid="other-section"]').$exactTree;
+
+        focusServed();
+        const activeInServed = document.activeElement?.id ?? null;
+        const otherStillWaitingAfterServed = !root.querySelector('[data-testid="other-section"]').$exactTree;
+
+        stepMs = 1;
+        while (slices.length) slices.shift()();
+
+        return {
+          openAfterCommand,
+          activeInModal,
+          otherStillWaitingAfterModal,
+          closeHeard,
+          openAfterClose,
+          inputGoneAfterClose,
+          otherStillWaitingAfterMissing,
+          activeInServed,
+          servedFocusHeard,
+          otherStillWaitingAfterServed,
+          inflight: rt.inflight.n,
+          rowsWait: rt.rowsWait(),
+        };
+      } finally {
+        performance.now = origNow;
+        if (origScheduler) Object.defineProperty(globalThis, 'scheduler', origScheduler);
+        else delete globalThis.scheduler;
+      }
+    });
+    expect(result).toEqual({
+      openAfterCommand: true,
+      activeInModal: 'search-input',
+      otherStillWaitingAfterModal: true,
+      closeHeard: 1,
+      openAfterClose: false,
+      inputGoneAfterClose: true,
+      otherStillWaitingAfterMissing: true,
+      activeInServed: 'served-input',
+      servedFocusHeard: 1,
+      otherStillWaitingAfterServed: true,
+      inflight: 0,
+      rowsWait: false,
+    });
+  }, engine));
 }
 
 // End-to-end production test of #2652: 500 reactive panels inside a single `if` arm with a search field at the top.

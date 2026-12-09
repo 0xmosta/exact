@@ -4,7 +4,7 @@ import { rt as Link } from './rt-link.js';
 import { inOrder, rowKey } from './rows.js';
 import { servedKeyText } from './served-keys.js';
 import { reloadOnGone } from './generation-reload.js';
-import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves, refreshPreparedLinkHrefs } from './navigation.js';
+import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves, refreshPreparedLinkHrefs, liveById } from './navigation.js';
 import { head, syncHead } from './document.js';
 import { BOOT_AUTOFOCUS, EARLY_FOCUS, autofocus, bootAutofocus, resumeAutofocus, waitRows } from './focus.js';
 import {
@@ -890,6 +890,7 @@ function lazyDone() {
   Lazy.length = LazyAt = 0;
   LazyRows.clear();
   if (BOOT_AUTOFOCUS) LazyUnits.clear();
+  Hooks.adoptCommand = null;
   inflight.n--;
   Documents?.hear(document.getElementById('exact-root'));
   if (BOOT_AUTOFOCUS) resumeAutofocus();
@@ -922,6 +923,53 @@ export function adoptDropTarget(path) {
     return !!rebuilt;
   }
   return false;
+}
+const COMMAND_ID_FIRST = new Set([
+  'blur',
+  'cancelReorder',
+  'captureScreenshot',
+  'close',
+  'fastSeek',
+  'focus',
+  'format',
+  'hidePopover',
+  'load',
+  'navigate',
+  'openDevTools',
+  'reload',
+  'requestFullscreen',
+  'requestPermission',
+  'requestPictureInPicture',
+  'saveFile',
+  'scrollBy',
+  'scrollIntoView',
+  'selectText',
+  'setRangeText',
+  'setSelectionRange',
+  'showDirectoryPicker',
+  'showModal',
+  'showOpenFilePicker',
+  'showPicker',
+  'showPopover',
+  'showSaveFilePicker',
+  'stopLoading',
+  'togglePopover',
+  'traverseHistory',
+]);
+const COMMAND_ID_SECOND = new Set(['openURL', 'postMessage', 'showPopover', 'togglePopover']);
+export function adoptId(id) {
+  if (!LazyRows.size || typeof id !== 'string' || !id) return;
+  const el = liveById(id);
+  if (!el) return;
+  const row = Waiting.at(el);
+  if (!row) return;
+  Waiting.adopt(row);
+  Waiting.done();
+}
+function adoptCommand(name, args) {
+  if (!LazyRows.size) return;
+  if (COMMAND_ID_FIRST.has(name) && (name !== 'scrollBy' || args.length >= 3)) adoptId(args[0]);
+  if (COMMAND_ID_SECOND.has(name) && (name !== 'postMessage' || args[2] === 'iframe')) adoptId(args[1]);
 }
 function slice() {
   LazyTask = null;
@@ -1106,6 +1154,7 @@ export function mount(f, after, defer) {
     // Rows waiting are in flight, for the agent's `clock settle`.
     if (DOCUMENTS && Lazy.length) {
       inflight.n++;
+      Hooks.adoptCommand = adoptCommand;
       Documents?.hear(root, Waiting);
       LazyTask = post(slice);
     }

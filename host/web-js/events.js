@@ -29,7 +29,7 @@ import {
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, Reporting, say, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput, advancing, FIRE_LIMIT, useAdvanceFocus } from './clock.js';
 import { Mutations } from './resources.js';
-import { start, adoptDropTarget, adopting, Portals } from './mount.js';
+import { start, adoptDropTarget, adoptId, adopting, Portals } from './mount.js';
 import { Ids, Hooks, releaseHeld } from './tree.js';
 import { input, Sh } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
@@ -900,7 +900,9 @@ export function cp(e) {
     ev.stopPropagation();
     contextAt(ev, () => {
       if (!e.isConnected || e.matches(':disabled') || inertAncestor(e)) return;
-      const p = liveById(e.getAttribute('contextpopover') ?? '');
+      const id = e.getAttribute('contextpopover') ?? '';
+      adoptId(id);
+      const p = liveById(id);
       // An engine that does not know `:popover-open` has no popover open
       if (p && !((globalThis.CSS?.supports?.("selector(:popover-open)") ?? true) && p.matches(':popover-open'))) return [p, e];
     });
