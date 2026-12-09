@@ -386,12 +386,23 @@ function focusName(e) {
 }
 /** Snapshot the rendered identity and focus before adoption writes attributes or moves the caret. */
 function keep(old) {
-  const doc = old.ownerDocument, active = doc.activeElement;
-  const focused = !UnprovenFocus?.has(active) && old.contains(active);
-  const queued = EarlyControls, targets = queued?.byAncestor.get(old);
+  const els = Array.isArray(old) ? old : [old];
+  if (!els.length) return;
+  const doc = els[0].ownerDocument, active = doc.activeElement;
+  const focusEl = !UnprovenFocus?.has(active) ? els.find(e => e.contains(active)) : null;
+  const focused = !!focusEl;
+  const queued = EarlyControls;
+  let targets = null;
+  if (queued) {
+    for (const e of els) {
+      const list = queued.byAncestor.get(e);
+      if (list) (targets ??= []).push(...list);
+    }
+  }
   if (!focused && !targets) return;
   const focusId = focused ? ServedControls?.get(active) : undefined;
-  const fallback = focused && focusId === undefined ? focusAt(old, active) : null;
+  const fallback = focused && focusId === undefined
+    ? focusAt(focusEl, active, Array.isArray(old) ? els.indexOf(focusEl) : -1) : null;
   const selection = focused ? [,, active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
   return (frag, sites) => {
     const replacement = id => {
@@ -410,12 +421,12 @@ function keep(old) {
   };
 }
 // Browser navigation may continue at a matching tab stop when a checkpoint has no identity for it.
-function focusAt(old, active) {
+function focusAt(old, active, index = -1) {
   const path = [], name = focusName(active);
   for (let e = active; e !== old; e = e.parentElement)
     path.push(Array.prototype.indexOf.call(e.parentElement.children, e));
   return frag => {
-    let to = frag.childNodes.length === 1 ? frag.firstElementChild : null;
+    let to = index >= 0 ? frag.children[index] : (frag.childNodes.length === 1 ? frag.firstElementChild : null);
     for (let i = path.length - 1; i >= 0 && to; i--) to = to.children[path[i]];
     return to && focusName(to) === name ? to : null;
   };

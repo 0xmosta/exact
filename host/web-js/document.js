@@ -133,6 +133,12 @@ function keepTags() {
   Title = title; Address = address;
   writeTags(headTags({ description: Head.headDescription, robots: Head.headRobots, canonical: Head.headCanonical, image: Head.headImage }, title, name, address, ORIGIN, MOUNTED), Object.keys(Head).length);
 }
+/** Publish any `head` mounted outside a commit (an adoption slice) without re-running commit hooks. */
+export function syncHead() {
+  if (!Heads.size) return;
+  publish();
+  keepTags();
+}
 /** `fs` among what a commit runs after its tree, before `keepTags`, which reads what they set. */
 function before(after, ...fs) {
   const at = after.indexOf(keepTags);

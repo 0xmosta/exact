@@ -5,7 +5,7 @@ import { inOrder, rowKey } from './rows.js';
 import { servedKeyText } from './served-keys.js';
 import { reloadOnGone } from './generation-reload.js';
 import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves, refreshPreparedLinkHrefs } from './navigation.js';
-import { head } from './document.js';
+import { head, syncHead } from './document.js';
 import { BOOT_AUTOFOCUS, EARLY_FOCUS, autofocus, bootAutofocus, resumeAutofocus, waitRows } from './focus.js';
 import {
   Owner,
@@ -32,6 +32,9 @@ import {
   After,
   Paint,
   Hooks,
+  Scrolls,
+  Selects,
+  drain,
   presentArm,
   presentRows,
   data,
@@ -106,11 +109,13 @@ export function adoptRow(w, f) {
  * the innermost active head (document.js, as runner/src/head.rs). The node is an empty comment, as a region's anchor
  * is: an element there would be a child to every rule of the page's sheet that counts children. Adopting, it is the
  * comment the page serves at the head's place. */
-let HeadsMounted = 0;
+let HeadsMounted = 0,
+  SyncHead = null;
 export function hd(p, fields) {
   const t = Adopt ? mark(p) : p.appendChild(document.createComment(''));
   t.$exactTree = true;
   HeadsMounted++;
+  SyncHead = syncHead;
   onEnd(() => HeadsMounted--);
   onEnd(head(t, fields, effect, After));
 }
@@ -203,8 +208,21 @@ function preparedView(view, own, parent) {
 // argument then means the arm or row holds no `sharedElement` node. Without it
 // (direct runtime tests), omitted `sh` stays conservative (`1`, any name).
 export function sharedRegions() { Link.sharedRegions = true; }
+/** Scan a served marked arm from `<!--a0-->`/`<!--a1-->` to its matching `<!--/a-->` among direct siblings. */
+function scanArmEnd(a) {
+  let depth = 1;
+  const els = [];
+  for (let n = a.nextSibling; n; n = n.nextSibling) {
+    if (n.nodeType === 8) {
+      const d = n.data;
+      if (d === 'a0' || d === 'a1') depth++;
+      else if (d === '/a' && --depth === 0) return [n, els];
+    } else if (n.nodeType === 1 && !passed(n)) els.push(n);
+  }
+  throw new Mismatch('adoption: expected <!--/a-->, found nothing');
+}
 function armRegion(p, subject, a0, a1, matched, sh) {
-  let [a, b, marked] = range(p, 'a'), own = Owner, arm = -1, s = null;
+  let [a, b, marked] = range(p, 'a'), own = Owner, arm = -1, s = null, waitingArm = null;
   if (!Adopt && globalThis.__exactRender) { a.data = 'a1'; b.data = '/a'; }
   const guard = globalThis.__exactRender ? memo(subject) : null;
   if (guard) subject = guard;
@@ -254,11 +272,27 @@ function armRegion(p, subject, a0, a1, matched, sh) {
         const expected = want === 0 ? 'a0' : 'a1';
         if (a.data !== expected) throw new Mismatch(`adoption: expected region arm ${expected}, found ${a.data}`);
       }
-      [s, b] = adoptArm(p, viewFor(want), own, marked);
+      const view = viewFor(want);
+      if (marked && view && !Portals && (AdoptArms > 0 || Lazy.length > LazyAt) && overBudget()) {
+        const [endMark, els] = scanArmEnd(a);
+        if (els.length > 1 || els[0]?.firstElementChild) {
+          b = endMark;
+          p.$n = b.nextSibling;
+          waitingArm = {
+            k: 1, p, a, b, view, own, els, done: false,
+            setScope(ns) { s = ns; waitingArm = null; currentScope(); },
+          };
+          lazyUnit(waitingArm);
+          return;
+        }
+      }
+      [s, b] = adoptArm(p, view, own, marked);
+      if (Adopt && a.nextSibling !== b) AdoptArms++;
       currentScope();
     });
     untracked(() => {
       if (globalThis.__exactRender) a.data = want === 0 ? 'a0' : 'a1';
+      if (waitingArm) { cancelLazy(waitingArm); waitingArm = null; }
       if (s) end(s);
       clear(a, b);
       if (next?.made) {
@@ -393,7 +427,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
           // Adopting: the row's elements are in place, in item order.
           r = { k, item: sig(item), index: sig(i) };
           if (!marked && Booting) AdoptedLists.add(p);
-          if (single && i && !sync && performance.now() > AdoptBy) {
+          if (single && i && !sync && overBudget()) {
             // Past the adoption's budget, a row of one element waits for a
             // slice (`lazy`); a press on it or a change to its list adopts it first.
             let e = at(p);
@@ -559,27 +593,44 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
     });
   }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting?.size }); // for shared.js
 }
-// Adoption in slices (LLP 1048.001): a keyed list's rows adopt in the
-// adoption's own task until its budget runs out, then in tasks of a few
-// milliseconds after it, so no one task holds the page. A row still waiting
-// adopts as the reader's pointer or focus reaches it, before a press, key or
-// edit can (page-checkpoint.js `hear`); a list that changes adopts its own
-// rows still waiting first. A waiting row shows its rendered values, and its
-// bindings take the current ones when it adopts (a structure that no longer
-// matches builds that row afresh). Only a row of one element can wait: the
-// document does not say where any other row ends until the row is built, so
-// a list of such rows adopts whole, in the boot or in the slice that reaches it.
+// Adoption in slices (LLP 1048.001 D5): single-element keyed rows, marked
+// `when`/`match` arms, and compiler-marked single-element subtrees (`sl`) adopt
+// in the boot task until its budget runs out or browser input is pending, then
+// in short macrotasks (`post`) so no one task blocks typed keys or taps. Any
+// waiting unit adopts synchronously as soon as the reader's pointer, focus,
+// early act or file drop reaches it, or its enclosing list changes; a waiting
+// `when`/`match` arm cancels cleanly if its arm switches before its slice runs.
 const ADOPT_MS = 16,
   SLICE_MS = 8;
-let AdoptBy = Infinity;
-// `LazyLists`, each list's waiting rows, and `AdoptingLazy`, whether a waiting row is being adopted or built, are the
+let AdoptStart = Infinity,
+  AdoptBy = Infinity,
+  AdoptArms = 0;
+const overBudget = () => {
+  if (AdoptBy === Infinity) return false;
+  const t = performance.now();
+  return t > AdoptBy || (t > AdoptStart && !!globalThis.navigator?.scheduling?.isInputPending?.());
+};
+// `LazyLists` (each list's waiting rows), `LazyUnits` (waiting arms and `sl` subtrees), and `AdoptingLazy` are the
 // boot's autofocus's (focus.js `waitRows`), kept only where the plan can carry autofocus on a rendered document.
 const Lazy = [],
   LazyRows = new Map(),
-  LazyLists = BOOT_AUTOFOCUS ? new Set() : null;
+  LazyLists = BOOT_AUTOFOCUS ? new Set() : null,
+  LazyUnits = BOOT_AUTOFOCUS ? new Set() : null;
 let LazyAt = 0,
   LazyTask = null,
   AdoptingLazy = 0;
+/** Adopt a single-element subtree in a later slice once the adoption budget is spent (LLP 1048.001 D5). */
+export function sl(p, f) {
+  if (!Adopt || Portals || !overBudget()) return f(p);
+  let e = at(p);
+  while (e && (e.nodeType !== 1 || passed(e))) {
+    if (isBoundary(e)) throw new Mismatch(`adoption: expected an element, found <!--${e.data}-->`);
+    e = e.nextSibling;
+  }
+  if (!e) throw new Mismatch('adoption: expected an element, found nothing');
+  p.$n = e.nextSibling;
+  lazyUnit({ k: 2, p, e, f, own: Owner, done: false });
+}
 let RecordingControls = null;
 export const REPLAY_SITE = 'data-exact-replay';
 /** Collect a replacement's control identities while its row builds. */
@@ -645,7 +696,7 @@ export function controlSite(el, site) {
 export const rowsWait = () => LazyRows.size > 0;
 // Each list's waiting set holds its rows in ascending DOM order, so its first live row is its earliest.
 function waitingForAutofocus(el, inside) {
-  if (!LazyLists.size) return false;
+  if (!LazyLists.size && !LazyUnits.size) return false;
   if (inside) return !!Waiting.at(el);
   for (const set of LazyLists) {
     for (const x of set) {
@@ -655,6 +706,11 @@ function waitingForAutofocus(el, inside) {
       break;
     }
     if (!set.size) LazyLists.delete(set);
+  }
+  for (const x of LazyUnits) {
+    const first = x.k === 1 ? x.els[0] : x.e;
+    if (x.done || x.own?.gone || !first?.isConnected) { cancelLazy(x); continue; }
+    if (!el || first === el || (first.compareDocumentPosition(el) & 4)) return true;
   }
   return false;
 }
@@ -667,18 +723,73 @@ function lazy(x) {
   x[4].add(x);
   if (BOOT_AUTOFOCUS) LazyLists.add(x[4]);
 }
-/** Adopt in place. On a rebuild, give the reader the replacement for each proven control. */
+function lazyUnit(x) {
+  if (x.k === 1) {
+    for (const e of x.els) {
+      Paint?.wait(e);
+      LazyRows.set(e, x);
+    }
+  } else {
+    Paint?.wait(x.e);
+    LazyRows.set(x.e, x);
+  }
+  Lazy.push(x);
+  if (BOOT_AUTOFOCUS) LazyUnits.add(x);
+}
+function cancelLazy(x) {
+  if (Array.isArray(x)) {
+    LazyRows.delete(x[1].start);
+    x[4].delete(x);
+    return;
+  }
+  if (x.done) return;
+  x.done = true;
+  if (x.k === 1) for (const e of x.els) LazyRows.delete(e);
+  else LazyRows.delete(x.e);
+  if (BOOT_AUTOFOCUS) LazyUnits.delete(x);
+}
+function rollbackLazy(from) {
+  for (let i = from; i < Lazy.length; i++) cancelLazy(Lazy[i]);
+  Lazy.length = from;
+}
+function settleSlice() {
+  if (Scrolls.size || Selects.size) drain();
+  Paint?.flush();
+  if (HeadsMounted) SyncHead?.();
+}
+/** Adopt a waiting row, arm or element in place; on mismatch, rebuild locally with control-site transfer. */
 function adoptLazy(x, defer = false) {
-  const [p, r, row, own, waiting] = x,
+  const isRow = Array.isArray(x);
+  let k, p, own, old, target, startNode, after = null;
+  if (isRow) {
+    let r, waiting;
+    [p, r, , own, waiting] = x;
     old = r.start;
-  LazyRows.delete(old);
-  waiting.delete(x);
-  // A row whose list left (its region's arm ended) has nothing to adopt.
-  if (r.s || own?.gone || !old.isConnected) return false;
-  const keep = Documents?.keep(old),
+    LazyRows.delete(old);
+    waiting.delete(x);
+    if (r.s || own?.gone || !old.isConnected) return false;
+    k = 0;
+    target = startNode = old;
+  } else {
+    if (x.done) return false;
+    cancelLazy(x);
+    ({ k, p, own } = x);
+    if (
+      own?.gone ||
+      (k === 1
+        ? !x.a.isConnected || !x.b.isConnected || x.a.parentNode !== p || x.b.parentNode !== p
+        : !x.e.isConnected || x.e.parentNode !== p)
+    )
+      return false;
+    target = k === 1 ? x.els : x.e;
+    startNode = k === 1 ? x.a.nextSibling : x.e;
+    if (k === 2) after = x.e.nextSibling;
+  }
+  const keep = Documents?.keep(target),
     save = p.$n,
-    a = Adopt;
-  p.$n = old;
+    acc = Adopt,
+    lazyMark = Lazy.length;
+  p.$n = startNode;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
   let mismatch = false,
@@ -686,37 +797,59 @@ function adoptLazy(x, defer = false) {
     restore;
   if (BOOT_AUTOFOCUS) AdoptingLazy++;
   try {
-    r.s = buildRow(p, r, row, own);
+    if (k === 0) x[1].s = buildRow(p, x[1], x[2], own);
+    else if (k === 1) {
+      const ns = scope(() => x.view(p), own);
+      if (mark(p, '/a') !== x.b) throw new Mismatch('adoption: arm end moved');
+      x.setScope(ns);
+    } else {
+      scope(() => x.f(p), own);
+      if (p.$n !== after) throw new Mismatch('adoption: element subtree did not match its shape');
+    }
     adopted = true;
     return false;
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
+    rollbackLazy(lazyMark);
     if (!globalThis.__exactProduction) {
       mismatch = true;
       endStage?.(false);
     }
-    say(`each: a row built afresh: ${e.message}`);
+    say(`${k === 0 ? 'each: a row' : k === 1 ? 'when: an arm' : 'mount: an element'} built afresh: ${e.message}`);
     Adopt = false;
     const frag = fragment(p);
-    const build = () => buildRow(frag, r, row, own);
+    const buildUnit = () =>
+      k === 0 ? buildRow(frag, x[1], x[2], own) : scope(() => (k === 1 ? x.view(frag) : x.f(frag)), own);
     const sites = keep && new Map();
-    r.s = keep ? recordControlSites(sites, build) : build();
+    const ns = keep ? recordControlSites(sites, buildUnit) : buildUnit();
     restore = keep?.(frag, sites);
-    if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
-    else {
-      r.start = document.createComment('');
-      r.end = document.createComment('');
-      frag.prepend(r.start);
-      frag.append(r.end);
+    if (k === 0) {
+      const r = x[1];
+      r.s = ns;
+      if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
+      else {
+        r.start = document.createComment('');
+        r.end = document.createComment('');
+        frag.prepend(r.start);
+        frag.append(r.end);
+      }
+      old.replaceWith(frag);
+    } else if (k === 1) {
+      clear(x.a, x.b);
+      x.b.before(frag);
+      x.setScope(ns);
+      Paint?.list(p);
+    } else {
+      x.e.replaceWith(frag);
+      Paint?.list(p);
     }
-    old.replaceWith(frag);
   } finally {
     if (BOOT_AUTOFOCUS) AdoptingLazy--;
     if (!globalThis.__exactProduction && !mismatch) endStage?.(true);
-    markRow(r);
-    Adopt = a;
+    if (k === 0) markRow(x[1]);
+    Adopt = acc;
     p.$n = save;
-    if (!a && !Replaying) {
+    if (!acc && !Replaying) {
       if (defer && adopted) queueMicrotask(() => Hooks.adopted?.(true));
       else Hooks.adopted?.(adopted);
     }
@@ -727,6 +860,7 @@ function adoptLazy(x, defer = false) {
 // exports this).
 function adoptAll() {
   while (LazyAt < Lazy.length) adoptLazy(Lazy[LazyAt++]);
+  settleSlice();
   lazyDone();
 }
 function lazyDone() {
@@ -737,6 +871,7 @@ function lazyDone() {
   if (LazyAt < Lazy.length || !Lazy.length) return;
   Lazy.length = LazyAt = 0;
   LazyRows.clear();
+  if (BOOT_AUTOFOCUS) LazyUnits.clear();
   inflight.n--;
   Documents?.hear(document.getElementById('exact-root'));
   if (BOOT_AUTOFOCUS) resumeAutofocus();
@@ -752,7 +887,7 @@ const Waiting = {
   },
   adopt(x, defer) {
     const rebuilt = adoptLazy(x, defer);
-    Paint?.flush();
+    settleSlice();
     return rebuilt;
   },
   done: lazyDone,
@@ -772,23 +907,43 @@ export function adoptDropTarget(path) {
 }
 function slice() {
   LazyTask = null;
-  const end = performance.now() + SLICE_MS;
-  // A row that adopts here adopts the rows of a list inside it until the slice ends; the rest wait for later slices
-  // (rows of one element, as in the boot).
+  const start = performance.now(),
+    end = start + SLICE_MS;
+  // A waiting unit adopting here adopts its own children until the slice ends; the rest wait for later slices.
+  AdoptStart = start;
   AdoptBy = end;
+  AdoptArms = 0;
   try {
-    while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+    let ran = 0;
+    while (LazyAt < Lazy.length) {
+      const t = performance.now();
+      if (t >= end || (ran && t > start && globalThis.navigator?.scheduling?.isInputPending?.())) break;
+      adoptLazy(Lazy[LazyAt++]);
+      ran++;
+    }
   } finally {
-    AdoptBy = Infinity;
+    AdoptStart = AdoptBy = Infinity;
+    AdoptArms = 0;
   }
-  Paint?.flush();
+  settleSlice();
   if (LazyAt < Lazy.length) {
     if (BOOT_AUTOFOCUS) resumeAutofocus();
     LazyTask = post(slice);
   } else lazyDone();
 }
-const post = f =>
-  globalThis.scheduler?.postTask ? scheduler.postTask(f, { priority: 'user-visible' }) : setTimeout(f);
+const post = f => {
+  if (globalThis.scheduler?.postTask) return scheduler.postTask(f, { priority: 'user-visible' });
+  if (typeof MessageChannel === 'function') {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      f();
+    };
+    port2.postMessage(0);
+    return;
+  }
+  return setTimeout(f);
+};
 // ---------------------------------------------------------------- boot
 /** What a page does once whatever its state (`work`, which the entry names: build.mjs), in a task of its own after
  * `waits`; the promise settles in the next task, where the entry starts the first render. A reader's press made
@@ -856,7 +1011,9 @@ export function mount(f, after, defer) {
     // Elapsed time continues from where a render's clock stopped.
     start = clock.start = performance.now() - clock.now;
     const adopting = Adopt;
-    AdoptBy = performance.now() + ADOPT_MS;
+    AdoptStart = performance.now();
+    AdoptBy = AdoptStart + ADOPT_MS;
+    AdoptArms = 0;
     Booting = true;
     const endStage = !globalThis.__exactProduction && adopting ? stageConsole?.() : null;
     if (!globalThis.__exactProduction) setQuiet?.(2);
@@ -886,11 +1043,15 @@ export function mount(f, after, defer) {
     if (!globalThis.__exactProduction) setQuiet?.(0);
     AdoptedLists.clear();
     Adopt = false;
-    AdoptBy = Infinity;
+    AdoptStart = AdoptBy = Infinity;
+    AdoptArms = 0;
     if (!built || booted === false) {
       Lazy.length = LazyAt = 0;
       LazyRows.clear();
-      if (BOOT_AUTOFOCUS) LazyLists.clear();
+      if (BOOT_AUTOFOCUS) {
+        LazyLists.clear();
+        LazyUnits.clear();
+      }
     }
     Adopted = adopting && built && booted !== false;
     if (!Adopted) Hooks.adopted?.(false);

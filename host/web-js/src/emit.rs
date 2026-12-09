@@ -126,6 +126,7 @@ struct Em<'a> {
     mount_templates: templates::Templates,
     next_local_element: Option<u32>,
     repeated_nodes: Vec<sites::MountShape>,
+    slice_nodes: Vec<bool>,
     classes: Vec<String>,
     /// Each distinct set of state looks (LLP 1121 D8), `data-exact-looks` index plus one.
     looks: Vec<Vec<(u8, String)>>,
@@ -258,6 +259,7 @@ pub fn emit_with_answers(
         mount_templates: Default::default(),
         next_local_element: None,
         repeated_nodes: sites::repeated_nodes(plan, &sites),
+        slice_nodes: Vec::new(),
         classes: Vec::new(),
         looks: Vec::new(),
         media_rules: Default::default(),
@@ -300,6 +302,7 @@ pub fn emit_with_answers(
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);
+    em.init_slice_nodes();
     let top = Scope::default();
     let mut body = String::new();
     let viewport_ahead = viewport::fit(&mut em, sites.root as usize, &mut body);
@@ -833,15 +836,13 @@ pub fn emit_with_answers(
 
 impl Em<'_> {
     fn class(&mut self, css: &str) -> usize {
-        match self.class_at.get(css) {
-            Some(i) => *i,
-            None => {
-                self.classes.push(css.to_string());
-                self.class_at
-                    .insert(css.to_string(), self.classes.len() - 1);
-                self.classes.len() - 1
-            }
+        if let Some(&i) = self.class_at.get(css) {
+            return i;
         }
+        let i = self.classes.len();
+        self.classes.push(css.to_string());
+        self.class_at.insert(css.to_string(), i);
+        i
     }
 
     fn children(&mut self, list: &[Site], parent: &str, scope: &Scope) -> Result<(), String> {

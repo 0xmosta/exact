@@ -1108,7 +1108,7 @@ export function settled(inCommit) {
 // (`Booting`, mount.js) are no reader's scroll (the web host hears none: its input opens after them): `scroll` skips one
 export let Restoring = false;
 const Unasked = [];
-function drain() {
+export function drain() {
   for (const [e, o] of Scrolls)
     for (const name in o) {
       const at = o[name];

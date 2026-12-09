@@ -4,6 +4,18 @@ use crate::code::{self, Scope};
 use std::fmt::Write as _;
 
 impl Em<'_> {
+    pub(super) fn init_slice_nodes(&mut self) {
+        self.slice_nodes = super::sites::sliceable_nodes(
+            self.plan,
+            self.sites,
+            &self.parts,
+            &self.panels,
+            &self.routes,
+            self.portals,
+            |n| self.answers.status_owner(n),
+        );
+    }
+
     pub(super) fn control_site(&mut self, scope: &Scope, i: u32, elem: &str) {
         if scope.frames.iter().any(|f| f.item.is_some())
             && exact_runner::rows::replay_control(
@@ -28,11 +40,22 @@ impl Em<'_> {
         parent: &str,
         scope: &Scope,
     ) -> Result<(), String> {
-        if !self
-            .repeated_nodes
+        let slice = self
+            .slice_nodes
             .get(node as usize)
-            .is_some_and(|shape| shape.repeated || shape.slot.is_some())
-        {
+            .copied()
+            .unwrap_or(false);
+        let shape = self.repeated_nodes.get(node as usize);
+        let repeated = shape.is_some_and(|s| s.repeated);
+        let has_slot = shape.is_some_and(|s| s.slot.is_some());
+        if !repeated && !has_slot {
+            if slice {
+                let sl = self.uses.rt("sl");
+                let _ = write!(self.out, "{sl}({parent},p=>{{");
+                self.node(node, "p", scope)?;
+                self.out.push_str("});");
+                return Ok(());
+            }
             return self.node(node, parent, scope).map(|_| ());
         }
         let saved = std::mem::take(&mut self.out);
@@ -49,11 +72,20 @@ impl Em<'_> {
         let body = if let Some(slot) = slot {
             let frame = self.mount_templates.slot_frame(body);
             format!("{frame}{slot}")
+        } else if slice {
+            let sl = self.uses.rt("sl");
+            format!("{sl}(p,p=>{{{body}}});")
         } else {
             body
         };
-        let mount = self.mount_templates.mount("p", body, Some(parent), None);
-        self.out.push_str(&mount);
+        if slice && has_slot {
+            let sl = self.uses.rt("sl");
+            let mount = self.mount_templates.mount("p", body, Some("p"), None);
+            let _ = write!(self.out, "{sl}({parent},p=>{{{mount}}});");
+        } else {
+            let mount = self.mount_templates.mount("p", body, Some(parent), None);
+            self.out.push_str(&mount);
+        }
         Ok(())
     }
 
