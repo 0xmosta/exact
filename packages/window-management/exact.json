@@ -165,8 +165,6 @@
           "outerHeight": 860
         },
         "unsupported": [
-          "linux",
-          "windows",
           "ios",
           "android",
           "tvos",

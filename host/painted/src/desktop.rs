@@ -238,6 +238,29 @@ pub struct Pointer {
     pub on: usize,
 }
 
+/// The session window's outer frame in [`Screen::rect`]'s CSS-pixel space
+/// (`screenX`, `screenY`, `outerWidth`, `outerHeight`, LLP 1178 D1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowBounds {
+    /// Outer frame left edge in display-list CSS pixels.
+    pub screen_x: f64,
+    /// Outer frame top edge in display-list CSS pixels.
+    pub screen_y: f64,
+    /// Outer frame width in display-list CSS pixels, title bar and borders included.
+    pub outer_width: f64,
+    /// Outer frame height in display-list CSS pixels, title bar and borders included.
+    pub outer_height: f64,
+}
+
+/// Why [`Displays::window_bounds`] could not return the session window's outer frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowBoundsError {
+    /// The host supports window bounds, but no session window exists now.
+    InvalidState(&'static str),
+    /// The host or display server (for example Wayland) cannot report global window bounds.
+    NotSupported(&'static str),
+}
+
 /// What a host knows of the displays and the pointer (LLP 1178 D6), which
 /// `@exact/window-management` reads. Called on the loop's thread.
 pub trait Displays {
@@ -245,6 +268,12 @@ pub trait Displays {
     fn screens(&self) -> Screens;
     /// The pointer now, or `None` where the host has none to report.
     fn pointer(&self) -> Option<Pointer>;
+    /// The session window's outer frame in [`Screen::rect`]'s CSS-pixel space.
+    fn window_bounds(&self) -> Result<WindowBounds, WindowBoundsError> {
+        Err(WindowBoundsError::NotSupported(
+            "this host cannot read window bounds",
+        ))
+    }
     /// Call `changed`, from any thread, when the displays or
     /// `currentScreen` change, until `session` is unwatched.
     fn watch_displays(&self, session: &str, changed: Box<dyn Fn() + Send>);
@@ -315,6 +344,30 @@ impl Displays for FullScreen {
         })
     }
 
+    fn window_bounds(&self) -> Result<WindowBounds, WindowBoundsError> {
+        let s = SURFACE.with(Cell::get);
+        if !s.viewport.0.is_finite()
+            || !s.viewport.1.is_finite()
+            || s.viewport.0 <= 0.0
+            || s.viewport.1 <= 0.0
+        {
+            return Err(WindowBoundsError::InvalidState(
+                "getWindowBounds needs a session window",
+            ));
+        }
+        let origin = if is_headless_displays() {
+            HEADLESS_ORIGIN.with(Cell::get)
+        } else {
+            [0.0, 0.0]
+        };
+        Ok(WindowBounds {
+            screen_x: origin[0],
+            screen_y: origin[1],
+            outer_width: f64::from(s.viewport.0),
+            outer_height: f64::from(s.viewport.1),
+        })
+    }
+
     fn watch_displays(&self, session: &str, changed: Box<dyn Fn() + Send>) {
         WATCHERS.with(|w| w.borrow_mut().push((session.to_owned(), changed)));
     }
@@ -342,6 +395,7 @@ pub(crate) fn surface(viewport: (f32, f32), scale: f32, pointer: Option<(f32, f3
 /// The host's display service, from now on, for every session on this thread.
 pub fn install_displays(displays: Rc<dyn Displays>) {
     HEADLESS_DISPLAYS.with(|h| h.set(false));
+    HEADLESS_ORIGIN.with(|o| o.set([0.0, 0.0]));
     DISPLAYS.with(|d| *d.borrow_mut() = Some(displays));
 }
 
@@ -349,6 +403,7 @@ pub fn install_displays(displays: Rc<dyn Displays>) {
 /// (LLP 1178 D6), so both `@exact/window-management` and `@exact/screen-capture`
 /// read and capture the same buffer.
 pub fn install_headless_displays() {
+    HEADLESS_ORIGIN.with(|o| o.set([0.0, 0.0]));
     DISPLAYS.with(|d| *d.borrow_mut() = Some(Rc::new(FullScreen::headless())));
     HEADLESS_DISPLAYS.with(|h| h.set(true));
 }
@@ -358,9 +413,15 @@ pub fn is_headless_displays() -> bool {
     HEADLESS_DISPLAYS.with(Cell::get)
 }
 
+/// Update the virtual outer-frame origin for headless runs after `setBounds`.
+pub(crate) fn set_headless_origin(origin: [f64; 2]) {
+    HEADLESS_ORIGIN.with(|o| o.set(origin));
+}
+
 /// Remove any installed display service and scoped headless capture on this thread.
 pub fn clear_displays() {
     HEADLESS_DISPLAYS.with(|h| h.set(false));
+    HEADLESS_ORIGIN.with(|o| o.set([0.0, 0.0]));
     DISPLAYS.with(|d| *d.borrow_mut() = None);
     HEADLESS_CAPTURE.with(|c| *c.borrow_mut() = HeadlessCapture::Inactive);
 }
@@ -476,6 +537,7 @@ thread_local! {
     static SERVICES: RefCell<Option<Rc<dyn Services>>> = const { RefCell::new(None) };
     static DISPLAYS: RefCell<Option<Rc<dyn Displays>>> = const { RefCell::new(None) };
     static HEADLESS_DISPLAYS: Cell<bool> = const { Cell::new(false) };
+    static HEADLESS_ORIGIN: Cell<[f64; 2]> = const { Cell::new([0.0, 0.0]) };
     static HEADLESS_CAPTURE: RefCell<HeadlessCapture> = const { RefCell::new(HeadlessCapture::Inactive) };
     static SURFACE: Cell<Surface> = const { Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None }) };
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };

@@ -123,6 +123,12 @@ impl WindowFullscreen {
         self.confirmed
     }
 
+    /// Whether the window is confirmed full screen or entering full screen.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) const fn is_active(&self) -> bool {
+        self.confirmed || matches!(self.pending, Some(true))
+    }
+
     /// Handle a bare `requestFullscreen()` (`enter = true`) or `exitFullscreen()` (`enter = false`).
     /// Never flips `exactViewport().fullscreen` optimistically before the window confirms it.
     pub(crate) fn command<D: DataSource>(

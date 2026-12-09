@@ -6593,9 +6593,11 @@ answers again when the displays or the window's display change;
 viewport (LLP 1178). The line is `device.window-management`; only the web
 asks, from a press. `getWindowBounds()`, a send, answers a `WindowBounds`:
 the outer frame's `screenX` and `screenY` in the display list's coordinates and
-its `outerWidth` and `outerHeight`, title bar included. macOS and the web answer
-it (on the web from the browser window, else `NotSupportedError`); Linux, Windows,
-iOS, Android and the terminal do not support it. [Recipe](recipes/displays.md);
+its `outerWidth` and `outerHeight`, title bar included. macOS, Windows, desktop
+Linux (X11; Wayland fails `NotSupportedError` because the compositor hides
+global window coordinates) and the web answer it (on the web from the browser
+window, else `NotSupportedError`); iOS, Android, tvOS and the terminal do not
+support it. [Recipe](recipes/displays.md);
 [docking a window](recipes/window-bounds.md).
 
 | host | read through |

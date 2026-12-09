@@ -24,6 +24,7 @@ use winit::{
 };
 
 pub(crate) mod agent;
+mod bounds;
 mod edit_menu;
 mod file_dialog;
 mod file_drop;
@@ -53,6 +54,7 @@ struct App<D: DataSource> {
     own_app: std::rc::Weak<std::cell::RefCell<App<D>>>,
     painter: PainterBoot,
     window: Option<Rc<Window>>,
+    bounds: bounds::WindowBounds,
     fullscreen: WindowFullscreen<crate::fullscreen::native::Placement>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     preparing: Option<exact_ink::device::d3d11::Startup>,
@@ -341,6 +343,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         own_app: Default::default(),
         painter,
         window: None,
+        bounds: Default::default(),
         fullscreen: WindowFullscreen::new(),
         surface: None,
         preparing,
@@ -985,6 +988,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                 self.dialogs
                     .install(handle.hwnd.get(), self.modal.clone(), self.proxy.clone());
                 self.desktop.set_window(handle.hwnd.get());
+                self.bounds.install(handle.hwnd.get(), self.min_size);
                 let proxy = self.proxy.clone();
                 crate::displays::install(handle.hwnd.get(), self.min_size, move |display_change| {
                     let _ = proxy

@@ -263,7 +263,7 @@ export const sections: NavSection[] = [
       website: 'A website in Exact: when a page is made, how to serve it, and a setting.',
       'website-hosting': 'Building and serving dist/ locally, then mounting the site under host.web.base in app.json: root discovery files, app-relative routes, and features that need the root.',
       'white-label': 'Several branded store apps sharing one Bun workspace of screens and data code: each brand\'s root, token overrides in app.forma, launch images, grants and signing.',
-      'window-bounds': 'Reading a window\'s frame with getWindowBounds, docking it inside the Mac work area with setBounds, locking its aspect ratio, and how AppKit restores the saved frame.',
+      'window-bounds': 'Reading a window\'s frame with getWindowBounds, docking it inside a display\'s work area with setBounds, locking its aspect ratio, and macOS/Windows/Linux host behavior.',
     }),
   },
   {

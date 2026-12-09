@@ -194,6 +194,9 @@ fn a_windows_app_reads_what_its_build_binds() {
             let answer = match name.as_str() {
                 "getScreenDetails" => json!({ "screens": [screen], "currentScreen": screen }),
                 "windowManagementStatus" => json!({ "available": true, "state": "granted" }),
+                "getWindowBounds" => json!({
+                    "screenX": 12, "screenY": 24, "outerWidth": 480, "outerHeight": 302,
+                }),
                 _ => {
                     screen["clientRect"] = json!({ "x": 0, "y": 0, "width": 2048, "height": 1152 });
                     json!({
@@ -212,6 +215,7 @@ fn a_windows_app_reads_what_its_build_binds() {
     r.bind_extensions(&bound, &[]);
     pump(&mut r);
     r.act("ask", Vec::new()).unwrap();
+    r.act("readFrame", Vec::new()).unwrap();
     pump(&mut r);
     let (details, at) = (show(&r, "details"), show(&r, "at"));
     assert!(
@@ -219,6 +223,10 @@ fn a_windows_app_reads_what_its_build_binds() {
         "{details}"
     );
     assert!(at.contains("2000") && !at.contains("720"), "{at}");
+    assert_eq!(
+        r.derive("rectangle").and_then(|v| v.as_str()),
+        Some("12,24 480x302")
+    );
     let mut calls = calls.lock().unwrap().clone();
     calls.sort();
     calls.dedup();
@@ -227,22 +235,23 @@ fn a_windows_app_reads_what_its_build_binds() {
         [
             "getPointerPosition",
             "getScreenDetails",
+            "getWindowBounds",
             "windowManagementStatus"
         ]
     );
 }
 
 #[test]
-fn a_window_bounds_read_is_supported_on_mac_and_web() {
+fn a_window_bounds_read_is_supported_on_desktop_and_web() {
     let app = App::new("bounds");
     for target in [
-        "macos", "web", "ios", "tvos", "watchos", "visionos", "android", "linux", "windows",
+        "macos", "windows", "linux", "web", "ios", "tvos", "watchos", "visionos", "android",
         "terminal",
     ] {
         let mut r = boot(&app, target);
         r.act("readFrame", Vec::new()).unwrap();
         settle(&mut r);
-        if matches!(target, "macos" | "web") {
+        if matches!(target, "macos" | "windows" | "linux" | "web") {
             assert_eq!(
                 r.derive("rectangle").and_then(|v| v.as_str()),
                 Some("0,0 420x860"),

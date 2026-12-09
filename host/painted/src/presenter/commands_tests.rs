@@ -402,3 +402,104 @@ fn hosted_keyboard_request_deduplicates_on_editing_and_field_only() {
     tap(&mut p, "goD");
     assert_eq!(take_keyboard(&mut p), [(1, d, false)]);
 }
+
+#[test]
+fn set_bounds_and_aspect_ratio_dispatch_validate_and_update_headless_viewport() {
+    const BOUNDS_APP: &str = r#"component App
+  state zero = 0
+  action dock
+    setBounds(DOMRect(x=12, y=24, width=480, height=302), true)
+    setAspectRatio(16 / 9)
+  action unlock
+    setAspectRatio(0)
+  action badBounds
+    setBounds(DOMRect(x=0, y=0, width=zero, height=300), false)
+  action badRatio
+    setAspectRatio(-1 / (zero + 1))
+  view
+    column
+      button "Dock" press=dock testId="dock" height=30
+      button "Unlock" press=unlock testId="unlock" height=30
+      button "BadBounds" press=badBounds testId="bad-bounds" height=30
+      button "BadRatio" press=badRatio testId="bad-ratio" height=30
+"#;
+    crate::desktop::clear_displays();
+    let plan = crate::test_plan(BOUNDS_APP);
+
+    // Without a desktop window or headless displays, both commands refuse by name.
+    let (mut p, error) = Presenter::boot_with(
+        &plan,
+        (),
+        (400., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    tap(&mut p, "dock");
+    let logs = crate::agent::handle(&mut p, r#"{"op":"logs"}"#);
+    assert!(
+        logs.contains("setBounds refused: supported on desktop windows only")
+            && logs.contains("setAspectRatio refused: supported on desktop windows only"),
+        "{logs}"
+    );
+
+    // Invalid runtime values log validation refusals before invoking host callbacks.
+    let seen_bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen_ratio = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sb = seen_bounds.clone();
+    let sr = seen_ratio.clone();
+    p.set_window_bounds(move |rect, animate| {
+        sb.borrow_mut().push((rect, animate));
+        Ok(())
+    });
+    p.set_window_aspect_ratio(move |ratio| {
+        sr.borrow_mut().push(ratio);
+        Ok(())
+    });
+    tap(&mut p, "bad-bounds");
+    tap(&mut p, "bad-ratio");
+    assert!(seen_bounds.borrow().is_empty());
+    assert!(seen_ratio.borrow().is_empty());
+    let logs = crate::agent::handle(&mut p, r#"{"op":"logs"}"#);
+    assert!(
+        logs.contains("setBounds refused: expected a finite DOMRect with positive dimensions")
+            && logs.contains("setAspectRatio refused: expected a positive ratio or zero to unlock"),
+        "{logs}"
+    );
+
+    // Valid commands forward to installed window callbacks in order.
+    tap(&mut p, "dock");
+    tap(&mut p, "unlock");
+    assert_eq!(*seen_bounds.borrow(), [([12.0, 24.0, 480.0, 302.0], true)]);
+    assert_eq!(*seen_ratio.borrow(), [16.0 / 9.0, 0.0]);
+
+    // Headless display service applies setBounds to the headless viewport and tracks ratio.
+    crate::desktop::install_headless_displays();
+    let (mut hp, error) = Presenter::boot_with(
+        &plan,
+        (),
+        (400., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    tap(&mut hp, "dock");
+    assert_eq!(hp.viewport(), (480.0, 302.0));
+    assert_eq!(
+        crate::desktop::displays().unwrap().window_bounds(),
+        Ok(crate::desktop::WindowBounds {
+            screen_x: 12.0,
+            screen_y: 24.0,
+            outer_width: 480.0,
+            outer_height: 302.0,
+        })
+    );
+    assert_eq!(hp.headless_aspect_ratio(), Some(16.0 / 9.0));
+    tap(&mut hp, "unlock");
+    assert_eq!(hp.headless_aspect_ratio(), None);
+    crate::desktop::clear_displays();
+}

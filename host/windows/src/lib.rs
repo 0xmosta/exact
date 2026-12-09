@@ -74,6 +74,9 @@ mod window;
 #[path = "window/agent.rs"]
 mod window_agent;
 #[cfg(all(test, not(windows)))]
+#[path = "window/bounds.rs"]
+mod window_bounds;
+#[cfg(all(test, not(windows)))]
 #[path = "window/wake.rs"]
 mod window_wake;
 

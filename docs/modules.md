@@ -154,7 +154,7 @@ On the web, an `exact-map` with `position="static"` places its surface against t
 | `@exact/dock` | Ask for the person's attention from the Dock or the taskbar. On Windows the taskbar button flashes until the window comes forward for a `critical` request, three times otherwise, or `windows.count` times when the author passes it (a whole number of at least 1, else a `TypeError`). |
 | `@exact/login-item` | Open the app when the person logs in. |
 | `@exact/global-shortcuts` | A key combination that reaches the app while another app is in front. |
-| [`@exact/window-management`](recipes/displays.md) | The displays, where the pointer is, and the window's own outer frame (`getWindowBounds`, macOS and the web). |
+| [`@exact/window-management`](recipes/displays.md) | The displays, where the pointer is, and the window's own outer frame (`getWindowBounds`, desktop hosts and the web). |
 | [`@exact/screen-capture`](recipes/screen-capture.md) | Still images of a display, a region, or a window. |
 | `@exact/child-process` | Programs that a desktop app's data code starts. |
 

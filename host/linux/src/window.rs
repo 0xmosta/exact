@@ -10,6 +10,7 @@
 
 mod accessibility;
 mod activate;
+mod bounds;
 mod caret;
 mod drop;
 mod fullscreen;
@@ -113,6 +114,9 @@ pub(super) fn run<D: DataSource + Default>(
         }
     };
 
+    let displays = bounds::DesktopDisplays::new(backend);
+    exact_painted::desktop::install_displays(displays.clone());
+
     let mut app = App::<D> {
         backend,
         x11_refused: (backend == WindowBackend::X11).then(X11Refused::default),
@@ -126,6 +130,8 @@ pub(super) fn run<D: DataSource + Default>(
         spec: window_spec,
         startup_token,
         lifecycle: spec::LifecycleState::new(window_spec.keep_running, initial_size),
+        displays,
+        bounds: bounds::WindowBoundsController::default(),
         session: None,
         view: None,
         tray: None,
@@ -160,6 +166,8 @@ enum Event {
     Hide,
     Focus,
     Fullscreen(bool),
+    SetBounds([f64; 4], bool),
+    SetAspectRatio(f64),
     Settings(WindowSettings),
     Access(accesskit_winit::Event),
     Drag(drop::Heard),
@@ -191,6 +199,8 @@ struct App<'a, D: DataSource> {
     spec: spec::WindowSpec,
     startup_token: Option<String>,
     lifecycle: spec::LifecycleState<WindowId>,
+    displays: Rc<bounds::DesktopDisplays>,
+    bounds: bounds::WindowBoundsController,
     session: Option<Session<D>>,
     view: Option<SurfaceView>,
     tray: Option<tray::TrayHost>,
@@ -401,6 +411,18 @@ impl<D: DataSource + Default> App<'_, D> {
                 .send_event(Event::Fullscreen(enter))
                 .map_err(|_| "the window loop has ended".into())
         });
+        let bounds_proxy = self.proxy.clone();
+        presenter.set_window_bounds(move |rect, animate| {
+            bounds_proxy
+                .send_event(Event::SetBounds(rect, animate))
+                .map_err(|_| "the window loop has ended".into())
+        });
+        let aspect_proxy = self.proxy.clone();
+        presenter.set_window_aspect_ratio(move |ratio| {
+            aspect_proxy
+                .send_event(Event::SetAspectRatio(ratio))
+                .map_err(|_| "the window loop has ended".into())
+        });
         warn(spec::apply_initial_desktop_page(&mut presenter));
 
         let closed = self.closed.clone();
@@ -454,6 +476,8 @@ impl<D: DataSource + Default> App<'_, D> {
             ),
             presented: false,
         });
+        self.displays
+            .update(bounds::snapshot_window(&view.window, self.backend));
         self.view = Some(view);
         Ok(())
     }
@@ -475,9 +499,11 @@ impl<D: DataSource + Default> App<'_, D> {
 
     /// Destroy the window surface under `keepRunning` while keeping the session alive.
     fn hide_window(&mut self) {
+        self.bounds.cancel();
         let Some(mut view) = self.view.take() else {
             return;
         };
+        self.displays.clear_window();
         // End the startup presentation deadline when the window is intentionally withdrawn.
         self.x11_watchdog = None;
         let window_id = view.window.id();
@@ -551,6 +577,8 @@ impl<D: DataSource + Default> App<'_, D> {
             .on_shown(view.window.as_ref(), &mut session.presenter, now);
         self.lifecycle.mark_shown();
         warn(spec::apply_show_page(&mut session.presenter, false));
+        self.displays
+            .update(bounds::snapshot_window(&view.window, self.backend));
         self.view = Some(view);
     }
 
@@ -640,6 +668,11 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
         let now = at.duration_since(self.started).as_secs_f64() * 1000.0;
 
         if let Some(view) = self.view.as_mut() {
+            if self.bounds.tick(view.window.as_ref(), at) {
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
+                view.window.request_redraw();
+            }
             let orientation = crate::rotation::screen(&view.window, view.output_surface.as_deref());
             let mut prefs = session.presenter.host().runner().viewport().preferences;
             if prefs.orientation != orientation {
@@ -750,8 +783,11 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
         if self.local_plan.is_some() {
             wait = Some(wait.unwrap_or(100.0).min(100.0));
         }
-        let deadline =
+        let mut deadline =
             wait.and_then(|ms| at.checked_add(Duration::try_from_secs_f64(ms / 1000.0).ok()?));
+        if let Some(next_step) = self.bounds.next_step() {
+            deadline = Some(deadline.map_or(next_step, |d| d.min(next_step)));
+        }
         events.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -784,6 +820,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 return;
             }
             Event::Fullscreen(enter) => {
+                self.bounds.cancel();
                 if let Some(session) = self.session.as_mut() {
                     let window = self.view.as_ref().map(|view| view.window.as_ref());
                     if session
@@ -795,6 +832,46 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                         }
                     }
                 }
+                return;
+            }
+            Event::SetBounds(rect, animate) => {
+                if let Some(session) = self.session.as_mut() {
+                    let window = self.view.as_ref().map(|view| view.window.as_ref());
+                    match self.bounds.apply_bounds(
+                        window,
+                        self.backend,
+                        rect,
+                        animate,
+                        self.spec.min_size(),
+                        session.fullscreen.is_active(),
+                        self.settings.reduced_motion,
+                        self.config.agent,
+                        Instant::now(),
+                    ) {
+                        Ok(Some(note)) => {
+                            session
+                                .presenter
+                                .host_mut()
+                                .log(format!("setBounds refused: {note}"));
+                        }
+                        Ok(None) => {}
+                        Err(reason) => {
+                            session
+                                .presenter
+                                .host_mut()
+                                .log(format!("setBounds refused: {reason}"));
+                        }
+                    }
+                    if let Some(view) = self.view.as_ref() {
+                        self.displays
+                            .update(bounds::snapshot_window(&view.window, self.backend));
+                        view.window.request_redraw();
+                    }
+                }
+                return;
+            }
+            Event::SetAspectRatio(ratio) => {
+                self.bounds.set_aspect_ratio(ratio);
                 return;
             }
             Event::TrayActivationToken(token) => {
@@ -1046,7 +1123,15 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     self.end(events);
                 }
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::Resized(size) => {
+                self.bounds.on_resized(
+                    view.window.as_ref(),
+                    [size.width, size.height],
+                    self.spec.min_size(),
+                    session.fullscreen.is_active(),
+                );
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
                 session.fullscreen.sync(
                     view.window.as_ref(),
                     &mut session.presenter,
@@ -1054,6 +1139,21 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     fullscreen::UpdateSource::External,
                 );
                 view.window.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
+                session.fullscreen.sync(
+                    view.window.as_ref(),
+                    &mut session.presenter,
+                    now,
+                    fullscreen::UpdateSource::External,
+                );
+                view.window.request_redraw();
+            }
+            WindowEvent::Moved(_) => {
+                self.displays
+                    .update(bounds::snapshot_window(&view.window, self.backend));
             }
             event => {
                 session.caret.input(&event, now);

@@ -11,6 +11,8 @@ use exact_plan::EventKind;
 use exact_runner::{DataSource, Event};
 
 pub(super) type WindowFullscreen = Box<dyn Fn(bool) -> Result<(), String>>;
+pub(super) type WindowBoundsSetter = Box<dyn Fn([f64; 4], bool) -> Result<(), String>>;
+pub(super) type WindowAspectRatioSetter = Box<dyn Fn(f64) -> Result<(), String>>;
 
 /// An iframe's command: its name, arguments, frame and whether its commit carries an identified
 /// input's lineage.
@@ -50,6 +52,27 @@ impl<D: DataSource> Presenter<D> {
     /// Declare a window whose owner has yet to implement the commands.
     pub fn refuse_window_fullscreen(&mut self) {
         self.set_window_fullscreen(|_| Err("not built on this host yet".into()));
+    }
+
+    /// Place and resize the session's window (`setBounds`, LLP 1178 D1).
+    pub fn set_window_bounds(
+        &mut self,
+        change: impl Fn([f64; 4], bool) -> Result<(), String> + 'static,
+    ) {
+        self.window_bounds = Some(Box::new(change));
+    }
+
+    /// Lock or unlock the session window's content aspect ratio (`setAspectRatio`, LLP 1178 D1).
+    pub fn set_window_aspect_ratio(
+        &mut self,
+        change: impl Fn(f64) -> Result<(), String> + 'static,
+    ) {
+        self.window_aspect_ratio = Some(Box::new(change));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn headless_aspect_ratio(&self) -> Option<f64> {
+        self.headless_aspect_ratio
     }
 
     /// Run the last commits' commands (LLP 1005 §3): delivery belongs to the
@@ -368,7 +391,11 @@ impl<D: DataSource> Presenter<D> {
             }
             // A window that fades is the Mac's (LLP 1069.010).
             "panel" => self.host.log("panel unsupported: route panels are available on macOS only"),
-            name @ ("setBounds" | "setAspectRatio" | "setWindowAlwaysOnTop" | "setWindowIgnoreMouseEvents") => self.host.log(format!("{name} refused: supported on macOS only")),
+            "setBounds" => self.set_bounds_command(&c.args),
+            "setAspectRatio" => self.set_aspect_ratio_command(&c.args),
+            name @ ("setWindowAlwaysOnTop" | "setWindowIgnoreMouseEvents") => {
+                self.host.log(format!("{name} refused: supported on macOS only"))
+            }
             "setWindowOpacity" => self
                 .host
                 .log("setWindowOpacity refused: the window's opacity is on the Mac host only"),
@@ -390,6 +417,89 @@ impl<D: DataSource> Presenter<D> {
             other => eprintln!("exact: unknown command {other}"),
         }
     }
+
+    fn set_bounds_command(&mut self, args: &[exact_plan::Value]) {
+        let Some((rect, animate)) = parse_bounds_args(args) else {
+            self.host.log(
+                "setBounds refused: expected a finite DOMRect with positive dimensions and an optional boolean",
+            );
+            return;
+        };
+        if !(rect[0] + rect[2]).is_finite() || !(rect[1] + rect[3]).is_finite() {
+            self.host
+                .log("setBounds refused: frame exceeds screen coordinates");
+            return;
+        }
+        if let Some(change) = &self.window_bounds {
+            if let Err(reason) = change(rect, animate) {
+                self.host.log(format!("setBounds refused: {reason}"));
+            }
+        } else if crate::desktop::is_headless_displays() {
+            let (w, h) = (rect[2] as f32, rect[3] as f32);
+            if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+                self.host
+                    .log("setBounds refused: frame exceeds screen coordinates");
+                return;
+            }
+            crate::desktop::set_headless_origin([rect[0], rect[1]]);
+            if let Some(error) = self.resize(w, h) {
+                self.host.log(format!("setBounds refused: {error}"));
+            }
+        } else {
+            self.host
+                .log("setBounds refused: supported on desktop windows only");
+        }
+    }
+
+    fn set_aspect_ratio_command(&mut self, args: &[exact_plan::Value]) {
+        let ratio = match args {
+            [exact_plan::Value::Number(ratio)] if ratio.is_finite() && *ratio >= 0.0 => *ratio,
+            _ => {
+                self.host
+                    .log("setAspectRatio refused: expected a positive ratio or zero to unlock");
+                return;
+            }
+        };
+        if let Some(change) = &self.window_aspect_ratio {
+            if let Err(reason) = change(ratio) {
+                self.host.log(format!("setAspectRatio refused: {reason}"));
+            }
+        } else if crate::desktop::is_headless_displays() {
+            self.headless_aspect_ratio = (ratio > 0.0).then_some(ratio);
+        } else {
+            self.host
+                .log("setAspectRatio refused: supported on desktop windows only");
+        }
+    }
+}
+
+fn parse_bounds_args(args: &[exact_plan::Value]) -> Option<([f64; 4], bool)> {
+    use exact_plan::Value;
+    let animate = match args.len() {
+        1 => false,
+        2 => match args[1] {
+            Value::Bool(flag) => flag,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let Value::Record(fields) = &args[0] else {
+        return None;
+    };
+    if fields.len() != 4 {
+        return None;
+    }
+    let mut rect = [0.0; 4];
+    for (slot, value) in rect.iter_mut().zip(fields.iter()) {
+        let Value::Number(n) = value else {
+            return None;
+        };
+        if !n.is_finite() {
+            return None;
+        }
+        *slot = *n;
+    }
+    (rect[2] > 0.0 && rect[3] > 0.0).then_some((rect, animate))
 }
 
 impl<D: DataSource> Presenter<D> {
