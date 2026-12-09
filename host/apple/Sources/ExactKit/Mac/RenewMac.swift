@@ -68,6 +68,7 @@ extension Presenter {
     func renew(_ id: UInt32) {
         if fragmentHeld?.target?.id == id || fragmentHeld?.route?.id == id { cancelFragment() }
         guard let view = views[id] else { return }
+        hasRenewedLists = true
         renewing.insert(id)
         if let press = mouseChain.bubbledPress { press.cancel(in: view) }
         if pointerHeld == id { pointerHeld = nil }

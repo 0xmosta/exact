@@ -270,5 +270,161 @@ final class StagedRetireMacTests: XCTestCase {
         unflippedScaledDoc.addSubview(scaled2)
         XCTAssertEqual(child2.documentOverflow(in: unflippedScaledDoc), child2.convert(child2.bounds, to: unflippedScaledDoc))
     }
+
+    func testMixedControlReplacementStagesPlainTextareaAndNativeButtonOffstage() throws {
+        let p = Presenter()
+        show(p.viewport)
+        p.apply(wireBatch(tree))
+
+        // Build a mixed replacement with a native button, a plain textarea, and 20 rows.
+        func mixedBatch(box: UInt32, btn: UInt32, area: UInt32, rowsBase: UInt32, replacing: [UInt32], title: String) -> Batch {
+            var ops: [[String: Any]] = replacing.map { ["op": "destroy", "id": $0] }
+            ops += [
+                ["op": "create", "id": box, "kind": "view", "style": [String: Any]()],
+                ["op": "create", "id": btn, "kind": "control", "style": [String: Any](),
+                 "props": ["type": "button", "title": "Edit tip", "accessibilityHint": "Opens editor", "testId": "edit-btn"],
+                 "handlers": ["press"]],
+                ["op": "create", "id": area, "kind": "textarea", "style": [String: Any](),
+                 "props": ["value": "Draft \(title)", "placeholder": "Notes", "testId": "draft-area"]],
+            ]
+            var kids: [UInt32] = [btn, area]
+            for i in 0..<20 {
+                let id = rowsBase + UInt32(i)
+                kids.append(id)
+                ops += [
+                    ["op": "create", "id": id, "kind": "text", "style": [String: Any](), "props": ["text": "Row \(i)"]],
+                    ["op": "frame", "id": id, "x": 0.0, "y": Double(80 + i * 20), "w": 300.0, "h": 18.0],
+                ]
+            }
+            ops += [
+                ["op": "frame", "id": btn, "x": 0.0, "y": 0.0, "w": 120.0, "h": 30.0],
+                ["op": "fieldContent", "id": btn, "rect": [0.0, 0.0, 120.0, 30.0]],
+                ["op": "frame", "id": area, "x": 0.0, "y": 36.0, "w": 300.0, "h": 40.0],
+                ["op": "fieldContent", "id": area, "rect": [4.0, 4.0, 292.0, 32.0]],
+                ["op": "frame", "id": box, "x": 0.0, "y": 0.0, "w": 300.0, "h": 500.0],
+                ["op": "children", "id": box, "ids": kids],
+                ["op": "children", "id": 9001, "ids": [box, 9004, 9005]],
+            ]
+            var batch = wireBatch(ops)
+            batch.controlReads = [btn: ControlRead(face: Data(#"{"button":true,"title":"\#(title)"}"#.utf8))]
+            return batch
+        }
+
+        let plan = try XCTUnwrap(p.stagePlan(mixedBatch(box: 9100, btn: 9101, area: 9102, rowsBase: 9200, replacing: [9003, 9002], title: "Gen 1")))
+        while !plan.preparedAll { p.prepare(plan, until: .infinity) }
+
+        let btnNode = try XCTUnwrap(plan.made[9101])
+        let areaNode = try XCTUnwrap(plan.made[9102])
+        let preparedBtn = try XCTUnwrap(plan.preparedButtons[9101])
+        let areaView = try XCTUnwrap(areaNode.textArea as? TextArea)
+
+        // Held offstage: built and mounted in the window, but invisible to live tables, hits, focus, tooltips, and a11y.
+        XCTAssertTrue(btnNode.held && areaNode.held)
+        XCTAssertNotNil(btnNode.window)
+        XCTAssertTrue(preparedBtn.superview === btnNode.controlMount)
+        XCTAssertNil(p.controls.controls[9101], "prepared button stays out of ControlHost until publish")
+        XCTAssertNil(preparedBtn.toolTip, "tooltip is held back until publish")
+        XCTAssertFalse(preparedBtn.acceptsFirstResponder)
+        XCTAssertNil(preparedBtn.hitTest(NSPoint(x: 10, y: 10)))
+        XCTAssertFalse(areaView.acceptsFirstResponder)
+        XCTAssertFalse(areaView.canBecomeKeyView)
+        XCTAssertNil(areaView.hitTest(NSPoint(x: 10, y: 10)))
+        XCTAssertNil(areaView.accessibilityHitTest(NSPoint(x: 10, y: 10)))
+        XCTAssertFalse(btnNode.isAccessibilityElement())
+        XCTAssertEqual(btnNode.accessibilityChildren()?.count, 0)
+        XCTAssertEqual(areaView.string, "Draft Gen 1")
+
+        let reveal = plan.reveal()
+        XCTAssertFalse(reveal.ops.contains { $0.op == .create && ($0.id == 9101 || $0.id == 9102) }, "plain textarea and native button prepare offstage")
+        XCTAssertFalse(reveal.ops.contains { $0.op == .children && $0.id == 9100 }, "container child list does not re-run at reveal")
+
+        p.revealing = plan
+        p.apply(reveal)
+        p.revealing = nil
+
+        XCTAssertTrue(p.controls.controls[9101] === preparedBtn, "reveal adopts the offstage-prepared NSButton without recreating it")
+        XCTAssertEqual(preparedBtn.title, "Gen 1")
+        XCTAssertEqual(preparedBtn.toolTip, "Edit tip")
+        XCTAssertEqual(preparedBtn.accessibilityHelp(), "Opens editor")
+        XCTAssertTrue(preparedBtn.acceptsFirstResponder)
+        XCTAssertTrue(areaView.acceptsFirstResponder)
+        XCTAssertTrue(areaView.canBecomeKeyView)
+
+        // Abandoning a staged mixed batch cleans up its offstage button and leaves the live control untouched.
+        let plan2 = try XCTUnwrap(p.stagePlan(mixedBatch(box: 9300, btn: 9301, area: 9302, rowsBase: 9400, replacing: [9100, 9101, 9102] + (0..<20).map { 9200 + UInt32($0) }, title: "Gen 2")))
+        while !plan2.preparedAll { p.prepare(plan2, until: .infinity) }
+        let abandonedBtn = try XCTUnwrap(plan2.preparedButtons[9301])
+        p.abandon(plan2)
+        XCTAssertNil(abandonedBtn.superview)
+        XCTAssertNil(abandonedBtn.owner)
+        XCTAssertNil(p.controls.controls[9301])
+        XCTAssertTrue(p.controls.controls[9101] === preparedBtn)
+
+        // Markdown textareas, appearance:none buttons, and non-button controls stay on the reveal path.
+        var specialOps: [[String: Any]] = [
+            ["op": "create", "id": 9500, "kind": "view", "style": [String: Any]()],
+            ["op": "create", "id": 9501, "kind": "textarea", "style": [String: Any](), "props": ["markup": "markdown", "value": "# hi"]],
+            ["op": "create", "id": 9502, "kind": "control", "style": ["appearance": "none"], "props": ["type": "button"]],
+            ["op": "create", "id": 9503, "kind": "control", "style": [String: Any](), "props": ["type": "checkbox"]],
+        ]
+        var specialKids: [UInt32] = [9501, 9502, 9503]
+        for i in 0..<20 {
+            let id: UInt32 = 9600 + UInt32(i)
+            specialKids.append(id)
+            specialOps.append(["op": "create", "id": id, "kind": "text", "style": [String: Any](), "props": ["text": "S \(i)"]])
+        }
+        specialOps += [
+            ["op": "children", "id": 9500, "ids": specialKids],
+            ["op": "children", "id": 9001, "ids": [9500, 9004, 9005]],
+        ]
+        var specialBatch = wireBatch(specialOps)
+        specialBatch.controlReads = [9502: ControlRead(face: Data(#"{"button":true,"title":"Bare"}"#.utf8))]
+        let specialPlan = try XCTUnwrap(p.stagePlan(specialBatch))
+        while !specialPlan.preparedAll { p.prepare(specialPlan, until: .infinity) }
+        XCTAssertNil(specialPlan.made[9501])
+        XCTAssertNil(specialPlan.made[9502])
+        XCTAssertNil(specialPlan.made[9503])
+        p.abandon(specialPlan)
+    }
+
+    func testDragDestinationIndexTracksMutationsAndDisabledRootsWalksSubtree() throws {
+        let p = Presenter()
+        show(p.viewport)
+        p.apply(wireBatch(tree))
+        XCTAssertFalse(p.dragDestinations)
+        XCTAssertTrue(p.dragIndex.listenerNodes.isEmpty)
+
+        // Adding a drop handler + custom type activates drag destinations; removing them clears them.
+        p.apply(wireBatch([
+            ["op": "create", "id": 9100, "kind": "view", "style": [String: Any](),
+             "props": ["dropAccept": "x-exact/card", "dataTransferType": "x-exact/card"],
+             "handlers": ["drop", "dragover"]],
+            ["op": "children", "id": 9001, "ids": [9002, 9004, 9005, 9100]],
+        ]))
+        XCTAssertTrue(p.dragDestinations)
+        XCTAssertTrue(p.dragIndex.listenerNodes.contains(9100))
+        XCTAssertTrue(p.dragIndex.hoverNodes.contains(9100))
+        XCTAssertTrue(p.dragIndex.customTypeNodes.contains(9100))
+        XCTAssertTrue(p.registeredDragTypes.contains { $0.rawValue.contains("card") })
+
+        p.apply(wireBatch([
+            ["op": "destroy", "id": 9100],
+            ["op": "children", "id": 9001, "ids": [9002, 9004, 9005]],
+        ]))
+        XCTAssertFalse(p.dragDestinations)
+        XCTAssertTrue(p.dragIndex.listenerNodes.isEmpty)
+        XCTAssertTrue(p.dragIndex.customTypeNodes.isEmpty)
+
+        // Downward disabledRoots walk updates nested descendants without scanning unrelated views.
+        p.apply(wireBatch([
+            ["op": "props", "id": 9002, "set": ["accessibilityDisabled": "true"]],
+        ]))
+        XCTAssertFalse(try XCTUnwrap(p.views[9003]).isAccessibilityEnabled())
+        XCTAssertTrue(try XCTUnwrap(p.views[9004]).isAccessibilityEnabled())
+        p.apply(wireBatch([
+            ["op": "props", "id": 9002, "clear": ["accessibilityDisabled"]],
+        ]))
+        XCTAssertTrue(try XCTUnwrap(p.views[9003]).isAccessibilityEnabled())
+    }
 }
 #endif

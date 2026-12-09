@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 561,
+      "ceiling": 560,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -450,7 +450,6 @@
         "host/apple/Sources/ExactKit/Mac/PresenceMac.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/PresenterActionsMac.swift: (view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: (r as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: child as? NodeView",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: containing as? NodeView",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: current as? NodeView",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: node.superview as? NodeView",
@@ -492,10 +491,10 @@
         "host/apple/Sources/ExactKit/Mac/ToolbarMac.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/ToolbarReadsMac.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/NodeText.swift: ($0 as? NodeView",
-        "host/apple/Sources/ExactKit/NodeText.swift: ($0 as? NodeView",
         "host/apple/Sources/ExactKit/NodeText.swift: $0 as? NodeView",
         "host/apple/Sources/ExactKit/NodeText.swift: if (self as? NodeView",
         "host/apple/Sources/ExactKit/NodeText.swift: return at as? NodeView",
+        "host/apple/Sources/ExactKit/NodeText.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/NodeText.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/PaintCapture.swift: owner as? NodeView",
         "host/apple/Sources/ExactKit/PaintCapture.swift: owners[ObjectIdentifier(child)] as? NodeView",
@@ -585,7 +584,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 543,
+      "ceiling": 541,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -771,10 +770,10 @@
         "host/apple/Sources/ExactKit/IOS/AgentNativeIOS.swift: if let w = vp.window, let container = vp.superview {",
         "host/apple/Sources/ExactKit/IOS/AgentNativeIOS.swift: pending.append(contentsOf: view.subviews)",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: at = current.superview",
-        "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: current = presenter?.declaredParent(of: v) ?? presenter?.listenerParent(of: v) ?? v.superview",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: f = cur.superview",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: if let owner = sv.superview as? NodeView, presenter.collections.animating.contains(owner.id) { presenter.collections.animationEnded(owner.id, dragging: true) }",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: let list = presenter.groupedLists?.scroller(for: v.id).flatMap { $0.superview === v ? $0 : nil }",
+        "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: let next = presenter?.declaredParent(of: v) ?? presenter?.listenerParent(of: v) ?? v.superview",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: let node = sv.superview as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: v = presenter.listenerParent(of: cur) ?? cur.superview",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: v.window === win, sv.window === win, sv.isScrollEnabled, list != nil ? list?.superview === v : v.scroll === sv else {",
@@ -1003,8 +1002,6 @@
         "host/apple/Sources/ExactKit/Mac/PresenceMac.swift: if let cell = view.superview as? TableRowCell, cell.row === view, let home = cell.feed?.home {",
         "host/apple/Sources/ExactKit/Mac/PresenterActionsMac.swift: ancestor = view.superview",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: ancestor = node.superview as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: for child in mounted where child.superview !== container {",
-        "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: for child in NodeView.structural(container.subviews) where !wanted.contains(ObjectIdentifier(child)) && !isLeaving(child) && !teardown.holds(child) {",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: for r in root.subviews {",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: guard let ancestor = containing.superview else { break }",
         "host/apple/Sources/ExactKit/Mac/PresenterMac.swift: guard let panel = ancestor, let parent = panel.superview else { continue }",
@@ -1166,7 +1163,7 @@
         "host/apple/Sources/ExactCore/Bridge.swift: func fieldEvent ( _ view : UInt32 , _ kind : UInt32 , _ payload : String , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func fireNativeTimer ( _ timer : NativeTimerWake , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func focus ( _ view : UInt32 , now : Double ) -> Batch",
-        "host/apple/Sources/ExactCore/Bridge.swift: func focusEvent ( _ view : UInt32 , entering : Bool , target : String , related : String ? , now : Double ) -> Batch",
+        "host/apple/Sources/ExactCore/Bridge.swift: func focusEvent ( _ view : UInt32 , entering : Bool , target : String , related : String ? , within : Bool , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func frame ( now : Double , wall : Double ? = nil , admitted : Bool = false ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func frameNavigation ( _ view : UInt32 , event : String , record : String , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func fulfillSurface ( _ ticket : UInt64 , kind : UInt32 , body : Data = Data ( ) , now : Double ) -> Batch",

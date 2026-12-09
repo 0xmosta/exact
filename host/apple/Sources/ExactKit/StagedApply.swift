@@ -134,6 +134,14 @@ final class StagePlan {
     }
     let publication = Publication()
     var tips: [NodeView] = [], cursorRects: [NodeView] = []
+    /// Offstage-prepared native button nodes awaiting `ControlHost.prepareNativeButton`
+    /// once mounted in the window with final frames and appearance, and the buttons built.
+    var preparedControls: [UInt32] = []
+    var controlCursor = 0
+    var preparedButtons: [UInt32: NativeButtonMac] = [:]
+    /// Prepared nodes carrying drag/drop handlers/props or `app-region` to register at `publish`.
+    var dragNodes: [NodeView] = []
+    var titleBarRegionNodes: [NodeView] = []
     /// Plain destroyed descendants under a plain retiring top, pulled out of
     /// `reveal.ops` during preparation so the reveal retires them in one pass
     /// without running every per-op batch scan over them.
@@ -153,7 +161,10 @@ final class StagePlan {
     #endif
     var frames: StageFrames?
     #if os(macOS)
-    var preparedAll: Bool { cursor == batch.ops.count && attachments.isEmpty && accessibilityCursor == madeOrder.count && retireScanDone }
+    var preparedAll: Bool {
+        cursor == batch.ops.count && attachments.isEmpty && controlCursor == preparedControls.count
+            && accessibilityCursor == madeOrder.count && retireScanDone
+    }
     #else
     var preparedAll: Bool { cursor == batch.ops.count && attachments.isEmpty && accessibilityCursor == madeOrder.count }
     #endif
@@ -165,24 +176,70 @@ final class StagePlan {
         let ops = batch.ops
         guard ops.count >= Self.minimumOps else { return nil }
         var kinds: [UInt32: String] = [:], destroyed = Set<UInt32>()
+        kinds.reserveCapacity(ops.count / 4)
+        destroyed.reserveCapacity(ops.count / 4)
         for op in ops {
             if op.op == .create { kinds[op.id] = op.kind } else if op.op == .destroy { destroyed.insert(op.id) }
         }
         var parent: [UInt32: UInt32] = [:], refused = Set<UInt32>(), touchedDestroyed = Set<UInt32>()
-        let structural = Self.restructured(ops, holds: holds)
+        parent.reserveCapacity(kinds.count)
+        let structural = Self.restructured(ops, created: kinds, holds: holds)
         var written: [UInt32: Set<String>] = [:], styles: [UInt32: NodeStyle] = [:]
         for op in ops {
-            if op.op != .destroy {
-                Self.collectDestroyedReferences(in: op, destroyed: destroyed, into: &touchedDestroyed)
+            if !destroyed.isEmpty, op.op != .destroy {
+                switch op.op {
+                case .create, .props, .style, .frame, .content, .rank, .fieldContent, .present:
+                    if destroyed.contains(op.id) { touchedDestroyed.insert(op.id) }
+                default:
+                    Self.collectDestroyedReferences(in: op, destroyed: destroyed, into: &touchedDestroyed)
+                }
             }
-            if op.op != .children, op.op != .roots, let id = op.nodeID { written[id, default: []].formUnion(Self.writes(op)) }
-            if op.op == .style, kinds[op.id] == nil { styles[op.id] = op.style }
-            let made = kinds[op.id] != nil
+            let kind = kinds[op.id]
+            let made = kind != nil
+            if !made, op.op != .children, op.op != .roots, let id = op.nodeID, !structural.contains(id) {
+                written[id, default: []].formUnion(Self.writes(op))
+            }
+            if op.op == .style, !made { styles[op.id] = op.style }
             switch op.op {
-            case .create: if !Self.plainKinds.contains(op.kind) { refused.insert(op.id) }
+            case .create:
+                if !Self.plainKinds.contains(op.kind) {
+                    #if os(macOS)
+                    if op.kind == "textarea" {
+                        if op.props["markup"] == "markdown" || op.props["hatch"] != nil { refused.insert(op.id) }
+                    } else if op.kind == "control" {
+                        let canStageButton = op.props["type"] == "button"
+                            && op.style["appearance"]?.string != "none"
+                            && op.props["hatch"] == nil
+                            && batch.controlReads?[op.id]?.face != nil
+                        if !canStageButton { refused.insert(op.id) }
+                    } else {
+                        refused.insert(op.id)
+                    }
+                    #else
+                    refused.insert(op.id)
+                    #endif
+                }
             case .children:
+                if kind == "control", !op.ids.isEmpty { refused.insert(op.id) }
                 for child in op.ids where kinds[child] != nil { parent[child] = op.id }
-            case .props, .style, .paragraph, .frame, .flow, .content, .rank: break
+            case .props:
+                #if os(macOS)
+                if kind == "textarea", op.props["markup"] == "markdown" || op.props["hatch"] != nil {
+                    refused.insert(op.id)
+                } else if kind == "control",
+                          op.clear.contains("type") || (op.props["type"] != nil && op.props["type"] != "button") || op.props["hatch"] != nil {
+                    refused.insert(op.id)
+                }
+                #endif
+            case .style:
+                #if os(macOS)
+                if kind == "control", op.style["appearance"]?.string == "none" { refused.insert(op.id) }
+                #endif
+            case .paragraph, .frame, .flow, .content, .rank: break
+            case .fieldContent:
+                #if !os(macOS)
+                if made { refused.insert(op.id) }
+                #endif
             default: if made { refused.insert(op.id) }
             }
         }
@@ -263,12 +320,15 @@ extension StagePlan {
     /// moved, and one another parent takes is. Both what a staged batch
     /// leaves alone (`disjoint`) and what a waiting one does
     /// (`BatchFootprint`) are read from it.
-    static func restructured(_ ops: [BatchOp], holds: (UInt32, UInt32) -> Bool) -> Set<UInt32> {
+    static func restructured(_ ops: [BatchOp], created: [UInt32: String]? = nil, holds: (UInt32, UInt32) -> Bool) -> Set<UInt32> {
         var out = Set<UInt32>()
+        out.reserveCapacity(ops.count / 2)
         for op in ops {
             switch op.op {
             case .create, .destroy: out.insert(op.id)
-            case .children: out.insert(op.id); out.formUnion(op.ids.filter { !holds(op.id, $0) })
+            case .children:
+                out.insert(op.id)
+                for child in op.ids where created?[child] == nil && !holds(op.id, child) { out.insert(child) }
             case .roots: out.formUnion(op.ids)
             case .renew, .exit, .flight, .land, .reorder: if let id = op.nodeID { out.insert(id) }; out.formUnion(op.ids)
             default: break
@@ -452,11 +512,15 @@ extension ExactSession {
         followRunner(batch, shown: false)
         if stagesAtOnce { finishStage(); return true }
         // Motion its commits began on its nodes starts at the reveal; what already runs runs on (LLP 1003.001).
-        runtime.unshown(Array(plan.structural.union(plan.written.keys)))
+        var unshown = Array(plan.structural)
+        if !plan.written.isEmpty {
+            unshown.reserveCapacity(unshown.count + plan.written.count)
+            for id in plan.written.keys where !plan.structural.contains(id) { unshown.append(id) }
+        }
+        runtime.unshown(unshown)
         let frames = StageFrames(self)
         plan.frames = frames
         frames.start()
-        stepStage()
         return true
     }
 

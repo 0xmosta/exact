@@ -540,5 +540,27 @@ final class TextRasterMacTests: XCTestCase {
         XCTAssertEqual(RegionTextExecutor.queue.operationCount, queued, "cache hits submit no worker jobs")
         XCTAssertGreaterThan(scroll.contentView.bounds.minY, 0)
     }
+
+    func testSmallPlainSDRTextSkipsParagraphSpecWhileHDRTextComputesHeadroom() throws {
+        let p = fixture()
+        let node = try XCTUnwrap(p.views[2])
+        node.dropTextRaster()
+        node.invalidateText()
+        node.frame.size = CGSize(width: 20, height: 20)
+        XCTAssertNil(node.cachedTextSpec)
+        XCTAssertTrue(node.textIsSmall)
+        XCTAssertFalse(node.wantsUpdateLayer)
+        XCTAssertNil(node.cachedTextSpec, "plain SDR textIsSmall skips building paragraphSpec()")
+
+        // Applying an HDR wide color clears cached headroom and promotes the label out of textIsSmall.
+        p.apply(wireBatch([[
+            "op": "style", "id": 2,
+            "style": ["text_color": ["c": [255.0, 255.0, 255.0, 255.0],
+                                     "cs": [["s": "srgb-linear", "v": [2.0, 2.0, 2.0, 1.0]]]]],
+        ]]))
+        XCTAssertGreaterThan(node.paragraphHeadroom(drawing: true), 1)
+        XCTAssertFalse(node.textIsSmall)
+        XCTAssertTrue(node.canRasterText)
+    }
 }
 #endif

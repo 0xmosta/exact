@@ -304,7 +304,7 @@ extension NodeView {
         // does, and a `line-clamp`'s last line is made again from the range
         // it broke at (`LineGeometry.clamped`), as on iOS (873cec46e): a
         // clamped or ellipsized label no longer paints on the main thread.
-        guard kind == "text", isParagraph, flowShapes.isEmpty, columnRecord == nil, !hasBoxPaint, !Capture.capturing, backgroundClip != "text",
+        guard kind == "text", isParagraph, flowShapes.isEmpty, columnRecord == nil, !hasBoxPaint, !Capture.capturing, !hasBackgroundClipText,
               bounds.width > 0, bounds.height > 0, bounds.height <= TextRasterizer.maxHeight,
               window != nil, readerParagraph == nil, let presenter else { return false }
         // Canvas snapshots must share our surfaces, not AppKit's backing
@@ -331,10 +331,17 @@ extension NodeView {
     /// measured on. The answer follows the parents each node was mounted
     /// under to the first list, and holds until the next epoch.
     var inKeptRow: Bool {
+        guard presenter?.hasRenewedLists == true else { return false }
         if let kept = keptRowCache, kept.epoch == NodeView.mountEpoch { return kept.kept }
-        var kept = false, node = self, seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+        var kept = false, node = self, steps = 0
+        var seen: Set<ObjectIdentifier>?
         // A stale parent can name a descendant: the walk ends where it began.
-        while let parent = node.mountParent, seen.insert(ObjectIdentifier(parent)).inserted {
+        while let parent = node.mountParent {
+            steps += 1
+            if steps > 16 {
+                if seen == nil { seen = [ObjectIdentifier(self), ObjectIdentifier(node)] }
+                if seen!.insert(ObjectIdentifier(parent)).inserted == false { break }
+            }
             if parent.kind == "list" {
                 kept = node.renewals > 0 && presenter?.collections.owns(parent.id) == true
                 break

@@ -295,8 +295,24 @@ extension NodeView {
 
     private static let drawnColorKeys = ["background_color", "border_color_top", "border_color_right", "border_color_bottom", "border_color_left"]
 
+    /// Whether any style or inline run on this paragraph can carry wide-gamut
+    /// or HDR channels (`Spec.headroom`), avoiding `paragraphSpec()` for plain
+    /// SDR text when AppKit queries `wantsUpdateLayer`.
+    private var mayHaveTextHeadroom: Bool {
+        if style["text_color"]?.isWideColor == true { return true }
+        if style["text_shadow"] != nil || style["text_stroke_color"] != nil { return true }
+        if props["markup"] == "markdown" { return true }
+        return !inlineText.isEmpty
+    }
+
     func paragraphHeadroom(drawing: Bool) -> Float {
         if let h = cachedTextHeadroom { return h }
+        guard mayHaveTextHeadroom else {
+            #if os(macOS)
+            cachedTextHeadroom = 0
+            #endif
+            return 0
+        }
         // Outside a draw only an already-made spec counts, so a paragraph's spec stays lazy.
         guard let spec = drawing ? paragraphSpec() : cachedTextSpec else { return 0 }
         let h = spec.headroom

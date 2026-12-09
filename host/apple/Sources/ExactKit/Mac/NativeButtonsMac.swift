@@ -270,7 +270,7 @@ final class NativeButtonMac: NSButton {
     // `autofocus` gives it whatever Keyboard Navigation says, and is a Tab
     // stop as that setting has an `NSButton` (`NodeView.tabStop`).
     override var acceptsFirstResponder: Bool {
-        guard let owner else { return false }
+        guard let owner, !owner.held else { return false }
         return !refusesFirstResponder && isEnabled && !owner.formDisabled && !owner.inert
             && !isHiddenOrHasHiddenAncestor && !owner.cssVisibilityHidden
     }
@@ -315,7 +315,7 @@ final class NativeButtonMac: NSButton {
     /// flash included. No press moves the focus (`activateNative`).
     func pressAsDefault() { performClick(nil) }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard written?.interactive != false else { return nil }
+        guard owner?.held != true, written?.interactive != false else { return nil }
         return super.hitTest(point)
     }
     /// The click that brings its window forward is AppKit's to answer: true
@@ -526,13 +526,52 @@ extension ControlHost {
         button.owner?.activateNative(mouse: button.takePendingClick())
     }
 
+    /// Builds, configures, and mounts a native button offstage during staged
+    /// preparation (`StagingMac`), leaving `controls`/`kinds`/`faces`, tooltips,
+    /// and glass-group registration untouched until `adoptPreparedButton`.
+    func prepareNativeButton(_ owner: NodeView, faceData: Data) -> NativeButtonMac {
+        let button = makeNativeButton(owner) as! NativeButtonMac
+        button.target = self
+        button.action = #selector(nativePressed(_:))
+        button.tag = Int(owner.id)
+        let mount = owner.controlMount
+        mount.addSubview(button)
+        button.isHidden = owner.cssVisibilityHidden
+        let ring: NSFocusRingType = owner.outlineNone ? .none : .default
+        if button.focusRingType != ring { button.focusRingType = ring; button.noteFocusRingMaskChanged() }
+        let accent = owner.cgColor("accent_color").flatMap(NSColor.init(cgColor:))
+        let face = ButtonFace(json: faceData)
+        configureNative(button, owner, accent: accent, face: face, deferLiveEffects: true)
+        let box = owner.bounds
+        let frame = button.frame(forAlignmentRect: box)
+        if button.frame != frame { button.frame = frame }
+        ButtonConfigurationMac.corners(face, to: button, size: box.size)
+        return button
+    }
+
+    /// Transfers an offstage-prepared native button into the live control table
+    /// at the reveal (`Presenter.publish`).
+    func adoptPreparedButton(_ button: NativeButtonMac, for owner: NodeView) {
+        controls.removeValue(forKey: owner.id)?.removeFromSuperview()
+        controls[owner.id] = button
+        kinds[owner.id] = "button"
+        if let face = button.written?.face, !face.known {
+            presenter.session?.log("buttonStyle `\(face.style ?? "")` is not a button style; drawing bordered")
+        }
+        if let toolTip = button.written?.toolTip, button.toolTip != toolTip { button.toolTip = toolTip }
+        if button.isGlass { owner.syncGlassSlot() }
+    }
+
     /// Its look, face, accent, enabled state and accessibility, written only
     /// when one of them changes. The enabled state is written only when the
     /// author's `disabled` changes, so a hatch's `isEnabled` holds through a
     /// redraw; a new button has none and is enabled.
     func configureNative(_ button: NativeButtonMac, _ owner: NodeView, accent: NSColor?) {
+        configureNative(button, owner, accent: accent, face: self.face(owner.id), deferLiveEffects: false)
+    }
+
+    private func configureNative(_ button: NativeButtonMac, _ owner: NodeView, accent: NSColor?, face: ButtonFace, deferLiveEffects: Bool) {
         defer { button.written?.active.present(on: owner, down: button.isEnabled && button.cell?.isHighlighted == true, motion: &button.activeMotion) }
-        let face = self.face(owner.id)
         // A destructive button is the destructive role AppKit draws (`hasDestructiveAction`), in the platform's red as
         // a hand-built pane's is: the accent it only inherits leaves it red, as on iOS, and an accent written on the
         // button itself wins over the red (LLP 1116.008; LLP 1115: what the author writes wins).
@@ -551,7 +590,7 @@ extension ControlHost {
             toolTip: owner.props["title"] ?? (face.title == nil ? owner.authoredLabel : nil))
         guard button.written != written else { return }
         let previous = button.written
-        if !face.known, previous?.face.style != face.style {
+        if !deferLiveEffects, !face.known, previous?.face.style != face.style {
             presenter.session?.log("buttonStyle `\(face.style ?? "")` is not a button style; drawing bordered")
         }
         let redraw = previous.map { !$0.draws(as: written) } ?? true
@@ -565,19 +604,19 @@ extension ControlHost {
             button.drawn = look
             if button.isGlass != glass {
                 button.isGlass = glass
-                owner.syncGlassSlot()
+                if !deferLiveEffects { owner.syncGlassSlot() }
             }
         }
         button.applyActiveState()
         button.setAccessibilityLabel(written.label)
         button.setAccessibilityIdentifier(written.testId)
-        if button.toolTip != written.toolTip { button.toolTip = written.toolTip }
+        if !deferLiveEffects, button.toolTip != written.toolTip { button.toolTip = written.toolTip }
         button.setAccessibilitySelected(written.selected)
         // A menu's row is AppKit's menu item, as a custom button's is (`NodeView.buttonRole`).
         button.setAccessibilityToggle(written.pressed, else: written.role)
         // A `radio` is AXRadioButton, its value whether it is checked (a radio group's segment kept as authored).
         if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.state) }
-        if let previous, previous.expanded != written.expanded {
+        if !deferLiveEffects, let previous, previous.expanded != written.expanded {
             NodeView.postAccessibility(button.exposedAccessibilityElement, .valueChanged)
         }
     }

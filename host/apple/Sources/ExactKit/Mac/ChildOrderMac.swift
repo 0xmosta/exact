@@ -2,6 +2,43 @@
 import AppKit
 
 extension Presenter {
+    /// Syncs `container`'s node children to `mounted` and orders `want`, inserting
+    /// newly mounted views at their target sibling slot so `orderChildren` avoids
+    /// invoking AppKit `sortSubviews` across an already-ordered container.
+    func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, under parent: NodeView? = nil, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
+        let wanted = Set(want.map { ObjectIdentifier($0) })
+        for node in NodeView.structural(container.subviews) where !wanted.contains(ObjectIdentifier(node)) && !isLeaving(node) && !teardown.holds(node) {
+            guard leaving?.contains(node.id) != true else { continue }
+            reparented.insert(node.id)
+            node.removeFromSuperview()
+        }
+        func mountedView(for node: NodeView) -> NSView? {
+            if node.superview === container { return node }
+            if let slot = flightHost.slot(of: node), slot.superview === container { return slot }
+            return nil
+        }
+        var lastInContainer: NSView?
+        for (index, child) in mounted.enumerated() {
+            if let existing = mountedView(for: child) {
+                lastInContainer = existing
+                continue
+            }
+            reparented.insert(child.id)
+            child.rejoinUnderHold()
+            child.prepareToMount(under: parent)
+            if let prev = lastInContainer {
+                container.addSubview(child, positioned: .above, relativeTo: prev)
+            } else if let next = mounted[(index + 1)...].lazy.compactMap(mountedView(for:)).first {
+                container.addSubview(child, positioned: .below, relativeTo: next)
+            } else {
+                container.addSubview(child)
+            }
+            lastInContainer = child
+            regrid(child)
+        }
+        orderChildren(want, in: container, leaving: leaving)
+    }
+
     package func orderChildren(_ children: [NodeView], in container: NSView, leaving: Set<UInt32>? = nil) {
         // Detaching a retained child clears AppKit's first responder. Sort
         // in place; a flight's slot stands for its lifted child (LLP 1013.000).

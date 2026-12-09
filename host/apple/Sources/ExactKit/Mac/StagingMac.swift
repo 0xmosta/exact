@@ -49,6 +49,7 @@ extension Presenter {
                 views[id] = v
                 plan.made[id] = v
                 plan.madeOrder.append(id)
+                if v.isNativeButton { plan.preparedControls.append(id) }
                 elements.created(v)
                 if let parent = plan.tops[id], let above = views[parent] {
                     v.holdOffstage()
@@ -71,6 +72,8 @@ extension Presenter {
             case .frame:
                 guard let v = views[id] else { continue }
                 applyFrame(v, NSRect(x: op.x, y: op.y, width: op.w, height: op.h))
+            case .fieldContent:
+                views[id]?.applyFieldContent(op)
             case .flow: views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
             case .content:
                 guard let v = views[id] else { continue }
@@ -106,6 +109,14 @@ extension Presenter {
             plan.attachments.removeFirst()
             plan.attachedChildren = 0
         }
+        while plan.controlCursor < plan.preparedControls.count {
+            if CACurrentMediaTime() >= deadline { return }
+            let id = plan.preparedControls[plan.controlCursor]
+            plan.controlCursor += 1
+            guard let node = plan.made[id], node.isNativeButton,
+                  let faceData = plan.batch.controlReads?[id]?.face else { continue }
+            plan.preparedButtons[id] = controls.prepareNativeButton(node, faceData: faceData)
+        }
         while plan.accessibilityCursor < plan.madeOrder.count {
             if plan.accessibilityCursor & 15 == 15, CACurrentMediaTime() >= deadline { return }
             let id = plan.madeOrder[plan.accessibilityCursor]
@@ -115,6 +126,8 @@ extension Presenter {
             inputGates.prepared(node)
             if node.props["title"] != nil || node.isButton { plan.tips.append(node) }
             if node.hasCursorRects { plan.cursorRects.append(node) }
+            if DragDestinationIndex.hasDragMetadata(node) { plan.dragNodes.append(node) }
+            if node.style["app_region"] != nil { plan.titleBarRegionNodes.append(node) }
         }
         prepareRetireScan(plan, until: deadline)
     }
@@ -267,7 +280,15 @@ extension Presenter {
     /// tooltips, cursor rectangles and after-batch work it held back.
     func publish(_ plan: StagePlan) {
         plan.publication.committed = true
-        for view in plan.made.values { titleBarRegions.note(view) }
+        for view in plan.titleBarRegionNodes { titleBarRegions.note(view) }
+        for view in plan.dragNodes { dragIndex.note(view) }
+        if !plan.preparedButtons.isEmpty {
+            for (id, button) in plan.preparedButtons {
+                guard let owner = views[id] else { button.owner = nil; button.removeFromSuperview(); continue }
+                controls.adoptPreparedButton(button, for: owner)
+            }
+            plan.preparedButtons.removeAll()
+        }
         for view in plan.tips { settleTip(view) }
         for view in plan.cursorRects { view.window?.invalidateCursorRects(for: view) }
         afterBatchWork.append(contentsOf: plan.afterReveal)
@@ -285,6 +306,12 @@ extension Presenter {
     func abandon(_ plan: StagePlan?) {
         teardown.finish()
         guard let plan else { return }
+        for button in plan.preparedButtons.values {
+            button.owner = nil
+            button.removeFromSuperview()
+        }
+        plan.preparedButtons.removeAll()
+        chrome.forget(all: Set(plan.made.keys))
         for id in plan.madeOrder {
             guard let v = plan.made[id] else { continue }
             elements.destroyed(id)
@@ -432,7 +459,7 @@ extension NodeView {
     /// (`inKeptRow`), and a paragraph's layer state.
     func prepareToMount(under parent: NodeView? = nil) {
         mountParent = parent
-        NodeView.mountEpoch &+= 1
+        if presenter?.hasRenewedLists == true { NodeView.mountEpoch &+= 1 }
         guard kind == "text" else { return }
         wantsLayer = true
         applyShadow()

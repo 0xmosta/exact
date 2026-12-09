@@ -39,14 +39,42 @@ extension NodeView {
     // A subtree a staged batch prepares, or has taken down and not yet
     // removed, is held: in the window, outside the committed tree.
 
+    /// Visits each node box among `views` that a reader of the committed tree
+    /// finds without allocating an intermediate array.
+    package static func forEachCommitted(_ views: [PlatformView], reader: NodeView? = nil, _ body: (NodeView) -> Void) {
+        guard !views.isEmpty else { return }
+        let insideHeld = reader?.held == true
+        for view in views {
+            if let node = view as? NodeView, insideHeld || !node.held { body(node) }
+        }
+    }
     /// The node boxes among `views` that a reader of the committed tree
     /// finds. `reader`, a box in a held subtree, finds its own subtree.
     package static func committed(_ views: [PlatformView], reader: NodeView? = nil) -> [NodeView] {
-        let insideHeld = reader?.held == true
-        return views.compactMap { ($0 as? NodeView).flatMap { $0.held && !insideHeld ? nil : $0 } }
+        guard !views.isEmpty else { return [] }
+        var out: [NodeView] = []
+        forEachCommitted(views, reader: reader) { out.append($0) }
+        return out
     }
     /// Every node box among `views`, held or not.
     static func structural(_ views: [PlatformView]) -> [NodeView] { views.compactMap { $0 as? NodeView } }
+    /// Whether `childNodes` can be non-empty without allocating a child array.
+    package var mayHaveChildNodes: Bool {
+        #if os(macOS)
+        if props["semanticTag"] == "tr", presenter?.dataTables.children(of: self) != nil { return true }
+        #endif
+        return !container.subviews.isEmpty
+    }
+    /// Visits each child box a reader of this box finds without allocating an array.
+    package func forEachChildNode(_ body: (NodeView) -> Void) {
+        #if os(macOS)
+        if props["semanticTag"] == "tr", let cells = presenter?.dataTables.children(of: self) {
+            for cell in cells { body(cell) }
+            return
+        }
+        #endif
+        Self.forEachCommitted(container.subviews, reader: self, body)
+    }
     /// The children a reader of this box finds (`committed`).
     package var childNodes: [NodeView] {
         #if os(macOS)

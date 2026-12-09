@@ -843,6 +843,10 @@ extension Presenter {
     /// name is read from content.
     func prepareAccessibility(_ node: NodeView) -> Bool {
         guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
+        #if os(macOS)
+        // A prepared native button joins `controls.controls` at the reveal, where its form accessibility targets it.
+        guard !node.isNativeButton else { return false }
+        #endif
         guard !node.usesButtonName else { return false }
         node.applyFormAccessibility()
         return true
@@ -869,21 +873,32 @@ extension Presenter {
                 if !extra.isEmpty { ids.formUnion(extra) }
             }
             if !disabledRoots.isEmpty {
-                for node in views.values {
-                    #if os(macOS)
-                    var ancestor: NSView? = node
-                    #else
-                    var ancestor: UIView? = node
-                    #endif
-                    while let view = ancestor {
-                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { ids.insert(node.id); break }
-                        #if os(macOS)
-                        ancestor = menus.parent(of: view)
-                        #else
-                        ancestor = accessibilityParent(of: view)
-                        #endif
+                #if os(macOS)
+                var stack: [NodeView] = disabledRoots.compactMap { views[$0] }
+                var visited = Set(stack.map(ObjectIdentifier.init))
+                while let node = stack.popLast() {
+                    ids.insert(node.id)
+                    node.forEachChildNode { child in
+                        if visited.insert(ObjectIdentifier(child)).inserted { stack.append(child) }
+                    }
+                    for popover in menus.hostedPopovers(under: node.container) where visited.insert(ObjectIdentifier(popover)).inserted {
+                        stack.append(popover)
+                    }
+                    if node.container !== node {
+                        for popover in menus.hostedPopovers(under: node) where visited.insert(ObjectIdentifier(popover)).inserted {
+                            stack.append(popover)
+                        }
                     }
                 }
+                #else
+                for node in views.values {
+                    var ancestor: UIView? = node
+                    while let view = ancestor {
+                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { ids.insert(node.id); break }
+                        ancestor = accessibilityParent(of: view)
+                    }
+                }
+                #endif
             }
             nodes = ids.compactMap { views[$0] }.sorted { $0.id < $1.id }
         } else {

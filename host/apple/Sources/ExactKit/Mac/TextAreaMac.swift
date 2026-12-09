@@ -65,9 +65,23 @@ package final class TextArea: NSTextView {
     package var hoveredAtom: Int?
     var atomHover: (AnyObject, NSTrackingArea)?
     // A pill or task box is its element where assistive technology points (`atomElement(atScreen:)`).
-    package override func accessibilityHitTest(_ point: NSPoint) -> Any? { atomElement(atScreen: point) ?? super.accessibilityHitTest(point) }
+    package override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard owner?.held != true else { return nil }
+        return atomElement(atScreen: point) ?? super.accessibilityHitTest(point)
+    }
     // A press on a pill or task box goes to `AtomCatcher`; the arrow over one, as over a token.
-    package override func hitTest(_ point: NSPoint) -> NSView? { atomHit(point) ?? super.hitTest(point) }
+    package override func hitTest(_ point: NSPoint) -> NSView? {
+        guard owner?.held != true else { return nil }
+        return atomHit(point) ?? super.hitTest(point)
+    }
+    package override var acceptsFirstResponder: Bool {
+        guard owner?.held != true else { return false }
+        return super.acceptsFirstResponder
+    }
+    package override var canBecomeKeyView: Bool {
+        guard owner?.held != true else { return false }
+        return super.canBecomeKeyView
+    }
     package override func resetCursorRects() { super.resetCursorRects(); addAtomCursorRects() }
     // Attachments are pictures drawn for one appearance: drawn again for another.
     package override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); if markup != nil { owner?.restyleMarkup() } }

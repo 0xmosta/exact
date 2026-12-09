@@ -516,6 +516,9 @@ extension NodeView {
             let scrolls = child.scroll != nil
             #endif
             guard !scrolls else { continue }
+            #if os(macOS)
+            guard child.mayHaveChildNodes else { continue }
+            #endif
             let childClips: [LocalClip]
             if !child.overflowClips {
                 childClips = clips
@@ -533,9 +536,8 @@ extension NodeView {
             if let flat = presenter?.flats.documentOverflow(of: child, project: { projectClipped($0, from: child, through: childClips) }) {
                 reach = reach.union(flat)
             }
-            #endif
             let fastOrigin: CGPoint? = (!carried && child.container === child && child.semanticTag != "tr" && laid.origin == .zero) ? knownOrigin : nil
-            for next in child.childNodes {
+            child.forEachChildNode { next in
                 let nextCarried = carried || next.transformsLocally
                 let nextOrigin: CGPoint?
                 if !nextCarried, let base = fastOrigin, next.bounds.origin == .zero, Self.isTranslationStep(next, matchingFlip: matchFlip) {
@@ -545,6 +547,28 @@ extension NodeView {
                 }
                 below.append((next, nextCarried, childClips, nextOrigin))
             }
+            #else
+            let fastOrigin: CGPoint? = (!carried && child.container === child && child.semanticTag != "tr" && laid.origin == .zero) ? knownOrigin : nil
+            child.forEachChildNode { next in
+                let nextCarried = carried || next.transformsLocally
+                let nextOrigin: CGPoint?
+                if !nextCarried, let base = fastOrigin, matchFlip {
+                    let nb = next.bounds, nf = next.frame
+                    if nb.origin == .zero, nb.size == nf.size,
+                       next.frameRotation == 0, next.boundsRotation == 0,
+                       next.layer.map({ CATransform3DIsIdentity($0.sublayerTransform) }) ?? true {
+                        let origin = (!next.hasFrameOutset && next.presenter?.ownerTerms.isCoverDirty(next.id) != true)
+                            ? nf.origin : next.placedFrame.origin
+                        nextOrigin = CGPoint(x: base.x + origin.x, y: base.y + origin.y)
+                    } else {
+                        nextOrigin = nil
+                    }
+                } else {
+                    nextOrigin = nil
+                }
+                below.append((next, nextCarried, childClips, nextOrigin))
+            }
+            #endif
         }
         return reach
     }

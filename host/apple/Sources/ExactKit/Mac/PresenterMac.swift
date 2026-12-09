@@ -37,6 +37,8 @@ package final class Presenter {
     var planDragTypes: [String]?
     /// Each node's `dropAccept` and `dropReject` as last logged, so that a bound refusal is logged once per change (LLP 1094.002 D2)
     var loggedDropRuleProps: [UInt32: (String?, String?)] = [:]
+    var dragIndex = DragDestinationIndex()
+    var hasRenewedLists = false
     package var views: [UInt32: NodeView] = [:]
     /// The page viewport's programmatic element reveal, while AppKit owns its interpolation.
     var pageElementAnimation: UUID?
@@ -55,6 +57,7 @@ package final class Presenter {
     /// A view's props were written (`NodeView.props`' own observer).
     func propsChanged(_ view: NodeView) {
         chrome.note(view.id, props: view.props)
+        if !view.held { dragIndex.note(view) }
         AriaCarriers.note(view, of: self)
         if view.disabled { view.showFieldFocus(false) }
         view.syncDisabledLook()
@@ -542,11 +545,12 @@ package final class Presenter {
     }
 
     /// After a batch: paint what is visible now, admit the rest over frames.
-    private func batchApplied(revealed: Bool) {
+    private func batchApplied(revealed: Bool, skipText: Bool = false) {
         // Mounting and layout already spent this frame's main-thread time.
         // Keep visible pixels urgent; prepare offscreen text in a later slice.
         // A reveal's text drew while it was prepared: all of it waits for the slice.
-        if revealed { textPending = true; startPump() } else if refreshVisibleText(limit: 0) { textPending = true; startPump() }
+        if revealed { textPending = true; startPump() }
+        else if !skipText, refreshVisibleText(limit: 0) { textPending = true; startPump() }
     }
 
     /// A worker freed a slot or supplied pixels, or a display pass found both
@@ -843,7 +847,7 @@ package final class Presenter {
         let gone = views.removeValue(forKey: id)
         if let gone { ScrollportBars.forget(gone, in: self) }
         ownerTerms.forget(id)
-        if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
+        if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id); dragIndex.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
         webNodes.remove(id)
@@ -1126,7 +1130,7 @@ package final class Presenter {
                 let later = afterBatchWork
                 afterBatchWork = []
                 later.forEach { $0() }
-                batchApplied(revealed: revealedStage)
+                batchApplied(revealed: revealedStage, skipText: keepFit && textViewportIndex != nil)
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 ShadowStand.followAll()
@@ -1262,7 +1266,7 @@ package final class Presenter {
         if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
-        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone); titleBarRegions.forget(all: gone) }
+        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); dragIndex.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone); titleBarRegions.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
@@ -1364,6 +1368,7 @@ package final class Presenter {
     }
     private func register(_ v: NodeView) {
         views[v.id] = v
+        dragIndex.note(v)
         titleBarRegions.note(v)
         elements.created(v)
         if v.kind == "list" { listViews[v.id] = v }
@@ -1382,23 +1387,6 @@ package final class Presenter {
         dataTables.children(id, want)
         let mounted = want.filter { !dialogs.owns($0) && !menus.owns($0) && !blocks.owns($0) && !tables.owns($0, in: id) && ($0.superview as? DataTableCell)?.home !== parent && !flightHost.isFlying($0) }
         placeChildren(want, mounted: mounted, in: container, under: parent, reparented: &reparented, leaving: leaving)
-    }
-
-    private func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, under parent: NodeView? = nil, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
-        let wanted = Set(want.map { ObjectIdentifier($0) })
-        for child in NodeView.structural(container.subviews) where !wanted.contains(ObjectIdentifier(child)) && !isLeaving(child) && !teardown.holds(child) {
-            guard let node = child as? NodeView, leaving?.contains(node.id) != true else { continue }
-            reparented.insert(node.id)
-            child.removeFromSuperview()
-        }
-        for child in mounted where child.superview !== container {
-            reparented.insert(child.id)
-            child.rejoinUnderHold()
-            child.prepareToMount(under: parent)
-            container.addSubview(child)
-            regrid(child)
-        }
-        orderChildren(want, in: container, leaving: leaving)
     }
 
     private static let accessibilityOps: Set<BatchOp.Kind> = [.create, .props, .style, .children, .paragraph, .flow, .frame, .fieldContent]

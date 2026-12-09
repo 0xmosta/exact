@@ -577,8 +577,10 @@ extension NodeView {
         let wanted = types ?? (presenter?.registeredDragTypes.isEmpty == false ? presenter!.registeredDragTypes : FileDrag.baseTypes)
         if wants, !clipped {
             if registeredDraggedTypes != wanted { registerForDraggedTypes(wanted) }
+            presenter?.dragIndex.registeredNodes.insert(id)
         } else if !registeredDraggedTypes.isEmpty {
             unregisterDraggedTypes()
+            presenter?.dragIndex.registeredNodes.remove(id)
         }
     }
 

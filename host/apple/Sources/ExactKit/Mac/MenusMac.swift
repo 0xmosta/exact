@@ -506,6 +506,11 @@ package final class MenuHost: NSObject {
     func authoredParent(of view: NSView) -> NSView? {
         entries.first(where: { $0.popover === view && $0.menu == nil })?.parent
     }
+    /// Open popovers whose authored parent is `parent`, for downward accessibility walks.
+    func hostedPopovers(under parent: NSView) -> [NodeView] {
+        guard !entries.isEmpty else { return [] }
+        return entries.compactMap { $0.menu == nil && $0.parent === parent ? $0.popover : nil }
+    }
     private func ancestors(of view: NSView) -> UnfoldFirstSequence<NSView> {
         sequence(first: view, next: { self.parent(of: $0) })
     }
