@@ -7922,34 +7922,35 @@ tag, text directly in a table, a table inside a paragraph, a second `body`,
 text after the body), CDATA, `svg`, `math`, `noscript` and a named character
 reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
-`ClipboardItem.supports("text/html")` as false, and that bake reports
-`supports("image/png")` as false on every host.
+`ClipboardItem.supports("text/html")` as false; `supports("image/png")` is true
+on every target that writes (`macos`, `ios`, `web`, `android`, `windows`) and in
+a targetless development bake.
 
-Android does not write `image/png` or data given as a promise yet
-(expo/exact#1588). A `write` that names `image/png` rejects with
-`NotAllowedError` ("Type image/png not supported on write."), also when its
-data is a promise, and one that gives a promise for text rejects with
-`NotSupportedError`. Both reject when `write` is called, before it takes its
-place, so an earlier write still waiting is not superseded, and nothing is
-awaited. Types are checked across the whole call first, then promises, then
-sizes. `@exact/clipboard` exports `writeSupport()` and its synchronous form
-`writeSupportSync()`, which answer what a write may hold: `{ types, promised }`.
-The synchronous form answers only inside a data answer, on a native host that
-installs a synchronous call (Android, and Apple with an app module); elsewhere
-it throws. A build for one target answers the question when it is built.
-A development build that serves several hosts asks `writeSupportSync()` when
-`write` is called. In a browser, or where the host installs no synchronous
-call (Windows, Linux: the call fails with "NotSupportedError: no app native
-module is installed for native.call"), it refuses nothing. Where it cannot
-ask for any other reason (outside an answer, in background work) or the
-answer is an error, it refuses what Android refuses: promised data and
-`image/png`. On Windows a build for Windows refuses `text/html` by type,
-before its size is checked; a development build serving several hosts lets
-the binding check the size first, and the Windows host then refuses the type. In
-a build for tvOS or Linux, where the package writes nothing, the binding
-checks no types or promises: a `write` within the size bounds rejects
-`NotSupportedError`, as before, and one over them still rejects `DataError`
-before it is sent. A web page whose Trusted
+Android writes `text/plain`, sanitized `text/html`, and sanitized `image/png`
+(served read-only through the host's unexported `Files` provider from a bounded
+8-file / 128 MiB cache in `cacheDir/exact.clipboard`, evicted oldest-first after
+a new image write succeeds; agent sessions keep private images in
+`cacheDir/exact.clipboard.session`). Android does not write data given as a
+promise yet (expo/exact#1588 part 2). A `write` that gives a promise rejects with
+`NotSupportedError` when `write` is called, before it takes its place, so an
+earlier write still waiting is not superseded, and nothing is awaited. Types are
+checked across the whole call first, then promises, then sizes. `@exact/clipboard`
+exports `writeSupport()` and its synchronous form `writeSupportSync()`, which
+answer what a write may hold: `{ types, promised }`. The synchronous form answers
+only inside a data answer, on a native host that installs a synchronous call
+(Android, and Apple with an app module); elsewhere it throws. A build for one
+target answers the question when it is built. A development build that serves
+several hosts asks `writeSupportSync()` when `write` is called. In a browser, or
+where the host installs no synchronous call (Windows, Linux: the call fails with
+"NotSupportedError: no app native module is installed for native.call"), it
+refuses nothing. Where it cannot ask for any other reason (outside an answer, in
+background work) or the answer is an error, it refuses what Android refuses:
+promised data. On Windows a build for Windows refuses `text/html` by type, before
+its size is checked; a development build serving several hosts lets the binding
+check the size first, and the Windows host then refuses the type. In a build for
+tvOS or Linux, where the package writes nothing, the binding checks no types or
+promises: a `write` within the size bounds rejects `NotSupportedError`, as before,
+and one over them still rejects `DataError` before it is sent. A web page whose Trusted
 Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
 to write HTML. Rust struct literals can omit unused clipboard item fields
 with `..Default::default()`.

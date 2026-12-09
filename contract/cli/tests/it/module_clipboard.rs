@@ -571,7 +571,7 @@ fn asked(r: &Runner<Source>) -> Json {
 /// agent's route on Android and every other host, bound or not, answer from the substitute's table.
 #[test]
 fn write_support_is_asked_natively_only_on_a_bound_android_host() {
-    let android = json!({ "types": ["text/plain", "text/html"], "promised": false });
+    let android = json!({ "types": ["text/plain", "text/html", "image/png"], "promised": false });
     let everything = json!({ "types": ["text/plain", "text/html", "image/png"], "promised": true });
     let (_a, r) = sync_runner("ws-unbound", "android", false, false, Some(native_answer()));
     assert_eq!(asked(&r), android);

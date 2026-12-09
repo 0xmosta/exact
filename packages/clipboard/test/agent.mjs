@@ -22,24 +22,17 @@ const texts = async (s) => {
   const text = (n) => n.props?.text ?? n.children.map((c) => text(byId.get(c))).join('');
   return Object.fromEntries(nodes.filter((n) => n.props?.testId).map((n) => [n.props.testId, text(n)]));
 };
-/** What Android answers where it differs from the other hosts: the image writes it does not make yet
- * (expo/exact#1588). */
-const PNG_REFUSED = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.';
+/** What Android answers where it differs from the other hosts: promised data waits for expo/exact#1588 part 2. */
 const PROMISE_REFUSED = 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet';
 /** Kinds only Android answers at once, typed into the fixture's kind input: what each answers. */
 const ANDROID_ONLY = [
   // A promise that never settles is refused when `write` is called, not awaited.
   ['promise-never', PROMISE_REFUSED],
-  // A path outside the app's `fs.read` lines meets the type refusal, never admission.
-  ['png-ungranted', PNG_REFUSED],
 ];
 const ON_ANDROID = {
-  supports: 'image/png=false text/plain=true text/html=true image/svg+xml=false',
-  ...Object.fromEntries(['png', 'png-bytes', 'apng', 'both', 'bad', 'large', 'overflow', 'big-bytes']
-    .map(k => [k, [PNG_REFUSED, null]])),
   // Promised data is refused when `write` is called (expo/exact#1588 part 2 waits): A is refused, B lands.
   race: [`${PROMISE_REFUSED} | B ok`, { types: ['text/plain'], text: 'B' }],
-  'refused-first': [`${PROMISE_REFUSED} | ${PNG_REFUSED}`, null],
+  'refused-first': [`${PROMISE_REFUSED} | DataError: clipboard.write: image/png is 2097153 bytes, over 2097152: pass an app:/ path`, null],
 };
 const expected = (host, kind, answer, landed) => host === 'android' && ON_ANDROID[kind] ? ON_ANDROID[kind] : [answer, landed];
 
@@ -60,7 +53,7 @@ for (const host of hosts.length ? hosts : ['web']) {
   try {
     await s.clock('data');
     const supports = (await texts(s)).supports;
-    const declared = host === 'android' ? ON_ANDROID.supports : 'image/png=true text/plain=true text/html=true image/svg+xml=false';
+    const declared = 'image/png=true text/plain=true text/html=true image/svg+xml=false';
     check(host, 'ClipboardItem.supports answers from the declaration', supports === declared, supports);
     const { mount: denied, probe } = await texts(s);
     check(host, 'mount cannot read', denied === 'NotAllowedError: clipboard.readText: NotAllowedError: person-required', denied);
@@ -114,10 +107,8 @@ for (const host of hosts.length ? hosts : ['web']) {
       check(host, `${kind}: leaves the clipboard as it was`, (own.writes ?? 0) === writes, JSON.stringify(own));
     }
     // The sanitized PNG of the red file and of its bytes are the same; the APNG's frame 0 (green) differs from both.
-    if (host !== 'android') {
-      check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
-      check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
-    }
+    check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
+    check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
     await s.tap('expiry');
     await s.clock('data');
     const written = (await texts(s)).wrote;
@@ -127,8 +118,8 @@ for (const host of hosts.length ? hosts : ['web']) {
     const remaining = (await texts(s)).wrote;
     check(host, 'an elapsed deadline expires an iOS copy', remaining === (host === 'ios' ? '' : 'ephemeral note'), remaining);
     const logs = (await s.logs?.()) ?? '';
-    const wrote = host === 'android' ? /clipboard: wrote text\/plain/ : /clipboard: wrote image\/png 8×8/;
-    const refusedLine = host === 'android' ? /clipboard: write refused: NotAllowedError/ : /clipboard: write refused: DataError/;
+    const wrote = /clipboard: wrote image\/png 8×8/;
+    const refusedLine = /clipboard: write refused: DataError/;
     if (logs) check(host, 'the journal names each write and refusal', wrote.test(JSON.stringify(logs)) && refusedLine.test(JSON.stringify(logs)), String(JSON.stringify(logs)).slice(-600));
   } finally {
     await s.close();

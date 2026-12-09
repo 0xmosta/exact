@@ -32,9 +32,10 @@ test('supports answers the declared types where an implementation is, and none e
     expect((await load(target)).ClipboardItem.supports('text/html')).toBe(['macos', 'ios', 'web', 'android'].includes(target));
   }
   expect((await load('tvos')).ClipboardItem.supports('text/plain')).toBe(false);
-  // Android writes text/plain and text/html; image/png follows (expo/exact#1588).
+  // Android writes text/plain, text/html, and image/png (expo/exact#1588 parts 1 and 3).
   expect((await load('android')).ClipboardItem.supports('text/plain')).toBe(true);
-  expect((await load('android')).ClipboardItem.supports('image/png')).toBe(false);
+  expect((await load('android')).ClipboardItem.supports('image/png')).toBe(true);
+  expect((await load(null)).ClipboardItem.supports('image/png')).toBe(true);
 });
 
 test('text over 1 MiB refuses before it is sent, as a key and as writeText', async () => {
@@ -157,10 +158,12 @@ test('native read responses carry a full MiB of escaped plain text', async () =>
   } finally { globalThis.fetch = fetch; globalThis.__exact_module = via; }
 });
 
-// expo/exact#1588 part 1: the `writeSupport` precondition. Android writes text and HTML whose data is given at the
-// call; a write naming `image/png`, or giving a promise, is refused when it is called, before it takes its place.
-const ANDROID = { types: ['text/plain', 'text/html'], promised: false };
+// expo/exact#1588 parts 1 and 3: the `writeSupport` precondition. Android writes text, HTML, and PNG whose data is
+// given at the call; a write naming an unsupported type (such as `image/jpeg`), or giving a promise, is refused when
+// it is called, before it takes its place.
+const ANDROID = { types: ['text/plain', 'text/html', 'image/png'], promised: false };
 const said = (p) => p.then(() => 'ok', (e) => `${e.name}: ${e.message}`);
+const JPEG = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/jpeg not supported on write.';
 const PNG = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.';
 const PROMISED = 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet';
 /** `globalThis.__exact_module_sync` as [answer] says for the test's length, and the bodies it was asked. */
@@ -181,11 +184,11 @@ for (const target of ['android', null]) {
       rejected.catch(() => {});
       const cases = [
         ['a promised text', { 'text/plain': Promise.resolve('later') }, PROMISED],
+        ['a promised image', { 'image/png': Promise.resolve('app:/tmp/copy/red.png') }, PROMISED],
         ['a promise that never settles', { 'text/plain': never }, PROMISED],
         ['a promise that rejects', { 'text/plain': rejected }, PROMISED],
-        ['an image path', { 'image/png': 'app:/tmp/copy/red.png' }, PNG],
-        ['3 MiB of image bytes', { 'image/png': new Uint8Array(3 * 1024 * 1024) }, PNG],
-        ['a promised image after a promised text', { 'text/plain': Promise.resolve('t'), 'image/png': Promise.resolve('app:/x.png') }, PNG],
+        ['an unsupported image type', { 'image/jpeg': 'app:/tmp/copy/red.jpg' }, JPEG],
+        ['a promised unsupported type after a promised text', { 'text/plain': Promise.resolve('t'), 'image/jpeg': Promise.resolve('app:/x.jpg') }, JPEG],
       ];
       for (const [why, item, refusal] of cases) {
         sent.length = 0;
@@ -197,6 +200,10 @@ for (const target of ['android', null]) {
         expect([why, await a]).toEqual([why, 'ok']);
         expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/plain': `A before ${why}` }]]);
       }
+      // Resolved PNG writes are admitted on Android.
+      sent.length = 0;
+      expect(await said(write([new ClipboardItem({ 'image/png': 'app:/tmp/copy/red.png' })]))).toBe('ok');
+      expect(sent.map((s) => s.args.data)).toEqual([[{ 'image/png': 'app:/tmp/copy/red.png' }]]);
     });
   });
 }
@@ -253,10 +260,10 @@ test('a bake serving several hosts fails closed where it cannot ask the host, or
       const { write, ClipboardItem } = await load(null);
       const promised = await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
       expect([why, promised.startsWith(`${PROMISED} (a development build serving several hosts could not ask this one: `)]).toEqual([why, true]);
-      const png = await said(write([new ClipboardItem({ 'image/png': 'app:/x.png' })]));
-      expect([why, png.startsWith(`${PNG} (a development build`)]).toEqual([why, true]);
-      // Resolved text is admitted by every answer of the source's implementation targets (Android's).
-      expect([why, await said(write([new ClipboardItem({ 'text/plain': 'now' })]))]).toEqual([why, 'ok']);
+      const jpeg = await said(write([new ClipboardItem({ 'image/jpeg': 'app:/x.jpg' })]));
+      expect([why, jpeg.startsWith(`${JPEG} (a development build`)]).toEqual([why, true]);
+      // Resolved text and PNG are admitted by every answer of the source's implementation targets (Android's).
+      expect([why, await said(write([new ClipboardItem({ 'text/plain': 'now', 'image/png': 'app:/x.png' })]))]).toEqual([why, 'ok']);
     });
   }
 });
@@ -293,16 +300,16 @@ test('every type of the call is checked before any value is asked for its then',
     for (const target of ['android', null]) {
       const { write, ClipboardItem } = await load(target);
       const thenable = { get then() { throw new Error('then was read'); } };
-      expect(await said(write([new ClipboardItem({ 'text/plain': thenable, 'image/png': 'app:/x.png' })]))).toBe(PNG);
+      expect(await said(write([new ClipboardItem({ 'text/plain': thenable, 'image/jpeg': 'app:/x.jpg' })]))).toBe(JPEG);
     }
   });
 });
 
-test('a failed ask in a bake serving several hosts still admits resolved HTML: the closed answer is the Android answer', async () => {
+test('a failed ask in a bake serving several hosts still admits resolved HTML and PNG: the closed answer is the Android answer', async () => {
   await withSync(() => { throw new Error('native call outside an answer'); }, async () => {
     const { write, ClipboardItem } = await load(null);
-    expect(await said(write([new ClipboardItem({ 'text/html': '<b>now</b>', 'text/plain': 'now' })]))).toBe('ok');
-    expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/html': '<b>now</b>', 'text/plain': 'now' }]]);
+    expect(await said(write([new ClipboardItem({ 'text/html': '<b>now</b>', 'text/plain': 'now', 'image/png': 'app:/x.png' })]))).toBe('ok');
+    expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/html': '<b>now</b>', 'text/plain': 'now', 'image/png': 'app:/x.png' }]]);
   });
 });
 

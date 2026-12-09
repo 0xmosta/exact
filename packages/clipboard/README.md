@@ -49,16 +49,19 @@ read during the first rejects with `NotReadableError`. Provider-backed
 `readText()` has four workers of its own. Inline text needs no worker.
 
 `writeText` takes a string; `write` takes an array of `ClipboardItem`s of
-`text/plain`, `text/html` and `image/png`. On Android the item's strings (with the app's
-name as the clip's label) must fit 256 KiB, counted as the larger of UTF-8
+`text/plain`, `text/html` and `image/png`. On Android the item's strings (the app's
+name as the clip's label, plain text, HTML and any image content URI) must fit 256 KiB, counted as the larger of UTF-8
 bytes and two bytes per UTF-16 unit, or the write rejects with `DataError`.
 Android sanitizes HTML with a strict tokenizer that rejects, with
 `NotAllowedError`, markup a browser would repair, and gives an HTML-only item
-the text of its sanitized HTML. Android does not write `image/png` or data
-given as a promise yet (expo/exact#1588): such a write is refused when it is
-called, before it supersedes an earlier write. `writeSupport()` and
-`writeSupportSync()` answer what a write may hold (`{ types, promised }`). A later write supersedes one still waiting, which rejects with
-`AbortError`.
+the text of its sanitized HTML. Android writes `image/png` (by `app:/` path up to
+64 MiB or inline bytes up to 2 MiB, within 64,000,000 pixels, frame 0 of an APNG)
+as a sanitized PNG served read-only through the host's unexported `Files` provider
+(`clipboard/<name>.png`, bounded to 8 files and 128 MiB, oldest evicted).
+Android does not write data given as a promise yet (expo/exact#1588 part 2): such a
+write is refused when it is called, before it supersedes an earlier write.
+`writeSupport()` and `writeSupportSync()` answer what a write may hold (`{ types, promised }`).
+A later write supersedes one still waiting, which rejects with `AbortError`.
 
 An agent drive reads and writes the clipboard of its own session by default.
 

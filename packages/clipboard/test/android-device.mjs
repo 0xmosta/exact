@@ -76,6 +76,50 @@ try {
   // Promised data is refused when `write` is called (expo/exact#1588 part 2 waits), here through the clipboard's reader.
   const promised = await custom(s, 'promise-never');
   check(`api${api}`, 'a promise that never settles is refused at the call', promised === 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet', promised);
+
+  // Image writes via the host's Files content provider (expo/exact#1588 part 3):
+  const uriPrefix = `content://${id}.exact.files/clipboard/`;
+  for (const [kind, pixel, expectedMimes, expectedText] of [
+    ['png', '255,0,0', 'image/png', ''],
+    ['png-bytes', '255,0,0', 'image/png', ''],
+    ['apng', '0,255,0', 'image/png', ''],
+    ['both', '255,0,0', 'image/png,text/plain', 'https://example.com/red.png'],
+  ]) {
+    const beforeImg = await custom(s, 'token');
+    await s.tap(kind);
+    await settle(s);
+    const wroteImg = (await texts(s)).wrote ?? '';
+    check(`api${api}`, `${kind}: answers ok ${kind}`, wroteImg === `ok ${kind}`, wroteImg);
+    const raw = await custom(s, 'android-image');
+    const [uri, mime, mimes, dims, px, meta, clipText] = raw.split('|');
+    check(`api${api}`, `${kind}: Files content URI serves sanitized ${dims} PNG (${pixel})`,
+      uri?.startsWith(uriPrefix) && uri.endsWith('.png') && mime === 'image/png' && mimes === expectedMimes &&
+      dims === '8x8' && px === pixel && meta === 'clean' && clipText === expectedText, raw);
+    const hasImg = await custom(s, 'has-image');
+    const hasTxt = await custom(s, 'has-text');
+    check(`api${api}`, `${kind}: probes reflect image and text`,
+      hasImg === 'true' && hasTxt === (expectedText ? 'true' : 'false'), `image=${hasImg} text=${hasTxt}`);
+    const afterImg = await custom(s, 'token');
+    check(`api${api}`, `${kind}: advances changeCount()`, afterImg !== beforeImg, `${beforeImg} → ${afterImg}`);
+    await s.tap('paste');
+    await settle(s);
+    const pastedImg = (await texts(s)).wrote ?? '';
+    const wantPaste = expectedText ? `${expectedText} | png 137 80` : 'png 137 80';
+    check(`api${api}`, `${kind}: read() pastes back sanitized PNG`, pastedImg === wantPaste, pastedImg);
+  }
+  const keptClip = await custom(s, 'android-image');
+  for (const [kind, wantErr] of [
+    ['bad', 'DataError: clipboard.write: DataError: not a PNG'],
+    ['large', 'DataError: clipboard.write: DataError: too large: 9000×9000 is over 64,000,000 pixels'],
+    ['overflow', 'DataError: clipboard.write: DataError: not a PNG'],
+  ]) {
+    await s.tap(kind);
+    await settle(s);
+    const gotErr = (await texts(s)).wrote ?? '';
+    check(`api${api}`, `${kind}: refuses with exact DataError`, gotErr === wantErr, gotErr);
+    check(`api${api}`, `${kind}: leaves the prior image clip intact`, (await custom(s, 'android-image')) === keptClip, keptClip);
+  }
+
   // The change token moves when a foreground write changes the clip description it observes.
   const before = await custom(s, 'token');
   await s.tap('text');

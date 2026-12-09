@@ -3831,9 +3831,10 @@ Clipboard API's `write([new ClipboardItem({"image/png": path, "text/plain":
 text})])`, with an `app:/` path to a PNG (or at most 2 MiB of PNG bytes)
 and `writeText(text)`. The host writes a new PNG of the image's pixels, frame
 0 of an animation; convert another format first with
-`storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS and iOS;
-Android writes `writeText` and text items (their strings must fit 256 KiB)
-and refuses `image/png` until expo/exact#1588's part 3;
+`storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS, iOS and Android
+(Android holds an item's strings, including any image URI, to 256 KiB, serves
+sanitized PNGs read-only through its unexported `Files` provider in a bounded
+8-file / 128 MiB cache, and refuses promised data until expo/exact#1588's part 2);
 Windows accepts the `app:/` path form and `writeText`, but refuses in-memory
 image bytes with `NotSupportedError`. A path's file is at most 64 MiB and
 its image at most 64,000,000 pixels. Windows offers registered `PNG` first,

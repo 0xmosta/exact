@@ -2290,9 +2290,10 @@ reading. Nothing that isn't HTML is added by it.
   (LLP 1133.006 D6 and the Android entry in D7).
   **Android image reads and writes (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).**
   Pocket Lab’s Paste image reads an `image/*` content URI as a sanitized temporary PNG under D2 and D6’s bounds.
-  Android writes of plain text and HTML with a plain alternative are built (expo/exact#1588 part 1): a 256 KiB
-  bound over the item’s strings and a strict HTML tokenizer. PNG through the host’s file provider (part 3) and
-  data given as a promise (part 2) are admitted and wait; until then a write naming either is refused at the call.
+  Android writes of plain text, HTML with a plain alternative, and PNG through the host’s file provider are built
+  (expo/exact#1588 parts 1 and 3): a 256 KiB bound over the item’s strings, a strict HTML tokenizer, and a bounded
+  cache (8 files, 128 MiB) of sanitized PNGs served read-only by `Files`. Data given as a promise (part 2) is
+  admitted and waits; until then a write passing a promise is refused at the call.
   **Formatted clipboard writes (Charlie, 2026-11-24, "recs ok").** Pocket Lab
   can write sanitized `text/html` on macOS, iOS, Android and the web (LLP 1133.006 D1).
   **Device-local and expiring copies (Charlie, 2026-11-24, "recs ok").**
