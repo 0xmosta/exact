@@ -756,6 +756,31 @@ fn a_text_that_presses_or_follows_a_link_is_no_subtitle_and_in_no_readout() {
             "this text, which presses or follows a link,",
         ),
         (
+            "subtitle-markdown-link",
+            format!(r#"{HEADING}|text "[Details](/details)" markup="markdown""#),
+            "this text, which presses or follows a link,",
+        ),
+        (
+            "subtitle-markdown-template-link",
+            format!("{HEADING}|text `[Details](/details/${{on}})` markup=\"markdown\""),
+            "this text, which presses or follows a link,",
+        ),
+        (
+            "subtitle-markdown-plain",
+            format!(r#"{HEADING}|text "**Bold** status" markup="markdown""#),
+            "",
+        ),
+        (
+            "subtitle-markdown-code-link",
+            format!(r#"{HEADING}|text "`[Details](/details)`" markup="markdown""#),
+            "",
+        ),
+        (
+            "subtitle-plain-brackets",
+            format!(r#"{HEADING}|text "[Details](/details)""#),
+            "",
+        ),
+        (
             "subtitle-runs",
             format!("{HEADING}|p|  em \"On\"|  text \" time\""),
             "",
@@ -835,6 +860,16 @@ fn a_text_that_presses_or_follows_a_link_is_no_subtitle_and_in_no_readout() {
             "a text that presses or follows a link in a readout",
         ),
         (
+            "readout-markdown-link",
+            format!(r#"{HEADING}|{readout}|  text "[Retry](/retry)" markup="markdown""#),
+            "a text that presses or follows a link in a readout",
+        ),
+        (
+            "readout-itself-markdown-link",
+            format!(r#"{HEADING}|text "[Retry](/retry)" role="status" markup="markdown""#),
+            "a text that presses or follows a link in a readout",
+        ),
+        (
             "readout-hidden-run-link",
             format!("{HEADING}|{readout}|  p|    text \"Offline\"|    {hidden_link}"),
             "",
@@ -872,4 +907,86 @@ fn a_text_that_presses_or_follows_a_link_is_no_subtitle_and_in_no_readout() {
 fn a_glass_row_around_the_heading_is_the_bar() {
     let parts = r#"row press=go backgroundMaterial="glass" border-radius=22 height=44 padding="0 14px 0 6px" display="flex" flex-direction="row" align-items="center" gap=8|  image "symbol:sf/checkmark.seal.fill" width=32 height=32|  text "Studio" role="heading" aria-level=2"#;
     assert_eq!(said("glass-title-row", parts), (vec![], vec![]));
+}
+
+#[test]
+fn mac_native_tab_with_badge_is_a_title_tab_and_non_button_disabled_role_is_not_an_item() {
+    let mac = "\"macos\": {}";
+    let native_badged = format!(
+        "{HEADING}|row role=\"tablist\"|  button role=\"tab\" press=go testId=\"item\"|    text \"One\"|    column background-color=\"red\"|      text \"3\"|  button role=\"tab\" press=go|    text \"Two\""
+    );
+    let (kinds, left_out) = items_and_left_out(warned_header(
+        "mac-native-badged-tab",
+        mac,
+        "",
+        "",
+        &indent_header(&native_badged, 12),
+    ));
+    assert_eq!(kinds, vec![NodeType::Control]);
+    assert!(left_out.is_empty(), "{left_out:?}");
+
+    let custom_badged = format!(
+        "{HEADING}|row role=\"tablist\"|  button role=\"tab\" appearance=\"none\" press=go testId=\"item\"|    text \"One\"|    column background-color=\"red\"|      text \"3\"|  button role=\"tab\" press=go|    text \"Two\""
+    );
+    let (kinds, left_out) = items_and_left_out(warned_header(
+        "mac-custom-badged-tab",
+        mac,
+        "",
+        "",
+        &indent_header(&custom_badged, 12),
+    ));
+    assert_eq!(kinds, vec![NodeType::Pressable]);
+    assert!(
+        left_out.iter().any(
+            |m| m.contains("a tablist that is not two or more tabs each showing a title alone")
+        ),
+        "{left_out:?}"
+    );
+
+    let symbol_tab = format!(
+        "{HEADING}|row role=\"tablist\"|  button role=\"tab\" press=go testId=\"item\"|    image \"symbol:add\"|    text \"One\"|  button role=\"tab\" press=go|    text \"Two\""
+    );
+    let (_, left_out) = items_and_left_out(warned_header(
+        "mac-symbol-tab",
+        mac,
+        "",
+        "",
+        &indent_header(&symbol_tab, 12),
+    ));
+    assert!(
+        left_out.iter().any(
+            |m| m.contains("a tablist that is not two or more tabs each showing a title alone")
+        ),
+        "{left_out:?}"
+    );
+
+    let radio = format!(r#"{HEADING}|button role="radio" disabled=true|  text "Option""#);
+    let (_, mac_warnings) = compile_header("mac-disabled-radio", mac, &indent_header(&radio, 12));
+    assert!(
+        mac_warnings
+            .iter()
+            .any(|(id, _)| id == "header-item-left-out"),
+        "{mac_warnings:?}"
+    );
+    let (ios_errors, ios_warnings) =
+        compile_header("ios-disabled-radio", IOS, &indent_header(&radio, 12));
+    assert!(ios_errors.is_empty(), "{ios_errors:?}");
+    assert!(
+        ios_warnings
+            .iter()
+            .any(|(id, _)| id == "lower-header-unplaced"),
+        "{ios_warnings:?}"
+    );
+
+    for (name, role) in [
+        ("disabled-default-button", ""),
+        ("disabled-explicit-button", " role=\"button\""),
+    ] {
+        let btn = format!("{HEADING}|button{role} disabled=true|  text \"Saved\"");
+        let (errors, warnings) = compile_header(name, mac, &indent_header(&btn, 12));
+        assert!(
+            errors.is_empty() && warnings.is_empty(),
+            "{name}: {errors:?} {warnings:?}"
+        );
+    }
 }

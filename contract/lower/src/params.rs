@@ -591,13 +591,20 @@ pub fn written_ranges(
 ) -> Vec<(u32, u32, LowerError)> {
     let resolver = Resolver::new(params, identities);
     let folds = folds(params, identities, file);
-    // Each ranged line: its index, its param, and its values.
+    // Each ranged param's first line: its index, its param, and its values.
+    // Later lines for one param are refused as `forma-param-twice` and skipped
+    // by `exact_forma::params::laid`, so probing them would re-check the first
+    // line's value against the duplicate line's span.
+    let mut seen = std::collections::HashSet::new();
     let ranged: Vec<(usize, &ParamToken, Vec<&exact_forma::At<String>>)> = design
         .params
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
             let t = resolver.resolve(&entry.name.value).ok()?;
+            if !seen.insert(t.token.as_str()) {
+                return None;
+            }
             let _ = range(&t.param)?;
             let values = std::iter::once(&entry.value).chain(entry.whens.iter().map(|w| &w.value));
             Some((index, t, values.collect()))

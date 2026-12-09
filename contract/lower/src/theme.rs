@@ -953,13 +953,21 @@ pub(crate) fn inline_design(theme: &contract_syntax::ThemeDecl) -> forma::Design
     }
 }
 
+/// Whether `value` is a parsed ICC profile colour (`color(--…)`, LLP 1100 D3)
+/// within Forma's value bounds.
+pub(crate) fn is_profile_color(value: &str) -> bool {
+    let text = value.trim();
+    forma::within_bounds(text) && text.to_ascii_lowercase().starts_with("color(--") && parses(text)
+}
+
 /// Stand `transparent` in for each token whose value is a profile's colour
 /// (`color(--…)`), which the crate does not fold alone: what a caller that
 /// folds the design outside the build reads.
 pub(crate) fn stand_in_profiles(design: &mut forma::Design) {
     for t in &mut design.tokens {
-        let profiled = |v: &str| v.to_ascii_lowercase().contains("color(--");
-        if profiled(&t.value.value) || t.whens.iter().any(|w| profiled(&w.value.value)) {
+        if is_profile_color(&t.value.value)
+            || t.whens.iter().any(|w| is_profile_color(&w.value.value))
+        {
             t.value.value = "transparent".into();
             t.whens.clear();
             t.meta.clear();

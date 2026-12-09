@@ -337,10 +337,45 @@ pub(super) fn interactive_text(text: HeaderNode<'_>) -> bool {
         .walk_regions_with((), move |node, _| [shown(node).then_some(()); 2])
         .any(|(node, ())| {
             shown(node)
-                && node
-                    .element()
-                    .is_some_and(|(_, _, attrs)| has(attrs, "press") || follows_href(attrs))
+                && node.element().is_some_and(|(_, positional, attrs)| {
+                    has(attrs, "press")
+                        || follows_href(attrs)
+                        || has_markdown_link(positional, attrs)
+                })
         })
+}
+
+fn has_markdown_link(positional: &[Expr], attrs: &[Attr]) -> bool {
+    literal(attrs, "markup") == Some("markdown")
+        && positional.first().is_some_and(expr_has_markdown_link)
+}
+
+fn markdown_has_link(text: &str) -> bool {
+    exact_markdown::style(text, None)
+        .spans
+        .iter()
+        .any(|span| span.style & exact_markdown::LINK != 0 && !span.href.is_empty())
+}
+
+fn expr_has_markdown_link(expr: &Expr) -> bool {
+    match expr {
+        Expr::Str(s, _) => markdown_has_link(s),
+        Expr::Template(parts, _) => {
+            // Substitute a plain word for each interpolation so template links
+            // like `[${label}](/details)` still parse while plain `${n} items` do not.
+            let mut sample = String::new();
+            for part in parts {
+                match part {
+                    contract_syntax::TemplatePart::Text(t) => sample.push_str(t),
+                    contract_syntax::TemplatePart::Expr(_) => sample.push('x'),
+                }
+            }
+            markdown_has_link(&sample)
+        }
+        Expr::Ternary(_, a, b, _) => expr_has_markdown_link(a) || expr_has_markdown_link(b),
+        Expr::Let { body, .. } | Expr::Typed(body, _, _) => expr_has_markdown_link(body),
+        _ => false,
+    }
 }
 
 fn follows_href(attrs: &[Attr]) -> bool {
