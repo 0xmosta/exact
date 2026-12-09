@@ -118,6 +118,13 @@ export function olderVersion(have, need) {
   return false;
 }
 
+/** What an installed Xcode lacks while its first-launch tasks have not run (after an install or an update): it reports
+ *  its version, then a build fails when a plugin cannot load ("try running 'xcodebuild -runFirstLaunch'"). */
+export function xcodeFirstLaunch(run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' })) {
+  return run('xcodebuild', ['-checkFirstLaunchStatus']).status === 0 ? null
+    : 'Xcode has not finished its first-launch setup, so a build fails to load its plugins: run xcodebuild -runFirstLaunch (with sudo if it asks), then try again';
+}
+
 /** Why the selected Xcode cannot compile the Swift host with SDK `sdkName`
  * (`appleSdkName`'s), or null when it can. An SDK older than the floor is
  * named, with the Xcode it needs and how to select one: it would fail deep in

@@ -61,7 +61,7 @@ export { grantAdvice, grantLines } from './grant-advice.mjs';
 const { cargoEnvironment, appleExecutableName, HERMES_INSTALLER, hermesBundle, hermesTarget, pathFrom, readManifest, resolveApp, WEB_TOOLCHAIN, webToolchainEnv } = await import('./app.mjs');
 const { applyPattern, createApp, createGame, patternList, rustApp, UNCACHED_CRATES, wireSnapback } = await import('../game/new.mjs');
 const { contractBuildInput, gameDefaults, prepareContractGame, sdkFetch } = await import('../game/app/shells.mjs');
-const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeRefusal } = await import('../host/apple/devices.mjs');
+const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeFirstLaunch, xcodeRefusal } = await import('../host/apple/devices.mjs');
 const { appleArtifacts, assertAppleIdentity } = await import('../host/apple/build.mjs');
 const { builtAppMatches, jsTargetBuild } = await import('../host/web/serve.mjs');
 const { signRelease } = await import('../host/apple/assets.mjs');
@@ -537,7 +537,7 @@ export function sdkReport(env = process.env, { only = null, device = false, tv =
     const built = inXcode('xcodebuild', ['-version']), version = built.status === 0 ? built.stdout.trim().split('\n')[0] : '';
     const need = HOST_SDKS[platform], refused = !version
       ? (built.stderr?.trim() || built.stdout?.trim() || built.error?.message || null)
-      : swift ? xcodeRefusal(sdkName, inXcode, developer) : null;
+      : xcodeFirstLaunch(inXcode) ?? (swift ? xcodeRefusal(sdkName, inXcode, developer) : null);
     rows.push(row('Xcode', version ? `${version} (${developer})` : developer, swift ? `${platform} SDK ${need}+, Swift ${HOST_SWIFT}+` : 'Xcode.app', !!version && !refused,
       refused ?? `install Xcode${swift ? ` ${need} or later` : ''}, then sudo xcode-select -s /path/to/Xcode.app (or set DEVELOPER_DIR to its Contents/Developer)`, 'macOS and iOS'));
   }
