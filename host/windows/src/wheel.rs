@@ -89,13 +89,9 @@ fn dispatch_lines<D: DataSource>(
         pending::Delta::FineLines { x, y, counts } => (x, y, counts, true),
         pending::Delta::Pixels(..) => unreachable!("line delta required"),
     };
-    let chain = presenter.scrollers_at(at.0, at.1).chain;
-    let (dx, dy) = notches((-x, -y), counts, &chain, presenter.viewport());
-    if fine {
-        presenter.touchpad_at(at.0, at.1, dx, dy);
-    } else {
-        presenter.wheel_at(at.0, at.1, dx, dy);
-    }
+    presenter.wheel_sized_at(at.0, at.1, fine, |chain, viewport| {
+        notches((-x, -y), counts, chain, viewport)
+    });
 }
 
 // winit gives `WM_MOUSEWHEEL`'s distance in notches (dividing by `WHEEL_DELTA`).

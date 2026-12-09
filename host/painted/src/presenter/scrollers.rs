@@ -196,7 +196,7 @@ const PORT_WORDS: usize = 4;
 
 /// A scroller's port as its picture painted it: a claimed one's reached frame, which takes its hits (LLP 1123 D13),
 /// else its box, within its clip.
-fn painted_port(b: &crate::paint::PaintedBox) -> [f32; 4] {
+pub(super) fn painted_port(b: &crate::paint::PaintedBox) -> [f32; 4] {
     let rect = if b.claim.is_some() {
         b.for_hit().rect
     } else {

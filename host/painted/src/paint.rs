@@ -257,6 +257,10 @@ pub struct PaintedBox {
     pub(crate) visible: bool,
     /// Whether this box or an ancestor painted inside a `mask-image` group.
     pub(crate) masked: bool,
+    /// Whether the node's style may carry `hit-slop`, so hit tests skip kernel lookups otherwise.
+    pub(crate) has_hit_slop: bool,
+    /// Whether the node is an `svg`, so hit tests skip overflow/SVG checks on ordinary boxes.
+    pub(crate) is_svg: bool,
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
@@ -974,6 +978,8 @@ impl Painter {
                 && visible,
             visible,
             masked: false,
+            has_hit_slop: node.style.may_have_hit_slop(),
+            is_svg: node.node_type == NodeType::Svg,
             projective: None,
             affine: Some((
                 if walk.in_drag_transform { hit_ts } else { ts },

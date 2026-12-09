@@ -303,10 +303,16 @@ impl super::PaintedBox {
 
     /// Whether a point (viewport points) is inside the box and its clip.
     pub fn contains(&self, x: f32, y: f32) -> bool {
-        if self.hit.is_some() {
+        let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        if let Some(hit) = self.hit.as_deref() {
+            if !inside(hit.rect) {
+                return false;
+            }
             return self.for_hit().contains(x, y);
         }
-        let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        if !inside(self.rect) {
+            return false;
+        }
         let (local_x, local_y) = self
             .projective
             .as_deref()
@@ -322,7 +328,6 @@ impl super::PaintedBox {
             })
         });
         affine_hit
-            && inside(self.rect)
             && self.clips_allow(x, y)
             && self
                 .projective

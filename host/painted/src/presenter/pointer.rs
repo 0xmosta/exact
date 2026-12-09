@@ -862,19 +862,33 @@ impl<D: DataSource> Presenter<D> {
     /// DOM's `wheel` at a viewport point (studio diary R3): every enabled
     /// node from the hit up that hears it, innermost first, as it bubbles,
     /// each with its `WheelEvent` (pixels, the web's sign), until one calls
-    /// `stopPropagation()`. True when one called `preventDefault()`: the
-    /// caller does not scroll.
-    pub(crate) fn wheel_event(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        self.defer_role_recovery(|p| p.wheel_event_inner(x, y, dx, dy))
+    /// `stopPropagation()`. Returns `(prevented, dispatched)`: when `prevented`
+    /// is true the caller does not scroll; when `dispatched` is false no
+    /// handler ran and the precomputed hit remains valid.
+    pub(crate) fn wheel_event(
+        &mut self,
+        hit: Option<ViewId>,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> (bool, bool) {
+        let mut path = Vec::new();
+        let mut at = hit;
+        while let Some(id) = at.and_then(|id| self.pointer_node(id, &[EventKind::Wheel])) {
+            path.push(id);
+            at = self.listener_parent(self.host.kernel(), id);
+        }
+        if path.is_empty() {
+            return (false, false);
+        }
+        (
+            self.defer_role_recovery(|p| p.wheel_event_inner(path, x, y, dx, dy)),
+            true,
+        )
     }
 
-    fn wheel_event_inner(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        let mut path = Vec::new();
-        let mut at = self.hit(x, y);
-        while let Some(hit) = at.and_then(|hit| self.pointer_node(hit, &[EventKind::Wheel])) {
-            path.push(hit);
-            at = self.listener_parent(self.host.kernel(), hit);
-        }
+    fn wheel_event_inner(&mut self, path: Vec<ViewId>, x: f32, y: f32, dx: f32, dy: f32) -> bool {
         let mut prevented = false;
         let outer = std::mem::replace(&mut self.pointer_walking, true);
         self.stopped();

@@ -14,8 +14,15 @@ pub(super) fn svg_overflows(node: &exact_kernel::NodeRef<'_>) -> bool {
         )
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static HIT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<D: DataSource> Presenter<D> {
     pub(super) fn hit_cursor(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<Hit> {
+        #[cfg(test)]
+        HIT_COUNT.with(|c| c.set(c.get() + 1));
         // Under an open surface of the top layer the page is inert; open hints stay live.
         let shape_open = self.shape_surface_open();
         let blocked = shape_open && (self.modal_surface_open() || !self.has_hint_popover());
@@ -74,10 +81,13 @@ impl<D: DataSource> Presenter<D> {
         window_drag: bool,
     ) -> Option<Hit> {
         let kernel = self.host.kernel();
+        let check_alerts = mode != PaintHit::PublishedAll && self.alert_inert();
+        let check_flights = self.host.has_flights();
+        let has_inline_text = !self.brush.inline_text.is_empty();
         let mut hit_at_s = None;
         for b in boxes.iter().rev() {
-            if !((mode == PaintHit::PublishedAll || self.alert_allows(b.id))
-                && !self.host.flying(b.id))
+            if (check_alerts && !self.alert_holds(b.id))
+                || (check_flights && self.host.flying(b.id))
             {
                 continue;
             }
@@ -96,18 +106,23 @@ impl<D: DataSource> Presenter<D> {
             let own = (b.contains(x, y)
                 && crate::paint::hits(kernel, b, x, y)
                 && (mode != PaintHit::ScrollbarCover || b.for_hit().inside_rounded_border(x, y)))
-                || crate::paint::slop_hits(kernel, b, x, y);
-            let retained = self.brush.region_blocks_action(b.id);
-            let live = mode == PaintHit::Current && !retained;
+                || ((b.has_hit_slop || mode == PaintHit::Current)
+                    && crate::paint::slop_hits(kernel, b, x, y));
+            let mut retained_live = None;
             let inline_outer = !own
+                && has_inline_text
                 && !b.projected()
                 && b.text_origin.is_some()
                 && b.clips_allow(x, y)
                 && self.brush.inline_text.get(&b.id).is_some_and(|inline| {
+                    let retained = self.brush.region_blocks_action(b.id);
+                    let live = mode == PaintHit::Current && !retained;
+                    retained_live = Some((retained, live));
                     let slop_read = inline.slop_read(kernel, live, retained);
                     inline.slop_may_hit_for(kernel, b, x, y, slop_read)
                 });
-            let svg_overflow = !own
+            let svg_overflow = b.is_svg
+                && !own
                 && !inline_outer
                 && b.within_clips(x, y)
                 && kernel.node(b.id).is_some_and(|n| svg_overflows(&n));
@@ -118,6 +133,10 @@ impl<D: DataSource> Presenter<D> {
             {
                 continue;
             }
+            let (retained, live) = retained_live.unwrap_or_else(|| {
+                let retained = self.brush.region_blocks_action(b.id);
+                (retained, mode == PaintHit::Current && !retained)
+            });
             let current = live.then(|| {
                 let node = kernel.node(b.id)?;
                 let mut hit = b.for_hit();
@@ -204,8 +223,11 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         in_box: bool,
     ) -> Option<Hit> {
-        let kernel = self.host.kernel();
         let box_hit = || (in_box && b.pointer_hit).then_some((b.id, None));
+        if !b.is_svg {
+            return box_hit();
+        }
+        let kernel = self.host.kernel();
         let Some(node) = kernel.node(b.id).filter(|n| n.node_type == NodeType::Svg) else {
             return box_hit();
         };

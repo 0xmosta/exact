@@ -1112,11 +1112,19 @@ impl<D: DataSource> Presenter<D> {
     }
     /// Wheel targets the painted canvas itself, not its focused/captured input
     /// owner or a child HUD element. A refused ABI delivery is still consumed.
-    pub(crate) fn surface_wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, at: f64) -> bool {
-        let Some(view) = self
-            .hit(x, y)
-            .filter(|view| self.surfaces.wants_input(*view))
-        else {
+    pub(crate) fn surface_wheel(
+        &mut self,
+        hit: Option<u32>,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        at: f64,
+    ) -> bool {
+        if self.surfaces.canvases.is_empty() {
+            return false;
+        }
+        let Some(view) = hit.filter(|view| self.surfaces.wants_input(*view)) else {
             return false;
         };
         let Some((ox, oy, _, _)) = self.rect_of(view) else {

@@ -230,6 +230,8 @@ impl Painter {
             pointer_hit: pointer_events != exact_kernel::PointerEvents::None && visible,
             visible,
             masked: false,
+            has_hit_slop: node.style.may_have_hit_slop(),
+            is_svg: node.node_type == NodeType::Svg,
             projective: None,
             affine: Some((box_ts, rect)),
             hit: None,
