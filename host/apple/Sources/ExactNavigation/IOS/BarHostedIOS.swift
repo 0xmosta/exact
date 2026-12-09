@@ -557,6 +557,9 @@ final class BarHosted: LiftedNodes {
         hosted.mapValues { HostBlock(width: .fit($0.room.width), height: .fit($0.room.height)) }
     }
 
+    /// Whether `view` is a hosted element or lies inside one.
+    func hosts(_ view: UIView) -> Bool { hosted.values.contains { view.isDescendant(of: $0.view.stand) } }
+
     /// The element of `id` back in its parent, at its place, and its item gone.
     private func release(_ id: UInt32) {
         guard let entry = hosted.removeValue(forKey: id) else { return }

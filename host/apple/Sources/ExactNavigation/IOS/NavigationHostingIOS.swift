@@ -74,9 +74,11 @@ extension NavigationHost: NavigationHosting {
     #if os(iOS)
     package var lifted: (any LiftedNodes)? { liftedNodes }
     package var barItemBlocks: [UInt32: HostBlock] { barHosted.blocks }
+    package func barHosts(_ view: UIView) -> Bool { barHosted.hosts(view) }
     #else
     package var lifted: (any LiftedNodes)? { siblings }
     package var barItemBlocks: [UInt32: HostBlock] { [:] }
+    package func barHosts(_ view: UIView) -> Bool { false }
     #endif
     var routeSurfaces: [UInt32: any RouteSurface] { controllers }
     var primaryRouteSurfaces: [any RouteSurface] { primaryRoutes }

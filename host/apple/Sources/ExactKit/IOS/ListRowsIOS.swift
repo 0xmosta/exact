@@ -408,16 +408,6 @@ extension Presenter {
         } || hit
     }
 
-    /// True if `start` sits inside a bar-hosted readout container (`HoldsBarReadout`).
-    private func insideBarReadout(_ start: NodeView) -> Bool {
-        var up = start.superview, steps = 0
-        while let u = up, steps < RowWatch.walkLimit {
-            if u is HoldsBarReadout { return true }
-            up = u.superview; steps += 1
-        }
-        return up != nil
-    }
-
     /// Whether `view` is a live direct authored child of `parent`, including lifted views.
     fileprivate func isDirectAuthoredChild(_ view: NodeView, of parent: NodeView) -> Bool {
         guard view !== parent else { return false }
@@ -596,12 +586,12 @@ extension Presenter {
             }
         }
         /// Not a route or the routes' owner, and not inside what the projection reads whole
-        /// or a bar-hosted readout (`HoldsBarReadout`).
+        /// or a bar-hosted readout (`barHosts`).
         func rowsList(_ list: NodeView) -> Bool {
             guard isRowPort(list) else { return false }
             if let known = dependencies.lists[ObjectIdentifier(list)] { return known }
             let ok = !projected(list.props, includingID: false) && navigation.container !== list
-                && !insideBarReadout(list)
+                && !navigation.barHosts(list)
                 && !anyAuthoredAncestor(from: list, readsInside)
             dependencies.lists[ObjectIdentifier(list)] = ok
             return ok
@@ -840,7 +830,7 @@ extension Presenter {
                 // A fade inside a bar-hosted readout is handled directly by `barHosted.faded` (`NavigationTitleIOS.swift`).
                 if nav {
                     nav = views[id].map { v in
-                        (op.property == "opacity" && insideBarReadout(v))
+                        (op.property == "opacity" && navigation.barHosts(v))
                             || !anyAuthoredAncestor(from: v, includeSelf: true, readsInside)
                     } ?? plain(id, reshapes: false)
                 }

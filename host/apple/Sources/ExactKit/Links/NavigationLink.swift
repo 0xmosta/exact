@@ -490,6 +490,8 @@ package protocol NavigationHosting: AnyObject {
     #endif
     /// The blocks the bars' hosted items are laid out in, by element (LLP 1141.004 D3).
     var barItemBlocks: [UInt32: HostBlock] { get }
+    /// Whether `view` is an element a bar hosts (LLP 1141.004 D3) or lies inside one.
+    func barHosts(_ view: UIView) -> Bool
     /// Whether a grouped list shows as UIKit's sidebar: in a split's list column while the split is expanded (LLP 1127 D7).
     func showsAsSidebar(_ list: UIView) -> Bool
     /// Whether `view` is in a split's inspector column while the split is expanded, beside the detail on the column
@@ -883,6 +885,7 @@ package final class NoNavigation: NavigationHosting {
     package var relayMounts: [(mount: any RelayMount, node: NodeView)] { [] }
     #endif
     package var barItemBlocks: [UInt32: HostBlock] { [:] }
+    package func barHosts(_ view: UIView) -> Bool { false }
     package func showsAsSidebar(_ list: UIView) -> Bool { false }
     package func showsInInspector(_ view: UIView) -> Bool { false }
     package func sidebarMaterial(_ view: UIView) -> Bool { false }
