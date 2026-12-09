@@ -826,9 +826,7 @@ impl<'a> Lowerer<'a> {
                         Expr::Bool(false, *sp)
                     }
                     ("aria-checked" | "aria-selected" | "aria-pressed", _) => {
-                        let mut asm = Asm::new();
-                        let mut locals = locals;
-                        match expr::compile(self, &mut asm, &v, scope, &mut locals)? {
+                        match expr::probe_type(self, &v, scope, locals)? {
                             Ty::Bool => v,
                             Ty::Option(inner) if matches!(*inner, Ty::Bool | Ty::Unknown) => {
                                 let sp = v.span();

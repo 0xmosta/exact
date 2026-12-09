@@ -611,8 +611,9 @@ component Cart
   and the return type are explicit, after `:` (not `->`). Its body is one expression over
   its parameters and standard calls (including `performanceNow()`), without component-state
   capture or recursion. Pass an app value in; do not invent an ambient reference.
-  Each `fn` call expands inline. A call that nests past 32 levels, or whose expansion passes
-  4096 calls or 32768 expressions, is refused at build time (`lower-fn-depth`, `lower-fn-size`).
+  Each called `fn` compiles once into the plan and is called by reference (uncalled
+  `fn`s emit nothing). A call chain deeper than 33 levels, or whose execution enters
+  more than 65,536 `fn` calls, is refused at build time (`lower-fn-depth`, `lower-fn-size`).
   Move shared work into a `derive`.
   A `fn` named like a standard function (`fn indexOf`) shadows it in every
   free call of the app, so a standard function added later never breaks an

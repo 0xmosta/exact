@@ -320,6 +320,68 @@ def judge (what : String) (vm : Except Trap (Value × Vm.Effects))
     ({ t with diverge := t.diverge + 1 },
       [s!"DIVERGE {what}: vm traps {trapText e} / semantics {Observe.value w} {showFx gx}"])
 
+/-- Expand `.callFn` instructions inline (rebasing locals and forward jump/callback
+offsets) so `structural` can compare shared `CallFn` code against `Contract.Lower`'s
+inline reference. -/
+def expandFnCalls (fns : List Vm.FnRow) (code : Code) : Option Code :=
+  if !code.any (fun | .callFn _ _ => true | _ => false) then
+    .some code
+  else
+    go (Vm.maxFnDepth + 1) 0 code
+where
+  go : Nat → Nat → Code → Option Code
+    | 0, _, _ => .none
+    | fuel + 1, shift, ins => do
+      let n := ins.length
+      let mut pieces : Array Code := Array.mkEmpty n
+      let mut starts : Array Nat := Array.mkEmpty (n + 1)
+      let mut total := 0
+      for i in ins do
+        starts := starts.push total
+        let piece ← match i with
+          | .callFn fnIdx base =>
+            match fns[fnIdx]? with
+            | .some row =>
+              if !row.value then .none else
+              let body := match row.body.reverse with
+                | .ret :: rest => rest.reverse
+                | _ => row.body
+              go fuel (shift + base) body
+            | .none => .none
+          | .loadLocal k => .some [.loadLocal (shift + k)]
+          | other => .some [other]
+        total := total + piece.length
+        if total > 4096 then .none
+        pieces := pieces.push piece
+      starts := starts.push total
+      let mut out : Array Vm.Instr := Array.mkEmpty total
+      for idx in [:n] do
+        match ins[idx]? with
+        | .some (.jump off) =>
+          let tgt ← starts[idx + 1 + off]?
+          let next ← starts[idx + 1]?
+          out := out.push (.jump (tgt - next))
+        | .some (.jumpIfFalse off) =>
+          let tgt ← starts[idx + 1 + off]?
+          let next ← starts[idx + 1]?
+          out := out.push (.jumpIfFalse (tgt - next))
+        | .some (.jumpIfNone off) =>
+          let tgt ← starts[idx + 1 + off]?
+          let next ← starts[idx + 1]?
+          out := out.push (.jumpIfNone (tgt - next))
+        | .some (.map off) =>
+          let tgt ← starts[idx + 1 + off]?
+          let next ← starts[idx + 1]?
+          out := out.push (.map (tgt - next))
+        | .some (.filter off) =>
+          let tgt ← starts[idx + 1 + off]?
+          let next ← starts[idx + 1]?
+          out := out.push (.filter (tgt - next))
+        | _ =>
+          for instr in pieces[idx]! do
+            out := out.push instr
+      .some out.toList
+
 /-- The first instruction where two bodies differ. -/
 def structural (rust lean : Code) : Option String :=
   let rec go : Nat → Code → Code → Option String
@@ -405,7 +467,8 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
           t := { t with refused := t.refused + 1 }
           out := out.push s!"REFUSED {what}: {why}"
         | .ok lc =>
-          match structural code lc with
+          let compared := (expandFnCalls fnRows code).getD code
+          match structural compared lc with
           | .none => t := { t with same := t.same + 1 }
           | .some d =>
             t := { t with differ := t.differ + 1 }

@@ -267,8 +267,8 @@ pub(crate) struct Lowerer<'a> {
     /// Each font file whose faces' weights `declare_fonts` read from it, as
     /// it was then (the design server's write check, `theme::rows`).
     font_files: Vec<theme::rows::FontFile>,
-    /// Inline `fn` expansion depth and work budget (the type pass refuses cycles).
-    pub fn_budget: expr::FnBudget,
+    /// Shared `Plan.fns` lowering cache and structural bounds (LLP 1005 §§1, 4).
+    pub fn_lowering: expr::FnLowering<'a>,
     panel_action: Option<exact_plan::ActionsId>,
     /// Tags' fixed row values already built (`Lowerer::fixed`).
     fixed: BTreeMap<(bool, &'static str), Code>,
@@ -531,7 +531,7 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_budget: expr::FnBudget::default(),
+        fn_lowering: expr::FnLowering::default(),
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,

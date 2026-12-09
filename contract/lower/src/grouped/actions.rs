@@ -73,10 +73,8 @@ pub(crate) fn resolve(
     if let Expr::Bool(b, _) = attr.value {
         return Some(b);
     }
-    let mut asm = crate::Asm::new();
-    let mut scratch = locals;
     let is_option_bool = matches!(
-        crate::expr::compile(lower, &mut asm, &attr.value, scope, &mut scratch),
+        crate::expr::probe_type(lower, &attr.value, scope, locals),
         Ok(Ty::Option(inner)) if matches!(*inner, Ty::Bool | Ty::Unknown)
     );
     if !is_option_bool {

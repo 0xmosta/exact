@@ -843,8 +843,8 @@ pub fn svg_filters(plan: &Plan) -> bool {
 // Walk each code range once for the capabilities selected by calls and commands.
 fn code_uses(plan: &Plan, mut command_capability: impl FnMut(&str) -> Option<Capability>) -> Uses {
     let mut uses = Uses::NONE;
-    plan.each_code(&mut |code| {
-        for i in crate::vm::instructions(plan.read_code(plan.code(code)).0).flatten() {
+    plan.each_shared(&mut |code| {
+        for i in crate::vm::instructions(plan.read_code(plan.shared(code)).0).flatten() {
             if i.op == Opcode::Call {
                 match Stdlib::from_wire(i.args[0] as u8) {
                     Some(

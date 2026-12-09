@@ -613,3 +613,79 @@ fn deep_ternary_chains_emit_as_conditionals_and_degrade_cleanly_at_statement_lea
         .js;
     assert!(js.contains("x_join"), "{js}");
 }
+
+#[test]
+fn issue_1110_eight_deep_fn_and_multi_use_fn_share_bodies_in_web_js() {
+    let src = r#"fn f0(x: number): number = x * 2 + 1
+fn f1(x: number): number = f0(x) + f0(x + 1) + f0(x + 2)
+fn f2(x: number): number = f1(x) + f1(x + 1) + f1(x + 2)
+fn f3(x: number): number = f2(x) + f2(x + 1) + f2(x + 2)
+fn f4(x: number): number = f3(x) + f3(x + 1) + f3(x + 2)
+fn f5(x: number): number = f4(x) + f4(x + 1) + f4(x + 2)
+fn f6(x: number): number = f5(x) + f5(x + 1) + f5(x + 2)
+fn f7(x: number): number = f6(x) + f6(x + 1) + f6(x + 2)
+fn f8(x: number): number = f7(x) + f7(x + 1) + f7(x + 2)
+component Repro
+  state n = 1
+  derive out = f8(n)
+  view
+    text `${out}`
+"#;
+    let plan = contract::compile(src).unwrap();
+    assert_eq!(plan.fn_count(), 9);
+    let emitted = crate::emit::emit(&plan, false, false).unwrap().js;
+    for k in 0..9 {
+        assert_eq!(
+            emitted.matches(&format!("const $fn_{k}=")).count(),
+            1,
+            "expected one declaration for $fn_{k}:\n{emitted}"
+        );
+    }
+
+    // Extract the emitted `$fn_0`..`$fn_8` declarations and execute `$fn_8(1)` in Bun.
+    let mut uses = Uses::default();
+    let scope = Scope::default();
+    let derive_js = function(
+        &plan,
+        plan.shared(plan.derives[0].body),
+        &scope,
+        0,
+        &mut uses,
+    )
+    .unwrap();
+    let fns_js = crate::fns::declarations(&uses);
+    let script = format!("const s_0 = () => 1;\n{fns_js}console.log(({derive_js})());\n");
+    let output = bun_command().args(["-e", &script]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "bun failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "124659");
+
+    // Multi-use 20-op fn emits one `$fn_0` definition instead of duplicating ~380 B per call site.
+    let multi = |calls: usize| {
+        let mut s = String::from(
+            "fn work(a: number, b: number): number = ((a + b) * 3 - (a - b) * 2 + (a * b) + floor((a + 1) / (b + 2)) + max(a, b) + min(a, b) + ((a > b) ? (a * 5 + 7) : (b * 4 + 9)))\ncomponent App\n  state n = 3\n  view\n    column\n",
+        );
+        for i in 0..calls {
+            s.push_str(&format!("      text `${{work(n + {i}, n + {})}}`\n", i + 1));
+        }
+        s
+    };
+    let js1 = crate::emit::emit(&contract::compile(&multi(1)).unwrap(), false, false)
+        .unwrap()
+        .js;
+    let js8 = crate::emit::emit(&contract::compile(&multi(8)).unwrap(), false, false)
+        .unwrap()
+        .js;
+    assert_eq!(js1.matches("const $fn_0=").count(), 1);
+    assert_eq!(js8.matches("const $fn_0=").count(), 1);
+    let per_site_raw = (js8.len() - js1.len()) / 7;
+    assert!(
+        per_site_raw < 140,
+        "expected small per-call-site growth in app.js, got {per_site_raw} B (js1={}, js8={})",
+        js1.len(),
+        js8.len()
+    );
+}

@@ -15,11 +15,14 @@ impl Plan {
     ) -> (&'a [u8], Option<Option<crate::ArmsId>>) {
         let mut owner = None;
         for _ in 0..64 {
-            let Some(row) = self.executable_alias(code) else {
+            if let Some(row) = self.executable_alias(code) {
+                code = self.code(row.body);
+                owner = Some(row.owner);
+            } else if let Some(body) = self.fn_alias(code) {
+                code = body;
+            } else {
                 break;
-            };
-            code = self.code(row.body);
-            owner = Some(row.owner);
+            }
         }
         (code, owner)
     }
@@ -32,6 +35,18 @@ impl Plan {
             .then(|| self.unsettled_body(u32::from_le_bytes([*a, *b, *c, *d])))?
     }
 
+    fn fn_alias(&self, code: &[u8]) -> Option<&[u8]> {
+        let [op, a, b, c, d, _b0, _b1, ret] = code else {
+            return None;
+        };
+        if *op != Opcode::CallFn as u8 || *ret != Opcode::Return as u8 {
+            return None;
+        }
+        let id = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+        let row = self.fns.get(id)?;
+        (row.value && row.arity == 0).then(|| self.shared(row.body))
+    }
+
     /// Resolve an executable alias in the frames its owner can read.
     pub fn read_code_in<'a, 'f, T>(
         &'a self,
@@ -42,13 +57,23 @@ impl Plan {
         let mut code = code;
         let mut frames = frames;
         let mut calls = 0;
-        while let Some(row) = self.executable_alias(code) {
-            calls += 1;
-            if calls > 64 {
-                return None;
+        loop {
+            if let Some(row) = self.executable_alias(code) {
+                calls += 1;
+                if calls > 64 {
+                    return None;
+                }
+                frames = self.owner_frames(frames, row.owner, &region)?;
+                code = self.code(row.body);
+            } else if let Some(body) = self.fn_alias(code) {
+                calls += 1;
+                if calls > 64 {
+                    return None;
+                }
+                code = body;
+            } else {
+                break;
             }
-            frames = self.owner_frames(frames, row.owner, &region)?;
-            code = self.code(row.body);
         }
         Some((code, frames))
     }

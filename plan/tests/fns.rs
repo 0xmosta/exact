@@ -479,15 +479,15 @@ fn item2_refuses_void_early_return_jump_past_return_and_non_callee_first_order()
 
 #[test]
 fn item3_fold_bounds_entries_depth_and_reach_with_passing_neighbours() {
-    // Entries: binary DAG f0..f11 gives entries(f11) = 2^12 - 1 = 4,095.
-    // f12 calling f11 once has 4,096 (passes); calling f11 + f0 has 4,097 (refused).
-    assert_eq!(MAX_FN_ENTRIES, 4096);
+    // Entries: binary DAG f0..f15 gives entries(f15) = 2^16 - 1 = 65,535.
+    // f16 calling f15 once has 65,536 (passes); calling f15 + f0 has 65,537 (refused).
+    assert_eq!(MAX_FN_ENTRIES, 65_536);
     for extra_leaf in [false, true] {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
         let f0 = b.fn_row(0, true, &num_bytes(1.0));
         let mut prev = f0;
-        for _ in 1..=11 {
+        for _ in 1..=15 {
             let mut a = Asm::new();
             a.call_fn(prev, 0).call_fn(prev, 0).simple(Opcode::Add);
             prev = b.fn_row(0, true, &a.finish());
@@ -497,8 +497,8 @@ fn item3_fold_bounds_entries_depth_and_reach_with_passing_neighbours() {
         if extra_leaf {
             top.call_fn(f0, 0).simple(Opcode::Add);
         }
-        let f12 = b.fn_row(0, true, &top.finish());
-        let root = call_code(&mut b, f12, 0);
+        let f16 = b.fn_row(0, true, &top.finish());
+        let root = call_code(&mut b, f16, 0);
         b.derive("d", num, root);
         if extra_leaf {
             // `top.call_fn(prev, 0)` occupies bytes 0..7, so the overflowing
@@ -507,7 +507,7 @@ fn item3_fold_bounds_entries_depth_and_reach_with_passing_neighbours() {
                 b.finish(),
                 Err(PlanError::BadCode {
                     table: "fns",
-                    row: 12,
+                    row: 16,
                     field: "body",
                     error: CodeError::FnEntries { pc: 7 },
                 })
