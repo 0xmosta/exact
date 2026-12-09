@@ -213,7 +213,8 @@ extension NodeView {
         let paragraph = ParagraphAccessibility(owner: self)
         paragraph.accessibilityLabel = props["accessibilityLabel"] ?? spokenParagraphText
         paragraph.accessibilityValue = spokenValue
-        paragraph.accessibilityLanguage = presenter?.documentLanguage
+        let lang = paragraphLanguage
+        paragraph.accessibilityLanguage = lang.isEmpty ? nil : lang
         paragraph.accessibilityTraits = headingLevel != nil ? [.staticText, .header] : .staticText
         paragraph.accessibilityFrameInContainerSpace = contentBox()
         return [paragraph] + children
@@ -357,7 +358,8 @@ private final class InlineAccessibility: UIAccessibilityElement, InspectionOwned
         _owner = NodeRef(wrappedValue: owner); id = run.id
         super.init(accessibilityContainer: owner)
         accessibilityIdentifier = run.props["testId"]
-        accessibilityLanguage = owner.presenter?.documentLanguage
+        let lang = owner.paragraphLanguage
+        accessibilityLanguage = lang.isEmpty ? nil : lang
         accessibilityLabel = owner.inlineName(run, text: text)
         accessibilityTraits = !(run.props["href"] ?? "").isEmpty || run.props["accessibilityRole"] == "link" ? .link : run.props["accessibilityRole"] == "button" ? .button : .staticText
         if owner.presenter?.inlineAriaUnavailable(id) == true { accessibilityTraits.insert(.notEnabled) }

@@ -54,7 +54,7 @@ enum FocusSearch {
             // Under a canvas child its surface places, a view is where the
             // surface draws it, not at its own frame, where the search looks.
             while let current = v, current !== container {
-                if current.isHidden || current.alpha < 0.01 || (current as? NodeView)?.drawnBySurface == true { return false }
+                if current.isHidden || current.layer.opacity < 0.01 || (current as? NodeView).map({ $0.drawnBySurface || $0.held }) == true { return false }
                 v = current.superview
             }
             return container.convert(view.bounds, from: view).intersects(rect)
@@ -108,7 +108,7 @@ extension NodeView {
     /// them, a native control inside (a select's button, a field) included.
     /// tvOS only: on iOS the viewport's search (`FocusSearch.items`) skips
     /// them, and a node class answering this is logged at each init (above).
-    package override func focusItems(in rect: CGRect) -> [any UIFocusItem] { drawnBySurface ? [] : super.focusItems(in: rect) }
+    package override func focusItems(in rect: CGRect) -> [any UIFocusItem] { drawnBySurface || held ? [] : super.focusItems(in: rect) }
 }
 #endif
 /// Bound focus search to a native route or modal presentation, as the

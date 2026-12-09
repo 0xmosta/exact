@@ -99,9 +99,7 @@ extension Presenter {
 extension NodeView {
     /// Offstage text can draw or answer an accessibility read before its document is revealed.
     var paragraphLanguage: String {
-        #if os(macOS)
         if case .preparing(let publication) = stage, !publication.committed, let language = publication.language { return language }
-        #endif
         return presenter?.documentLanguage ?? ""
     }
 }
@@ -115,8 +113,8 @@ extension NodeView {
     package override var accessibilityLanguage: String? {
         get {
             if let own = super.accessibilityLanguage { return own }
-            guard let language = presenter?.documentLanguage, !language.isEmpty else { return nil }
-            return language
+            let language = paragraphLanguage
+            return language.isEmpty ? nil : language
         }
         set { super.accessibilityLanguage = newValue }
     }

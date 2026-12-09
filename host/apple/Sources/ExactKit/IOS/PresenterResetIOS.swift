@@ -67,6 +67,8 @@ extension Presenter {
             session?.canvases.reset()
 
             for id in Array(leaving.keys) { _ = endExit(id) }
+            teardown.finish()
+            revealing = nil; preparing = nil
             views.values.forEach { $0.forget() }
             root.subviews.forEach { $0.removeFromSuperview() }
             chrome = ChromeIndex(); documentRoot = nil; revealOwed = false

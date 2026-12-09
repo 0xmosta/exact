@@ -72,8 +72,7 @@ extension Presenter {
             case .frame:
                 guard let v = views[id] else { continue }
                 applyFrame(v, NSRect(x: op.x, y: op.y, width: op.w, height: op.h))
-            case .fieldContent:
-                views[id]?.applyFieldContent(op)
+            case .fieldContent: views[id]?.applyFieldContent(op)
             case .flow: views[id]?.applyFlow(op.payload["shapes"] as? [[String: Any]] ?? [])
             case .content:
                 guard let v = views[id] else { continue }
@@ -315,6 +314,8 @@ extension Presenter {
         for id in plan.madeOrder {
             guard let v = plan.made[id] else { continue }
             elements.destroyed(id)
+            scrollers.remove(id)
+            scrollFitOwed.remove(id)
             v.forget()
         }
         for top in plan.tops.keys { plan.made[top]?.removeFromSuperview() }

@@ -15,8 +15,10 @@ import QuartzCore
 /// read by nothing. Everything else the batch does waits for the reveal,
 /// which applies the whole batch in one turn with the prepared ops done.
 final class StagePlan {
-    /// Native controls and the children they own enter the window at the reveal.
+    /// Plain non-scrolling boxes eligible for bulk retirement.
     static let plainKinds: Set<String> = ["view", "text"]
+    /// Kinds prepared offstage across slices; native controls and media enter at the reveal.
+    static let preparedKinds: Set<String> = ["view", "text", "scroll"]
     /// Below this many prepared ops the batch applies in its own turn: on
     /// the Mac, 300 ops of plain boxes apply in about a frame.
     #if DEBUG
@@ -50,15 +52,11 @@ final class StagePlan {
     func prepareReveal() {
         guard rest == nil else { return }
         var reveal = batch
-        #if os(macOS)
         reveal.ops = batch.ops.indices.compactMap { i in
             if prepared[i] && earlyChildren[i] == nil { return nil }
             if i < retiredOps.count && retiredOps[i] { return nil }
             return batch.ops[i]
         }
-        #else
-        reveal.ops = batch.ops.indices.compactMap { prepared[$0] && earlyChildren[$0] == nil ? nil : batch.ops[$0] }
-        #endif
         rest = reveal
     }
     func reveal() -> Batch {
@@ -125,14 +123,15 @@ final class StagePlan {
     let styles: [UInt32: NodeStyle]
     /// Whether this batch updates the document language or direction.
     let changesLanguage: Bool
-    #if os(macOS)
     /// The views share this flag so they join the committed tree together.
     /// It can outlive the plan without retaining its views or operations.
     final class Publication {
         var committed = false
         fileprivate(set) var language: String?
+        fileprivate(set) var direction: String?
     }
     let publication = Publication()
+    #if os(macOS)
     var tips: [NodeView] = [], cursorRects: [NodeView] = []
     /// Offstage-prepared native button nodes awaiting `ControlHost.prepareNativeButton`
     /// once mounted in the window with final frames and appearance, and the buttons built.
@@ -142,6 +141,7 @@ final class StagePlan {
     /// Prepared nodes carrying drag/drop handlers/props or `app-region` to register at `publish`.
     var dragNodes: [NodeView] = []
     var titleBarRegionNodes: [NodeView] = []
+    #endif
     /// Plain destroyed descendants under a plain retiring top, pulled out of
     /// `reveal.ops` during preparation so the reveal retires them in one pass
     /// without running every per-op batch scan over them.
@@ -158,7 +158,6 @@ final class StagePlan {
     var retireCursor = 0
     var retireScanDone = false
     var retireTopValid: [UInt32: (id: UInt32, view: ObjectIdentifier)?] = [:]
-    #endif
     var frames: StageFrames?
     #if os(macOS)
     var preparedAll: Bool {
@@ -166,7 +165,10 @@ final class StagePlan {
             && accessibilityCursor == madeOrder.count && retireScanDone
     }
     #else
-    var preparedAll: Bool { cursor == batch.ops.count && attachments.isEmpty && accessibilityCursor == madeOrder.count }
+    var preparedAll: Bool {
+        cursor == batch.ops.count && attachments.isEmpty
+            && accessibilityCursor == madeOrder.count && retireScanDone
+    }
     #endif
 
     /// Nil when the batch makes too little to stage. `joins` says whether a
@@ -202,7 +204,7 @@ final class StagePlan {
             if op.op == .style, !made { styles[op.id] = op.style }
             switch op.op {
             case .create:
-                if !Self.plainKinds.contains(op.kind) {
+                if !Self.preparedKinds.contains(op.kind) {
                     #if os(macOS)
                     if op.kind == "textarea" {
                         if op.props["markup"] == "markdown" || op.props["hatch"] != nil { refused.insert(op.id) }
@@ -235,11 +237,10 @@ final class StagePlan {
                 #if os(macOS)
                 if kind == "control", op.style["appearance"]?.string == "none" { refused.insert(op.id) }
                 #endif
-            case .paragraph, .frame, .flow, .content, .rank: break
-            case .fieldContent:
-                #if !os(macOS)
-                if made { refused.insert(op.id) }
-                #endif
+            case .paragraph, .frame, .fieldContent, .flow, .content, .rank: break
+            // Owner/scroller geometry ops (`block`, `scrollTerms`, `reach`, ...) stay in `reveal.ops`
+            // without refusing the node or its subtree.
+            case .unknown where op.isGeometry: break
             default: if made { refused.insert(op.id) }
             }
         }
@@ -271,6 +272,7 @@ final class StagePlan {
         var earlyChildren: [Int: [UInt32]] = [:]
         var prepared = [Bool](repeating: false, count: ops.count), count = 0
         for (index, op) in ops.enumerated() where kinds[op.id] != nil {
+            if case .unknown = op.op, op.isGeometry { continue }
             guard let group = top(op.id) else { continue }
             if op.op == .children {
                 // Moving a live child now would take it off the committed screen.
@@ -294,9 +296,8 @@ final class StagePlan {
         }
         let language = batch.ops.last(where: { $0.op == .language })
         self.changesLanguage = language != nil
-        #if os(macOS)
         publication.language = language.map { $0.payload["lang"] as? String ?? "" }
-        #endif
+        publication.direction = language.map { $0.payload["dir"] as? String ?? "ltr" }
         self.depth = depth
         self.large = Set(below.filter { $0.value > Self.attachLimit }.keys)
         self.structural = structural
@@ -924,5 +925,14 @@ struct BatchFootprint {
 
 extension Presenter {
     /// Whether live node `child` is a child of `parent` (`StagePlan.restructured`).
-    func holds(_ parent: UInt32, _ child: UInt32) -> Bool { views[child]?.nodeSuperview?.id == parent }
+    func holds(_ parent: UInt32, _ child: UInt32) -> Bool {
+        #if os(macOS)
+        views[child]?.nodeSuperview?.id == parent
+        #else
+        if let v = views[child] {
+            return v.nodeSuperview?.id == parent || navigation.logicalParent(of: v)?.id == parent
+        }
+        return flats.parent(of: child) == parent
+        #endif
+    }
 }

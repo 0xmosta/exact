@@ -519,6 +519,20 @@ package final class OwnerBlocks {
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
 
+    /// Whether `id` carries owner/reach/inset state that `applied(.destroy)` must clear.
+    func hasEntry(_ id: UInt32) -> Bool {
+        if rootOffsets[id] != nil || ownerCleared[id] != nil || edgeScrollers[id] != nil
+            || nativeTerms[id] != nil || nativeTermsTouched.contains(id) || coverDirty.contains(id)
+            || ownerWrites[id] != nil || ownerWriteControllers[id] != nil || blockRects[id] != nil {
+            return true
+        }
+        #if os(iOS)
+        return boxReach[id] != nil || holderReach[id] != nil
+        #else
+        return false
+        #endif
+    }
+
     /// The batch's `block` op, one with no size taking the block away, and its `rootOffset`,
     /// `ownerCleared`, `edgeScrollers`, `ownerWrites`, `scrollportBars`, `barEdgeEffects`,
     /// `nativeTerms`, `reach`, `holderReach` and `scrollTerms` ops.

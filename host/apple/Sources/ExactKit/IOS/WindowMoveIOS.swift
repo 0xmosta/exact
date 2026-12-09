@@ -41,6 +41,10 @@ extension NodeView {
             return
         }
         let inWindow = window != nil
+        if held {
+            if !inWindow, textRaster != nil { presenter.queueOffWindowTextRasterDrop(self) }
+            return
+        }
         if isParagraph {
             if !presenter.movingText.isEmpty { presenter.movingText.remove(id) }
             presenter.noteOwedText(self)

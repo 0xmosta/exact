@@ -378,7 +378,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             // offscreen. Replacing an existing root still retires its command.
             reset(clearFocus: container != nil)
             container = root
-            logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView)?.id }]
+            logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }]
             // Fold this batch's lists again for a new root, known only from here, which the first install reads
             // while the batch is still being applied (`installInitialOwner`)
             foldChildren(batch)
@@ -387,7 +387,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // time still holds its rows, and its children ops say the rest.
         let tabs = NavigationTabs.of(root, presenter)
         for panel in tabs?.panels ?? [] where logicalChildren[panel.id] == nil {
-            logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView)?.id }
+            logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }
         }
         // The lists of the nodes that hold panels, whose children ops ran before they were known to (LLP 1083.000 D4)
         if tabs != nil { siblings.record(batch, holders: panelHolders) }

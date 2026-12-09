@@ -85,6 +85,8 @@ package final class Presenter {
     package let documentMount = DocumentMount()
     package let fixedOverlay = FixedOverlay()
     package var views: [UInt32: NodeView] = [:]
+    var revealing: StagePlan?, preparing: StagePlan?
+    let teardown = Teardown()
     lazy var focusEvents = FocusEvents(self)
     /// Views leaving with their exit, by id (LLP 1063, `PresenceIOS.swift`).
     package var leaving: [UInt32: Leaving] = [:]
@@ -462,7 +464,7 @@ package final class Presenter {
                    grip.projectedReorderResponder()?.canBecomeFirstResponder == true { listed.append(.node(grip)) }
                 return
             }
-            if node?.props["inert"] == "true" { return }
+            if node?.held == true || node?.props["inert"] == "true" { return }
             if let node, views[node.id] === node {
                 if Self.tabbable(node), !fields || node.field != nil || node.textArea != nil { listed.append(.node(node)) }
                 else if view.isFirstResponder, node.paintedGroup != nil { start = listed.count }
@@ -754,7 +756,7 @@ package final class Presenter {
     private(set) var resetting = false
     /// Work for after the batch being applied, or now: a hatch's act on an
     /// authored element never lands inside a batch (LLP 1075.003 §3.4).
-    package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work, {})) } else { work() } }
+    package func afterBatch(_ work: @escaping () -> Void) { if let preparing { preparing.afterReveal.append(work) } else if applying { waiting.append((nil, work, {})) } else { work() } }
     /// Symbols and projected controls report after the batch that creates
     /// them: all sizes from a turn reach the runner under one layout.
     package struct QueuedIntrinsic { package weak var view: NodeView?; let generation: Int; let size: CGSize? }
@@ -814,7 +816,8 @@ package final class Presenter {
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
         let emptyForMenus = menus.prepareBatch(batch, languageChanged: languageChanged)
-        if applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
+        let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
+        if stage == nil, applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
@@ -824,7 +827,7 @@ package final class Presenter {
             HostPhases.shared.end(phase)
         }
         collections.beginBatch(batch)
-        let (rowsOnly, skipsMenus) = classifyListRows(batch)
+        let (rowsOnly, skipsMenus) = stage == nil ? classifyListRows(batch) : (false, false)
         var rowFill = rowsOnly && onlyRowFill(batch)
         // The page scrollers the fill began with, kept apart from the rows cache, which a menu pass drops (below)
         let fillScrollers = rowFill ? listRowDependencies?.scrollers : nil
@@ -872,7 +875,7 @@ package final class Presenter {
         elements.begin(batch)
         let snapKinds = snapKindsBefore(batch)
         scheduleHoverReconcile(for: batch)
-        var moved = false // create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`)
+        var moved = stage != nil // create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`)
         defer {
             collections.endBatch()
             if pageGeometryOwed { rowFill = false }
@@ -928,12 +931,11 @@ package final class Presenter {
         if outermost { placedAnew.removeAll(keepingCapacity: true) } // a flat leaf promoted between batches
         let anewFrom = placedAnew.count
         if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
-        #if os(iOS)
         var contextReferencesChanged = false
-        #endif
         var ariaProps: [UInt32] = []
         var ariaVisibilityChanged = false
         var createdIDs = Set<UInt32>()
+        if let stage { revealing = nil; views.merge(stage.made) { _, made in made }; publish(stage) }
         // An op inside an animation UIKit has open only if its view showed in the last frame (`moveOrPlace`).
         func applyOp(_ op: borrowing BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
             switch kind {
@@ -1060,27 +1062,7 @@ package final class Presenter {
                 views[id]?.applyColumns(op.payload)
             case .table: tableGrid.apply(id, op.payload)
             case .destroy:
-                #if os(iOS)
-                if let src = views[id] ?? leaving[id]?.view, src.props["contextPopover"] != nil || src.hasInlineContextPopover { contextReferencesChanged = true }
-                #endif
-                owners.applied(op)
-                chrome.unplace(id)
-                if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
-                listRowDependencies?.forget(id)
-                views[id]?.holdGone()
-                elements.destroyed(id)
-                stickies.forget(id); fixedOverlay.forget(id)
-                tableGrid.forget(id)
-                flightHost.forget(id)
-                if flats.isFlat(id) { flats.destroy(id); return }
-                if endExit(id) { return }
-                if let view = views[id] { glassGroups.depart(view) }
-                // A collection's retired row parks for the next of its shape.
-                if let view = views[id], pool.retire(view) { return }
-                // Out of the map before out of the window: the editing-ended
-                // notification removal fires finds no view to send for.
-                let gone = release(id) { $0.forget() }
-                if let gone, !modals.retainsRemovedView(gone), !navigation.retainsRemovedView(gone) { gone.removeFromSuperview() }
+                destroyOne(id, stage: stage, contextReferencesChanged: &contextReferencesChanged)
             case .roots:
                 chrome.place(roots: op.ids)
                 root.subviews.forEach { $0.removeFromSuperview() }
@@ -1138,6 +1120,7 @@ package final class Presenter {
                     }
                     ApplyProfile.time("nav.install") { navigation.installInitialOwner(batch) }
                 }
+                if kind == .destroy, let stage, let up = views[id]?.nodeSuperview, stage.destroyed.contains(up.id) {} else
                 if kind == .children { touched(id, children: true) } else if kind != .roots && kind != .create && kind != .fieldContent {
                     let wordsOnly = kind == .props && batch.ops[i].props.keys.allSatisfy { $0 == "text" } && batch.ops[i].clear.allSatisfy { $0 == "text" }
                     touched(id, textChanged: kind == .props || kind == .style || kind == .destroy, boxChanged: kind != .paragraph && kind != .present && !wordsOnly)
@@ -1146,6 +1129,10 @@ package final class Presenter {
             }
         }
         if rowsOnly && !animating { Presenter.withoutAnimation(runOps) } else { runOps() }
+        if let stage {
+            retirePlainDescendants(stage, contextReferencesChanged: &contextReferencesChanged)
+            for top in stage.tops.keys { if let v = views[top] { v.releaseOffstage(); placedAnew.append(top) } }
+        }
         pool.hideNewlyParked(); for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }
         fixedOverlay.sync(in: self); schemes.end(); regridMoved() // every override and move made: the traits before anything reads them
         #if os(iOS)
@@ -1229,7 +1216,8 @@ package final class Presenter {
         placedAnew.removeSubrange(anewFrom...)
         // What a node's name, state and focus read: not its box (an autofocus waiting for one is indexed).
         let controlNamed = batch.controlReads.map { touchedAndAbove(Array($0.keys)) } ?? []
-        let named = ((groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)).union(controlNamed)
+        let stageA11y = stage?.revealAccessibility ?? []
+        let named = ((groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)).union(controlNamed).union(stageA11y)
         // Finish controls and frames before UIKit synchronously lays out the destination.
         let syncOwed = navigation.syncOwed; if syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
         ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly, syncOwed: syncOwed) }
@@ -1316,7 +1304,7 @@ package final class Presenter {
         var current = container.subviews
         if !current.isEmpty {
             let wanted = Set(want.map(ObjectIdentifier.init))
-            for case let child as NodeView in current where !wanted.contains(ObjectIdentifier(child)) && !pool.isParked(child) && !isLeaving(child) && !modals.retainsRemovedView(child) { child.removeFromSuperview() }
+            for case let child as NodeView in current where !wanted.contains(ObjectIdentifier(child)) && !pool.isParked(child) && !isLeaving(child) && !modals.retainsRemovedView(child) && !teardown.holds(child) && !child.held { child.removeFromSuperview() }
         }
         // In order, below anything else in the container (a scroll
         // view's indicators): inserting a subview at an index moves

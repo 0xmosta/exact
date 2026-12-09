@@ -104,7 +104,7 @@ extension NavigationHost {
             reach = UIEdgeInsets(top: max(reach.top, asked.top), left: max(reach.left, asked.left), bottom: 0, right: max(reach.right, asked.right))
             if asked.top > 0 { above.append(lift.node) }
         }
-        for case let child as NodeView in ownerMount(root).subviews {
+        for case let child as NodeView in ownerMount(root).subviews where !child.held {
             let box = child.isHidden ? .null : paintedBox(child, in: root)
             let below = rows.contains { $0 === child }
             let clears = !ExactEnv.authoredChrome && !routes.isEmpty && !owned.contains(child.id) && !box.isEmpty

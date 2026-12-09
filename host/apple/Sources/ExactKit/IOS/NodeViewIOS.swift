@@ -22,6 +22,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var clipboardListening = false
     var paintLifted = false
     var paintGhost = false
+    /// The opacity saved while a reveal holds the box off screen (`holdOffstage`).
+    var offstageAlpha: CGFloat?
+    var stage = Stage.committed
+    var needsTeardownForget = false
     /// The box is `draw(_:)`'s to paint: Core Animation cannot say it (`applyBoxLayer`).
     var boxDrawn = false
     /// The key is set and paints the whole paragraph (not a band of it).
@@ -340,7 +344,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     package var scroll: ScrollView? {
         didSet {
-            if scrollView == nil { presenter?.scrollers.remove(id) }
+            if scrollView == nil || held { presenter?.scrollers.remove(id) }
             else { presenter?.scrollers.insert(id) }
         }
     }
@@ -363,7 +367,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// The assigned flag before placeholder suppression, for save and restore.
     package var storedAccessibilityElementsHidden: Bool { super.accessibilityElementsHidden }
     package override var accessibilityElementsHidden: Bool {
-        get { super.accessibilityElementsHidden || isEmptyPanelPlaceholder || presenter?.navigation.searchCovers(self) == true }
+        get { super.accessibilityElementsHidden || held || isEmptyPanelPlaceholder || presenter?.navigation.searchCovers(self) == true }
         set { if newValue { a11yDirty |= A11yDirty.hidden }; super.accessibilityElementsHidden = newValue }
     }
     /// Marked before `becomeFirstResponder` runs: its `focus` handler can
@@ -434,7 +438,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// not `accessibilityElementsHidden`, which would hide them too.
     package override var isAccessibilityElement: Bool {
         get {
-            guard !hasSvgInteractiveAccessibility else { return false }
+            guard !held, !hasSvgInteractiveAccessibility else { return false }
             guard kind == "native" else { return accessibilityExposed && (super.isAccessibilityElement || isReorderAccessibilityButton || isTableCellElement) }
             // A native module's box (LLP 1024): the module's own elements
             // when its view has some; else the box, named by the Contract.
@@ -484,10 +488,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package static var onFirstResponderRebaseQuery: ((NodeView) -> Void)?
     package override var canBecomeFirstResponder: Bool {
         NodeView.onFirstResponderRebaseQuery?(self)
-        return !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus)
+        return !held && !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus)
     }
     package override func becomeFirstResponder() -> Bool {
-        guard !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
+        guard !held, !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
         let ok = super.becomeFirstResponder()
         if ok { presenter?.collections.pinsChanged(); if !isFormEditor { inputCanvas?.canvasInput?.focused() } }
         if ok, presenter?.menus.focus.quiet != true { presenter?.focus(id) } // a menu's set-aside focus returns quietly (MenuFocusIOS)
@@ -585,7 +589,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var hadFormActionRefs = false
     var actionSummary: UIAccessibilityElement?
     package override var accessibilityElements: [Any]? {
-        get { svgAccessibilityChildren() ?? textAccessibilityChildren() ?? childrenWithActions(tableElementsInDrawnOrder ?? super.accessibilityElements ?? presenter?.navigation.lifted?.accessibilityElements(of: self) ?? NodeView.emptyBoxAccessibility(of: self)) }
+        get { held ? [] : svgAccessibilityChildren() ?? textAccessibilityChildren() ?? childrenWithActions(tableElementsInDrawnOrder ?? super.accessibilityElements ?? presenter?.navigation.lifted?.accessibilityElements(of: self) ?? NodeView.emptyBoxAccessibility(of: self)) }
         set { super.accessibilityElements = newValue }
     }
     /// A text field's Enter as a key (its characters are its `input`, the
@@ -754,7 +758,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func willMove(toWindow newWindow: UIWindow?) {
-        if isParagraph { presenter?.movingText.insert(id) }
+        if isParagraph, !held { presenter?.movingText.insert(id) }
         super.willMove(toWindow: newWindow)
     }
 
@@ -854,7 +858,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         } else { queueScrollEvent() }
     }
     func sendScrollEvent() {
-        guard handlers.contains("scroll"), let sv = scrollView,
+        guard !held, handlers.contains("scroll"), let sv = scrollView,
               presenter?.views[id] === self, hasLayoutBox else { return }
         let base = liveScrollMetrics(sv)
         // A zoomable scroller adds its zoom (LLP 1057.001.000 D2).
@@ -905,6 +909,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
 
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if held { return nil }
         // A true leaf cannot hit beyond its bounds; flat children and unclipped SVG scenes can overflow.
         if !bounds.contains(point), heldSubviews.isEmpty,
            presenter?.flats.holdsLeaves(id) != true, layoutHits == nil, !hitBounds.contains(point),

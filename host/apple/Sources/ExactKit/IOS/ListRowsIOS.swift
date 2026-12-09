@@ -358,6 +358,7 @@ extension Presenter {
     /// registration names it (`registersEdge`, or `registeredEdge` read before the outgoing backend was cleared):
     /// a swipe row's scroll view, made by a touch or a fill, changes neither.
     func scrollBackendChanged(_ node: NodeView, registeredEdge: Bool = false) {
+        guard !node.held else { return }
         if registeredEdge || isPageScroller(node) || registersEdge(node) {
             pageGeometryOwed = true
             listRowDependencies = nil
