@@ -399,6 +399,9 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     private func cross(opening: Bool) {
         guard modalPresentationStyle == .overFullScreen, let coordinator = transitionCoordinator, let presenter = host?.presenter,
               let beneath = presentingViewController?.view else { return }
+        // When the route declares its own part for this direction, `RouteTransition` places the arriving
+        // route and drives the flights on its own clock (LLP 1013.004 D3).
+        if opening ? routeTransitions?.entrance != nil : routeTransitions?.exit != nil { return }
         // A Close froze the route with what now flies.
         _ = presenter.flightHost.cross(coordinator, leaving: opening ? beneath : view, arriving: opening ? view : beneath, zoom: zoomSource,
                                        picture: opening ? nil : pixels)
@@ -864,7 +867,8 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         if layer.kind == "fullscreen", let session = presenter.session {
             let size = owner.view.bounds.size
             controller.routeTransitions = RoutePresenting(entrance: session.routePart(route, exit: false, size: size),
-                                                          exit: session.routePart(route, exit: true, size: size))
+                                                          exit: session.routePart(route, exit: true, size: size),
+                                                          controller: controller)
         }
         layers.append(layer)
         controller.isModalInPresentation = refusesDismissal(of: route)
@@ -908,6 +912,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             HostLog.note(presenter.session, "presentation: presented the \(layer.kind) \(layer.route.props["navigationKey"] ?? "?")")
             layer.presenting = false
             #if os(iOS)
+            // Unanimated presentations skip `RouteTransition` and `transitionCoordinator`, so any in-commit
+            // flight whose slot moved into this modal still lives on the presenting screen's layer.
+            if let view = controller?.viewIfLoaded { presenter.flightHost.rehome(inside: view, clearHolds: false) }
             // Whether it is a popover or a sheet is known now (`glass`)
             if layer.popover != nil { controller?.paintSurface() }
             // Up: what the bar sits over now (LLP 1105 D5).

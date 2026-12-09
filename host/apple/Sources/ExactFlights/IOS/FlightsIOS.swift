@@ -108,6 +108,12 @@ final class BuiltInFlights: FlightHosting {
     func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool {
         presenter?.crossFlights(coordinator, leaving: leaving, arriving: arriving, zoom: zoom, picture: picture) ?? false
     }
+    func cross(in container: UIView, progress: @escaping () -> CGFloat, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> RouteCrossing? {
+        presenter?.crossFlights(in: container, progress: progress, leaving: leaving, arriving: arriving, zoom: zoom, picture: picture)
+    }
+    func rehome(inside view: UIView, clearHolds: Bool) {
+        presenter?.rehomeFlights(inside: view, clearHolds: clearHolds)
+    }
     #endif
 }
 
@@ -190,9 +196,13 @@ extension Presenter {
     func flightFrame(_ op: BatchOp) -> Bool {
         guard op.op == .frame, let f = flights[op.id], f.view != nil else { return false }
         f.geometry = op
-        // Layout's new size for what is placed in it while it flies (`layoutBounds`).
-        f.view?.grid?.layout = CGRect(x: op.x, y: op.y, width: op.w, height: op.h)
-        if let slot = f.slot { slot.frame = PixelGrid.place(CGRect(x: op.x, y: op.y, width: op.w, height: op.h), in: gridOrigin(above: slot), scale: gridScale).drawn }
+        let rect = CGRect(x: op.x, y: op.y, width: op.w, height: op.h)
+        // Layout's new size for what is placed in it while it flies (`layoutBounds`), also when the node
+        // was lifted while its modal route was still pending its first block (`grid == nil`).
+        let origin = gridOrigin(above: f.slot ?? f.view!)
+        let place = PixelGrid.place(rect, in: origin, scale: gridScale(under: origin))
+        f.view?.grid = place
+        if let slot = f.slot { slot.frame = place.drawn }
         return true
     }
 
@@ -377,17 +387,7 @@ extension Presenter {
         // as UIKit's and Signal's zooms keep the image above their backdrops.
         // A flight inside one modal still stays inside it.
         let root = container ?? f.source.root.flatMap { outer in own !== outer && own.isDescendant(of: outer) ? outer : nil } ?? own
-        let layer = root.subviews.last as? FlightLayer ?? {
-            let l = FlightLayer(frame: root.bounds)
-            l.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            root.addSubview(l)
-            // Above every ranked sibling, as a transition snapshot is: a
-            // route's document plane sits at rank ½ (LLP 1083.000 D4), and a
-            // flight layer left at depth 0 drew under it, so a flight landing
-            // in a route was never seen.
-            l.setPaintForeground()
-            return l
-        }()
+        let layer = flightLayer(in: root)
         f.saved = (view.isUserInteractionEnabled, view.storedAccessibilityElementsHidden, view.alpha)
         f.view = view
         f.parent = parent
@@ -451,7 +451,7 @@ extension Presenter {
         var to = restingRect(of: slot, in: layer)
         // A route change's lands where its route is drawn now, which UIKit is still sliding, so it reaches its
         // place with the page and never shows past the page's edge.
-        if f.crossing, let s = slot.layer.presentation(), let l = layer.layer.presentation() { to = s.convert(s.bounds, to: l) }
+        if f.crossing, let s = slot.layer.presentation(), !s.bounds.isEmpty, let l = layer.layer.presentation() { to = s.convert(s.bounds, to: l) }
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * p }
         let shown = CGRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
                            width: max(0, mix(from.width, to.width)), height: max(0, mix(from.height, to.height)))
@@ -554,6 +554,41 @@ extension Presenter {
 
     private static func dropEmptyLayer(_ layer: UIView) {
         if layer.subviews.isEmpty { layer.removeFromSuperview() }
+    }
+
+    /// Return (or create) the frontmost `FlightLayer` in `root`.
+    func flightLayer(in root: UIView) -> FlightLayer {
+        if let existing = root.subviews.last as? FlightLayer { return existing }
+        if let existing = root.subviews.first(where: { $0 is FlightLayer }) as? FlightLayer {
+            root.bringSubviewToFront(existing)
+            return existing
+        }
+        let layer = FlightLayer(frame: root.bounds)
+        layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.addSubview(layer)
+        // Above every ranked sibling, as a transition snapshot is: a
+        // route's document plane sits at rank ½ (LLP 1083.000 D4), and a
+        // flight layer left at depth 0 drew under it, so a flight landing
+        // in a route was never seen.
+        layer.setPaintForeground()
+        return layer
+    }
+
+    /// Move an already-lifted flight into the frontmost `FlightLayer` of `root`
+    /// so it stays above a presented route or transition container while flying.
+    func rehomeFlight(_ f: Flight, in root: UIView) {
+        guard let item = f.clip ?? f.view, f.slot != nil else { return }
+        let layer = flightLayer(in: root)
+        if f.container !== layer {
+            let old = f.container
+            layer.addSubview(item)
+            f.container = layer
+            old.map(Self.dropEmptyLayer)
+            orderFlightLayer(layer)
+        } else if root.subviews.last !== layer {
+            root.bringSubviewToFront(layer)
+        }
+        showFlight(f)
     }
 
     /// Where a flying image is drawn in its shown box, at `progress`: the

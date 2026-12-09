@@ -51,6 +51,20 @@ package final class FlightClip: UIView {
 }
 #endif
 
+#if os(iOS)
+/// One custom route transition's flight lifecycle (`RouteTransitionIOS`):
+/// `start` begins per-frame progress updates from the transition's probe;
+/// `finish` lands crossing flights and rehomes still-running in-commit flights.
+package struct RouteCrossing {
+    package let start: () -> Void
+    package let finish: (Bool) -> Void
+    package init(start: @escaping () -> Void, finish: @escaping (Bool) -> Void) {
+        self.start = start
+        self.finish = finish
+    }
+}
+#endif
+
 /// What the core asks of a presenter's flights.
 package protocol FlightHosting: AnyObject {
     var isEmpty: Bool { get }
@@ -88,6 +102,13 @@ package protocol FlightHosting: AnyObject {
     /// change zooms by, which carries its own element. What flies is cut out of `picture`, a picture of the
     /// leaving route taken before. True when something flies.
     func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool
+    /// A route change driven by Exact's own `RouteTransition` (`::view-transition-new` / `::view-transition-old`):
+    /// called once `arriving` is in `container` and laid out, lifting cross-route pairs and rehoming any
+    /// in-commit flights above both routes, driven by `progress` in `[0, 1]`.
+    func cross(in container: UIView, progress: @escaping () -> CGFloat, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> RouteCrossing?
+    /// Settle flights for an unanimated or cut route arrival: clear cross-route holds when `clearHolds`
+    /// is true and move any active in-commit flights whose slot lives under `view` into its presentation root.
+    func rehome(inside view: UIView, clearHolds: Bool)
     #endif
 }
 
@@ -115,6 +136,8 @@ package final class NoFlights: FlightHosting {
     #if os(iOS)
     package func hold(leaving: UIView, arriving: UIView, zoom: String?) {}
     package func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool { false }
+    package func cross(in container: UIView, progress: @escaping () -> CGFloat, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> RouteCrossing? { nil }
+    package func rehome(inside view: UIView, clearHolds: Bool) {}
     #endif
 }
 

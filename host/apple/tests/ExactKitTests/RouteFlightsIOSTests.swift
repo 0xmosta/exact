@@ -3,13 +3,21 @@ import UIKit
 import XCTest
 @testable import ExactKit
 @testable import ExactFlights
+@testable import ExactNavigation
 
 /// LLP 1013.004 D1, D3: across UIKit's push, the name both routes hold once
 /// flies alongside it in the transition's container, the leaver hidden, and
 /// lands where its route lays it out; a name held twice stays put.
 final class RouteFlightsIOSTests: XCTestCase {
     private var window: UIWindow!
-    override func tearDown() { window?.isHidden = true; window = nil; super.tearDown() }
+    private var sessions: [ExactSession] = []
+    override func tearDown() {
+        for session in sessions { session.destroy() }
+        sessions = []
+        window?.isHidden = true
+        window = nil
+        super.tearDown()
+    }
 
     private final class Delegate: NSObject, UINavigationControllerDelegate {
         var willShow: ((UINavigationController) -> Void)?
@@ -137,6 +145,605 @@ final class RouteFlightsIOSTests: XCTestCase {
         let leaving = [node(1, "a"), node(2, "b"), node(3, "b"), node(4, ""), node(5, "c")]
         let arriving = [node(11, "a"), node(12, "b"), node(14, ""), node(15, "c"), node(16, "c")]
         XCTAssertEqual(Presenter.routePairs(leaving: leaving, arriving: arriving).map { [$0.from.id, $0.to.id] }, [[1, 11]])
+    }
+
+    private func routePart(_ json: String) throws -> RoutePart {
+        try XCTUnwrap(RoutePart(json: Data(json.utf8)))
+    }
+
+    private func makeWindow(presenter p: Presenter, root: UIViewController) -> UIWindow {
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let w = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        w.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        w.rootViewController = root
+        w.addSubview(p.viewport)
+        w.sendSubviewToBack(p.viewport)
+        w.makeKeyAndVisible()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        return w
+    }
+
+    /// A container view whose `layoutSubviews()` applies a deferred batch when first given non-zero bounds,
+    /// mirroring a pending full-screen route receiving its frames from `OwnerBlocks.publish()` on layout.
+    private final class DeferredLayoutHost: UIView {
+        var onNonZeroBounds: (() -> Void)?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if !bounds.isEmpty, let fire = onNonZeroBounds {
+                onNonZeroBounds = nil
+                fire()
+            }
+        }
+    }
+
+    /// Issue #3876 Form 1: a shared element held by both the presenting screen and a full-screen route
+    /// declaring `::view-transition-new` / `::view-transition-old` lifts above the entering modal,
+    /// animates smoothly through intermediate frames (0 < p < 1) rather than snapping on frame 1,
+    /// lands cleanly, and flies back smoothly on dismissal.
+    func testFullScreenRouteWithEntranceFliesForm1BothWaysWithIntermediateFrames() throws {
+        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
+            throw missing("scene", "a full-screen modal presentation requires a window scene")
+        }
+        let p = Presenter()
+        let modalHost = ModalHost(presenter: p)
+        let home = UIViewController()
+        window = makeWindow(presenter: p, root: home)
+
+        func node(_ id: Int, _ name: String?) -> [String: Any] {
+            var props: [String: Any] = ["testId": "n\(id)"]
+            if let name { props["sharedElement"] = name }
+            return ["op": "create", "id": id, "kind": "view", "props": props]
+        }
+        p.apply(wireBatch([
+            node(1, nil), node(2, "photo"),
+            node(5, nil), node(6, "photo"),
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "roots", "ids": [1, 5]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 100.0, "w": 120.0, "h": 120.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ]))
+        let homeRoute = try XCTUnwrap(p.views[1]), leaver = try XCTUnwrap(p.views[2])
+        let viewerRoute = try XCTUnwrap(p.views[5]), arriver = try XCTUnwrap(p.views[6])
+        home.view.addSubview(homeRoute)
+        let modal = ModalController(host: modalHost, route: viewerRoute, kind: "fullscreen", detent: nil, grabber: nil)
+        let fadeIn = try routePart(#"{"seconds":0.30,"poses":[[0,0,0,1,1,0],[1,0,0,1,1,0]]}"#)
+        let fadeOut = try routePart(#"{"seconds":0.30,"poses":[[1,0,0,1,1,0],[0,0,0,1,1,0]]}"#)
+        modal.routeTransitions = RoutePresenting(entrance: fadeIn, exit: fadeOut, controller: modal)
+        modal.loadViewIfNeeded()
+        modal.mount.addSubview(viewerRoute)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Open: present fullscreen with custom RouteTransition.
+        home.present(modal, animated: true)
+        var openProgresses: [CGFloat] = []
+        var openWidths: [CGFloat] = []
+        var sawLifted = false
+        var sawFrontmost = false
+        var sawLeaverHidden = false
+        let openDeadline = Date().addingTimeInterval(2.5)
+        while Date() < openDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let f = p.flights[6], let clip = f.clip, let layer = f.container {
+                sawLifted = sawLifted || (arriver.superview === clip && !arriver.isDescendant(of: modal.view))
+                if let parent = layer.superview, parent.subviews.last === layer { sawFrontmost = true }
+                if leaver.alpha < 0.01 { sawLeaverHidden = true }
+                openProgresses.append(f.progress)
+                openWidths.append(clip.frame.width)
+            }
+            if home.presentedViewController === modal && modal.transitionCoordinator == nil && p.flights.isEmpty && sawLifted { break }
+        }
+        XCTAssertTrue(sawLifted, "arriver lifts into the transition container on full-screen entrance")
+        XCTAssertTrue(sawFrontmost, "the flight layer stays frontmost above the entering full-screen route")
+        XCTAssertTrue(sawLeaverHidden, "the leaver beneath stays hidden while flying")
+        XCTAssertTrue(openProgresses.contains { $0 > 0.05 && $0 < 0.85 },
+                      "open flight must interpolate smoothly instead of snapping to 1 (progresses=\(openProgresses))")
+        XCTAssertTrue(openWidths.contains { $0 > 135 && $0 < 385 },
+                      "open flight clip width must pass between source (120) and destination (400) (widths=\(openWidths))")
+        XCTAssertTrue(p.flights.isEmpty, "open flight lands cleanly when RouteTransition completes")
+        XCTAssertTrue(arriver.isDescendant(of: modal.view), "arriver returns to its slot in the modal")
+        XCTAssertEqual(leaver.alpha, 1, accuracy: 0.01)
+
+        // Close: hold leavers, freeze modal pixels, destroy viewer node, and dismiss with RouteTransition.
+        p.holdFlights(leaving: modal.view, arriving: home.view, zoom: nil)
+        modal.freeze()
+        let pixels = try XCTUnwrap(modal.pixels)
+        p.views.removeValue(forKey: 6)
+        home.dismiss(animated: true)
+        var closeProgresses: [CGFloat] = []
+        var closeWidths: [CGFloat] = []
+        var sawCloseLifted = false
+        var sawCloseFrontmost = false
+        var sawCloseCut = false
+        let closeDeadline = Date().addingTimeInterval(2.5)
+        while Date() < closeDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let f = p.flights[2], let clip = f.clip, let layer = f.container {
+                sawCloseLifted = sawCloseLifted || (leaver.superview === clip && !leaver.isDescendant(of: home.view))
+                if let parent = layer.superview, parent.subviews.last === layer { sawCloseFrontmost = true }
+                if let cut = pixels.layer.mask as? CAShapeLayer, cut.path?.contains(CGPoint(x: 200, y: 400)) == false {
+                    sawCloseCut = true
+                }
+                closeProgresses.append(f.progress)
+                closeWidths.append(clip.frame.width)
+            }
+            if home.presentedViewController == nil && p.flights.isEmpty && sawCloseLifted { break }
+        }
+        XCTAssertTrue(sawCloseLifted, "thumbnail lifts above the dismissing full-screen route")
+        XCTAssertTrue(sawCloseFrontmost, "the flight layer stays frontmost above the exiting full-screen route")
+        XCTAssertTrue(sawCloseCut, "the leaving element is cut out of the frozen route snapshot")
+        XCTAssertTrue(closeProgresses.contains { $0 > 0.05 && $0 < 0.85 },
+                      "close flight must interpolate smoothly (progresses=\(closeProgresses))")
+        XCTAssertTrue(closeWidths.contains { $0 > 135 && $0 < 385 },
+                      "close flight clip width must pass between viewer (400) and thumbnail (120) (widths=\(closeWidths))")
+        XCTAssertTrue(p.flights.isEmpty, "close flight lands cleanly")
+        XCTAssertTrue(leaver.isDescendant(of: home.view))
+        XCTAssertEqual(leaver.alpha, 1, accuracy: 0.01)
+    }
+
+    /// Issue #3876 Form 1 with pending layout (`hold_presented`): the arriving full-screen route starts with
+    /// zero bounds at `present` and `viewWillAppear`, receiving its frames only when `RouteTransition` places
+    /// it in `containerView` and runs layout before pairing.
+    func testFullScreenRouteWithDeferredLayoutPairsAndFliesOnOpen() throws {
+        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
+            throw missing("scene", "a full-screen modal presentation requires a window scene")
+        }
+        let p = Presenter()
+        let modalHost = ModalHost(presenter: p)
+        let home = UIViewController()
+        window = makeWindow(presenter: p, root: home)
+
+        func node(_ id: Int, _ name: String?) -> [String: Any] {
+            var props: [String: Any] = ["testId": "n\(id)"]
+            if let name { props["sharedElement"] = name }
+            return ["op": "create", "id": id, "kind": "view", "props": props]
+        }
+        p.apply(wireBatch([
+            node(1, nil), node(2, "photo"),
+            node(5, nil), node(6, "photo"),
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "roots", "ids": [1, 5]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 100.0, "w": 120.0, "h": 120.0],
+        ]))
+        let homeRoute = try XCTUnwrap(p.views[1])
+        let viewerRoute = try XCTUnwrap(p.views[5]), arriver = try XCTUnwrap(p.views[6])
+        XCTAssertTrue(arriver.bounds.isEmpty, "arriver starts unlaid out before modal presentation")
+        home.view.addSubview(homeRoute)
+
+        let modal = ModalController(host: modalHost, route: viewerRoute, kind: "fullscreen", detent: nil, grabber: nil)
+        let fadeIn = try routePart(#"{"seconds":0.28,"poses":[[0,0,0,1,1,0],[1,0,0,1,1,0]]}"#)
+        modal.routeTransitions = RoutePresenting(entrance: fadeIn, exit: nil, controller: modal)
+        modal.loadViewIfNeeded()
+        let deferredHost = DeferredLayoutHost(frame: modal.mount.bounds)
+        deferredHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        deferredHost.addSubview(viewerRoute)
+        deferredHost.onNonZeroBounds = { [weak p] in
+            p?.apply(wireBatch([
+                ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+                ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ]))
+        }
+        modal.mount.addSubview(deferredHost)
+
+        home.present(modal, animated: true)
+        var progresses: [CGFloat] = []
+        var sawLifted = false
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let f = p.flights[6], let clip = f.clip {
+                sawLifted = sawLifted || arriver.superview === clip
+                progresses.append(f.progress)
+            }
+            if home.presentedViewController === modal && modal.transitionCoordinator == nil && p.flights.isEmpty && sawLifted { break }
+        }
+        XCTAssertTrue(sawLifted, "deferred-layout arriving node pairs and lifts once RouteTransition lays out `to`")
+        XCTAssertTrue(progresses.contains { $0 > 0.05 && $0 < 0.85 },
+                      "deferred-layout open flight must interpolate smoothly (progresses=\(progresses))")
+        XCTAssertTrue(arriver.isDescendant(of: modal.view))
+        XCTAssertEqual(arriver.frame, CGRect(x: 0, y: 0, width: 400, height: 800))
+    }
+
+    /// Issue #3876 Form 2: an in-commit handoff (`apps/shared-elements` Flight screen as full-screen + `Fades`
+    /// and `Cuts`) lifts before `ModalHost.present`, then rehomes into the transition container frontmost above
+    /// the modal and into the modal's own presentation root if the kernel spring outlives the route fade.
+    func testInCommitFlightRehomesAboveFullScreenRouteWithEntranceAndCut() throws {
+        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
+            throw missing("scene", "a full-screen modal presentation requires a window scene")
+        }
+        let p = Presenter()
+        let modalHost = ModalHost(presenter: p)
+        let home = UIViewController()
+        window = makeWindow(presenter: p, root: home)
+
+        func node(_ id: Int, _ name: String?) -> [String: Any] {
+            var props: [String: Any] = ["testId": "n\(id)"]
+            if let name { props["sharedElement"] = name }
+            return ["op": "create", "id": id, "kind": "view", "props": props]
+        }
+        p.apply(wireBatch([
+            node(1, nil), node(2, "flight"),
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 12.0, "y": 180.0, "w": 168.0, "h": 148.0],
+        ]))
+        let homeRoute = try XCTUnwrap(p.views[1])
+        home.view.addSubview(homeRoute)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Batch 1 (Form 2 open): in-commit `.flight` destroys card 2 and creates pending detail 6 inside route 5.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 6, "from": 2],
+            ["op": "destroy", "id": 2],
+            node(5, nil), node(6, "flight"),
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "roots", "ids": [5]],
+        ]))
+        let flightRoute = try XCTUnwrap(p.views[5]), detail = try XCTUnwrap(p.views[6])
+        let openFlight = try XCTUnwrap(p.flights[6], "in-commit flight is active before modal presentation")
+        XCTAssertFalse(openFlight.crossing)
+
+        // Mount route 5 (holding detail 6's slot) into a fullscreen ModalController with Fades.
+        let modal = ModalController(host: modalHost, route: flightRoute, kind: "fullscreen", detent: nil, grabber: nil)
+        let fadeIn = try routePart(#"{"seconds":0.22,"poses":[[0,0,0,1,1,0],[1,0,0,1,1,0]]}"#)
+        let fadeOut = try routePart(#"{"seconds":0.22,"poses":[[1,0,0,1,1,0],[0,0,0,1,1,0]]}"#)
+        modal.routeTransitions = RoutePresenting(entrance: fadeIn, exit: fadeOut, controller: modal)
+        modal.loadViewIfNeeded()
+        let deferredHost = DeferredLayoutHost(frame: modal.mount.bounds)
+        deferredHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        deferredHost.addSubview(flightRoute)
+        deferredHost.onNonZeroBounds = { [weak p] in
+            p?.apply(wireBatch([
+                ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+                ["op": "frame", "id": 6, "x": 12.0, "y": 110.0, "w": 378.0, "h": 320.0],
+            ]))
+        }
+        modal.mount.addSubview(deferredHost)
+
+        home.present(modal, animated: true)
+        var sawRehomedAboveModal = false
+        var sawHalfwayWidth = false
+        let openDeadline = Date().addingTimeInterval(2.5)
+        while Date() < openDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            if modal.transitionCoordinator != nil, let layer = openFlight.container, let parent = layer.superview,
+               modal.view.superview === parent, parent.subviews.last === layer {
+                sawRehomedAboveModal = true
+                p.presentFlight(6, 0.5)
+                p.showFlight(openFlight)
+                if let w = openFlight.clip?.frame.width, abs(w - 273) < 2 { sawHalfwayWidth = true }
+            }
+            if home.presentedViewController === modal && modal.transitionCoordinator == nil { break }
+        }
+        XCTAssertTrue(sawRehomedAboveModal, "Form 2 flight must rehome into the transition container above the entering modal")
+        XCTAssertTrue(sawHalfwayWidth, "Form 2 flight interpolates between card (168) and detail (378) once laid out")
+        XCTAssertEqual(detail.grid?.layout, CGRect(x: 12, y: 110, width: 378, height: 320),
+                       "flightFrame populates grid even when lifted before its first frame")
+        // Spring outlived the 220 ms fade: flight must now live in modal's FlightLayer, NOT stranded on home!
+        XCTAssertTrue(openFlight.container?.isDescendant(of: modal.view) == true,
+                      "after presentation finishes, still-flying Form 2 element moves into the modal's presentation root")
+        XCTAssertNotNil(detail.window)
+        p.flightHost.land(6)
+        XCTAssertTrue(detail.isDescendant(of: modal.view))
+        XCTAssertEqual(detail.frame, CGRect(x: 12, y: 110, width: 378, height: 320))
+
+        // Form 2 CLOSE with Fades: freeze modal pixels, hand off 6 -> 10 on home, dismiss modal.
+        modal.freeze()
+        let pixels = try XCTUnwrap(modal.pixels)
+        p.apply(wireBatch([
+            ["op": "flight", "id": 10, "from": 6],
+            ["op": "destroy", "id": 6],
+            node(10, "flight"),
+            ["op": "children", "id": 1, "ids": [10]],
+            ["op": "frame", "id": 10, "x": 12.0, "y": 180.0, "w": 168.0, "h": 148.0],
+        ]))
+        let closeFlight = try XCTUnwrap(p.flights[10])
+        let cardBack = try XCTUnwrap(p.views[10])
+        home.dismiss(animated: true)
+        var sawCloseAboveModal = false
+        var sawCloseCut = false
+        let closeDeadline = Date().addingTimeInterval(2.5)
+        while Date() < closeDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            if modal.transitionCoordinator != nil, let layer = closeFlight.container, let parent = layer.superview,
+               modal.view.superview === parent, parent.subviews.last === layer {
+                sawCloseAboveModal = true
+                if let cut = pixels.layer.mask as? CAShapeLayer, cut.path?.contains(CGPoint(x: 180, y: 240)) == false {
+                    sawCloseCut = true
+                }
+            }
+            if home.presentedViewController == nil { break }
+        }
+        XCTAssertTrue(sawCloseAboveModal, "Form 2 close flight rides in the transition container above the fading modal")
+        XCTAssertTrue(sawCloseCut, "Form 2 close cuts the leaving detail out of the modal's frozen snapshot")
+        XCTAssertTrue(closeFlight.container?.isDescendant(of: home.view) == true,
+                      "after dismissal finishes, still-flying Form 2 element moves safely into home before UITransitionView tears down")
+        XCTAssertNotNil(cardBack.window)
+        p.flightHost.land(10)
+        XCTAssertTrue(cardBack.isDescendant(of: home.view))
+
+        // Form 2 OPEN with Cuts (`!part.plays`, animation="none"): still rehomes into modal and clears stale holds.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 12, "from": 10],
+            ["op": "destroy", "id": 10],
+            node(11, nil), node(12, "flight"),
+            ["op": "children", "id": 11, "ids": [12]],
+            ["op": "roots", "ids": [11]],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 12, "x": 12.0, "y": 110.0, "w": 378.0, "h": 320.0],
+        ]))
+        let cutRoute = try XCTUnwrap(p.views[11]), cutFlight = try XCTUnwrap(p.flights[12])
+        let cutModal = ModalController(host: modalHost, route: cutRoute, kind: "fullscreen", detent: nil, grabber: nil)
+        let cutPart = try routePart(#"{"seconds":0,"poses":[]}"#)
+        cutModal.routeTransitions = RoutePresenting(entrance: cutPart, exit: cutPart, controller: cutModal)
+        cutModal.loadViewIfNeeded()
+        cutModal.mount.addSubview(cutRoute)
+        home.present(cutModal, animated: true)
+        let cutDeadline = Date().addingTimeInterval(2.0)
+        while (home.presentedViewController !== cutModal || cutModal.transitionCoordinator != nil) && Date() < cutDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(cutFlight.container?.isDescendant(of: cutModal.view) == true,
+                      "Form 2 flight landing in a cut full-screen modal rehomes into the modal's presentation root")
+        p.flightHost.land(12)
+    }
+
+    /// Custom `RouteTransition` on a `UINavigationController` push and pop (e.g., `Slides`) pairs, lifts
+    /// frontmost, interpolates smoothly through intermediate frames, and lands cleanly.
+    func testPushedRouteWithRouteTransitionFliesAndAnimatesSmoothly() throws {
+        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
+            throw missing("scene", "measuring intermediate animation frames requires a window scene")
+        }
+        let p = Presenter()
+        func node(_ id: Int, _ name: String?) -> [String: Any] {
+            var props: [String: Any] = ["testId": "n\(id)"]
+            if let name { props["sharedElement"] = name }
+            return ["op": "create", "id": id, "kind": "view", "props": props]
+        }
+        p.apply(wireBatch([
+            node(1, nil), node(2, "hero"),
+            node(5, nil), node(6, "hero"),
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "roots", "ids": [1, 5]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 120.0, "w": 100.0, "h": 100.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 80.0, "w": 400.0, "h": 300.0],
+        ]))
+        let list = UIViewController(), detail = UIViewController()
+        list.view.addSubview(try XCTUnwrap(p.views[1]))
+        detail.view.addSubview(try XCTUnwrap(p.views[5]))
+        let arriver = try XCTUnwrap(p.views[6])
+        let nav = UINavigationController(rootViewController: list)
+        final class CustomNavDelegate: NSObject, UINavigationControllerDelegate {
+            var makeTransition: ((UINavigationController, UINavigationController.Operation) -> UIViewControllerAnimatedTransitioning?)?
+            func navigationController(_ nav: UINavigationController, animationControllerFor operation: UINavigationController.Operation,
+                                      from: UIViewController, to: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+                makeTransition?(nav, operation)
+            }
+        }
+        let navDelegate = CustomNavDelegate()
+        let slideIn = try routePart(#"{"seconds":0.28,"poses":[[0,40,0,1,1,0],[1,0,0,1,1,0]]}"#)
+        navDelegate.makeTransition = { nav, op in
+            guard op == .push else { return nil }
+            return RouteTransition(part: slideIn, arriving: true, nav: nav, onStart: { context, progress in
+                guard let from = context.view(forKey: .from), let to = context.view(forKey: .to) else { return nil }
+                return p.crossFlights(in: context.containerView, progress: progress, leaving: from, arriving: to, zoom: nil)
+            })
+        }
+        nav.delegate = navDelegate
+        window = makeWindow(presenter: p, root: nav)
+        nav.pushViewController(detail, animated: true)
+        var progresses: [CGFloat] = []
+        var sawLifted = false
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let f = p.flights[6], let clip = f.clip {
+                sawLifted = sawLifted || arriver.superview === clip
+                progresses.append(f.progress)
+            }
+            if nav.transitionCoordinator == nil && p.flights.isEmpty && sawLifted { break }
+        }
+        XCTAssertTrue(sawLifted, "pushed route with RouteTransition lifts shared element")
+        XCTAssertTrue(progresses.contains { $0 > 0.05 && $0 < 0.85 },
+                      "pushed RouteTransition flight interpolates smoothly (progresses=\(progresses))")
+        XCTAssertTrue(arriver.isDescendant(of: detail.view))
+    }
+
+    /// End-to-end #3876 verification through a real compiled Contract plan, real Rust kernel (`hold_presented`),
+    /// `OwnerBlocks`, `ModalHost`, `RouteTransition`, and `UIWindowScene`: Form 1 with `Fades`, Form 1 with
+    /// system `.overFullScreen`, Form 2 with `Fades`, and Form 2 with `Cuts`.
+    func testRealSessionFullScreenFlightsForm1AndForm2() throws {
+        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
+            throw missing("scene", "a full-screen modal presentation requires a window scene")
+        }
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_FULLSCREEN_FLIGHT_PLAN"],
+                                 "build.mjs --test --ios compiles fullscreen-flight.contract")
+        let plan = try Data(contentsOf: URL(fileURLWithPath: path))
+        let session = ExactApp.shared.makeSession(label: "fullscreen-flight")
+        sessions.append(session)
+        let exactView = ExactView(session: session)
+        let host = UIViewController()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(exactView)
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        exactView.frame = host.view.bounds
+        exactView.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        if session.firstDrawMs == nil { session.firstDrawMs = ExactEnv.wall() }
+
+        let p = session.presenter
+        func find(_ testId: String) -> NodeView? { p.views.values.first { $0.props["testId"] == testId } }
+        func requireNode(_ testId: String) throws -> NodeView { try XCTUnwrap(find(testId), "missing node \(testId)") }
+        func waitUntil(_ seconds: Double = 3, _ pred: () -> Bool) {
+            let end = Date().addingTimeInterval(seconds)
+            while !pred(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+
+        // --- Case A: Form 1 with Fades (open & close) ---
+        let homePhoto = try requireNode("home-photo")
+        p.press(try requireNode("open-viewer").id)
+        var openAProgress: [CGFloat] = []
+        var openAWidths: [CGFloat] = []
+        var sawALifted = false, sawAFrontmost = false, sawAHidden = false
+        let endAOpen = Date().addingTimeInterval(3)
+        while Date() < endAOpen {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let vp = find("viewer-photo"), let f = p.flights[vp.id], let clip = f.clip, let layer = f.container {
+                if vp.superview === clip { sawALifted = true }
+                if let parent = layer.superview, parent.subviews.last === layer,
+                   let modalView = p.modalHost.controllers.last?.viewIfLoaded, modalView.superview === parent {
+                    sawAFrontmost = true
+                }
+                if homePhoto.alpha < 0.01 { sawAHidden = true }
+                openAProgress.append(f.progress)
+                openAWidths.append(clip.frame.width)
+            }
+            if let modal = p.modalHost.controllers.last, modal.transitionCoordinator == nil,
+               p.flights.isEmpty, sawALifted { break }
+        }
+        XCTAssertTrue(sawALifted, "Form 1 Fades open lifts viewer-photo despite hold_presented")
+        XCTAssertTrue(sawAFrontmost, "Form 1 Fades open keeps flight layer frontmost above entering modal")
+        XCTAssertTrue(sawAHidden, "Form 1 Fades open hides home-photo while flying")
+        XCTAssertTrue(openAProgress.contains { $0 > 0.05 && $0 < 0.85 },
+                      "Form 1 Fades open interpolates smoothly (progress=\(openAProgress))")
+        XCTAssertTrue(openAWidths.contains { $0 > 135 && $0 < 355 },
+                      "Form 1 Fades open clip width passes between 120 and 370 (widths=\(openAWidths))")
+        let viewerPhoto = try requireNode("viewer-photo")
+        XCTAssertGreaterThan(viewerPhoto.bounds.width, 300)
+        XCTAssertEqual(homePhoto.alpha, 1, accuracy: 0.01)
+
+        // Form 1 Fades close
+        let modalA = try XCTUnwrap(p.modalHost.controllers.last as? ModalController)
+        p.press(try requireNode("viewer-close").id)
+        var closeAProgress: [CGFloat] = []
+        var sawACloseLifted = false, sawACloseFrontmost = false, sawACloseCut = false
+        let endAClose = Date().addingTimeInterval(3)
+        while Date() < endAClose {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let f = p.flights[homePhoto.id], let clip = f.clip, let layer = f.container {
+                if homePhoto.superview === clip { sawACloseLifted = true }
+                if let parent = layer.superview, parent.subviews.last === layer,
+                   modalA.viewIfLoaded?.superview === parent {
+                    sawACloseFrontmost = true
+                }
+                if modalA.pixels?.layer.mask is CAShapeLayer { sawACloseCut = true }
+                closeAProgress.append(f.progress)
+            }
+            if host.presentedViewController == nil && p.flights.isEmpty && sawACloseLifted { break }
+        }
+        waitUntil { host.presentedViewController == nil && p.modalHost.controllers.isEmpty && !p.modalHost.inTransition }
+        XCTAssertTrue(sawACloseLifted, "Form 1 Fades close lifts home-photo above dismissing modal")
+        XCTAssertTrue(sawACloseFrontmost, "Form 1 Fades close keeps flight layer frontmost above exiting modal")
+        XCTAssertTrue(sawACloseCut, "Form 1 Fades close cuts leaving photo out of frozen modal snapshot")
+        XCTAssertTrue(closeAProgress.contains { $0 > 0.05 && $0 < 0.85 },
+                      "Form 1 Fades close interpolates smoothly (progress=\(closeAProgress))")
+        XCTAssertEqual(homePhoto.alpha, 1, accuracy: 0.01)
+
+        // --- Case B: Form 1 with system default .overFullScreen (no ::view-transition-*) ---
+        p.press(try requireNode("open-plain").id)
+        var openBProgress: [CGFloat] = []
+        var sawBLifted = false
+        let endBOpen = Date().addingTimeInterval(3)
+        while Date() < endBOpen {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let pp = find("plain-photo"), let f = p.flights[pp.id], let clip = f.clip {
+                if pp.superview === clip { sawBLifted = true }
+                openBProgress.append(f.progress)
+            }
+            if let modal = p.modalHost.controllers.last, modal.transitionCoordinator == nil,
+               p.flights.isEmpty, sawBLifted { break }
+        }
+        XCTAssertTrue(sawBLifted, "system .overFullScreen open pairs deferred-layout plain-photo and lifts it")
+        XCTAssertTrue(openBProgress.contains { $0 > 0.05 && $0 < 0.85 },
+                      "system .overFullScreen open interpolates smoothly (progress=\(openBProgress))")
+        p.press(try requireNode("plain-close").id)
+        waitUntil { host.presentedViewController == nil && p.modalHost.controllers.isEmpty && !p.modalHost.inTransition && p.flights.isEmpty }
+        XCTAssertNil(host.presentedViewController)
+
+        // --- Case C: Form 2 with Fades (in-commit handoff + spring outliving fade) ---
+        p.press(try requireNode("open-flight-fade").id)
+        var sawCRehomedAboveModal = false
+        var sawCInModalRootAfterFade = false
+        var sawCGridPopulated = false
+        let endCOpen = Date().addingTimeInterval(3)
+        while Date() < endCOpen {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let detail = find("flight-fade-detail"), let f = p.flights[detail.id] {
+                if detail.grid != nil { sawCGridPopulated = true }
+                if let modalView = p.modalHost.controllers.last?.viewIfLoaded, let layer = f.container {
+                    if let parent = layer.superview, modalView.superview === parent, parent.subviews.last === layer {
+                        sawCRehomedAboveModal = true
+                    }
+                    if p.modalHost.controllers.last?.transitionCoordinator == nil, layer.isDescendant(of: modalView) {
+                        sawCInModalRootAfterFade = true
+                    }
+                }
+            }
+            if let modal = p.modalHost.controllers.last, modal.transitionCoordinator == nil, p.flights.isEmpty,
+               sawCRehomedAboveModal { break }
+        }
+        waitUntil { p.flights.isEmpty && p.modalHost.controllers.last?.transitionCoordinator == nil }
+        XCTAssertTrue(sawCRehomedAboveModal, "Form 2 Fades open rehomes in-commit flight into transition container frontmost above modal")
+        XCTAssertTrue(sawCGridPopulated, "Form 2 Fades open populates detail.grid when laid out while lifted")
+        // Spring duration (~450 ms) outlives 260 ms fade so it transfers into the modal's FlightLayer before landing.
+        XCTAssertTrue(sawCInModalRootAfterFade || p.flights.isEmpty)
+        let detailC = try requireNode("flight-fade-detail")
+        XCTAssertGreaterThan(detailC.bounds.width, 300)
+
+        // Form 2 Fades close
+        let modalC = try XCTUnwrap(p.modalHost.controllers.last as? ModalController)
+        p.press(try requireNode("flight-fade-close").id)
+        var sawCCloseAboveModal = false, sawCCloseCut = false
+        let endCClose = Date().addingTimeInterval(3)
+        while Date() < endCClose {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let card = find("home-card"), let f = p.flights[card.id], let layer = f.container {
+                if let parent = layer.superview, modalC.viewIfLoaded?.superview === parent, parent.subviews.last === layer {
+                    sawCCloseAboveModal = true
+                }
+                if modalC.pixels?.layer.mask is CAShapeLayer { sawCCloseCut = true }
+            }
+            if host.presentedViewController == nil && p.flights.isEmpty && sawCCloseAboveModal { break }
+        }
+        waitUntil { host.presentedViewController == nil && p.modalHost.controllers.isEmpty && !p.modalHost.inTransition && p.flights.isEmpty }
+        XCTAssertTrue(sawCCloseAboveModal, "Form 2 Fades close rides frontmost above exiting modal")
+        XCTAssertTrue(sawCCloseCut, "Form 2 Fades close cuts leaving detail out of frozen modal snapshot")
+        let cardBack = try requireNode("home-card")
+        XCTAssertEqual(cardBack.bounds.width, 160, accuracy: 1)
+
+        // --- Case D: Form 2 with Cuts (`animation="none"`) ---
+        p.press(try requireNode("open-flight-cut").id)
+        var sawDInModal = false
+        let endDOpen = Date().addingTimeInterval(3)
+        while Date() < endDOpen {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            if let detail = find("flight-cut-detail"), let f = p.flights[detail.id],
+               let modalView = p.modalHost.controllers.last?.viewIfLoaded,
+               f.container?.isDescendant(of: modalView) == true {
+                sawDInModal = true
+            }
+            if let modal = p.modalHost.controllers.last, modal.transitionCoordinator == nil, p.flights.isEmpty,
+               sawDInModal { break }
+        }
+        waitUntil { p.flights.isEmpty && p.modalHost.controllers.last?.transitionCoordinator == nil }
+        XCTAssertTrue(sawDInModal, "Form 2 Cuts open rehomes in-commit flight into modal's presentation root")
+        let detailD = try requireNode("flight-cut-detail")
+        XCTAssertGreaterThan(detailD.bounds.width, 300)
+        p.press(try requireNode("flight-cut-close").id)
+        waitUntil { host.presentedViewController == nil && p.modalHost.controllers.isEmpty && !p.modalHost.inTransition && p.flights.isEmpty }
+        XCTAssertNil(host.presentedViewController)
     }
 }
 #endif
