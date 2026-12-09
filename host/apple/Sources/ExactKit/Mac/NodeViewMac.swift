@@ -127,7 +127,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             if wasHidden && !hidden {
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            } else if hidden && !wasHidden { presenter?.session?.rasters?.leftScreen() }
+            } else if hidden && !wasHidden {
+                if pressed { pressed = false }
+                presenter?.session?.rasters?.leftScreen()
+            }
             if shadowStand != nil { followShadowStand() }
             if backdropStand != nil { followBackdropStand() }
         }
@@ -871,6 +874,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let value = fieldValueWrite(set: set, clear: clear)
         if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
         if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
+        if disabled && pressed { pressed = false }
+        if set["inert"] == "true" { presenter?.becameInert(self) }
         if set["fixedHost"] != nil || clear.contains("fixedHost") { presenter?.fixedOverlay.noteHost(id) }
         if isParagraph, hasInlineLinkCursorRects, ["textOffset", "textLeft", "textWidth"].contains(where: { set[$0] != nil || clear.contains($0) }) { presenter?.noteCursorRects(self) }
         if set["listMarker"] != nil || clear.contains("listMarker") { layoutProseMarker() }
@@ -1217,6 +1222,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         coverDidMoveToSuperview()
         overflowClipGeometryChanged()
         if superview == nil {
+            if pressed { pressed = false }
             boxFilter?.remove()
             if mountParent != nil { mountParent = nil; NodeView.mountEpoch &+= 1 }
         } else if boxFilter != nil { renderFilter() }

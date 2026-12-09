@@ -348,10 +348,10 @@ extension NodeView {
             return
         }
         if selectsText { presenter?.selection.end(self, event: event); return }
-        guard !disabled else { pressed = false; return }
+        guard !disabled, !isHiddenOrHasHiddenAncestor else { pressed = false; return }
         guard pressed else { (chain?.responder(from: self, event: event) ?? (chain == nil ? nextResponder : nil))?.mouseUp(with: event); return }
         pressed = false
-        if pressInside(event.locationInWindow) {
+        if presenter?.views[id] === self, pressInside(event.locationInWindow) {
             let canvas = inputCanvas, ownerWindow = window
             presenter?.menus.activating(from: presenter?.mouseChain.pressSource ?? self, pressing: self) {
                 presenter?.press(id, held: KeyCodes.held(event.modifierFlags), click: event, input: $0)

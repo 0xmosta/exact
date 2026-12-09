@@ -227,6 +227,39 @@ final class MouseChain {
     weak var doubled: NSEvent?
     /// The press an editor's tracking loop reports (`NodeView.tracksPointer`).
     weak var tracked: NSEvent?
+    /// The mouse button that opened the active pointer hold, so detached drag/up
+    /// forwarding ignores unrelated buttons.
+    var pointerDownType: NSEvent.EventType?
+    var pointerDownButton: Int?
+    /// Whether `pointerHeld` was reached across a presentation boundary, so modal
+    /// inertness behind a sheet or popover does not cancel a bubbled hold.
+    var pointerHeldCrossed = false
+    /// Per-node presentation-crossing flag matching `Presenter.pointerPath`.
+    var pointerPathCrossed: [UInt32: Bool] = [:]
+    func clearPointerDown() {
+        pointerDownType = nil
+        pointerDownButton = nil
+        pointerHeldCrossed = false
+        pointerPathCrossed.removeAll()
+    }
+    func matchesHeldDrag(_ event: NSEvent) -> Bool {
+        guard let down = pointerDownType else { return true }
+        switch (down, event.type) {
+        case (.leftMouseDown, .leftMouseDragged): return true
+        case (.rightMouseDown, .rightMouseDragged): return true
+        case (.otherMouseDown, .otherMouseDragged): return event.buttonNumber == pointerDownButton
+        default: return false
+        }
+    }
+    func matchesHeldUp(_ event: NSEvent) -> Bool {
+        guard let down = pointerDownType else { return true }
+        switch (down, event.type) {
+        case (.leftMouseDown, .leftMouseUp): return true
+        case (.rightMouseDown, .rightMouseUp): return true
+        case (.otherMouseDown, .otherMouseUp): return event.buttonNumber == pointerDownButton
+        default: return false
+        }
+    }
     /// A press in an editor whose `pointerdown` the window's monitor sent
     /// before NSWindow focused the editor (`Presenter.pressEditorFirst`):
     /// its tracking reports only the up, and its release, if no tracking
@@ -400,20 +433,39 @@ extension NodeView {
         // A down a view forwards to its superview's `mouseDown` (an inline atom's) is the same contact, said already.
         if event?.type == .leftMouseDown, presenter?.mouseChain.prevented !== event { presenter?.mouseChain.preventedContact = false }
         guard let presenter, presenter.pointerHeld == nil, presenter.pointerPath.isEmpty else { return }
+        if let stale = presenter.pointerSource {
+            presenter.pointerSource = nil
+            presenter.pointerDrag = nil
+            presenter.mouseChain.clearPointerDown()
+            stale.releaseHold()
+        }
         var path: [NodeView] = []
+        var crossedPath: [UInt32: Bool] = [:]
         var next: NSView? = self
+        var crossed = false
+        let down = event ?? NSApp.currentEvent
         while let view = next {
-            if let node = view as? NodeView, !node.disabled, node.wantsPointer {
+            if let node = view as? NodeView, !node.disabled, !(crossed ? node.authoredInert : node.inert),
+               !node.isHiddenOrHasHiddenAncestor, node.wantsPointer {
                 if presenter.pointerHeld == nil {
                     presenter.pointerHeld = node.id
                     presenter.pointerSource = self
-                    presenter.pointerDrag = event ?? NSApp.currentEvent
+                    presenter.pointerDrag = down
+                    presenter.mouseChain.pointerDownType = down?.type
+                    presenter.mouseChain.pointerDownButton = down.map { Self.subtyped.contains($0.type) ? $0.buttonNumber : 0 }
+                    presenter.mouseChain.pointerHeldCrossed = crossed
                 }
-                if node.handlers.contains("pointerdown") || node.handlers.contains("pointerup") || node.handlers.contains("pointercancel") { path.append(node) }
+                if node.handlers.contains("pointerdown") || node.handlers.contains("pointerup") || node.handlers.contains("pointercancel") {
+                    path.append(node)
+                    crossedPath[node.id] = crossed
+                }
             }
-            next = presenter.pointerParent(of: view)
+            let parent = presenter.pointerParent(of: view)
+            if presenter.crossesPresentation(from: view, to: parent) { crossed = true }
+            next = parent
         }
         presenter.pointerPath = path.map(\.id)
+        presenter.mouseChain.pointerPathCrossed = crossedPath
         if presenter.pointerHolds { _ = presenter.mouseLayoutPan } // Observe Escape and loss of key even when an editor tracks the press.
         // A handler may remove or disable a node further up before its turn,
         // or stop this down there; the up's path and the hold stay.
@@ -479,6 +531,8 @@ extension NodeView {
     }
     /// `pointerup` for every node the button's down was held by, innermost first.
     package func pointerReleased(_ event: NSEvent?, cancelled: Bool = false) {
+        if !cancelled, let event, [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type),
+           let presenter = holdPresenter, !presenter.mouseChain.matchesHeldUp(event) { return }
         holdPresenter?.flushHoverMove()
         // The button is up: what lies under the pointer now is what is
         // hovered, with no further move, as AppKit's tracking areas report an
@@ -491,8 +545,10 @@ extension NodeView {
         // took the held node first (LLP 1005: that clears the hold).
         let source = presenter.pointerSource
         let terminal = cancelled ? presenter.pointerDrag : event
+        let crossedPath = presenter.mouseChain.pointerPathCrossed
         presenter.pointerDrag = nil
         presenter.pointerSource = nil
+        presenter.mouseChain.clearPointerDown()
         defer { source?.releaseHold() }
         let path = presenter.pointerPath
         presenter.pointerHeld = nil
@@ -500,7 +556,10 @@ extension NodeView {
         presenter.defaultPrevented = false
         presenter.propagating {
             for id in path {
-                guard let node = presenter.views[id], node.handlers.contains(cancelled ? "pointercancel" : "pointerup") else { continue }
+                guard let node = presenter.views[id],
+                      node.handlers.contains(cancelled ? "pointercancel" : "pointerup"),
+                      !node.isHiddenOrHasHiddenAncestor else { continue }
+                if !cancelled, (crossedPath[id] == true ? node.authoredInert : node.inert) { continue }
                 var sample = node.pointerSample(terminal, lifted: true)
                 if cancelled { sample.button = -1 }
                 presenter.pointer(id, cancelled ? .cancel : .up, sample)
@@ -514,9 +573,12 @@ extension NodeView {
     /// coalesces drags to one a frame.
     func pointerDragged(_ event: NSEvent) {
         // A drag a view passes up its superviews is one move.
-        guard let presenter = holdPresenter, presenter.pointerDrag !== event, let held = presenter.pointerHeld else { return }
+        guard let presenter = holdPresenter, presenter.pointerDrag !== event,
+              presenter.mouseChain.matchesHeldDrag(event), let held = presenter.pointerHeld else { return }
         presenter.pointerDrag = event
-        guard let node = presenter.views[held], node.handlers.contains("pointermove") else { return }
+        guard let node = presenter.views[held], node.handlers.contains("pointermove"),
+              !node.isHiddenOrHasHiddenAncestor,
+              !(presenter.mouseChain.pointerHeldCrossed ? node.authoredInert : node.inert) else { return }
         presenter.pointer(held, .move, node.pointerSample(event))
     }
     /// A free pointer moving over this node: its `pointermove`, when no
@@ -525,7 +587,7 @@ extension NodeView {
     /// (`input-glue.js`; LLP 1056 §3). A mouse can report several a frame.
     /// The hit is in the event's window: a popover's or a sheet's own.
     func pointerHovered(_ event: NSEvent) {
-        guard let presenter, presenter.pointerHeld == nil, handlers.contains("pointermove"), !disabled,
+        guard let presenter, presenter.pointerHeld == nil, presenter.pointerSource == nil, handlers.contains("pointermove"), !disabled,
               let content = (event.window ?? window)?.contentView,
               let hit = TableRowCell.whatIsThere({ content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) }) else { return }
         var view: NSView? = hit
@@ -626,6 +688,39 @@ extension Presenter {
     /// (`declaredParent`), else its authored parent (`eventParent`).
     func pointerParent(of view: NSView) -> NSView? {
         declaredParent(of: view) ?? eventParent(of: view)
+    }
+    func crossesPresentation(from view: NSView, to parent: NSView?) -> Bool {
+        parent != nil && parent !== view.superview
+    }
+    /// A node became authored-inert mid-contact: clear any press inside it, and
+    /// cancel a begun pan or held pointer that became inert once the batch ends.
+    func becameInert(_ node: NodeView) {
+        for view in views.values where view.pressed && view.isDescendant(of: node) { view.pressed = false }
+        let cancelsPan = mouseLayoutPan.active && mouseLayoutPan.candidate.map { !SwipeInput.allows($0) } == true
+        let cancelsPointer = pointerHolds && pointerHeld.flatMap({ views[$0] }).map {
+            mouseChain.pointerHeldCrossed ? $0.authoredInert : $0.inert
+        } == true
+        guard cancelsPan || cancelsPointer else { return }
+        afterBatch { [weak self] in self?.cancelInertContact() }
+    }
+    func cancelInertContact() {
+        let panView = mouseLayoutPan.active ? mouseLayoutPan.candidate : nil
+        let panInert = panView.map { views[$0.id] !== $0 || !SwipeInput.allows($0) } == true
+        let pointerInert = pointerHolds && pointerHeld.flatMap({ views[$0] }).map {
+            mouseChain.pointerHeldCrossed ? $0.authoredInert : $0.inert
+        } == true
+        if panInert { mouseLayoutPan.abandon() }
+        if panInert || pointerInert { cancelPointerForPan() }
+        if panInert, let panView, views[panView.id] === panView { panRelease(panView.id, 0, 0) }
+    }
+    func cancelPointerForPan() {
+        guard pointerHolds, let source = pointerSource else { return }
+        mouseChain.bubbledPress?.cancel()
+        source.pressed = false
+        source.inlinePressed = nil
+        source.svgPressed = nil
+        (controls.controls[source.id] as? NativeButtonMac)?.cancelHeldContact()
+        source.pointerReleased(nil, cancelled: true)
     }
     /// A press in a text area or an input reports its `pointerdown` here,
     /// from the window's monitor, before NSWindow gives the editor the focus
@@ -1164,9 +1259,11 @@ extension NodeView {
         return box
     }
     var removedUnderHold: Bool { (objc_getAssociatedObject(self, &holdKey) as? HoldBox)?.hid == true }
-    /// Leaving the tree while it is the source of a hold (`forget`).
+    /// Leaving the tree while it is the source of a hold (`forget`). Keep the
+    /// presenter link even when the last holder left with this node so the
+    /// eventual mouse-up still clears `pointerSource` and resumes hover.
     func keepHold() {
-        guard let presenter, presenter.pointerHolds, presenter.pointerSource === self else { return }
+        guard let presenter, presenter.pointerSource === self else { return }
         _ = holdBox(presenter)
     }
     /// A batch that removed the held source puts it in a parent again (a

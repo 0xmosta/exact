@@ -444,7 +444,7 @@ final class NodePool {
             && v.overlay == nil && v.canvasInput == nil
             && idle(v)
             && v.swipeHold == nil && v.swipeHandoffTarget == nil && v.panSwipeHold == nil && v.heightHold == nil && v.reorderHold == nil && v.transformHold == nil && v.transformRecognizer == nil
-            && !v.pressed && !v.hasPressContact && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) || swipeAtRest($0, of: v) })
+            && !v.pressed && !v.hasPressContact && !presenter.isTouchedSource(v) && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) || swipeAtRest($0, of: v) })
             && v.interactions.allSatisfy({ contextual($0, of: v) })
             && v.flowShapes.isEmpty && v.contextTransform.isIdentity
             && v.pendingScrollLeft == nil && v.pendingScrollTop == nil
@@ -683,6 +683,8 @@ extension NodeView {
         trackIntersections(listening: false)
         holdGone() // a held state goes with its node, parked under its row (HeldState.swift)
         cancelPressContact()
+        retireActiveLayoutPan()
+        handOffPointerContacts()
         pressContact = nil
         scrollEnd?.reset()
         #if os(iOS)
@@ -795,6 +797,8 @@ extension NodeView {
     /// its props and handlers run in this batch, before any callback can.
     func rebind(_ newID: UInt32) {
         cancelPressContact()
+        retireActiveLayoutPan()
+        handOffPointerContacts()
         pressContact = nil
         hasRasterInterest = false
         paintExtras?.lastTintColor = nil

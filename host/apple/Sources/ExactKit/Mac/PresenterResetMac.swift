@@ -26,6 +26,7 @@ extension Presenter {
             scrollRestFollow?.cancel(); scrollRestFollow = nil
             followWake.cancel()
             pointerHeld = nil; pointerPath = []; pointerSource = nil; pointerDrag = nil
+            mouseChain.clearPointerDown()
             trackedPointerEvent = nil; trackedCanvas = nil
             agentPointerWindow = nil; pointerWindow = nil
             pointerOverText = false

@@ -32,6 +32,7 @@ extension NodeView {
         guard let presenter else {
             if window == nil {
                 pressEpoch &+= 1
+                handOffPointerContacts()
                 releasePointerPresses()
                 if pressContact?.routesBubbledPress == true { cancelPressContact() }
                 if textRaster != nil { DispatchQueue.main.async { [weak self] in self?.dropTextRasterOffWindow() } }
@@ -47,6 +48,7 @@ extension NodeView {
         if presenter.menusLoaded { presenter.menus.kept.syncOwed = true }
         if !inWindow {
             pressEpoch &+= 1
+            handOffPointerContacts()
             releasePointerPresses()
             // Focused by its autofocus and moved out of the window in the same
             // turn, which resigned it: a sheet's route going into the controller

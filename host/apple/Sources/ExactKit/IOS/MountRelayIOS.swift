@@ -20,7 +20,7 @@ package protocol RelayMount: UIView {
 extension PresentationMount: RelayMount {}
 
 package final class MountRelay: NSObject, UIGestureRecognizerDelegate {
-    private weak var presenter: Presenter?
+    weak var presenter: Presenter?
     unowned let mount: UIView
     private let pointer = PointerRecognizer(target: nil, action: nil)
     private let press = UILongPressGestureRecognizer()

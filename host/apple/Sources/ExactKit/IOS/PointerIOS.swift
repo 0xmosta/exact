@@ -63,11 +63,54 @@ extension Presenter {
     }
     /// The viewport's size, what an inset's percentage is of.
     var clientSize: CGSize { viewport.pageSize }
+    func crossesPresentation(from view: UIView, to parent: UIView?) -> Bool {
+        parent != nil && parent !== view.superview
+    }
 }
 #endif
 
 #if os(iOS)
 import UIKit
+
+extension UIView {
+    /// Whether this view or any superview is hidden (e.g. `display: none`).
+    var isHiddenOrHiddenAncestor: Bool {
+        sequence(first: self, next: \.superview).contains(where: \.isHidden)
+    }
+}
+
+private final class WeakPointerRecognizer {
+    weak var value: PointerRecognizer?
+    init(_ value: PointerRecognizer) { self.value = value }
+}
+
+/// Per-presenter coordination across active `PointerRecognizer` contacts so an
+/// ancestor recognizer can adopt a touch when a nearer pointer holder leaves the
+/// hierarchy or hides (`display: none`), without cancelling the ancestor's drag.
+private final class PointerHub {
+    private static let hubs = NSMapTable<UIView, PointerHub>.weakToStrongObjects()
+    static func of(_ presenter: Presenter) -> PointerHub {
+        if let existing = hubs.object(forKey: presenter.viewport) { return existing }
+        let hub = PointerHub()
+        hubs.setObject(hub, forKey: presenter.viewport)
+        return hub
+    }
+    static func existing(_ presenter: Presenter) -> PointerHub? {
+        hubs.object(forKey: presenter.viewport)
+    }
+    var active: [ObjectIdentifier: PointerRecognizer.Contact] = [:]
+    var standby: [ObjectIdentifier: [WeakPointerRecognizer]] = [:]
+    func addStandby(_ recognizer: PointerRecognizer, for key: ObjectIdentifier) {
+        var list = (standby[key] ?? []).filter { $0.value != nil }
+        if !list.contains(where: { $0.value === recognizer }) { list.append(WeakPointerRecognizer(recognizer)) }
+        standby[key] = list
+    }
+    func removeStandby(_ recognizer: PointerRecognizer, for key: ObjectIdentifier) {
+        guard var list = standby[key] else { return }
+        list.removeAll { $0.value == nil || $0.value === recognizer }
+        standby[key] = list.isEmpty ? nil : list
+    }
+}
 
 final class PointerRecognizer: UIGestureRecognizer {
     weak var node: NodeView?
@@ -77,27 +120,57 @@ final class PointerRecognizer: UIGestureRecognizer {
     /// The shared selection surface this recognizer is on.
     weak var selection: (any SharedSelectionSurface)?
     /// One active touch/pen/pointer contact held by this recognizer (LLP 1005 §Events, #3002).
-    private final class Contact {
+    fileprivate final class Contact {
         let touch: UITouch
         @NodeRef var node: NodeView? = nil
         weak var presenter: Presenter?
+        weak var owner: PointerRecognizer?
+        weak var source: UIView?
         weak var pressArea: TextArea?
         weak var pressField: TextField?
         let pressHold: TouchPressHold?
         let id: Int
         let isPrimary: Bool
+        let relayed: Bool
         var buttons: Int
+        var inBegan = false
         let path: [NodeRef]
-        init(touch: UITouch, node: NodeView, presenter: Presenter?, pressArea: TextArea?, pressField: TextField?, pressHold: TouchPressHold?, id: Int, isPrimary: Bool, buttons: Int, path: [NodeRef]) {
-            self.touch = touch; self.node = node; self.presenter = presenter
+        var observers: [WeakPointerRecognizer] = []
+        init(touch: UITouch, node: NodeView, presenter: Presenter?, owner: PointerRecognizer, source: UIView?, relayed: Bool, pressArea: TextArea?, pressField: TextField?, pressHold: TouchPressHold?, id: Int, isPrimary: Bool, buttons: Int, path: [NodeRef]) {
+            self.touch = touch; self.node = node; self.presenter = presenter; self.owner = owner
+            self.source = source; self.relayed = relayed
             self.pressArea = pressArea; self.pressField = pressField; self.pressHold = pressHold
             self.id = id; self.isPrimary = isPrimary; self.buttons = buttons; self.path = path
         }
+        func addObserver(_ recognizer: PointerRecognizer) {
+            observers.removeAll { $0.value == nil }
+            if !observers.contains(where: { $0.value === recognizer }) {
+                observers.append(WeakPointerRecognizer(recognizer))
+            }
+        }
+        func survivingObserver(excluding leaving: PointerRecognizer, leavingSubtree: UIView?) -> PointerRecognizer? {
+            observers.removeAll { $0.value == nil }
+            return observers.compactMap(\.value).first { candidate in
+                guard candidate !== leaving, let v = candidate.view, v.window != nil, !v.isHiddenOrHiddenAncestor else { return false }
+                if let leavingSubtree, v.isDescendant(of: leavingSubtree) { return false }
+                return true
+            }
+        }
+        func releaseEarlyPresses(cancellingHolds: Bool = false) {
+            pressArea?.earlyPressEnded(touch)
+            pressField?.earlyPressEnded(touch)
+            if cancellingHolds { pressHold?.cancel() }
+            else { pressHold?.earlyEnded(touch) }
+        }
     }
-    private var contacts: [ObjectIdentifier: Contact] = [:]
-    /// No touch held: a pooled row may keep it (it is synced with the
+    fileprivate var contacts: [ObjectIdentifier: Contact] = [:]
+    /// Touches owned by a nearer descendant recognizer that this ancestor stays
+    /// attached to so it can adopt them if the nearer holder leaves or hides.
+    private var observed: Set<ObjectIdentifier> = []
+    private var hubPresenter: Presenter? { node?.presenter ?? relay?.presenter ?? selection?.owner?.presenter }
+    /// No touch held or observed: a pooled row may keep it (it is synced with the
     /// handlers it is reused with).
-    var idle: Bool { contacts.isEmpty }
+    var idle: Bool { contacts.isEmpty && observed.isEmpty }
 
     /// DOM's `buttons` for UIKit's mask: primary 1, secondary 2, middle 4,
     /// back 8, forward 16 (UIKit numbers them from 1: middle is its third).
@@ -152,9 +225,36 @@ final class PointerRecognizer: UIGestureRecognizer {
             }
             // A contact going down ends a live press's handoff before its `pointerdown` runs.
             resolved?.presenter?.supersedePress()
-            guard let targetNode = resolved, !targetNode.disabled,
-                  !(relay != nil ? targetNode.authoredInert : targetNode.inert),
-                  relay != nil || !nearer(source, to: targetNode) else {
+            let targetAllowed = resolved.map {
+                !$0.disabled && !(relay != nil ? $0.authoredInert : $0.inert) && !$0.isHiddenOrHiddenAncestor
+            } ?? false
+            let hub = resolved?.presenter.map(PointerHub.of)
+            if let existing = hub?.active[key] {
+                if existing.owner === self { continue }
+                if targetAllowed {
+                    if existing.owner == nil, let v = view, v.window != nil, !v.isHiddenOrHiddenAncestor {
+                        existing.owner = self
+                        contacts[key] = existing
+                        observed.remove(key)
+                    } else {
+                        existing.addObserver(self)
+                        observed.insert(key)
+                    }
+                    continue
+                }
+                ignore(t, for: event)
+                continue
+            }
+            if targetAllowed, let targetNode = resolved, relay == nil, nearer(source, to: targetNode) {
+                if let hit = initialHits[key], let presenter = targetNode.presenter ?? hit.node?.presenter,
+                   hit.live(in: presenter) == nil {
+                    presenter.cancelledPressTouches.add(t)
+                }
+                observed.insert(key)
+                hub?.addStandby(self, for: key)
+                continue
+            }
+            guard targetAllowed, let targetNode = resolved else {
                 if let hit = initialHits[key], let presenter = resolved?.presenter ?? hit.node?.presenter,
                    hit.live(in: presenter) == nil {
                     presenter.cancelledPressTouches.add(t)
@@ -166,8 +266,8 @@ final class PointerRecognizer: UIGestureRecognizer {
             let touchId = presenter?.issueTouchId() ?? 2
             let buttons = t.type == .indirectPointer ? Self.domButtons(event.buttonMask) : 1
             // This recognizer's node is the innermost that hears the pointer:
-            // the others from here up leave the touch to it (`nearer`), so it
-            // sends the bubbling down and up for them all.
+            // the others from here up stay on standby (`observed`) and let it
+            // send the bubbling down and up for them all.
             let path = Self.bubbling(from: targetNode, relayed: relay != nil).map { NodeRef(wrappedValue: $0) }
             let start = source.flatMap(NodeView.innermost)
             let area: TextArea? = source.flatMap { view in
@@ -180,8 +280,15 @@ final class PointerRecognizer: UIGestureRecognizer {
             } : nil
             let hold: TouchPressHold? = (area == nil && field == nil)
                 ? TouchPressHold(fields: presenter?.fieldSelections, scope: source ?? targetNode) : nil
-            let contact = Contact(touch: t, node: targetNode, presenter: presenter, pressArea: area, pressField: field, pressHold: hold, id: touchId, isPrimary: t.isPrimary(in: event), buttons: buttons, path: path)
+            let contact = Contact(touch: t, node: targetNode, presenter: presenter, owner: self, source: source, relayed: relay != nil, pressArea: area, pressField: field, pressHold: hold, id: touchId, isPrimary: t.isPrimary(in: event), buttons: buttons, path: path)
+            contact.inBegan = true
+            if let waiting = hub?.standby.removeValue(forKey: key) {
+                for entry in waiting {
+                    if let observer = entry.value, observer !== self { contact.addObserver(observer) }
+                }
+            }
             contacts[key] = contact
+            hub?.active[key] = contact
             area?.earlyPressBegan(t)
             field?.earlyPressBegan(t)
             hold?.earlyBegan(t, fields: presenter?.fieldSelections, scope: source ?? targetNode)
@@ -205,7 +312,14 @@ final class PointerRecognizer: UIGestureRecognizer {
             // this down; the up's path and the hold stay.
             presenter?.defaultPrevented = false
             Self.dispatch(path.filter { $0.wrappedValue?.handlers.contains("pointerdown") == true }, in: presenter) { n in
-                if !n.disabled { n.presenter?.pointer(n.id, .down, sample(t, contact: contact, button: Self.domButton(contact.buttons), at: n)) }
+                if !n.disabled, !n.isHiddenOrHiddenAncestor {
+                    n.presenter?.pointer(n.id, .down, Self.sample(t, contact: contact, button: Self.domButton(contact.buttons), modifiers: modifierFlags, at: n))
+                }
+            }
+            contact.inBegan = false
+            if contacts[key] === contact,
+               view?.window == nil || view?.isHiddenOrHiddenAncestor == true || (node.map { !Self.live($0) } == true) {
+                handOffContact(for: key, leavingSubtree: nil)
             }
             if layoutHit?.isLive == false { presenter?.cancelledPressTouches.add(t) }
             if let hit, let presenter, hit.live(in: presenter) == nil { presenter.cancelledPressTouches.add(t) }
@@ -248,14 +362,26 @@ final class PointerRecognizer: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
         for t in touches {
-            guard let contact = contacts[ObjectIdentifier(t)], let node = contact.node, node.handlers.contains("pointermove") else { continue }
-            if t.type == .indirectPointer { contact.buttons = Self.domButtons(event.buttonMask) }
-            node.presenter?.pointer(node.id, .move, sample(t, contact: contact, button: -1, at: node))
+            let key = ObjectIdentifier(t)
+            if let contact = contacts[key] {
+                guard let node = contact.node, Self.live(node), !node.isHiddenOrHiddenAncestor,
+                      !(contact.relayed ? node.authoredInert : node.inert),
+                      node.handlers.contains("pointermove") else { continue }
+                if t.type == .indirectPointer { contact.buttons = Self.domButtons(event.buttonMask) }
+                node.presenter?.pointer(node.id, .move, Self.sample(t, contact: contact, button: -1, modifiers: modifierFlags, at: node))
+            } else if observed.contains(key), let presenter = hubPresenter, let hub = PointerHub.existing(presenter),
+                      let contact = hub.active[key],
+                      contact.owner == nil || contact.owner?.view?.window == nil || contact.owner?.view?.isHiddenOrHiddenAncestor == true {
+                contact.owner?.contacts.removeValue(forKey: key)
+                contact.owner = self
+                contacts[key] = contact
+                observed.remove(key)
+            }
         }
     }
     /// The record of `t` as `node` sees it, from its content box: a pencil's or
     /// 3D Touch's force over its maximum where UIKit measures one, else DOM's 0.5 while down.
-    private func sample(_ t: UITouch, contact: Contact, lifted: Bool = false, button: Int, at node: NodeView) -> PointerSample {
+    fileprivate static func sample(_ t: UITouch, contact: Contact, lifted: Bool = false, button: Int, modifiers: UIKeyModifierFlags, at node: NodeView) -> PointerSample {
         let point = t.location(in: node), box = node.contentBox()
         let client = node.presenter?.client(t.location(in: nil)) ?? .zero
         let type = t.exactPointerType
@@ -263,7 +389,7 @@ final class PointerRecognizer: UIGestureRecognizer {
         // The keys a hardware keyboard holds, an iPad's ⇧ or ⌘ (gallery F20).
         return PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: lifted ? 0 : contact.buttons,
                              pressure: pressure, type: type, id: type == "mouse" ? 1 : contact.id,
-                             clientX: Double(client.x), clientY: Double(client.y), held: KeyCodes.held(modifierFlags),
+                             clientX: Double(client.x), clientY: Double(client.y), held: KeyCodes.held(modifiers),
                              button: button, isPrimary: contact.isPrimary)
     }
     /// Whether an enabled pointer node between the touched view and `target`
@@ -272,7 +398,8 @@ final class PointerRecognizer: UIGestureRecognizer {
         let stop = target ?? node
         var view = touched
         while let v = view, v !== stop {
-            if let n = v as? NodeView, n.wantsPointer, !n.disabled { return true }
+            if let n = v as? NodeView, n.wantsPointer, !n.disabled,
+               !(relay != nil ? n.authoredInert : n.inert), !n.isHiddenOrHiddenAncestor { return true }
             // A `portal` mover's own relay takes it (`syncPortalRelay`).
             if stop?.presenter?.declaredParent(of: v) != nil { return true }
             // A node lifted over the tab container is nearer through its parent (LLP 1083.000 D4)
@@ -289,9 +416,25 @@ final class PointerRecognizer: UIGestureRecognizer {
         lift(touches, with: event, kind: .cancel)
     }
     private func lift(_ touches: Set<UITouch>, with event: UIEvent, kind: PointerKind) {
+        let hub = hubPresenter.flatMap(PointerHub.existing)
         for t in touches {
-            if let contact = contacts.removeValue(forKey: ObjectIdentifier(t)) {
-                release(contact, kind: kind)
+            let key = ObjectIdentifier(t)
+            if let contact = contacts.removeValue(forKey: key) {
+                let contactHub = contact.presenter.flatMap(PointerHub.existing) ?? hub
+                if contactHub?.active[key] === contact { contactHub?.active.removeValue(forKey: key) }
+                contactHub?.standby.removeValue(forKey: key)
+                if contact.owner === self { contact.owner = nil }
+                Self.finish(contact, kind: kind, modifiers: modifierFlags)
+            } else if observed.remove(key) != nil {
+                hub?.removeStandby(self, for: key)
+                if let contact = hub?.active[key],
+                   contact.owner == nil || contact.owner?.view?.window == nil || contact.owner?.view?.isHiddenOrHiddenAncestor == true {
+                    contact.owner?.contacts.removeValue(forKey: key)
+                    hub?.active.removeValue(forKey: key)
+                    hub?.standby.removeValue(forKey: key)
+                    contact.owner = nil
+                    Self.finish(contact, kind: kind, modifiers: modifierFlags)
+                }
             }
         }
         releaseEnded()
@@ -299,49 +442,100 @@ final class PointerRecognizer: UIGestureRecognizer {
         // finger stays down blocks later touches on this recognizer, while leaving it `.possible` after
         // the sequence ends keeps UIKit from resetting a scroll view's pan.
         let allEnded = event.allTouches?.allSatisfy { $0.phase == .ended || $0.phase == .cancelled } ?? true
-        if contacts.isEmpty && allEnded { state = .failed }
+        if contacts.isEmpty && observed.isEmpty && allEnded { state = .failed }
     }
     /// Held touches that ended or cancelled unseen (a menu taking the tap that opened it).
     private func releaseEnded() {
         let ended = contacts.filter { $0.value.touch.phase == .ended || $0.value.touch.phase == .cancelled }
         for (key, contact) in ended {
             contacts.removeValue(forKey: key)
-            release(contact, kind: contact.touch.phase == .cancelled ? .cancel : .up)
+            let contactHub = contact.presenter.flatMap(PointerHub.existing)
+            if contactHub?.active[key] === contact { contactHub?.active.removeValue(forKey: key) }
+            contactHub?.standby.removeValue(forKey: key)
+            if contact.owner === self { contact.owner = nil }
+            Self.finish(contact, kind: contact.touch.phase == .cancelled ? .cancel : .up, modifiers: modifierFlags)
+        }
+        if !observed.isEmpty, let presenter = hubPresenter, let hub = PointerHub.existing(presenter) {
+            for key in Array(observed) {
+                if let contact = hub.active[key] {
+                    if contact.touch.phase == .ended || contact.touch.phase == .cancelled { observed.remove(key) }
+                } else if hub.standby[key] == nil {
+                    observed.remove(key)
+                }
+            }
         }
     }
     func cancel(_ held: UITouch) {
-        if let contact = contacts.removeValue(forKey: ObjectIdentifier(held)) {
-            release(contact, kind: .cancel)
+        let key = ObjectIdentifier(held)
+        if let contact = contacts.removeValue(forKey: key) {
+            let contactHub = contact.presenter.flatMap(PointerHub.existing)
+            if contactHub?.active[key] === contact { contactHub?.active.removeValue(forKey: key) }
+            contactHub?.standby.removeValue(forKey: key)
+            if contact.owner === self { contact.owner = nil }
+            Self.finish(contact, kind: .cancel, modifiers: modifierFlags)
+        } else if observed.remove(key) != nil {
+            hubPresenter.flatMap(PointerHub.existing)?.removeStandby(self, for: key)
         }
     }
-    private func release(_ contact: Contact, kind: PointerKind) {
+    /// Transfer active contacts to a surviving ancestor observer before this
+    /// recognizer leaves the window, hides, or is retired; drop any with no
+    /// surviving observer so a removed sole holder hears nothing more.
+    func handOff(leavingSubtree: UIView? = nil) {
+        for key in Array(contacts.keys) { handOffContact(for: key, leavingSubtree: leavingSubtree) }
+        if !observed.isEmpty, let hub = hubPresenter.flatMap(PointerHub.existing) {
+            for key in observed { hub.removeStandby(self, for: key) }
+            observed.removeAll()
+        }
+    }
+    private func handOffContact(for key: ObjectIdentifier, leavingSubtree: UIView?) {
+        guard let contact = contacts.removeValue(forKey: key) else { return }
+        if contact.owner === self { contact.owner = nil }
+        let hub = contact.presenter.flatMap(PointerHub.existing)
+        if let next = contact.survivingObserver(excluding: self, leavingSubtree: leavingSubtree) {
+            next.observed.remove(key)
+            next.contacts[key] = contact
+            contact.owner = next
+        } else if contact.inBegan, contact.path.contains(where: { $0.wrappedValue.map { Self.live($0) && !$0.isHiddenOrHiddenAncestor } == true }) {
+            // Leave orphaned in `hub.active` so an outer recognizer whose `touchesBegan`
+            // runs later in this same turn adopts it without re-firing `pointerdown`.
+        } else {
+            if hub?.active[key] === contact { hub?.active.removeValue(forKey: key) }
+            hub?.standby.removeValue(forKey: key)
+            contact.releaseEarlyPresses(cancellingHolds: true)
+        }
+    }
+    fileprivate static func finish(_ contact: Contact, kind: PointerKind, modifiers: UIKeyModifierFlags) {
         let held = contact.touch
         let presenter = contact.presenter
-        defer {
-            contact.pressArea?.earlyPressEnded(held)
-            contact.pressField?.earlyPressEnded(held)
-            contact.pressHold?.earlyEnded(held)
-        }
+        defer { contact.releaseEarlyPresses() }
         // A turn later, once UIKit's own tap (a field's focus or a scroll view's
         // delayed content touch flushed on lift) has had the lift.
         if presenter?.preventedTouches.contains(held) == true { DispatchQueue.main.async { [weak presenter] in presenter?.preventedTouches.remove(held) } }
         if presenter?.cancelledPressTouches.contains(held) == true { DispatchQueue.main.async { [weak presenter] in presenter?.cancelledPressTouches.remove(held) } }
-        let nodes = contact.path.filter { $0.wrappedValue?.handlers.contains(kind == .up ? "pointerup" : "pointercancel") == true }
-        Self.dispatch(nodes, in: presenter) { n in n.presenter?.pointer(n.id, kind, sample(held, contact: contact, lifted: true, button: kind == .cancel ? -1 : Self.domButton(contact.buttons), at: n)) }
+        let name = kind == .up ? "pointerup" : "pointercancel"
+        let nodes = contact.path.filter { ref in
+            guard let n = ref.wrappedValue, n.handlers.contains(name), !n.isHiddenOrHiddenAncestor else { return false }
+            if kind == .up {
+                let relayed = contact.relayed || n !== contact.node
+                if relayed ? n.authoredInert : n.inert { return false }
+            }
+            return true
+        }
+        Self.dispatch(nodes, in: presenter) { n in
+            guard !n.isHiddenOrHiddenAncestor else { return }
+            n.presenter?.pointer(n.id, kind, Self.sample(held, contact: contact, lifted: true, button: kind == .cancel ? -1 : Self.domButton(contact.buttons), modifiers: modifiers, at: n))
+        }
     }
     func releaseEarlyPresses(cancellingHolds: Bool = false) {
-        for contact in contacts.values {
-            contact.pressArea?.earlyPressEnded(contact.touch)
-            contact.pressField?.earlyPressEnded(contact.touch)
-            if cancellingHolds { contact.pressHold?.cancel() }
-            else { contact.pressHold?.earlyEnded(contact.touch) }
-        }
+        for contact in contacts.values { contact.releaseEarlyPresses(cancellingHolds: cancellingHolds) }
     }
     deinit { releaseEarlyPresses() }
     override func reset() {
         super.reset()
+        handOff()
         releaseEarlyPresses()
         contacts.removeAll()
+        observed.removeAll()
     }
     // Never in anyone's way.
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
@@ -390,12 +584,17 @@ extension NodeView {
             addGestureRecognizer(g)
             hasPointerRecognizer = true
         } else if !wants, let current {
+            (current as? PointerRecognizer)?.handOff()
             (current as? PointerRecognizer)?.releaseEarlyPresses()
             removeGestureRecognizer(current)
             hasPointerRecognizer = false
         } else {
             hasPointerRecognizer = current != nil
         }
+    }
+    func handOffPointerContacts() {
+        guard hasPointerRecognizer else { return }
+        for g in gestureRecognizers ?? [] { (g as? PointerRecognizer)?.handOff() }
     }
     /// The node left the window or the map: its presses, and those another
     /// node's observer holds for a view inside it, no longer defer a blur.
@@ -408,8 +607,76 @@ extension NodeView {
         WindowPresses.shared.cancelHolds(under: self)
     }
 }
+
+extension Presenter {
+    /// Whether `view` (or a descendant of it) is the touched source of an active
+    /// pointer contact, so `NodePool` does not park/reuse it mid-touch.
+    func isTouchedSource(_ view: UIView) -> Bool {
+        guard let hub = PointerHub.existing(self), !hub.active.isEmpty else { return false }
+        return hub.active.values.contains { $0.source === view || ($0.source?.isDescendant(of: view) == true) }
+    }
+    /// Hand off any active contacts whose owning recognizer sits inside a view
+    /// that just became hidden (`display: none`).
+    func handOffHiddenPointers(under view: UIView) {
+        guard let hub = PointerHub.existing(self), !hub.active.isEmpty else { return }
+        let owners = hub.active.values.compactMap(\.owner).filter { $0.view?.isDescendant(of: view) == true }
+        for owner in owners { owner.handOff(leavingSubtree: view) }
+    }
+    /// Cancel the active pointer contact for `touch` (e.g. a begun pan retired
+    /// mid-drag after its view detached).
+    func cancelPointer(for touch: UITouch) {
+        guard let hub = PointerHub.existing(self) else { return }
+        let key = ObjectIdentifier(touch)
+        guard let contact = hub.active.removeValue(forKey: key) else { return }
+        hub.standby.removeValue(forKey: key)
+        let modifiers = contact.owner?.modifierFlags ?? []
+        contact.owner?.contacts.removeValue(forKey: key)
+        contact.owner = nil
+        PointerRecognizer.finish(contact, kind: .cancel, modifiers: modifiers)
+    }
+    /// A node became authored-inert mid-contact: cancel any begun pan or active
+    /// pointer holder that is now inert once the batch completes, leaving
+    /// unaffected fingers intact.
+    func cancelInertPointers(under inertRoot: NodeView) {
+        let hasActivePointer = PointerHub.existing(self)?.active.isEmpty == false
+        let hasBegunPan = views.values.contains { $0.layoutPanOrigin != nil && $0.isDescendant(of: inertRoot) }
+        guard hasActivePointer || hasBegunPan else { return }
+        afterBatch { [weak self] in self?.cancelInertContacts() }
+    }
+    private func cancelInertContacts() {
+        let deadPans = views.values.filter { $0.layoutPanOrigin != nil && !SwipeInput.allows($0) }
+        for panView in deadPans {
+            panView.layoutPanOrigin = nil
+            if let pan = panView.layoutPanRecognizer as? ContactLayoutPan {
+                pan.cancelPointer()
+                pan.isEnabled = false; pan.isEnabled = true
+            }
+            if views[panView.id] === panView { panRelease(panView.id, 0, 0) }
+        }
+        guard let hub = PointerHub.existing(self), !hub.active.isEmpty else { return }
+        let dead = hub.active.filter { _, contact in
+            guard let node = contact.node, views[node.id] === node else { return false }
+            return contact.relayed ? node.authoredInert : node.inert
+        }
+        for (key, contact) in dead {
+            guard hub.active[key] === contact else { continue }
+            hub.active.removeValue(forKey: key)
+            hub.standby.removeValue(forKey: key)
+            let modifiers = contact.owner?.modifierFlags ?? []
+            contact.owner?.contacts.removeValue(forKey: key)
+            contact.owner = nil
+            PointerRecognizer.finish(contact, kind: .cancel, modifiers: modifiers)
+        }
+    }
+}
 #elseif os(tvOS)
 import UIKit
+
+extension UIView {
+    var isHiddenOrHiddenAncestor: Bool {
+        sequence(first: self, next: \.superview).contains(where: \.isHidden)
+    }
+}
 
 // tvOS touches no node: the Siri Remote moves focus (`RemoteTVOS.swift`), so
 // nothing goes down on a node and no observer is installed.
@@ -419,7 +686,14 @@ final class PointerRecognizer: UIGestureRecognizer {
 
 extension NodeView {
     func syncPointerRecognizer() {}
+    func handOffPointerContacts() {}
     func releasePointerPresses() { WindowPresses.shared.cancelHolds(under: self) }
+}
+
+extension Presenter {
+    func isTouchedSource(_ view: UIView) -> Bool { false }
+    func handOffHiddenPointers(under view: UIView) {}
+    func cancelInertPointers(under inertRoot: NodeView) {}
 }
 #endif
 
@@ -588,7 +862,8 @@ extension NodeView {
         }
         HeldState.input(at: self) // (ExactWindow's too: a contact on a held node lets its hold go, HeldState.swift)
         presenter?.supersedePress()
-        if touches.contains(where: { presenter?.cancelledPressTouches.contains($0) == true }) { cancelPressContact(); return }
+        guard let livePresenter = presenter, livePresenter.views[id] === self,
+              !touches.contains(where: { livePresenter.cancelledPressTouches.contains($0) }) else { cancelPressContact(); return }
         guard let touch = touches.first else { return }
         cancelPressContact()
         let contact = PressContact(touch, incarnation: incarnation)

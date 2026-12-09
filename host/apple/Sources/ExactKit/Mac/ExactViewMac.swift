@@ -540,7 +540,7 @@ public final class ExactView: NSView {
         if window != nil {
             // Text editors can consume control chords before the responder chain.
             // Route declared commands first, scoped to this session's focused view.
-            shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .otherMouseUp]) { [weak self] event in
+            shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseUp, .otherMouseDragged]) { [weak self] event in
                 guard let self else { return event }
                 #if EXACT_INSPECT
                 // Inspect mode's monitor has every event (InspectMac.swift): none is the app's.
@@ -560,11 +560,18 @@ public final class ExactView: NSView {
                         presenter.flushDeferredBlurs(in: win)
                     }
                 }
-                // AppKit can route an up to no view after the pressed subtree leaves its window
-                // (an early press still bubbling is released when it has bubbled).
-                if [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type), self.session.presenter.mouseChain.early == nil,
-                   let source = self.session.presenter.pointerSource, source.window == nil {
-                    source.pointerReleased(event)
+                // AppKit routes drags and ups to no view once the pressed view (or an ancestor of it)
+                // leaves its window or hides (`display: none`); forward matching-button events here.
+                if self.session.presenter.mouseChain.early == nil, self.session.presenter.mouseChain.tracked == nil,
+                   let source = self.session.presenter.pointerSource,
+                   source.window == nil || source.isHiddenOrHasHiddenAncestor {
+                    if [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(event.type),
+                       self.session.presenter.mouseChain.matchesHeldDrag(event) {
+                        source.pointerDragged(event)
+                    } else if [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type),
+                              self.session.presenter.mouseChain.matchesHeldUp(event) {
+                        source.pointerReleased(event)
+                    }
                 }
                 guard self.session.presenter.hosts(event.window) else { return event }
                 // The reader's press in a list, before any handler here can make a request in answer.

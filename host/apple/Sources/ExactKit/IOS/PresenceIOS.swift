@@ -42,6 +42,9 @@ extension Presenter {
         for member in members { member.holdGone() }
         for member in members {
             for run in member.inlineText { if let name = run.props["id"] { chrome.noteInlineNameChange(name) } }
+            member.cancelPressContact()
+            member.retireActiveLayoutPan()
+            member.handOffPointerContacts()
             release(member.id, exiting: true) { _ in }
             member.isUserInteractionEnabled = false
             member.accessibilityElementsHidden = true

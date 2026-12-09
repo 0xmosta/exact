@@ -119,12 +119,15 @@ extension Agent {
     /// real touch. Its nearest enabled owner may be a child of the pan node.
     private static func pointerNode(from view: UIView) -> NodeView? {
         var current: UIView? = view
+        var crossed = false
         while let v = current {
-            if let n = v as? NodeView, !n.disabled,
+            if let n = v as? NodeView, !n.disabled, !(crossed ? n.authoredInert : n.inert), !n.isHiddenOrHiddenAncestor,
                !n.handlers.isDisjoint(with: ["pointerdown", "pointermove", "pointerup", "pointercancel"]) { return n }
             // Through a `portal` mover's declaration, and a sheet's or a lifted popover's authored parents, as `MountRelay`
             let presenter = (v as? NodeView)?.presenter
-            current = presenter?.declaredParent(of: v) ?? presenter?.listenerParent(of: v) ?? v.superview
+            let next = presenter?.declaredParent(of: v) ?? presenter?.listenerParent(of: v) ?? v.superview
+            if presenter?.crossesPresentation(from: v, to: next) == true { crossed = true }
+            current = next
         }
         return nil
     }
@@ -227,7 +230,12 @@ extension Agent {
             // Each resolved at its turn: a handler further in may have
             // removed a node, or the pool given its view to another.
             for snapshot in path {
-                guard let n = snapshot.live(in: presenter), n.handlers.contains(name), kind == .up || kind == .cancel || !n.disabled else { continue }
+                guard let n = snapshot.live(in: presenter), n.handlers.contains(name), !n.isHiddenOrHiddenAncestor,
+                      kind == .up || kind == .cancel || !n.disabled else { continue }
+                if kind == .down || kind == .up {
+                    let bubbled = snapshot.node !== path.first?.node
+                    if bubbled ? n.authoredInert : n.inert { continue }
+                }
                 presenter.pointer(n.id, kind, fingerSample(kind, n, at: window, held: held))
                 if presenter.propagationStopped { break }
             }
@@ -263,7 +271,8 @@ extension Agent {
     private func panPointer(_ contact: AgentPan, _ kind: PointerKind) {
         let window = windowPoint(contact.at)
         if kind != .move { fingerPointer(kind, contact.path, at: window, held: contact.held); return }
-        guard let node = contact.pointer?.live(in: presenter), !node.disabled, node.handlers.contains("pointermove") else { return }
+        guard let node = contact.pointer?.live(in: presenter), !node.isHiddenOrHiddenAncestor, !node.inert,
+              node.handlers.contains("pointermove") else { return }
         presenter.pointer(node.id, .move, fingerSample(.move, node, at: window, held: contact.held))
     }
 
@@ -658,6 +667,12 @@ extension Agent {
                 let dx = p.x - last.x, dy = p.y - last.y
                 last = p
                 if dx != 0 || dy != 0 { contact.began = true; presenter.pan(node.id, Double(dx), Double(dy)) }
+                if contact.node?.live(in: presenter) !== node || !node.handlers.contains("pan") || !SwipeInput.allows(node) {
+                    panContact = nil
+                    panPointer(contact, .cancel)
+                    if contact.began, let live = contact.node?.live(in: presenter) { presenter.panRelease(live.id, 0, 0) }
+                    return ["phase": "move", "contact": false, "cancelled": true, "at": point(contact.at), "delivery": "recognized"]
+                }
             }
             contact.at = to
             panContact = contact
@@ -732,6 +747,12 @@ extension Agent {
                 contact.at = i == steps ? to : CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)
                 contact.t += ms / 1000 / Double(steps)
                 panPointer(contact, .move)
+                if let holder = contact.pointer?.live(in: presenter), holder.inert {
+                    panContact = nil
+                    if let node = contact.shown?.node, !node.hasPressContact { node.pressed = false; highlight(node, false) }
+                    panPointer(contact, .cancel)
+                    return ["phase": "move", "contact": false, "cancelled": true, "at": point(contact.at), "delivery": "recognized"]
+                }
             }
             if contact.feedback?.cancelled != true, let shown = contact.shown?.live(in: presenter) {
                 let inside = shown.pressInside(at: windowPoint(to))

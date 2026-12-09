@@ -190,7 +190,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 presenter?.shownAgain(self); materializeAppearingGlass()
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            } else { presenter?.session?.rasters?.leftScreen() }
+            } else {
+                cancelPressContact()
+                presenter?.handOffHiddenPointers(under: self)
+                presenter?.session?.rasters?.leftScreen()
+            }
         }
     }
     package var handlers: Set<String> = [] {
@@ -659,6 +663,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         ControlBars.left(self)
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         cancelPressContact()
+        retireActiveLayoutPan()
+        handOffPointerContacts()
         releasePointerPresses()
         if let previousTransform = transformHold { transformHold = nil; DispatchQueue.main.async { previousTransform.cancel() } }
         detachTransformGestures()

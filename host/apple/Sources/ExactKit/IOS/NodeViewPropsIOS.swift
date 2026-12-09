@@ -117,7 +117,10 @@ extension NodeView {
         if groupedOwner != nativeList { groupedOwner = nativeList; syncScroll() }
         #endif
         if disabled { pressEpoch &+= 1; cancelPressContact() }
-        if storedProps["inert"] == "true" { cancelPressContactsInSubtree() }
+        if storedProps["inert"] == "true" {
+            cancelPressContactsInSubtree()
+            if inertTouched { presenter?.cancelInertPointers(under: self) }
+        }
         swipeOwner = storedProps["swipeContent"] != nil
         if isParagraph && textGeomTouched { textRasterGeometryChanged() }
         if groupedSepTouched { applyGroupedSeparator() }

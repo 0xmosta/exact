@@ -89,7 +89,15 @@ final class MouseLayoutPan {
     func drag(_ event: NSEvent) -> Bool {
         guard let view = candidate else { return false }
         guard let presenter, presenter.views[view.id] === view,
-              view.handlers.contains("pan"), SwipeInput.allows(view) else { cancel(); return false }
+              view.handlers.contains("pan"), SwipeInput.allows(view) else {
+            let began = active
+            abandon()
+            if began, let presenter {
+                if presenter.pointerHolds { presenter.cancelPointerForPan() }
+                if presenter.views[view.id] === view { presenter.panRelease(view.id, 0, 0) }
+            }
+            return false
+        }
         let point = presenter.viewport.convert(event.locationInWindow, from: nil)
         presenter.onPanSample?(false, Double(point.x), Double(point.y), event.timestamp)
         let dx = point.x - last.x, dy = point.y - last.y
@@ -118,7 +126,14 @@ final class MouseLayoutPan {
     }
     /// Forget the contact without a release (a restart: its node is gone).
     func abandon() { candidate = nil; active = false }
-    func retire(_ id: UInt32) { if candidate?.id == id { cancel() } }
+    func retire(_ id: UInt32) {
+        guard candidate?.id == id else { return }
+        let began = active
+        abandon()
+        if began, let presenter, presenter.pointerHolds {
+            presenter.afterBatch { [weak presenter] in presenter?.cancelPointerForPan() }
+        }
+    }
 }
 #elseif os(iOS) || os(tvOS)
 import UIKit
@@ -126,7 +141,9 @@ import UIKit
 // UIPanGestureRecognizer begins after its recognition threshold. Preserve the
 // original contact, as the web and AppKit pans do, instead of losing that first
 // distance when UIKit starts reporting translation (visible on slider thumbs).
-private final class ContactLayoutPan: UIPanGestureRecognizer {
+final class ContactLayoutPan: UIPanGestureRecognizer {
+    weak var owner: NodeView?
+    private weak var contactPresenter: Presenter?
     private weak var startWindow: UIWindow?
     private var startPoint: CGPoint?
     private weak var contact: UITouch?
@@ -135,6 +152,9 @@ private final class ContactLayoutPan: UIPanGestureRecognizer {
     func cancelPointer() {
         #if os(iOS)
         guard let contact else { return }
+        if let presenter = contactPresenter ?? owner?.presenter {
+            presenter.cancelPointer(for: contact)
+        }
         for observer in contact.gestureRecognizers ?? [] { (observer as? PointerRecognizer)?.cancel(contact) }
         #endif
     }
@@ -143,6 +163,7 @@ private final class ContactLayoutPan: UIPanGestureRecognizer {
             startWindow = window
             contact = touch
             startView = touch.view
+            contactPresenter = owner?.presenter
             startPoint = touch.location(in: window)
         }
         super.touchesBegan(touches, with: event)
@@ -157,7 +178,7 @@ private final class ContactLayoutPan: UIPanGestureRecognizer {
     }
     override func reset() {
         super.reset()
-        startWindow = nil; startPoint = nil; contact = nil; startView = nil
+        startWindow = nil; startPoint = nil; contact = nil; startView = nil; contactPresenter = nil
     }
 }
 
@@ -165,6 +186,7 @@ extension NodeView {
     func updateLayoutPan() {
         if handlers.contains("pan"), layoutPanRecognizer == nil {
             let g = ContactLayoutPan(target: self, action: #selector(layoutPanning(_:)))
+            g.owner = self
             #if !os(tvOS)
             g.maximumNumberOfTouches = 1
             #endif
@@ -175,8 +197,23 @@ extension NodeView {
                 panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
                 DispatchQueue.main.async { hold.cancel() }
             }
+            retireActiveLayoutPan()
             removeGestureRecognizer(g); layoutPanRecognizer = nil; layoutPanOrigin = nil
         }
+    }
+    /// A begun pan whose node leaves the tree or drops its `pan` handler cancels
+    /// any surviving pointer holders on the contact (`docs/contract-grammar.md`).
+    func retireActiveLayoutPan() {
+        #if os(iOS)
+        guard layoutPanOrigin != nil else { return }
+        layoutPanOrigin = nil
+        guard let pan = layoutPanRecognizer as? ContactLayoutPan else { return }
+        if let presenter {
+            presenter.afterBatch { [weak pan] in pan?.cancelPointer() }
+        } else {
+            pan.cancelPointer()
+        }
+        #endif
     }
     /// Nearest ancestor hearing `pan` whose `touch-action` admits a horizontal drag of sign `dx`.
     private func horizontalPanAncestor(for dx: Double) -> NodeView? {
@@ -290,13 +327,14 @@ extension NodeView {
         guard let origin = layoutPanOrigin else { return }
         if [.ended, .failed, .cancelled].contains(gesture.state) { layoutPanOrigin = nil }
         guard let presenter, held.live(in: presenter) != nil, SwipeInput.allows(self) else {
-            // A contact that began and is cut short while shown releases at rest.
+            // A contact that began and is cut short cancels surviving pointer holders
+            // and, while the pan node is still shown, releases at rest.
             layoutPanOrigin = nil
             let hold = panSwipeHold; panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
             hold?.cancel()
-            if let presenter, held.live(in: presenter) != nil, gesture.state != .began {
+            if gesture.state != .began {
                 if gesture.state != .ended { (gesture as? ContactLayoutPan)?.cancelPointer() }
-                if held.live(in: presenter) != nil { presenter.panRelease(held.id, 0, 0) }
+                if let presenter, held.live(in: presenter) != nil { presenter.panRelease(held.id, 0, 0) }
             }
             gesture.isEnabled = false; gesture.isEnabled = true; return
         }

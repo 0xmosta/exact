@@ -3282,13 +3282,13 @@ pointer. For a drag that re-renders what it drags, such as a card moved
 between two lists, put `pointerdown`, `pointermove`, `pointerup` and
 `pointercancel` on an ancestor that stays mounted through the drag, and none
 on the nodes the drag re-renders. A row that stays in one keyed `for` keeps
-its node across a reorder; to reorder a list, use `reorderFor`. On the web and
-painted hosts (Linux, Windows, Android) that ancestor hears the contact's end
-(unless on the web the browser sends a touch's end only to the removed node,
-in which case the contact cancels at the next press with its `pointerId` or
-when the window loses focus). When a begun pan's node is removed before the
-contact's end is delivered, the nodes still holding the contact hear
-`pointercancel`; removed while that end is delivered on the web, they hear the
+its node across a reorder; to reorder a list, use `reorderFor`. On the web,
+Apple (macOS, iOS) and painted hosts (Linux, Windows, Android) that ancestor
+hears the contact's end (unless on the web the browser sends a touch's end only
+to the removed node, in which case the contact cancels at the next press with
+its `pointerId` or when the window loses focus). When a begun pan's node is
+removed before the contact's end is delivered, the nodes still holding the
+contact hear `pointercancel`; removed while that end is delivered, they hear the
 end.
 
 A mouse's back and forward buttons go Back and Forward at their release, as
