@@ -173,6 +173,9 @@ pub struct Uses {
     pub consts: BTreeMap<String, String>,
     /// The constants `share` made, by value.
     pub shared: BTreeMap<String, String>,
+    /// Translated shared `Plan.fns` helper definitions, keyed by row index
+    /// (ascending order is callee-first, LLP 1005 §2).
+    pub fns: BTreeMap<usize, crate::fns::FnDef>,
 }
 
 impl Uses {
@@ -206,82 +209,8 @@ impl Uses {
     }
 }
 
-/// The roster entries that build a string past `MAX_STRING`'s reach, and
-/// `sortBy`'s list: budget.js checks their result at the call's pc.
-fn checked(f: Stdlib) -> bool {
-    matches!(
-        f,
-        Stdlib::Join
-            | Stdlib::SortBy
-            | Stdlib::T
-            | Stdlib::EncodeURIComponent
-            | Stdlib::EncodeRouteSegment
-            | Stdlib::EscapeHtml
-            | Stdlib::ReplaceAll
-            | Stdlib::ToLowerCase
-            | Stdlib::ToUpperCase
-            | Stdlib::FoldAccents
-    )
-}
-
-/// The roster entries that take list steps on the caller's budget: `join`,
-/// and the list builders (LLP 1088 §9.1), which take its `$s` and leave
-/// their own steps in budget.js's `ST`.
-fn stepped(f: u64) -> bool {
-    [
-        Stdlib::Join,
-        Stdlib::Concat,
-        Stdlib::Slice,
-        Stdlib::Includes,
-        Stdlib::IndexOf,
-        Stdlib::Split,
-        Stdlib::Sum,
-        Stdlib::Range,
-        Stdlib::Flat,
-    ]
-    .iter()
-    .any(|&g| f == g as u64)
-}
-
-/// Whether `ins` takes list steps, so its function counts them (D1).
-fn metered(ins: &[Instruction]) -> bool {
-    ins.iter().any(|i| {
-        matches!(i.op, Opcode::Map | Opcode::Filter) || i.op == Opcode::Call && stepped(i.args[0])
-    })
-}
-
-/// Whether `code` reads or writes a row slot.
-pub fn touches_rows(plan: &Plan, code: &[u8]) -> bool {
-    exact_runner::vm::transitive_instructions(plan, code)
-        .flatten()
-        .any(|i| {
-            matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot)
-                && plan.slots[i.args[0] as usize].owner.is_some()
-                || reads_resource(i.op) && plan.resources[i.args[0] as usize].owner.is_some()
-                || reads_mutation(i.op) && plan.mutations[i.args[0] as usize].owner.is_some()
-        })
-}
-
-/// Whether `op` sends to or reads mutation `args[0]`.
-fn reads_mutation(op: Opcode) -> bool {
-    matches!(
-        op,
-        Opcode::Send | Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
-    )
-}
-
-/// Whether `op` reads or refreshes resource `args[0]`.
-fn reads_resource(op: Opcode) -> bool {
-    matches!(
-        op,
-        Opcode::LoadResource
-            | Opcode::Refresh
-            | Opcode::PendingResource
-            | Opcode::CurrentResource
-            | Opcode::FailedResource
-            | Opcode::FailureResource
-    )
-}
+pub use crate::fns::touches_rows;
+use crate::fns::{checked, metered, stepped};
 
 /// A JavaScript function expression for `code` (`() => …`, or `(p0, …) =>`
 /// with `params` parameters).
@@ -300,7 +229,8 @@ pub fn function(
         .iter()
         .filter(|i| i.op == Opcode::LoadDerive && plan.unsettled_body(i.args[0] as u32).is_some())
         .count();
-    let shared = scope.unsettled || loads > 1 || loads != 0 && metered(&ins);
+    let fn_budget = crate::fns::calls_budgeted_fn(plan, &ins);
+    let shared = scope.unsettled || fn_budget || loads > 1 || loads != 0 && metered(&ins);
     let mut t = Translator {
         shared,
         plan,
@@ -313,6 +243,9 @@ pub fn function(
         locals: 0,
         max_local: None,
         base_local: 0,
+        value_fn: false,
+        fn_limit: None,
+        fn_depth: 0,
     };
     let body = t.range(&ins, 0, ins.len())?;
     let ps: Vec<String> = (0..params).map(|i| format!("p{i}")).collect();
@@ -399,7 +332,7 @@ fn wrap(head: &str, t: &Translator<'_>, body: Body) -> String {
     }
 }
 
-fn paren_object(e: &str) -> String {
+pub(crate) fn paren_object(e: &str) -> String {
     if e.starts_with('{') {
         format!("({e})")
     } else {
@@ -407,14 +340,14 @@ fn paren_object(e: &str) -> String {
     }
 }
 
-enum Body {
+pub(crate) enum Body {
     /// Straight-line code whose whole result is one expression.
     Expr(String),
     /// Statements were written to `out` (ending in a return or not).
     Stmts,
 }
 
-struct Translator<'a> {
+pub(crate) struct Translator<'a> {
     shared: bool,
     plan: &'a Plan,
     scope: &'a Scope,
@@ -426,6 +359,9 @@ struct Translator<'a> {
     locals: u16,
     max_local: Option<u16>,
     base_local: u16,
+    value_fn: bool,
+    fn_limit: Option<usize>,
+    fn_depth: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -687,6 +623,15 @@ impl<'a> TernaryScan<'a> {
                     i = nested.else_to;
                     continue;
                 }
+                Opcode::CallFn => {
+                    let fn_idx = x.args[0] as usize;
+                    if fn_idx >= self.plan.fn_count()
+                        || crate::fns::fn_uses_caller_scope(self.plan, fn_idx)
+                    {
+                        return None;
+                    }
+                    depth += 1;
+                }
                 Opcode::Jump
                 | Opcode::JumpIfNone
                 | Opcode::Pop
@@ -697,8 +642,7 @@ impl<'a> TernaryScan<'a> {
                 | Opcode::Command
                 | Opcode::Refresh
                 | Opcode::Return
-                | Opcode::Send
-                | Opcode::CallFn => return None,
+                | Opcode::Send => return None,
             }
             i += 1;
         }
@@ -710,8 +654,45 @@ fn reg(d: usize) -> String {
     format!("s{d}")
 }
 
-impl Translator<'_> {
-    fn decls(&self) -> String {
+impl<'a> Translator<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_fn(
+        shared: bool,
+        plan: &'a Plan,
+        scope: &'a Scope,
+        uses: &'a mut Uses,
+        code_len: usize,
+        arity: u16,
+        fn_limit: Option<usize>,
+        fn_depth: usize,
+    ) -> Self {
+        Self {
+            shared,
+            plan,
+            scope,
+            uses,
+            code_len,
+            out: String::new(),
+            stack: Vec::new(),
+            max_depth: 0,
+            locals: arity,
+            max_local: None,
+            base_local: arity,
+            value_fn: true,
+            fn_limit,
+            fn_depth,
+        }
+    }
+
+    pub(crate) fn out_is_empty(&self) -> bool {
+        self.out.is_empty()
+    }
+
+    pub(crate) fn out(&self) -> &str {
+        &self.out
+    }
+
+    pub(crate) fn decls(&self) -> String {
         let used = |r: &String| self.out.contains(&format!("{r}="));
         let mut names: Vec<String> = (0..self.max_depth).map(reg).filter(used).collect();
         if let Some(m) = self.max_local {
@@ -780,7 +761,12 @@ impl Translator<'_> {
         self.max_depth = self.max_depth.max(depth);
     }
 
-    fn range(&mut self, ins: &[Instruction], from: usize, to: usize) -> Result<Body, String> {
+    pub(crate) fn range(
+        &mut self,
+        ins: &[Instruction],
+        from: usize,
+        to: usize,
+    ) -> Result<Body, String> {
         let end_pc = ins.get(to).map(|i| i.pc).unwrap_or(self.code_len);
         // Top-level jumps and pure ternaries of this range (callback bodies are their own).
         let mut scan = ins[from..to]
@@ -1093,6 +1079,9 @@ impl Translator<'_> {
                                 locals: self.locals,
                                 max_local: None,
                                 base_local: self.locals,
+                                value_fn: self.value_fn,
+                                fn_limit: self.fn_limit,
+                                fn_depth: self.fn_depth,
                             };
                             let arm_end_pc = ins.get(a_to).map(|x| x.pc).unwrap_or(self.code_len);
                             match sub.emit_range(ins, a_from, a_to, arm_end_pc, ternaries, &[])? {
@@ -1124,7 +1113,11 @@ impl Translator<'_> {
                     ));
                 }
                 Opcode::Pop => {
-                    self.pop()?;
+                    let e = self.pop()?;
+                    if e.contains("$fn_") || e.starts_with("((") {
+                        self.flush();
+                        self.out.push_str(&format!("{e};"));
+                    }
                 }
                 Opcode::BindLocal => {
                     let v = self.pop()?;
@@ -1156,6 +1149,9 @@ impl Translator<'_> {
                         locals: base + 2,
                         max_local: None,
                         base_local: base + 2,
+                        value_fn: false,
+                        fn_limit: self.fn_limit,
+                        fn_depth: self.fn_depth,
                     };
                     let body = inner.range(ins, i + 1, j)?;
                     let body = match body {
@@ -1257,7 +1253,11 @@ impl Translator<'_> {
                             }
                             self.out.push_str(&format!("return {e};"));
                         }
-                        None => self.out.push_str("return;"),
+                        None => self.out.push_str(if self.value_fn {
+                            "return null;"
+                        } else {
+                            "return;"
+                        }),
                     }
                     dead = true;
                 }
@@ -1290,7 +1290,21 @@ impl Translator<'_> {
                     let np = self.uses.budget("NP");
                     self.push(format!("{np}([{}],{})", f.join(","), x.pc))
                 }
-                Opcode::CallFn => return Err("CallFn is not supported".into()),
+                Opcode::CallFn => {
+                    let call = crate::fns::translate_call(
+                        self.plan,
+                        x.args[0] as usize,
+                        x.args[1] as u16,
+                        x.pc,
+                        self.locals,
+                        self.shared,
+                        self.scope,
+                        self.uses,
+                        self.fn_limit,
+                        self.fn_depth,
+                    )?;
+                    self.push(call);
+                }
             }
             i += 1;
         }

@@ -70,6 +70,8 @@ structure PlanInfo where
   resources : List (String × Option (Nat × Nat)) := []
   /-- Every mutation: its name and slot. -/
   mutations : List (String × Nat) := []
+  /-- Shared function bodies (`fns` table): `(arity, value, hex body)`. -/
+  fns : List (Nat × Bool × String) := []
   bodies : List Body := []
   deriving Inhabited
 
@@ -116,8 +118,8 @@ def layout (p : Program) (pi : PlanInfo) : Layout :=
 and mutations from the configuration, no region instance in force (an
 owned slot has none), every derive and resource as settled, nothing in
 flight, every resource current unless idle. -/
-def vmEnv (p : Program) (pi : PlanInfo) (c : Config) (params : List Value) (writes : List Nat) :
-    Vm.Env :=
+def vmEnv (p : Program) (pi : PlanInfo) (c : Config) (params : List Value) (writes : List Nat)
+    (fns : List Vm.FnRow := []) : Vm.Env :=
   { slots := pi.slots.map fun (n, owned) =>
       if owned.isSome then Option.none
       else if isRootState p n then lookup n c.slots else Option.some .unit
@@ -127,7 +129,7 @@ def vmEnv (p : Program) (pi : PlanInfo) (c : Config) (params : List Value) (writ
     currentResources := pi.resources.map fun (name, _) => !(c.settled.idle.contains name)
     params, now := c.now, writable := writes
     mutationSlots := pi.mutations.map (·.2), routes := p.routes, web := p.web,
-    strings := p.strings }
+    strings := p.strings, fns }
 
 def semEnv (p : Program) (c : Config) : Contract.Env :=
   { prog := p, slots := c.slots, derives := c.settled.derives,
@@ -136,8 +138,8 @@ def semEnv (p : Program) (c : Config) : Contract.Env :=
 /-- The VM environment at a rendered instance. A child's resources live in
 its recorded rows rather than the root settlement, just as its slots do. -/
 def vmEnvAt (p : Program) (pi : PlanInfo) (c : Config) (rows : List RowId)
-    (params : List Value) (writes : List Nat) : Vm.Env :=
-  let root := vmEnv p pi c params writes
+    (params : List Value) (writes : List Nat) (fns : List Vm.FnRow := []) : Vm.Env :=
+  let root := vmEnv p pi c params writes fns
   let rowValues := rowSlots c.store rows
   { root with
     resources := (pi.resources.zip root.resources).map fun ((name, _), value) =>
@@ -344,6 +346,10 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
     let (bytes, owner) ← row
     let code ← (decode pool (unhex bytes)).toOption
     pure { code, owner }
+  let fnRows : List Vm.FnRow := pi.fns.map fun (arity, value, bytes) =>
+    match decode pool (unhex bytes) with
+    | .ok body => { arity, value, body }
+    | .error _ => { arity, value := false, body := [] }
   let mut t : Tally := {}
   let mut out : Array String := #[]
   if !pi.regionRosterMatches then
@@ -418,7 +424,7 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
                 let env := Env.withOwned { semEnv p cfg with rows := rowSlots cfg.store owner.rows }
                 let sem := eval Contract.fuel env false owner.locals source
                 for (reader, readerIndex) in (contexts.filter (isReaderOf owner)).zipIdx do
-                  let venv := { vmEnvAt p pi cfg reader.rows [] [] with frames := reader.frames }
+                  let venv := { vmEnvAt p pi cfg reader.rows [] [] fnRows with frames := reader.frames }
                   for ((call, expected), probe) in (readerCalls row reader.frames).zipIdx do
                     let vm := VmRows.run executableRows call venv reader.regions (1 <<< 22)
                       reader.stores (pi.slots.map (·.2)) (pi.resources.map (·.2)) reader.arms
@@ -447,7 +453,7 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
               -- owned slot holds a value of its type, on both sides.
               let rows := p.states.filterMap fun st =>
                 if st.owner.isSome then Option.some (st.name, sample p s st.ty) else Option.none
-              let venv := vmEnv p pi cfg args b.writes
+              let venv := vmEnv p pi cfg args b.writes fnRows
               let slots := (pi.slots.zip venv.slots).map fun ((n, owned), v) =>
                 if owned.isSome then lookup n rows else v
               let venv := { venv with slots }
@@ -461,7 +467,7 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
           match exprOf p b with
           | .none => pure ()
           | .some e =>
-            let vm := VmRows.run executableRows code (vmEnv p pi cfg [] [])
+            let vm := VmRows.run executableRows code (vmEnv p pi cfg [] [] fnRows)
             let sem := (eval Contract.fuel env false [] e).map fun v => (v, ({} : Vm.Effects))
             let (t', ls') := judge s!"{what} cfg{k}" vm sem t
             t := t'

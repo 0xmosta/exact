@@ -223,9 +223,12 @@ mod tests {
             out: vm::Outcome::default(),
             extents: vm::Extents::default(),
             decoded: vm::Decoded::default(),
+            fn_machines: Vec::new(),
             steps: 0,
             calls: 0,
             depth: 0,
+            fn_depth: 0,
+            fn_limit: None,
             refused_read: None,
         };
         assert_eq!(

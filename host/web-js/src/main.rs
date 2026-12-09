@@ -28,6 +28,7 @@ mod events;
 mod events_tests;
 mod faces;
 mod facts;
+mod fns;
 mod hoist;
 #[cfg(test)]
 mod input_tests;

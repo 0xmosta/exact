@@ -262,6 +262,22 @@ pub(super) fn run(
                 debug_assert_eq!(lazy_callers.len(), m.callbacks.len());
                 continue;
             }
+            Opcode::CallFn if !lazy_locals.is_empty() => {
+                let base = ins.args[1] as usize;
+                let arity = usize::try_from(a0)
+                    .ok()
+                    .filter(|&id| id < host.env.plan.fn_count())
+                    .map(|id| host.env.plan.fn_row(exact_plan::FnsId(id as u32)).arity as usize)
+                    .unwrap_or(0);
+                if let Some(end) = base.checked_add(arity) {
+                    for &(lpos, ref held) in &lazy_locals {
+                        if lpos >= base && lpos < end && lpos < m.locals.len() {
+                            m.locals[lpos] = held.read(host.env.plan);
+                        }
+                    }
+                    lazy_locals.retain(|&(lpos, _)| !(lpos >= base && lpos < end));
+                }
+            }
             Opcode::Call if !lazy_stack.is_empty() => {
                 let arity = host.arity(a0, pc)?;
                 if m.stack.len() >= arity {
