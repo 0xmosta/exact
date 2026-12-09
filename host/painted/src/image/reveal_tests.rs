@@ -438,11 +438,12 @@ fn exclusions_caps_shared_allowance_and_expired_reserve_release() {
             .collect(),
         walk_us: 12.0,
     };
-    // The walk without its last four pictures. With headers unread, the 15 it has for a
-    // frame to wait for and the picture sized by its header take the 16 header places.
-    let few = walk_of(|id| id < 23);
+    // The whole walk: with headers unread, the picture sized by its header (view 5)
+    // neither steals one of the 16 reveal header places nor counts toward the 16-picture
+    // waited cap, so views 2, 3 and 10..24 wait and views 24..27 hit the cap.
+    let all = walk_of(|_| true);
     // Its PNGs of a fixed size.
-    let pngs = walk_of(|id| (10..23).contains(&id));
+    let pngs = walk_of(|id| (10..24).contains(&id));
     // The walk without the picture sized by its header. Once the SVG's and the GIF's
     // headers are read, it has 17 pictures for a frame to wait for.
     let sized = walk_of(|id| id != 5);
@@ -467,15 +468,24 @@ fn exclusions_caps_shared_allowance_and_expired_reserve_release() {
     };
 
     // Headers unread: the frame does not wait for the download in flight or for the
-    // picture sized by its header, and of the PNGs it waits for none lands. Whether it
-    // waits for the SVG and the GIF before their headers say what they are is the
-    // host's choice.
-    let waited: Vec<ViewId> = (10..23).collect();
+    // picture sized by its header, and all 16 waited pictures (2, 3, and 10..24) get
+    // reveal header places; views 24..27 miss on the 16-picture cap, not a full queue.
+    let waited: Vec<ViewId> = (10..24).collect();
     let unread = missed(
-        &[(4, "download in flight"), (5, "depends on natural size")],
+        &[
+            (4, "download in flight"),
+            (5, "depends on natural size"),
+            (24, "over 16 pictures"),
+            (25, "over 16 pictures"),
+            (26, "over 16 pictures"),
+        ],
         &waited,
     );
-    assert_eq!(without_svg_and_gif(reveal(&mut images, &few)), unread);
+    assert_eq!(without_svg_and_gif(reveal(&mut images, &all)), unread);
+    assert!(
+        images.views[&5].source_id.is_some(),
+        "a picture sized by its header still asks for its header on the ordinary queue when 16 waited pictures fill the cap"
+    );
 
     // That wait ran to the end of the frame's allowance, 4 ms from its start, and spent
     // it: a second reveal before the frame is submitted waits for nothing. Nor does one
@@ -549,9 +559,173 @@ fn exclusions_caps_shared_allowance_and_expired_reserve_release() {
     let mut images = Images::make(assets_from(move |_| png.clone()), backend.clone());
     images.reveal.clock = Some(start);
     images.frame_submitted();
-    assert_eq!(without_svg_and_gif(reveal(&mut images, &few)), unread);
+    assert_eq!(without_svg_and_gif(reveal(&mut images, &all)), unread);
     let second: Vec<_> = (0..REVEAL_PENDING_JOBS)
         .map(|i| ask(format!("second-{i}.png"), true).unwrap())
         .collect();
     drop((ordinary, first, second));
+}
+
+#[test]
+fn new_natural_size_view_of_already_read_source_keeps_walk_place_and_lands_pixels() {
+    // A new `depends_on_natural_size` view pointing at a source another view has already
+    // read must find that source before sorting so it stays in walk order ahead of 16
+    // unread fixed-size pictures and lands its decoded pixels in the reveal frame.
+    let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+    let mut k = Kernel::with_monospace();
+    let mut ops = vec![Op::CreateView {
+        id: 1,
+        node_type: NodeType::View,
+    }];
+    let mut children = Vec::new();
+    let mut fixed = StyleProps::default();
+    fixed.width = exact_kernel::Dimension::Points(16.);
+    fixed.height = exact_kernel::Dimension::Points(16.);
+    fixed.mask.set(StyleId::Width);
+    fixed.mask.set(StyleId::Height);
+
+    // View 2 reads `shared.png` first; view 3 is a new natural-size view of `shared.png`;
+    // views 10..26 are 16 unread fixed-size pictures.
+    let specs: Vec<(u32, String, bool)> = std::iter::once((2, "shared.png".into(), false))
+        .chain(std::iter::once((3, "shared.png".into(), true)))
+        .chain((0..16u32).map(|i| (10 + i, format!("unread-{i}.png"), false)))
+        .collect();
+    for (id, src, _) in &specs {
+        ops.push(Op::CreateView {
+            id: *id,
+            node_type: NodeType::Image,
+        });
+        ops.push(Op::SetProp {
+            id: *id,
+            prop: PropId::ImageSource,
+            value: src.as_str().into(),
+        });
+        ops.push(Op::SetProp {
+            id: *id,
+            prop: PropId::Decoding,
+            value: "sync".into(),
+        });
+        ops.push(Op::SetStyle {
+            id: *id,
+            patch: Box::new(fixed.clone()),
+        });
+        children.push(*id);
+    }
+    ops.push(Op::SetChildren { id: 1, children });
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    k.compute_layout(1, exact_kernel::Offer::definite(400., 400.))
+        .unwrap();
+
+    let png = encoded_png(16, 16);
+    let backend = Backend::for_workers_local(&workers);
+    let mut images = Images::make(assets_from(move |_| png.clone()), backend.clone());
+    // Pre-read `shared.png`'s header for this `Images` generation, leaving view 3 unseen.
+    let shared_owner = backend
+        .source_ranked_with_reveal(
+            images.generation,
+            "shared.png",
+            &images.assets,
+            false,
+            1,
+            false,
+        )
+        .unwrap();
+    while backend.prepare() {}
+    assert!(matches!(
+        backend.prepared(shared_owner.id),
+        Some(Prepared::Ready(_))
+    ));
+
+    images.frame_submitted();
+    let walk = crate::paint::reveal_walk::RevealWalk {
+        pictures: std::iter::once(crate::paint::reveal_walk::VisiblePicture {
+            id: 3,
+            rect: (0., 0., 16., 16.),
+            clip: None,
+            on_screen: true,
+            rank: 3,
+            zoom: 1.0,
+            on_pixel_grid: true,
+            decoding_sync: true,
+            depends_on_natural_size: true,
+        })
+        .chain(
+            (0..16u32).map(|i| crate::paint::reveal_walk::VisiblePicture {
+                id: 10 + i,
+                rect: (0., 0., 16., 16.),
+                clip: None,
+                on_screen: true,
+                rank: 10 + i,
+                zoom: 1.0,
+                on_pixel_grid: true,
+                decoding_sync: true,
+                depends_on_natural_size: false,
+            }),
+        )
+        .collect(),
+        walk_us: 5.0,
+    };
+    let start = Instant::now();
+    images.reveal.clock = Some(start);
+    images.begin_reveal(RevealCause::Key);
+    let _ = images.prepare_reveal_before_paint(&k, &walk, 1.0, false, false, false);
+    assert!(
+        images.views[&3].request.is_some(),
+        "view 3 must attach the already-read source before sorting and submit its decode; misses={:?}",
+        images.reveal.misses
+    );
+    assert!(
+        images
+            .reveal
+            .misses
+            .iter()
+            .any(|(id, why)| *id == 3 && why == "deadline"),
+        "view 3 must enter the barrier in walk order, not sort behind 16 unread pictures: {:?}",
+        images.reveal.misses
+    );
+    // 15 of the 16 unread fixed views joined the barrier alongside view 3 (total 16); the 16th hit the cap.
+    assert!(
+        images
+            .reveal
+            .misses
+            .iter()
+            .any(|(id, why)| *id == 25 && why == "over 16 pictures"),
+        "expected view 25 to hit 16-picture cap: {:?}",
+        images.reveal.misses
+    );
+    drop(shared_owner);
+
+    // Live workers: once view 2 has decoded `shared.png`, a new natural-size view 3 of
+    // `shared.png` ahead of 16 unread fixed views lands `shared.png`'s pixels in-frame.
+    let live_png = encoded_png(16, 16);
+    let mut live = Images::local(assets_from(move |_| live_png.clone()));
+    live.frame_submitted();
+    live.reveal.wait_limit = Some(HANG);
+    let warm_walk = crate::paint::reveal_walk::RevealWalk {
+        pictures: vec![crate::paint::reveal_walk::VisiblePicture {
+            id: 2,
+            rect: (0., 0., 16., 16.),
+            clip: None,
+            on_screen: true,
+            rank: 2,
+            zoom: 1.0,
+            on_pixel_grid: true,
+            decoding_sync: true,
+            depends_on_natural_size: false,
+        }],
+        walk_us: 5.0,
+    };
+    live.begin_reveal(RevealCause::Key);
+    let _ = live.prepare_reveal_before_paint(&k, &warm_walk, 1.0, false, false, false);
+    assert!(live.bitmaps.contains_key(&2), "view 2 warmed shared.png");
+
+    live.frame_submitted();
+    live.begin_reveal(RevealCause::Key);
+    let _ = live.prepare_reveal_before_paint(&k, &walk, 1.0, false, false, false);
+    assert!(
+        live.bitmaps.contains_key(&3),
+        "new natural-size view of already-read source must land its pixels in-frame; misses={:?}",
+        live.reveal.misses
+    );
 }

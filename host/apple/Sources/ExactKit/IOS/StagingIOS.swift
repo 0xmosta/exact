@@ -180,7 +180,7 @@ extension Presenter {
             if i < current.count && current[i] === child { continue }
             let wasHere = child.superview === container
             let was = wasHere && i < current.count ? current[i...].firstIndex { $0 === child } : nil
-            container.insertSubview(child, at: i)
+            container.placeChildView(child, at: i, current: current)
             if let was {
                 current.remove(at: was)
                 current.insert(child, at: i)

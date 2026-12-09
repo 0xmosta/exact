@@ -754,13 +754,17 @@ extension NodeView {
 extension NodeView {
     /// The box's sublayers keep CSS's paint order, all under the children:
     /// a fill lent to a menu's stand-in (where the layer's own fill paints),
-    /// shadow, gradient, inset shadow, image, border, text — whichever of
-    /// them joins first (as `Mac/BoxLayerMac.swift`).
+    /// shadow, fill, gradient, pattern, inset shadow, image, border, column
+    /// rules, symbol, text — whichever of them joins first (as `Mac/BoxLayerMac.swift`).
     package func insertBoxSublayer(_ l: CALayer) {
         let host = pictureLayers.contains { $0 === l } ? pictureHost : layer
         let text = textLayer
-        let order: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, symbolLayer, text]
+        let order: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, columnRulesLayer, symbolLayer, text]
         guard let rank = order.firstIndex(where: { $0 === l }) else { return }
+        if l !== symbolLayer && l !== text {
+            let z: CGFloat = host === layer ? boxDecorationDepth : 0
+            if l.zPosition != z { l.zPosition = z; Shadow.active?.rank(l, z) }
+        }
         if let below = order[..<rank].reversed().compactMap({ $0 }).first(where: { $0.superlayer === host }) {
             host.insertSublayer(l, above: below)
         } else {
@@ -790,5 +794,28 @@ extension NodeView {
 
     /// The layers of the box's picture that exist now (`pictureHost`).
     package var pictureLayers: [CALayer] { [boxFill, boxGradient, boxPattern, insetCaster, imageLayer].compactMap { $0 } }
+}
+
+extension NodeView: BoxDecorationHost {
+    func syncBoxDecorationDepth(_ z: CGFloat) {
+        let layers: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, columnRulesLayer]
+        for l in layers.compactMap({ $0 }) where l.superlayer === layer {
+            if l.zPosition != z { l.zPosition = z; Shadow.active?.rank(l, z) }
+        }
+    }
+}
+
+extension UIView {
+    /// Inserts `child` at subview index `index` without placing its layer beneath
+    /// non-view box sublayers (`insertSubview(_:at:)` counts every sublayer).
+    func placeChildView(_ child: UIView, at index: Int, current: [UIView]) {
+        if index > 0, index - 1 < current.count, current[index - 1] !== child {
+            insertSubview(child, aboveSubview: current[index - 1])
+        } else if let next = current.dropFirst(index).first(where: { $0 !== child }) {
+            insertSubview(child, belowSubview: next)
+        } else {
+            addSubview(child)
+        }
+    }
 }
 #endif

@@ -8,6 +8,10 @@ import UIKit
 package typealias PaintView = UIView
 #endif
 
+protocol BoxDecorationHost: AnyObject {
+    func syncBoxDecorationDepth(_ z: CGFloat)
+}
+
 private var paintRanksKey: UInt8 = 0
 private var paintForegroundKey: UInt8 = 0
 private var paintUnderlayKey: UInt8 = 0
@@ -15,6 +19,9 @@ private final class DensePaintRanks {
     var positions: [Int64: CGFloat] = [0: 0]
     /// The highest depth a child was placed at.
     var top: CGFloat = 0
+    /// Depth applied to this container's own box decoration layers when a
+    /// negatively ranked authored child sits above them (CSS 2.1 Appendix E).
+    var boxDecorationZ: CGFloat = 0
     /// The one child's layer, left at depth 0 though its rank's is above it (`alone`)
     weak var alone: CALayer?
     static func existing(_ parent: PaintView) -> DensePaintRanks? {
@@ -223,11 +230,16 @@ extension NodeView {
         dense?.alone = alone ? children[0].layer : nil
         #endif
         var top: CGFloat = 0
+        var minAuthored: CGFloat = 0
         for (child, z) in zip(children, depths) {
             child.setPaintPosition(z)
             top = max(top, z)
+            if child.paintPlane != Int64.min { minAuthored = min(minAuthored, z) }
         }
         dense?.top = top
+        let boxZ: CGFloat = minAuthored < 0 ? minAuthored - 0.0005 : 0
+        dense?.boxDecorationZ = boxZ
+        (parent as? any BoxDecorationHost)?.syncBoxDecorationDepth(boxZ)
         if let under = parent.paintUnderlay {
             let z = min(0, depths.min() ?? 0) - 0.001
             if under.zPosition != z { under.zPosition = z }
@@ -303,6 +315,10 @@ extension PaintView {
         return LayoutHits.at(self) == nil
     }
     #endif
+
+    /// Depth for this container's own box decoration layers: 0 unless a
+    /// negatively ranked authored child requires them beneath it.
+    var boxDecorationDepth: CGFloat { DensePaintRanks.existing(self)?.boxDecorationZ ?? 0 }
 
     /// A layer of this container's own that lies under every child, a negatively ranked one included, as
     /// column rules lie just above their container's border (`layoutColumnRules`). It joins a step under

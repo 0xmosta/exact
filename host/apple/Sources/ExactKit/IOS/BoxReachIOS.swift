@@ -124,6 +124,7 @@ extension NodeView {
             if textArea != nil { layoutTextArea() }
             if hasSymbol { layoutSymbol() }
             if kind == "svg" || kind == "canvas2d" || props["listMarker"] != nil { layoutContent() }
+            if columnRulesLayer != nil { layoutColumnRules() }
             video?.layout()
             if kind == "native" { presenter?.session?.natives.laidOut(self) }
             repositionChildrenForOriginChange(excluding: excludingChildren)

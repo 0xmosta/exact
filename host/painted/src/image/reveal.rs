@@ -336,33 +336,33 @@ impl Images {
         }
 
         // 5. Filter, enforce 16-picture & 2-MP output caps, and register reveal interests.
-        self.backend.set_reveal_wait_active(true);
-        let outcomes: Arc<Mutex<Vec<WantOutcome>>> = Arc::new(Mutex::new(Vec::new()));
-        let frame_output_pixels = Arc::new(AtomicU64::new(self.reveal.frame_output_pixels));
-        let mut barrier: Vec<BarrierEntry> = Vec::new();
-        let mut waited_count = 0usize;
-        let mut landed_count = 0usize;
-        let header_slots = Arc::new(Mutex::new(0usize));
-
+        //    Classify pictures before requesting any unread header so a picture sized by its
+        //    unread header neither steals one of the 16 reveal header places from waited pictures
+        //    nor counts toward the 16-picture waited cap, while a new view of an already-read
+        //    source keeps its walk place and lands its pixels (LLP 1145 D6).
+        let mut waited_pics: Vec<(VisiblePicture, Option<Arc<super::workers::SourceOwner>>)> =
+            Vec::with_capacity(sync_pics.len());
+        let mut deferred_natural: Vec<(VisiblePicture, Option<Arc<super::workers::SourceOwner>>)> =
+            Vec::new();
         for pic in &sync_pics {
             let Some(view) = self.views.get(&pic.id) else {
                 continue;
             };
-            let source_str = view.source.clone();
-            if source_str.is_empty() || is_symbol(&source_str) || view.errored {
+            let source_str = view.source.as_str();
+            if source_str.is_empty() || is_symbol(source_str) || view.errored {
                 continue;
             }
-            if source_str.len() > source_limit(&source_str) {
+            if source_str.len() > source_limit(source_str) {
                 self.reveal
                     .record_miss(pic.id, "ineligible source", &mut journal);
                 continue;
             }
-            if self.package.serves(&source_str) {
+            if self.package.serves(source_str) {
                 self.reveal
                     .record_miss(pic.id, "package picture", &mut journal);
                 continue;
             }
-            if file_icon(&source_str).is_some() {
+            if file_icon(source_str).is_some() {
                 self.reveal.record_miss(pic.id, "svg", &mut journal);
                 continue;
             }
@@ -371,20 +371,53 @@ impl Images {
                     .record_miss(pic.id, "no destination", &mut journal);
                 continue;
             }
-            if !self.is_on_device(view, &source_str) {
+            if !self.is_on_device(view, source_str) {
                 self.reveal
                     .record_miss(pic.id, "download in flight", &mut journal);
                 continue;
             }
+            let existing = view
+                .source_id
+                .clone()
+                .or_else(|| self.backend.existing_source(self.generation, source_str));
+            let ready = existing
+                .as_ref()
+                .is_some_and(|s| matches!(self.backend.prepared(s.id), Some(Prepared::Ready(_))));
+            if pic.depends_on_natural_size && !ready {
+                deferred_natural.push((*pic, existing));
+            } else {
+                waited_pics.push((*pic, existing));
+            }
+        }
+
+        self.backend.set_reveal_wait_active(true);
+        let outcomes: Arc<Mutex<Vec<WantOutcome>>> = Arc::new(Mutex::new(Vec::new()));
+        let frame_output_pixels = Arc::new(AtomicU64::new(self.reveal.frame_output_pixels));
+        let mut barrier: Vec<BarrierEntry> = Vec::new();
+        let mut waited_count = 0usize;
+        let mut landed_count = 0usize;
+        let header_slots = Arc::new(Mutex::new(0usize));
+
+        for (pic, existing) in waited_pics {
+            let Some((source_str, view_scale)) =
+                self.views.get(&pic.id).map(|v| (v.source.clone(), v.scale))
+            else {
+                continue;
+            };
             if self.reveal.frame_waited_pictures + waited_count >= REVEAL_MAX_PICTURES {
                 self.reveal
                     .record_miss(pic.id, "over 16 pictures", &mut journal);
                 continue;
             }
 
-            let view_scale = view.scale;
             let ord = order::pack(Priority::Visible, pic.rank);
-            let source_owner = if let Some(existing) = view.source_id.clone() {
+            let source_owner = if let Some(existing) = existing {
+                if let Some(v) = self.views.get_mut(&pic.id) {
+                    if v.source_id.is_none() {
+                        v.source_id = Some(existing.clone());
+                        v.refusal = None;
+                    }
+                }
                 let _ = self.backend.promote_reveal(&existing, None);
                 existing
             } else {
@@ -521,6 +554,57 @@ impl Images {
                         .record_miss(pic.id, "header failed", &mut journal);
                 }
             }
+        }
+
+        // Ask for unread natural-size headers on the ordinary queue so they neither consume
+        // reveal header places nor fall behind the 16-picture waited cap.
+        for (pic, existing) in deferred_natural {
+            let Some(source_str) = self.views.get(&pic.id).map(|v| v.source.clone()) else {
+                continue;
+            };
+            let ord = order::pack(Priority::Visible, pic.rank);
+            let owner = match existing {
+                Some(owner) => {
+                    if let Some(v) = self.views.get_mut(&pic.id) {
+                        if v.source_id.is_none() {
+                            v.source_id = Some(owner.clone());
+                            v.refusal = None;
+                        }
+                    }
+                    Some(owner)
+                }
+                None => match self.backend.source_ranked_with_reveal(
+                    self.generation,
+                    &source_str,
+                    &self.assets,
+                    false,
+                    ord,
+                    false,
+                ) {
+                    Ok(owner) => {
+                        if let Some(v) = self.views.get_mut(&pic.id) {
+                            v.source_id = Some(owner.clone());
+                            v.refusal = None;
+                        }
+                        Some(owner)
+                    }
+                    Err(Refusal::QueueFull) => None,
+                    Err(_) => {
+                        self.reveal
+                            .record_miss(pic.id, "header failed", &mut journal);
+                        continue;
+                    }
+                },
+            };
+            let reason = if owner
+                .as_ref()
+                .is_some_and(|s| matches!(self.backend.prepared(s.id), Some(Prepared::Failed(_))))
+            {
+                "header failed"
+            } else {
+                "depends on natural size"
+            };
+            self.reveal.record_miss(pic.id, reason, &mut journal);
         }
 
         // 6. Sequence-checked monotonic wait until barrier empties or deadline expires.

@@ -371,6 +371,24 @@ impl Backend {
     ) -> Result<Arc<SourceOwner>, Refusal> {
         self.source_ranked_with_reveal(generation, name, assets, urgent, order, false)
     }
+    /// Look up an already-admitted source for `(generation, name)` without
+    /// admitting a new header job or consuming a queue slot.
+    pub(super) fn existing_source(
+        self: &Arc<Self>,
+        generation: u64,
+        name: &str,
+    ) -> Option<Arc<SourceOwner>> {
+        let is_app_file = name.starts_with("app:/");
+        let app_stamp = is_app_file.then(|| crate::picker::stamp(name)).flatten();
+        let state = self.state.lock().unwrap();
+        let id = state
+            .by_name
+            .get(&generation)
+            .and_then(|names| names.get(name))
+            .copied()?;
+        let source = state.sources.get(&id).and_then(Weak::upgrade)?;
+        (source.app_stamp == app_stamp).then_some(source)
+    }
     pub(super) fn source_ranked_with_reveal(
         self: &Arc<Self>,
         generation: u64,

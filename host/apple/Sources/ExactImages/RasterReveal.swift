@@ -536,30 +536,52 @@ extension RasterLoader {
             let order = scrollTracker.viewOrder(view, cache: &ancestorCache, now: orderNow)
             guard order.onScreen else { continue }
 
+            if pictures.isPackage(sourceName) {
+                reveal.recordMiss(view: view.id, reason: "package picture", session: session); continue
+            }
+
+            let dependsOnNatural = Self.dependsOnNaturalSize(view)
             // Promote from ordinary `deferred` admission using the reveal header reserve.
+            // A picture sized by its unread header is not waited for and must not take
+            // one of the 16 reveal header places (LLP 1145 D6), though a new view of an
+            // already-read source reuses that source without taking a header place.
             if let def = deferred[view.id], def.generation == view.loadGeneration, let resolver = def.resolver {
                 if !pictures.isPackage(def.source) {
-                    var snap = Self.snapshot(view, generation: def.generation, order: order)
-                    snap.reveal = true
-                    let want = RasterWant(snap)
-                    if case .source(let src, let registered) = backend.acquire(def.source, resolver: resolver, order: order, want: want, reveal: true) {
-                        deferred.removeValue(forKey: view.id)
-                        backend.setHasDeferred(!deferred.isEmpty)
-                        var interest = Interest(view: view, generation: def.generation, source: src, order: order,
-                                                announced: def.announced, sizeReported: def.sizeReported, shown: def.shown)
-                        if registered { interest.want = want; liveWants.insert(view.id) }
-                        interests[view.id] = interest
-                        timings.admitted(view.id)
+                    let hasReady = backend.hasReadyMetadata(def.source, resolver: resolver)
+                    if dependsOnNatural && !hasReady {
+                        if case .source(let src, _) = backend.acquire(def.source, resolver: resolver, order: order, want: nil, reveal: false) {
+                            deferred.removeValue(forKey: view.id)
+                            backend.setHasDeferred(!deferred.isEmpty)
+                            interests[view.id] = Interest(view: view, generation: def.generation, source: src, order: order,
+                                                          announced: def.announced, sizeReported: def.sizeReported, shown: def.shown)
+                            timings.admitted(view.id)
+                        } else {
+                            let reason = RasterInput.remote(def.source) != nil ? "download in flight" : "depends on natural size"
+                            reveal.recordMiss(view: view.id, reason: reason, session: session)
+                            continue
+                        }
+                    } else if hasReady || reveal.frameWaitedPictures < RevealCoordinator.maxPictures {
+                        var snap = Self.snapshot(view, generation: def.generation, order: order)
+                        snap.reveal = true
+                        let want = RasterWant(snap)
+                        if case .source(let src, let registered) = backend.acquire(def.source, resolver: resolver, order: order, want: want, reveal: true) {
+                            deferred.removeValue(forKey: view.id)
+                            backend.setHasDeferred(!deferred.isEmpty)
+                            var interest = Interest(view: view, generation: def.generation, source: src, order: order,
+                                                    announced: def.announced, sizeReported: def.sizeReported, shown: def.shown)
+                            if registered { interest.want = want; liveWants.insert(view.id) }
+                            interests[view.id] = interest
+                            timings.admitted(view.id)
+                        }
                     }
                 }
             }
 
-            if pictures.isPackage(sourceName) {
-                reveal.recordMiss(view: view.id, reason: "package picture", session: session); continue
-            }
             guard var item = interests[view.id], item.generation == view.loadGeneration, !item.delivered else {
                 if deferred[view.id] != nil {
-                    reveal.recordMiss(view: view.id, reason: "reveal header reserve full", session: session)
+                    let reason = reveal.frameWaitedPictures >= RevealCoordinator.maxPictures
+                        ? "over 16 pictures" : "reveal header reserve full"
+                    reveal.recordMiss(view: view.id, reason: reason, session: session)
                 }
                 continue
             }
@@ -578,7 +600,7 @@ extension RasterLoader {
             if let headerFailure {
                 reveal.recordMiss(view: view.id, reason: headerFailure, session: session); continue
             }
-            if metadata == nil && Self.dependsOnNaturalSize(view) {
+            if metadata == nil && dependsOnNatural {
                 reveal.recordMiss(view: view.id, reason: "depends on natural size", session: session); continue
             }
             if let metadata {

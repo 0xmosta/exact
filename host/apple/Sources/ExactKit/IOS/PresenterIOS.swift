@@ -1339,10 +1339,10 @@ package final class Presenter {
             let wasHere = child.superview === container
             let was = wasHere && i < current.count ? current[i...].firstIndex { $0 === child } : nil
             if wasHere {
-                container.insertSubview(child, at: i)
+                container.placeChildView(child, at: i, current: current)
                 if let was { current.remove(at: was); current.insert(child, at: i) } else { current = container.subviews }
             } else {
-                child.movingRoute(into: container) { container.insertSubview(child, at: i) }
+                child.movingRoute(into: container) { container.placeChildView(child, at: i, current: current) }
                 current.insert(child, at: i); regrid(child)
             }
         }

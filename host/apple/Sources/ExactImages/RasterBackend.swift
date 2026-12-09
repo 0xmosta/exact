@@ -383,6 +383,19 @@ final class RasterBackend: @unchecked Sendable {
     /// Whether the bytes views hold changed while a picture waited for room, cleared as it is read.
     func takeRoomChanged() -> Bool { lock.lock(); defer { roomChanged = false; lock.unlock() }; return roomChanged }
 
+    /// Whether an already-admitted source for `(name, resolver)` holds valid
+    /// header metadata without admitting a new job or taking a queue slot.
+    func hasReadyMetadata(_ name: String, resolver: AssetResolver) -> Bool {
+        let isAppFile = name.hasPrefix("app:/")
+        let appStamp = isAppFile ? AppFiles.stamp(name) : nil
+        lock.lock(); defer { lock.unlock() }
+        let key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver))
+        guard let known = byName[key], let source = sources[known]?.value,
+              source.resolver === resolver, !source.cancellation.isCancelled else { return false }
+        if isAppFile && (appStamp == nil || source.appStamp != appStamp) { return false }
+        return source.metadata != nil
+    }
+
     func acquire(_ name: String, resolver: AssetResolver, order: RasterOrder = .unplaced, want: RasterWant? = nil, reveal: Bool = false) -> RasterAcquire {
         RasterWorkers.shared.start()
         let isAppFile = name.hasPrefix("app:/")
