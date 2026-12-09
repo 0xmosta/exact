@@ -1140,7 +1140,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// A push or pop, or any stack's controller transition, including a sheet presentation.
     var transitioning: Bool {
         // A rotation's or resize's coordinator moves no controller: not one.
-        changing || ([primaryNavigation, split?.detail].compactMap { $0 } + presentedNavigations).contains { $0.transitionCoordinator?.viewController(forKey: .from) != nil }
+        changing || ((split?.columnNavigations ?? [primaryNavigation].compactMap { $0 }) + presentedNavigations).contains { $0.transitionCoordinator?.viewController(forKey: .from) != nil }
     }
     /// For `state.navigation` (LLP 1035.002 D2): the route the root names,
     /// UIKit's stack by key, and the transition's phase — observations.

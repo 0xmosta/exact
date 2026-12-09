@@ -402,7 +402,7 @@ extension NavigationHost {
     /// title's subtitle.
     func retheme() {
         var seen = Set<ObjectIdentifier>()
-        for nav in [primaryNavigation, split?.detail].compactMap({ $0 }) + presentedNavigations + tabStacks.values.compactMap({ $0 as? UINavigationController })
+        for nav in (split?.columnNavigations ?? [primaryNavigation].compactMap({ $0 })) + presentedNavigations + tabStacks.values.compactMap({ $0 as? UINavigationController })
         where seen.insert(ObjectIdentifier(nav)).inserted && stacks[ObjectIdentifier(nav)]?.barPrepared != false { titleInk(nav) }
         #if os(iOS)
         for bar in dialogBars.values { if let nav = bar.navigationController { titleInk(nav) } }
@@ -520,7 +520,7 @@ extension NavigationHost {
             columns.searchOwner?.detachSearch()
             #endif
             columns.empty.releasePlaceholder()
-            for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+            for nav in columns.allNavigations {
                 if let s = detachReleasedStack(nav) { hatched.append((nav, s)) }
             }
         }
@@ -543,7 +543,7 @@ extension NavigationHost {
                 hatched.append((origNav, s))
             } else if let origSplit = entry.originalSplit {
                 origSplit.empty.releasePlaceholder()
-                for nav in [origSplit.list, origSplit.detail] + [origSplit.inspector].compactMap({ $0 }) {
+                for nav in origSplit.allNavigations {
                     if let s = retireStackRecord(nav) { hatched.append((nav, s)) }
                 }
             }
@@ -594,8 +594,8 @@ extension NavigationHost {
         func stackRetired() -> Bool { wasRegistered && nav.map { stacks[ObjectIdentifier($0)] == nil } == true }
         let initialNavRoutes = nav?.stackRoutes.compactMap { $0 as? RouteController } ?? []
         let initialFront = nav?.stackFront.count ?? 0
-        // A split's detail column counts as pushed, its first route included (LLP 1127 D7)
-        let columns = nav.flatMap { n in (split?.detail === n ? split : nil) ?? tabSplits.values.first { $0.detail === n } }
+        // A split's pushed column (`.supplementary` or `.secondary`) counts as pushed, its first route included (LLP 1127 D7)
+        let columns = nav.flatMap { n in (split?.isPushedColumn(n) == true ? split : nil) ?? tabSplits.values.first { $0.detail === n } }
         let detail = columns != nil
         let initialListRoot = liveSplitListRoot(columns)
         var pass = preparePasses[stackID] ?? PreparePass()
@@ -680,11 +680,11 @@ extension NavigationHost {
             }
             let effectiveListRoot = snap.activeListRoot ?? liveSplitListRoot(columns)
             #if os(iOS)
-            let ownsBack = routerOwnsBack(at: idx, in: columns,
-                                          detailRoutes: detail ? snap.activeRoutes : nil,
+            let ownsBack = routerOwnsBack(at: idx, in: columns, nav: nav,
+                                          columnRoutes: detail ? snap.activeRoutes : nil,
                                           listRoot: snap.activeListRoot)
             let expandedSplitRoot = idx == 0 && snap.activeFront == 0
-                && columns.map { !$0.nested && !$0.settledCollapsed } == true
+                && columns.map { !$0.isNested(nav) && !$0.settledCollapsed } == true
             #else
             let ownsBack = idx > 0
             let expandedSplitRoot = false
@@ -730,7 +730,7 @@ extension NavigationHost {
                     // or no bar where the route says so or has nothing to go back to.
                     c.pushed = activeIndex + snap.activeFront > 0 || detail
                     #if os(iOS)
-                    c.expandedSplitRoot = activeIndex == 0 && snap.activeFront == 0 && columns.map { !$0.nested && !$0.settledCollapsed } == true
+                    c.expandedSplitRoot = activeIndex == 0 && snap.activeFront == 0 && columns.map { !$0.isNested(nav) && !$0.settledCollapsed } == true
                     #endif
                     c.followAllocation()
                     return true
@@ -767,6 +767,7 @@ extension NavigationHost {
                     c,
                     wasManaged: wasManaged,
                     columns: columns,
+                    nav: nav,
                     detail: detail,
                     resolve: {
                         let r = resolveRouteHeader()

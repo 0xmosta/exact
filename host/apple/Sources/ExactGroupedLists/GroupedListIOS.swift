@@ -554,15 +554,17 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// it in its box and UIKit's grounds are clear, so `transparent` shows what is behind the list around its cards.
     var writesGround = false
     /// In a split's list column beside its detail: UIKit's sidebar list, and on its material (GroupedSidebarIOS.swift).
-    var sidebar = false, onMaterial = false
+    /// `keepsPaneSelection` also covers a three-column split's supplementary list beside its detail.
+    var sidebar = false, onMaterial = false, keepsPaneSelection = false
     /// The collection view's background as this list last set it; nil while UIKit chooses it.
     private var setGround: UIColor?
     /// The owner content width when the list model was last updated (percentage section margins and
     /// `content-box` `min-height` depend on width alone, never y or height).
     private(set) var modelWidth: CGFloat?
-    /// Whether split sidebar or material state differs from what `update` last applied.
+    /// Whether split sidebar, selection-keeping, or material state differs from what `update` last applied.
     var sidebarStateChanged: Bool {
         material != onMaterial || host.presenter.navigation.showsAsSidebar(owner) != sidebar
+            || host.presenter.navigation.keepsSelection(owner) != keepsPaneSelection
     }
     /// The theme's roles this list last drew with (LLP 1095 D4): a new table
     /// (an update, a dev reload) configures every row and the layout again.
@@ -1210,7 +1212,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         switch row.accessory {
         case "disclosure":
             let always = row.accessoryView.flatMap { host.presenter.views[$0] }?.props["rowDisclosure"] == "always"
-            return sidebar && !always ? [] : [.disclosureIndicator()]
+            return keepsPaneSelection && !always ? [] : [.disclosureIndicator()]
         case "checkmark": return [.checkmark()]
         // A radio is the chosen row's checkmark, as a list of choices in
         // Settings has it (LLP 1115.000 D13.2); UIKit has no radio.

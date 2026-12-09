@@ -422,10 +422,17 @@ extension RouteController {
     /// after a fold UIKit answered with the list, holds them.
     var inStack: Bool {
         guard let stack, stack.stackRoutes.contains(where: { $0 === self }) else { return false }
-        guard let host, let split = host.split, split.detail === stack else { return true }
-        // Every read takes the decision's step, while N1 is nested too, so a nest is seen in the turn it happens
-        let pop = split.listPop()
-        return split.showsDetail || pop != .closes
+        guard let host, let split = host.split else { return true }
+        if split.detail === stack {
+            // Every read takes the decision's step, while `.secondary` is nested too, so a nest is seen in the turn it happens
+            let pop = split.listPop()
+            return split.showsDetail || pop != .closes
+        }
+        if let supplementary = split.supplementary, supplementary === stack {
+            let pop = split.supplementaryPop()
+            return split.showsSupplementary || pop != .closes
+        }
+        return true
     }
 
     /// The stack it is in: its plain tab, checked first because under More

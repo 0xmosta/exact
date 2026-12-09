@@ -63,7 +63,10 @@ extension NavigationHost {
     func zoomDismissalBegins(_ pushed: UIViewController) -> Bool {
         guard back != nil, !changing, !presenter.modalHost.inTransition else { return false }
         guard let split else { return true }
-        if pushed === split.detail { return (split.popDepth(split.list) ?? 0) > 1 }
+        if pushed === split.detail || (split.supplementary != nil && pushed === split.supplementary) {
+            return (split.popDepth(split.list) ?? 0) > 1
+        }
+        if split.supplementary?.viewControllers.first === pushed { return false }
         return split.detail.viewControllers.first !== pushed
     }
 }

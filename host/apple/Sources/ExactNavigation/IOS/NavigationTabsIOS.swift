@@ -559,7 +559,7 @@ extension NavigationHost {
             guard let rule = splitRule(p.chosen.first) else { return askSplitNextTurn() }
             split?.listNode = rule?.list
             split?.rule = rule
-            startsOrStops = (rule != nil) != (split != nil)
+            startsOrStops = (rule != nil) != (split != nil) || (split != nil && rule?.triple != split?.triple)
         }
         guard tabsChanged || startsOrStops else { return }
         presenter.session?.log(tabsChanged ? "navigation: the tabs changed; the containers are built again"

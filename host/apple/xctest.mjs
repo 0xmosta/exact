@@ -418,6 +418,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([backFontSplit, '-o', env[`${prefix}_BACK_FONT_SPLIT_PLAN`] = resolve(dir, 'back-font-split.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-back-guard.contract'), '-o', env[`${prefix}_SPLIT_BACK_GUARD_PLAN`] = resolve(dir, 'split-back-guard.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-placeholder.contract'), '-o', env[`${prefix}_SPLIT_PLACEHOLDER_PLAN`] = resolve(dir, 'split-placeholder.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/split-triple.contract'), '-o', env[`${prefix}_SPLIT_TRIPLE_PLAN`] = resolve(dir, 'split-triple.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/dialog-sheet-reads.contract'), '-o', env[`${prefix}_DIALOG_SHEET_READS_PLAN`] = resolve(dir, 'dialog-sheet-reads.plan')]);
   // ConfirmationAlertIOSTests': two confirmations that share a computed id.
   contract([resolve(root, 'host/apple/tests/fixtures/shared-dialog-id.contract'), '-o', env[`${prefix}_SHARED_DIALOG_ID_PLAN`] = resolve(dir, 'shared-dialog-id.plan')]);

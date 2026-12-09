@@ -99,7 +99,7 @@ extension NavigationHost: NavigationHosting {
         if stackTransition(for: c) != nil {
             let nav = c.navigationController ?? c.lastStack
             let (search, barAbove, _) = barSettlement(for: c, in: nav, departing: false)
-            let barNav = split.flatMap { $0.nested && nav === $0.detail ? $0.list : nil } ?? nav
+            let barNav = split.flatMap { $0.isNested(nav) ? $0.list : nil } ?? nav
             if !search, (barNav?.isNavigationBarHidden ?? true) == barAbove { return true }
         }
         return false

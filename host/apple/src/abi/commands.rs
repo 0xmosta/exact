@@ -901,3 +901,139 @@ impl<D: DataSource> Bridge<D> {
 
 /// The host's answer to a package's call back: `reply(ctx, answer, len)`.
 pub type InvokeReply = extern "C" fn(*mut std::ffi::c_void, *const u8, u32);
+
+#[cfg(test)]
+mod stack_split_tests {
+    use super::super::{Bridge, Hooks};
+    use exact_runner::{DataError, DataSource, Value};
+
+    struct NoData;
+    impl DataSource for NoData {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+    }
+
+    const DOUBLE: &str = r#"routes nav
+  root "/"
+  item "/item/:id"
+component App
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "root"
+          column navigationKey=`${e.id}` navigationSplit="split" testId="root"
+            list
+              link href="/item/1"
+                text "One"
+        else if e.name == "item"
+          column navigationKey=`${e.id}`
+            text "Item"
+"#;
+
+    const TRIPLE: &str = r#"routes nav
+  dash "/"
+    work "/work/:area"
+      task "/work/:area/:id"
+    settings "/settings"
+component App
+  action openWork
+    nav = open(nav, "/work/a")
+  action openTask
+    nav = push(nav, "/work/a/1")
+  action openSettings
+    nav = open(nav, "/settings")
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "dash"
+          column navigationKey=`${e.id}` navigationSplit="260" testId="root"
+            list
+              button testId="go-work" press=openWork
+                text "Work"
+              button testId="go-settings" press=openSettings
+                text "Settings"
+        else if e.name == "work"
+          column navigationKey=`${e.id}` navigationSplit="300" testId="mid"
+            box navigationSplit="placeholder" testId="mid-ph"
+              text "Pick"
+            list testId="mid-list"
+              link href="/work/a/1" testId="row-1"
+                text "Task 1"
+              button testId="go-task" press=openTask
+                text "Go"
+        else if e.name == "task"
+          column navigationKey=`${e.id}` testId="detail"
+            text "Task"
+        else if e.name == "settings"
+          column navigationKey=`${e.id}` testId="settings"
+            text "Settings"
+"#;
+
+    fn boot(source: &str) -> Bridge<NoData> {
+        let plan = contract::compile(source).unwrap().encode();
+        let mut bridge = Bridge::<NoData>::new();
+        let len = bridge.boot(&plan, NoData, Hooks::none(), 1200.0, 800.0);
+        let batch: serde_json::Value =
+            serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+        assert!(batch["error"].is_null(), "{}", batch["error"]);
+        bridge
+    }
+
+    fn view_id(bridge: &Bridge<NoData>, test_id: &str) -> u32 {
+        let k = bridge.host.as_ref().unwrap().runner().kernel();
+        k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+    }
+
+    fn split_json(bridge: &mut Bridge<NoData>, root: u32) -> serde_json::Value {
+        let len = bridge.stack_split(root, 0, 0);
+        serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap()
+    }
+
+    #[test]
+    fn stack_split_reports_double_and_triple_middle_metadata() {
+        let mut double = boot(DOUBLE);
+        let droot = view_id(&double, "root");
+        let d = split_json(&mut double, droot);
+        assert_eq!(d["triple"], false);
+        assert_eq!(d["middle"], false);
+        assert!(d["middleSplit"].is_null());
+
+        let mut triple = boot(TRIPLE);
+        let root = view_id(&triple, "root");
+        let at_root = split_json(&mut triple, root);
+        assert_eq!(at_root["triple"], true);
+        assert_eq!(at_root["middle"], false);
+        assert_eq!(at_root["width"], 260.0);
+        assert!(at_root["middleSplit"].is_null());
+
+        let go_work = view_id(&triple, "go-work");
+        triple.dispatch(go_work, 0, 0, 0.0);
+        let mid_id = view_id(&triple, "mid");
+        let mid_list = view_id(&triple, "mid-list");
+        let mid_ph = view_id(&triple, "mid-ph");
+        let at_mid = split_json(&mut triple, root);
+        assert_eq!(at_mid["triple"], true);
+        assert_eq!(at_mid["middleSplit"]["route"], mid_id);
+        assert_eq!(at_mid["middleSplit"]["list"], mid_list);
+        assert_eq!(at_mid["middleSplit"]["placeholder"], mid_ph);
+        assert_eq!(at_mid["middleSplit"]["width"], 300.0);
+
+        let go_task = view_id(&triple, "go-task");
+        triple.dispatch(go_task, 0, 0, 0.0);
+        let detail_id = view_id(&triple, "detail");
+        let row_1 = view_id(&triple, "row-1");
+        let at_detail = split_json(&mut triple, root);
+        assert_eq!(at_detail["middleSplit"]["route"], mid_id);
+        assert_eq!(
+            at_detail["middleSplit"]["rows"],
+            serde_json::json!([[detail_id, row_1]])
+        );
+
+        let go_settings = view_id(&triple, "go-settings");
+        triple.dispatch(go_settings, 0, 0, 0.0);
+        let at_settings = split_json(&mut triple, root);
+        assert_eq!(at_settings["triple"], true);
+        assert!(at_settings["middleSplit"].is_null());
+    }
+}

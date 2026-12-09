@@ -494,6 +494,9 @@ package protocol NavigationHosting: AnyObject {
     func barHosts(_ view: UIView) -> Bool
     /// Whether a grouped list shows as UIKit's sidebar: in a split's list column while the split is expanded (LLP 1127 D7).
     func showsAsSidebar(_ list: UIView) -> Bool
+    /// Whether a grouped list persistently highlights the row leading to the next column in an expanded split
+    /// (primary sidebar, or supplementary list beside the detail in a three-column split; LLP 1127 D16).
+    func keepsSelection(_ list: UIView) -> Bool
     /// Whether `view` is in a split's inspector column while the split is expanded, beside the detail on the column
     /// UIKit paints.
     func showsInInspector(_ view: UIView) -> Bool
@@ -887,6 +890,7 @@ package final class NoNavigation: NavigationHosting {
     package var barItemBlocks: [UInt32: HostBlock] { [:] }
     package func barHosts(_ view: UIView) -> Bool { false }
     package func showsAsSidebar(_ list: UIView) -> Bool { false }
+    package func keepsSelection(_ list: UIView) -> Bool { false }
     package func showsInInspector(_ view: UIView) -> Bool { false }
     package func sidebarMaterial(_ view: UIView) -> Bool { false }
     package func sidebarSelection(_ list: UIView) -> UInt32?? { .some(nil) }

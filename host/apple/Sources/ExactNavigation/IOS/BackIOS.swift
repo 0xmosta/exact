@@ -62,11 +62,15 @@ extension NavigationHost {
             return ""
         }
         #if os(iOS)
-        // The Back a person has (LLP 1127 D20): none from the detail's first route expanded, where UIKit shows no
-        // Back; folded, UIKit's own pop of the detail where that pop only shows the list (D11, D12)
+        // The Back a person has (LLP 1127 D20): none from a column's first route expanded, where UIKit shows no
+        // Back; folded, UIKit's own pop of a trailing column where that pop only shows the column beneath (D11, D12)
         if modalNavigation == nil, let split {
-            if !split.controller.isCollapsed, split.detailRoutes.count <= 1 { return nil }
-            if split.controller.isCollapsed, split.nested, split.detailRoutes.count == 1, popOnlyShowsList(split) {
+            if !split.controller.isCollapsed {
+                if split.detailRoutes.count <= 1 { return nil }
+            } else if split.detailNested, split.detailRoutes.count == 1, popOnlyShowsList(split) {
+                split.list.popViewController(animated: !ExactEnv.agentFreezes)
+                return ""
+            } else if !split.detailNested, split.supplementaryNested, split.supplementaryRoutes.count == 1, popOnlyShowsPrimary(split) {
                 split.list.popViewController(animated: !ExactEnv.agentFreezes)
                 return ""
             }
@@ -393,6 +397,7 @@ extension NavigationHost {
         resolved: ResolvedRouteHeader,
         wasManaged: Bool,
         columns: SplitIOS?,
+        nav: UINavigationController?,
         detail: Bool,
         resolve: () -> ResolvedRouteHeader,
         position: () -> (index: Int, front: Int, routes: [RouteController], listRoot: RouteController?),
@@ -419,8 +424,8 @@ extension NavigationHost {
             }
             current = afterHides
         }
-        let ownsBack = routerOwnsBack(at: mid.index, in: columns,
-                                      detailRoutes: detail ? mid.routes : nil,
+        let ownsBack = routerOwnsBack(at: mid.index, in: columns, nav: nav,
+                                      columnRoutes: detail ? mid.routes : nil,
                                       listRoot: mid.listRoot)
         let wroteBack = projectBackAction(c, canGoBack: current.canGoBack, ownsBack: ownsBack)
         guard !stackRetired() else { return .dropped }
@@ -428,8 +433,8 @@ extension NavigationHost {
         if backDirty, (!isProjectableRoute(c, wasManaged: wasManaged) || !syncPosition(true)) { return .dropped }
         let after = position()
         let ownsAfterBack = backDirty
-            ? routerOwnsBack(at: after.index, in: columns,
-                             detailRoutes: detail ? after.routes : nil,
+            ? routerOwnsBack(at: after.index, in: columns, nav: nav,
+                             columnRoutes: detail ? after.routes : nil,
                              listRoot: after.listRoot)
             : ownsBack
         let posAfterBack = after.index != before.index || after.front != before.front
@@ -447,6 +452,7 @@ extension NavigationHost {
         _ c: RouteController,
         wasManaged: Bool,
         columns: SplitIOS?,
+        nav: UINavigationController?,
         detail: Bool,
         resolve: () -> ResolvedRouteHeader,
         position: () -> (index: Int, front: Int, routes: [RouteController], listRoot: RouteController?),
@@ -457,7 +463,7 @@ extension NavigationHost {
         var settled = false
         for _ in 0..<8 {
             switch reconcileBackStep(c, resolved: resolved, wasManaged: wasManaged, columns: columns,
-                                     detail: detail, resolve: resolve, position: position,
+                                     nav: nav, detail: detail, resolve: resolve, position: position,
                                      syncPosition: syncPosition, stackRetired: stackRetired) {
             case .settled(let header):
                 resolved = header
@@ -493,7 +499,7 @@ extension NavigationHost {
         // Retry budget exhausted by an app's oscillating observer or hatch: run one final step and keep
         // `backAction` consistent with `hidesBackButton`, then let header/items project.
         switch reconcileBackStep(c, resolved: resolved, wasManaged: wasManaged, columns: columns,
-                                 detail: detail, resolve: resolve, position: position,
+                                 nav: nav, detail: detail, resolve: resolve, position: position,
                                  syncPosition: syncPosition, stackRetired: stackRetired) {
         case .settled(let header):
             c.hidesBackDeferCount = 0
@@ -501,8 +507,8 @@ extension NavigationHost {
         case .changed(let header):
             resolved = header
             let after = position()
-            let finalOwns = routerOwnsBack(at: after.index, in: columns,
-                                           detailRoutes: detail ? after.routes : nil,
+            let finalOwns = routerOwnsBack(at: after.index, in: columns, nav: nav,
+                                           columnRoutes: detail ? after.routes : nil,
                                            listRoot: after.listRoot)
             let effectiveCanGoBack = resolved.canGoBack && !c.navigationItem.hidesBackButton
             projectBackAction(c, canGoBack: effectiveCanGoBack, ownsBack: finalOwns)
@@ -515,85 +521,89 @@ extension NavigationHost {
 
     static let hidesBackDeferLimit = 16
 
-    /// Set or clear Exact's `backAction` on each of the detail column's routes as the split collapses, expands or takes
-    /// a new stack, once UIKit holds it: the projection before the write read the detail installed then. A changed
-    /// `backAction` runs the route hatch again for live already-hatched routes and reapplies any header font family.
-    /// A route that has left the router only loses Exact's action.
+    /// Set or clear Exact's `backAction` on each pushed column's routes as the split collapses, expands or takes
+    /// a new stack, once UIKit holds it: the projection before the write read the column installed then.
     func syncSplitBack(_ columns: SplitIOS) {
-        let detailWasRegistered = stacks[ObjectIdentifier(columns.detail)] != nil
-        func detailStackRetired() -> Bool { detailWasRegistered && stacks[ObjectIdentifier(columns.detail)] == nil }
-        let detailRoutes = columns.detailRoutes
-        let detailHasFront = !columns.detail.stackFront.isEmpty
+        if let supplementary = columns.supplementary { syncSplitColumnBack(supplementary, in: columns) }
+        syncSplitColumnBack(columns.detail, in: columns)
+    }
+
+    private func syncSplitColumnBack(_ column: UINavigationController, in columns: SplitIOS) {
+        let wasRegistered = stacks[ObjectIdentifier(column)] != nil
+        func stackRetired() -> Bool { wasRegistered && stacks[ObjectIdentifier(column)] == nil }
+        func currentRoutes() -> [RouteController] { column.stackRoutes.compactMap { $0 as? RouteController } }
+        let routes = currentRoutes()
+        let hasFront = !column.stackFront.isEmpty
         let listRoot = liveSplitListRoot(columns)
-        let initialCollapsed = columns.nested || columns.settledCollapsed
-        let initialRootOwnsBack = detailRoutes.isEmpty ? false
-            : routerOwnsBack(at: 0, in: columns, detailRoutes: detailRoutes, listRoot: listRoot)
+        let initialCollapsed = columns.isNested(column) || columns.settledCollapsed
+        let initialRootOwnsBack = routes.isEmpty ? false
+            : routerOwnsBack(at: 0, in: columns, nav: column, columnRoutes: routes, listRoot: listRoot)
         func snapshotDiverged() -> [RouteController]? {
-            let postDetailRoutes = columns.detailRoutes
-            let postDetailHasFront = !columns.detail.stackFront.isEmpty
+            let postRoutes = currentRoutes()
+            let postHasFront = !column.stackFront.isEmpty
             let postListRoot = liveSplitListRoot(columns)
-            let postCollapsed = columns.nested || columns.settledCollapsed
-            let postRootOwnsBack = postDetailRoutes.isEmpty ? false
-                : routerOwnsBack(at: 0, in: columns, detailRoutes: postDetailRoutes, listRoot: postListRoot)
-            guard !postDetailRoutes.elementsEqual(detailRoutes, by: ===)
-                || postDetailHasFront != detailHasFront
+            let postCollapsed = columns.isNested(column) || columns.settledCollapsed
+            let postRootOwnsBack = postRoutes.isEmpty ? false
+                : routerOwnsBack(at: 0, in: columns, nav: column, columnRoutes: postRoutes, listRoot: postListRoot)
+            guard !postRoutes.elementsEqual(routes, by: ===)
+                || postHasFront != hasFront
                 || postListRoot !== listRoot
                 || postCollapsed != initialCollapsed
                 || postRootOwnsBack != initialRootOwnsBack else { return nil }
-            return postDetailRoutes
+            return postRoutes
         }
-        for (index, c) in detailRoutes.enumerated() {
-            guard !detailStackRetired() else { return }
-            c.expandedSplitRoot = index == 0 && !detailHasFront && !columns.nested && !columns.settledCollapsed
+        for (index, c) in routes.enumerated() {
+            guard !stackRetired() else { return }
+            c.expandedSplitRoot = index == 0 && !hasFront && !columns.isNested(column) && !columns.settledCollapsed
             guard isLiveRoute(c) else {
                 projectBackAction(c, canGoBack: false, ownsBack: false)
-                guard !detailStackRetired() else { return }
+                guard !stackRetired() else { return }
                 if let diverged = snapshotDiverged() {
-                    prepareRoutes(diverged, in: columns.detail)
+                    prepareRoutes(diverged, in: column)
                     return
                 }
                 continue
             }
-            let (initialShape, _) = barShape(of: c, in: columns.detail)
+            let (initialShape, _) = barShape(of: c, in: column)
             let liveAuthoredBack = authoredBack(of: c, shape: initialShape)
             let liveCanGoBack = canInvokeBack(from: c.node) && !liveAuthoredBack
             if let projected = c.projectedSource,
                projected.canGoBack != liveCanGoBack || projected.authoredBack != liveAuthoredBack {
-                prepareRoutes(columns.detailRoutes, in: columns.detail)
+                prepareRoutes(currentRoutes(), in: column)
                 return
             }
-            let ownsBack = routerOwnsBack(at: index, in: columns, detailRoutes: detailRoutes, listRoot: listRoot)
+            let ownsBack = routerOwnsBack(at: index, in: columns, nav: column, columnRoutes: routes, listRoot: listRoot)
             let changed = projectBackAction(c, canGoBack: liveCanGoBack, ownsBack: ownsBack)
-            guard !detailStackRetired() else { return }
+            guard !stackRetired() else { return }
             guard isLiveRoute(c) else {
                 if let diverged = snapshotDiverged() {
-                    prepareRoutes(diverged, in: columns.detail)
+                    prepareRoutes(diverged, in: column)
                     return
                 }
                 continue
             }
             if changed {
                 if let diverged = snapshotDiverged() {
-                    prepareRoutes(diverged, in: columns.detail)
+                    prepareRoutes(diverged, in: column)
                     return
                 }
-                let postExpanded = index == 0 && !detailHasFront && !initialCollapsed
-                let (liveShape, liveBar) = barShape(of: c, in: columns.detail)
+                let postExpanded = index == 0 && !hasFront && !initialCollapsed
+                let (liveShape, liveBar) = barShape(of: c, in: column)
                 let postAuthoredBack = authoredBack(of: c, shape: liveShape)
                 let postCanGoBack = canInvokeBack(from: c.node) && !postAuthoredBack
                 if postExpanded != c.expandedSplitRoot
                     || postCanGoBack != liveCanGoBack
                     || postAuthoredBack != liveAuthoredBack {
-                    prepareRoutes(detailRoutes, in: columns.detail)
+                    prepareRoutes(routes, in: column)
                     return
                 }
                 c.reconcileHostedBarEdges()
-                guard !detailStackRetired() else { return }
+                guard !stackRetired() else { return }
                 if c.hatched, let source = c.projectedSource {
-                    hatchRouteReapplyingHeaderFamily(c, in: columns.detail, source: source, shape: liveShape, shows: liveBar != .hidden)
-                    guard !detailStackRetired() else { return }
+                    hatchRouteReapplyingHeaderFamily(c, in: column, source: source, shape: liveShape, shows: liveBar != .hidden)
+                    guard !stackRetired() else { return }
                     if let diverged = snapshotDiverged() {
-                        prepareRoutes(diverged, in: columns.detail)
+                        prepareRoutes(diverged, in: column)
                         return
                     }
                 }
@@ -724,12 +734,21 @@ extension NavigationHost {
         }
     }
 
-    /// The detail column's first route, whose authored Back control the list column's root carries as UIKit's Back
-    /// item for it: the installed one where the split shows N1, else none, or the one about to be installed
+    /// The next column's first route, whose authored Back control `nav`'s root carries as UIKit's Back
+    /// item for it: for `.primary`, the supplementary route (if any) else detail's first; for
+    /// `.supplementary`, detail's first.
     func splitFirstDetail(of nav: UINavigationController, _ splitDetail: SplitDetailProjection = .installed) -> RouteController? {
+        if let split, let supplementary = split.supplementary, supplementary === nav {
+            switch splitDetail {
+            case .installed: return split.showsDetail ? split.detailRoutes.first : nil
+            case .incoming(let detail): return detail
+            }
+        }
         guard let columns = split?.list === nav ? split : tabSplits.values.first(where: { $0.list === nav }) else { return nil }
         switch splitDetail {
-        case .installed: return columns.showsDetail ? columns.detailRoutes.first : nil
+        case .installed:
+            if columns.showsSupplementary, let mid = columns.supplementaryRoutes.first { return mid }
+            return columns.showsDetail ? columns.detailRoutes.first : nil
         case .incoming(let detail): return detail
         }
     }
@@ -938,11 +957,18 @@ extension NavigationHost {
         shape?.authoredBack ?? HeaderShape.hasAuthoredBack(of: c.node, back: backName, backIsUIKits: pushed ?? c.pushed)
     }
 
-    /// Whether Back from the route at `index` of a stack is the router's: any pushed route's, and the detail column's
-    /// first route's while N0's pop of it is its own Back (LLP 1127 D9, D11)
-    func routerOwnsBack(at index: Int, in columns: SplitIOS?, detailRoutes: [RouteController]? = nil,
-                        listRoot: RouteController? = nil) -> Bool {
-        index > 0 || columns.map { ($0.nested || $0.settledCollapsed) && !popOnlyShowsList($0, detailRoutes: detailRoutes, listRoot: listRoot) } == true
+    /// Whether Back from the route at `index` of a stack is the router's: any pushed route's, and a
+    /// split column's first route's while N0's pop of it is its own Back (LLP 1127 D9, D11).
+    func routerOwnsBack(at index: Int, in columns: SplitIOS?, nav: UINavigationController? = nil,
+                        columnRoutes: [RouteController]? = nil, listRoot: RouteController? = nil) -> Bool {
+        if index > 0 { return true }
+        guard let columns else { return false }
+        if let supplementary = columns.supplementary, nav === supplementary {
+            return (columns.supplementaryNested || columns.settledCollapsed)
+                && !popOnlyShowsPrimary(columns, supplementaryRoutes: columnRoutes, listRoot: listRoot)
+        }
+        return (columns.detailNested || columns.settledCollapsed)
+            && !popOnlyShowsList(columns, detailRoutes: columnRoutes, listRoot: listRoot)
     }
 
     enum EnableOutcome {
