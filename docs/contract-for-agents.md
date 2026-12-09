@@ -7631,8 +7631,7 @@ the box and set no view props; write `object-fit` on the camera tag to configure
 viewfinder. A renamed spelling (`fontSize`) is refused whatever is declared. Do not
 turn a missing widget or canvas operation into invented Contract syntax.
 
-In an agent drive (a `*.test.contract` cannot set an extension's substitute with
-`prefer` yet), `@exact/camera` accepts
+In an agent drive or a `*.test.contract` test, `@exact/camera` accepts
 `prefer extension camera.picture={"path":"assets/test/card.jpg"}` for a still,
 or `prefer extension camera.clip={"path":"assets/test/walk.mp4"}` for a clip.
 Both name app assets. A clip is decoded once and loops on the session clock,
@@ -7642,7 +7641,7 @@ the same frame. On Android a video recording of the track records the clip's
 frames too; without a clip it writes a 300 ms fixture. A screenshot sequence follows that clock too. The journal
 records the clip's SHA-256, not its frames. Clear either preference with
 `=clear` before setting the other; setting both is refused in the journal.
-This works on Android, iOS, macOS and web; Linux has no camera substitute.
+This works on Android, iOS, macOS and web; Linux and Windows have no camera substitute.
 For a fixture shared across these hosts use H.264 MP4 and a web browser with
 H.264 WebCodecs support. See the [camera package's guide](../packages/camera/test/checklist.md#agent-pictures-and-clips).
 
