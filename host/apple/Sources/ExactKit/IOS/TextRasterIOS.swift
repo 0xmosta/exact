@@ -68,11 +68,12 @@ final class TextRasterizer {
         }
     }
     private var working: [Work] = []
+    let preraster = FillPrerasterStore()
     /// A worker per two cores, from two to four; twice that many jobs in
     /// flight, so a worker finishing one finds the next already queued.
     static let concurrency = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
     private static let maxInFlight = concurrency * 2
-    private static let maximumBytes: CGFloat = 16 * 1024 * 1024
+    static let maximumBytes: CGFloat = 16 * 1024 * 1024
     /// A tall paragraph's band a worker paints ahead of the scroll: room
     /// for two ports at 3x on the iPhone Duo's open display, so the band is
     /// ready before the port leaves the one shown.
@@ -127,7 +128,10 @@ final class TextRasterizer {
         kept.values[idx].used = keptClock
         return hit.image
     }
-    private func sharedImage(_ image: TextRasterImage?, for key: TextRasterKey, namespace: Int) -> TextRasterImage? {
+    func syncKeptNamespace(_ namespace: Int) {
+        if namespace != keptNamespace { kept.removeAll(); keptBytes = 0; keptNamespace = namespace }
+    }
+    func sharedImage(_ image: TextRasterImage?, for key: TextRasterKey, namespace: Int) -> TextRasterImage? {
         // A late worker cannot switch the cache back to an earlier font namespace
         guard key.clip == nil, namespace == keptNamespace else { return image }
         guard let shared = keptImage(key, namespace: namespace) else { return image }
@@ -138,7 +142,7 @@ final class TextRasterizer {
         }
         return shared
     }
-    private func keep(_ image: TextRasterImage?, for key: TextRasterKey, namespace: Int) {
+    func keep(_ image: TextRasterImage?, for key: TextRasterKey, namespace: Int) {
         let any = key.anyRoom
         guard var image, namespace == keptNamespace else { return }
         // Strip only the cache's value copy; the mailbox keeps the mask until a view takes it
@@ -169,7 +173,7 @@ final class TextRasterizer {
     }
 
     /// Let go of the pixels no view shows.
-    func dropKept() { kept.removeAll(); keptBytes = 0 }
+    func dropKept() { kept.removeAll(); keptBytes = 0; preraster.invalidate() }
 
     /// What the paragraph's pixels hold: its words and style, the box they
     /// are laid out in (its width breaks and aligns the lines), the scale,
@@ -243,11 +247,14 @@ final class TextRasterizer {
         }
     }
 
-    private func begin(_ node: NodeView, key: TextRasterKey, namespace: Int) {
+    func begin(_ node: NodeView, key: TextRasterKey, namespace: Int) {
         node.textRasterFailed = false
         node.textRasterKey = key
         node.textRasterNamespace = namespace
         node.textRasterReady = false
+    }
+    func abandonPendingWork(_ pending: AnyObject?) {
+        if let work = pending as? Work { _ = work.abandon() }
     }
 
     /// Pixels for `node`'s paragraph. `urgent`: what shows has none, so they
@@ -291,7 +298,17 @@ final class TextRasterizer {
         if node.textRasterKey == key && node.textRasterNamespace == namespace && (node.textRasterReady || !missingPixels) { return true }
         let firstPixels = missingPixels
         let pending = working.last { $0.node === node }
-        if key.clip == nil, let image = keptImage(key, namespace: namespace) {
+        let kept = key.clip == nil ? keptImage(key, namespace: namespace) : nil
+        if let image = kept, image.drawing == nil || MainActor.assumeIsolated({ image.drawing?.liveCoverage != nil }) {
+            if let pending { _ = pending.abandon() }
+            begin(node, key: key, namespace: namespace)
+            node.showTextRaster(image, for: key)
+            return true
+        }
+        if key.clip == nil, consumePreraster(node, key: key, namespace: namespace, firstPixels: firstPixels, priority: priority, pending: pending) {
+            return true
+        }
+        if let image = kept {
             if let pending { _ = pending.abandon() }
             begin(node, key: key, namespace: namespace)
             if firstPixels, urgentBatch != nil, let drawing = image.drawing, MainActor.assumeIsolated({ drawing.liveCoverage == nil }) {
@@ -322,10 +339,16 @@ final class TextRasterizer {
             let phase = HostPhases.shared.begin(.text)
             defer { HostPhases.shared.end(phase) }
             let image = job.renderDiagnosed(node: node.id, lines: built.lines)
+            #if DEBUG
+            preraster.recordUrgentMainRaster()
+            #endif
             node.showTextRaster(image, for: key)
             if key.clip == nil { keep(image, for: key, namespace: namespace) }
             if let post { Presenter.signposts.endInterval("text-raster-urgent", post) }
         } else {
+            #if DEBUG
+            preraster.recordWorkerRaster()
+            #endif
             let work = Work(node, key: key, namespace: namespace)
             working.append(work)
             work.group.notify(queue: .main) { [weak self] in self?.publish(work) }
@@ -344,7 +367,7 @@ final class TextRasterizer {
         }
         return true
     }
-    private static let emptyAttributed = NSAttributedString()
+    static let emptyAttributed = NSAttributedString()
 
     /// The job that paints `key`'s pixels of `node`'s paragraph. For a band,
     /// it lays out only the band's lines: laying out all of a long paragraph's
@@ -458,6 +481,9 @@ final class TextRasterizer {
         }
         func renderCachedCoverage(_ image: TextRasterImage, node: UInt32) -> TextRasterImage {
             guard let drawing = image.drawing else { return image }
+            #if DEBUG
+            self.preraster.recordUrgentCoveragePaint()
+            #endif
             let paint = TextRenderMetrics.shared.begin()
             let coverage = drawing.coverage()
             TextRenderMetrics.shared.end(paint, kind: .coveragePaint, node: node,
@@ -471,6 +497,9 @@ final class TextRasterizer {
             while next < unique.count && (next == 0 || CACurrentMediaTime() - start < Self.urgentAlone) {
                 let idx = unique[next]
                 if let job = batch[idx].job {
+                    #if DEBUG
+                    self.preraster.recordUrgentMainRaster()
+                    #endif
                     slots[idx] = job.renderDiagnosed(node: batch[idx].diagnosticNode, lines: batch[idx].reusedLines)
                 } else if let cached = batch[idx].cachedImage {
                     slots[idx] = renderCachedCoverage(cached, node: batch[idx].diagnosticNode)
@@ -484,6 +513,9 @@ final class TextRasterizer {
             DispatchQueue.concurrentPerform(iterations: remaining.count) {
                 let idx = remaining[$0]
                 if let job = batch[idx].job {
+                    #if DEBUG
+                    self.preraster.recordUrgentMainRaster()
+                    #endif
                     slots[idx] = job.renderPrepared(node: identifiers[$0])
                 } else if let cached = batch[idx].cachedImage {
                     slots[idx] = renderCachedCoverage(cached, node: identifiers[$0])
@@ -565,6 +597,7 @@ final class TextRasterizer {
             // A passed paragraph owes a job again if the list comes back.
             if passed(node), work.abandon() { node.textRasterKey = nil }
         }
+        preraster.detachStaleWaiters(passed: passed)
     }
 
     /// A synchronous agent screenshot must observe the requested appearance,
@@ -575,7 +608,8 @@ final class TextRasterizer {
         repeat {
             for node in nodes where node.canRasterText { ensure(node, urgent: false) }
             let batch = working
-            guard !batch.isEmpty else { return }
+            let waitedPreraster = settlePrerasterWaiters(deadline: deadline)
+            guard !batch.isEmpty || waitedPreraster else { return }
             for work in batch {
                 let left = max(0, deadline - CACurrentMediaTime())
                 if work.group.wait(timeout: .now() + left) == .success { publish(work) }
@@ -774,6 +808,9 @@ extension NodeView {
                 HostPhases.shared.end(phase)
                 TextRenderMetrics.shared.end(paint, kind: .coveragePaint, node: id,
                     width: drawing.pixelWidth, height: drawing.pixelHeight, bytes: coverage?.bytes ?? 0)
+                #if DEBUG
+                presenter?.textRasters.preraster.recordUrgentCoveragePaint()
+                #endif
             }
             guard coverage != nil else { showTextRaster(nil, for: key); return }
             assert(coverage?.drawing === drawing)

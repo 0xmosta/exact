@@ -571,6 +571,9 @@ extension Presenter {
         let namespace = session?.text.namespace
         guard namespace != textNamespace else { return }
         textNamespace = namespace
+        #if !os(macOS)
+        textRasters.invalidatePreraster()
+        #endif
         func drawAgain(_ node: NodeView) {
             guard node.isParagraph else { return }
             node.invalidateText()

@@ -579,7 +579,7 @@ public final class ExactSession {
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in
             guard let self else { return }
-            text.dropCold()
+            text.dropCold(); presenter.dropColdTextRasters()
             // The measurer's shaped text is the owner's to drop (LLP 1072 §8.4).
             if let m = text.measurer { Owner.shared.post { m.dropCold() } }
         }
@@ -622,9 +622,8 @@ public final class ExactSession {
     private func sendFill(_ view: UInt32, _ bytes: Data) {
         guard CoreExports.collectionFeedback != nil else { return } // no list family, no list to fill
         fillInFlight = true
-        runtime.collectionFeedbackAsync(bytes, now: now()) { [weak self] batch in
-            self?.publish(.fill(view), batch)
-        }
+        let preraster = fillTextPreraster(for: view)
+        runtime.collectionFeedbackAsync(bytes, now: now()) { [weak self] batch in preraster?.start(batch); self?.publish(.fill(view), batch) }
     }
 
     /// The owed canvas draws, after this main-queue turn's calls and not

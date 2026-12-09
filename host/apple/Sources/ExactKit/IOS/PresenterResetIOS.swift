@@ -88,7 +88,7 @@ extension Presenter {
             hoveredInline = nil; hovered = nil; hoveredNodes = []; hoveredSvg = []; hoveredSvgOwner = nil; hoverTrack = HoverTrack(); editing = nil; inputStarted = nil
             cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil; svgFontsText = nil
             defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressInput = nil
-            scrollPump.reset(); textIndex.reset(); textClips = nil
+            scrollPump.reset(); textIndex.reset(); textClips = nil; textRasters.dropKept()
             textViews.removeAll(); owedText.removeAll(); textNamespace = nil; movingText.removeAll(); inlineMenuTexts.removeAll(); presentedText.removeAll(); changedText.removeAll()
             drags.reset(); nativeGeometry.reset()
             videoVisibility?.reset()
