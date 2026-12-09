@@ -53,12 +53,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var svgPressed: UInt32?
     /// Its button went down as a Control-click's context click (X85).
     var contextClicked = false
-    var cachedTextSpec: Spec? { didSet { cachedTextHeadroom = nil; textSmallCache = nil; if cachedTextSpec == nil { cachedTextSpecKey = nil; cachedNeedsTint = nil } } }
-    var cachedTextSpecKey: TextSpecKey?
+    var cachedTextSpec: Spec? { didSet { cachedTextHeadroom = nil; textSmallCache = nil; labelInk = .uncomputed; if cachedTextSpec == nil { cachedTextSpecKey = nil; cachedNeedsTint = nil } } }
+    var labelInk: LabelInkBounds = .uncomputed, cachedTextSpecKey: TextSpecKey?
     var cachedSpecTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)?
-    var textStyleEpoch: UInt32 = 0
-    var cachedNeedsTint: Bool?
-    var cachedTextHeadroom: Float?
+    var textStyleEpoch: UInt32 = 0, cachedNeedsTint: Bool?, cachedTextHeadroom: Float?
     var proseMarker: CATextLayer?
     var textLayoutValid = false
     /// The node whose `accent-color` this view last read as its tint, nil for the system's (NodeColorMac.swift).
@@ -84,7 +82,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var flowShapes: [TextFlowShape] = []
     var columnRecord: ColumnRecord?  // LLP 1093 D7: fragments or columns
     var columnRulesLayer: CALayer?
-    var cachedTextLayout: (width: CGFloat, namespace: Int, paragraph: Paragraph)?
+    var cachedTextLayout: (width: CGFloat, namespace: Int, paragraph: Paragraph)? { didSet { labelInk = .uncomputed } }
     var liveText: String?
     package var props: [String: String] = [:] { didSet { presenter?.propsChanged(self); presenter?.mouseChain.bubbledPress?.validate() } }
     var nativeActiveRefusals: [String: String] = [:]
@@ -848,7 +846,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// Inline nodes have no native appearance callback; invalidate their owner too.
     /// @ref LLP 1034 D2
     package override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
+        super.viewDidChangeEffectiveAppearance(); labelInk = .uncomputed
         presenter?.tables.appearanceChanged(self); refreshGroupedSeparator(); presenter?.navigation.stackSplit.recolor(self)
         if let regions = presenter?.session?.regions, regions.owns(self) { regions.geometryChanged() }
         // An `svg`'s paints are resolved again; paint motion hears the appearance (LLP 1062 D4).
@@ -1003,7 +1001,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     func applyStyle(_ s: NodeStyle) {
         defer { materialContent?.needsDisplay = true }
         defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
-        layerPaintCache = nil
+        layerPaintCache = nil; labelInk = .uncomputed
         let origin = style["transform_origin"]
         let hadSvgCursor = kind == "svg" && hasSvgShapeCursor
         let old = style
@@ -1264,7 +1262,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         guard changed else { return }
-        overflowClipGeometryChanged()
+        labelInk = .uncomputed; overflowClipGeometryChanged()
         if let row = parentNode, row.style["appearance"] != nil { row.needsLayout = true } // its bezel (FormRowsMac.swift)
         if focusVisible || bareFieldFocused || pressPaint.focusShown {
             noteFocusRingMaskChanged() // the ring follows the box
@@ -1284,14 +1282,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     package override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+        super.viewDidMoveToWindow(); labelInk = .uncomputed
         // A plain container's detachment moves no NodeView's superview.
         pressMoves &+= 1
         if window == nil { holdPresenter?.mouseChain.bubbledPress?.cancel(in: self) }
         presenter?.session?.rasters?.viewMovedToWindow(self)
         if let win = window {
+            presenter?.attachedWindows.add(win); syncWindowPaintCache(win)
             if presenter?.accentNodeCount ?? 1 > 0 || tintSource != nil || style["text_decoration_line"] != nil || showsFocusRingLayer { retint() }
-            syncWindowPaintCache(win)
             if let holder = frameHolder, hasBoxPaint { holder.markContentNeedsDisplay() }
             if web != nil { syncWebObscured() }
             if kind == "native", let terms = presenter?.ownerTerms.nativeTerms[id] { presenter?.session?.natives.syncSafeArea(self, terms: terms) }
@@ -1426,6 +1424,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             } else if let ctx = NSGraphicsContext.current?.cgContext, let paragraph = paragraphLayout() {
                 if overflowClips && clipBox != nil { ctx.saveGState(); path.addClip() }
                 drawParagraphFragments(ctx, paragraph: paragraph, spec: spec, dirty: textDirty)
+                noteLabelDrawn(paragraph, spec: spec, scale: TextEngine.deviceScale(ctx))
                 if overflowClips && clipBox != nil { ctx.restoreGState() }
             }
         }

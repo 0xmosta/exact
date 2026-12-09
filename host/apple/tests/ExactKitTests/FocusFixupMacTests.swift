@@ -122,5 +122,48 @@ final class FocusFixupMacTests: XCTestCase {
             withExtendedLifetime(row) {}
         }
     }
+
+    /// `focusedNode` reads window responders once per attached window (not once per
+    /// mounted view), preserving the smallest live session node ID across unordered,
+    /// ordered-out, and closed-but-retained windows.
+    func testFocusedNodeReadsWindowRespondersAcrossUnorderedOrderedOutAndClosedWindows() throws {
+        let p = try fixture(navigation: true)
+        let first = try XCTUnwrap(p.views[2]), next = try XCTUnwrap(p.views[3]), other = try XCTUnwrap(p.views[4])
+
+        // Unordered panel (never ordered front): moving a node into it still registers the window.
+        let panel = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView?.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(p.keyView(of: first)))
+        XCTAssertTrue(panel.makeFirstResponder(p.keyView(of: other)))
+        XCTAssertTrue(p.focusedNode === first, "smallest live node ID wins across windows")
+
+        // Ordered-out and closed-but-retained windows still report their live first responder.
+        window.orderOut(nil)
+        XCTAssertTrue(p.focusedNode === first)
+        XCTAssertTrue(window.makeFirstResponder(p.keyView(of: next)))
+        XCTAssertTrue(p.focusedNode === next)
+        p.apply(wireBatch([["op": "destroy", "id": 3]]))
+        XCTAssertTrue(p.focusedNode === other, "destroying lower-ID focus falls through to unordered panel")
+
+        panel.close()
+        XCTAssertTrue(p.focusedNode === other, "closed-but-retained window keeps its live responder")
+        XCTAssertTrue(panel.makeFirstResponder(nil))
+        XCTAssertNil(p.focusedNode)
+
+        // Responder walk runs once per window, not once per mounted view.
+        final class Responder: NSView {
+            var walks = 0
+            override var acceptsFirstResponder: Bool { true }
+            override var superview: NSView? { walks += 1; return super.superview }
+        }
+        let responder = Responder(frame: .zero)
+        window.contentView?.addSubview(responder)
+        XCTAssertTrue(window.makeFirstResponder(responder))
+        responder.walks = 0
+        XCTAssertNil(p.focusedNode)
+        XCTAssertEqual(responder.walks, 1, "one walk from the window's responder")
+    }
 }
 #endif

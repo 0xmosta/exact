@@ -1321,14 +1321,21 @@ extension Presenter {
     /// The node holding the focus: itself, its field (through its editor on
     /// AppKit) or its text area.
     package var focusedNode: NodeView? {
-        views.values.filter { node in
-            #if os(macOS)
-            guard let responder = node.window?.firstResponder else { return false }
-            return keyTarget(responder) === node
-            #else
-            return node.isFirstResponder || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
-            #endif
+        #if os(macOS)
+        // Each window keeps its first responder when it resigns key, including
+        // unordered, ordered-out, or closed-but-retained windows hosting a view.
+        var best: NodeView?
+        for window in attachedWindows.allObjects {
+            guard let node = keyTarget(window.firstResponder), node.window === window,
+                  views[node.id] === node else { continue }
+            if best == nil || node.id < best!.id { best = node }
+        }
+        return best
+        #else
+        return views.values.filter { node in
+            node.isFirstResponder || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
         }.min(by: { $0.id < $1.id })
+        #endif
     }
     func focusPlace(tree json: String) -> FocusPlace? {
         focusedNode.flatMap { FocusTree(json)?.place(of: $0.id) }

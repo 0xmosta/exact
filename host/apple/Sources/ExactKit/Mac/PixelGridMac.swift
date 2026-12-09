@@ -38,6 +38,8 @@ package struct GridPlace: Equatable {
     package var drawn: CGRect
     /// The box's own absolute origin, which its children are placed from.
     package var origin: GridOrigin
+
+    var baselineDrop: CGFloat { origin.scale > 0 ? origin.layoutY - CGFloat(origin.pixelY) / origin.scale : 0 }
 }
 
 package enum PixelGrid {
@@ -143,6 +145,7 @@ extension Presenter {
     func applyFrame(_ v: NodeView, _ rect: CGRect) {
         let place = gridPlace(v, rect)
         let moved = place.origin != v.grid?.origin
+        let labelClip = v.isParagraph ? v.prepareLabelMove(to: place) : nil
         v.grid = place
         defer { if moved { if isApplying { gridMoved.append(v) } else { regridChildren(of: v) } } }
         let frame = v.frameInScrollDocument(place.drawn)
@@ -161,6 +164,7 @@ extension Presenter {
                 let reached = v.reached(place)
                 let wantOrigin = reached?.origin ?? .zero
                 v.frame = reached.map { v.frameInScrollDocument($0.frame) } ?? frame
+                if let labelClip { v.finishLabelMove(previousClip: labelClip) }
                 if v.bounds.origin != wantOrigin {
                     v.setBoundsOrigin(wantOrigin)
                     if v.hasBoxPaint || v.clipsToBounds || v.clipBox != nil || v.scroll != nil || v.boxExtension != nil { v.applyClipRadius() }
@@ -219,8 +223,9 @@ extension Presenter {
                 let wholeShift = abs(dx * scale - CGFloat(place.origin.pixelX - old.origin.pixelX)) < 1e-6
                     && abs(dy * scale - CGFloat(place.origin.pixelY - old.origin.pixelY)) < 1e-6
                 if direct && wholeShift && place.drawn == old.drawn && place.origin.scale == old.origin.scale
-                    && !child.hasFrameOutset && child.arrangeShift == .zero {
+                    && !child.hasFrameOutset && child.arrangeShift == .zero && !child.gradientFixed {
                     child.grid = place
+                    if child.isParagraph { child.labelMovedByAncestor() }
                     if child.scroll != nil { if isApplying { scrollFitOwed.insert(child.id) } else { child.fitScroll() } }
                     stickies.regridded(child.id)
                     regridChildren(of: child)
@@ -276,8 +281,7 @@ extension NodeView {
     /// at its place on the page (`TextEngine.paintedLine`), as Chromium
     /// rounds it, not at its place in a box the grid moved.
     var gridDrop: CGFloat {
-        guard let o = grid?.origin, o.scale > 0 else { return 0 }
-        return o.layoutY - CGFloat(o.pixelY) / o.scale
+        grid?.baselineDrop ?? 0
     }
 }
 #endif

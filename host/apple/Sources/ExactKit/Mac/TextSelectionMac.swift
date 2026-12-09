@@ -148,7 +148,9 @@ package final class TextSelection {
     /// selected is painted again, in the colour that goes with it.
     private var focusObservers: [NSObjectProtocol] = []
     func focusChanged() {
-        for id in painted.keys { presenter?.views[id]?.needsDisplay = true }
+        for id in painted.keys {
+            if let v = presenter?.views[id] { v.labelInk = .uncomputed; v.needsDisplay = true }
+        }
     }
 
     /// Whether anything is selected at all: the cheap question a paragraph
@@ -241,7 +243,7 @@ package final class TextSelection {
         for node in paragraphs {
             let selected = range(node).flatMap { $0.length > 0 ? $0 : nil }
             if let selected { next[node.id] = selected }
-            if selected != painted[node.id] { node.needsDisplay = true }
+            if selected != painted[node.id] { node.labelInk = .uncomputed; node.needsDisplay = true }
         }
         if next != painted { forgetMenuText() }
         painted = next
