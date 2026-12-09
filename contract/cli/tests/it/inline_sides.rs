@@ -154,9 +154,12 @@ fn the_block_forms_and_motion_of_a_logical_side_stay_out() {
             "write `padding-top` and `padding-bottom`",
         ),
         ("margin-block-start=8", "write `margin-top`"),
+        ("inset-block-start=0", "write `top`"),
+        ("inset-block=0", "write `top` and `bottom`"),
+        ("inset-inline=\"8 16 4\"", "one or two values (start, end)"),
         (
-            "inset-inline-start=0",
-            "write `left` in a left-to-right flow",
+            "inset-inline-start=8 transition=\"inset-inline-start 200ms\"",
+            "inset-inline-start",
         ),
         (
             "padding-inline=\"8 16 4\"",
@@ -367,4 +370,73 @@ fn a_row_lists_logical_padding_is_a_length() {
     }
     let source = "component App\n  view\n    list virtualized=true display=\"flex\" height=100 padding-inline=\"4 8\"\n      for n in range(10) key=n\n        view width=50\n";
     contract::compile(source).unwrap();
+}
+
+#[test]
+fn inset_inline_lowers_refuses_mixes_and_follows_direction() {
+    let src = "component App\n  view\n    column direction=\"rtl\" position=\"relative\" width=400 height=100 testId=\"stage\"\n      view position=\"absolute\" top=0 inset-inline-start=10 width=40 height=20 testId=\"start\"\n      view position=\"absolute\" top=20 inset-inline-end=15 width=40 height=20 testId=\"end\"\n      view position=\"absolute\" top=40 inset-inline=\"10 30\" height=20 testId=\"stretch\"\n      view position=\"relative\" inset-inline-start=12 width=40 height=20 testId=\"rel\"\n";
+    let [stage, start, end, stretch, rel] =
+        frames(src, ["stage", "start", "end", "stretch", "rel"]);
+    assert_eq!(
+        [start, end, stretch, rel].map(|[x, w]| [x - stage[0], w]),
+        [[350.0, 40.0], [15.0, 40.0], [30.0, 360.0], [348.0, 40.0],]
+    );
+    // Symmetric `inset` stands beside logical inset sides.
+    for attrs in [
+        "position=\"absolute\" inset=0 inset-inline-start=12",
+        "position=\"absolute\" inset=\"4 8\" inset-inline-end=16",
+        "position=\"absolute\" inset=\"4 8 12\" inset-inline=\"2 6\"",
+        "position=\"absolute\" inset-inline=\"10px auto\"",
+        "position=\"absolute\" inset-inline-start=\"-8px\" inset-inline-end=(on ? \"10%\" : none)",
+    ] {
+        contract::compile(&app(attrs)).unwrap_or_else(|e| panic!("{attrs}: {e}"));
+    }
+    // Mixing physical `left`/`right` or asymmetric 4-value `inset` with logical inset is refused.
+    for (attrs, names, repair) in [
+        (
+            "position=\"absolute\" left=4 inset-inline-end=8",
+            "`left` and `inset-inline-end`",
+            "write `inset-inline-start` for `left`",
+        ),
+        (
+            "position=\"absolute\" right=4 inset-inline-start=8",
+            "`right` and `inset-inline-start`",
+            "write `inset-inline-end` for `right`",
+        ),
+        (
+            "position=\"absolute\" inset-inline-start=8 inset=\"1 2 3 4\"",
+            "`inset` and `inset-inline-start`",
+            "write `top`, `bottom` and `inset-inline` for `inset`",
+        ),
+        (
+            "position=\"absolute\" inset-inline=\"4 8\" right=2",
+            "`right` and `inset-inline`",
+            "write `inset-inline-end` for `right`",
+        ),
+    ] {
+        let error = contract::compile(&app(attrs)).unwrap_err();
+        assert_eq!(error.id, "lower-logical-sides", "{attrs}: {error}");
+        assert!(error.message.starts_with(names), "{attrs}: {error}");
+        assert!(error.message.contains(repair), "{attrs}: {error}");
+    }
+    // `none` after an earlier declaration writing the same inset side is refused.
+    let error = contract::compile(&app(
+        "position=\"absolute\" inset=0 inset-inline-start=(on ? 8 : none)",
+    ))
+    .unwrap_err();
+    assert_eq!(error.id, "lower-logical-sides", "{error}");
+    // Reading an edge's inset on a logical inset side is refused.
+    let error = contract::compile(&app(
+        "position=\"absolute\" inset-inline-start=\"env(safe-area-inset-left)\"",
+    ))
+    .unwrap_err();
+    assert_eq!(error.id, "lower-logical-sides", "{error}");
+    assert!(error.message.contains("`left` or `right`"), "{error}");
+    // `anchor()` on logical inline inset sides is refused.
+    let anchor_src = "component App\n  view\n    column\n      button \"Open\" popovertarget=\"p\"\n      view popover=\"auto\" id=\"p\" inset-inline-start=\"anchor(bottom)\"\n        text \"hi\"\n";
+    let error = contract::compile(anchor_src).unwrap_err();
+    assert_eq!(error.id, "lower-anchor-inset", "{error}");
+    // Backdrop button sized by `inset-inline` + `top`/`bottom` passes `lower-zero-size`.
+    let backdrop = "component App\n  action dismiss\n    let x = 1\n  view\n    column position=\"relative\" width=200 height=200\n      button press=dismiss position=\"absolute\" top=0 bottom=0 inset-inline=0\n";
+    contract::compile(backdrop).unwrap();
 }

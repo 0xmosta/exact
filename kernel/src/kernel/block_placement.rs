@@ -493,7 +493,7 @@ impl crate::Kernel {
             }
         };
         let x = axis(
-            [s.left.clone(), s.right.clone()],
+            node.physical_sides(crate::style::sides::Pair::Inset),
             node.physical_sides(crate::style::sides::Pair::Margin),
             starts.0,
             f.width,

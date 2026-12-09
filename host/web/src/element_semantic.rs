@@ -116,10 +116,27 @@ pub(super) fn popover_insets(
     if node.props.str(PropId::Popover).is_none() {
         return;
     }
+    let logical_inset = node
+        .style
+        .inline_relative(exact_kernel::style::sides::Pair::Inset);
     let sides = [
-        (StyleId::Left, "left"),
+        (
+            StyleId::Left,
+            if logical_inset {
+                "inset-inline-start"
+            } else {
+                "left"
+            },
+        ),
         (StyleId::Top, "top"),
-        (StyleId::Right, "right"),
+        (
+            StyleId::Right,
+            if logical_inset {
+                "inset-inline-end"
+            } else {
+                "right"
+            },
+        ),
         (StyleId::Bottom, "bottom"),
     ];
     let said: Vec<&str> = sides

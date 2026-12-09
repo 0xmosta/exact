@@ -244,11 +244,15 @@ function insetAt(p, open) {
     if (axis === "x") Element.prototype.toggleAttribute.call(p, "data-exact-inset-point", !!v);
   }, has = (v) => !!v && v !== "auto", area = p.style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
   /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so there a side counts when its own style writes it or `data-exact-inset` names it, which the build writes for the sides Contract gave an inset (a class holds them on the JS target) */
+  const computed = getComputedStyle(p), rtl = computed.direction === "rtl";
+  const logical = (side) => side === "left" ? (rtl ? ["insetInlineEnd", "inset-inline-end"] : ["insetInlineStart", "inset-inline-start"])
+    : side === "right" ? (rtl ? ["insetInlineStart", "inset-inline-start"] : ["insetInlineEnd", "inset-inline-end"]) : null;
+  const own = (side) => p.style[side] || (logical(side) ? p.style[logical(side)[0]] : "");
   if (open) {
     if (!p.exactInsetOn && !p.exactInsetAuthor) {
       return;
     }
-    const { left, top, right, bottom } = p.style;
+    const left = own("left"), top = p.style.top, right = own("right"), bottom = p.style.bottom;
     const edge = !hasArea && (has(right) || has(bottom) || (p.exactInsetAuthor && !p.exactInsetInline));
     const on = !edge && !hasArea && (has(left) || has(top));
     set("x", on ? left || "auto" : "");
@@ -256,13 +260,14 @@ function insetAt(p, open) {
     Element.prototype.toggleAttribute.call(p, "data-exact-inset-author", edge);
     return;
   }
-  const computed = getComputedStyle(p), said = Element.prototype.getAttribute.call(p, "data-exact-inset")?.split(" ") ?? [], written = (side) => p.style[side] || (said.includes(side) ? computed[side] : "auto");
+  const said = Element.prototype.getAttribute.call(p, "data-exact-inset")?.split(" ") ?? [];
+  const written = (side) => own(side) || (said.includes(side) || (logical(side) && said.includes(logical(side)[1])) ? computed[side] : "auto");
   const { left, top, right, bottom } = computed.position !== "static" && Element.prototype.checkVisibility.call(p)
     ? { left: written("left"), top: written("top"), right: written("right"), bottom: written("bottom") } : computed;
   const uaZero = left === "0px" && top === "0px" && right === "0px" && bottom === "0px"
-    && !has(p.style.left) && !has(p.style.top) && !has(p.style.right) && !has(p.style.bottom);
+    && !has(own("left")) && !has(p.style.top) && !has(own("right")) && !has(p.style.bottom);
   p.exactInsetAuthor = !uaZero && (right !== "auto" || bottom !== "auto") && !hasArea;
-  p.exactInsetInline = has(p.style.right) || has(p.style.bottom);
+  p.exactInsetInline = has(own("right")) || has(p.style.bottom);
   p.exactInsetOn = !uaZero && !p.exactInsetAuthor && !(left === "auto" && top === "auto") && !hasArea;
   set("x", p.exactInsetOn ? left : "");
   set("y", p.exactInsetOn ? top : "");

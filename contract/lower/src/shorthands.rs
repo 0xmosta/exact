@@ -922,15 +922,16 @@ fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
 /// CSS's two-value shorthands, each value its own row in this order, one
 /// value both rows': `gap` (row, column; CSS Box Alignment 3 §8.3),
 /// `overflow` (x, y; CSS Overflow 3 §3.1), `overscroll-behavior` (x, y;
-/// CSS Overscroll Behavior 1 §2), and `padding-inline` and `margin-inline`
-/// (start, end; CSS Logical Properties 1 §4.2), whose rows hold the inline
-/// start and end (`logical_sides`).
-pub(crate) const PAIRS: [[StyleId; 2]; 5] = [
+/// CSS Overscroll Behavior 1 §2), and `padding-inline`, `margin-inline` and
+/// `inset-inline` (start, end; CSS Logical Properties 1 §4.2, §4.3), whose
+/// rows hold the inline start and end (`logical_sides`).
+pub(crate) const PAIRS: [[StyleId; 2]; 6] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
     [StyleId::PaddingLeft, StyleId::PaddingRight],
     [StyleId::MarginLeft, StyleId::MarginRight],
+    [StyleId::Left, StyleId::Right],
 ];
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
@@ -942,7 +943,9 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
-        "padding-inline" | "margin-inline" => vec![format!("{name}-start"), format!("{name}-end")],
+        "padding-inline" | "margin-inline" | "inset-inline" => {
+            vec![format!("{name}-start"), format!("{name}-end")]
+        }
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
             None => sides.map(|s| format!("{n}-{s}")).to_vec(),
@@ -1197,7 +1200,9 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                         "border-radius" => ("one to four", "top-left, top-right, bottom-right, bottom-left; no `/` elliptical radii"),
                         "gap" => ("one or two", "row, column"),
                         "-exact-directional-layout-margins" => ("one to four", "top, leading, bottom, trailing"),
-                        "padding-inline" | "margin-inline" => ("one or two", "start, end"),
+                        "padding-inline" | "margin-inline" | "inset-inline" => {
+                            ("one or two", "start, end")
+                        }
                         _ if rows == 2 => ("one or two", "x, y"),
                         _ => ("one to four", "top, right, bottom, left"),
                     };

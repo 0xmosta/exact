@@ -1,6 +1,6 @@
-//! CSS's logical inline sides of `padding` and `margin` (CSS Logical
-//! Properties 1 §4.2; LLP 1001 §1, "Logical inline sides"). A logical name
-//! writes its pair's left and right rows, which then hold the inline start
+//! CSS's logical inline sides of `padding`, `margin` and `inset` (CSS Logical
+//! Properties 1 §4.2, §4.3; LLP 1001 §1, "Logical inline sides"). A logical
+//! name writes its pair's left and right rows, which then hold the inline start
 //! and end, and the row that marks the pair so (`style::sides::Pair`); the
 //! node's own `direction` places them on every host.
 
@@ -20,15 +20,16 @@ pub(crate) fn pair(name: &str) -> Option<Pair> {
     {
         "padding-inline" => Some(Pair::Padding),
         "margin-inline" => Some(Pair::Margin),
+        "inset-inline" => Some(Pair::Inset),
         _ => None,
     }
 }
 
 fn property(pair: Pair) -> &'static str {
-    if pair == Pair::Padding {
-        "padding"
-    } else {
-        "margin"
+    match pair {
+        Pair::Padding => "padding",
+        Pair::Margin => "margin",
+        Pair::Inset => "inset",
     }
 }
 
@@ -38,15 +39,20 @@ fn row_name(a: &Attr) -> &str {
 }
 
 /// Whether declaration `a` gives `pair`'s left and right sides values of
-/// their own: `padding-left`, or `padding` whose right and left differ.
+/// their own: `padding-left`/`left`, or a four-side shorthand whose right and
+/// left differ.
 fn physical(a: &Attr, pair: Pair) -> bool {
     let p = property(pair);
-    match row_name(a).strip_prefix(p) {
-        Some("") => {
-            crate::shorthands::sides(p, &a.value).is_ok_and(|s| s.is_some_and(|s| s[1] != s[3]))
-        }
-        Some(side) => side == "-left" || side == "-right",
-        None => false,
+    let name = row_name(a);
+    if name == p {
+        return crate::shorthands::sides(p, &a.value)
+            .is_ok_and(|s| s.is_some_and(|s| s[1] != s[3]));
+    }
+    match pair {
+        Pair::Inset => name == "left" || name == "right",
+        Pair::Padding | Pair::Margin => name
+            .strip_prefix(p)
+            .is_some_and(|side| side == "-left" || side == "-right"),
     }
 }
 
@@ -150,15 +156,22 @@ pub(crate) fn refuse<'s>(
     let mut out = Vec::new();
     for (a, p) in all.iter().filter_map(|a| Some((a, pair(&a.name)?))) {
         if spell(&a.value, constant).iter().any(|t| reads_edge(t)) {
-            let (name, side) = (row_name(a), property(p));
+            let name = row_name(a);
+            let target = match p {
+                Pair::Inset => "offsets, `left` or `right`".into(),
+                _ => {
+                    let side = property(p);
+                    format!("pads, `{side}-left` or `{side}-right`")
+                }
+            };
             out.push(LowerError {
                 id: "lower-logical-sides",
-                message: format!("`{name}` reads an edge's inset, which is that edge's in either direction: write it on the physical side it pads, `{side}-left` or `{side}-right`"),
+                message: format!("`{name}` reads an edge's inset, which is that edge's in either direction: write it on the physical side it {target}"),
                 span: a.span,
             });
         }
     }
-    for p in Pair::BOTH
+    for p in Pair::ALL
         .into_iter()
         .filter(|p| all.iter().any(|a| pair(&a.name) == Some(*p)))
     {
@@ -188,20 +201,25 @@ pub(crate) fn refuse<'s>(
             }
         }
     }
-    for p in Pair::BOTH {
+    for p in Pair::ALL {
         let logical = all.iter().position(|a| pair(&a.name) == Some(p));
         let (Some(l), Some(s)) = (logical, all.iter().position(|a| physical(a, p))) else {
             continue;
         };
         let (phys, logic, name) = (row_name(all[s]), row_name(all[l]), property(p));
-        let repair = match phys.strip_prefix(name) {
-            Some("-left") => format!("`{name}-inline-start` for `{phys}`"),
-            Some("-right") => format!("`{name}-inline-end` for `{phys}`"),
-            _ => format!("`{name}-top`, `{name}-bottom` and `{name}-inline` for `{name}`"),
+        let repair = if phys == "left" || phys.ends_with("-left") {
+            format!("`{name}-inline-start` for `{phys}`")
+        } else if phys == "right" || phys.ends_with("-right") {
+            format!("`{name}-inline-end` for `{phys}`")
+        } else if p == Pair::Inset {
+            "`top`, `bottom` and `inset-inline` for `inset`".into()
+        } else {
+            format!("`{name}-top`, `{name}-bottom` and `{name}-inline` for `{name}`")
         };
+        let section = if p == Pair::Inset { "§4.3" } else { "§4.2" };
         out.push(LowerError {
             id: "lower-logical-sides",
-            message: format!("`{phys}` and `{logic}` on one node: its left and right {name} are written either physically or logically, since which of the two wins would depend on the direction (CSS Logical Properties 1 §4.2); write {repair}, which says the same left to right and follows the direction right to left"),
+            message: format!("`{phys}` and `{logic}` on one node: its left and right {name} are written either physically or logically, since which of the two wins would depend on the direction (CSS Logical Properties 1 {section}); write {repair}, which says the same left to right and follows the direction right to left"),
             span: all[l.max(s)].span,
         });
     }

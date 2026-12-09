@@ -1112,15 +1112,16 @@ parameter, a terminal entry, and any value chosen at run time.
 
 **Admitted (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#2788;
 LLP 1001 §1):** CSS's logical inline sides, `margin-inline-start`,
-`margin-inline-end`, `padding-inline-start`, `padding-inline-end` and the
-shorthands `margin-inline` and `padding-inline`, resolved by the node's own
-`direction`. Consumer: the component-library port of expo/exact#2788, whose
-menus and rows start on the wrong side right to left. This amends LLP 1116.017
-§R, which refused logical properties whole, and LLP 1001 §9, which kept
+`margin-inline-end`, `padding-inline-start`, `padding-inline-end`,
+`inset-inline-start` and `inset-inline-end`, and the shorthands `margin-inline`,
+`padding-inline` and `inset-inline`, resolved by the node's own `direction`.
+Consumer: the component-library port of expo/exact#2788, whose menus, rows and
+positioned elements start on the wrong side right to left. This amends LLP
+1116.017 §R, which refused logical properties whole, and LLP 1001 §9, which kept
 right-to-left box layout out of v1. Take: waived (Charlie, 2026-12-05). Still
-out: `inset-inline-*`, the block forms, `writing-mode`, logical borders and
-corner radii, `inline-size` and `block-size`, logical scroll margins and
-padding, and a logical side in a transition or a keyframe.
+out: the block forms, `writing-mode`, logical borders and corner radii,
+`inline-size` and `block-size`, logical scroll margins and padding, and a
+logical side in a transition or a keyframe.
 
 **Runtime**
 

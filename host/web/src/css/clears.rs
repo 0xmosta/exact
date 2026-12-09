@@ -35,7 +35,7 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         // `:focus-visible` ring. `:focus-visible` looks emit their own clear in `looks::declarations`.
         OutlineStyle => {}
         // Which names a pair's sides take writes nothing (css.rs), so neither does a clear.
-        PaddingInlineSides | MarginInlineSides => {}
+        PaddingInlineSides | MarginInlineSides | InsetInlineSides => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
         // Clearing `text-decoration-color` returns to `currentcolor` (the placeholder's foreground on empty fields).
@@ -108,6 +108,8 @@ mod tests {
         let rows = [
             (StyleId::PaddingInlineSides, "logical"),
             (StyleId::PaddingRight, "12px"),
+            (StyleId::InsetInlineSides, "logical"),
+            (StyleId::Right, "8px"),
         ];
         for (id, text) in rows {
             style
@@ -115,11 +117,15 @@ mod tests {
                 .unwrap();
         }
         style.written.set(StyleId::PaddingLeft);
+        style.written.set(StyleId::Left);
         style.written.set(StyleId::MarginInlineSides);
         let (css, skipped) = super::super::css_text(&style, &[]);
         assert!(css.contains("padding-inline-end:12px;"), "{css}");
         assert!(css.contains("padding-inline-start:unset;"), "{css}");
+        assert!(css.contains("inset-inline-end:8px;"), "{css}");
+        assert!(css.contains("inset-inline-start:unset;"), "{css}");
         assert!(!css.contains("padding-left"), "{css}");
+        assert!(!css.contains("left:unset"), "{css}");
         assert!(!css.contains("inline-sides"), "{css}");
         assert!(skipped.is_empty(), "{skipped:?}");
     }

@@ -33,7 +33,10 @@ pub(crate) struct Checked {
 
 fn inset(name: &str) -> bool {
     let name = base_attr(name);
-    name == "inset" || SIDES.contains(&name)
+    matches!(
+        name,
+        "inset" | "inset-inline" | "inset-inline-start" | "inset-inline-end"
+    ) || SIDES.contains(&name)
 }
 
 fn literal_query(a: &Attr) -> bool {
@@ -223,7 +226,10 @@ pub(crate) fn check(
             out.skip.push(i);
             continue;
         }
-        if matches!(name, "left" | "right") {
+        if matches!(
+            name,
+            "left" | "right" | "inset-inline" | "inset-inline-start" | "inset-inline-end"
+        ) {
             out.errors.push(refusal_error(a, "inline-axis placement"));
             out.skip.push(i);
             continue;

@@ -1384,13 +1384,15 @@ pub fn style_marker(id: StyleId) -> (String, String) {
     (css_property(id), String::new())
 }
 
-/// The other side of a padding or margin pair (css.rs `inline_side`).
+/// The other side of a padding, margin or inset pair (css.rs `inline_side`).
 pub(crate) fn other_side(id: StyleId) -> Option<StyleId> {
     Some(match id {
         StyleId::PaddingLeft => StyleId::PaddingRight,
         StyleId::PaddingRight => StyleId::PaddingLeft,
         StyleId::MarginLeft => StyleId::MarginRight,
         StyleId::MarginRight => StyleId::MarginLeft,
+        StyleId::Left => StyleId::Right,
+        StyleId::Right => StyleId::Left,
         _ => return None,
     })
 }
@@ -1414,12 +1416,22 @@ pub(crate) fn unset_mirrors(
     let Some(theirs) = other_side(id).and_then(sheet) else {
         return Vec::new();
     };
-    let own = sheet(id).unwrap_or_else(|| "0px".into());
-    let left = matches!(id, StyleId::PaddingLeft | StyleId::MarginLeft);
+    let own = sheet(id).unwrap_or_else(|| {
+        if matches!(id, StyleId::Left | StyleId::Right) {
+            "auto".into()
+        } else {
+            "0px".into()
+        }
+    });
+    let left = matches!(
+        id,
+        StyleId::PaddingLeft | StyleId::MarginLeft | StyleId::Left
+    );
     let (start, end) = if left { (own, theirs) } else { (theirs, own) };
     let side = match id {
         StyleId::PaddingLeft | StyleId::PaddingRight => "padding",
-        _ => "margin",
+        StyleId::MarginLeft | StyleId::MarginRight => "margin",
+        _ => "inset",
     };
     [("start", start), ("end", end)]
         .into_iter()

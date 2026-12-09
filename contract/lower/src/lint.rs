@@ -287,10 +287,9 @@ const ARIA: &[&str] = &[
 ];
 
 /// The physical longhands for a CSS logical box property Contract does not
-/// admit (r37 t1 wrote `padding-block`): a block side, which is the top or
-/// the bottom with no `writing-mode`, and an inline side of `inset`, in a
-/// left-to-right flow. The inline sides of `padding` and `margin` are
-/// admitted (LLP 1001 §1).
+/// admit (r37 t1 wrote `padding-block`): block sides, which are top and bottom
+/// with no `writing-mode`. The inline sides of `padding`, `margin` and `inset`
+/// are admitted (LLP 1001 §1).
 fn logical(name: &str) -> Option<String> {
     let (base, rest) = ["padding", "margin", "inset"]
         .into_iter()
@@ -306,9 +305,6 @@ fn logical(name: &str) -> Option<String> {
         "-block" => format!("{} and {}", side("top"), side("bottom")),
         "-block-start" => side("top"),
         "-block-end" => side("bottom"),
-        "-inline" if base == "inset" => "`left` and `right` in a left-to-right flow".into(),
-        "-inline-start" if base == "inset" => "`left` in a left-to-right flow".into(),
-        "-inline-end" if base == "inset" => "`right` in a left-to-right flow".into(),
         _ => return None,
     })
 }

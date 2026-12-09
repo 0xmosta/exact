@@ -2392,10 +2392,11 @@ each interpolation part of one value that also holds text, outside parentheses
 a concatenation, a `fn` or a `derive` that returns one) is refused
 (`lower-css-shorthand`): write the longhands, each of which may be computed. A computed
 single value (`padding=pad`) is every side's.
-`padding-inline-start`, `padding-inline-end`, `margin-inline-start` and `margin-inline-end`
-are CSS's logical inline sides (LLP 1001 §1), and `padding-inline` and `margin-inline` take
-one or two of them, start then end. The start is the left under the node's own `direction:
-ltr` and the right under `rtl`, so one row reads right in both directions:
+`padding-inline-start`, `padding-inline-end`, `margin-inline-start`, `margin-inline-end`,
+`inset-inline-start` and `inset-inline-end` are CSS's logical inline sides (LLP 1001 §1),
+and `padding-inline`, `margin-inline` and `inset-inline` take one or two of them, start
+then end. The start is the left under the node's own `direction: ltr` and the right under
+`rtl`, so one row reads right in both directions:
 
 ```text
 row direction=(arabic ? "rtl" : "ltr") gap=12 padding-inline="16 8"
@@ -2405,18 +2406,20 @@ row direction=(arabic ? "rtl" : "ltr") gap=12 padding-inline="16 8"
 
 Left to right the row pads 16 at the left and 8 at the right, its icon first; right to
 left, 16 at the right, where its icon now is. On one node a pair's left and right are
-written either physically or logically: beside a logical side, `padding` and `margin` stand
-only where they give left and right one value, as one, two or three values do
-(`padding=4 padding-inline-start=12`), and `padding-left` beside `padding-inline-end` is
+written either physically or logically: beside a logical side, `padding`, `margin` and
+`inset` stand only where they give left and right one value, as one, two or three values do
+(`padding=4 padding-inline-start=12`, `inset=0 inset-inline-start=12`), and a physical
+side (`padding-left` beside `padding-inline-end`, `left` beside `inset-inline-end`) is
 refused (`lower-logical-sides`) across the node, its classes, a class choice's arms and
-`@media` rows; write `padding-inline-start` for the `padding-left`. Where two declarations
-write one side the later wins, as in CSS. Beside a logical side the later may not be
-`none`: CSS then gives the side the earlier value, which a plan cannot. `padding=8
-padding-inline-start=(on ? 16 : none)` is refused; write `(on ? 16 : 8)`. A logical side
-is refused where a text its value spells, in any arm, interpolation or `+` part, reads an
-edge's inset (`env(safe-area-inset-left)`, `var(--exact-keyboard-inset-bottom)`): write it on
-that edge. A string computed at run time is placed as CSS places it. The block forms
-(`padding-block`) are not admitted: write `padding-top` and `padding-bottom`.
+`@media` rows; write `padding-inline-start` for `padding-left` or `inset-inline-start` for
+`left`. Where two declarations write one side the later wins, as in CSS. Beside a logical
+side the later may not be `none`: CSS then gives the side the earlier value, which a plan
+cannot. `padding=8 padding-inline-start=(on ? 16 : none)` is refused; write `(on ? 16 : 8)`.
+A logical side is refused where a text its value spells, in any arm, interpolation or `+`
+part, reads an edge's inset (`env(safe-area-inset-left)`, `var(--exact-keyboard-inset-bottom)`):
+write it on that edge. A string computed at run time is placed as CSS places it. The block
+forms (`padding-block`, `margin-block`, `inset-block`) are not admitted: write
+`padding-top` and `padding-bottom`, `margin-top` and `margin-bottom`, or `top` and `bottom`.
 An empty or whitespace-only string explicitly clears a style row: it keeps the
 author's declaration without an own value (inherited on inherited rows, otherwise
 initial). For example, `background-color=dot` with `dot` `""` overrides class and

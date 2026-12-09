@@ -214,3 +214,153 @@ fn a_user_agent_side_yields_to_a_set_side_where_its_direction_places_it() {
     assert_eq!(cleared, [0.0, 40.0]);
     assert_eq!(cleared, indent("rtl", "", Some(StyleId::PaddingRight)));
 }
+
+#[test]
+fn inset_inline_sides_follow_direction_across_position_modes() {
+    let nodes = vec![
+        // 2: absolute start 10px in 400px CB
+        (
+            2,
+            1,
+            css_rows("position:absolute;top:0px;inset-inline-start:10px;width:40px;height:20px"),
+        ),
+        // 3: absolute end 15px
+        (
+            3,
+            1,
+            css_rows("position:absolute;top:20px;inset-inline-end:15px;width:40px;height:20px"),
+        ),
+        // 4: absolute shorthand 2-value stretching width
+        (
+            4,
+            1,
+            css_rows("position:absolute;top:40px;inset-inline:10px 30px;height:20px"),
+        ),
+        // 5: absolute shorthand 1-value with negative & percentage
+        (
+            5,
+            1,
+            css_rows("position:absolute;top:60px;inset-inline-start:10%;width:40px;height:20px"),
+        ),
+        // 6: own direction overrides containing block direction (CSS Logical Properties 1 §4.3)
+        (
+            6,
+            1,
+            css_rows("direction:ltr;position:absolute;top:80px;inset-inline-start:10px;width:40px;height:20px"),
+        ),
+        // 7: symmetric `inset` overridden by `inset-inline-start`
+        (
+            7,
+            1,
+            css_rows("position:absolute;inset:0px;inset-inline-start:25px;height:20px"),
+        ),
+        // 8: relative inset-inline-start (moves +12 LTR, -12 RTL from static position)
+        (
+            8,
+            1,
+            css_rows("position:relative;inset-inline-start:12px;width:40px;height:20px"),
+        ),
+        // 9: negative inset-inline-end
+        (
+            9,
+            1,
+            css_rows("position:absolute;top:100px;inset-inline-end:-8px;width:40px;height:20px"),
+        ),
+        // 10: fixed inset-inline-start
+        (
+            10,
+            1,
+            css_rows("position:fixed;top:0px;inset-inline-start:14px;width:40px;height:20px"),
+        ),
+        // 11: top-layer popover inset-inline-start (`viewport_origin` in `block_placement`)
+        (
+            11,
+            1,
+            css_rows("top:0px;inset-inline-start:14px;width:40px;height:20px"),
+        ),
+    ];
+    let mut k = lay_out_with(
+        props(&css_rows(
+            "direction:ltr;position:relative;width:400px;height:200px",
+        )),
+        nodes,
+        &[],
+        &[],
+    );
+    k.apply(
+        0,
+        2,
+        &[Op::SetProp {
+            id: 11,
+            prop: PropId::Popover,
+            value: "auto".into(),
+        }],
+    )
+    .unwrap();
+    k.compute_layout(1, Offer::definite(800.0, 600.0)).unwrap();
+    let rel = |k: &Kernel, id| {
+        let o = k.node(1).unwrap().frame;
+        let f = k.node(id).unwrap().frame;
+        [f.x - o.x, f.width]
+    };
+    assert_eq!(rel(&k, 2), [10.0, 40.0]);
+    assert_eq!(rel(&k, 3), [345.0, 40.0]);
+    assert_eq!(rel(&k, 4), [10.0, 360.0]);
+    assert_eq!(rel(&k, 5), [40.0, 40.0]);
+    assert_eq!(rel(&k, 6), [10.0, 40.0]);
+    assert_eq!(rel(&k, 7), [25.0, 375.0]);
+    assert_eq!(rel(&k, 8), [12.0, 40.0]);
+    assert_eq!(rel(&k, 9), [368.0, 40.0]);
+    assert_eq!(k.node(10).unwrap().frame.x, 14.0);
+    assert_eq!(k.viewport_origin(11, (800.0, 600.0)), Some((14.0, 0.0)));
+    assert_eq!(
+        k.node(2).unwrap().style.rare.inset_inline_sides,
+        InlineSides::Logical
+    );
+
+    // Flip ancestor `direction` to `rtl` without rewriting any child row!
+    let written = k.node(2).unwrap().style.clone();
+    k.apply(
+        0,
+        3,
+        &[Op::SetStyle {
+            id: 1,
+            patch: Box::new(props(&css_rows("direction:rtl"))),
+        }],
+    )
+    .unwrap();
+    k.compute_layout(1, Offer::definite(800.0, 600.0)).unwrap();
+    assert_eq!(rel(&k, 2), [350.0, 40.0]);
+    assert_eq!(rel(&k, 3), [15.0, 40.0]);
+    assert_eq!(rel(&k, 4), [30.0, 360.0]);
+    assert_eq!(rel(&k, 5), [320.0, 40.0]);
+    assert_eq!(rel(&k, 6), [10.0, 40.0], "own direction:ltr stays on left");
+    assert_eq!(rel(&k, 7), [0.0, 375.0]);
+    assert_eq!(rel(&k, 8), [348.0, 40.0]);
+    assert_eq!(rel(&k, 9), [-8.0, 40.0]);
+    assert_eq!(k.node(10).unwrap().frame.x, 746.0);
+    assert_eq!(k.viewport_origin(11, (800.0, 600.0)), Some((746.0, 0.0)));
+    assert!(*k.node(2).unwrap().style == written);
+
+    // Sticky inset-inline-start maps to left under LTR and right under RTL.
+    let sticky_insets = |dir: &str| {
+        let k = lay_out_with(
+            props(&css_rows(&format!(
+                "direction:{dir};overflow:scroll;width:200px;height:60px"
+            ))),
+            vec![
+                (2, 1, css_rows("width:600px;height:40px")),
+                (
+                    3,
+                    2,
+                    css_rows("position:sticky;inset-inline-start:12px;width:40px;height:40px"),
+                ),
+            ],
+            &[],
+            &[],
+        );
+        k.sticky_constraint(k.node(3).unwrap().key).unwrap().insets
+    };
+    assert_eq!(sticky_insets("ltr"), [None, None, None, Some(12.0)]);
+    assert_eq!(sticky_insets("rtl"), [None, Some(12.0), None, None]);
+}

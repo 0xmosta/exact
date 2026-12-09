@@ -818,3 +818,71 @@ component App
     );
     assert!(access_has(&mut p, "keyed"));
 }
+
+#[test]
+fn inset_inline_places_and_hit_tests_by_direction() {
+    let source = r##"component App
+  state rtl = false
+  state hits = 0
+  action flip
+    rtl = not rtl
+  action hit
+    hits = hits + 1
+  view
+    main width=400 height=200
+      button "Flip" press=flip testId="flip"
+      text `${hits}` testId="hits"
+      view testId="stage" direction=(rtl ? "rtl" : "ltr") position="relative" width=400 height=100
+        button "Go" press=hit testId="btn" position="absolute" top=0 inset-inline-start=10 width=60 height=40
+        view testId="stretch" position="absolute" top=50 inset-inline="10 30" height=20
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (400., 200.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    let _ = p.frame();
+    let rel_x = |p: &mut Presenter<()>, name: &str| {
+        let sid = id(p, "stage");
+        let bid = id(p, name);
+        let s = p.box_of(sid).unwrap().rect;
+        let b = p.box_of(bid).unwrap().rect;
+        (b.0 - s.0, b.2)
+    };
+    assert_eq!(rel_x(&mut p, "btn"), (10., 60.));
+    assert_eq!(rel_x(&mut p, "stretch"), (10., 360.));
+
+    // Flip direction to RTL: button moves to right edge (x = 330) and hit-tests there.
+    let flip_id = id(&p, "flip");
+    let (fx, fy) = p.box_of(flip_id).unwrap().center();
+    p.pointer_down(fx, fy, 10.).unwrap();
+    p.pointer_up(fx, fy, 11.).unwrap();
+    let _ = p.frame();
+    assert_eq!(rel_x(&mut p, "btn"), (330., 60.));
+    assert_eq!(rel_x(&mut p, "stretch"), (30., 360.));
+
+    // Clicking the old LTR position misses; clicking the placed RTL position hits!
+    let stage_id = id(&p, "stage");
+    let stage = p.box_of(stage_id).unwrap().rect;
+    p.pointer_down(stage.0 + 30., stage.1 + 20., 20.).unwrap();
+    p.pointer_up(stage.0 + 30., stage.1 + 20., 21.).unwrap();
+    let hits = |p: &Presenter<()>| {
+        p.host()
+            .kernel()
+            .node(id(p, "hits"))
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(hits(&p), "0", "old LTR spot misses under RTL");
+    p.pointer_down(stage.0 + 360., stage.1 + 20., 30.).unwrap();
+    p.pointer_up(stage.0 + 360., stage.1 + 20., 31.).unwrap();
+    assert_eq!(hits(&p), "1", "placed RTL spot takes click");
+}

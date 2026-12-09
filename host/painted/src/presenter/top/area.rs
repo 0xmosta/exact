@@ -53,4 +53,27 @@ mod tests {
             (220., 150.)
         );
     }
+
+    #[test]
+    fn placed_logical_inset_moves_to_right_under_rtl() {
+        let mut s = StyleProps::default();
+        for (id, v) in [
+            (exact_kernel::StyleId::InsetInlineSides, "logical"),
+            (exact_kernel::StyleId::Left, "40px"),
+        ] {
+            s.set_dynamic(id, &exact_kernel::StyleValue::Text(v.into()))
+                .unwrap();
+            s.written.set(id);
+        }
+        let mut ltr = s.clone();
+        ltr.place_sides(exact_kernel::Direction::Ltr);
+        assert_eq!(
+            inset_point(&ltr, &Env::default(), (300., 200.)),
+            Some((40., 0.))
+        );
+        let mut rtl = s;
+        rtl.place_sides(exact_kernel::Direction::Rtl);
+        assert_eq!(inset_point(&rtl, &Env::default(), (300., 200.)), None);
+        assert_eq!(rtl.right, Dimension::Points(40.));
+    }
 }

@@ -633,7 +633,12 @@ pub(crate) fn css_text_in(
             // boundary's tuple (LLP 1121 D7): nothing to write, none skipped (F30).
             (StyleId::RotateAxis | StyleId::TranslateZ | StyleId::TranslatePercent, _) => {}
             // Which names a pair's sides take (`inline_side`): no declaration.
-            (StyleId::PaddingInlineSides | StyleId::MarginInlineSides, _) => {}
+            (
+                StyleId::PaddingInlineSides
+                | StyleId::MarginInlineSides
+                | StyleId::InsetInlineSides,
+                _,
+            ) => {}
             (StyleId::Mode, _) => {}
             // @ref LLP 1123 D17 — a form the browser has no counterpart for: nothing is
             // written, and the build warns for one set to anything but its initial value,
@@ -945,24 +950,26 @@ fn side_or_property(out: &mut String, style: &StyleProps, id: StyleId) {
     }
 }
 
-/// A padding or margin side as CSS's logical property where its pair names
-/// the inline start and end (`StyleProps::inline_relative`: its author wrote
-/// it so, or wrote neither side and the platform's sheet set them), which the
-/// browser places by the element's direction as the kernel does.
+/// A padding, margin or inset side as CSS's logical property where its pair
+/// names the inline start and end (`StyleProps::inline_relative`: its author
+/// wrote it so, or wrote neither side and the platform's sheet set them),
+/// which the browser places by the element's direction as the kernel does.
 pub fn inline_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
     Pair::of(id).filter(|p| style.inline_relative(*p))?;
     Some(logical_side(id))
 }
 
-/// The logical property that names padding or margin side `id`, a pair's
-/// left or right row, as the inline start or end.
+/// The logical property that names padding, margin or inset side `id`, a
+/// pair's left or right row, as the inline start or end.
 pub fn logical_side(id: StyleId) -> &'static str {
     debug_assert!(Pair::of(id).is_some(), "{id:?} is no side of a pair");
     match id {
         StyleId::PaddingLeft => "padding-inline-start",
         StyleId::PaddingRight => "padding-inline-end",
         StyleId::MarginLeft => "margin-inline-start",
-        _ => "margin-inline-end",
+        StyleId::MarginRight => "margin-inline-end",
+        StyleId::Left => "inset-inline-start",
+        _ => "inset-inline-end",
     }
 }
 
