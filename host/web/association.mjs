@@ -142,9 +142,9 @@ export function elsewhereFiles(app, { callbacks = [], passkeys = [], webManifest
 }
 
 const formatClaim = (c) => {
-  const prefixes = c.pathPrefixes ?? (c.scope ? [c.scope] : []), exact = c.paths ?? [];
-  if (prefixes.length === 1 && !exact.length) return `${c.host}${prefixes[0] === '/' ? '' : prefixes[0]}`;
-  return `${c.host} (${[...prefixes, ...exact].join(', ')})`;
+  const prefixes = c.pathPrefixes ?? (c.scope ? [c.scope] : []), exact = c.paths ?? [], patterns = c.pathAdvancedPatterns ?? [];
+  if (prefixes.length === 1 && !exact.length && !patterns.length) return `${c.host}${prefixes[0] === '/' ? '' : prefixes[0]}`;
+  return `${c.host} (${[...prefixes, ...exact, ...patterns].join(', ')})`;
 };
 
 /** Writes the deployed origin's link and credential files into `root` and returns the build's lines:

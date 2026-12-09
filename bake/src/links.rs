@@ -2,6 +2,7 @@
 use serde_json::{json, Map, Value};
 
 type LinkScope = (String, Vec<String>, Vec<String>);
+type AndroidAppLink = (String, Vec<String>, Vec<String>, Vec<String>);
 
 fn sorted_strings(value: Option<&Value>) -> Vec<String> {
     let mut items: Vec<String> = value
@@ -40,7 +41,7 @@ fn canonical_link_scopes(json: &Value) -> Option<Vec<LinkScope>> {
 }
 
 fn canonical_android_app_links(json: &Value) -> Vec<Value> {
-    let mut entries: Vec<LinkScope> = json
+    let mut entries: Vec<AndroidAppLink> = json
         .pointer("/host/android/appLinks")
         .and_then(Value::as_array)
         .into_iter()
@@ -49,14 +50,22 @@ fn canonical_android_app_links(json: &Value) -> Vec<Value> {
             let host = entry.get("host")?.as_str()?.trim().to_ascii_lowercase();
             let prefixes = sorted_strings(entry.get("pathPrefixes"));
             let paths = sorted_strings(entry.get("paths"));
-            Some((host, prefixes, paths))
+            let patterns = sorted_strings(entry.get("pathAdvancedPatterns"));
+            Some((host, prefixes, paths, patterns))
         })
         .collect();
     entries.sort();
     entries
         .into_iter()
-        .map(|(host, prefixes, paths)| {
-            json!({ "host": host, "pathPrefixes": prefixes, "paths": paths })
+        .map(|(host, prefixes, paths, patterns)| {
+            let mut obj = Map::new();
+            obj.insert("host".into(), json!(host));
+            obj.insert("pathPrefixes".into(), json!(prefixes));
+            obj.insert("paths".into(), json!(paths));
+            if !patterns.is_empty() {
+                obj.insert("pathAdvancedPatterns".into(), json!(patterns));
+            }
+            Value::Object(obj)
         })
         .collect()
 }

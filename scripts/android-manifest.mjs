@@ -749,17 +749,21 @@ export function withAppLinks(fragment, filters = []) {
   if (!filters.length) return fragment;
   const group = (allow, data) => [`                <uri-relative-filter-group${allow ? '' : ' android:allow="false"'}>`, `                    <data ${data} />`, '                </uri-relative-filter-group>'];
   const pathData = (p) => p.endsWith(EXACT_PATHS) ? `android:pathPrefix="${escape(p)}"` : `android:path="${escape(p)}"`;
-  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], exclude, allow, allowPrefixes = [], allowPaths = [] }) => {
+  // Android's XML resource parser unescapes backslashes before PatternMatcher reads the pattern (Android, "<data>").
+  const patternAttr = (p) => `android:pathAdvancedPattern="${escape(p.replaceAll('\\', '\\\\'))}"`;
+  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], pathAdvancedPatterns = [], exclude, allow, allowPrefixes = [], allowPaths = [], allowAdvancedPatterns = [] }) => {
     const outer = [
       ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
       ...pathPrefixes.map((p) => `                <data android:pathPrefix="${escape(p)}" />`),
       ...paths.map((p) => `                <data android:path="${escape(p)}" />`),
+      ...pathAdvancedPatterns.map((p) => `                <data ${patternAttr(p)} />`),
     ];
     const groups = exclude.length ? [
       ...exclude.flatMap((p) => group(false, pathData(p))),
       ...(allow ? group(true, `android:pathPrefix="${escape(allow)}"`) : []),
       ...allowPrefixes.flatMap((p) => group(true, `android:pathPrefix="${escape(p)}"`)),
       ...allowPaths.flatMap((p) => group(true, `android:path="${escape(p)}"`)),
+      ...allowAdvancedPatterns.flatMap((p) => group(true, patternAttr(p))),
     ] : [];
     return [
       '            <intent-filter android:autoVerify="true">',

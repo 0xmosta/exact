@@ -1027,9 +1027,16 @@ while leaving `/` in the browser), use either:
 - **Raw Android `host.android.appLinks`**, the Android counterpart of
   `host.ios.associatedDomains` for hosts outside `handle_links: "preferred"` (for
   example when an external website serves its own `apple-app-site-association`
-  and `assetlinks.json`): an array of `{ "host", "pathPrefixes"?, "paths"? }`
-  with concrete hostnames and origin-relative paths. Refused beside
-  `"not-preferred"` or for any host `handle_links: "preferred"` already claims.
+  and `assetlinks.json`): an array of
+  `{ "host", "pathPrefixes"?, "paths"?, "pathAdvancedPatterns"? }`
+  with concrete hostnames and origin-relative paths. `pathAdvancedPatterns`
+  accepts Android `PATTERN_ADVANCED_GLOB` expressions (API 26+, emitted as
+  `android:pathAdvancedPattern` with XML backslash escaping applied) for routes
+  with dynamic segments such as `/accounts/[^/]+/projects/[^/]+/builds/[^/]+`.
+  Note that Android's `PATTERN_ADVANCED_GLOB` matcher is greedy without
+  backtracking (for example, write `/files/[^/.]+\.pdf` rather than
+  `/files/[^/]+\.pdf`). Refused beside `"not-preferred"` or for any host
+  `handle_links: "preferred"` already claims.
 - **Android `host.android.webCredentials`**, the Android counterpart of
   `webcredentials:<host>` in `host.ios.associatedDomains` for sharing saved
   passwords with Google Password Manager: an array of concrete bare hostnames.
