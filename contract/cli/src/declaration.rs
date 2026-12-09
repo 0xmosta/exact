@@ -17,7 +17,7 @@ mod json;
 pub(crate) mod origin;
 mod permissions;
 
-pub(crate) use json::{agent_shapes, agent_value_fits};
+pub(crate) use json::{agent_shapes_with_inputs, agent_value_fits};
 use json::{is_json, json_holds};
 
 /// A refusal: its id and message; the caller adds the `use`'s span.

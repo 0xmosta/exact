@@ -354,6 +354,7 @@ mod tab_accessory;
 mod tab_panel_children;
 mod tables;
 mod target_names;
+mod test_cache;
 mod tests_decl;
 mod tests_layout;
 mod tests_name;

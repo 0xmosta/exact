@@ -79,8 +79,9 @@ pub use properties::{
     check_suggestions_path, check_test_substitutes, properties, property_program,
     resolve_properties_path, resolve_test_states_path, tests, tests_with_defaults,
 };
+pub mod test_cache;
 mod tests_json;
-pub use tests_json::{authored_json, tests_json};
+pub use tests_json::{authored_json, properties_json, test_json, tests_json};
 pub mod forma_gen;
 pub mod forma_levels;
 pub mod forma_params;
