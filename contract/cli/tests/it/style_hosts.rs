@@ -156,17 +156,15 @@ component App
 }
 
 #[test]
-fn box_transform_reports_style_undrawn_for_android_only() {
+fn box_transform_draws_on_every_graphical_host() {
     let view = r#"component App
   view
     column
       box transform="skewX(-3deg) scaleY(1.06)" width=100 height=40
       box scale=2 transform="translate(0px, 25px)" width=100 height=40
-      box transform="skewX(-3deg) scaleY(106%)" width=100 height=40
       box transform="skewX(10deg)" width=100 height=40
         @media (min-width: 600px)
           transform="skewX(-3deg)"
-      box transform="translate(0px, 25px) scale(0.8)" width=100 height=40
       box transform="none" width=100 height=40
       svg width=20 height=20
         rect width=10 height=10 transform="skewX(-3deg)"
@@ -174,38 +172,8 @@ fn box_transform_reports_style_undrawn_for_android_only() {
     assert_eq!(
         undrawn(&app(
             "transform-drawn",
-            "\"web\": {}, \"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}",
+            "\"web\": {}, \"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}",
             view
-        )),
-        Vec::<String>::new()
-    );
-    let messages = undrawn(&app(
-        "transform-native",
-        "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
-        view,
-    ));
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    let msg = &messages[0];
-    assert!(
-        msg.starts_with("`transform` is not drawn on ")
-            && msg.contains("expo/exact#3322")
-            && msg.contains("set 5 times, the first at line 4")
-            && msg.contains("`contract vocab transform`"),
-        "{msg}"
-    );
-    assert!(msg.contains("android"), "missing android in {msg}");
-    // Apple, desktop painted and web hosts draw it (macOS best-effort, not refused).
-    for host in ["ios", "tvos", "macos", "linux", "windows", "host.web"] {
-        assert!(!msg.contains(host), "unexpected {host} in {msg}");
-    }
-    // Rewritten-only box transforms (including beside `@media scale` or `@media transform="none"`)
-    // lower to individual rows and emit no warning.
-    let rewritten = "component App\n  view\n    column\n      box transform=\"translate(0px, 25px) scale(0.8)\" width=100 height=40\n      box transform=\"translate(0px, 25px)\" width=100 height=40\n        @media (min-width: 600px)\n          scale=2\n      box transform=\"translateY(50%)\" width=100 height=40\n        @media (min-width: 600px)\n          transform=\"none\"\n";
-    assert_eq!(
-        undrawn(&app(
-            "transform-rewritten",
-            "\"ios\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}",
-            rewritten,
         )),
         Vec::<String>::new()
     );

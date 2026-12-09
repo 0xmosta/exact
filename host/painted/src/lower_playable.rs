@@ -44,6 +44,50 @@ pub(super) fn playable(
     {
         return false;
     }
+    // The reader turns and scales a layer along the screen's axes: by what it
+    // plays, and by every active or resting `rotate` and `scale` of the node
+    // under a played move (all three share `LOWER_TRANSFORM` / `LAYER_BASE`).
+    // CSS turns and scales it along the axes of the boxes around it (CSS
+    // Transforms 1 §6). A move alone the layer's matrix carries. A played
+    // scale counts as uneven: its tracks are not read here.
+    let node = node_u64(n.key);
+    let has_track = |prop: Property| {
+        engine.is_active(node, prop)
+            || engine.transition_ends(node, prop).is_some()
+            || engine
+                .animation_plays(node)
+                .iter()
+                .any(|p| p.animation.keyframes.properties().contains(&prop))
+    };
+    let scales = props.contains(&Property::Scale) || (turns && has_track(Property::Scale));
+    let rotates = props.contains(&Property::Rotate) || (turns && has_track(Property::Rotate));
+    let spins = scales
+        || rotates
+        || turns
+            && (s.rotate != 0.0
+                || s.scale.x != 1.0
+                || s.scale.y != 1.0
+                || engine
+                    .value(node, Property::Rotate)
+                    .is_some_and(|v| v.x != 0.0)
+                || engine
+                    .value(node, Property::Scale)
+                    .is_some_and(|v| v.x != 1.0 || v.y != 1.0));
+    let stretches = scales
+        || turns
+            && (s.scale.x != s.scale.y
+                || engine
+                    .value(node, Property::Scale)
+                    .is_some_and(|v| v.x != v.y));
+    if spins
+        && match ancestor_shape(kernel, n) {
+            Shape::Upright => false,
+            Shape::Turned => stretches,
+            Shape::Other => true,
+        }
+    {
+        return false;
+    }
     if svg {
         // The scene keeps an animated element's transform in parts about its
         // origin; a non-scaling stroke would scale, a clip or effect would not
@@ -88,6 +132,76 @@ pub(super) fn playable(
         return true;
     }
     !props.contains(&Property::R)
+}
+
+/// How a box's `rotate`, `scale` and `transform` list map the plane, for the
+/// reader's turn and scale of a layer inside it, which it applies along the
+/// screen's axes. Ordered from what keeps the most to what keeps the least.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shape {
+    /// A move and an even scale (a half turn included): a turn and a scale
+    /// inside it land as CSS composes them.
+    Upright,
+    /// A turn besides: an even scale and a turn inside it land, an uneven
+    /// scale stretches along the screen's axes, not the box's.
+    Turned,
+    /// A shear, a reflection, an uneven scale or no inverse: neither lands.
+    Other,
+}
+
+/// The least a box keeps of its `rotate` and `scale`, and of its list,
+/// each taken alone. A box whose `translate`, `rotate` or `scale` the reader
+/// plays records only its list around what it holds (`Presented::unplayed`),
+/// so the two must not cancel: under `scale="2 1"` and `scaleX(0.5)` the
+/// recorded matrix is the uneven list alone.
+fn shape(style: &exact_kernel::StyleProps) -> Shape {
+    use exact_kernel::svg::transform::{mul_f64, TransformFn};
+    let own = mul_f64(
+        TransformFn::Rotate(style.rotate, 0.0, 0.0).matrix_f64(),
+        TransformFn::Scale(style.scale.x, style.scale.y).matrix_f64(),
+    );
+    let list = (!style.transform.0.is_empty()).then(|| style.transform.matrix_f64());
+    let shape = |[a, b, c, d, ..]: [f64; 6]| {
+        let size = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
+        let near = |x: f64, y: f64| (x - y).abs() <= 1e-9 * size;
+        if !(size > 0.0 && size.is_finite() && near(a, d) && near(b, -c)) {
+            Shape::Other
+        } else if near(b, 0.0) {
+            Shape::Upright
+        } else {
+            Shape::Turned
+        }
+    };
+    list.map_or(shape(own), |list| shape(own).max(shape(list)))
+}
+
+fn ancestor_shape(kernel: &exact_kernel::Kernel, n: &exact_kernel::NodeRef<'_>) -> Shape {
+    ancestors(kernel, n)
+        .filter(|a| !a.node_type.is_svg_element())
+        .map(|a| shape(a.style))
+        .max()
+        .unwrap_or(Shape::Upright)
+}
+
+/// Active `rotate` or `scale` transitions on `n` that keep a held `translate`
+/// play off the reader under a non-upright ancestor until they finish.
+pub(super) fn awaited_transform<'k>(
+    kernel: &'k exact_kernel::Kernel,
+    engine: &'k exact_motion::Engine,
+    n: &exact_kernel::NodeRef<'k>,
+) -> impl Iterator<Item = (u64, Property)> + 'k {
+    let own = node_u64(n.key);
+    let shape = ancestor_shape(kernel, n);
+    let watch_rotate =
+        shape == Shape::Other && engine.transition_ends(own, Property::Rotate).is_some();
+    let watch_scale =
+        shape != Shape::Upright && engine.transition_ends(own, Property::Scale).is_some();
+    [
+        watch_rotate.then_some((own, Property::Rotate)),
+        watch_scale.then_some((own, Property::Scale)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Whether a box around `n` draws it where the Canvas recorder opens no

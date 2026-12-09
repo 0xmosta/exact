@@ -496,30 +496,12 @@ impl Kernel {
         Some(item)
     }
 
-    /// Whether a descendant can transform scrollable overflow. Box transform lists
-    /// count when the host draws them.
-    pub fn has_scroll_transform_descendant(&self, key: NodeKey, box_transform: bool) -> bool {
+    /// Whether a descendant can transform scrollable overflow: a `translate`,
+    /// `rotate`, `scale` or box `transform` list.
+    pub fn has_scroll_transform_descendant(&self, key: NodeKey) -> bool {
         self.has_matching_descendant(key, self.arena.translated_or_rotated.iter())
-            || if box_transform {
-                self.has_matching_descendant(key, self.arena.scaled.iter())
-            } else {
-                self.has_scaled_descendant(key)
-            }
+            || self.has_matching_descendant(key, self.arena.scaled.iter())
     }
-    pub(crate) fn has_matching_scaled_descendant(
-        &self,
-        key: NodeKey,
-        matches: impl Fn(&crate::StyleProps) -> bool,
-    ) -> bool {
-        self.has_matching_descendant(
-            key,
-            self.arena
-                .scaled
-                .iter()
-                .filter(|&slot| matches(self.arena.style(slot))),
-        )
-    }
-
     fn has_matching_descendant(&self, key: NodeKey, mut slots: impl Iterator<Item = u32>) -> bool {
         slots.any(|slot| {
             let mut parent = self.arena.parent(slot);

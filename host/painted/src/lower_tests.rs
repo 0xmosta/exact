@@ -489,6 +489,160 @@ fn a_press_scale_keeps_its_nodes_transform_from_the_reader() {
     }
 }
 
+/// The reader turns and scales a layer along the screen's axes. Inside a box
+/// whose `transform` shears, reflects or scales unevenly, a node's turns and
+/// scales stay with the engine; inside one that turns, so does a scale, which
+/// may be uneven. Fades, a move of an upright node, and whatever lands as CSS
+/// composes it go to the reader. A list of `translate`, `rotate` and `scale`
+/// alone is written to those rows, which count the same. A box's own
+/// `rotate` and `scale` and its list are judged apart: a box the reader
+/// moves records only its list around what it holds.
+#[test]
+fn a_shape_changing_transform_keeps_the_turns_inside_it_from_the_reader() {
+    let lowered = |around: &str, keyframes: &str, own: &str| {
+        let source = format!(
+            r#"keyframes fade
+  from opacity=0.2
+  to opacity=1
+keyframes grow
+  from scale=0.5
+  to scale=1
+keyframes spin
+  from rotate="0deg"
+  to rotate="90deg"
+keyframes slide
+  from translate="0px 0px"
+  to translate="20px 0px"
+component App
+  view
+    box {around}
+      box testId="t" width=40 height=40{own} animation="{keyframes} 1s linear both"
+"#
+        );
+        let (mut h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            300.,
+            300.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        h.pin_lowering(true);
+        let key = h.kernel().find_by_test_id("t")[0];
+        let mut sync = MotionSync::default();
+        h.kernel().motion_sync_node(key, &mut sync);
+        h.lower_eligibility(&sync);
+        h.lowered_mask(key)
+    };
+    for (list, keyframes, own, mask) in [
+        ("skewX(20deg)", "grow", "", 0),
+        ("skewX(20deg)", "spin", "", 0),
+        ("matrix(2, 0, 0, 1, 0, 0)", "grow", "", 0),
+        ("scale(2, 1)", "grow", "", 0),
+        ("scaleX(-1)", "spin", "", 0),
+        ("skewX(20deg)", "slide", " rotate=\"10deg\"", 0),
+        ("skewX(20deg)", "slide", "", LOWER_TRANSFORM),
+        ("skewX(20deg)", "fade", "", LOWER_OPACITY),
+        ("matrix(0, 1, -1, 0, 0, 0)", "grow", "", 0),
+        ("matrix(0, 2, -2, 0, 5, 0)", "spin", "", LOWER_TRANSFORM),
+        ("rotate(30deg) scale(2)", "grow", "", 0),
+        ("rotate(30deg) scale(2)", "spin", "", LOWER_TRANSFORM),
+        ("rotate(30deg)", "slide", " scale=\"2 1\"", 0),
+        ("rotate(30deg)", "slide", " scale=2", LOWER_TRANSFORM),
+        ("matrix(-2, 0, 0, -2, 0, 0)", "grow", "", LOWER_TRANSFORM),
+        ("translate(10px, 5px)", "grow", "", LOWER_TRANSFORM),
+    ] {
+        let around = format!(r#"transform="{list}""#);
+        assert_eq!(
+            lowered(&around, keyframes, own),
+            mask,
+            "{list} {keyframes}{own}"
+        );
+    }
+    for (around, keyframes) in [
+        (r#"scale="2 1" transform="scaleX(0.5)""#, "spin"),
+        (r#"rotate="-30deg" transform="rotate(30deg)""#, "grow"),
+    ] {
+        assert_eq!(lowered(around, keyframes, ""), 0, "{around} {keyframes}");
+    }
+}
+
+/// Under a non-upright parent, transform transitions on one child are decided
+/// together: transitioning `translate` and `rotate` (90deg -> 0deg) under
+/// `skewX(45deg)` must not hand `translate` to a reader transform layer while
+/// the engine supplies the 45deg midpoint rotation.
+#[test]
+fn transitions_on_one_child_under_shear_stay_with_the_engine_together() {
+    let run = |around: &str, extra: &str| {
+        let source = format!(
+            r#"component App
+  state moved = false
+  action go
+    moved = true
+  view
+    box {around}
+      box testId="t" width=40 height=40 translate=(moved ? "40px 0px" : "0px 0px") {extra} transition="translate 1s linear, rotate 1s linear, scale 1s linear, opacity 1s linear"
+      button testId="go" press=go
+        text "Go"
+"#
+        );
+        let (mut h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            300.,
+            300.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        h.pin_lowering(true);
+        let go_key = h.kernel().find_by_test_id("go")[0];
+        let go_id = h.kernel().node_by_key(go_key).unwrap().id;
+        assert!(h
+            .dispatch_at(go_id, exact_runner::Event::Press, 0.)
+            .is_none());
+        let _ = h.tick_effects(500.);
+        let key = h.kernel().find_by_test_id("t")[0];
+        (
+            h.lowered_mask(key),
+            h.presented(h.kernel().node_by_key(key).unwrap().id).rotate,
+        )
+    };
+    // Astra #3: translate 0->40px and rotate 90->0deg under skewX(45deg) stay with Exact.
+    let (mask, rot) = run(
+        r#"transform="skewX(45deg)""#,
+        r#"rotate=(moved ? "0deg" : "90deg")"#,
+    );
+    assert_eq!(
+        mask, 0,
+        "reader must not own transform layer while rotate transitions under shear"
+    );
+    assert!(
+        (rot - 45.0).abs() < 1.0,
+        "engine supplies midpoint rotation: {rot}"
+    );
+
+    // Opacity can still lower alongside engine-sampled translate+rotate under shear.
+    let (mask_fade, _) = run(
+        r#"transform="skewX(45deg)""#,
+        r#"rotate=(moved ? "0deg" : "90deg") opacity=(moved ? 1 : 0.2)"#,
+    );
+    assert_eq!(mask_fade, LOWER_OPACITY);
+
+    // Under rotate(30deg): translate+scale stays off reader, while translate+rotate lowers.
+    let (mask_scale, _) = run(
+        r#"transform="rotate(30deg)""#,
+        r#"scale=(moved ? "1 1" : "2 1")"#,
+    );
+    assert_eq!(mask_scale, 0);
+    let (mask_rot, _) = run(
+        r#"transform="rotate(30deg)""#,
+        r#"rotate=(moved ? "0deg" : "90deg")"#,
+    );
+    assert_eq!(mask_rot, LOWER_TRANSFORM);
+}
+
 /// A symbol's effect multiplies its opacity or its scale where the painter
 /// draws it (LLP 1077 D12): keyframes of what it multiplies stay with the
 /// engine, and those of anything else go to the reader.

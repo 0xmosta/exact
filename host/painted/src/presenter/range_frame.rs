@@ -16,7 +16,6 @@ use std::rc::Rc;
 #[derive(Debug)]
 struct ScrollState {
     viewport_width: f32,
-    box_transform: bool,
     presented_gen: u64,
     safe_area_gen: u64,
     collections_epoch: Option<u64>,
@@ -52,7 +51,6 @@ impl Default for ScrollState {
     fn default() -> Self {
         Self {
             viewport_width: 0.,
-            box_transform: false,
             presented_gen: u64::MAX,
             safe_area_gen: u64::MAX,
             collections_epoch: None,
@@ -392,14 +390,10 @@ fn resolve_scroll_bounds(
         };
         let mut shown = match state.presented.get(&id).copied() {
             Some(mut cached) => {
-                cached.transform = if state.box_transform {
-                    Presented::box_transform(n.node_type, n.style)
-                } else {
-                    None
-                };
+                cached.transform = Presented::box_transform(n.node_type, n.style);
                 cached
             }
-            None => Presented::from_node_with(&n, state.box_transform),
+            None => Presented::from_node(&n),
         };
         shown.scroll = state.scroll_claims.get(&n.key).copied();
         shown
@@ -410,7 +404,6 @@ fn resolve_scroll_bounds(
         collection_max,
         &presented,
         &state.transformed_presented,
-        state.box_transform,
     )
 }
 
@@ -481,7 +474,6 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn sync_scroll_state(&self) {
         let mut state = self.ranges.scroll.borrow_mut();
         state.viewport_width = self.viewport.0;
-        state.box_transform = self.host.box_transform_enabled();
         #[cfg(windows)]
         {
             state.windows_ink = self.brush.backend() == "ink";

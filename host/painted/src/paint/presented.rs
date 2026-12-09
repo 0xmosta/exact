@@ -87,13 +87,13 @@ impl Presented {
         extension: [0.0; 4],
     };
 
-    /// The box's `transform` row as a matrix and carried singularity; `None` when unset,
-    /// on an SVG child element, or on Android (split to its own lane).
+    /// The box's `transform` row as a matrix and carried singularity; `None` when unset or
+    /// on an SVG child element, whose list is its scene's.
     pub(crate) fn box_transform(
         node_type: exact_kernel::NodeType,
         s: &StyleProps,
     ) -> Option<exact_kernel::svg::transform::BoxTransform> {
-        if cfg!(target_os = "android") || node_type.is_svg_element() || s.transform.0.is_empty() {
+        if node_type.is_svg_element() || s.transform.0.is_empty() {
             return None;
         }
         let matrix = s.transform.matrix_f64();
@@ -105,18 +105,6 @@ impl Presented {
     /// The committed style's values for `node` (excluding box `transform` on SVG elements).
     pub fn from_node(node: &exact_kernel::NodeRef<'_>) -> Presented {
         Self::from_style_for(node.node_type, node.style)
-    }
-
-    /// The committed style's values for `node`, dropping box `transform` when disabled.
-    pub(crate) fn from_node_with(
-        node: &exact_kernel::NodeRef<'_>,
-        box_transform: bool,
-    ) -> Presented {
-        let mut shown = Self::from_node(node);
-        if !box_transform {
-            shown.transform = None;
-        }
-        shown
     }
 
     /// The committed style's values (what the engine starts from).
@@ -284,6 +272,23 @@ impl Presented {
         )
     }
 
+    /// What a box whose reader plays its `translate`, `rotate` and `scale` in a layer
+    /// (`paint/layer.rs`) is drawn under in that layer: the layout transition's offset,
+    /// then the `transform` list about `origin`, which CSS composes after the three.
+    pub(crate) fn unplayed(&self, basis: Rect4, origin: (f32, f32)) -> Transform {
+        let moved = Transform::from_translate(self.layout[0], self.layout[1]);
+        match self.transform {
+            Some(list) => moved.pre_concat(
+                Presented {
+                    transform: Some(list),
+                    ..Presented::IDENTITY
+                }
+                .transform(basis, origin),
+            ),
+            None => moved,
+        }
+    }
+
     /// The box's surface — its background, border, shadow and the clip it
     /// puts on its children — at the size a layout transition shows, from
     /// its top-left corner. Its content and children keep the laid-out
@@ -322,9 +327,30 @@ pub(super) struct HitGeometry {
     pub(super) clip: Option<Rect4>,
     pub(super) affine: Option<(Transform, Rect4)>,
     pub(super) projective: Option<Box<ProjectiveHit>>,
+    pub(super) played: Option<super::layer::PlayedHit>,
 }
 
 impl PaintedBox {
+    pub(crate) fn has_played_hit(&self) -> bool {
+        self.hit.as_deref().is_some_and(|h| h.played.is_some())
+    }
+
+    pub(crate) fn resolve_played_hit(
+        &self,
+        hit_presented: impl Fn(exact_kernel::ViewId) -> Presented,
+    ) -> Option<Self> {
+        let played = self.hit.as_deref()?.played.as_ref()?;
+        let (ts, local, extra_clips) = played.resolve(hit_presented)?;
+        let mut out = self.clone();
+        if let Some(hit) = out.hit.as_deref_mut() {
+            hit.rect = super::bbox(ts, local);
+            hit.affine = Some((ts, local));
+            hit.shape_clips.extend(extra_clips);
+            hit.played = None;
+        }
+        Some(out)
+    }
+
     pub(crate) fn for_hit(&self) -> Self {
         let mut result = self.clone();
         result.use_hit();
@@ -349,6 +375,7 @@ impl PaintedBox {
             clip: self.clip,
             affine: self.affine,
             projective: self.projective.clone(),
+            played: None,
         }
     }
 

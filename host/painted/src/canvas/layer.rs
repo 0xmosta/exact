@@ -1105,7 +1105,7 @@ component App
       box width=100 height=50 scale="2 1" transform-origin="0 0"
         box testId="nonuniform" width=40 height=20 rotate=`${rot}deg` transform-origin="0 0" background-color="#224466"
       box width=100 height=50 rotate="90deg" transform-origin="0 0"
-        box testId="rotatedChild" width=40 height=20 scale=`${open ? "2 1" : "1 1"}` transform-origin="0 0" background-color="#446622"
+        box testId="rotatedChild" width=40 height=20 rotate=`${rot}deg` transform-origin="0 0" background-color="#446622"
       box testId="hoverTile" width=40 height=20 opacity=alpha background-color="#333333"
         :hover
           box-shadow = "inset 0 0 4px #000000"
@@ -1143,6 +1143,7 @@ component App
         let group_fade = p.host().kernel().find_by_test_id("groupFade")[0];
         let hover_tile = p.host().kernel().find_by_test_id("hoverTile")[0];
         let nonuniform = p.host().kernel().find_by_test_id("nonuniform")[0];
+        let rotated_child = p.host().kernel().find_by_test_id("rotatedChild")[0];
         let blur_parent = p.host().kernel().find_by_test_id("blurParent")[0];
         let card = p.host().kernel().find_by_test_id("card")[0];
         let btn = p.host().kernel().find_by_test_id("btn")[0];
@@ -1193,10 +1194,12 @@ component App
         );
         p.frame();
         let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        // Only `card` opens a layer (`nonuniform` under scale="2 1" and `rotatedChild` under rotate="90deg" stay inline).
+        // Only `card` opens a layer: the reader cannot turn `nonuniform` under scale="2 1" (`lower_playable.rs`),
+        // and the painter keeps `rotatedChild` under rotate="90deg" inline.
         assert_eq!(sets(&ops).len(), 1);
+        assert_eq!(p.host().layer_mask(nonuniform), 0);
         assert_eq!(
-            p.host().layer_mask(nonuniform),
+            p.host().layer_mask(rotated_child),
             crate::host::lower::LOWER_DRAG_TRANSFORM
         );
 
@@ -1232,18 +1235,18 @@ component App
             .dispatch_at(stage, Event::Pan(10., 0.), 48.)
             .is_none());
         p.after_commit();
-        assert!(p.host().layer_mask(nonuniform) != 0);
+        assert!(p.host().layer_mask(rotated_child) != 0);
         p.set_touching(false);
         assert!(p
             .host_mut()
             .dispatch_at(stage, Event::Pan(10., 0.), 64.)
             .is_none());
         p.after_commit();
-        assert!(p.host().layer_mask(nonuniform) != 0);
+        assert!(p.host().layer_mask(rotated_child) != 0);
         p.pointer_down(150., 150., 70.).unwrap();
         p.pointer_up(150., 150., 80.).unwrap();
         assert_eq!(
-            p.host().layer_mask(nonuniform),
+            p.host().layer_mask(rotated_child),
             0,
             "pointer lift retires pan-only drag layers"
         );

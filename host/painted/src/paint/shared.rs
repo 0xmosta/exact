@@ -200,7 +200,8 @@ impl Painter {
         {
             ts.pre_concat(shown.node_transform(&node, rect))
         } else {
-            ts.pre_translate(shown.layout[0], shown.layout[1])
+            let (basis, origin) = shown.reference_box(&node, rect);
+            ts.pre_concat(shown.unplayed(basis, origin))
         };
         // `visibility: hidden` paints no pixels of this node, so a flight must
         // not draw its raster either; visible descendants stay live content.

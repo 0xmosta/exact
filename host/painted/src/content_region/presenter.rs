@@ -263,8 +263,6 @@ impl<D: DataSource> Presenter<D> {
             .then(|| self.host.press_generation());
         self.brush
             .set_drag_row_ancestors(self.host.drag_row_ancestors());
-        self.brush
-            .set_box_transform(self.host.box_transform_enabled());
         let page = if deferred {
             self.model_page()
         } else {

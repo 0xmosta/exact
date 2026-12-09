@@ -40,7 +40,8 @@
 //! placement and claim change looks again ([`Host::relower`]), and so does
 //! the end of a transition that kept one from a layer (`Host::awaited`).
 
-use super::{ancestors, awaited, keeps_numbers, Host, LOWER_OPACITY, LOWER_TRANSFORM};
+use super::playable::{ancestors, awaited, awaited_transform};
+use super::{keeps_numbers, Host, LOWER_OPACITY, LOWER_TRANSFORM};
 use crate::paint::effective_overflow;
 use exact_kernel::motion::node_key;
 #[cfg(any(target_os = "android", test))]
@@ -123,9 +124,13 @@ impl<D: DataSource> Host<D> {
         }
         let kernel = self.runner.kernel();
         self.awaited.clear();
-        for node in self.held.keys() {
+        for (node, mask) in &self.held {
             if let Some(n) = kernel.node_by_key(node_key(*node)) {
                 self.awaited.extend(awaited(kernel, &self.engine, &n));
+                if mask & LOWER_TRANSFORM != 0 {
+                    self.awaited
+                        .extend(awaited_transform(kernel, &self.engine, &n));
+                }
             }
         }
         changed.sort_unstable();

@@ -787,7 +787,8 @@ internal class Layers(
             l.resetTurns = false
             // In points about the pivot: translate, rotate, scale (a radius as a scale). Into the stream's pixels
             // through the layer's matrix: the pivot mapped, the translation as a vector; rotation and scale
-            // carry over unchanged when that matrix is a similarity (no skew, one scale), which rows are.
+            // carry over unchanged when that matrix is a similarity (no skew, one scale) that, under an uneven
+            // scale, does not turn. The lowering keeps every other case with the engine (`lower_playable.rs`).
             val radiusScale = if (l.base[5] > 0f) v[5] / l.base[5] else 1f
             val s = v[2] * radiusScale
             val sy = v[17] * radiusScale

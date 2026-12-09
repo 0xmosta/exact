@@ -59,6 +59,14 @@ fn underlying_svg_geometry(
 }
 
 impl<D: DataSource> Host<D> {
+    /// Presentation values for hit testing at `at_s` seconds: overlays any
+    /// reader-lowered geometry animation (`self.lowered`) or transition
+    /// (`self.played`) onto [`Self::presented`] without perturbing the painter's
+    /// base layer recording.
+    pub(crate) fn hit_presented(&self, id: ViewId, at_s: f64) -> Presented {
+        self.svg_hit_presented(id, at_s)
+    }
+
     /// Presentation values for SVG hit testing at `at_s` seconds: overlays any
     /// reader-lowered SVG geometry animation (`self.lowered`) or transition
     /// (`self.played`) onto [`Self::presented`] without perturbing the painter's
@@ -93,7 +101,7 @@ impl<D: DataSource> Host<D> {
                 let under_r = self
                     .engine
                     .target(key, Property::Rotate)
-                    .unwrap_or(Value::ZERO);
+                    .unwrap_or_else(|| Value::scalar(f64::from(shown.rotate)));
                 if let Some(v) = sample_plays(plays, Property::Rotate, under_r, at_s) {
                     shown.rotate = exact_motion::rotation::presented(v).x as f32;
                 }

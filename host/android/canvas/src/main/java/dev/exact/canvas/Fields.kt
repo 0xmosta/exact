@@ -59,9 +59,10 @@ import kotlin.math.roundToInt
  * 4), so the field stacks in tree order with what exact2 paints and is clipped as its box is. A field that
  * invalidates (a caret that blinks, a character typed) has only its node recorded again.
  *
- * **Whose a touch is.** The reader's view takes every touch ([ExactView.onTouchEvent]). One that lands in a field's
- * box is held until exact2 says what is under the point ([Native.under]): if it is the field, the touch is the
- * field's from its down on ([touch], [under]) and exact2 hears none of it, only the focus the field then takes. A
+ * **Whose a touch is.** The reader's view takes every touch ([ExactView.onTouchEvent]). One that lands where a field
+ * is drawn is held until exact2 says what is under the point ([Native.under]): if it is a field, the touch is that
+ * field's from its down on ([touch], [under]), in the coordinates of the field as it is drawn, turned or sheared
+ * with its box ([intoField]), and exact2 hears none of it, only the focus the field then takes. A
  * drag that begins on a field still scrolls the list around it ([Scrolling] cancels the touch in the field), unless
  * the field asked to keep it ([keeps]: a selection or a caret being dragged), as in a ScrollView.
  *
@@ -911,23 +912,38 @@ internal class Fields(context: Context) : FrameLayout(context) {
         super.requestDisallowInterceptTouchEvent(disallow)
     }
 
-    /** The field whose box (within its clip) holds a point of the reader's view. */
-    private fun at(x: Float, y: Float): Field? = fields.values.firstOrNull { f ->
-        f.flags and (PLACED or INERT) == PLACED && x >= f.atX && y >= f.atY && x < f.atX + f.w && y < f.atY + f.h &&
-            (f.clipW < 0f || (x >= f.clipX && y >= f.clipY && x < f.clipX + f.clipW && y < f.clipY + f.clipH))
+    private val fieldToReader = android.graphics.Matrix()
+    private val readerToField = android.graphics.Matrix()
+    private val point = FloatArray(2)
+
+    /** Field [f]'s own coordinates from the reader's view, into [readerToField]: through the matrix the stream drew the
+     * field's node under, so that in a box a `rotate`, `scale` or `transform` turns or shears, a touch is where the
+     * field is drawn; by its corner where no stream placed the node. */
+    private fun intoField(f: Field) {
+        val drawn = view?.nativeOrigins?.transform(f.node, fieldToReader) == true && fieldToReader.invert(readerToField)
+        if (!drawn) readerToField.setTranslate(-f.atX, -f.atY)
+    }
+
+    /** Whether field [f]'s drawing (within its clip) holds a point of the reader's view. */
+    private fun holds(f: Field, x: Float, y: Float): Boolean {
+        if (f.flags and (PLACED or INERT) != PLACED) return false
+        if (f.clipW >= 0f && !(x >= f.clipX && y >= f.clipY && x < f.clipX + f.clipW && y < f.clipY + f.clipH)) return false
+        intoField(f)
+        point[0] = x; point[1] = y
+        readerToField.mapPoints(point)
+        return point[0] >= 0f && point[1] >= 0f && point[0] < f.w && point[1] < f.h
     }
 
     /**
-     * A touch event of the reader's view: whether it is a field's to have, so that exact2 does not hear it. A down in
-     * a field's box is held, with what follows it, until exact2 says what is under it ([under]).
+     * A touch event of the reader's view: whether it is a field's to have, so that exact2 does not hear it. A down
+     * where a field is drawn is held, with what follows it, until exact2 says what is under it ([under]).
      */
     fun touch(e: MotionEvent, primary: Boolean? = null): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             drop()
-            val f = at(e.x, e.y) ?: return false
+            if (fields.values.none { holds(it, e.x, e.y) }) return false
             serial++
             keeps = false
-            target = f
             state = HOLDING
             held.add(MotionEvent.obtain(e) to primary)
             return true
@@ -944,19 +960,21 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * exact2's answer for touch [serial]: the hosted field under it, or 0. The field's, the touch goes to the field
-     * from its down; anything else's (the field is under a bar, a sheet), it goes to exact2 as any touch does.
+     * exact2's answer for touch [serial]: the hosted field under it, or 0. A field's, the touch goes to that field
+     * from its down, which is the one drawn on top where fields' drawings overlap (a box turned or sheared over
+     * another); anything else's (the field is under a bar, a sheet), it goes to exact2 as any touch does.
      * [scrolls] takes each held event after the down before the field or exact2 has it, as a live event is taken
      * ([Scrolling.next]): once it says the scroll has the touch, what is left is not theirs, and the scroll has
      * cancelled the touch where it was ([cancel]).
      */
     fun under(serial: Int, field: Int, scrolls: () -> Boolean = { false }): Boolean {
         if (serial != this.serial || state != HOLDING) return false
-        val f = target
+        val f = fields[field]?.takeIf { it.flags and (PLACED or INERT) == PLACED }
         val events = ArrayList(held)
         held.clear()
-        val own = f != null && f.id == field && fields[field] === f
-        if (own) {
+        val own = f != null
+        if (f != null) {
+            target = f
             state = OWNED
             Exact.fieldInput(f.id, f.generation, 1)
         } else { state = NONE; target = null }
@@ -996,11 +1014,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
         state = NONE; target = null
     }
 
-    /** [e] to the touch's field, in the field's own coordinates. */
+    /** [e] to the touch's field, in the field's own coordinates ([intoField]). */
     private fun send(e: MotionEvent) {
         val f = target ?: return
         val own = MotionEvent.obtain(e)
-        own.offsetLocation(-f.atX, -f.atY)
+        intoField(f)
+        own.transform(readerToField)
         f.text.dispatchTouchEvent(own)
         own.recycle()
     }

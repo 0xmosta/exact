@@ -507,12 +507,12 @@ fn scale_presence_follows_row_changes_removal_and_reset() {
         )
         .unwrap();
         assert_eq!(k.has_scale(), scaled);
-        assert_eq!(k.has_scaled_descendant(root), scaled);
-        assert!(!k.has_scaled_descendant(k.node(2).unwrap().key));
+        assert_eq!(k.has_scroll_transform_descendant(root), scaled);
+        assert!(!k.has_scroll_transform_descendant(k.node(2).unwrap().key));
     }
     k.apply(0, 5, &[Op::DestroyView { id: 2 }]).unwrap();
     assert!(!k.has_scale());
-    assert!(!k.has_scaled_descendant(root));
+    assert!(!k.has_scroll_transform_descendant(root));
     let mut patch = StyleProps::default();
     patch
         .set_dynamic(StyleId::Scale, &StyleValue::Text("2".into()))
@@ -527,7 +527,7 @@ fn scale_presence_follows_row_changes_removal_and_reset() {
     )
     .unwrap();
     assert!(k.has_scale());
-    assert!(!k.has_scaled_descendant(root));
+    assert!(!k.has_scroll_transform_descendant(root));
     k.reset();
     assert!(!k.has_scale());
 }
@@ -584,7 +584,7 @@ fn transformed_descendants_follow_box_transform_lists() {
     ] {
         k.apply(0, batch, &[transform(2, value)]).unwrap();
         assert_eq!(k.has_transformed_descendant(root), listed, "{value}");
-        assert!(!k.has_scaled_descendant(root));
+        assert_eq!(k.has_scroll_transform_descendant(root), listed, "{value}");
         assert!(!k.has_transformed_descendant(k.node(2).unwrap().key));
     }
     k.apply(0, 7, &[Op::DestroyView { id: 2 }]).unwrap();

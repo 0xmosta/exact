@@ -524,3 +524,73 @@ fn offscreen_nested_scroller_records_its_background_and_rows_for_outer_shift() {
         "offscreen inner scroller must still record all rows for outer SHIFT: {inner_rows}"
     );
 }
+
+/// A move-only frame shifts a group's rows along the screen's axes, so a
+/// scroller whose content a `rotate` or a `transform` list turns or shears
+/// opens no group: its content is drawn in the box's own space, sheared with
+/// it, and each scroll paints it again.
+#[test]
+fn a_turned_or_sheared_scroller_opens_no_row_group() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    // The content's x picks up `c` of y: the shear, or a turn's `-sin`.
+    for (around, shear) in [
+        ("", None),
+        (r#" transform="translate(4px, 6px)""#, None),
+        (
+            r#" transform="skewX(20deg)""#,
+            Some(20f32.to_radians().tan()),
+        ),
+        (r#" rotate="30deg""#, Some(-30f32.to_radians().sin())),
+    ] {
+        let grouped = shear.is_none();
+        let source = format!(
+            r##"component App
+  view
+    box width=200 height=200{around}
+      scroll testId="port" width=200 height=100
+        box width=200 height=600 background-color="#123456"
+"##
+        );
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&source),
+            (),
+            (200., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        let kernel = p.host().kernel();
+        let port = kernel
+            .node_by_key(kernel.find_by_test_id("port")[0])
+            .unwrap()
+            .id;
+        assert_eq!(
+            p.brush.row_groups().iter().any(|g| g.0 == port),
+            grouped,
+            "{around}"
+        );
+        let mut at = 0;
+        let mut matrix = [1f32, 0., 0., 1., 0., 0.];
+        let (mut group, mut drawn) = (false, None);
+        while at < ops.len() {
+            match ops[at] {
+                GROUP_BEGIN if ops[at + 1] == port => group = true,
+                MATRIX => matrix = std::array::from_fn(|i| f32::from_bits(ops[at + 1 + i])),
+                RRECT if ops[at + 1] == 0xff123456 => drawn = Some(matrix),
+                _ => (),
+            }
+            at = end(&ops, at).expect("valid Canvas stream");
+        }
+        assert_eq!(group, grouped, "{around}");
+        // A grouped scroller's content is a kept row, drawn by reference.
+        if let Some(shear) = shear {
+            let drawn = drawn.expect("the scroller's content is drawn in place");
+            assert!((drawn[2] - shear).abs() < 1e-5, "{around}: {drawn:?}");
+        }
+    }
+}

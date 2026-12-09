@@ -987,7 +987,8 @@ fn sized_audio_and_modules_survive_transparent_and_software_picture_painters() {
     for effect in [
         "opacity=0",
         r#"rotate="y 30deg""#,
-        r#"filter="blur(2px)" rotate="5deg""#,
+        // Too faint a blur for HWUI: the CPU chain's picture.
+        r#"filter="blur(0.25px)" rotate="5deg""#,
     ] {
         let mut frames = MediaFrames::default();
         let mut p = boot(

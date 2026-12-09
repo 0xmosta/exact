@@ -568,11 +568,7 @@ impl<D: DataSource> Host<D> {
     /// at every read, so neither is ever kept).
     pub(crate) fn unpresented(&self, view: ViewId) -> Presented {
         let node = self.runner.kernel().node(view);
-        let mut p = node.map_or(Presented::IDENTITY, |n| Presented::from_node(&n));
-        if !self.box_transform_enabled() {
-            p.transform = None;
-        }
-        p
+        node.map_or(Presented::IDENTITY, |n| Presented::from_node(&n))
     }
 
     /// A press `edge` on `key` at `now`, timed (D7 "Timing") when `animate`,

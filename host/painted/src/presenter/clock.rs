@@ -13,6 +13,7 @@ pub type Wall = std::rc::Rc<dyn Fn() -> f64>;
 pub(super) struct LiveClock {
     wall: Option<Wall>,
     wheel_time: Option<f64>,
+    hit_time_s: Option<f64>,
 }
 
 impl LiveClock {
@@ -27,6 +28,9 @@ impl LiveClock {
     }
     pub(super) fn wheel_time(&self) -> Option<f64> {
         self.wheel_time
+    }
+    pub(super) fn hit_time_s(&self) -> Option<f64> {
+        self.hit_time_s
     }
 }
 
@@ -482,6 +486,18 @@ impl<D: DataSource> Presenter<D> {
         out
     }
 
+    /// Run `f` with hit-time sampling of reader-played transforms anchored at `now_ms`.
+    pub(super) fn with_hit_time<T>(&mut self, now_ms: f64, f: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = now_ms
+            .is_finite()
+            .then(|| self.live_clock.hit_time_s.replace(now_ms / 1000.0));
+        let out = f(self);
+        if let Some(prev) = previous {
+            self.live_clock.hit_time_s = prev;
+        }
+        out
+    }
+
     /// Delegate ordinary live timers to per-task OS timers.
     pub fn use_native_timers(&mut self, enabled: bool) {
         if self.native_timers != enabled {
@@ -520,8 +536,6 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn give_clock(&mut self) {
         self.clock_generation = self.clock_generation.wrapping_add(1);
         self.host.flights.enabled = self.brush.backend() == "canvas";
-        self.brush
-            .set_box_transform(self.host.box_transform_enabled());
         // Without a live clock the rule stays as the boot or a takeover left it.
         if self.live_clock.is_some() {
             self.dirty |= self.host.frame_clock(self.presents);

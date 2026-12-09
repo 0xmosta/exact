@@ -49,8 +49,9 @@
 //!   outside the border box `b…` (`canvas/shadow.rs`)
 //! - `43 SHADER len …` — the next RRECT, PATH or STROKE paints with a gradient shader (`canvas/gradient.rs`)
 //! - `44 BLUR sigma` — the next GLYPHS draws through a blur of `sigma`, local units (`canvas/glyphs.rs`)
-//! - `53 FILTER len x y w h n (kind args…)×n` … `54 FILTER_END` — what is drawn between them goes
-//!   through a box's CSS `filter`, run by the reader over that region (`canvas/filter.rs`)
+//! - `53 FILTER len x y w h k n (kind args…)×n` … `54 FILTER_END` — what is drawn between them goes
+//!   through a box's CSS `filter`, run by the reader over that region, in device pixels (`k` 0)
+//!   or in the box's space at `k` pixels a unit (`canvas/filter.rs`)
 //! - `45 CLIP_UNION len n (rule path)×n` — save and clip to the union of independently filled paths
 //! - `46 MASK_LAYER` — save a layer composited through destination-in at its RESTORE
 //! - `47 IMAGE_TINT color` — the next IMAGE or IMAGE_RRECT uses this colour through the image's alpha

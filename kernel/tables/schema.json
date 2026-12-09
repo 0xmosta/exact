@@ -4784,7 +4784,7 @@
       "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
       "hosts": [
         { "host": "macos", "on": "box", "fidelity": "best-effort", "why": "an `iframe`, and a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw upright: AppKit places the web view and the glass by view geometry, which cannot shear (a glass the list turns or mirrors stays where layout put it, as with `rotate`; LLP 1055.000 D5)" },
-        { "host": "android", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Android yet (expo/exact#3322, LLP 1055.000 D5)" }
+        { "host": "android", "on": "box", "fidelity": "best-effort", "why": "a text field draws with its box and takes touches where it is drawn, but its view, which places its selection handles, its magnifier, the keyboard's cursor anchor and the bounds TalkBack reports for it, stays upright and unscaled at its box's corner, as it does under `rotate` and `scale`; an Android view can be turned and scaled, never sheared (LLP 1055.000 D5)" }
       ],
       "cold": true
     },

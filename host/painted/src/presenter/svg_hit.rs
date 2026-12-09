@@ -74,12 +74,25 @@ impl<D: DataSource> Presenter<D> {
         window_drag: bool,
     ) -> Option<Hit> {
         let kernel = self.host.kernel();
+        let mut hit_at_s = None;
         for b in boxes.iter().rev() {
             if !((mode == PaintHit::PublishedAll || self.alert_allows(b.id))
                 && !self.host.flying(b.id))
             {
                 continue;
             }
+            let sampled;
+            let b = if b.has_played_hit() {
+                let at_s = *hit_at_s.get_or_insert_with(|| self.svg_hit_time_s());
+                let Some(resolved) = b.resolve_played_hit(|id| self.host.hit_presented(id, at_s))
+                else {
+                    continue;
+                };
+                sampled = resolved;
+                &sampled
+            } else {
+                b
+            };
             let own = (b.contains(x, y)
                 && crate::paint::hits(kernel, b, x, y)
                 && (mode != PaintHit::ScrollbarCover || b.for_hit().inside_rounded_border(x, y)))
@@ -241,13 +254,16 @@ impl<D: DataSource> Presenter<D> {
         )
     }
 
-    /// Current time in seconds for sampling reader-lowered SVG hit geometry.
+    /// Current time in seconds for sampling reader-lowered hit geometry.
     pub(super) fn svg_hit_time_s(&self) -> f64 {
-        let engine = self.host.engine().sample_time();
-        match self.live_time() {
-            Some(ms) => (ms / 1000.0).max(engine),
-            None => engine,
+        let mut at_s = self.host.engine().sample_time();
+        if let Some(ms) = self.live_time() {
+            at_s = at_s.max(ms / 1000.0);
         }
+        if let Some(s) = self.live_clock.hit_time_s() {
+            at_s = at_s.max(s);
+        }
+        at_s
     }
 
     /// Next host-clock instant (ms) when a reader-lowered SVG geometry animation

@@ -810,12 +810,6 @@ impl<D: DataSource> Host<D> {
         &self.transformed_presented
     }
 
-    /// Whether this host draws CSS `transform` lists on boxes (desktop painted hosts only;
-    /// Android's Canvas reader is split to its own follow-up lane).
-    pub(crate) fn box_transform_enabled(&self) -> bool {
-        !cfg!(target_os = "android") && !self.flights.enabled && !self.lowering
-    }
-
     /// A node's presentation values: the engine's, else the committed style's.
     pub fn presented(&self, id: ViewId) -> Presented {
         let Some(node) = self.runner.kernel().node(id) else {
@@ -828,9 +822,6 @@ impl<D: DataSource> Host<D> {
             }
             None => Presented::from_node(&node),
         };
-        if !self.box_transform_enabled() {
-            shown.transform = None;
-        }
         // The node's own appearance, if it has one: a `color-scheme` it sets
         // (LLP 1034 §8), else a report for its view (LLP 1062 D4). The
         // painter carries it to the subtree, and the session's to the rest.

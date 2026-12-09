@@ -445,11 +445,6 @@ impl Kernel {
         !self.arena.scaled.is_empty()
     }
 
-    /// Whether a descendant has a non-identity scale row.
-    pub fn has_scaled_descendant(&self, key: NodeKey) -> bool {
-        self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
-    }
-
     /// Whether any live node has a non-identity `scale`, `translate_z` or box `transform` list.
     pub fn has_overflow_transform(&self) -> bool {
         !self.arena.scaled.is_empty()

@@ -282,9 +282,13 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         .as_str()
         .unwrap()
         .contains("SVG elements"));
-    for host in ["macos, on a box: differs", "android", "expo/exact#3322"] {
-        assert!(text.contains(host), "{host}: {text}");
+    for host in ["macos", "android"] {
+        assert!(
+            text.contains(&format!("{host}, on a box: differs")),
+            "{host}: {text}"
+        );
     }
+    assert!(text.contains("selection handles"), "{text}");
     for host in ["ios", "linux", "windows"] {
         assert!(!text.contains(host), "unexpected {host}: {text}");
     }
@@ -292,13 +296,12 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         json["attribute"]["rows"][0]["hosts"]
             .as_array()
             .is_some_and(|hosts| {
-                hosts.iter().any(|h| {
-                    h["host"] == "macos" && h["on"] == "box" && h["fidelity"] == "best-effort"
-                }) && hosts
-                    .iter()
-                    .any(|h| h["host"] == "android" && h["on"] == "box" && h["fidelity"] == "none")
+                hosts.len() == 2
+                    && ["macos", "android"].iter().zip(hosts).all(|(host, h)| {
+                        h["host"] == *host && h["on"] == "box" && h["fidelity"] == "best-effort"
+                    })
             }),
-        "expected macos best-effort and android none box entries in {json}"
+        "expected the macos and android best-effort box entries in {json}"
     );
     for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
         for expected in [

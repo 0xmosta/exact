@@ -82,12 +82,6 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
                     {
                         continue;
                     }
-                    if row == StyleId::Transform
-                        && scope == "box"
-                        && crate::box_transform::lowers_to_rows(tag, node_rows.all(), a)
-                    {
-                        continue;
-                    }
                     for entry in vocab::style_hosts(row) {
                         if !entry.none || entry.on.is_some_and(|on| on != scope) {
                             continue;

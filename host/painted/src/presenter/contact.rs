@@ -530,8 +530,10 @@ impl<D: DataSource> Presenter<D> {
         (clicks, device): (u32, &'static str),
     ) -> Result<bool, String> {
         self.advance_overdue(now_ms);
-        self.defer_role_recovery(|p| {
-            p.pointer_down_inner((x, y), (now_ms, event_ms), (clicks, device))
+        self.with_hit_time(now_ms, |p| {
+            p.defer_role_recovery(|p| {
+                p.pointer_down_inner((x, y), (now_ms, event_ms), (clicks, device))
+            })
         })
     }
 
@@ -1272,7 +1274,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.agent_contact = crate::agent::contact::AgentContact::None;
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Up, x, y);
-        let result = self.defer_role_recovery(|p| p.pointer_lift(x, y, now_ms, event_ms));
+        let result = self.with_hit_time(now_ms, |p| {
+            p.defer_role_recovery(|p| p.pointer_lift(x, y, now_ms, event_ms))
+        });
         self.field_drag = None;
         self.mouse_selection.release();
         self.forget_range_drag();

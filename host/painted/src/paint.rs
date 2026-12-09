@@ -303,7 +303,6 @@ pub struct Painter {
     pub(crate) dates: Option<dates::Dates>,
     output: rotation::Output,
     backend: Box<dyn Backend>,
-    box_transform: bool,
     #[cfg(test)]
     pub(crate) rank_passes: usize,
     /// Retained until the kernel commits; scroll and damage paints reuse it.
@@ -410,6 +409,7 @@ struct Walk<'a, 'b> {
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
     hit_space: Option<(Transform, Option<Rect4>)>,
+    played: layer::PlayedWalk,
     field_clip: grid::FieldClip,
     in_drag_transform: bool,
     boxes: Vec<PaintedBox>,
@@ -474,7 +474,6 @@ impl Painter {
 
     /// A painter over a backend.
     pub fn new(text: Shared, scale: f32, backend: Box<dyn Backend>) -> Painter {
-        let box_transform = !cfg!(target_os = "android") && backend.name() != "canvas";
         Painter {
             native_session: native::new_session(),
             split: None,
@@ -492,7 +491,6 @@ impl Painter {
             dark: false,
             dates: None,
             backend,
-            box_transform,
             output: Default::default(),
             #[cfg(test)]
             rank_passes: 0,
@@ -740,6 +738,7 @@ impl Painter {
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
+            played: Default::default(),
             field_clip: None,
             in_drag_transform: false,
             boxes: Vec::with_capacity(self.boxes_hint),
@@ -939,18 +938,21 @@ impl Painter {
             // A reach paints past the box, where damage does not look (LLP 1123 D13, D14)
             || p.claimed();
         let (basis, origin) = p.reference_box(&node, rect);
-        let (hit_parent, hit_clip) = walk.hit_space.unwrap_or((ts, clip_rect));
+        let prev_hit_space = walk.hit_space;
+        let prev_played = walk.played.save();
+        let (hit_parent, hit_clip) = prev_hit_space.unwrap_or((ts, clip_rect));
         let mut hit_p = p;
         hit_p.press_translate = [0.; 4];
         let (layer, ts, hit_ts, prev_drag, singular) = self.enter_box_layer(
-            walk, node.key, &p, &hit_p, basis, origin, ts, hit_parent, flat,
+            walk, id, node.key, &p, &hit_p, basis, origin, ts, hit_parent, flat,
         );
         let hit_clip = if singular {
             Some((0., 0., 0., 0.))
         } else {
             hit_clip
         };
-        walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
+        walk.hit_space = (hit_ts != ts || hit_clip != clip_rect || walk.played.active())
+            .then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
             ox != Overflow::Visible || oy != Overflow::Visible
@@ -989,6 +991,7 @@ impl Painter {
                     clip: hit_clip,
                     affine: Some((hit_ts, reached)),
                     projective: None,
+                    played: walk.played.snapshot(reached),
                 })
             }),
             unpress: (p.press != 1.).then(|| {
@@ -1063,11 +1066,12 @@ impl Painter {
         if pushed_block {
             self.flush_fixed(walk);
         }
-        shape::clip_hits(
+        walk.played.clip_css(
             &mut walk.boxes[hit_start..],
             &css,
             clip_ts,
-            hit_ts.pre_translate(sx, sy),
+            hit_ts,
+            (sx, sy),
         );
         self.dark = previous;
         if path_clip {
@@ -1081,6 +1085,8 @@ impl Painter {
         }
         self.finish_box_draw(walk, drawn, opacity, singular, hit_start, bars_start);
         self.layer_close(layer);
+        walk.played.restore(prev_played);
+        walk.hit_space = prev_hit_space;
         walk.in_drag_transform = prev_drag;
         walk.sampled_filter = None;
         walk.sampled_clip = None;
@@ -1355,10 +1361,12 @@ impl Painter {
             walk.boxes[owner].rounded_border = cover.rounded_outline();
         }
         // Children, moved by this box's scroll offset when it scrolls.
-        if let Some((hit_ts, hit_clip)) = walk.hit_space.as_mut() {
-            if let Some(clip) = &clip {
-                let own = bbox(*hit_ts, clip.rect);
-                *hit_clip = Some(hit_clip.map_or(own, |c| intersect(c, own)));
+        if !walk.played.active() {
+            if let Some((hit_ts, hit_clip)) = walk.hit_space.as_mut() {
+                if let Some(clip) = &clip {
+                    let own = bbox(*hit_ts, clip.rect);
+                    *hit_clip = Some(hit_clip.map_or(own, |c| intersect(c, own)));
+                }
             }
         }
         let clips = clip.is_some();
@@ -1403,8 +1411,12 @@ impl Painter {
             walk.scroll_grids.pop();
         }
         if let Some(clip) = &clip {
-            let hit_ts = walk.hit_space.map_or(ts, |(ts, _)| ts);
-            shape::overflow_hits(&mut walk.boxes[child_start..], clip, ts, hit_ts);
+            walk.played.clip_overflow(
+                &mut walk.boxes[child_start..],
+                clip,
+                ts,
+                walk.hit_space.map_or(ts, |(ts, _)| ts),
+            );
         }
         if clips {
             self.backend.pop_clip();
@@ -1468,7 +1480,7 @@ pub use field::effective_overflow;
 
 /// A scroll container's content extent in padding-box coordinates.
 pub fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
-    space::content_size_for(node, kernel, !cfg!(target_os = "android"))
+    space::content_size_for(node, kernel)
 }
 
 /// A kernel color's channels.

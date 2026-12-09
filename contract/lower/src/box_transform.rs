@@ -432,19 +432,6 @@ fn rewrite_rows_alone(transform: &Attr) -> Option<Vec<Attr>> {
     )
 }
 
-/// Whether `a` (`transform` on a box) lowers to individual rows rather than
-/// emitting `StyleId::Transform`, so `style-undrawn` skips rewritten boxes.
-pub(crate) fn lowers_to_rows<'a>(
-    tag: &str,
-    mut all: impl Iterator<Item = &'a Attr>,
-    a: &Attr,
-) -> bool {
-    a.name == "transform"
-        && !crate::native::leftover(tag, a)
-        && !all.any(|x| ROWS.contains(&x.name.as_str()))
-        && split(&a.value).is_ok()
-}
-
 /// Lower one box `transform` attribute under `mode`. Shared by element
 /// lowering and the design server's row check so both run under a bound theme.
 pub(crate) fn lower_attr(transform: &Attr, mode: BoxTransform) -> Result<Lowered, LowerError> {

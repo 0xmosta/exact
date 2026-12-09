@@ -118,6 +118,19 @@ pub(super) struct HitClip {
 }
 
 impl HitClip {
+    pub(super) fn from_affine(
+        path: Rc<exact_kernel::svg::Path>,
+        even_odd: bool,
+        ts: tiny_skia::Transform,
+    ) -> Self {
+        Self {
+            path,
+            even_odd,
+            inverse: super::space::inverse_affine(ts)
+                .map(|t| [t.sx, t.kx, t.tx, t.ky, t.sy, t.ty, 0., 0., 1.]),
+        }
+    }
+
     pub(super) fn translate(&mut self, x: f32, y: f32) {
         self.inverse = self
             .inverse
@@ -172,7 +185,7 @@ pub(super) fn overflow_hits(
     path_hits(boxes, hit_outline(shape), false, ts, hit_ts);
 }
 
-fn hit_outline(shape: &Shape) -> exact_kernel::svg::Path {
+pub(super) fn hit_outline(shape: &Shape) -> exact_kernel::svg::Path {
     use super::border::PathOp;
     use exact_kernel::svg::{Path, Seg};
     let mut ops = Vec::new();

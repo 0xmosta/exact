@@ -25,6 +25,7 @@ impl Walk<'_, '_> {
             scrollbar_cover: self.scrollbar_cover,
             scroll_grids: self.scroll_grids.clone(),
             hit_space: None,
+            played: Default::default(),
             field_clip: None,
             in_drag_transform: false,
             boxes: Vec::new(),

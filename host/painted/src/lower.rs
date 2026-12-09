@@ -16,7 +16,10 @@
 //! press, look or symbol effect composed over the value, a run inside a
 //! paragraph, or a canvas or a box turned, moved in depth or
 //! filtered around it (the recorder opens it no layer: `lower_playable.rs`),
-//! for keyframes a `backdrop-filter` on it or in it (a layer holds no
+//! for its transform a box around it that shears, reflects or scales
+//! unevenly, or for a scale one that turns (the reader turns and scales a
+//! layer along the screen's axes), for
+//! keyframes a `backdrop-filter` on it or in it (a layer holds no
 //! backdrop), or a timeline the reader cannot follow. Anything else is
 //! sampled as before, and a node held back by what a commit, a placement, a
 //! claim or a transition's end changes is lowered once it can be

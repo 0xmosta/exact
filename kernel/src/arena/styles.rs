@@ -30,8 +30,7 @@ fn in_place_rows() -> crate::StyleMask {
 }
 
 /// Whether a node's style scales or applies a box `transform` list, so
-/// scroller overflow walks below it (`Kernel::has_scroll_transform_descendant`, and
-/// `Kernel::has_scaled_descendant` for `scale` alone).
+/// scroller overflow walks below it (`Kernel::has_scroll_transform_descendant`).
 fn tracks_transform(node_type: NodeType, style: &StyleProps) -> bool {
     style.scale.x != 1.
         || style.scale.y != 1.
