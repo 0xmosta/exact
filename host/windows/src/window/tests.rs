@@ -142,7 +142,7 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         name: "Ink caret regression".into(),
         title: WindowTitle::default(),
         min_size: (1., 1.),
-        config: Config::from_env(&plan, ""),
+        config: test_config(&plan, ""),
         titlebar: None,
         own_app: Default::default(),
         window: Some(window),
@@ -152,7 +152,7 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         preparing: None,
         jump_list_started: false,
         direct: true,
-        painter: PainterBoot::windows::<true>("{}"),
+        painter: PainterBoot::windows::<false>("{}"),
         presenter: Some(p),
         timers: crate::timers::Timers::new(|_| {}),
         wheel: Default::default(),
@@ -624,6 +624,20 @@ pub(super) fn windowless_app(
     test_app(proxy, plan, p)
 }
 
+pub(super) fn test_config(plan: &[u8], compat: &str) -> Config {
+    let mut config = Config::from_bake::<false>(plan, compat, Default::default());
+    config.launch = "/".into();
+    config.launch_external = false;
+    config.assets = Default::default();
+    config.scale = 1.0;
+    config.size = (420.0, 860.0);
+    config.agent = false;
+    config.smoke = false;
+    config.shot = None;
+    config.vnc = None;
+    config
+}
+
 fn test_app<D: DataSource>(
     proxy: EventLoopProxy<crate::accessibility::Event>,
     plan: &[u8],
@@ -639,7 +653,7 @@ fn test_app<D: DataSource>(
         name: "Frame scheduling regression".into(),
         title: WindowTitle::default(),
         min_size: (1., 1.),
-        config: Config::from_env(plan, ""),
+        config: test_config(plan, ""),
         titlebar: None,
         own_app: Default::default(),
         window: None,
@@ -649,7 +663,7 @@ fn test_app<D: DataSource>(
         preparing: None,
         jump_list_started: false,
         direct: true,
-        painter: PainterBoot::windows::<true>("{}"),
+        painter: PainterBoot::windows::<false>("{}"),
         presenter: Some(p),
         timers: crate::timers::Timers::new(|_| {}),
         wheel: Default::default(),
