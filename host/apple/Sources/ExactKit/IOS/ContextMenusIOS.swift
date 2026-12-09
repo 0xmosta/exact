@@ -530,7 +530,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         guard open === owner, let menus, let pop = current(owner) else { return nil }
         // A row's popover opens from the pressed node (LLP 1021); the keyboard's edit menu, with no interaction, keeps no row open.
         let items = menus.items(of: pop, opener: owner.source, keeping: owner.interaction != nil)
-        return items.isEmpty ? nil : UIMenu(title: pop.props["accessibilityLabel"] ?? "", identifier: MenuHost.menuIdentifier, children: items)
+        return items.isEmpty ? nil : UIMenu(title: pop.menuTitle ?? "", identifier: MenuHost.menuIdentifier, children: items)
     }
     /// The interaction showing the long-press menu of `pop` from `source`, while its source still names it (`current`).
     func keptInteraction(showing pop: NodeView, from source: NodeView) -> UIContextMenuInteraction? {

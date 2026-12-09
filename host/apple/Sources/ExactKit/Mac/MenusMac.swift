@@ -115,6 +115,7 @@ package final class MenuHost: NSObject {
     /// that stops showing what is there is cancelled for good.
     var choosing: [Confirmation] = []
     private var picking: [Pick] = []
+    private var notedMenuShapes: [UInt32: String] = [:]
     private var nativeTracking = 0
     private var afterTracking: [() -> Void] = []
     /// Main-queue work continues during native tracking; only the chosen
@@ -1005,7 +1006,7 @@ package final class MenuHost: NSObject {
     func reset() {
         while let last = entries.last { closeEntry(last.popover, restoreFocus: false, notifyDialogs: false) }
         for old in leaving { dismiss(old, immediately: true) }
-        popovers.removeAll(); presentations.removeAll()
+        popovers.removeAll(); presentations.removeAll(); notedMenuShapes.removeAll()
         pointerDown = nil
         clearMenuInteraction()
     }
@@ -1048,6 +1049,7 @@ package final class MenuHost: NSObject {
         }
         for pop in presenter.carrying("popover") where pop.props["accessibilityRole"] == "menu" {
             rejectActiveMenuProperties(in: pop)
+            noteMenuShape(pop, noted: &notedMenuShapes)
         }
         if let menu = itemMenu, !itemMenuValid(menu), let pop = menu.shows { close(pop, restoreFocus: false) }
         for entry in entries {
@@ -1252,11 +1254,11 @@ package final class MenuHost: NSObject {
     /// picked row's popover opens from (`pick`, LLP 1021's menu rule).
     func menu(of pop: NodeView, from source: NodeView? = nil, opener: NodeView? = nil, bubbled: Bool = false, spared: Bool = false) -> NSMenu {
         let menu = items(of: pop, path: [], from: source, opener: opener ?? source, presentation: presentation(of: pop), once: Picked(), bubbled: bubbled, spared: spared)
-        // The popover's `aria-label` titles the menu ("Open location in"). A
-        // submenu has none: the item that opens it names it. A section that
-        // opens the menu is headed by its own title, as on iOS, where UIKit
-        // draws no header over another.
-        if let heading = pop.props["accessibilityLabel"], !heading.isEmpty, menu.items.first?.isSectionHeader != true {
+        // The popover's leading text or authored label titles the menu ("Open
+        // location in"). A submenu has none: the item that opens it names it. A
+        // section that opens the menu is headed by its own title, as on iOS,
+        // where UIKit draws no header over another.
+        if let heading = pop.menuTitle, !heading.isEmpty, menu.items.first?.isSectionHeader != true {
             menu.insertItem(.sectionHeader(title: heading), at: 0)
         }
         return menu

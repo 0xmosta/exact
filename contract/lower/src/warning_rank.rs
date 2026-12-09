@@ -34,6 +34,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-nested-button"
         | "lower-round-button-label"
         | "lower-dialog-role"
+        | "lower-menu-shape"
         | "lower-alert-font"
         | "lower-level-without-heading"
         | "lower-role-keys"

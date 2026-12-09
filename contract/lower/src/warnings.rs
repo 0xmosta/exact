@@ -29,6 +29,7 @@ mod header_face;
 mod header_rows;
 mod launch;
 pub(crate) mod line_height;
+mod menu_shape;
 mod miswiring;
 mod navigation_back;
 mod nested_header;
@@ -416,6 +417,7 @@ pub(crate) fn with_text_styles(
     border::check(&checked_view, &checked.file.styles, lowered, &mut out);
     width::text_px_width(&checked_view, &checked.file.styles, lowered, &mut out);
     svg::use_foreign_object(&checked_view, &mut out);
+    menu_shape::check(&checked_view, selection.targets(), &mut out);
     safe_area_readers::check(&checking, checked.file, selection.targets(), &mut out);
     out.extend(crate::icons::warnings());
     out.extend(

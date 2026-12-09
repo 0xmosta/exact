@@ -484,23 +484,32 @@ pub fn menu(
         return None;
     }
     // A context menu's preview and a submenu written inside its parent are
-    // no rows of it, nor is what titles a section (`section_title`).
-    let rows = |node: &NodeRef<'_>| -> Vec<ViewId> {
+    // no rows of it, nor is what titles a menu or section (`aria-labelledby`).
+    let rows = |node: &NodeRef<'_>| -> (Vec<ViewId>, Option<ViewId>) {
         let titles: Vec<&str> = (node.props.str(PropId::AccessibilityLabelledBy))
-            .filter(|_| is_section(node))
+            .filter(|_| is_section(node) || is_menu_role(node))
             .map_or_else(Vec::new, |refs| refs.split_ascii_whitespace().collect());
-        (node.children().into_iter())
+        let mut titled_child = None;
+        let out = (node.children().into_iter())
             .filter(|id| {
                 kernel.node(*id).is_some_and(|n| {
-                    n.props.bool(PropId::ContextPreview) != Some(true)
-                        && n.props.str(PropId::Popover).is_none()
-                        && !n
-                            .props
-                            .str(PropId::Id)
-                            .is_some_and(|id| titles.contains(&id))
+                    if n.props.bool(PropId::ContextPreview) == Some(true)
+                        || n.props.str(PropId::Popover).is_some()
+                    {
+                        return false;
+                    }
+                    if n.props
+                        .str(PropId::Id)
+                        .is_some_and(|name| titles.contains(&name))
+                    {
+                        titled_child.get_or_insert(*id);
+                        return false;
+                    }
+                    true
                 })
             })
-            .collect()
+            .collect();
+        (out, titled_child)
     };
     // The item a row is, if it is one.
     let item = |id: ViewId| -> Option<Row> {
@@ -523,7 +532,28 @@ pub fn menu(
         }
     };
     let mut entries: Vec<Entry> = Vec::new();
-    for id in rows(&pop) {
+    let (mut top_rows, titled_child) = rows(&pop);
+    if is_menu_role(&pop) {
+        if let Some(title_id) = titled_child {
+            if let Some(title) = section_title(kernel, &pop) {
+                let dir = kernel
+                    .node(title_id)
+                    .map_or_else(|| direction(&pop), |n| direction(&n));
+                entries.push(Entry::Header(title, title_id, dir));
+            }
+        } else if let Some(first_id) = top_rows.first().copied() {
+            if let Some(first) = kernel.node(first_id) {
+                if is_menu_heading_text(kernel, &first, pressed) {
+                    top_rows.remove(0);
+                    let title = text_of(&first, false);
+                    if !title.is_empty() {
+                        entries.push(Entry::Header(title, first.id, direction(&first)));
+                    }
+                }
+            }
+        }
+    }
+    for id in top_rows {
         let Some(node) = kernel.node(id) else {
             continue;
         };
@@ -531,7 +561,7 @@ pub fn menu(
             // A section holds button rows only. Anything else in it, a
             // field or another group, keeps the popover from being a menu,
             // so it is painted as written, as Apple's `menuShaped` rules.
-            let rows = rows(&node);
+            let (rows, _) = rows(&node);
             if !(rows.iter()).all(|id| kernel.node(*id).is_some_and(|n| is_button(&n))) {
                 return None;
             }
@@ -555,7 +585,54 @@ pub fn menu(
         entries.pop();
     }
     let surface = MenuSurface::read(kernel, &pop).map(Box::new);
-    (!entries.is_empty()).then_some(Plan::Menu { entries, surface })
+    entries
+        .iter()
+        .any(|e| matches!(e, Entry::Item(_)))
+        .then_some(Plan::Menu { entries, surface })
+}
+
+fn is_menu_role(node: &NodeRef<'_>) -> bool {
+    node.props.str(PropId::AccessibilityRole) == Some("menu")
+}
+
+/// Whether `node` is a plain non-interactive `text` row that may title a
+/// `role="menu"` popover when it appears first (LLP 1021 D3).
+fn is_menu_heading_text(
+    kernel: &Kernel,
+    node: &NodeRef<'_>,
+    pressed: &dyn Fn(ViewId) -> bool,
+) -> bool {
+    if node.node_type != NodeType::Text
+        || is_button(node)
+        || pressed(node.id)
+        || node.props.str(PropId::Href).is_some()
+        || node.props.str(PropId::Popovertarget).is_some()
+        || node.props.str(PropId::Commandfor).is_some()
+        || node.props.str(PropId::ContextPopover).is_some()
+    {
+        return false;
+    }
+    let interactive_role = node.props.str(PropId::AccessibilityRole).is_some_and(|r| {
+        matches!(
+            r,
+            "button"
+                | "link"
+                | "checkbox"
+                | "radio"
+                | "switch"
+                | "menuitem"
+                | "menuitemcheckbox"
+                | "menuitemradio"
+        )
+    });
+    if interactive_role {
+        return false;
+    }
+    node.children()
+        .into_iter()
+        .filter_map(|id| kernel.node(id))
+        .filter(|c| c.style.display != Display::None)
+        .all(|c| is_menu_heading_text(kernel, &c, pressed))
 }
 
 /// Whether a row of a menu is a section of rows (`role="group"`, as

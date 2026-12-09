@@ -129,7 +129,8 @@ extension MenuHost {
             }
         }
         let filled = sections.filter { !$0.items.isEmpty }
-        kept.shape.append("§" + filled.map { "\($0.title ?? "-"):\($0.items.count)" }.joined(separator: ","))
+        let titleKey = path.isEmpty ? (pop.menuTitle ?? "") : ""
+        kept.shape.append("§\(titleKey)|" + filled.map { "\($0.title ?? "-"):\($0.items.count)" }.joined(separator: ","))
         if filled.count <= 1, filled.first?.title == nil { return filled.first?.items ?? [] }
         headers = Set(filled.compactMap(\.title).filter { !$0.isEmpty })
         return filled.map { UIMenu(title: $0.title ?? "", options: .displayInline, children: $0.items) }

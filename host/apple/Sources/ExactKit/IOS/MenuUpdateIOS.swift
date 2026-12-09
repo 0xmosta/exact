@@ -17,6 +17,7 @@ final class KeptMenu {
     @NodeRef private(set) var opener: NodeView? = nil
     var keeps = false
     var shape: [String] = []
+    var notedShapes: [UInt32: String] = [:]
     var syncOwed = true
     var syncedFlatPromoted = -1
     #if os(iOS)
@@ -117,7 +118,7 @@ extension MenuHost {
         if let interaction = context.keptInteraction(showing: pop, from: opener) { return ([interaction], "", false) }
         let inBar = barMenu.map { $0.popover === pop && $0.invoker === opener } ?? false
         guard eligible(opener, inBar: inBar), presenter?.invocation(of: opener)?.target === pop else { return nil }
-        let heading = pop.props["accessibilityLabel"] ?? "", headed = !heading.isEmpty && !inBar
+        let heading = pop.menuTitle ?? "", headed = !heading.isEmpty && !inBar
         if inBar, let bar = barMenu?.bar() { return (Self.menuInteractions(of: bar), heading, headed) }
         let button: UIButton? = nativeMenus[opener.id].flatMap { $0.isMenuOpen && $0.popover === pop ? $0 : nil }
             ?? opener.subviews.lazy.compactMap { $0 as? MenuButton }.first { $0.isMenuOpen && $0.popover === pop }

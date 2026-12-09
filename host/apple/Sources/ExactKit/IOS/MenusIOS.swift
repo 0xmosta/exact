@@ -198,7 +198,7 @@ package final class MenuHost {
         // Paint ordinary menus for the agent; confirmations use UIKit with either input carrier (LLP 1021 D4).
         guard let presenter else { return }
         for pop in presenter.carrying("popover") where pop.props["accessibilityRole"] == "menu" {
-            rejectActiveMenuProperties(in: pop)
+            rejectActiveMenuProperties(in: pop); noteMenuShape(pop, noted: &kept.notedShapes)
         }
         observeTouches()
         discardPendingConfirmations { !live($0.popover) || !$0.matches($0.popover) }
@@ -243,7 +243,7 @@ package final class MenuHost {
             if v.isNativeButton {
                 #if os(iOS)
                 if pop.platformMayDismiss, pop.props["accessibilityRole"] == "menu", !isConfirmation(pop), let native = presenter.controls.controls[v.id] as? NativeButtonIOS {
-                    let heading = pop.props["accessibilityLabel"] ?? ""
+                    let heading = pop.menuTitle ?? ""
                     nativeMenu(native, of: v, popover: pop, shape: "\(target)|\(heading)", heading: heading)
                     nativeMenus[v.id] = native; liveNative.insert(v.id)
                 }
@@ -316,8 +316,8 @@ package final class MenuHost {
             // each time it opens, so a batch (a poll's answer, every second)
             // has nothing to change in it, and replacing it would reload a
             // menu that is open — UIKit shows its "Loading…" row again each time.
-            // The popover's `aria-label` titles the menu ("Open location in").
-            let heading = pop.props["accessibilityLabel"] ?? ""
+            // The popover's leading text or authored label titles the menu ("Open location in").
+            let heading = pop.menuTitle ?? ""
             let shape = "\(target)|\(heading)"
             if menuShapes[v.id] != shape || button.menu == nil {
                 menuShapes[v.id] = shape
@@ -690,7 +690,7 @@ package final class MenuHost {
     func reset() {
         focus.reset(); resetConfirmation(); sheets.reset(); barMenuClosed(dismissing: true)
         for id in Array(overlays.keys) { dropOverlay(id) }
-        overlays.removeAll(); menuShapes.removeAll()
+        overlays.removeAll(); menuShapes.removeAll(); kept.notedShapes.removeAll()
         #if os(iOS)
         nativeMenus.values.forEach(Self.endNativeMenu); nativeMenus.removeAll(); touchedMenuInvokers.removeAllObjects(); context.reset()
         #endif

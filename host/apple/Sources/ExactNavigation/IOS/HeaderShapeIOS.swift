@@ -187,7 +187,7 @@ struct HeaderShape: Equatable {
             #endif
             let invocation = button.presenter?.invocation(of: button)
             menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
-            menuTitle = menu ? invocation?.target.props["accessibilityLabel"] ?? "" : ""
+            menuTitle = menu ? invocation?.target.menuTitle ?? "" : ""
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol
             title = text

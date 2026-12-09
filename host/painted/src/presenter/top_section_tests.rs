@@ -336,3 +336,92 @@ fn a_dialog_whose_author_painted_its_surface_is_the_authors_box_in_the_page() {
         Some(&exact_runner::Value::str("kept"))
     );
 }
+
+#[test]
+fn leading_text_and_labelledby_title_a_role_menu_on_painted_hosts() {
+    let source = r#"component App
+  state email = "alice@example.com"
+  state picked = ""
+  action choose(name: string)
+    picked = name
+  view
+    column
+      button popovertarget="account" testId="open-account" width=80 height=40
+        text "Account"
+      column id="account" popover="auto" role="menu"
+        text email
+        button press=choose("settings") popovertarget="account" popovertargetaction="hide"
+          text "Settings"
+        button press=choose("signout") popovertarget="account" popovertargetaction="hide"
+          text "Sign Out"
+      column id="labelled" popover="auto" role="menu" aria-labelledby="lbl"
+        text "Workspace" id="lbl"
+        button press=choose("switch") popovertarget="labelled" popovertargetaction="hide"
+          text "Switch"
+      column id="plain" popover="auto"
+        text "Not a role menu"
+        button press=choose("ok") popovertarget="plain" popovertargetaction="hide"
+          text "OK"
+      column id="interactive" popover="auto" role="menu"
+        text "Tap me" press=choose("tap")
+        button press=choose("ok") popovertarget="interactive" popovertargetaction="hide"
+          text "OK"
+      column id="text-only" popover="auto" role="menu"
+        text "Empty"
+"#;
+    let mut p = boot_app(source);
+    let lines = |p: &Presenter<()>, menu_id: &str| -> Option<Vec<String>> {
+        let id = {
+            let k = p.host().kernel();
+            k.node_by_key(k.find_by_id(menu_id)[0]).unwrap().id
+        };
+        let Plan::Menu { entries, .. } = p.surface_plan(id, SurfaceOpen::Modal)? else {
+            return None;
+        };
+        Some(
+            entries
+                .iter()
+                .map(|e| match e {
+                    Entry::Item(row) => row.title.clone(),
+                    Entry::Separator => "—".into(),
+                    Entry::Header(title, _, _) => format!("# {title}"),
+                })
+                .collect(),
+        )
+    };
+    assert_eq!(
+        lines(&p, "account"),
+        Some(vec![
+            "# alice@example.com".into(),
+            "Settings".into(),
+            "Sign Out".into(),
+        ])
+    );
+    assert_eq!(
+        lines(&p, "labelled"),
+        Some(vec!["# Workspace".into(), "Switch".into()])
+    );
+    // Role-less popover and interactive leading text do not emit a menu header.
+    assert_eq!(lines(&p, "plain"), Some(vec!["OK".into()]));
+    assert_eq!(lines(&p, "interactive"), Some(vec!["OK".into()]));
+    // Heading-only menu with no items is not a Plan::Menu.
+    assert_eq!(lines(&p, "text-only"), None);
+
+    // Shown: the leading text renders as a header and exposes as a heading.
+    p.serve_overlays();
+    p.frame();
+    let opener = id(&p, "open-account");
+    p.tap(opener).unwrap();
+    p.run_commands(|| ());
+    assert_eq!(
+        p.surface_json()["headers"],
+        serde_json::json!(["alice@example.com"])
+    );
+    let nodes = p.access_tree().0;
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.role == role::HEADING && n.name == "alice@example.com"),
+        "leading text should expose as a heading: {nodes:?}"
+    );
+}
