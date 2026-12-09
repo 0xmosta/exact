@@ -77,7 +77,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     weak var paintParent: PaintView?
     var firstDraw: DrawReceipt?
     package let kind: String
-    package var inlineText: [InlineText] = [] { didSet { tintFlags &= ~0b01100; hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true } } }
+    package var inlineText: [InlineText] = [] { didSet { tintFlags &= ~0b01100; hasInlineContextPopover = inlineText.contains { $0.props["contextPopover"]?.isEmpty == false }; hasInlineLink = inlineText.contains { $0.props["href"].map(NodeView.hasLinkMenu) == true }; if hasInlineContextPopover || hasInlineLink { presenter?.inlineMenuTexts.insert(id) } else { presenter?.inlineMenuTexts.remove(id) } } }
     /// A run names a context popover, or is a link with the host's own menu (`hasLinkMenu`): read for every paragraph each batch (`ContextMenuHost.sync`).
     private(set) var hasInlineContextPopover = false, hasInlineLink = false
     /// The rarely set fields (`NodeExtrasIOS.swift`); nil until one is set.
@@ -239,8 +239,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             addGestureRecognizer(gesture)
             swipeRecognizer = gesture
         } else if !SwipeRecognition.hears(handlers), let gesture = swipeRecognizer {
-            let prior = swipeHold; swipeHold = nil
-            DispatchQueue.main.async { prior?.cancel() }
+            cancelSwipeAndHandoff()
             removeGestureRecognizer(gesture)
             swipeRecognizer = nil
         }
@@ -269,30 +268,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         return super.gestureRecognizerShouldBegin(gesture)
     }
-    @objc func swiping(_ gesture: UIPanGestureRecognizer) {
-        let translation = Double(gesture.translation(in: window).x)
-        switch gesture.state {
-        case .began:
-            swipeHold?.cancel()
-            swipeOrigin = translation
-            swipeHold = SwipeHold(self)
-        case .changed:
-            guard let hold = swipeHold else { return }
-            let delta = translation - swipeOrigin
-            guard hold.move(delta) else { hold.cancel(); swipeHold = nil; return }
-            let armed = hold.armed(delta)
-            #if os(tvOS)
-            swipeArmed = armed
-            #else
-            if armed != swipeArmed { swipeFeedback.selectionChanged(); swipeArmed = armed }
-            #endif
-        case .ended, .cancelled, .failed:
-            let hold = swipeHold; swipeHold = nil; swipeArmed = false
-            hold?.finish(displacement: translation - swipeOrigin,
-                fingerVelocity: Double(gesture.velocity(in: window).x), cancel: gesture.state != .ended)
-        default: break
-        }
-    }
+    @objc func swiping(_ gesture: UIPanGestureRecognizer) { handleSwipe(gesture) }
     package func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if CanvasInputs.owns(touch.view) { return false }
         if let passing = passingReceive(gestureRecognizer, touch) { return passing }
@@ -687,7 +663,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if let previousTransform = transformHold { transformHold = nil; DispatchQueue.main.async { previousTransform.cancel() } }
         detachTransformGestures()
         if let previousHeight = heightHold { heightHold = nil; DispatchQueue.main.async { previousHeight.cancel() } }
-        if let prior = swipeHold { swipeHold = nil; DispatchQueue.main.async { prior.cancel() } }
+        if swipeHold != nil || swipeHandoffTarget != nil { cancelSwipeAndHandoff() }
+        if let prior = panSwipeHold { panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false; DispatchQueue.main.async { prior.cancel() } }
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()

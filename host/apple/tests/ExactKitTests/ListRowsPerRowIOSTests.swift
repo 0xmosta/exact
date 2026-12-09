@@ -1414,18 +1414,18 @@ final class ListRowsPerRowIOSTests: XCTestCase {
 
         p.listRowDependencies = nil
         XCTAssertTrue(p.onlyListRows(wireBatch([["op": "style", "id": 10, "style": ["opacity": 0.5]]])))
-        var deps = try XCTUnwrap(p.listRowDependencies)
-        XCTAssertFalse(deps.hasMenus, "menu-free page must not populate menuNodes on walkLimit overflow")
-        XCTAssertTrue(deps.allInvoked.isEmpty)
-        XCTAssertTrue(deps.menuNodes.isEmpty)
+        var menus = try XCTUnwrap(p.listRowDependencies).menus(in: p)
+        XCTAssertFalse(menus.hasMenus, "menu-free page must not populate menuNodes on walkLimit overflow")
+        XCTAssertTrue(menus.allInvoked.isEmpty)
+        XCTAssertTrue(menus.menuNodes.isEmpty)
 
         // Even when the deep carrier names an existing node, a menu-free page must not populate `menuNodes`.
         p.apply(wireBatch([["op": "props", "id": base + depth - 1, "set": ["accessibilityLabelledBy": "real-lbl"]]]))
         p.listRowDependencies = nil
         XCTAssertTrue(p.onlyListRows(wireBatch([["op": "style", "id": 10, "style": ["opacity": 0.6]]])))
-        deps = try XCTUnwrap(p.listRowDependencies)
-        XCTAssertFalse(deps.hasMenus)
-        XCTAssertTrue(deps.menuNodes.isEmpty)
+        menus = try XCTUnwrap(p.listRowDependencies).menus(in: p)
+        XCTAssertFalse(menus.hasMenus)
+        XCTAssertTrue(menus.menuNodes.isEmpty)
     }
 }
 #endif

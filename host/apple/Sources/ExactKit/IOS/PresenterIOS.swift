@@ -628,7 +628,7 @@ package final class Presenter {
     var owedText: Set<UInt32> = []
     /// The text namespace the paragraphs were last drawn in (`reconcileTextNamespace`).
     var textNamespace: Int?
-    var movingText: Set<UInt32> = []
+    var movingText: Set<UInt32> = [], inlineMenuTexts: Set<UInt32> = []
     #if DEBUG
     var textSurfaceBuilds = 0, scrollSignpostIntervals = 0
     #endif
@@ -846,8 +846,8 @@ package final class Presenter {
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
-        if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil }
-        defer { if !rowFill || (skipRowsPasses && menusNeedSync) { listRowDependencies = nil } }
+        func settleListRows() { if !rowFill || menus.hasOpenContext { listRowDependencies = nil } else if skipRowsPasses && menusNeedSync { listRowDependencies?.invalidateMenus() } }
+        settleListRows(); defer { settleListRows() }
         if !applying { flats.begin(batch) }
         pool.begin(batch)
         swipeActions.prepare(batch)
@@ -1295,6 +1295,7 @@ package final class Presenter {
             if !textViews.isEmpty { textViews.removeValue(forKey: id) }
             if !owedText.isEmpty { owedText.remove(id) }
             if !movingText.isEmpty { movingText.remove(id) }
+            if !inlineMenuTexts.isEmpty { inlineMenuTexts.remove(id) }
         }
         scrollPump.forget(id)
         drags.retire(id)

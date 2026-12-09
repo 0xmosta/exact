@@ -29,6 +29,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     private var recognizers: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
     /// Views parked with an interaction kept on them (`parked`).
     private var parkedViews = NSHashTable<UIView>.weakObjects()
+    /// Parked views lent to a node since the last sync (`taken`), which keeps or removes their interaction.
+    private var takenParked: [NodeView] = []
     /// Live views handed to UIKit in a targeted preview or its target container.
     var previewedViews = NSHashTable<UIView>.weakObjects()
     /// One presentation, from its configuration to the end of its dismissal.
@@ -96,7 +98,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         }
     }
     private(set) var open: Open?
-    var needsBatchSync: Bool { open != nil || parkedViews.anyObject != nil || projected.values.contains { $0.view == nil } }
+    var needsBatchSync: Bool { open != nil || !takenParked.isEmpty || projected.values.contains { $0.view == nil } }
     /// The menu that set focus aside, until dismissal finishes or its interaction comes off
     private var focusOwner: (configuration: NSObject, interaction: UIInteraction)?
     /// Each presentation's lift, by its configuration, until the presentation ends (`willEndFor`): an authored close
@@ -206,7 +208,10 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 authored[ObjectIdentifier(view)] = answer
                 return answer
             }
-            for v in presenter.textViews.values where v.hasInlineContextPopover || (v.hasInlineLink && !authoredMenu(at: v)) { wanted[v.id] = v }
+            for id in presenter.inlineMenuTexts {
+                guard let v = presenter.textViews[id] else { continue }
+                if v.hasInlineContextPopover || (v.hasInlineLink && !authoredMenu(at: v)) { wanted[id] = v }
+            }
             for v in presenter.carrying("contextPopover") where v.props["contextPopover"]?.isEmpty == false { wanted[v.id] = v }
             for id in presenter.chrome.ids("href") where wanted[id] == nil {
                 if let v = presenter.views[id], v.props["href"].map(NodeView.hasLinkMenu) == true, !authoredMenu(at: v) { wanted[id] = v }
@@ -216,7 +221,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             if let view = interaction.view as? (UIView & GroupedMenuSurface) { syncProjected(view) }
             else { projected[key] = nil; detach(interaction) }
         }
-        syncMounts(presenter, sources: Array(wanted.values))
+        if !presenter.modals.mounted.isEmpty || !presenter.navigation.relayMounts.isEmpty || !mountInteractions.isEmpty {
+            syncMounts(presenter, sources: Array(wanted.values))
+        }
         for (id, interaction) in interactions where wanted[id] == nil || interaction.view !== wanted[id] {
             // A commit in flight keeps its interaction until it completes.
             if let owner = open, owner.committed, owner.interaction === interaction { continue }
@@ -231,15 +238,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
             view?.contextRecognizer?.isEnabled = true
             interactions[id] = nil
         }
-        // A parked view lent to a new node keeps its interaction if the node
-        // names a popover too, else it comes off.
-        for case let v as NodeView in parkedViews.allObjects where presenter.views[v.id] === v {
-            // Taken (live again under its new node's id), or never parked.
-            parkedViews.remove(v)
-            guard !wanted.values.contains(where: { $0 === v }) else { continue }
-            ours(v).forEach(detach)
-            v.contextRecognizer?.isEnabled = true
-        }
+        // A parked view lent to a new node keeps its interaction if the node names a popover too, else it comes off.
+        for v in takenParked where presenter.views[v.id] === v && wanted[v.id] !== v { ours(v).forEach(detach); v.contextRecognizer?.isEnabled = true }
+        takenParked.removeAll(keepingCapacity: true)
         for (id, v) in wanted {
             if interactions[id] == nil, let kept = ours(v).first, recognizers[ObjectIdentifier(kept)] != nil {
                 // Lent from a parked row: the same interaction, now the new node's.
@@ -300,23 +301,19 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     private func companions(of view: UIView) -> Set<ObjectIdentifier> {
         Set((view.gestureRecognizers ?? []).map(ObjectIdentifier.init) + view.interactions.map(ObjectIdentifier.init))
     }
-    /// `view` parks in the node pool (NodePoolIOS): its interaction stays on
-    /// it, no longer any node's (the delegate reads the node from the view,
-    /// and a parked view is hidden, so no menu opens from it). The next sync
-    /// gives it to the node the view is lent to if that one names a popover,
-    /// else takes it off and turns the long press back on. Removing and
-    /// adding it would cost what pooling saves: UIKit adds eight recognizers
-    /// and two interactions with it.
+    /// `view` parks in the node pool (NodePoolIOS) with its interaction, no node's: the delegate reads the node from the
+    /// view, and a parked view is hidden, so no menu opens from it. The sync after it is lent (`taken`) keeps it for a
+    /// node naming a popover, else takes it off. Removing and adding it would cost what pooling saves: UIKit adds eight
+    /// recognizers and two interactions with it.
     func parked(_ view: NodeView) {
-        interactions = interactions.filter { $0.value.view !== view }
+        if interactions[view.id]?.view === view { interactions.removeValue(forKey: view.id) }
+        else if !ours(view).isEmpty { interactions = interactions.filter { $0.value.view !== view } }
         if !ours(view).isEmpty { parkedViews.add(view) }
     }
-    /// A parked view leaves the pool for good (evicted, its list gone, memory
-    /// pressure): its interaction and what UIKit added with it go too.
-    func dropped(_ view: NodeView) {
-        parkedViews.remove(view)
-        ours(view).forEach(detach)
-    }
+    /// A parked view lent to a node (`NodePool.rebound`)
+    func taken(_ view: NodeView) { if parkedViews.contains(view) { parkedViews.remove(view); takenParked.append(view) } }
+    /// A parked view leaves the pool for good (evicted, its list gone, memory pressure): its interaction goes too.
+    func dropped(_ view: NodeView) { parkedViews.remove(view); ours(view).forEach(detach) }
     /// The lifted row at the controller's origin.
     private func place(_ owner: Open) {
         guard let preview = owner.preview, let controller = owner.controller, preview.superview === controller.view else { return }
@@ -1472,7 +1469,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // Parked views are no node's and out of the map: theirs come off too,
         // with what UIKit added beside them, before the records go.
         for case let view as NodeView in parkedViews.allObjects { ours(view).forEach(detach) }
-        parkedViews.removeAllObjects()
+        parkedViews.removeAllObjects(); takenParked.removeAll()
         previewedViews.removeAllObjects()
         recognizers.removeAll()
         if let owner = open { restore(owner, ended: true); open = nil }

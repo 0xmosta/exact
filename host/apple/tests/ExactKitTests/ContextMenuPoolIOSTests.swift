@@ -148,5 +148,34 @@ final class ContextMenuPoolIOSTests: XCTestCase {
         XCTAssertNil(p.menus.context.open, "and the menu ended with its source")
         p.menus.context.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil)
     }
+
+    func testARowWithSwipeAndContextMenuRecyclesAndCachesListRowDependencies() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("the agent paints the popover (D4)") }
+        let p = presenter()
+        p.apply(wireBatch([collections([10])]
+            + row(10, menu: true, handlers: ["press", "contextmenu", "swiperight"])
+            + [["op": "children", "id": 1, "ids": [10]]]))
+        let view = try XCTUnwrap(p.views[10])
+        XCTAssertNotNil(view.swipeRecognizer)
+        XCTAssertNotNil(p.listRowDependencies)
+        let buildsBefore = p.listRowDependencyBuilds
+        // Two scroll fills of rows with a context menu and a swipe reuse the row and the rows' dependencies
+        p.apply(wireBatch([collections([20]), ["op": "destroy", "id": 10], ["op": "destroy", "id": 11]]
+            + row(20, menu: true, handlers: ["press", "contextmenu", "swiperight"])
+            + [["op": "children", "id": 1, "ids": [20]]]))
+        XCTAssertTrue(p.views[20] === view, "swipe + contextPopover row recycles")
+        XCTAssertEqual(p.pool.takes, 1)
+        p.apply(wireBatch([collections([30]), ["op": "destroy", "id": 20], ["op": "destroy", "id": 21]]
+            + row(30, menu: true, handlers: ["press", "contextmenu", "swiperight"])
+            + [["op": "children", "id": 1, "ids": [30]]]))
+        XCTAssertTrue(p.views[30] === view)
+        XCTAssertEqual(p.pool.takes, 2)
+        XCTAssertEqual(p.listRowDependencyBuilds, buildsBefore, "the rows' dependencies are not built again")
+        // Idle parked rows with kept interactions do not force needsBatchSync on unrelated batches.
+        p.apply(wireBatch([collections([]), ["op": "destroy", "id": 30], ["op": "destroy", "id": 31],
+                           ["op": "children", "id": 1, "ids": []]]))
+        XCTAssertTrue(p.pool.isParked(view))
+        XCTAssertFalse(p.menus.context.needsBatchSync, "idle parked views do not demand a menu sync")
+    }
 }
 #endif

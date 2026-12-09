@@ -647,5 +647,50 @@ final class PanReleaseIOSTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(childReleases.first, "\(events)").scale, 2.0, accuracy: 0.15, "\(events)")
     }
 
+    func testSwipeDisplacementClampsOneSidedExcess() {
+        let m = SwipeDisplacement(base: 0)
+        let (own, excess) = m.clamped(-45, right: true, left: false)
+        XCTAssertEqual(own, 0, accuracy: 1e-9)
+        XCTAssertEqual(excess, -45, accuracy: 1e-9)
+        let (ownLeft, excessLeft) = m.clamped(30, right: false, left: true)
+        XCTAssertEqual(ownLeft, 0, accuracy: 1e-9)
+        XCTAssertEqual(excessLeft, 30, accuracy: 1e-9)
+        let (ownRight, excessRight) = m.clamped(40, right: true, left: false)
+        XCTAssertEqual(ownRight, 40, accuracy: 1e-9)
+        XCTAssertEqual(excessRight, 0, accuracy: 1e-9)
+    }
+
+    /// A swipe that ends with its excess handed to the pan around it (`handleSwipe`) releases that pan with the
+    /// finger's velocity and lets go of it.
+    func testASwipeHandedToItsListsPanReleasesThatPanWithTheFingersVelocity() throws {
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "handlers": ["pan", "panrelease"], "style": ["touch_action": "pan-left pan-y"]],
+            ["op": "create", "id": 2, "kind": "view", "handlers": ["swiperight"], "style": ["touch_action": "pan-y"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 360.0, "h": 300.0],
+            ["op": "frame", "id": 2, "x": 40.0, "y": 40.0, "w": 200.0, "h": 60.0],
+        ]))
+        window.makeKeyAndVisible()
+        let child = try XCTUnwrap(p.views[2])
+        var log: [String] = []
+        p.onPan = { id, dx, dy in log.append("pan \(id) \(dx) \(dy)") }
+        p.onPanRelease = { id, vx, vy in log.append("release \(id) \(vx) \(vy)") }
+        // The swipe right came back 35 points past rest, which the list's pan took
+        let pan = Pan()
+        pan.speed = CGPoint(x: -420, y: 0)
+        child.swipeHandoffTarget = p.views[1]
+        child.swipeHandoffX = -35
+        pan.phase = .ended; pan.moved = CGPoint(x: -35, y: 0)
+        child.handleSwipe(pan)
+        XCTAssertEqual(log, ["release 1 -420.0 0.0"])
+        XCTAssertNil(child.swipeHandoffTarget)
+        XCTAssertEqual(child.swipeHandoffX, 0)
+    }
+
 }
 #endif

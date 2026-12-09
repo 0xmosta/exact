@@ -169,6 +169,11 @@ final class NodeExtras {
     /// Where a swipe's first finger landed, in the window (its shouldBegin's edge rule).
     var swipeDownX: CGFloat?
     var swipeHold: SwipeHold?
+    weak var swipeHandoffTarget: NodeView?
+    var swipeHandoffX: Double = 0
+    weak var panSwipeTarget: NodeView?
+    var panSwipeHold: SwipeHold?
+    var panSwipeArmed: Bool = false
     /// Its `swipe`'s recognizer (`DiscreteSwipeIOS.swift`).
     var discreteSwipe: UISwipeGestureRecognizer?
     #if os(iOS)
@@ -488,6 +493,11 @@ extension NodeView {
     var swipeDownX: CGFloat? { get { extras?.swipeDownX } set { if newValue != nil || extras != nil { more.swipeDownX = newValue } } }
     var swipeArmed: Bool { get { extras?.swipeArmed ?? false } set { if newValue || extras != nil { more.swipeArmed = newValue } } }
     var swipeHold: SwipeHold? { get { extras?.swipeHold } set { if newValue != nil || extras != nil { more.swipeHold = newValue } } }
+    var swipeHandoffTarget: NodeView? { get { extras?.swipeHandoffTarget } set { if newValue != nil || extras != nil { more.swipeHandoffTarget = newValue } } }
+    var swipeHandoffX: Double { get { extras?.swipeHandoffX ?? 0 } set { if newValue != 0 || extras != nil { more.swipeHandoffX = newValue } } }
+    var panSwipeTarget: NodeView? { get { extras?.panSwipeTarget } set { if newValue != nil || extras != nil { more.panSwipeTarget = newValue } } }
+    var panSwipeHold: SwipeHold? { get { extras?.panSwipeHold } set { if newValue != nil || extras != nil { more.panSwipeHold = newValue } } }
+    var panSwipeArmed: Bool { get { extras?.panSwipeArmed ?? false } set { if newValue || extras != nil { more.panSwipeArmed = newValue } } }
     var discreteSwipe: UISwipeGestureRecognizer? { get { extras?.discreteSwipe } set { if newValue != nil || extras != nil { more.discreteSwipe = newValue } } }
     package var heightRecognizer: UIPanGestureRecognizer? { get { extras?.heightRecognizer } set { if newValue != nil || extras != nil { more.heightRecognizer = newValue } } }
     package var heightHold: DragInput? { get { extras?.heightHold } set { if newValue != nil || extras != nil { more.heightHold = newValue } } }

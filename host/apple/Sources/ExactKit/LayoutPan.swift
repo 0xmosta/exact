@@ -130,6 +130,8 @@ private final class ContactLayoutPan: UIPanGestureRecognizer {
     private weak var startWindow: UIWindow?
     private var startPoint: CGPoint?
     private weak var contact: UITouch?
+    private(set) weak var startView: UIView?
+    var startWindowX: CGFloat? { startPoint?.x }
     func cancelPointer() {
         #if os(iOS)
         guard let contact else { return }
@@ -140,6 +142,7 @@ private final class ContactLayoutPan: UIPanGestureRecognizer {
         if startPoint == nil, let touch = touches.first, let window = view?.window {
             startWindow = window
             contact = touch
+            startView = touch.view
             startPoint = touch.location(in: window)
         }
         super.touchesBegan(touches, with: event)
@@ -154,7 +157,7 @@ private final class ContactLayoutPan: UIPanGestureRecognizer {
     }
     override func reset() {
         super.reset()
-        startWindow = nil; startPoint = nil; contact = nil
+        startWindow = nil; startPoint = nil; contact = nil; startView = nil
     }
 }
 
@@ -168,17 +171,129 @@ extension NodeView {
             g.delegate = self
             addGestureRecognizer(g); layoutPanRecognizer = g
         } else if !handlers.contains("pan"), let g = layoutPanRecognizer {
+            if let hold = panSwipeHold {
+                panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
+                DispatchQueue.main.async { hold.cancel() }
+            }
             removeGestureRecognizer(g); layoutPanRecognizer = nil; layoutPanOrigin = nil
+        }
+    }
+    /// Nearest ancestor hearing `pan` whose `touch-action` admits a horizontal drag of sign `dx`.
+    private func horizontalPanAncestor(for dx: Double) -> NodeView? {
+        guard let presenter else { return nil }
+        var found: NodeView?
+        _ = presenter.walkAuthoredAncestors(from: self, includeSelf: false) { node in
+            if node.handlers.contains("pan"), SwipeInput.allows(node) {
+                let action = node.style["touch_action"]?.string ?? "auto"
+                if action == "auto" || action == "manipulation" || !node.allowsTouchPan(CGPoint(x: dx, y: 0)) {
+                    found = node
+                    return false
+                }
+            }
+            return true
+        }
+        return found
+    }
+    /// Nearest descendant under `self` from `startView` hearing a one-sided swipe in `dx`'s direction.
+    private func swipeChild(from startView: UIView?, startWindowX: CGFloat?, dx: Double) -> NodeView? {
+        guard let presenter, let startView, let startWindowX, Double(startWindowX) >= Gesture.edge else { return nil }
+        var found: NodeView?
+        _ = presenter.walkAuthoredAncestors(from: startView, includeSelf: true) { node in
+            if node === self || node.field != nil || node.textArea != nil { return false }
+            let (right, left) = SwipeRecognition.directions(node.handlers)
+            let matches = (dx > 0 && right && !left) || (dx < 0 && left && !right)
+            if matches, !node.disabled, SwipeInput.allows(node), !node.allowsTouchPan(CGPoint(x: dx, y: 0)) {
+                found = node
+                return false
+            }
+            return !node.handlers.contains("press")
+        }
+        return found
+    }
+    func cancelSwipeAndHandoff() {
+        let prior = swipeHold; swipeHold = nil; swipeArmed = false
+        let handoff = swipeHandoffTarget; swipeHandoffTarget = nil; swipeHandoffX = 0
+        if prior != nil || handoff != nil {
+            DispatchQueue.main.async { [weak presenter] in
+                prior?.cancel()
+                if let handoff, let presenter, presenter.views[handoff.id] === handoff {
+                    presenter.panRelease(handoff.id, 0, 0)
+                }
+            }
+        }
+    }
+    /// A swipe's drag. A one-sided swipe hands what the finger moves past rest the other way to the nearest pan
+    /// around it that takes that direction (`horizontalPanAncestor`), and takes it back as the finger returns.
+    func handleSwipe(_ gesture: UIPanGestureRecognizer) {
+        let translation = Double(gesture.translation(in: window).x)
+        switch gesture.state {
+        case .began:
+            cancelSwipeAndHandoff()
+            swipeOrigin = translation
+            swipeHold = SwipeHold(self)
+        case .changed:
+            guard let hold = swipeHold else { return }
+            let delta = translation - swipeOrigin
+            let (right, left) = hold.directions
+            let (own, excess) = hold.mapping.clamped(delta, right: right, left: left)
+            if excess != 0 {
+                guard hold.move(own) else { hold.cancel(); swipeHold = nil; return }
+                swipeArmed = false
+                let target = swipeHandoffTarget ?? horizontalPanAncestor(for: excess)
+                if let target, let presenter, presenter.views[target.id] === target,
+                   target.handlers.contains("pan"), SwipeInput.allows(target) {
+                    swipeHandoffTarget = target
+                    let dx = excess - swipeHandoffX
+                    swipeHandoffX = excess
+                    if dx != 0 { presenter.pan(target.id, dx, 0) }
+                }
+                return
+            }
+            if let target = swipeHandoffTarget, swipeHandoffX != 0,
+               let presenter, presenter.views[target.id] === target {
+                let back = -swipeHandoffX
+                swipeHandoffX = 0
+                presenter.pan(target.id, back, 0)
+            }
+            guard hold.move(own) else { hold.cancel(); swipeHold = nil; return }
+            let armed = hold.armed(own)
+            #if os(tvOS)
+            swipeArmed = armed
+            #else
+            if armed != swipeArmed { swipeFeedback.selectionChanged(); swipeArmed = armed }
+            #endif
+        case .ended, .cancelled, .failed:
+            let hold = swipeHold; swipeHold = nil; swipeArmed = false
+            let handoff = swipeHandoffTarget, handoffX = swipeHandoffX
+            swipeHandoffTarget = nil; swipeHandoffX = 0
+            let delta = translation - swipeOrigin
+            if let handoff, let presenter, presenter.views[handoff.id] === handoff {
+                if handoffX != 0 {
+                    hold?.finish(displacement: 0, fingerVelocity: 0, cancel: true)
+                    let vx = gesture.state == .ended ? Double(gesture.velocity(in: presenter.port(of: handoff)).x) : 0
+                    if presenter.views[handoff.id] === handoff { presenter.panRelease(handoff.id, vx, 0) }
+                    return
+                }
+                presenter.panRelease(handoff.id, 0, 0)
+            }
+            hold?.finish(displacement: delta,
+                fingerVelocity: Double(gesture.velocity(in: window).x), cancel: gesture.state != .ended)
+        default: break
         }
     }
     @objc func layoutPanning(_ gesture: UIPanGestureRecognizer) {
         let held = HeldNode(self)
-        if gesture.state == .began { layoutPanOrigin = .zero }
+        if gesture.state == .began {
+            layoutPanOrigin = .zero
+            panSwipeTarget = nil; panSwipeHold?.cancel(); panSwipeHold = nil; panSwipeArmed = false
+        }
         guard let origin = layoutPanOrigin else { return }
         if [.ended, .failed, .cancelled].contains(gesture.state) { layoutPanOrigin = nil }
         guard let presenter, held.live(in: presenter) != nil, SwipeInput.allows(self) else {
             // A contact that began and is cut short while shown releases at rest.
             layoutPanOrigin = nil
+            let hold = panSwipeHold; panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
+            hold?.cancel()
             if let presenter, held.live(in: presenter) != nil, gesture.state != .began {
                 if gesture.state != .ended { (gesture as? ContactLayoutPan)?.cancelPointer() }
                 if held.live(in: presenter) != nil { presenter.panRelease(held.id, 0, 0) }
@@ -186,20 +301,65 @@ extension NodeView {
             gesture.isEnabled = false; gesture.isEnabled = true; return
         }
         let port = presenter.port(of: self)
-        let p = (gesture as? ContactLayoutPan)?.displacement(in: port) ?? gesture.translation(in: port)
+        let contactPan = gesture as? ContactLayoutPan
+        let p = contactPan?.displacement(in: port) ?? gesture.translation(in: port)
+        // A pan whose `touch-action` leaves the other horizontal direction to the platform hands a drag back past
+        // its start to the one-sided swipe under the finger (`swipeChild`), as that swipe hands its other
+        // direction to this pan (`handleSwipe`): one finger reveals a row's reply and the list's times.
+        let action = style["touch_action"]?.string ?? "auto"
+        let directional = action != "auto" && action != "manipulation"
+        let oppositeSwipe = directional && p.x != 0 && allowsTouchPan(CGPoint(x: p.x, y: 0))
+        if [.began, .changed].contains(gesture.state), oppositeSwipe,
+           let child = panSwipeTarget ?? swipeChild(from: contactPan?.startView, startWindowX: contactPan?.startWindowX, dx: Double(p.x)) {
+            if origin.x != 0 {
+                layoutPanOrigin = CGPoint(x: 0, y: p.y)
+                presenter.pan(id, Double(-origin.x), 0)
+            }
+            if panSwipeHold == nil {
+                panSwipeTarget = child
+                panSwipeHold = SwipeHold(child)
+            }
+            if let hold = panSwipeHold {
+                if hold.move(Double(p.x)) {
+                    let armed = hold.armed(Double(p.x))
+                    #if os(tvOS)
+                    panSwipeArmed = armed
+                    #else
+                    if armed != panSwipeArmed { child.swipeFeedback.selectionChanged(); panSwipeArmed = armed }
+                    #endif
+                } else {
+                    hold.cancel(); panSwipeHold = nil; panSwipeArmed = false
+                }
+            }
+            return
+        }
+        if [.began, .changed].contains(gesture.state), let hold = panSwipeHold {
+            _ = hold.move(0)
+            panSwipeArmed = false
+        }
         if [.began, .changed, .ended].contains(gesture.state) {
+            if gesture.state == .ended, let hold = panSwipeHold, oppositeSwipe {
+                panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
+                hold.finish(displacement: Double(p.x), fingerVelocity: Double(gesture.velocity(in: window).x), cancel: false)
+                if held.live(in: presenter) != nil { presenter.panRelease(held.id, 0, 0) }
+                return
+            }
             let dx = p.x - origin.x, dy = p.y - origin.y
             if gesture.state != .ended { layoutPanOrigin = p }
             if dx != 0 || dy != 0 { presenter.pan(id, Double(dx), Double(dy)) }
         }
         // UIKit measures the release (LLP 1057.001 §3).
         if gesture.state == .ended {
+            let hold = panSwipeHold; panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
+            hold?.finish(displacement: 0, fingerVelocity: 0, cancel: true)
             let v = gesture.velocity(in: port)
             if held.live(in: presenter) != nil { presenter.panRelease(held.id, Double(v.x), Double(v.y)) }
         } else if [.cancelled, .failed].contains(gesture.state) {
+            let hold = panSwipeHold; panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false
+            hold?.cancel()
             // UIKit took the contact (a system gesture, a scroll view's pan):
             // the journal says so, as the web's does (files diary F10).
-            (gesture as? ContactLayoutPan)?.cancelPointer()
+            contactPan?.cancelPointer()
             if gesture.state == .cancelled { presenter.session?.log("pan cancelled: UIKit took the contact (a system gesture or a scroll view's pan)") }
             if held.live(in: presenter) != nil { presenter.panRelease(held.id, 0, 0) }
         }

@@ -191,13 +191,14 @@ extension ListRowsIOSTests {
         XCTAssertEqual(sv.contentOffset.y, 40, "it rests at its end")
     }
 
-    /// A fill that moves a swipe row by its frame alone is a row fill, after the menu pass dropped the rows cache too.
+    /// A fill that moves a swipe row by its frame alone is a row fill, after a menu pass, which keeps the rows' cache
+    /// and drops only what it read for menus.
     func testAFillThatMovesASwipeRowIsARowFill() throws {
         let p = try laidOutPresenter()
         defer { p.reset() }
         let built = swipeRow(200, y: 40) + [["op": "props", "id": 202, "set": ["contextPopover": "actions"]], ["op": "children", "id": 1, "ids": [10, 200]]]
         XCTAssertTrue(try appliedAsRowFill(p, built))
-        XCTAssertNil(p.listRowDependencies, "the menu pass dropped the rows cache")
+        XCTAssertNotNil(p.listRowDependencies, "the menu pass keeps the rows' cache")
         let moved: [[String: Any]] = [
             ["op": "create", "id": 240, "kind": "view"], ["op": "children", "id": 1, "ids": [10, 240, 200]],
             ["op": "frame", "id": 240, "x": 0, "y": 40, "w": 300, "h": 40], ["op": "frame", "id": 200, "x": 0, "y": 80, "w": 300, "h": 40],

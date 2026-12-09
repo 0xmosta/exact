@@ -1048,20 +1048,17 @@ package final class TextArea: UITextView {
         typingAttributes.merge(attributes) { _, authored in authored }
     }
     var placeholder = "" { didSet { setNeedsDisplay() } }
-    /// The size layout last saw (`layoutSubviews`).
-    private var lastLayoutSize = CGSize.zero
+    private var lastDrawnSize = CGSize.zero, lastDrawnInset = UIEdgeInsets.zero
     // What `draw` paints (the placeholder, the decorations' lines) is laid
-    // out across the view's size, so a new size draws it again: under the
-    // view's `scaleToFill` its old picture would be stretched to the new
-    // bounds, a placeholder squeezed sideways as a field narrows (a docked
-    // composer, the keys put away as the app leaves). Checked after layout,
-    // which a new size reaches however it is set (`frame`, `bounds`, the
-    // layer), not in the `bounds` setter, which a new `frame` does not call;
-    // not `.redraw`, which also draws again at every scroll offset.
+    // out across the view's size and inset, so a new size or inset draws it
+    // again. Checked after layout, which a new size reaches however it is set
+    // (`frame`, `bounds`, the layer). The view's `topLeft` content mode keeps
+    // Core Animation from scaling the last drawing to the bounds an animation
+    // shows, as `scaleToFill` would: a placeholder stretched sideways as a
+    // docked composer narrows with the keys.
     package override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.size != lastLayoutSize else { return }
-        lastLayoutSize = bounds.size
+        guard bounds.size != lastDrawnSize || textContainerInset != lastDrawnInset else { return }
         if decorations?.drawsLines == true || owner?.drawsFieldLines == true || (!placeholder.isEmpty && !hasText) { setNeedsDisplay() }
     }
     /// The authored `::placeholder` colour (LLP 1104 D3); nil, UIKit's.
@@ -1082,6 +1079,7 @@ package final class TextArea: UITextView {
         if text.isEmpty, !placeholder.isEmpty { setNeedsDisplay() }
     }
     package override func draw(_ rect: CGRect) {
+        lastDrawnSize = bounds.size; lastDrawnInset = textContainerInset
         super.draw(rect)
         decorations?.drawLines(in: self)
         if !text.isEmpty, let owner, let lines = owner.fieldDrawnLines(currentColor: owner.fieldInk, force: markup != nil) {
@@ -1200,6 +1198,7 @@ extension NodeView {
         }
         #endif
         f.backgroundColor = .clear
+        f.contentMode = .topLeft
         f.textContainerInset = .zero
         f.textContainer.lineFragmentPadding = 0
         f.delegate = self
@@ -1367,11 +1366,13 @@ extension NodeView {
                 f.textStorage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.text, attributes: f.typingAttributes))
             }
         }
+        let wasEmpty = (f.text ?? "").isEmpty
         if let editor = (f as? TextArea)?.markup {
             editor.carryingFrozenReveal(through: edit, filtered: filtered, applyEdit)
         } else {
             applyEdit()
         }
+        if wasEmpty != value.isEmpty { f.setNeedsDisplay() }
         f.selectedRange = carrySelection(selection, through: edit, filtered: filtered)
         presenter?.fieldSelections.carried(self, direction: direction)
         // A selection the app set during the press moves with the text, as the live one does.

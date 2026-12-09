@@ -162,6 +162,9 @@ package final class MenuHost {
     #if os(iOS)
     /// The context menus (LLP 1021 §5.1, ContextMenusIOS.swift).
     private(set) lazy var context = ContextMenuHost(presenter: presenter!, menus: self)
+    var hasOpenContext: Bool { context.open != nil }
+    #else
+    var hasOpenContext: Bool { false }
     #endif
     /// The focus a native menu sets aside while it shows (MenuFocusIOS.swift).
     private(set) package lazy var focus = MenuFocus(presenter: presenter!)

@@ -443,8 +443,8 @@ final class NodePool {
             && v.field == nil && v.textArea == nil && v.video == nil && v.web == nil && v.metal == nil
             && v.overlay == nil && v.canvasInput == nil
             && idle(v)
-            && v.swipeHold == nil && v.heightHold == nil && v.reorderHold == nil && v.transformHold == nil && v.transformRecognizer == nil
-            && !v.pressed && !v.hasPressContact && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) })
+            && v.swipeHold == nil && v.swipeHandoffTarget == nil && v.panSwipeHold == nil && v.heightHold == nil && v.reorderHold == nil && v.transformHold == nil && v.transformRecognizer == nil
+            && !v.pressed && !v.hasPressContact && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) || swipeAtRest($0, of: v) })
             && v.interactions.allSatisfy({ contextual($0, of: v) })
             && v.flowShapes.isEmpty && v.contextTransform.isIdentity
             && v.pendingScrollLeft == nil && v.pendingScrollTop == nil
@@ -461,6 +461,12 @@ final class NodePool {
         #else
         return false
         #endif
+    }
+    /// A swipe or layout-pan recognizer at rest: it follows the node's handlers
+    /// and props, so the next row's create ops keep or remove it cleanly.
+    private func swipeAtRest(_ recognizer: UIGestureRecognizer, of v: NodeView) -> Bool {
+        guard recognizer.state == .possible, recognizer.numberOfTouches == 0 else { return false }
+        return recognizer === v.swipeRecognizer || recognizer === v.discreteSwipe || (recognizer === v.layoutPanRecognizer && v.layoutPanOrigin == nil)
     }
     /// A `:hover` look's recognizer with no pointer over it (LookHoverIOS.swift):
     /// it follows the style, which the next row's create ops set again
@@ -637,7 +643,13 @@ final class NodePool {
         }
         return claims.removeValue(forKey: id).map { rebound($0, id) }
     }
-    private func rebound(_ view: NodeView, _ id: UInt32) -> NodeView { view.rebind(id); return view }
+    private func rebound(_ view: NodeView, _ id: UInt32) -> NodeView {
+        view.rebind(id)
+        #if os(iOS)
+        presenter.menus.context.taken(view)
+        #endif
+        return view
+    }
 
     /// What `layout agree` checks (LLP 1080.001 D2): each parked tree's root,
     /// which must stay hidden, and every view of every parked tree.
@@ -730,8 +742,10 @@ extension NodeView {
         }
         if bounds.origin != .zero { bounds.origin = .zero }
         if let extras {
-            extras.scrollTerms = nil
-            extras.scrollEventQueued = false
+            extras.swipeDownX = nil; extras.swipeArmed = false; extras.swipeOrigin = 0
+            extras.swipeHandoffTarget = nil; extras.swipeHandoffX = 0
+            extras.panSwipeTarget = nil; extras.panSwipeHold = nil; extras.panSwipeArmed = false
+            extras.layoutPanOrigin = nil; extras.scrollTerms = nil; extras.scrollEventQueued = false
         }
         // Its material goes, whichever ask made it, its children back in the
         // node (LLP 1068 §4.1): the next row's props and style make a new one.
