@@ -408,6 +408,93 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a percentage he
   });
 }, 120000);
 
+// A `flex=1` scroller inside a `height="100%"` flex column shrinking past the window's height, and a sibling held
+// header growing while `data-exact-page-fits` is set, both resize an observed scroller; writing the mark and room
+// outside the ResizeObserver delivery avoids a resize loop error on the window.
+const FLEX_SCROLLER = `routes nav
+  home "/"
+    barred "/bar"
+
+component FlexScroller
+  state tall = true
+  state bigBar = false
+  action shrink
+    tall = false
+  action grow
+    tall = true
+  action toggleBar
+    bigBar = not bigBar
+  action openBar
+    nav = push(nav, path("barred"))
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 height="100%" display="flex" flex-direction="column" testId="route"
+            column height="100%" display="flex" flex-direction="column" testId="frame"
+              scroll flex=1 min-height=0 testId="scroller"
+                button "Shrink" press=shrink testId="shrink"
+                button "Grow" press=grow testId="grow"
+                button "Bar" press=openBar testId="open-bar"
+                column height=(tall ? 900 : 120)
+        else
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 height="100%" display="flex" flex-direction="column" testId="route-bar"
+            header
+              text "Bar" role="heading" aria-level=1
+              if bigBar
+                column height=60
+            scroll flex=1 min-height=0 testId="scroller-bar"
+              button "Shrink" press=shrink testId="shrink-bar"
+              button "BigBar" press=toggleBar testId="big-bar"
+              column height=(tall ? 900 : 120)
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`shrinking a flex scroller or growing a sibling held bar reports no resize loop error (${engine})`, async () => {
+  await renderedPages(FLEX_SCROLLER, async (_, __, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(() => { globalThis.errors = []; addEventListener('error', (event) => globalThis.errors.push(event.message)); });
+      const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+      const read = (routeId, scrollerId) => page.evaluate(([r, s]) => [
+        document.querySelector(`[data-testid="${r}"]`).hasAttribute('data-exact-page-fits'),
+        Math.round(document.querySelector(`[data-testid="${s}"]`).getBoundingClientRect().height),
+        globalThis.errors.slice(),
+      ], [routeId, scrollerId]);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-scrolldocument') === 'route', null, { timeout: 10000 });
+      await frames();
+      expect((await read('route', 'scroller'))[0]).toBe(false);
+      await page.click('[data-testid="shrink"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="route"]').hasAttribute('data-exact-page-fits'), null, { timeout: 5000 });
+      await frames();
+      expect(await read('route', 'scroller')).toEqual([true, 600, []]);
+      await page.click('[data-testid="grow"]');
+      await page.waitForFunction(() => !document.querySelector('[data-testid="route"]').hasAttribute('data-exact-page-fits'), null, { timeout: 5000 });
+      await frames();
+      const [fitsAfterGrow, heightAfterGrow, growErrors] = await read('route', 'scroller');
+      expect([fitsAfterGrow, heightAfterGrow > 900, growErrors]).toEqual([false, true, []]);
+      await page.click('[data-testid="open-bar"]');
+      await page.waitForFunction(() => !!document.querySelector('[data-testid="scroller-bar"][data-exact-page-scroller]'), null, { timeout: 5000 });
+      await page.click('[data-testid="shrink-bar"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="route-bar"]').hasAttribute('data-exact-page-fits'), null, { timeout: 5000 });
+      await frames();
+      const [barFitsBefore, barHeightBefore, barShrinkErrors] = await read('route-bar', 'scroller-bar');
+      expect([barFitsBefore, barShrinkErrors]).toEqual([true, []]);
+      await page.click('[data-testid="big-bar"]');
+      await frames();
+      const [barFitsAfter, barHeightAfter, barGrowErrors] = await read('route-bar', 'scroller-bar');
+      expect([barFitsAfter, barHeightBefore - barHeightAfter, barGrowErrors]).toEqual([true, 60, []]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);
+
 // Boot builds a page in place of the one it was served: a static host's home page at the path of a route the client
 // draws, a page whose named answers did not come, and a page that is not the plan's projection (here by a stored
 // state the render never had). The served page's author scrolls the document, so `<html>` is served marked and the

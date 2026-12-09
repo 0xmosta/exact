@@ -716,9 +716,19 @@ export function deferForReplacement(f) {
  * tree untouched; then the tree updates, completion callbacks run, requests go out, commands run. With `presenceSnap`,
  * it plays no layout transition and ends those under way (presence-glue.js). */
 export function commit(f, what = 'commit', finished, presenceSnap = false) {
+  if (Restoring) {
+    say(`refused ${what}: cannot commit while restoring a refused commit`);
+    return false;
+  }
   if (Writes) {
+    if (Writes.error) return false;
     if (finished) Finishes.push(finished);
-    return withEvent(null, null, f);
+    try {
+      return withEvent(null, null, () => untracked(f));
+    } catch (e) {
+      Writes.error ??= e;
+      return false;
+    }
   }
   const quiet = !globalThis.__exactProduction && DEVELOPMENT_STORE ? Quiet : 0;
   if (!globalThis.__exactProduction && DEVELOPMENT_STORE && Quiet) Quiet = 0;
@@ -767,47 +777,75 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   Origin.as(cause, () => {
     try {
       if (globalThis.__exactCommitTraps !== false) Touched = touched;
-      const beforeLocale = LocaleCommit?.();
+      let beforeLocale = LocaleCommit?.();
       try {
         untracked(f);
       } finally {
         setEvents(null, null);
       }
-      step = 'landing its writes and sends';
+      if (Writes.error) throw Writes.error;
       tick();
-      for (const [n, v] of Writes) {
-        if (n.t && !conforms(v, n.t))
-          throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
-        if (n.name && long(v)) throw tooLong(n.name);
-        undo.push([n, n.v, n.initializer]);
-        if (n.initializer) n.initializer = undefined;
-        write(n, v);
-        if (n.m && !n.landing) n.m.forget(undo);
-      }
-      LocaleCommit?.(beforeLocale);
-      for (const [m, source, args, own] of Sends) m.send(source, args, undo, own);
-      // an assignment beside a send wins
-      for (const [n] of Writes) if (n.m && !n.landing && Sends.some(x => x[0] === n.m)) n.m.forget(undo);
-      for (const [r, reasking] of Refresh) r.force(undo, reasking);
-      // runner/src/runner/router.rs `change`
-      if (RouterValid && !RouterValid()) throw new Refusal('invalid router value');
-      step = 'settling its derives and resources';
-      settle();
-      // A store write re-asks only resources whose read secrets changed, until quiet.
-      for (let k = 0; Store.dirty && k < 4; k++) {
-        const changed = Store.changed;
-        Store.changed = new Set();
-        Store.dirty = false;
-        for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
+      // A synchronous event dispatched while preparing a branch (PrepareTasks, Tabs.prepare) joins this commit; land
+      // what it appends before arming tasks and sequences, bounded so a cycle refuses cleanly.
+      let wi = 0, si = 0, ri = 0;
+      for (let pass = 0; ; pass++) {
+        step = 'landing its writes and sends';
+        const wStart = wi, sStart = si;
+        for (; wi < Writes.length; wi++) {
+          const [n, v] = Writes[wi];
+          if (n.t && !conforms(v, n.t))
+            throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
+          if (n.name && long(v)) throw tooLong(n.name);
+          undo.push([n, n.v, n.initializer]);
+          if (n.initializer) n.initializer = undefined;
+          write(n, v);
+          if (n.m && !n.landing) n.m.forget(undo);
+        }
+        LocaleCommit?.(beforeLocale);
+        beforeLocale = LocaleCommit?.();
+        for (; si < Sends.length; si++) {
+          const [m, source, args, own] = Sends[si];
+          m.send(source, args, undo, own);
+        }
+        // an assignment beside a send wins
+        for (let i = wStart; i < wi; i++) {
+          const [n] = Writes[i];
+          if (n.m && !n.landing)
+            for (let j = sStart; j < si; j++)
+              if (Sends[j][0] === n.m) { n.m.forget(undo); break; }
+        }
+        for (; ri < Refresh.length; ri++) {
+          const [r, reasking] = Refresh[ri];
+          r.force(undo, reasking);
+        }
+        // runner/src/runner/router.rs `change`
+        if (RouterValid && !RouterValid()) throw new Refusal('invalid router value');
+        step = 'settling its derives and resources';
         settle();
+        if (Writes.error) throw Writes.error;
+        // A store write re-asks only resources whose read secrets changed, until quiet.
+        for (let k = 0; Store.dirty && k < 4; k++) {
+          const changed = Store.changed;
+          Store.changed = new Set();
+          Store.dirty = false;
+          for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
+          settle();
+          if (Writes.error) throw Writes.error;
+        }
+        Store.dirty = false;
+        Store.changed.clear();
+        // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
+        step = 'arming its tasks and sequences';
+        Tabs.prepare?.();
+        if (Writes.error) throw Writes.error;
+        if (Writes.length === wi && Sends.length === si && Refresh.length === ri) {
+          Sched?.gates();
+          sound = Sounds.gate?.();
+          if (Writes.error) throw Writes.error;
+          if (Writes.length === wi && Sends.length === si && Refresh.length === ri) break;
+        }
+        if (pass >= 16) throw new Refusal('nested commits did not settle');
       }
-      Store.dirty = false;
-      Store.changed.clear();
-      // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
-      step = 'arming its tasks and sequences';
-      Tabs.prepare?.();
-      Sched?.gates();
-      sound = Sounds.gate?.();
       if (globalThis.__exactCommitTraps !== false) Touched = null;
     } catch (e) {
       if (globalThis.__exactCommitTraps !== false) Touched = null;

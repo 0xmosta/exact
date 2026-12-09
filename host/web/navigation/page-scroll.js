@@ -26,9 +26,9 @@ const offers = new Map();
 /** The runtime's marker, which a projection that changed an offer runs again (`projected`), since a projection follows
  * a resize, a fold or a transition's end as well as a commit; and whether one changed since. */
 let marker = null, changed = false;
-/** The offer whose boxes are held, what places them and keeps their room, the room it keeps, and the observer that
- * places them again as they resize. */
-let holding = null, place = null, room = 0, resized = null;
+/** The offer whose boxes are held, what places them and keeps their room, the room it keeps, the observer that
+ * places them again as they resize, and the queued frame that writes the mark and room outside its delivery. */
+let holding = null, place = null, room = 0, resized = null, resizeFrame = 0;
 /** Marks the route held as its scroller's content now ends: within the height the shell gives a route so marked, or
  * past it. That height is the route's `min-height` there, the small viewport's (CSS Values 4), which is less than the
  * window's while a browser's toolbars are retracted, as iPhone Safari's are once the reader scrolls: compared with the
@@ -269,6 +269,10 @@ function hold(offer) {
   holding?.route.removeAttribute(HOLDS);
   holding?.route.removeAttribute(FITS);
   holding?.route.style.removeProperty("--exact-page-room");
+  if (resizeFrame) {
+    (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : clearTimeout)(resizeFrame);
+    resizeFrame = 0;
+  }
   resized?.disconnect();
   holding = offer;
   place = null;
@@ -277,11 +281,22 @@ function hold(offer) {
     return;
   }
   const { route, scroller, held } = offer;
-  // As the bounded layout had it, with no layout read here; then as the scroller's content resizes, and the window
-  // (`offerPage`). The route is not observed: the mark resizes it, and an observed box that resizes in a delivery for
-  // a box inside it is reported to the window as an error (Resize Observer 1, "deliver resize loop error").
+  // As the bounded layout had it, with no layout read here; then as the scroller's content or a held box resizes, and
+  // the window (`offerPage`). Writing `FITS` or `--exact-page-room` inside a ResizeObserver delivery can resize an
+  // observed `flex: 1` scroller at the same depth (on shrink or when a sibling held bar grows), which the browser
+  // reports to the window as a resize loop error (Resize Observer 1, "deliver resize loop error"), so the observer
+  // applies the update on the next animation frame instead.
   route.toggleAttribute(FITS, held.fits);
-  resized ??= typeof ResizeObserver === "function" ? new ResizeObserver(() => { place ? place(true) : fit(); }) : null;
+  resized ??= typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    place?.(false, true);
+    if (resizeFrame) return;
+    const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f) => setTimeout(f, 0);
+    resizeFrame = schedule(() => {
+      resizeFrame = 0;
+      if (!holding) return;
+      place ? place(true) : fit();
+    });
+  }) : null;
   resized?.observe(scroller);
   if (!held.boxes.length) {
     return;
@@ -293,16 +308,21 @@ function hold(offer) {
     el.style.setProperty("--exact-page-right", held.rtl ? `calc(${start} + ${right}px)` : `${right}px`);
   }
   route.setAttribute(HOLDS, "");
-  place = (checkFit = false) => {
+  place = (checkFit = false, inObserver = false) => {
     // Batch all layout reads before mutating CSS custom properties or `FITS` so one pass avoids write-then-read thrash
     const grown = (above) => above.reduce((by, [el, height]) => by + el.offsetHeight - height, 0);
     const { bar } = held, lift = !bar || offer.clear && bar.over ? 0 : bar.el.getBoundingClientRect().height + bar.margin;
     const at = ({ top, under, above }) => top + (under ? lift : 0) + grown(above);
     const tops = held.boxes.map(at);
     const scrollerRect = scroller.getBoundingClientRect(), routeRect = route.getBoundingClientRect();
-    const minHeight = checkFit ? parseFloat(getComputedStyle(route).minHeight) : NaN;
+    const minHeight = checkFit || inObserver ? parseFloat(getComputedStyle(route).minHeight) : NaN;
     const nextRoom = Math.max(0, room + at(held) - (scrollerRect.top - routeRect.top));
     const delta = nextRoom - room;
+    const fits = scrollerRect.bottom + delta - routeRect.top < minHeight + 1;
+    // Inside a ResizeObserver delivery, mutating `--exact-page-room` when the route fits its min-height (before or
+    // after) can resize an observed `flex: 1` scroller at the same depth; defer it to `resizeFrame`, while keeping
+    // tall-page room adjustments synchronous so scroll anchoring settles in the same frame.
+    if (inObserver && (route.hasAttribute(FITS) || fits)) return;
     room = nextRoom;
     held.boxes.forEach(({ el }, i) => {
       const val = `${tops[i]}px`;
@@ -310,7 +330,7 @@ function hold(offer) {
     });
     const roomVal = `${room}px`;
     if (route.style.getPropertyValue("--exact-page-room") !== roomVal) route.style.setProperty("--exact-page-room", roomVal);
-    if (checkFit) route.toggleAttribute(FITS, scrollerRect.bottom + delta - routeRect.top < minHeight + 1);
+    if (checkFit) route.toggleAttribute(FITS, fits);
   };
   if (held.exactTop !== null) {
     // Initial positions follow directly from `measure()`, avoiding a second synchronous layout inside the commit (#3648).

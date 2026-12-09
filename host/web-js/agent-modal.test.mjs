@@ -703,8 +703,9 @@ chromeTest('Escape goes where the browser sends it and only dialog cancel refuse
       } finally { await p.close(); }
     }
     // A custom element constructed while a commit prepares a branch: a clean dialog's cancel action moves focus to a
-    // field whose focus action calls preventDefault(), and the dialog closes; a key action's commit requests a dirty
-    // dialog's close, which joins that commit, cancels neither the key nor the close, and plays the exit.
+    // field whose focus action calls preventDefault(), and the dialog closes while the focus action's writes land; a
+    // key action's commit requests a dirty dialog's close, which joins that commit, lands its writes, cancels neither
+    // the key nor the close, and plays the exit.
     for (const [mode, tag, ctor, run] of [
       ['clean-focus', 'x-focus-probe', () => document.querySelector('#stay')?.focus(), async p => {
         await p.emulateMedia({ reducedMotion: 'reduce' });
@@ -713,10 +714,17 @@ chromeTest('Escape goes where the browser sends it and only dialog cancel refuse
           let focusFired = false, prevented = null;
           document.querySelector('#stay').addEventListener('focus', () => { focusFired = true; });
           const s = document.querySelector('#sheet');
+          const before = document.querySelector('#side').textContent.split(':');
           s.addEventListener('cancel', e => { prevented = e.defaultPrevented; });
           window.__swapDiv = true;
           s.requestClose();
-          return { open: s.open, prevented, focusFired };
+          const after = document.querySelector('#side').textContent.split(':');
+          return {
+            open: s.open, prevented, focusFired,
+            cancels: document.querySelector('#cancels').textContent,
+            focusDelta: Number(after[1]) - Number(before[1]),
+            order: after[3],
+          };
         });
       }],
       ['nested-close', 'x-close-probe', () => document.querySelector('#sheet')?.requestClose(), async p => {
@@ -725,13 +733,22 @@ chromeTest('Escape goes where the browser sends it and only dialog cancel refuse
           window.__swapDiv = true;
           const ev = new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true });
           document.querySelector('#stay').dispatchEvent(ev);
-          return { keyPrevented: ev.defaultPrevented, open: document.querySelector('#sheet').open, dismissing: document.querySelector('#sheet').getAttribute('data-exact-dismissing') };
+          const after = document.querySelector('#side').textContent.split(':');
+          return {
+            keyPrevented: ev.defaultPrevented,
+            open: document.querySelector('#sheet').open,
+            dismissing: document.querySelector('#sheet').getAttribute('data-exact-dismissing'),
+            cancels: document.querySelector('#cancels').textContent,
+            order: after[3],
+          };
         });
       }],
     ]) {
       await withExitPage(browser, server.url.href, async p => {
         const res = await run(p);
-        expect(res, mode).toEqual(mode === 'clean-focus' ? { open: false, prevented: false, focusFired: true } : { keyPrevented: false, open: true, dismissing: 'play' });
+        expect(res, mode).toEqual(mode === 'clean-focus'
+          ? { open: false, prevented: false, focusFired: true, cancels: 'Cancel 1', focusDelta: 1, order: 'd,' }
+          : { keyPrevented: false, open: true, dismissing: 'play', cancels: 'Cancel 1', order: 'd,' });
       }, false, new Function(`customElements.define('${tag}', class extends HTMLElement { constructor() { super(); (${ctor})(); } }); const orig = Document.prototype.createElement; Document.prototype.createElement = function(t, o) { if (window.__swapDiv && t === 'div') { window.__swapDiv = false; return orig.call(this, '${tag}'); } return orig.call(this, t, o); };`));
     }
     // Earlier target listener registration order is preserved (bubble phase, not capture).
