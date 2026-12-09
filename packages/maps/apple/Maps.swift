@@ -38,6 +38,7 @@ public final class MapsModule: NSObject, ExactPackage {
 
     let context: ExactPackageContext
     private var maps: [String: MapView] = [:]
+    var liveMapCount: Int { maps.count }
 
     public init(context: ExactPackageContext) {
         self.context = context
@@ -51,11 +52,30 @@ public final class MapsModule: NSObject, ExactPackage {
     public func view(_ tag: String, id: String, props: [String: String], events: ExactPackageEvents) throws -> ExactPackageView {
         guard tag == "exact-map" else { throw ExactPackageRefusal("no view \(tag)") }
         let style = try MapStyle.parse(props)
-        let map = MapView(id: id, plain: context.agent, style: style, events: events, asset: context.asset, log: context.log)
+        let map = MapView(
+            id: id,
+            plain: context.agent,
+            style: style,
+            events: events,
+            asset: context.asset,
+            log: context.log,
+            onDestroy: { [weak self] view in self?.removeView(id: id, view) }
+        )
+        do {
+            try map.setProps(props)
+        } catch {
+            map.destroy()
+            throw error
+        }
         maps[id] = map
-        try map.setProps(props)
         events.load()
         return map
+    }
+
+    private func removeView(id: String, _ view: MapView) {
+        if maps[id] === view {
+            maps.removeValue(forKey: id)
+        }
     }
 
     public func destroy(_ done: @escaping () -> Void) {
@@ -897,6 +917,7 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     private let events: ExactPackageEvents
     private let asset: (String) -> URL?
     private let log: (String) -> Void
+    private var onDestroy: ((MapView) -> Void)?
     private var props: [String: String] = [:]
     private var warned: Set<String> = []
     let imageCache = MarkerImageCache()
@@ -908,8 +929,16 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     private var applying = false
     private var first = true
 
-    init(id: String, plain: Bool, style: MapStyle, events: ExactPackageEvents, asset: @escaping (String) -> URL?, log: @escaping (String) -> Void) {
-        self.id = id; self.events = events; self.asset = asset; self.log = log
+    init(
+        id: String,
+        plain: Bool,
+        style: MapStyle,
+        events: ExactPackageEvents,
+        asset: @escaping (String) -> URL?,
+        log: @escaping (String) -> Void,
+        onDestroy: ((MapView) -> Void)? = nil
+    ) {
+        self.id = id; self.events = events; self.asset = asset; self.log = log; self.onDestroy = onDestroy
         super.init()
         map.delegate = self
         map.markers = { [weak self] in self?.markers ?? [] }
@@ -1306,10 +1335,15 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     }
 
     func destroy() {
+        let finish = onDestroy
+        onDestroy = nil
         map.delegate = nil
+        map.markers = { [] }
+        map.laidOut = {}
         map.removeAnnotations(map.annotations)
         map.removeOverlays(map.overlays)
         imageCache.clear()
+        finish?(self)
     }
 }
 

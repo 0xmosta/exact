@@ -110,6 +110,27 @@ private struct AppleStyleTest {
             expectRefusal(k, "view \(k)=\(v)") { _ = try module.view("exact-map", id: "bad", props: base([k: v]), events: loadWatch) }
             check(!touched, "view created before refusing \(k)=\(v)")
         }
+        check(module.liveMapCount == 0, "expected 0 live maps after style views destroyed, got \(module.liveMapCount)")
+        // MapView.destroy() removes its entry from MapsModule.maps and releases the view without waiting for module.destroy().
+        weak var releasedView: AnyObject?
+        try autoreleasepool {
+            let ephemeral = try module.view("exact-map", id: "ephemeral", props: base(), events: noop)
+            releasedView = ephemeral
+            check(module.liveMapCount == 1, "expected 1 live map after mount, got \(module.liveMapCount)")
+            ephemeral.destroy()
+            check(module.liveMapCount == 0, "MapView.destroy() did not remove entry from MapsModule.maps")
+            ephemeral.destroy()
+            check(module.liveMapCount == 0, "second destroy() mutated liveMapCount")
+        }
+        check(releasedView == nil, "destroyed MapView remained retained after destroy()")
+        // Destroying a superseded view with a reused ID must not evict the live replacement.
+        let firstSameId = try module.view("exact-map", id: "reused", props: base(), events: noop)
+        let secondSameId = try module.view("exact-map", id: "reused", props: base(), events: noop)
+        check(module.liveMapCount == 1, "expected 1 live map for reused id, got \(module.liveMapCount)")
+        firstSameId.destroy()
+        check(module.liveMapCount == 1, "destroying superseded view evicted active replacement")
+        secondSameId.destroy()
+        check(module.liveMapCount == 0, "destroying active replacement left live map behind")
         module.destroy {}
         try testMarkerImages()
         if !failures.isEmpty {

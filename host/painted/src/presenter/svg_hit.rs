@@ -1,6 +1,84 @@
 //! Hits inside an `svg` (LLP 1055.000 D17): the element under a point, by
 //! the kernel's resolved scene and `pointer-events`.
 use super::*;
+use std::rc::Rc;
+
+/// Bound on distinct `svg` hit scenes retained within a single presentation epoch.
+const MAX_CACHED_SVG_SCENES: usize = 64;
+
+/// Presentation epoch over which a cached `svg` hit scene stays valid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SvgHitEpoch {
+    hosts: u64,
+    layout_stamp: (u64, u64, u64),
+    presented_generation: u64,
+    svg_hit_generation: u64,
+    lowered_epoch: u64,
+    dark: bool,
+    lowered_at_bits: Option<u64>,
+    press_now_bits: Option<u64>,
+}
+
+/// Bounded per-presentation-epoch cache of resolved `svg` scenes for hit
+/// testing, hover, cursor, focus, and accessibility queries.
+#[derive(Default)]
+pub(super) struct HitSceneCache {
+    epoch: Option<SvgHitEpoch>,
+    scenes: Vec<(ViewId, [u32; 4], Rc<exact_kernel::svg::Scene>)>,
+    #[cfg(test)]
+    pub(super) resolves: usize,
+}
+
+impl HitSceneCache {
+    pub(super) fn clear(&mut self) {
+        self.epoch = None;
+        self.scenes.clear();
+    }
+
+    fn get(
+        &mut self,
+        epoch: SvgHitEpoch,
+        key: (ViewId, [u32; 4]),
+    ) -> Option<Rc<exact_kernel::svg::Scene>> {
+        if self.epoch != Some(epoch) {
+            self.epoch = Some(epoch);
+            self.scenes.clear();
+            return None;
+        }
+        let pos = self
+            .scenes
+            .iter()
+            .position(|(id, rect, _)| *id == key.0 && *rect == key.1)?;
+        let last = self.scenes.len() - 1;
+        if pos != last {
+            let entry = self.scenes.remove(pos);
+            self.scenes.push(entry);
+        }
+        Some(Rc::clone(&self.scenes[last].2))
+    }
+
+    fn insert(
+        &mut self,
+        epoch: SvgHitEpoch,
+        key: (ViewId, [u32; 4]),
+        scene: Rc<exact_kernel::svg::Scene>,
+    ) {
+        if self.epoch != Some(epoch) {
+            self.epoch = Some(epoch);
+            self.scenes.clear();
+        } else if let Some(pos) = self
+            .scenes
+            .iter()
+            .position(|(id, rect, _)| *id == key.0 && *rect == key.1)
+        {
+            self.scenes.remove(pos);
+        } else if self.scenes.len() >= MAX_CACHED_SVG_SCENES {
+            self.scenes.remove(0);
+        }
+        self.scenes.push((key.0, key.1, scene));
+        debug_assert!(self.scenes.len() <= MAX_CACHED_SVG_SCENES);
+    }
+}
 
 /// Whether an `svg` does not clip painted geometry to its content box (`paint_svg`).
 pub(super) fn svg_overflows(node: &exact_kernel::NodeRef<'_>) -> bool {
@@ -257,14 +335,37 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The scene an `svg` is hit against: its presented values, with
-    /// reader-lowered geometry sampled now.
+    /// reader-lowered geometry sampled now, cached for the presentation epoch.
     pub(super) fn hit_scene(
         &self,
         node: &exact_kernel::NodeRef<'_>,
         content: Rect4,
-    ) -> exact_kernel::svg::Scene {
-        let at_s = self.svg_hit_time_s();
-        crate::paint::resolve_with(
+    ) -> Rc<exact_kernel::svg::Scene> {
+        let lowers = self.host.lowers_svg_geometry();
+        let at_s = if lowers { self.svg_hit_time_s() } else { 0.0 };
+        let epoch = SvgHitEpoch {
+            hosts: self.hosts,
+            layout_stamp: self.host.kernel().layout_stamp(),
+            presented_generation: self.host.presented_generation,
+            svg_hit_generation: self.host.svg_hit_generation,
+            lowered_epoch: self.host.lowered_epoch(),
+            dark: self.dark(),
+            lowered_at_bits: lowers.then(|| at_s.to_bits()),
+            press_now_bits: self.host.has_presses().then(|| self.host.now().to_bits()),
+        };
+        let key = (
+            node.id,
+            [
+                content.0.to_bits(),
+                content.1.to_bits(),
+                content.2.to_bits(),
+                content.3.to_bits(),
+            ],
+        );
+        if let Some(cached) = self.svg_hit_cache.borrow_mut().get(epoch, key) {
+            return cached;
+        }
+        let scene = Rc::new(crate::paint::resolve_with(
             self.host.kernel(),
             node,
             content,
@@ -273,7 +374,14 @@ impl<D: DataSource> Presenter<D> {
             // Filters take no part in hits (LLP 1055.000 D14).
             &|_| None,
             self.dark(),
-        )
+        ));
+        let mut cache = self.svg_hit_cache.borrow_mut();
+        #[cfg(test)]
+        {
+            cache.resolves += 1;
+        }
+        cache.insert(epoch, key, Rc::clone(&scene));
+        scene
     }
 
     /// Current time in seconds for sampling reader-lowered hit geometry.
@@ -1176,5 +1284,109 @@ component App
         // Without `bounding-box` the gap is the `svg`'s.
         assert_eq!(p.hit(55., 75.), Some(svg));
         assert_eq!(p.cursor_at(55., 75.), Cursor::Crosshair);
+    }
+
+    #[test]
+    fn hit_scene_cache_reuses_within_epoch_and_invalidates_on_changes() {
+        use exact_kernel::Cursor;
+
+        let mut p = boot(
+            r##"keyframes slide
+  from translate="0px 0px"
+  to translate="100px 0px"
+
+component App
+  state moved = false
+  state animating = false
+  action move_rect
+    moved = true
+  action start_anim
+    animating = true
+  view
+    main position="relative" width=300 height=200
+      svg position="absolute" left=0 top=0 width=200 height=80 viewBox="0 0 200 80" cursor="crosshair" testId="svg"
+        rect x=(moved ? 120 : 10) y=10 width=40 height=40 fill="#2563eb" cursor="pointer" testId="a"
+        rect x=70 y=10 width=40 height=40 fill="#16a34a" cursor="grab" testId="b" animation-name=(animating ? "slide" : "none") animation-duration="1s" animation-timing-function="linear" animation-fill-mode="forwards"
+      button position="absolute" left=0 top=100 width=40 height=20 testId="move" press=move_rect
+        text "Move"
+      button position="absolute" left=50 top=100 width=40 height=20 testId="anim" press=start_anim
+        text "Anim"
+"##,
+        );
+        let (svg, a, b) = (id(&p, "svg"), id(&p, "a"), id(&p, "b"));
+        let resolves = |p: &Presenter<()>| p.svg_hit_cache.borrow().resolves;
+
+        // First move over `a` calls hover_at + pointer_moved_over; cursor_at and subsequent moves
+        // in the same presentation epoch reuse the single resolved scene.
+        p.svg_hit_cache.borrow_mut().resolves = 0;
+        p.pointer_move(25., 25., 10.).unwrap();
+        assert_eq!(p.cursor_at(25., 25.), Cursor::Pointer);
+        assert_eq!(p.hit(25., 25.), Some(a));
+        p.pointer_move(85., 25., 20.).unwrap();
+        assert_eq!(p.cursor_at(85., 25.), Cursor::Grab);
+        assert_eq!(p.hit(85., 25.), Some(b));
+        p.pointer_move(140., 25., 30.).unwrap();
+        assert_eq!(p.cursor_at(140., 25.), Cursor::Crosshair);
+        assert_eq!(p.hit(140., 25.), Some(svg));
+        assert_eq!(
+            resolves(&p),
+            1,
+            "repeated pointer moves, hits and cursor queries in one epoch must resolve the SVG scene once"
+        );
+
+        // A state commit moving `a` to x=120 invalidates the cache immediately.
+        let move_btn = id(&p, "move");
+        assert!(p
+            .host
+            .dispatch_at(move_btn, exact_runner::Event::Press, 40.)
+            .is_none());
+        p.frame();
+        assert_eq!(p.hit(25., 25.), Some(svg));
+        assert_eq!(p.hit(140., 25.), Some(a));
+        assert_eq!(p.cursor_at(140., 25.), Cursor::Pointer);
+        assert_eq!(
+            resolves(&p),
+            2,
+            "commit must re-resolve once and reuse across subsequent hits and cursor queries"
+        );
+
+        // A scheme flip invalidates the cache.
+        p.set_system_scheme(true);
+        assert_eq!(p.hit(140., 25.), Some(a));
+        assert_eq!(
+            resolves(&p),
+            3,
+            "dark-mode toggle must invalidate cached scene"
+        );
+
+        // An active lowered SVG animation caches across queries at the same sample time and
+        // re-resolves when the sample time advances.
+        p.host_mut().lowering = true;
+        p.host_mut()
+            .engine
+            .set_lowered_properties(&crate::host::lower::LOWERED);
+        let anim_btn = id(&p, "anim");
+        assert!(p
+            .host
+            .dispatch_at(anim_btn, exact_runner::Event::Press, 100.)
+            .is_none());
+        p.frame();
+        let before_tick = resolves(&p);
+        p.tick(600.);
+        assert_eq!(p.hit(135., 25.), Some(b));
+        assert_eq!(p.cursor_at(135., 25.), Cursor::Grab);
+        assert_eq!(p.hit(85., 25.), Some(svg));
+        assert_eq!(
+            resolves(&p),
+            before_tick + 1,
+            "hits and cursor queries at the same lowered sample time must share one scene"
+        );
+        p.tick(1100.);
+        assert_eq!(p.hit(185., 25.), Some(b));
+        assert_eq!(
+            resolves(&p),
+            before_tick + 2,
+            "advancing lowered animation time must re-resolve"
+        );
     }
 }

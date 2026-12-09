@@ -128,6 +128,7 @@ impl<D: DataSource> Host<D> {
             if let Some(entry) = self.presented.get_mut(&view) {
                 if entry.svg[i].take().is_some() {
                     self.row_dirty.node(key);
+                    self.invalidate_svg_hit();
                 }
             }
         }
@@ -166,6 +167,7 @@ impl<D: DataSource> Host<D> {
             .resync_scheme(self.runner.kernel(), &mut self.engine, now, first);
         self.flow_damage.repaint();
         self.retire_paint(retired);
+        self.invalidate_svg_hit();
         self.present();
     }
 
@@ -214,6 +216,7 @@ impl<D: DataSource> Host<D> {
             first,
         ) {
             self.retire_paint(retired);
+            self.invalidate_svg_hit();
             self.present();
         }
         self.flow_damage.repaint();
@@ -235,6 +238,7 @@ impl<D: DataSource> Host<D> {
         ) {
             self.flow_damage.repaint();
             self.retire_paint(retired);
+            self.invalidate_svg_hit();
             self.present();
         }
     }
@@ -314,6 +318,7 @@ impl<D: DataSource> Host<D> {
         let base = self.unpresented(view);
         let entry = self.presented.entry(view).or_insert(base);
         entry.colors.set(property, value);
+        self.invalidate_svg_hit();
         true
     }
 
@@ -476,8 +481,12 @@ impl<D: DataSource> Host<D> {
                 // A shape's first sample is its committed geometry, which the
                 // paint without one already shows; a repeat changes nothing.
                 let value = p.value.x as f32;
+                let changed = entry.svg[i] != Some(value);
                 presented_changed |= entry.svg[i].is_some_and(|was| was != value);
                 entry.svg[i] = Some(value);
+                if changed {
+                    self.invalidate_svg_hit();
+                }
                 continue;
             }
             presented_changed = true;

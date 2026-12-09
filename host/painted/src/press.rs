@@ -598,6 +598,7 @@ impl<D: DataSource> Host<D> {
                 self.presses
                     .insert(key, Feedback::landed(Phase::Down(None)));
                 self.row_dirty.node(key);
+                self.invalidate_svg_hit();
             } else {
                 self.cancel_press(key);
             }
@@ -706,12 +707,14 @@ impl<D: DataSource> Host<D> {
             self.presses.insert(key, feedback);
         }
         self.row_dirty.node(key);
+        self.invalidate_svg_hit();
     }
 
     /// End `key`'s press at once (item 5).
     pub(crate) fn cancel_press(&mut self, key: NodeKey) {
         if self.presses.remove(&key).is_some() {
             self.row_dirty.node(key);
+            self.invalidate_svg_hit();
         }
     }
 
@@ -736,12 +739,18 @@ impl<D: DataSource> Host<D> {
             changed = true;
             keep
         });
+        if changed {
+            self.invalidate_svg_hit();
+        }
         changed
     }
 
     /// Land every press under the agent's clock (item 4): a held press shows
     /// its pressed values, and a release, a quick tap's included, ends.
     pub(crate) fn land_presses(&mut self) {
+        if !self.presses.is_empty() {
+            self.invalidate_svg_hit();
+        }
         self.presses.retain(|key, p| {
             self.row_dirty.node(*key);
             if matches!(p.phase, Phase::Down(_)) {
@@ -874,6 +883,9 @@ impl<D: DataSource> Host<D> {
             }
             keep
         });
+        if paint {
+            self.invalidate_svg_hit();
+        }
         paint
     }
 }

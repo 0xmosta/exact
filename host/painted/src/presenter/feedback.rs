@@ -193,6 +193,7 @@ impl<D: DataSource> Presenter<D> {
         // A look painted or taken off is no flow damage's small region.
         if !moved.is_empty() {
             self.host.flow_damage.repaint();
+            self.host.invalidate_svg_hit();
         }
         for id in moved {
             self.host.look_motion(id);

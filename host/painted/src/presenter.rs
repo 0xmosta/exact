@@ -396,6 +396,8 @@ pub struct Presenter<D: DataSource> {
     access_boxes_serial: u64,
     /// The fields `rangeFrame` reads, as painted beside `boxes`.
     ranges: std::rc::Rc<range_frame::Painted>,
+    /// Per-presentation-epoch cache of resolved `svg` hit scenes (`svg_hit.rs`).
+    svg_hit_cache: std::cell::RefCell<svg_hit::HitSceneCache>,
     pub(crate) dirty: bool,
     /// Unpresented picture damage left behind by a geometry-only or non-window
     /// paint; keeps `dirty()` true without forcing repeated `boxes()` walks.
@@ -776,6 +778,7 @@ impl<D: DataSource> Presenter<D> {
             boxes_serial: 0,
             access_boxes_serial: 0,
             ranges: Default::default(),
+            svg_hit_cache: Default::default(),
             dirty: true,
             picture_dirty: false,
             image_paint_pending: false,
