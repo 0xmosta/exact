@@ -134,8 +134,9 @@ export function carryRouter(old, location) { const tabs = roots().map(i => Route
 const SHARE_ID_PARAM = "_exact_share";
 /** Strip the reserved `_exact_share` launch token on non-claim navigations (LLP 1133.024 D3).
  * Normalizes leading/trailing control characters and removes literal `\t`/`\n`/`\r` first
- * (matching `route-pattern.js::clean`) so normalization can never reassemble `_exact_share`. `launch`, `navigating`
- * and `navigateExternal` strip; the verbs beneath them take a stripped location. */
+ * (matching `route-pattern.js::cleanURL`), and re-trims the new tail pair when removing a trailing
+ * parameter without a fragment so normalization can never reassemble `_exact_share`. `launch`,
+ * `navigating` and `navigateExternal` strip; the verbs beneath them take a stripped location. */
 function stripShareIdParam(location) {
   const cleaned = cleanURL(location);
   const hashAt = cleaned.indexOf("#");
@@ -153,6 +154,17 @@ function stripShareIdParam(location) {
     else kept.push(pair);
   }
   if (!changed) return location;
+  if (hashAt < 0) {
+    while (kept.length) {
+      const last = kept.at(-1);
+      let end = last.length;
+      while (end > 0 && last.charCodeAt(end - 1) <= 0x20) end--;
+      if (end === last.length) break;
+      const trimmed = last.slice(0, end), eq = trimmed.indexOf("=");
+      if (dec(eq < 0 ? trimmed : trimmed.slice(0, eq), true) === SHARE_ID_PARAM) kept.pop();
+      else break;
+    }
+  }
   const base = beforeFrag.slice(0, qAt);
   const fragment = hashAt < 0 ? "" : cleaned.slice(hashAt);
   return kept.length ? `${base}?${kept.join("&")}${fragment}` : `${base}${fragment}`;
@@ -442,14 +454,16 @@ export function router(slot, history) {
     const r = RouterSlot.n?.v, shown = r && isValid(r) ? top_(r) : null;
     if (!shown) return;
     const url = linkDestination(a, shown[2]), to = url.pathname + url.search, m = matchRoute(canonical(to));
-    const here = canonical(to) === shown?.[2];
+    const here = canonical(stripShareIdParam(to)) === shown?.[2];
     if (url.origin !== location.origin || !m || Routes[m[0]].notfound) return;
     ev.preventDefault();
     if (press || (here && !url.hash && !shown?.[5])) return;
     // A link that is a Back control passes on the Back its press stands for (navigation.js `capturePress`)
     const target = to + url.hash;
+    const beforeScroll = Activations, beforeAgain = Again, beforeAssigned = Assigned.v;
     if (Navigate) dispatchNavigation(target, ev.exactTraversal); else hostGo(target, ev.exactTraversal);
-    if (RouterSlot.n?.v === r && !(here && url.hash)) say(`history: link ${JSON.stringify(target)} refused`);
+    const scrolled = Activations !== beforeScroll || (Again !== null && Again !== beforeAgain) || (Assigned.v !== beforeAssigned && !refused() && Navigations.some(n => n[0] === Assigned.v));
+    if (RouterSlot.n?.v === r && !scrolled) say(`history: link ${JSON.stringify(target)} refused`);
   }, true);
   // A value `traversal` mirrored already is not applied again: its scroll waited for the tree.
   effect(() => {
