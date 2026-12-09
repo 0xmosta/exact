@@ -24,7 +24,7 @@ concat: xs.concat(ys) -> T[]
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> option<T>
-foldAccents: (strip accents for matching)
+foldAccents: (strip accents)
 formatShortcut: formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty on server)
 formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"weekday"|"weekday-short"|"weekday-narrow"|"month"|"month-short"|"iso") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
@@ -85,7 +85,7 @@ component App
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
 - `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad a ± key.
 - Screen readers announce mounted `text role="status"` or `"alert"` changes (`vocab live`).
-- Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
+- Not in Contract: abs pow sort reduce find some every contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet

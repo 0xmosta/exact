@@ -3079,8 +3079,13 @@ target gives the same bits, and `Math.cbrt`/`Math.atan2` on the web JS target,
 where ordinary results may differ in the last bits while ECMA-262 special cases
 match). Unblocks OKLCH colour conversion in the view without a data module (the
 component-library port's colour area). Take: none offered; waived by Charlie,
-2026-12-05. Still out: `sqrt`, `exp` and other maths without a view-only use shown
-in source.
+2026-12-05. **Expanded (2026-12-09, expo/exact#2786):** `sqrt(x)` and `exp(x)`
+join the roster under the same evidence rule after concrete component-library
+call sites (`colorHypot`, `cmToPolar`, `springOf`, `springDecay`, `viewportWheelBy`,
+`imageCropperWheelZoom`) showed Newton–Raphson and Cody–Waite/Taylor workarounds
+in source (`exact_motion::math::sqrt` / `libm::exp` natively, `Math.sqrt` / `Math.exp`
+on the web JS target). Still out: other maths (`pow`, `log`, `tan`, etc.) without
+a view-only use shown in source.
 
 **A `then` that takes its reply (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3336; LLP 1016.001 D2; take waived, none offered).** A mutation's `then` action may take one parameter of the mutation's answer type: the reply captured when the answer was admitted, the last one when several are admitted before the action runs. A parameterless `then` is unchanged. Unblocks one handler shared by every mutation of a shape (#3336's app has 73 one-per-mutation handlers). Still out: `then` on a `parallel` mutation, a `then` per superseded reply, and a `then` that sends its own mutation.
 

@@ -13,7 +13,7 @@ Call web methods on their value (`s.trim()`, `xs.length`), the rest as functions
   `xs.indexOf(x) -> number` · `xs.join(sep)` · `sum(xs)` · `sortBy(xs, x => key)`, stable ·
   `range(n)`.
 - **Numbers:** `floor(n)` · `ceil(n)` · `round(n)` · `min(a, b)` · `max(a, b)` ·
-  `sin(rad)` · `cos(rad)` · `cbrt(x)` · `atan2(y, x)` · `+ - * / %`.
+  `sin(rad)` · `cos(rad)` · `sqrt(x)` · `cbrt(x)` · `exp(x)` · `atan2(y, x)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"weekday"|"weekday-short"|"weekday-narrow"|"month"|"month-short"|"iso")` ·
@@ -41,6 +41,6 @@ Omitted: compose or put in the data module:
   `every` = `not xs.map(p).includes(false)`, `findIndex` = `xs.map(p).indexOf(true)`.
 - A count's noun follows the number: `${n} ${n == 1 ? "book" : "books"}`, never "1 books"
   (`lower-count-plural`).
-- Grouping, folds and other maths (`reduce`, `pow`, `abs`) are the data module's.
-  On screen, upper case is `text-transform="uppercase"`; `s.toUpperCase()` is for a string sent
-  elsewhere (`share`, data).
+- Grouping, folds and other maths (`reduce`, `pow`, `abs`) belong in data.
+  On screen, use `text-transform="uppercase"`; `s.toUpperCase()` is for strings sent out
+  (`share`, data).

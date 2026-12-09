@@ -545,6 +545,7 @@ fn libm(key: &str) -> Option<String> {
         "sin" => exact_motion::math::sin(hex(rest)?),
         "cos" => exact_motion::math::cos(hex(rest)?),
         "cbrt" => exact_motion::math::cbrt(hex(rest)?),
+        "exp" => exact_motion::math::exp(hex(rest)?),
         "atan2" => {
             let (yb, xb) = rest.split_once(':')?;
             exact_motion::math::atan2(hex(yb)?, hex(xb)?)
@@ -1041,6 +1042,10 @@ mod tests {
         assert_eq!(
             libm(&format!("cbrt:{:016x}", (-8f64).to_bits())).as_deref(),
             Some("c000000000000000")
+        );
+        assert_eq!(
+            libm(&format!("exp:{:016x}", 1f64.to_bits())).as_deref(),
+            Some("4005bf0a8b14576a")
         );
         assert_eq!(
             libm(&format!(

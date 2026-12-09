@@ -387,7 +387,9 @@ pub(super) fn any_rust_gate_or_each_uses_transcendental(
                 Opcode::Call
                     if matches!(
                         Stdlib::from_wire(idx as u8),
-                        Some(Stdlib::Sin | Stdlib::Cos | Stdlib::Cbrt | Stdlib::Atan2)
+                        Some(
+                            Stdlib::Sin | Stdlib::Cos | Stdlib::Cbrt | Stdlib::Atan2 | Stdlib::Exp
+                        )
                     ) =>
                 {
                     return true;

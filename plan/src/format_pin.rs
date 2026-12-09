@@ -92,10 +92,12 @@ use crate::FORMAT_DIGEST;
 /// `"month"` and `"month-short"` (LLP 1054.000.003 D2/D6.1, expo/exact#2786),
 /// and a table's format data gains four fields: every plan-reading host
 /// rebuilds for them.
+/// The `sqrt` and `exp` roster entries (`Math.sqrt`, `Math.exp`; LLP 1017.003
+/// §Refused, expo/exact#2786): every plan-reading host rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0xba2e_d2dd_547c_88a0;
+    const PINNED: u64 = 0x7e2e_143b_b485_2117;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

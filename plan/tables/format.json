@@ -2191,6 +2191,18 @@
       "params": ["string"],
       "returns": "string",
       "_comment": "@ref LLP 1017.003 §Refused (2026-12-05, expo/exact#2786): Exact's own fixed accent fold for matching, with no locale and no case change: Unicode canonical decomposition (NFD, UAX #15) with every nonspacing mark (General_Category Mn) removed and Hangul syllables (U+AC00..=U+D7A3) left as written. Bounded by `MAX_STRING` on the result. Runs on native hosts and the web JS target; wasm artifacts do not link it yet and refuse plans calling it at boot naming `fold_accents` (LLP 1047 D6). Native runners fold with the pinned `icu_normalizer` and `icu_properties` data and the JS target with the engine's `normalize(\"NFD\")` and `\\p{Mn}`, less the two marks Unicode 14 and 16 made Mc; they can differ only for a code point one does not know yet, as LLP 1088 D2 declares for `toLowerCase`."
+    },
+    {
+      "name": "sqrt",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "@ref LLP 1017.003 §Refused (2026-12-09, expo/exact#2786): JavaScript's `Math.sqrt` and CSS's `sqrt()`. Correctly rounded IEEE-754 binary64 square root (`exact_motion::math::sqrt` natively, `Math.sqrt` on the web JS target); signed zero (`sqrt(-0)` is `-0`), negative inputs (`NaN`), `+Infinity` and `NaN` follow ECMA-262."
+    },
+    {
+      "name": "exp",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "@ref LLP 1017.003 §Refused (2026-12-09, expo/exact#2786): JavaScript's `Math.exp` and CSS's `exp()`, computed as `sin` and `cbrt` are (`libm` via `exact_motion::math::exp` on native targets, giving identical bits; `Math.exp` on the web JS target, which ECMA-262 lets differ in the last bits). Signed zero (`exp(±0)` is `1`), infinities (`exp(+∞)` is `+∞`, `exp(-∞)` is `+0`), overflow/underflow and `NaN` follow ECMA-262."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

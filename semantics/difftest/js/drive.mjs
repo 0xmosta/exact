@@ -218,12 +218,13 @@ async function runtime(dir) {
   stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
   writeFileSync(resolve(dir, 'grant-admission.js'), await bundleHostModule(root, 'grant-admission.js'));
-  // `sin`, `cos`, `cbrt` and `atan2` answer the runner's bits (`trig` below), not `Math`'s.
+  // `sin`, `cos`, `cbrt`, `atan2` and `exp` answer the runner's bits (`trig` below), not `Math`'s.
   const roster = resolve(dir, 'roster.js');
   let text = readFileSync(roster, 'utf8');
   for (const [from, to] of [
     ['export const x_sin = Math.sin, x_cos = Math.cos;', 'export const x_sin = x => globalThis.__trig.sin(x), x_cos = x => globalThis.__trig.cos(x);'],
     ['export const x_cbrt = Math.cbrt, x_atan2 = Math.atan2;', 'export const x_cbrt = x => globalThis.__trig.cbrt(x), x_atan2 = (y, x) => globalThis.__trig.atan2(y, x);'],
+    ['export const x_sqrt = Math.sqrt, x_exp = Math.exp;', 'export const x_sqrt = Math.sqrt, x_exp = x => globalThis.__trig.exp(x);'],
   ]) {
     if (!text.includes(from)) throw new Error(`roster.js no longer has \`${from}\``);
     text = text.replace(from, to);
@@ -311,7 +312,7 @@ async function drive(script, c, hostSources, css = '') {
       ['HTMLButtonElement', 'button'], ['HTMLIFrameElement', 'iframe']].map(([name, tag]) => [name, { [Symbol.hasInstance]: el => el?.localName === tag }])),
   });
   ctx.globalThis = ctx; ctx.self = ctx; ctx.window = ctx;
-  // The JS target's `sin`, `cos`, `cbrt` and `atan2` are the engine's `Math`
+  // The JS target's `sin`, `cos`, `cbrt`, `atan2` and `exp` are the engine's `Math`
   // functions, held to the runner's libm by value, not by bits (LLP 1003 §7).
   // Here they answer the runner's bits for each input the harness computed
   // (`c.trig`, by `<fn>:<bits>` or `atan2:<ybits>:<xbits>`); an input it has
@@ -328,6 +329,7 @@ async function drive(script, c, hostSources, css = '') {
     cos: x => answer('cos', x),
     cbrt: x => answer('cbrt', x),
     atan2: (y, x) => answer('atan2', y, x),
+    exp: x => answer('exp', x),
   };
   script.runInContext(ctx);
   const { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;

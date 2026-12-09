@@ -5,7 +5,7 @@ xs.at(i) -> option<T>  (-1 is last)
 atan2(y, x) -> number
 back(router) -> Router
 calendarDiff(from, to, "years"|"months") -> option<number>  (whole; YYYY-MM-DD)
-cbrt(x) -> number
+cbrt|exp|sqrt(x) -> number
 ceil|floor(n) -> number
 xs.concat(ys) -> T[]
 cos|sin(rad) -> number
@@ -17,7 +17,7 @@ text.endsWith(suffix) -> bool
 xs.filter(x => bool) -> T[]
 first(xs) -> option<T>
 xs.flat() -> T[]
-foldAccents(text) -> string  (strip accents for matching)
+foldAccents(text) -> string  (strip accents)
 formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"weekday"|"weekday-short"|"weekday-narrow"|"month"|"month-short"|"iso") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
@@ -217,6 +217,6 @@ component App
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
 - `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad a ± key.
 - Screen readers announce mounted `text role="status"` or `"alert"` changes (`vocab live`).
-- Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
+- Not in Contract: abs pow sort reduce find some every contains padStart parseInt.
 idioms with code: viewport-and-container-units bluetooth scroll loading plural choice select screen notfound modal confirm date persist forget swipe task mutation resource transient source match switch for if let fn shape props derive action stepper gradients menu search menubar ::placeholder ::backdrop view-transition glass bar-buttons haptics symbol-effect status-bar live toast titlebar share showFile use members svg env edges safe-area var media css cache rtl :active
 symbol roles ("symbol:<role>"; * has a <role>-fill; symbol:sf/<name> is Apple-only): back close compose add microphone send search copy select-text more delete forward home* person* messages notifications* settings repeat activity bookmark* document select* reorder list cart sort filter heart* reply share ellipsis photo play* pause* skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop* circle alert* minus-circle pencil waveform info* camera star* minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag* phone smartphone article radio running walking stopwatch timer history ruler speed location* location-off* skip-next* finish globe sim-card*

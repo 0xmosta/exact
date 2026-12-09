@@ -238,7 +238,7 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
 
 #[test]
 fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
-    let text = stdout(&vocab(&["cbrt", "atan2"]));
+    let text = stdout(&vocab(&["cbrt", "atan2", "sqrt", "exp"]));
     for needle in [
         "cbrt: standard function",
         "signature: cbrt(number) -> number",
@@ -248,11 +248,19 @@ fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
         "signature: atan2(number, number) -> number",
         "`atan2(0, 1)` is `0`",
         "write `atan2(y, x)`",
+        "sqrt: standard function",
+        "signature: sqrt(number) -> number",
+        "`sqrt(9)` is `3`",
+        "write `sqrt(n)`",
+        "exp: standard function",
+        "signature: exp(number) -> number",
+        "`exp(0)` is `1`",
+        "write `exp(n)`",
     ] {
         assert!(text.contains(needle), "missing {needle}:\n{text}");
     }
     let card = stdout(&vocab(&[]));
-    assert!(card.contains("cbrt(x) -> number"), "{card}");
+    assert!(card.contains("cbrt|exp|sqrt(x) -> number"), "{card}");
     assert!(card.contains("atan2(y, x) -> number"), "{card}");
 }
 
