@@ -277,6 +277,7 @@ fn vocab_prints_each_forms_grammar_under_its_rows() {
 fn a_scrollers_node_reply_carries_its_terms() {
     // @ref LLP 1123 D13, D14 — a document under the session's 47-point top band, padded clear of
     // it: its scroller, at the band's inner side, reaches it and observes the container region.
+    // It scrolls only vertically, so it clears side bands in its content's layout (`crossAxisX`).
     // Its pinned depth is 0: no box is positioned `absolute` or `fixed`, so no overlay covers it
     let source = "component A\n  view\n    column\n      column padding-top=47\n        column testId=\"list\" overflow-y=\"scroll\" height=300\n          text \"a\"\n      column testId=\"plain\"\n";
     let mut r = boot(source);
@@ -292,10 +293,21 @@ fn a_scrollers_node_reply_carries_its_terms() {
             .id
     };
     let list = exact_runner::agent::node(&r, id(&r, "list"));
-    assert!(
-        list.contains("\"scrollTerms\":{\"reach\":[47,0,0,0],\"reserved\":[null,null,null,null],\"carried\":[null,null,null,null],\"bandExtra\":[null,null,null,null],\"keyboard\":[0,0,0,0],\"bandReaches\":[true,true,true,true],\"container\":[true,true,true,true],\"pinnedDepth\":0}"),
-        "{list}"
-    );
+    let reply: serde_json::Value = serde_json::from_str(&list).unwrap();
+    let expected = serde_json::json!({
+        "reach": [47, 0, 0, 0],
+        "reserved": [null, null, null, null],
+        "carried": [null, null, null, null],
+        "bandExtra": [null, null, null, null],
+        "keyboard": [0, 0, 0, 0],
+        "bandReaches": [true, true, true, true],
+        "container": [true, true, true, true],
+        "crossAxisX": true,
+        "pinnedDepth": 0,
+    });
+    for (key, value) in expected.as_object().unwrap() {
+        assert_eq!(&reply["scrollTerms"][key], value, "{key}: {list}");
+    }
     assert!(!exact_runner::agent::node(&r, id(&r, "plain")).contains("scrollTerms"));
 }
 

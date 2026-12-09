@@ -857,6 +857,88 @@ fn cross_pass(
     (cross, s_reach, s_past)
 }
 
+/// Whether vertical scroller `slot` clears horizontal side bands in its content's layout
+/// (`ScrollTerms::cross_axis_x`) instead of via horizontal `contentInset` and
+/// `contentOffset.x = -L`, so hosts let UIKit propagate side safe areas straight through to
+/// nested horizontal strips. Judged whether or not a side band is present (`s_reach[e] > 0`), so a
+/// scroller whose reach covers the bands over it keeps the mode as a fold or a turn adds or
+/// removes them; one a band covers past its reach takes it only while no band covers it. Content
+/// that flows from the right keeps the insets: an iOS strip in it would take the left band as its
+/// safe area and read its place from it, so a fold that takes the band away before the host lays
+/// the strip out would move the strip off its start (`QUEUE.md`).
+pub(super) fn cross_axis_x_eligible(
+    kernel: &Kernel,
+    slot: u32,
+    space: &Space,
+    band: [f32; 4],
+    terms: &super::scroll_terms::ScrollTerms,
+    own: &[Option<f32>; 4],
+) -> bool {
+    let arena = &kernel.arena;
+    let s = arena.style(slot);
+    if drawn_through(s)
+        || !scroll_axes(arena, slot).1
+        || arena.content_reversed(slot)[0]
+        || s.rare.scroll_inset_adjustment == crate::generated::ScrollInsetAdjustment::Always
+        || s.mask.has(StyleId::MinZoom)
+        || s.mask.has(StyleId::MaxZoom)
+        || arena.observations.scroll_max(kernel, slot, true) > 0.5
+    {
+        return false;
+    }
+    let border = border(arena, slot);
+    if border[1] != 0.0 || border[3] != 0.0 {
+        return false;
+    }
+    let barred = super::bar::edges(arena, slot);
+    if barred[1] || barred[3] || own[1].is_some() || own[3].is_some() {
+        return false;
+    }
+    let port = space.port_edges(arena, slot);
+    let padding = space.padding_edges(arena, slot);
+    let tolerance = tolerance(arena);
+    let [v_gutter, _] = arena.inset(slot).map_or([0.0; 2], |i| i.scrollbar);
+    if port[1] > padding[1] + tolerance || port[3] > padding[3] + tolerance || v_gutter > tolerance
+    {
+        return false;
+    }
+    let authored = authored_scroll_insets(arena, slot);
+    if !axis_allows_cross_pass(kernel, slot, space, band, true, terms, &authored, tolerance) {
+        return false;
+    }
+    // Reject if the trailing side's settled inset exceeds its reach (`e = 3` is already checked by
+    // `diff_lead` in `axis_allows_cross_pass`), which would clip content laid out wider than the port.
+    let edges = space.edges(arena, slot);
+    if settled_container_inset(terms, band, edges, 1).max(terms.keyboard[1])
+        > terms.reach[1] + tolerance
+    {
+        return false;
+    }
+    true
+}
+
+/// Settled container inset on edge `e` (top/right/bottom/left): explicit reservation or carried
+/// band, else the live band clipped past `edges[e] - terms.reach[e]`.
+fn settled_container_inset(
+    terms: &super::scroll_terms::ScrollTerms,
+    band: [f32; 4],
+    edges: [f32; 4],
+    e: usize,
+) -> f32 {
+    if !terms.container[e] {
+        return 0.0;
+    }
+    let live = if terms.band_reaches[e] {
+        depth([0.0, band[e]], edges[e] - terms.reach[e])
+    } else {
+        0.0
+    };
+    terms.reserved[e]
+        .or(terms.carried[e])
+        .unwrap_or(live)
+        .max(0.0)
+}
+
 /// Update reach stop limits for non-scrolling ancestor `slot`: clips on an edge's axis, has a
 /// border on that edge, or is drawn through a transform, filter, clip path, or mask (D13).
 pub(super) fn apply_stop(
@@ -936,20 +1018,7 @@ fn axis_allows_cross_pass(
     }
     let edges = space.edges(arena, slot);
     let settled_inset = |e: usize| -> f32 {
-        let live = if terms.band_reaches[e] {
-            depth([0.0, band[e]], edges[e] - terms.reach[e])
-        } else {
-            0.0
-        };
-        let container = if terms.container[e] {
-            terms.reserved[e]
-                .or(terms.carried[e])
-                .unwrap_or(live)
-                .max(0.0)
-        } else {
-            0.0
-        };
-        authored[e] + container.max(terms.keyboard[e])
+        authored[e] + settled_container_inset(terms, band, edges, e).max(terms.keyboard[e])
     };
     let diff_lead = settled_inset(lead) - terms.reach[lead];
     let diff_trail = settled_inset(trail) - terms.reach[trail];

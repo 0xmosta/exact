@@ -119,12 +119,16 @@ package struct ScrollInsetsIOS: Equatable {
             let raw = band(of: scroll, in: owner)
             let given = owner.ordinaryBand.map { band(of: scroll, in: owner, insets: $0) } ?? raw
             // Tell a native band consumer the resolved side clearance it may take, then read what its layout clears
-            if lent == nil, let consumer = scroll as? BandConsumer {
+            if let view = scroll as? ScrollView {
+                let eligible = lent == nil && view.acceptsCrossAxisX(terms: terms)
+                let containers = eligible ? terms.container(band: given) : [0, 0, 0, 0]
+                view.setCrossAxis(eligible, left: containers[3], right: containers[1], batched: false)
+            } else if lent == nil, let consumer = scroll as? BandConsumer {
                 let containers = terms.container(band: given)
                 consumer.allow(left: max(0, containers[3]), right: max(0, containers[1]))
             }
-            // What a lent scroll view's own layout cleared (`LentScrollIOS`), or a native list's
-            let consumed = lent ?? (scroll as? BandConsumer)?.consumedBand ?? [0, 0, 0, 0]
+            // What a lent scroll view's own layout cleared (`LentScrollIOS`), or a cross-passing/native list's
+            let consumed = lent ?? scroll.layoutConsumedBand ?? [0, 0, 0, 0]
             var held = held
             if refreshContent > 0 { held[0] += refreshContent }
             if let view = scroll as? ScrollView, view is Viewport || view.scrollingNode == nil, view.implicitRevealRoom != 0 {
@@ -192,7 +196,8 @@ package struct ScrollInsetsIOS: Equatable {
             scroll.contentInsetAdjustmentBehavior = base.adjustment
             scroll.automaticallyAdjustsScrollIndicatorInsets = base.indicatorsAdjust
             own.writtenWhole = false
-            (scroll as? BandConsumer)?.allow(left: 0, right: 0)
+            if let view = scroll as? ScrollView { view.setCrossAxis(false, left: 0, right: 0, batched: false) }
+            else { (scroll as? BandConsumer)?.allow(left: 0, right: 0) }
             let now = scroll.adjustedContentInset
             let desired = CGPoint(x: left - now.left, y: top - now.top)
             let unclamped = free ? beforeOffset : PixelGrid.offset(desired, in: scroll, clamped: false)
@@ -279,7 +284,7 @@ package struct ScrollInsetsIOS: Equatable {
     /// reads less than it overlaps (LLP 1123, the evidence row "Outset scroll view"). It reads the
     /// overlap at the current offsets of the scroll views above, and it holds Exact's own writes to
     /// the owner's controller, which D11's writers are to take out.
-    package static func band(of scroll: UIView, in owner: UIView, insets: UIEdgeInsets? = nil) -> [CGFloat] {
+    package static func band(of scroll: UIView, in owner: UIView, insets: UIEdgeInsets? = nil, rect: CGRect? = nil) -> [CGFloat] {
         let resolved: UIEdgeInsets
         if let insets {
             resolved = insets
@@ -297,7 +302,7 @@ package struct ScrollInsetsIOS: Equatable {
         } else {
             resolved = owner.safeAreaInsets
         }
-        let whole = scroll.convert(owner.bounds, from: owner), frame = scroll.bounds
+        let whole = scroll.convert(owner.bounds, from: owner), frame = rect ?? scroll.bounds
         let safe = scroll.convert(owner.bounds.inset(by: resolved), from: owner)
         let depth = { (value: CGFloat, most: CGFloat) in min(max(0, value), max(0, most)) }
         return [depth(safe.minY - frame.minY, safe.minY - whole.minY), depth(frame.maxX - safe.maxX, whole.maxX - safe.maxX),
@@ -537,8 +542,27 @@ extension NodeView {
                                   portMark: reachMoved ? presenter?.collections.portMark(id) : nil)
         if extras?.scrollTerms != nil, !reachGiven { more.reachGiven = true }
         if reachMoved { more.reach = next }
+        seedCrossAxisX(sv, reach: next, batched: true)
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
         return state
+    }
+
+    /// Seeds `ScrollView.crossAxisX` and its clearance from the upcoming reached frame, so the content's children are where
+    /// they will be before the strips among them measure their safe areas.
+    private func seedCrossAxisX(_ sv: UIScrollView, reach nextReach: UIEdgeInsets, batched: Bool) {
+        guard let view = sv as? ScrollView else { return }
+        guard let terms = extras?.scrollTerms, view.acceptsCrossAxisX(terms: terms) else {
+            return view.setCrossAxis(false, left: 0, right: 0, batched: batched)
+        }
+        guard let owner = termsOwner, sv.window != nil, sv.isDescendant(of: owner) else {
+            return view.setCrossAxis(true, left: view.crossClearance.left, right: view.crossClearance.right, batched: batched)
+        }
+        let projected = (grid.flatMap { place in superview.map { (place, $0) } }).map { place, parent in
+            ScrollInsetsIOS.band(of: parent, in: owner, insets: owner.ordinaryBand, rect: unreachedFrameInParent(at: place)
+                .inset(by: UIEdgeInsets(top: -nextReach.top, left: -nextReach.left, bottom: -nextReach.bottom, right: -nextReach.right)))
+        } ?? ScrollInsetsIOS.band(of: sv, in: owner, insets: owner.ordinaryBand)
+        let containers = terms.container(band: projected)
+        view.setCrossAxis(true, left: containers[3], right: containers[1], batched: batched)
     }
 
     /// Phase 2 of batched terms settlement: restores `sv`'s scroll offset once cover layout and
@@ -555,7 +579,6 @@ extension NodeView {
                 }
             }
         } else if let mark = state.portMark { presenter?.collections.portMoved(id, since: mark) }
-        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
         return writeTermsInsets(sv, sizeBefore: state.sizeBefore, oldReach: state.oldReach, consumedBefore: state.consumedBefore)
     }
 
@@ -572,6 +595,7 @@ extension NodeView {
         return SafeAreaSteps.stepping {
             let sizeBefore = sv.bounds.size, oldReach = reach
             let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
+            seedCrossAxisX(sv, reach: extras?.scrollTerms.map { ScrollInsetsIOS.edgeInsets($0.reach) } ?? .zero, batched: false)
             let place = {
                 if let terms = self.extras?.scrollTerms {
                     let next = ScrollInsetsIOS.edgeInsets(terms.reach)
@@ -582,13 +606,14 @@ extension NodeView {
                 }
             }
             if let own = sv as? any SafeIndicators { own.suppressingRewrite(place) } else { place() }
-            if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
             return writeTermsInsets(sv, sizeBefore: sizeBefore, oldReach: oldReach, consumedBefore: consumedBefore)
         }
     }
 
     @discardableResult
     private func writeTermsInsets(_ sv: UIScrollView, sizeBefore: CGSize, oldReach: UIEdgeInsets, consumedBefore: [CGFloat]?) -> Bool {
+        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
+        if let view = sv as? ScrollView, presenter?.collections.owns(id) == true { view.refitCrossAxisWidth(for: self) }
         func notifyGroupedIfNeeded() {
             guard groupedOwner else { return }
             let changed = abs(sv.bounds.width - sizeBefore.width) > 0.5

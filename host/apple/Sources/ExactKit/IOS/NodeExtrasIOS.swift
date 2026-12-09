@@ -770,7 +770,7 @@ extension NodeView {
     package var reportedScrollOutset: UIEdgeInsets {
         var o = scrollOutset
         guard o.left > 0 || o.right > 0 else { return o }
-        if let consumed = (scrollView as? BandConsumer)?.consumedBand {
+        if let consumed = scrollView?.layoutConsumedBand {
             o.left -= min(o.left, consumed[3])
             o.right -= min(o.right, consumed[1])
         }
@@ -821,8 +821,9 @@ extension NodeView {
     package func scrollPortInsets(_ sv: UIScrollView) -> UIEdgeInsets {
         let inset = sv.adjustedContentInset, content = extras?.nativeScrollContentInsets ?? .zero
         let room = extras?.pinnedRoom ?? 0
-        return UIEdgeInsets(top: inset.top - content.top, left: inset.left - content.left,
-                            bottom: inset.bottom - content.bottom - room, right: inset.right - content.right)
+        let clear: (left: CGFloat, right: CGFloat) = (sv as? ScrollView).flatMap { $0.crossAxisX ? $0.crossClearance : nil } ?? (0, 0)
+        return UIEdgeInsets(top: inset.top - content.top, left: inset.left + clear.left - content.left,
+                            bottom: inset.bottom - content.bottom - room, right: inset.right + clear.right - content.right)
     }
     /// Its scrollport in `sv`'s bounds: `sv` less those insets, empty where they overlap (CSS's `clientWidth` and
     /// `clientHeight` never go below zero).
@@ -856,6 +857,13 @@ extension NodeView {
     package func scrollFloorWidth(_ sv: UIScrollView) -> CGFloat {
         let o = scrollOutset
         return max(0, sv.bounds.width - o.left - o.right)
+    }
+    /// Horizontal `contentSize.width` for `sv`, shared by `fitScroll()`, `refitCrossAxisWidth`, and vertical `CollectionHost.fit`.
+    package func scrollContentWidth(for sv: UIScrollView) -> CGFloat {
+        let s = presenter?.gridScale ?? 1, o = contentGridOrigin, boxW = scrollFloorWidth(sv)
+        let shiftX = contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0
+        let rawW = PixelGrid.length((zoomExtent ?? content).width, from: o, vertical: false, scale: s)
+        return (sv as? ScrollView)?.crossAxisX == true && rawW <= boxW + 0.5 && shiftX == 0 ? sv.bounds.width : max(rawW, boxW + shiftX)
     }
 }
 extension UIColor {

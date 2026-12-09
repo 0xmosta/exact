@@ -145,6 +145,13 @@ package class ScrollView: UIScrollView, SafeIndicators {
     var scrollingNode: NodeView? { parentNode ?? (self as? Viewport)?.documentNode }
     /// Where a node's scroller holds the node's children (`holdChildren`); nil on a viewport, whose document is one view.
     package private(set) var content: ScrollContent?
+    /// Whether this vertical scroller clears horizontal side bands in its content's layout instead of with a horizontal
+    /// `contentInset` and `contentOffset.x` (`ScrollTerms.crossAxisX`).
+    package internal(set) var crossAxisX = false
+    /// The side bands it clears while `crossAxisX`: `content`'s bounds origin moves its children past the left one.
+    package internal(set) var crossClearance: (left: CGFloat, right: CGFloat) = (0, 0) {
+        didSet { if crossClearance != oldValue { fitContent() } }
+    }
     /// Makes `content`, under the views UIKit adds later: its indicators, its edge effects, a refresh control, which it
     /// puts under the content.
     package func holdChildren() {
@@ -158,21 +165,26 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// How far `content`'s origin is shifted into positive UIKit content coordinates
     /// (`>= 0`) so reversed overflow (`column-reverse`, `row-reverse`, RTL) lies in `0..<contentSize`.
     package var contentShift = CGPoint.zero { didSet { if contentShift != oldValue { fitContent() } } }
-    private var lastFittedContent: (CGSize, CGSize, CGPoint, Bool, Bool)?
+    private var lastFittedContent: (CGSize, CGSize, CGPoint, CGFloat, Bool, Bool)?
     /// `content` at the content's extent, the port's where the content is smaller or the style hides the axis: a
     /// child's UIKit safe area is its place against these edges, and the kernel, carrying a side band to the content,
     /// takes the content of an axis that only clips to end with the port (`scroll_ranges`, `kernel/src/scroll_extent.rs`).
+    /// Its bounds origin shifts reversed content (`contentShift`) and clears a side band (`crossClearance`), as UIKit
+    /// shifts a view's subviews, so UIKit's safe area reaches a child that reaches into the band.
     private func fitContent() {
         guard let content else { return }
         let bSize = bounds.size, cSize = contentSize
-        let fit = (bSize, cSize, contentShift, scrollsX, scrollsY)
+        let fit = (bSize, cSize, contentShift, crossClearance.left, scrollsX, scrollsY)
         if let lastFittedContent, lastFittedContent == fit { return }
         lastFittedContent = fit
         let extent = CGRect(x: 0, y: 0, width: scrollsX ? max(bSize.width, cSize.width) : bSize.width,
                             height: scrollsY ? max(bSize.height, cSize.height) : bSize.height)
-        let origin = CGPoint(x: -contentShift.x, y: -contentShift.y)
+        let origin = CGPoint(x: -contentShift.x - crossClearance.left, y: -contentShift.y)
         if content.frame != extent { content.frame = extent }
-        if content.bounds.origin != origin { content.bounds.origin = origin }
+        guard content.bounds.origin != origin else { return }
+        // Moved as the node's offset is (`bounds`): placed at once where the last frame did not show the node
+        guard let node = scrollingNode else { return content.bounds.origin = origin }
+        node.moveOrPlace { content.bounds.origin = origin }
     }
     #if DEBUG
     package override func didAddSubview(_ subview: UIView) {
@@ -433,6 +445,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
 
     /// Resets D14, padding-mask, queued-rewrite, and non-D14 inset state before parking in `NodePool` (`recycleScroll`).
     package func resetForRecycle() {
+        // Leaves cross-axis mode without refitting the node it leaves, whose content size is reset below
+        (crossAxisX, crossClearance) = (false, (0, 0))
         ScrollInsetsIOS.release(self)
         clearPendingRewrite()
         suppressingRewrite { clip(toPaddingEdge: nil, inset: .zero) }
@@ -1204,12 +1218,13 @@ extension NodeView {
         let shift = CGPoint(
             x: contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
             y: contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
-        let size = CGSize(width: max(PixelGrid.length(content.width, from: o, vertical: false, scale: s), box.width + shift.x),
+        let size = CGSize(width: scrollContentWidth(for: sv),
                           height: max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), (sv.scrollsY ? scrollFloor(sv) : box.height) + shift.y))
         applyContentSize(sv, size: size, shift: shift)
         // Forced bounce on a carousel's computed y traps Mac wheel input; one travels a quarter of its width or lays a
         // row (itself, or a child wider than the port), and a page a few points too wide keeps its bounce.
-        let travel = sv.scrollsX ? size.width - box.width : 0
+        let floorW = sv.crossAxisX ? sv.bounds.width : box.width
+        let travel = sv.scrollsX ? size.width - floorW : 0
         let row = { (v: NodeView) in v.style["display"]?.string == "flex" || v.style["flex_direction"] != nil ? !(v.style["flex_direction"]?.string ?? "row").hasPrefix("column") : false }
         let carousel = travel > 0.5 && (travel > box.width / 4 || row(self) || container.subviews.contains { ($0 as? NodeView).map { $0.frame.width > box.width + 0.5 && row($0) } ?? false })
         // One that fits inside an author's scroller that scrolls down leaves

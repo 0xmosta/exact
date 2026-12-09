@@ -289,7 +289,7 @@ extension CollectionHost {
             let bottom = node.layoutBounds.height - content.maxY
             let height = max(node.scrollFloor(scroll), PixelGrid.length(max(CGFloat(extent) + content.minY + bottom, node.content.height), from: origin, vertical: true, scale: presenter?.gridScale ?? 1))
             // A scroll to the top holds it back as it holds a scroller's
-            let size = CGSize(width: scroll.contentSize.width, height: height)
+            let size = CGSize(width: node.scrollContentWidth(for: scroll), height: height)
             if !node.holdsSize(scroll, for: size), scroll.contentSize != size { scroll.contentSize = size }
         }
     }

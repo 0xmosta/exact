@@ -453,11 +453,8 @@ package final class OwnerBlocks {
             guard let node = presenter.views[id], let sv = node.scrollView, sv.window != nil, sv.isDescendant(of: view),
                   ViewPresentation.controller(for: node, layout: true) === controller else { continue }
             scrollFacts.append(.init(view: id, geometry: OwnerUpdateIOS.scrollGeometry(of: sv)))
-            if let consumer = sv as? BandConsumer {
-                let c = consumer.consumedBand
-                if c.contains(where: { $0 != 0 }) {
-                    consumedBands.append(.init(view: id, edges: .init(top: c[0], right: c[1], bottom: c[2], left: c[3])))
-                }
+            if let c = sv.layoutConsumedBand, c.contains(where: { $0 != 0 }) {
+                consumedBands.append(.init(view: id, edges: .init(top: c[0], right: c[1], bottom: c[2], left: c[3])))
             }
         }
         scrollFacts.sort { $0.view < $1.view }

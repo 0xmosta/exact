@@ -64,6 +64,12 @@ pub struct ScrollTerms {
     /// for a horizontal-only scroller or where geometry the kernel lacks could change which
     /// strips remain (LLP 1123 D14, "The pinned depth").
     pub pinned_depth: Option<f32>,
+    /// Whether this vertical scroller clears horizontal side bands in its content's layout instead
+    /// of with a horizontal `contentInset` and `contentOffset.x = -L`, so UIKit hands the side safe
+    /// areas on to nested horizontal strips. Judged whether or not a side band is present, so a
+    /// scroller whose reach covers the bands over it keeps the mode as a fold or a turn adds or
+    /// removes them; one a band covers past its reach takes it only while no band covers it.
+    pub cross_axis_x: bool,
 }
 
 impl Kernel {
@@ -108,6 +114,7 @@ impl Kernel {
                 let space = area::band_at(self, slot);
                 let mut t = self.scroll_terms_without_pinned(slot, &space)?;
                 t.reach = [0.0; 4];
+                t.cross_axis_x = false;
                 Some((key, t))
             })
             .collect()
@@ -388,11 +395,14 @@ pub(super) fn terms_holding(
         }
         let kb = keyboard::taken(arena, slot, space, 0.0)
             .max(keyboard::under_toolbars_in(arena, slot, space, 0.0));
-        let terms = ScrollTerms {
+        let mut terms = ScrollTerms {
             keyboard: [0.0, 0.0, kb, 0.0],
             container,
             ..Default::default()
         };
+        let own = own_slots(arena, slot, space);
+        terms.cross_axis_x =
+            area::cross_axis_x_eligible(kernel, slot, space, [0.0; 4], &terms, &own);
         return (terms, false);
     };
     let area = area::walk(arena, slot, space, band, bar, Pass::Drawable(kernel));
@@ -503,7 +513,7 @@ pub(super) fn build_terms(
     // A keyboard toolbar it meets raises its bottom term (D7, `overlays-content`)
     let kb = keyboard::taken(arena, slot, space, reach[2])
         .max(keyboard::under_toolbars_in(arena, slot, space, reach[2]));
-    let terms = ScrollTerms {
+    let mut terms = ScrollTerms {
         reach,
         reserved,
         carried: carried_depth,
@@ -512,7 +522,9 @@ pub(super) fn build_terms(
         band_reaches,
         container,
         pinned_depth: None,
+        cross_axis_x: false,
     };
+    terms.cross_axis_x = area::cross_axis_x_eligible(kernel, slot, space, band, &terms, &own);
     (terms, past)
 }
 

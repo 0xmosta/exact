@@ -1258,3 +1258,223 @@ fn non_filling_scrolling_owner_root_reserves_only_its_cleared_depth() {
         "no bottom reservation stretched across empty space"
     );
 }
+
+#[test]
+fn cross_axis_x_stays_steady_across_bands_and_rejects_ineligible_scrollers() {
+    let child = vec![(StyleId::Height, "1000")];
+    // Folded (zero side bands), unfolded (SIDE_BAND), and band-unavailable all keep cross_axis_x true.
+    let k_folded = owner_with(
+        Some(BAND),
+        &[],
+        &[(6, column(&[]))],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    assert!(terms(&k_folded, 6).cross_axis_x, "folded vertical scroll");
+
+    let k_open = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(6, column(&[]))],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    assert!(terms(&k_open, 6).cross_axis_x, "unfolded vertical scroll");
+
+    let k_unavailable = owner_with(
+        None,
+        &[],
+        &[(6, column(&[]))],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    assert!(
+        terms(&k_unavailable, 6).cross_axis_x,
+        "band-unavailable vertical scroll"
+    );
+
+    // Content that flows from the right keeps the insets, with a side band or without
+    for band in [BAND, SIDE_BAND] {
+        let rtl = column(&[(StyleId::Direction, "rtl")]);
+        let k_rtl = owner_with(
+            Some(band),
+            &[],
+            &[(6, rtl)],
+            &[(6, 4, child.clone())],
+            &[6],
+            None,
+        );
+        assert!(
+            !terms(&k_rtl, 6).cross_axis_x,
+            "right-to-left vertical scroll, {band:?}"
+        );
+    }
+
+    // Horizontal strip, authored overflow-x: auto, overflowing content, scroll-inset-adjustment: always,
+    // a horizontal border and an authored side content inset all disable cross_axis_x.
+    let k_strip = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(
+            6,
+            column(&[
+                (StyleId::OverflowX, "scroll"),
+                (StyleId::OverflowY, "hidden"),
+            ]),
+        )],
+        &[(
+            6,
+            4,
+            vec![(StyleId::Width, "200"), (StyleId::Height, "100")],
+        )],
+        &[6],
+        None,
+    );
+    assert!(!terms(&k_strip, 6).cross_axis_x, "horizontal strip");
+
+    let mut k_authored_x = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(6, column(&[(StyleId::OverflowY, "scroll")]))],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    let mut patch_x = StyleProps::default();
+    patch_x
+        .set_dynamic(StyleId::OverflowX, &StyleValue::Text("auto".into()))
+        .unwrap();
+    k_authored_x
+        .apply(
+            1,
+            2,
+            &[Op::SetStyle {
+                id: 6,
+                patch: Box::new(patch_x),
+            }],
+        )
+        .unwrap();
+    lay_out(&mut k_authored_x);
+    assert!(!terms(&k_authored_x, 6).cross_axis_x, "authored overflow-x");
+
+    let k_wide = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(6, column(&[]))],
+        &[(
+            6,
+            4,
+            vec![(StyleId::Width, "500"), (StyleId::Height, "1000")],
+        )],
+        &[6],
+        None,
+    );
+    assert!(
+        !terms(&k_wide, 6).cross_axis_x,
+        "horizontally overflowing scroll"
+    );
+
+    let k_always = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(6, column(&[(StyleId::ScrollInsetAdjustment, "always")]))],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    assert!(
+        !terms(&k_always, 6).cross_axis_x,
+        "scroll-inset-adjustment always"
+    );
+
+    let k_bordered = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(
+            6,
+            column(&[
+                (StyleId::BorderWidthLeft, "1"),
+                (StyleId::BorderStyleLeft, "solid"),
+            ]),
+        )],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    assert!(
+        !terms(&k_bordered, 6).cross_axis_x,
+        "bordered vertical scroll"
+    );
+
+    let k_side_inset = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(6, column(&[(StyleId::ScrollContentInsetLeft, "24")]))],
+        &[(6, 4, child.clone())],
+        &[6],
+        None,
+    );
+    assert!(
+        !terms(&k_side_inset, 6).cross_axis_x,
+        "authored side content inset"
+    );
+
+    // Zoomable scrollers (`min-zoom` or `max-zoom`) keep UIKit's zoom proxy out of `cross_axis_x`.
+    for (row, val, label) in [
+        (StyleId::MinZoom, 1.0, "min-zoom"),
+        (StyleId::MaxZoom, 4.0, "max-zoom"),
+    ] {
+        let mut k_zoom = owner_with(
+            Some(SIDE_BAND),
+            &[],
+            &[(6, column(&[]))],
+            &[(6, 4, child.clone())],
+            &[6],
+            None,
+        );
+        let mut patch_zoom = StyleProps::default();
+        patch_zoom
+            .set_dynamic(row, &StyleValue::Number(val))
+            .unwrap();
+        k_zoom
+            .apply(
+                1,
+                2,
+                &[Op::SetStyle {
+                    id: 6,
+                    patch: Box::new(patch_zoom),
+                }],
+            )
+            .unwrap();
+        lay_out(&mut k_zoom);
+        assert!(!terms(&k_zoom, 6).cross_axis_x, "{label} vertical scroll");
+    }
+
+    // Horizontal overflow disables `cross_axis_x` even under `overflow-x: hidden; overflow-y: scroll`
+    // because scripts can still read/write `scrollLeft`.
+    let k_hidden_wide = owner_with(
+        Some(SIDE_BAND),
+        &[],
+        &[(
+            6,
+            column(&[
+                (StyleId::OverflowX, "hidden"),
+                (StyleId::OverflowY, "scroll"),
+            ]),
+        )],
+        &[(
+            6,
+            4,
+            vec![(StyleId::Width, "500"), (StyleId::Height, "1000")],
+        )],
+        &[],
+        None,
+    );
+    assert!(
+        !terms(&k_hidden_wide, 6).cross_axis_x,
+        "overflow-x hidden with horizontal overflow"
+    );
+}

@@ -21,20 +21,21 @@ extension ContentOwnersIOSTests {
 
     /// A pane is an owner of its own (LLP 1123 D2, "Nested owners clear once"; D3): its content root clears the band
     /// UIKit gives its controller, not the route's, so a band on one pane moves only that pane's content, which its
-    /// scroller's inset keeps clear of the band it reaches into (D14).
+    /// cross-passing vertical scroller clears in layout (`consumedBand`, D14).
     func testAnArrangedPanesContentClearsThePanesOwnBand() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their safe area in a window") }
         guard let (session, root, _, _, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, holders = try XCTUnwrap(p.arrangements.entries[root.id]).holders
-        // How far each pane's box, its content root, ends before its holder's right edge, and its scroller's right inset
-        func clearance(_ holder: ArrangementPaneController) -> (box: CGFloat, inset: CGFloat) {
-            let pane = holder.node
-            return (holder.view.bounds.maxX - pane.convert(pane.laidOutBox, to: holder.view).maxX, pane.scrollView?.adjustedContentInset.right ?? -1)
+        // How far each pane's box, its content root, ends before its holder's right edge, and its scroller's right clearance
+        func clearance(_ holder: ArrangementPaneController) -> (box: CGFloat, port: CGFloat, inset: CGFloat) {
+            let pane = holder.node, scroll = pane.scrollView
+            let port = scroll.map { pane.scrollPortInsets($0).right } ?? -1
+            return (holder.view.bounds.maxX - pane.convert(pane.laidOutBox, to: holder.view).maxX, port, scroll?.adjustedContentInset.right ?? -1)
         }
         func clears(_ holder: ArrangementPaneController) -> Bool {
-            let (box, inset) = clearance(holder), band = holder.view.safeAreaInsets.right
-            return abs(box - band) < 0.5 && abs(inset - band) < 0.5
+            let (box, port, inset) = clearance(holder), band = holder.view.safeAreaInsets.right
+            return abs(box - band) < 0.5 && abs(port - band) < 0.5 && abs(inset) < 0.5
         }
         let before = clearance(holders[1]).box - clearance(holders[0]).box
         holders[1].additionalSafeAreaInsets.right += 84
@@ -293,23 +294,27 @@ extension ContentOwnersIOSTests {
     private func sameEdge(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) < 1 }
 
     private func paneGeometry(_ pane: OwnerPane, allocation: CGRect, in route: UIView)
-        -> (frame: [CGFloat], insets: [CGFloat], expected: [CGFloat], row: CGRect, content: CGRect) {
+        -> (frame: [CGFloat], port: [CGFloat], expected: [CGFloat], row: CGRect, content: CGRect, crossAxisX: Bool) {
         let frame = pane.scroll.convert(pane.scroll.bounds, to: route)
-        let inset = pane.scroll.adjustedContentInset, band = route.safeAreaInsets
+        let port = pane.node.scrollPortInsets(pane.scroll), band = route.safeAreaInsets
         let expected = zip(zip(edges(of: allocation), edges(of: route.bounds)), [band.top, band.right, band.bottom, band.left]).map {
             sameEdge($0.0, $0.1) ? $1 : 0
         }
         let row = pane.firstRow.convert(pane.firstRow.bounds, to: route)
-        return (edges(of: frame), [inset.top, inset.right, inset.bottom, inset.left], expected, row, frame.inset(by: inset))
+        let crossAxisX = (pane.scroll as? ScrollView)?.crossAxisX == true
+        return (edges(of: frame), [port.top, port.right, port.bottom, port.left], expected, row, frame.inset(by: port), crossAxisX)
     }
 
     private func paneFits(_ pane: OwnerPane, allocation: CGRect, in route: UIView) -> Bool {
         let g = paneGeometry(pane, allocation: allocation, in: route)
-        let indicator = pane.scroll.verticalScrollIndicatorInsets
+        let inset = pane.scroll.adjustedContentInset, indicator = pane.scroll.verticalScrollIndicatorInsets
+        let expectedWidth = g.crossAxisX ? pane.scroll.bounds.width : g.content.width
+        let horizontalInsetsZero = !g.crossAxisX || (abs(inset.left) < 0.5 && abs(inset.right) < 0.5)
         return pane.scroll.writerHolds && pane.scroll.contentInsetAdjustmentBehavior == .automatic
             && g.frame.elementsEqual(edges(of: allocation), by: sameEdge)
-            && g.insets.elementsEqual(g.expected, by: sameEdge) && sameEdge(g.row.minY, allocation.minY + g.expected[0])
-            && sameEdge(pane.scroll.contentSize.width, g.content.width)
+            && g.port.elementsEqual(g.expected, by: sameEdge) && horizontalInsetsZero
+            && sameEdge(g.row.minY, allocation.minY + g.expected[0])
+            && sameEdge(pane.scroll.contentSize.width, expectedWidth)
             && sameEdge(g.row.minX, g.content.minX) && sameEdge(g.row.maxX, g.content.maxX)
             && !pane.scroll.automaticallyAdjustsScrollIndicatorInsets && abs(indicator.left) < 0.5 && abs(indicator.right) < 0.5
     }
@@ -317,18 +322,24 @@ extension ContentOwnersIOSTests {
     private func assertPane(_ pane: OwnerPane, allocation: CGRect, in route: UIView, file: StaticString = #filePath, line: UInt = #line) {
         let g = paneGeometry(pane, allocation: allocation, in: route), name = pane.node.props["testId"] ?? "pane"
         let owner = ViewPresentation.controller(for: pane.node, layout: true)
+        let inset = pane.scroll.adjustedContentInset
         XCTAssertTrue(pane.scroll.writerHolds, name, file: file, line: line)
         XCTAssertEqual(pane.scroll.contentInsetAdjustmentBehavior, .automatic, name, file: file, line: line)
+        XCTAssertTrue(g.crossAxisX, "\(name) clears side bands in layout", file: file, line: line)
+        XCTAssertEqual(inset.left, 0, accuracy: 0.5, "\(name) left content inset stays zero", file: file, line: line)
+        XCTAssertEqual(inset.right, 0, accuracy: 0.5, "\(name) right content inset stays zero", file: file, line: line)
         for (i, edge) in ["top", "right", "bottom", "left"].enumerated() {
             XCTAssertEqual(g.frame[i], edges(of: allocation)[i], accuracy: 1, "\(name) \(edge) frame", file: file, line: line)
-            XCTAssertEqual(g.insets[i], g.expected[i], accuracy: 1,
-                           "\(name) \(edge) inset, owner band \(String(describing: owner?.view.safeAreaInsets)), scroll band \(pane.scroll.safeAreaInsets)",
+            XCTAssertEqual(g.port[i], g.expected[i], accuracy: 1,
+                           "\(name) \(edge) clearance, owner band \(String(describing: owner?.view.safeAreaInsets)), scroll band \(pane.scroll.safeAreaInsets)",
                            file: file, line: line)
         }
         XCTAssertEqual(g.row.minY, allocation.minY + g.expected[0], accuracy: 1, "\(name) first row", file: file, line: line)
-        XCTAssertEqual(pane.scroll.contentSize.width, g.content.width, accuracy: 1, "\(name) content width", file: file, line: line)
-        XCTAssertEqual(g.row.minX, g.content.minX, accuracy: 1, "\(name) first row starts past the left inset", file: file, line: line)
-        XCTAssertEqual(g.row.maxX, g.content.maxX, accuracy: 1, "\(name) first row ends at the right inset", file: file, line: line)
+        XCTAssertEqual(pane.scroll.contentSize.width, pane.scroll.bounds.width, accuracy: 1, "\(name) content width", file: file, line: line)
+        XCTAssertLessThanOrEqual(pane.scroll.contentSize.width + inset.left + inset.right, pane.scroll.bounds.width + 0.5,
+                                 "\(name) no sideways range", file: file, line: line)
+        XCTAssertEqual(g.row.minX, g.content.minX, accuracy: 1, "\(name) first row starts past the left band", file: file, line: line)
+        XCTAssertEqual(g.row.maxX, g.content.maxX, accuracy: 1, "\(name) first row ends at the right band", file: file, line: line)
         XCTAssertFalse(pane.scroll.automaticallyAdjustsScrollIndicatorInsets, "\(name) indicator insets are the writer's", file: file, line: line)
         let indicator = pane.scroll.verticalScrollIndicatorInsets
         XCTAssertEqual(indicator.left, 0, accuracy: 0.5, "\(name) indicator left inset", file: file, line: line)
