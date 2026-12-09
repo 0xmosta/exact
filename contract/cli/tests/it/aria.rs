@@ -74,8 +74,8 @@ fn a_windowed_set_carries_each_authored_value() {
             && msg.contains("aria-posinset")
             && msg.contains("aria-setsize")
             && msg.contains("terminal")
-            && msg.contains("expo/exact#2779")
-            && msg.contains("label text"),
+            && msg.contains("accessibility tree")
+            && msg.contains("put it in the text"),
         "{msg}"
     );
 }

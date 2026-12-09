@@ -2,7 +2,7 @@
 
 use crate::source::{boxed, NoData, Source};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{Event, Runner, Value};
+use exact_runner::{Event, Runner};
 
 fn boot(src: &str) -> Runner<Source> {
     Runner::boot(
@@ -18,11 +18,6 @@ fn boot(src: &str) -> Runner<Source> {
 fn view_of(r: &Runner<Source>, test_id: &str) -> u32 {
     let key = r.kernel().find_by_test_id(test_id)[0];
     r.kernel().node_by_key(key).unwrap().id
-}
-
-fn prop(r: &Runner<Source>, test_id: &str, id: PropId) -> Option<String> {
-    let node = r.kernel().node(view_of(r, test_id)).unwrap();
-    node.props.str(id).map(str::to_string)
 }
 
 /// Issue #2780 (part 2): all 9 bool ARIA attributes and all 4 bool-accepting
