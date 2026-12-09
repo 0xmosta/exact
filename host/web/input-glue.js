@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
 import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -1195,15 +1195,14 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     ...(SHORTCUTS && { replayShortcuts(keys) { replayShortcuts(keys, root, inertAncestor, backButton); } }),
     dragLine, // a drag's record at `el` at the current layout, which documents-glue.js takes before a step's handlers run
     ...(WASM_HOST && {
-      // @ref LLP 1005 §3 — `pointerdown`/`pointerup`, DOM's own: the primary
-      // button or a touch going down on the node, then up or cancelled, bubbling to every enabled ancestor that hears either
-      // (Charlie, 2026-10-15). The up is heard on the document, so it arrives
-      // wherever the pointer lifts; a pointer capture would also retarget the
-      // click there, a press the platforms do not make. LLP 1056 §3 stage 3 —
-      // `pointermove`: a free pointer over the node (no button down), or the
-      // held one anywhere, at most once a frame, the latest. Each carries the
-      // `PointerEvent` record (runner/src/runner/pointer.rs). `fire(29, r)` is down, 30 up,
-      // 31 a move and 65 a cancel. The JS target's pointer.js is the same rule.
+      // @ref LLP 1005 §3 — `pointerdown`/`pointerup`, DOM's own: a pointer
+      // going down on the node, then up or cancelled, bubbling to every enabled
+      // ancestor that hears either (Charlie, 2026-10-15). Mouse and pen contacts
+      // take browser pointer capture on the pressed element so drags continue
+      // past the window edge and over iframes, reconciling capture-retargeted
+      // clicks on lift. LLP 1056 §3 stage 3 — `pointermove`: a free pointer
+      // over the node (no button down), or the held one anywhere, at most once
+      // a frame, the latest. `fire(29, r)` is down, 30 up, 31 move, 65 cancel.
       pointer(el, on, fire) {
         const contacts = new Map(), hover = { move: null, spent: false };
         let frame = 0;
@@ -1246,18 +1245,22 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
             if (e.target !== window || contacts.size === 0) return;
             const all = [...contacts.entries()]; contacts.clear(); detach();
             for (const [id, c] of all) {
-              suppressPointerClick(id); flushOne(c);
+              releaseCapturedPointer(c.start, id); suppressPointerClick(id); flushOne(c);
               if (wants("pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(65, record(c.last, true, -1), e);
             }
             return;
           }
           const c = contacts.get(e.pointerId);
-          if (!c || (e.type === "pointerout" && e.relatedTarget && e.relatedTarget.localName !== "iframe")) return;
+          if (!c || (e.type === "pointerout" && (holdsPointerCapture(c.start, e.pointerId) || e.relatedTarget && e.relatedTarget.localName !== "iframe"))) return;
           // Losing capture ends a contact a `pan` took (`exactPan`, below; LLP 1057.001 §6), except the capture that pan
-          // moves to its own node; it ends no other contact (pointer.js, the JS target's same rule).
-          if (e.type === "lostpointercapture" && (!c.start.exactPan || e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId)))) return;
+          // moves to its own node; for non-pan contacts, transfer capture to a surviving holder if the captured node detached.
+          if (e.type === "lostpointercapture") {
+            if (!c.start.exactPan) { if (el.isConnected && !el.closest("[data-exiting]")) recapturePointer(e, c.start, el); return; }
+            if (e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId))) return;
+          }
           const lifted = e.type === "pointerup";
-          if (!lifted && !stale) suppressPointerClick(e.pointerId);
+          if (lifted) reconcileCapturedClick(e, c.start);
+          else if (!stale) suppressPointerClick(e.pointerId);
           flushOne(c);
           contacts.delete(e.pointerId);
           if (contacts.size === 0) detach();
@@ -1283,6 +1286,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
           const owner = !e.exactPointerOwner;
           if (!owner && !wants("pointerdown") && !wants("pointerup") && !wants("pointercancel")) return;
           e.exactPointerOwner = el;
+          if (owner) capturePointer(e);
           const first = contacts.size === 0;
           contacts.set(e.pointerId, { owner, last: e, move: null, start: e, downOf: e, spent: false, seq: ++holdOrder });
           if (first) {

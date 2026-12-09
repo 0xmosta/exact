@@ -1,13 +1,14 @@
 // The first enabled element under the pointer holds its moves. Every enabled
 // ancestor with a down, up or cancel handler also holds its end. Fix that path
-// before the down runs, as the native hosts do (LLP 1005 §3). Listening on
-// the document lets a held pointer move outside its element without capture
-// retargeting the click. Moves go out at most once a frame, the latest.
+// before the down runs, as the native hosts do (LLP 1005 §3). Mouse and pen
+// contacts capture the pointer on the pressed element so drags continue past
+// the window edge and over iframes, reconciling capture-retargeted clicks on
+// lift. Moves go out at most once a frame, the latest.
 
 // The record: the point from the element's content box in its own CSS px
 // (a scale undone), DOM's button, buttons and pressure, the device and its id, the
 // viewport point (`frame()`'s space, LLP 1094 D11), the modifiers and primary status.
-import { inertAncestor, suppressPointerClick } from './navigation.js';
+import { inertAncestor, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick } from './navigation.js';
 import { Portals } from './mount.js';
 export function record(e, ev, lifted = false, button = ev.button ?? -1) {
   const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
@@ -77,19 +78,27 @@ export function pointer(e, kind, f) {
         if (ev.target !== window || s.contacts.size === 0) return;
         const all = [...s.contacts.entries()]; s.contacts.clear(); detach();
         for (const [id, c] of all) {
+          releaseCapturedPointer(c.start, id);
           suppressPointerClick(id); flushOne(c);
           if (live() && !ev.$stopped) s.pointercancel?.(record(e, c.last, true, -1), ev);
         }
         return;
       }
       const c = s.contacts.get(ev.pointerId);
-      if (!c || (ev.type === "pointerout" && ev.relatedTarget && ev.relatedTarget.localName !== "iframe")) return;
+      if (!c || (ev.type === "pointerout" && (holdsPointerCapture(c.start, ev.pointerId) || ev.relatedTarget && ev.relatedTarget.localName !== "iframe"))) return;
       // Losing capture ends a contact a `pan` took (`exactPan`, input-glue.js; LLP 1057.001 §6), except the capture
-      // that pan moves to its own node. It ends no other contact: the browser releases a touch's implicit capture
-      // when the pressed node leaves the tree or moves, and the contact's real up or cancel still reaches the document.
-      if (ev.type === "lostpointercapture" && (!c.start.exactPan || ev.composedPath().some(n => n.exactPanCapturesFrom === ev.target && n.hasPointerCapture?.(ev.pointerId)))) return;
+      // that pan moves to its own node. For non-pan contacts, transfer capture to a surviving holder if the captured
+      // node left the tree so a drag still survives crossing the window edge.
+      if (ev.type === "lostpointercapture") {
+        if (!c.start.exactPan) {
+          if (live()) recapturePointer(ev, c.start, e);
+          return;
+        }
+        if (ev.composedPath().some(n => n.exactPanCapturesFrom === ev.target && n.hasPointerCapture?.(ev.pointerId))) return;
+      }
       const lifted = ev.type === "pointerup";
-      if (!lifted && !stale) suppressPointerClick(ev.pointerId);
+      if (lifted) reconcileCapturedClick(ev, c.start);
+      else if (!stale) suppressPointerClick(ev.pointerId);
       flushOne(c);
       s.contacts.delete(ev.pointerId);
       if (s.contacts.size === 0) detach();
@@ -104,6 +113,7 @@ export function pointer(e, kind, f) {
       const owner = !ev.$pointerOwner;
       if (!owner && !s.pointerdown && !s.pointerup && !s.pointercancel) return;
       ev.$pointerOwner = e;
+      if (owner) capturePointer(ev);
       const first = s.contacts.size === 0;
       s.contacts.set(ev.pointerId, { owner, last: ev, move: null, start: ev, downOf: ev, spent: false, seq: ++holdOrder });
       if (first) {

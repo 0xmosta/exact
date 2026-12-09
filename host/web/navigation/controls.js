@@ -259,3 +259,65 @@ export function suppressPointerClick(id) {
   }
   cancelledClick = id;
 }
+
+// Mouse and pen pointer capture for held pointer contacts (LLP 1005 §3, #2778):
+// capture on the pressed element (skipping form controls/editors whose native
+// drag or popup owns its pointer, such as WebKit's range slider thumb) so drags
+// continue past the browser window edge and across iframes. If the captured
+// element leaves the DOM mid-drag, transfer capture to the innermost surviving
+// holder. On lift, suppress the browser's capture-retargeted click whenever an
+// uncaptured release at that viewport point would not have clicked an
+// interactive control under the pressed element.
+const NON_CAPTURE = "input,textarea,select,[contenteditable]";
+const INTERACTIVE = 'button,a[href],input,select,textarea,summary,label,[data-exact-on~="press"]';
+
+export function capturePointer(ev) {
+  if (ev.pointerType === "touch" || ev.pointerId === undefined || ev.exactPointerCap !== undefined) return;
+  const cap = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
+  if (!cap?.setPointerCapture || cap.closest?.(NON_CAPTURE)) return;
+  try {
+    cap.setPointerCapture(ev.pointerId);
+    ev.exactPointerCap = cap;
+  } catch {}
+}
+
+export function recapturePointer(ev, start, holder) {
+  const cap = start.exactPointerCap;
+  if (!cap || cap.isConnected || !holder?.isConnected || !holder.setPointerCapture) return;
+  try {
+    holder.setPointerCapture(ev.pointerId);
+    start.exactPointerCap = holder;
+  } catch {}
+}
+
+export function holdsPointerCapture(start, id) {
+  return !start.exactPan && Boolean(start.exactPointerCap?.hasPointerCapture?.(id));
+}
+
+export function releaseCapturedPointer(start, id) {
+  const cap = !start.exactPan && start.exactPointerCap;
+  if (cap?.hasPointerCapture?.(id)) try { cap.releasePointerCapture(id); } catch {}
+}
+
+export function reconcileCapturedClick(ev, start) {
+  if (ev.exactPointerClickChecked || ev.button !== 0 || start.exactPan) return;
+  ev.exactPointerClickChecked = true;
+  const cap = start.exactPointerCap;
+  if (!cap?.hasPointerCapture?.(ev.pointerId)) return;
+  const root = cap.getRootNode?.();
+  const hit = (root?.elementFromPoint ? root : document).elementFromPoint?.(ev.clientX, ev.clientY);
+  if (!hit || hit.localName === "iframe") return suppressPointerClick(ev.pointerId);
+  const down = start.target instanceof Element ? start.target : cap;
+  if (!down.isConnected) return suppressPointerClick(ev.pointerId);
+  if (cap === down && down.contains(hit)) return;
+  let common = down.parentElement;
+  while (common && !common.contains(hit)) common = common.parentElement;
+  if (!common || common === document.documentElement || common === document.body || common.id === "exact-root") {
+    return suppressPointerClick(ev.pointerId);
+  }
+  for (let n = down; n && n !== common; n = n.parentElement) {
+    if (n.matches?.(INTERACTIVE) || n.exactHandlers?.includes?.("press")) {
+      return suppressPointerClick(ev.pointerId);
+    }
+  }
+}
