@@ -880,3 +880,178 @@ fn call_fn_enforces_runtime_invariants_without_trusting_plan() {
         Err(Trap::Malformed { pc: 0 })
     );
 }
+
+#[test]
+fn call_fn_preserves_lazy_list_without_materializing() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let num = b.primitive(exact_plan::TypeKind::Number);
+    let bool_ty = b.primitive(exact_plan::TypeKind::Bool);
+    let list_num = b.list(num);
+    let opt_num = b.option(num);
+    let r0 = b.resource("items", "src", &[], list_num, None);
+
+    // f_id(xs): xs — returns lazy list unmaterialized to CallFn callers.
+    let mut id_asm = Asm::new();
+    id_asm.load_local(0);
+    let f_id = b.fn_row(1, true, &id_asm.finish());
+
+    // f_at(xs, idx): let ys = xs; ys.at(idx)
+    let mut at_asm = Asm::new();
+    at_asm
+        .load_local(0)
+        .bind_local()
+        .load_local(2)
+        .load_local(1)
+        .call(exact_plan::Stdlib::At)
+        .drop_local();
+    let f_at = b.fn_row(2, true, &at_asm.finish());
+
+    // f_nested(xs, idx): f_at(f_id(xs), idx)
+    let mut nested_asm = Asm::new();
+    nested_asm
+        .load_local(0)
+        .bind_local()
+        .call_fn(f_id, 2)
+        .drop_local()
+        .bind_local()
+        .load_local(1)
+        .bind_local()
+        .call_fn(f_at, 2)
+        .drop_local()
+        .drop_local();
+    let f_nested = b.fn_row(2, true, &nested_asm.finish());
+
+    // f_len(xs): xs.length
+    let mut len_asm = Asm::new();
+    len_asm.load_local(0).call(exact_plan::Stdlib::Length);
+    let f_len = b.fn_row(1, true, &len_asm.finish());
+
+    // f_first(xs): first(xs)
+    let mut first_asm = Asm::new();
+    first_asm.load_local(0).call(exact_plan::Stdlib::First);
+    let f_first = b.fn_row(1, true, &first_asm.finish());
+
+    // f_empty(xs): xs.isEmpty()
+    let mut empty_asm = Asm::new();
+    empty_asm.load_local(0).call(exact_plan::Stdlib::IsEmpty);
+    let f_empty = b.fn_row(1, true, &empty_asm.finish());
+
+    // f_leak_lazy(xs): pushes extra 1.0 under lazy return -> must still trap Malformed.
+    let mut leak_asm = Asm::new();
+    leak_asm.number(1.0).load_local(0);
+    let f_leak_lazy = b.fn_row(1, true, &leak_asm.finish());
+
+    // Caller reuses one local across two CallFn calls: f_len(xs) + unwrap(f_nested(xs, -1)).
+    let mut reuse = Asm::new();
+    reuse
+        .load_resource(r0)
+        .bind_local()
+        .call_fn(f_len, 0)
+        .number(-1.0)
+        .bind_local()
+        .call_fn(f_nested, 0)
+        .simple(Opcode::Unwrap)
+        .simple(Opcode::Add)
+        .drop_local()
+        .drop_local();
+    let code_reuse = b.code(reuse);
+    b.derive("reuse", num, code_reuse);
+
+    // Caller reads first(f_id(xs)) without materializing.
+    let mut ret_lazy = Asm::new();
+    ret_lazy
+        .load_resource(r0)
+        .bind_local()
+        .call_fn(f_id, 0)
+        .drop_local()
+        .call(exact_plan::Stdlib::First);
+    let code_ret_lazy = b.code(ret_lazy);
+    b.derive("ret_lazy", opt_num, code_ret_lazy);
+
+    // Caller reads f_first(xs) and f_empty(xs).
+    let mut call_first = Asm::new();
+    call_first
+        .load_resource(r0)
+        .bind_local()
+        .call_fn(f_first, 0)
+        .drop_local();
+    let code_first = b.code(call_first);
+    b.derive("c_first", opt_num, code_first);
+
+    let mut call_empty = Asm::new();
+    call_empty
+        .load_resource(r0)
+        .bind_local()
+        .call_fn(f_empty, 0)
+        .drop_local();
+    let code_empty = b.code(call_empty);
+    b.derive("c_empty", bool_ty, code_empty);
+
+    // Malformed lazy return still traps Malformed.
+    let mut call_leak = Asm::new();
+    call_leak
+        .load_resource(r0)
+        .bind_local()
+        .call_fn(f_leak_lazy, 0)
+        .drop_local();
+    let code_leak = b.code(call_leak);
+    b.derive("c_leak", list_num, code_leak);
+
+    // Top-level return of f_id(r0) materializes into a flat Value::List.
+    let mut top_id = Asm::new();
+    top_id
+        .load_resource(r0)
+        .bind_local()
+        .call_fn(f_id, 0)
+        .drop_local();
+    let code_top_id = b.code(top_id);
+    b.derive("top_id", list_num, code_top_id);
+
+    let plan = b.finish().unwrap();
+    let strings = intern(&plan);
+    let lazy_list = crate::held::Held::lazy_list(crate::held::LazyList::from_vec(vec![
+        Value::Number(10.0),
+        Value::Number(20.0),
+        Value::Number(30.0),
+    ]));
+    let resources = [Some(lazy_list.clone())];
+    let store_dep = [true];
+    let mut env = bare_env(&plan, &strings);
+    env.resources = (&resources[..]).into();
+    env.store_dependent_resources = (&store_dep[..]).into();
+
+    let out = eval(plan.shared(code_reuse), &env, &[]).unwrap();
+    assert_eq!(out.value, Value::Number(33.0));
+    assert!(out.store_dependent);
+    assert_eq!(
+        eval(plan.shared(code_ret_lazy), &env, &[]).unwrap().value,
+        Value::some(Value::Number(10.0))
+    );
+    assert_eq!(
+        eval(plan.shared(code_first), &env, &[]).unwrap().value,
+        Value::some(Value::Number(10.0))
+    );
+    assert_eq!(
+        eval(plan.shared(code_empty), &env, &[]).unwrap().value,
+        Value::Bool(false)
+    );
+    assert!(matches!(
+        eval(plan.shared(code_leak), &env, &[]),
+        Err(Trap::Malformed { .. })
+    ));
+    assert!(
+        lazy_list.decoded().is_none(),
+        "CallFn forwarding and lazy queries must not materialize LazyList"
+    );
+
+    // Top-level return materializes on demand.
+    assert_eq!(
+        eval(plan.shared(code_top_id), &env, &[]).unwrap().value,
+        Value::list(vec![
+            Value::Number(10.0),
+            Value::Number(20.0),
+            Value::Number(30.0),
+        ])
+    );
+    assert!(lazy_list.decoded().is_some());
+}

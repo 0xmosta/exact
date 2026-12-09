@@ -916,6 +916,90 @@ impl Run<'_, '_> {
     }
 }
 
+impl Run<'_, '_> {
+    pub(super) fn call_fn_lazy(
+        &mut self,
+        f: u64,
+        base: u64,
+        locals: &[Value],
+        lazy_args: Vec<(usize, crate::held::Held)>,
+        pc: usize,
+    ) -> Result<lazy::LazyValue, Trap> {
+        let Ok(fn_idx) = u32::try_from(f) else {
+            return Err(Trap::Malformed { pc });
+        };
+        let env = self.env;
+        if fn_idx as usize >= env.plan.fn_count()
+            || self.fn_limit.is_some_and(|limit| fn_idx >= limit)
+            || u64::from(self.fn_depth) >= exact_plan::MAX_FN_DEPTH
+        {
+            return Err(Trap::Malformed { pc });
+        }
+        let row = env.plan.fn_row(exact_plan::FnsId(fn_idx));
+        if !row.value {
+            return Err(Trap::Malformed { pc });
+        }
+        let arity = row.arity as usize;
+        let base = base as usize;
+        let Some(window) = base
+            .checked_add(arity)
+            .and_then(|end| locals.get(base..end))
+        else {
+            return Err(Trap::Malformed { pc });
+        };
+        let code = env.plan.shared(row.body);
+        let mut machine = self.fn_machines.pop().unwrap_or_default();
+        machine.pos = 0;
+        machine.stack.clear();
+        machine.locals.clear();
+        machine.callbacks.clear();
+        machine.locals.extend_from_slice(window);
+        let mut nested = Run {
+            env,
+            observer: self.observer,
+            constant: self.constant,
+            code,
+            allowed_writes: self.allowed_writes,
+            constants: Constants::for_code(env, code),
+            cursor: Reader::new(code),
+            out: std::mem::take(&mut self.out),
+            extents: std::mem::take(&mut self.extents),
+            decoded: Decoded::default(),
+            fn_machines: std::mem::take(&mut self.fn_machines),
+            steps: self.steps,
+            calls: self.calls,
+            depth: self.depth,
+            fn_depth: self.fn_depth + 1,
+            fn_limit: Some(fn_idx),
+            refused_read: None,
+            path_param: None,
+        };
+        let res = lazy::run_fn(&mut nested, &mut machine, lazy_args);
+        let clean_exit = machine.locals.len() == arity && machine.stack.is_empty();
+        machine.pos = 0;
+        machine.stack.clear();
+        machine.locals.clear();
+        machine.callbacks.clear();
+        if nested.refused_read.is_some() {
+            self.refused_read = nested.refused_read;
+        }
+        if nested.path_param.is_some() {
+            self.path_param = nested.path_param;
+        }
+        self.steps = nested.steps;
+        self.calls = nested.calls;
+        self.extents = nested.extents;
+        self.out = nested.out;
+        self.fn_machines = nested.fn_machines;
+        self.fn_machines.push(machine);
+        let value = res?;
+        if !clean_exit {
+            return Err(Trap::Malformed { pc });
+        }
+        Ok(value)
+    }
+}
+
 impl Host<Value> for Run<'_, '_> {
     type Extent = Extent;
 
@@ -1299,78 +1383,10 @@ impl Host<Value> for Run<'_, '_> {
     }
 
     fn call_fn(&mut self, f: u64, base: u64, locals: &[Value], pc: usize) -> Result<Value, Trap> {
-        let Ok(fn_idx) = u32::try_from(f) else {
-            return Err(Trap::Malformed { pc });
-        };
-        let env = self.env;
-        if fn_idx as usize >= env.plan.fn_count()
-            || self.fn_limit.is_some_and(|limit| fn_idx >= limit)
-            || u64::from(self.fn_depth) >= exact_plan::MAX_FN_DEPTH
-        {
-            return Err(Trap::Malformed { pc });
+        match self.call_fn_lazy(f, base, locals, Vec::new(), pc)? {
+            lazy::LazyValue::Value(v) => Ok(v),
+            lazy::LazyValue::Lazy(held) => Ok(held.read(self.env.plan)),
         }
-        let row = env.plan.fn_row(exact_plan::FnsId(fn_idx));
-        if !row.value {
-            return Err(Trap::Malformed { pc });
-        }
-        let arity = row.arity as usize;
-        let base = base as usize;
-        let Some(window) = base
-            .checked_add(arity)
-            .and_then(|end| locals.get(base..end))
-        else {
-            return Err(Trap::Malformed { pc });
-        };
-        let code = env.plan.shared(row.body);
-        let mut machine = self.fn_machines.pop().unwrap_or_default();
-        machine.pos = 0;
-        machine.stack.clear();
-        machine.locals.clear();
-        machine.callbacks.clear();
-        machine.locals.extend_from_slice(window);
-        let mut nested = Run {
-            env,
-            observer: self.observer,
-            constant: self.constant,
-            code,
-            allowed_writes: self.allowed_writes,
-            constants: Constants::for_code(env, code),
-            cursor: Reader::new(code),
-            out: std::mem::take(&mut self.out),
-            extents: std::mem::take(&mut self.extents),
-            decoded: Decoded::default(),
-            fn_machines: std::mem::take(&mut self.fn_machines),
-            steps: self.steps,
-            calls: self.calls,
-            depth: self.depth,
-            fn_depth: self.fn_depth + 1,
-            fn_limit: Some(fn_idx),
-            refused_read: None,
-            path_param: None,
-        };
-        let res = lazy::run(&mut nested, &mut machine);
-        let clean_exit = machine.locals.len() == arity && machine.stack.is_empty();
-        machine.pos = 0;
-        machine.stack.clear();
-        machine.locals.clear();
-        machine.callbacks.clear();
-        if nested.refused_read.is_some() {
-            self.refused_read = nested.refused_read;
-        }
-        if nested.path_param.is_some() {
-            self.path_param = nested.path_param;
-        }
-        self.steps = nested.steps;
-        self.calls = nested.calls;
-        self.extents = nested.extents;
-        self.out = nested.out;
-        self.fn_machines = nested.fn_machines;
-        self.fn_machines.push(machine);
-        let value = res?;
-        if !clean_exit {
-            return Err(Trap::Malformed { pc });
-        }
-        Ok(value)
     }
 
     fn may_write(&self, slot: u64) -> bool {
