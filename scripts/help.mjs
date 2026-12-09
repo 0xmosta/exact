@@ -172,7 +172,7 @@ Ports    one HTTP port, on 127.0.0.1 (--lan: every interface). Runs in the foreg
     flags: DRIVE.filter(naming(['--size', '--sim'], true)),
     more: [
       ['--test <file> · --only <pattern> · --jobs <n> · --workers <n>', 'a test file, as a bare path or glob is · run only tests whose name contains this substring · parallel web workers (default min(CPUs, 4); or EXACT_TEST_JOBS)'],
-      ['--storage <name> · --no-cache', 'the base of each test\'s own store name (default test) · rebuild web app instead of reusing a fresh build (or EXACT_NO_CACHE=1)'],
+      ['--storage <name> · --no-cache', 'the base of each test\'s own store name (default test) · rebuild web app and re-run web tests instead of reusing cached results (or EXACT_NO_CACHE=1)'],
       ...DRIVE.filter(naming(['--storage', '--size', '--sim', ...TEST_IGNORES.map(name)], false)),
     ],
     internal: [...TEST_IGNORES, ...DRIVE_INTERNAL],

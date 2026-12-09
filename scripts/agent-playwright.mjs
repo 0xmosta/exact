@@ -343,6 +343,14 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
   try {
     page.on('console', msg => hostLines.push(`console.${msg.type()}: ${msg.text()}`));
     page.on('pageerror', error => hostLines.push(`exception: ${error.stack ?? error.message}`));
+    const localOrigin = new URL(hosted.url).origin;
+    const isExternalUrl = raw => {
+      if (typeof raw !== 'string' || !raw || /^(?:about|data|blob|javascript):/i.test(raw)) return false;
+      try { return new URL(raw, localOrigin).origin !== localOrigin; } catch { return true; }
+    };
+    let externalNetwork = false;
+    page.on('request', req => { if (isExternalUrl(req.url())) externalNetwork = true; });
+    page.on('websocket', ws => { if (isExternalUrl(ws.url())) externalNetwork = true; });
     await page.addInitScript(init + parity);
     if (world && !plan) {
       const encoded = worldFile(world).toString('base64');
@@ -465,6 +473,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
     });
     const carrier = {
       host: 'web', browser: name, phasedTouch: false, boot, hostLines, evaluate, launchFacts: facts,
+      get externalNetwork() { return externalNetwork; },
       async gpuMs() { const ms = await page.locator('#exact-root').getAttribute('data-gpu-ms'); return ms == null ? null : Number(ms); },
       installSubstitutes,
       /** A fresh document on this page: its origin's storage emptied, or `keep`ing it (a test's `reload`, mail F19). */

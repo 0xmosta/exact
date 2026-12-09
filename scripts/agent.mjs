@@ -94,6 +94,7 @@ import { driveNotes, runTests, reloadWeb, faultGrants, loopbackOrigins, pageOrig
 import { canUseWebPool, createSlotGate, requestedTestWorkers } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
+import { createWebTestCache } from './agent-web-test-cache.mjs';
 import { webPort } from './agent-launch.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
@@ -267,6 +268,9 @@ export async function main(argv, injected = {}) {
         const sharedPlanCache = !injected.runTests && !sharedPool && testFiles.length > 1 && host === 'web' && !elsewhere && flags.plan
           ? createPlanBuildCache()
           : null;
+        const sharedTestCache = !injected.runTests && host === 'web' && !elsewhere && !flags.noCache
+          ? createWebTestCache()
+          : null;
         const parallelFiles = testFiles.length > 1 && host === 'web' && !elsewhere && !running && !sharedServer && browserName === 'chrome' && fixedPort == null && requested > 1;
         const gate = parallelFiles ? createSlotGate(requested) : null;
         const recordEvidence = async (file, r) => {
@@ -324,6 +328,7 @@ export async function main(argv, injected = {}) {
             workers: flags.workers,
             webPool: sharedPool,
             ...(sharedPlanCache ? { planCache: sharedPlanCache } : {}),
+            ...(sharedTestCache ? { testCache: sharedTestCache } : {}),
             ...(flags.noCache ? { noCache: true } : {}),
             gate,
           });
@@ -340,11 +345,20 @@ export async function main(argv, injected = {}) {
             return 1;
           }
           if (flags.json) {
-            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, results: r.results };
+            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, ...(r.cached ? { cached: r.cached } : {}), results: r.results };
             console.log(JSON.stringify(payload));
           } else {
             for (const t of r.results) if (!said.has(t)) report(t);
             console.log(`${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ''}`);
+            if (r.cached) {
+              const ran = r.passed + r.failed - r.cached;
+              const prefix = testFiles.length > 1 ? `test cache (${label})` : 'test cache';
+              console.error(
+                ran === 0
+                  ? `${prefix}: ${r.cached} passed (unchanged, skipped re-run; --no-cache forces a fresh run)`
+                  : `${prefix}: ${r.cached} unchanged (skipped re-run), ${ran} ran (--no-cache forces a fresh run)`,
+              );
+            }
           }
           await recordEvidence(file, r);
           return r.failed ? 1 : 0;

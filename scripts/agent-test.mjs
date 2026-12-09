@@ -22,6 +22,7 @@ import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedP
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
+import { canCacheWebTestRun, createWebTestCache } from './agent-web-test-cache.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
 import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
@@ -625,7 +626,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, testCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
@@ -669,8 +670,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {
     const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
+    const cached = results.filter((r) => r.cached).length;
     if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-    return { passed: results.length - failed - skipped, failed, skipped, results };
+    return { passed: results.length - failed - skipped, failed, skipped, ...(cached ? { cached } : {}), results };
   };
   const activeTests = tests.filter((t) => !unlaunched(t));
   if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
@@ -703,6 +705,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const activePool = usePool ? (webPool ?? ownedPool) : null;
   const ownedPlanCache = host === 'web' && !elsewhere && plan && !activePool && !planCache ? createPlanBuildCache() : null;
   const activePlanCache = !activePool ? (planCache ?? ownedPlanCache) : null;
+  const cacheEligible = canCacheWebTestRun({ host, noCache, elsewhere, env: launched, atStep, atEnd, replayShots, replayLaunch, running, hasSharedServer, server, sharedCount: shared.length, reseeded, epoch, selected });
+  const resultCache = cacheEligible
+    ? await (testCache ?? createWebTestCache()).prepareRun({ selected, dist: webDist, explicitWebDist, plan, browserName, env, launched, url, size, scale, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage, fixedPort, chrome: bars, touch, ax: launchAx, granted, properties })
+    : null;
   let done = false;
   const timing = launched.EXACT_AGENT_TIMING;
   const runOne = async (t) => {
@@ -762,6 +768,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // of the launch now running: a `reload` moves it on by the virtual time that launch reached (LLP 1116.009 D1).
     try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
       return { name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] };
+    }
+    const cacheSlot = resultCache ? resultCache.lookup(t, file, { leadingNotes: notes }) : null;
+    if (cacheSlot?.hit) {
+      propertyChecks += cacheSlot.propertyChecks;
+      return cacheSlot.result;
     }
     for (const [i, origin] of shared.entries()) {
       const warning = backendClockNote(facts.epoch, clocks[i], origin);
@@ -910,10 +921,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
     const held = new Map();
+    let testPropertyChecks = 0, touchedExternal = false;
     const checkProperties = async (state, step, index) => {
       const previous = held.get(s.session);
       for (const p of properties) for (const line of p.lines) {
         propertyChecks++;
+        testPropertyChecks++;
         if (!propertyHolds(line, state, previous)) {
           propertyFalse++;
           failures.push(await propertyFailure(p, line, state, previous, s, file, t.name, step, index, host));
@@ -1364,6 +1377,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (said.length) notes.push(`the data module logged${said.length > 8 ? ` (the last 8 of ${said.length})` : ''}: ${said.slice(-8).join(' | ')}`);
       } catch { /* advice only */ }
     } finally {
+      touchedExternal = Boolean(s?.carrier?.externalNetwork);
       if (!sessionClosed) {
         if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
         // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
@@ -1374,7 +1388,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
-    return { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+    const result = { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+    if (cacheSlot?.cacheable) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
+    return result;
   };
   try {
     await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });

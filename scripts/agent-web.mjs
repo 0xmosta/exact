@@ -509,6 +509,12 @@ export async function attachWebTarget({
   try {
     const heldKeys = new Map();
     let documentLoader = null;
+    const localOrigin = pageURL ? new URL(pageURL).origin : `http://127.0.0.1:${port}`;
+    const isExternalUrl = raw => {
+      if (typeof raw !== 'string' || !raw || /^(?:about|data|blob|javascript):/i.test(raw)) return false;
+      try { return new URL(raw, localOrigin).origin !== localOrigin; } catch { return true; }
+    };
+    let externalNetwork = false;
     const call = async (method, params, timeoutMs) => {
       const reply = await cdp.send(method, withHeldModifiers(method, params, heldKeys), sessionId, timeoutMs);
       if (method === 'Input.dispatchKeyEvent') {
@@ -531,10 +537,19 @@ export async function attachWebTarget({
         );
       else if (msg.method === 'Log.entryAdded' && msg.params.entry.level !== 'verbose')
         hostLines.push(`${msg.params.entry.level}: ${msg.params.entry.text}`);
+      else if (msg.method === 'Network.requestWillBeSent' && isExternalUrl(msg.params?.request?.url))
+        externalNetwork = true;
+      else if (msg.method === 'Network.webSocketCreated' && isExternalUrl(msg.params?.url))
+        externalNetwork = true;
+      else if (msg.method === 'Network.eventSourceMessageReceived')
+        externalNetwork = true;
     });
     await call('Runtime.enable');
     await call('Log.enable');
     await call('Page.enable');
+    await call('Network.enable', { maxPostDataSize: 0, maxResourceBufferSize: 0, maxTotalBufferSize: 0 }).catch(() => {
+      externalNetwork = true;
+    });
     // Timestamp the actual browser input before a lazy surface module exists.
     // Its first-frame latency belongs in state.world.perf, outside the clock/hash.
     await call('Page.addScriptToEvaluateOnNewDocument', {
@@ -1201,6 +1216,7 @@ export async function attachWebTarget({
         const note = held > 0 ? `held ${held} finite animation${held === 1 ? '' : 's'} at end for this still screenshot (LLP 1116.003 D8); use \`screenshot <png> over <ms> every <ms>\` to capture mid-flight motion` : undefined;
         return { ...tags, screenshot: path, w: size[0], h: size[1], ...(pending ? { imagesPending: pending } : {}), ...(note ? { note } : {}) };
       },
+      get externalNetwork() { return externalNetwork; },
       close,
     };
   } catch (e) {
