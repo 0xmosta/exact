@@ -135,6 +135,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
     private val fields = HashMap<Int, Field>()
     private val byView = HashMap<View, Field>()
+    private val ranges = ConcurrentHashMap<Int, FieldRange.Snapshot>()
     private val fieldVis = android.graphics.RectF()
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     /** The reader is changing a field itself (a value exact2 told, a focus it asked for): nothing to tell back. */
@@ -188,6 +189,20 @@ internal class Fields(context: Context) : FrameLayout(context) {
         c.translate(-f.text.scrollX.toFloat(), -f.text.scrollY.toFloat())
         f.text.draw(c)
         f.node.endRecording()
+        snapshotRange(f)
+    }
+
+    /** Publish an immutable geometry snapshot of [f] for exact2's `rangeFrame` queries. */
+    private fun snapshotRange(f: Field) {
+        val snap = FieldRange.capture(f, ranges[f.id])
+        if (snap != null) ranges[f.id] = snap else ranges.remove(f.id)
+    }
+
+    /** Measure UTF-16 range `[start, end]` for hosted field [id] at [generation] into [out] (px). */
+    internal fun rangeFrame(id: Int, generation: Int, start: Int, end: Int, out: FloatArray): Boolean {
+        val snap = ranges[id] ?: return false
+        if (snap.generation != generation) return false
+        return snap.measure(start, end, out)
     }
 
     /** The node op 28 draws for field [id] (main thread). */
@@ -211,7 +226,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     /** The fields leave the window: their reader is being made again (the activity starts after a stop), or their
      * activity goes. A field that loses the focus that way has not lost it in the app: exact2 is told nothing, and
      * asks the reader that comes for the focus and the keyboard again ([focus]). */
-    fun leaving() { away = true; wanted = 0; pendingIme = 0; showSeq++ }
+    fun leaving() { away = true; wanted = 0; pendingIme = 0; showSeq++; if (active === this) active = null }
     private var away = false
 
     override fun onAttachedToWindow() {
@@ -234,8 +249,9 @@ internal class Fields(context: Context) : FrameLayout(context) {
     fun adopted(by: ExactView) {
         view = by
         away = false
+        active = this
         by.nativeOrigins.tracksFields = fields.isNotEmpty()
-        for (f in fields.values) f.dirty = true
+        for (f in fields.values) { f.dirty = true; snapshotRange(f) }
     }
 
     // What exact2 says.
@@ -298,7 +314,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 f.select = rev
                 if (current) select(f, w[look + 16], w[look + 17])
             }
-            if (f.dirty) record(f)
+            if (f.dirty) record(f) else snapshotRange(f)
             i = end
         }
         if (fields.size > seen.size) for (f in fields.values.filter { !seen.contains(it.id) }) release(f)
@@ -326,7 +342,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
     /** What the field tells: its edits and its selection (as they settle, [flush]), the focus it takes or loses, its
      * action key and a hardware keyboard's Enter and Tab. */
     private fun listen(f: Field) {
-        f.text.scrolled = { x, y -> if (f.multiline && fields[f.id] === f) Exact.fieldScrolled(f.id, f.generation, x, y) }
+        f.text.scrolled = { x, y ->
+            if (fields[f.id] === f) {
+                snapshotRange(f)
+                if (f.multiline) Exact.fieldScrolled(f.id, f.generation, x, y)
+            }
+        }
         val text = f.text
         text.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -442,6 +463,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 Exact.fieldComposing(f.id, f.generation, true, e.toString())
             }
             if (f.edited || f.moved) {
+                snapshotRange(f)
                 val (start, end) = ordered(f.text.selectionStart, f.text.selectionEnd)
                 if (f.edited) {
                     if (log) Log.i(TAG, "field ${f.id} edit ${f.edits}: ${e.length} units, selection $start..$end, composing " +
@@ -452,7 +474,10 @@ internal class Fields(context: Context) : FrameLayout(context) {
             }
             if (!composing && f.composing) {
                 f.composing = false
+                snapshotRange(f)
                 Exact.fieldComposing(f.id, f.generation, false, e.toString())
+            } else if (composing) {
+                ranges.remove(f.id)
             }
         }
     }
@@ -529,6 +554,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     private fun release(f: Field) {
         fields.remove(f.id)
         byView.remove(f.text)
+        ranges.remove(f.id)
         nodes = null
         // A field that goes while it holds the focus (its page closed) hands the focus to the reader's own view
         // first. Removed with it, the platform gives the focus to the first field left in the window, which told
@@ -754,6 +780,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
             if (f.port.translationY != f.atY) f.port.translationY = f.atY
             if (f.text.translationX != 0f) f.text.translationX = 0f
             if (f.text.translationY != 0f) f.text.translationY = 0f
+            ranges.remove(f.id)
             return
         }
         val gx = if (f.group != 0) view?.groupOffsetX(f.group) ?: 0f else 0f
@@ -790,6 +817,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val txf = f.atX - px; val tyf = f.atY - py
         if (f.text.translationX != txf) f.text.translationX = txf
         if (f.text.translationY != tyf) f.text.translationY = tyf
+        snapshotRange(f)
     }
 
     // The focus and the keyboard.
@@ -1081,6 +1109,8 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
         /** The activity that reads the host, whose theme a measuring field is made in ([detached]). */
         @Volatile internal var context: Context? = null
+        /** The live hosted fields container for synchronous `rangeFrame` snapshots. */
+        @Volatile internal var active: Fields? = null
         private val measurer = ThreadLocal<EditText>()
 
         /** [context]'s theme over the application context. The measuring field is kept as long as exact2's thread,
@@ -1207,6 +1237,14 @@ internal class Fields(context: Context) : FrameLayout(context) {
             return min(v.measuredWidth, most).toLong() or (min(v.measuredHeight, most).toLong() shl 21) or
                 (v.baseline.coerceIn(0, most).toLong() shl 42)
         }
+
+        /**
+         * `rangeFrame(id, start, end)` (LLP 1114.007 D7) for Android-hosted fields, called
+         * synchronously from exact2's thread via JNI (`host/painted/src/canvas/field.rs`).
+         * Writes `[x, y, width, height]` in physical pixels into [out].
+         */
+        @JvmStatic fun rangeFrame(id: Int, generation: Int, start: Int, end: Int, out: FloatArray): Boolean =
+            active?.rangeFrame(id, generation, start, end, out) == true
     }
 }
 

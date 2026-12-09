@@ -207,6 +207,16 @@ pub(super) struct State {
     last: Vec<i32>,
 }
 
+impl State {
+    pub(super) fn composing_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
+        self.composing.keys().copied()
+    }
+
+    pub(super) fn known_generations(&self) -> impl Iterator<Item = (ViewId, u32)> + '_ {
+        self.known.iter().map(|(&id, k)| (id, k.generation))
+    }
+}
+
 fn bits(v: f32) -> i32 {
     v.to_bits() as i32
 }
@@ -368,6 +378,7 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         self.hosted.last.clone_from(&out);
+        self.sync_field_drafts();
         Some(out)
     }
 
@@ -866,6 +877,7 @@ impl<D: DataSource> Presenter<D> {
         let before = self.field_text(id);
         let (own, heard) = (before.clone(), before.clone());
         self.hosted.composing.insert(id, Composing { own, heard });
+        self.sync_field_drafts();
         let start = self.send_composition(id, EventKind::Compositionstart, before, now_ms, true);
         self.run_commands_now();
         let end = match self.field_editable(id) && self.focus == Some(id) {
@@ -1002,6 +1014,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(c) = self.hosted.composing.remove(&id) else {
             return (false, None);
         };
+        self.sync_field_drafts();
         self.hosted.refused.insert(id);
         self.send_composition(id, EventKind::Compositionend, c.heard, now_ms, service)
     }

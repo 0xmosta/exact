@@ -2133,7 +2133,7 @@ says. Every roster function has a row and an example, and each example written
 | `t("key", name=value, …)` | Localized string; validates tables/placeholders | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only. Reports `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` in CSS pixels, as `scroll=` does. On the web (JS and wasm), painted hosts (Linux, Windows, Android) and Apple hosts (macOS, iOS, tvOS), mounted, visible scrollports answer even when their content fits. These include `scroll`, `scroll document=true`, `list`, boxes with `overflow` set to `auto`, `scroll` or `hidden`, textareas, Markdown editors and single-line text inputs, plus scrolling listbox `select` controls on the web. Virtualized lists report their measured and estimated extent without mounting more rows. On painted hosts, that extent includes overflow from authored transforms on mounted row content. Reorder previews leave the range unchanged. With a display attached on painted hosts, the acknowledged picture determines which boxes have a scrollport and supplies its dimensions and scroll range. A `resize=` action reads the layout that triggered it. Missing, hidden or leaving elements and boxes without a scrollport answer `none`, as do platform-hosted single-line text inputs on Apple, Android and Windows RichEdit. The terminal always answers `none`. | In an action, compare `scrollHeight` with `clientHeight` to detect vertical overflow before the first scroll. |
-| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's UTF-16 range as `Range.getBoundingClientRect()` (on a `text` with `atoms`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, or with no host reader ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
+| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's or plain text `input`'s (`text`, `search`, `email`, `url`, `tel`) UTF-16 range as `Range.getBoundingClientRect()` (on a `text` with `atoms`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, for non-plain-text inputs, or when the host cannot supply a verified rectangle ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root); motion in flight counts at its end (a `height` transition's end value, a layout transition's laid-out box); `unavailable` before the first layout, for an id no element has, for a box with no single size (an inline run, `display: none`) and, on the web, under a `keyframes` animation of a font axis in or above it; `frame` is the laid-out box | `measure("note").height`, in an action, is the note's natural height |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
@@ -2622,23 +2622,31 @@ current record against the composing text on the next paint. The web also report
 `painted`: false when the browser cannot paint OpaqueRange highlights, even though the
 snapshot is resolved.
 
-An action may call `rangeFrame(id, start, end)` for the `Geometry` of a textarea's UTF-16
-range, plain or `markup="markdown"` (source offsets), as DOM's
+An action may call `rangeFrame(id, start, end)` for the `Geometry` of a UTF-16 range in a
+`textarea` (plain or `markup="markdown"`, source offsets) or a single-line plain text
+`input` (`type` absent, `text`, `search`, `email`, `url` or `tel`), as DOM's
 `Range.getBoundingClientRect()` gives it: a collapsed range is the caret's rectangle where
 the caret is painted (width 0, the height of the text there: its font's content area, as
-Chrome measures it; an empty line's caret on that line, an empty field's at its start), a
-wider one the union of its lines' text boxes (a line break's empty box counted only when
-every box is empty), in viewport coordinates and not trimmed by scrolling or the field's
-clip. Offsets are truncated toward zero; a non-finite or negative offset, a start past the
-end, an end past the text, a missing or hidden field, composition, an `input`, and a host
-with no reader (Android, whose field is the platform's own; the terminal; a browser without
-`createValueRange` for a plain textarea) give `unavailable`. Linux and Windows read the
-field as they last painted it: its text boxes (its glyphs across, their font's content area
-down) through the transform it was painted with, bounded; a field placed by a perspective
-is `unavailable` there (Windows by construction, the same presenter, not yet run on
-Windows). The web measures an empty line's and an empty field's caret from a copy of the
-field's text laid out in its box, as Chrome's `createValueRange` answers those at the text
-before the line and at the viewport's origin. It reads the layout last drawn, so a `setRangeText` earlier in the same action is
+Chrome measures it; on a textarea, an empty line's caret on that line and an empty field's
+at its start), a wider one the union of its lines' text boxes (a line break's empty box
+counted only when every box is empty), in viewport coordinates and not trimmed by scrolling
+or the field's clip. Offsets are truncated toward zero; a non-finite or negative offset, a
+start past the end, an end past the text, a missing or hidden field, composition, masked or
+non-plain-text inputs (`password`, `number`, `date`, `color`, `checkbox`, `radio`, `range`,
+`file`), and a host without a verified reader (the terminal; Windows RichEdit-hosted
+single-line fields; a browser without `createValueRange` for a plain textarea) give
+`unavailable`. On the web, a plain text `input` answers from the browser's own value range
+or `caretPositionFromPoint` caret rectangle when it passes geometry checks, and
+`unavailable` otherwise (including empty inputs, scrolled-out or occluded offsets without
+`createValueRange`, and Safari/WebKit, which supplies no caret rectangle for text controls).
+Apple hosts read `UITextField` and `NSTextField` (active field editor when focused, Core
+Text layout when unfocused); Android reads its hosted `EditText` snapshot (cross-checked
+against the live `Layout` caret, unavailable under non-translation transforms); Linux and
+non-hosted Windows read the field as last painted through its paint transform (a field under
+a perspective is `unavailable`). On a textarea, the web measures an empty line's and an
+empty field's caret from a copy of the field's text laid out in its box, as Chrome's
+`createValueRange` answers those at the text before the line and at the viewport's origin.
+`rangeFrame` reads the layout last drawn, so a `setRangeText` earlier in the same action is
 not yet measured.
 
 ### Markdown: `markup`, `format`, `select`

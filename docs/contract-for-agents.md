@@ -7526,6 +7526,11 @@ on the web, Apple, Android, Linux and Windows (on Android, Linux and Windows,
 its accepted border-box line rectangles mapped through its paragraph's `frame`
 mapping, with `provisional` true while an unrepainted paragraph layout change is
 pending; the terminal answers `unavailable`).
+`rangeFrame(id, start, end)` reads a UTF-16 caret or range rectangle in a `textarea`
+or a plain text `input` (`text`, `search`, `email`, `url`, `tel`) on the web
+(Chromium and Firefox when the browser supplies a verified caret rectangle; Safari
+answers `unavailable`), Apple, Android, Linux and non-hosted Windows; handle
+`unavailable` by falling back to `frame(id)`.
 `measure` is also `unavailable` for a box with no single size (an inline run, or
 one under `display: none`); on the web while a `keyframes` animation of a font's
 weight, stretch or variation settings plays in the box or above it, with no

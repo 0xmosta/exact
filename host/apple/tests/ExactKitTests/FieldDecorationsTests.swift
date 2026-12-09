@@ -680,5 +680,111 @@ final class FieldDecorationsTests: XCTestCase {
         node.focusVisible = false
         XCTAssertTrue(near(field.textColor, [0, 0, 1]), "its own colour again")
     }
+
+    /// LLP 1114.007 D7 (#2787 item 3): `rangeFrame` on single-line plain text
+    /// inputs (unfocused cell and focused field editor, scrolled, aligned,
+    /// search/email, empty), refusing password/number/composing/hidden/out-of-range.
+    func testSingleLineInputRangeFrameFocusedUnfocusedScrolledAndRefused() throws {
+        session = ExactApp.shared.makeSession(label: "input-range-frame-mac")
+        let p = session.presenter
+        let value = "hello @alice world"
+        let longValue = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "input", "props": ["id": "one", "value": value], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 3, "kind": "input", "props": ["id": "search", "type": "search", "value": value], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 4, "kind": "input", "props": ["id": "email", "type": "email", "value": "a@b.com"], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 5, "kind": "input", "props": ["id": "empty", "value": ""], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 6, "kind": "input", "props": ["id": "right", "value": "abc"], "style": ["font_size": 16.0, "text_align": "right"]],
+            ["op": "create", "id": 7, "kind": "input", "props": ["id": "scrolled", "value": longValue], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 8, "kind": "input", "props": ["id": "pw", "type": "password", "value": "secret"], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 9, "kind": "input", "props": ["id": "num", "type": "number", "value": "12345"], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 1, "ids": [2, 3, 4, 5, 6, 7, 8, 9]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 420.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 10.0, "w": 240.0, "h": 34.0],
+            ["op": "frame", "id": 3, "x": 20.0, "y": 54.0, "w": 240.0, "h": 34.0],
+            ["op": "frame", "id": 4, "x": 20.0, "y": 98.0, "w": 240.0, "h": 34.0],
+            ["op": "frame", "id": 5, "x": 20.0, "y": 142.0, "w": 240.0, "h": 34.0],
+            ["op": "frame", "id": 6, "x": 20.0, "y": 186.0, "w": 240.0, "h": 34.0],
+            ["op": "frame", "id": 7, "x": 20.0, "y": 230.0, "w": 110.0, "h": 34.0],
+            ["op": "frame", "id": 8, "x": 20.0, "y": 274.0, "w": 240.0, "h": 34.0],
+            ["op": "frame", "id": 9, "x": 20.0, "y": 318.0, "w": 240.0, "h": 34.0],
+        ]))
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = p.viewport
+        p.viewport.layoutSubtreeIfNeeded()
+
+        let node = try XCTUnwrap(p.views[2]), field = try XCTUnwrap(node.field)
+        XCTAssertNil(field.currentEditor(), "unfocused before first responder")
+        let u0 = try XCTUnwrap(p.rangeFrame(2, start: 0, end: 0))
+        let u6 = try XCTUnwrap(p.rangeFrame(2, start: 6, end: 6))
+        let uEnd = try XCTUnwrap(p.rangeFrame(2, start: UInt32(value.utf16.count), end: UInt32(value.utf16.count)))
+        let uWord = try XCTUnwrap(p.rangeFrame(2, start: 6, end: 12))
+        XCTAssertEqual(u0.width, 0)
+        XCTAssertEqual(u6.width, 0)
+        XCTAssertGreaterThan(u6.height, 10)
+        XCTAssertGreaterThan(u6.minX, u0.minX + 20)
+        XCTAssertGreaterThan(uEnd.minX, u6.minX + 40)
+        XCTAssertEqual(uWord.minX, u6.minX, accuracy: 0.5)
+        XCTAssertGreaterThan(uWord.width, 25)
+        XCTAssertGreaterThanOrEqual(u6.minY, 10)
+        XCTAssertLessThanOrEqual(u6.maxY, 44)
+
+        // Focus: field editor answers and agrees with the unfocused cell layout.
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let f0 = try XCTUnwrap(p.rangeFrame(2, start: 0, end: 0))
+        let f6 = try XCTUnwrap(p.rangeFrame(2, start: 6, end: 6))
+        let fEnd = try XCTUnwrap(p.rangeFrame(2, start: UInt32(value.utf16.count), end: UInt32(value.utf16.count)))
+        let fWord = try XCTUnwrap(p.rangeFrame(2, start: 6, end: 12))
+        XCTAssertEqual(f6.width, 0)
+        XCTAssertEqual(f0.minX, u0.minX, accuracy: 2.5)
+        XCTAssertEqual(f6.minX, u6.minX, accuracy: 2.5)
+        XCTAssertEqual(fEnd.minX, uEnd.minX, accuracy: 2.5)
+        XCTAssertEqual(f6.minY, u6.minY, accuracy: 2.5)
+        XCTAssertEqual(fWord.minX, f6.minX, accuracy: 1.0)
+        XCTAssertEqual(fWord.width, uWord.width, accuracy: 2.5)
+
+        // Marked text returns nil until unmarked.
+        editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertNil(p.rangeFrame(2, start: 0, end: 1))
+        editor.unmarkText()
+        XCTAssertNotNil(p.rangeFrame(2, start: 0, end: 1))
+
+        // Search, email, empty, and right-aligned inputs answer inside their boxes.
+        let searchCaret = try XCTUnwrap(p.rangeFrame(3, start: 6, end: 6))
+        XCTAssertEqual(searchCaret.width, 0)
+        XCTAssertGreaterThan(searchCaret.minX, 20)
+        let emailCaret = try XCTUnwrap(p.rangeFrame(4, start: 2, end: 2))
+        XCTAssertEqual(emailCaret.width, 0)
+        let emptyCaret = try XCTUnwrap(p.rangeFrame(5, start: 0, end: 0))
+        XCTAssertEqual(emptyCaret.width, 0)
+        XCTAssertGreaterThan(emptyCaret.height, 10)
+        let rightCaret = try XCTUnwrap(p.rangeFrame(6, start: 0, end: 0))
+        XCTAssertGreaterThan(rightCaret.minX, 140, "right-aligned starts in the right half")
+
+        // Scrolled focused input moves character rectangles with its scroll view.
+        let scrollField = try XCTUnwrap(p.views[7]?.field)
+        XCTAssertTrue(window.makeFirstResponder(scrollField))
+        let scrollEditor = try XCTUnwrap(scrollField.currentEditor() as? NSTextView)
+        let beforeScroll = try XCTUnwrap(p.rangeFrame(7, start: 0, end: 0))
+        let endIdx = longValue.utf16.count
+        scrollEditor.setSelectedRange(NSRange(location: endIdx, length: 0))
+        scrollEditor.scrollRangeToVisible(NSRange(location: endIdx, length: 0))
+        let afterScroll = try XCTUnwrap(p.rangeFrame(7, start: 0, end: 0))
+        let scrolledEnd = try XCTUnwrap(p.rangeFrame(7, start: UInt32(endIdx), end: UInt32(endIdx)))
+        XCTAssertLessThan(afterScroll.minX, beforeScroll.minX - 50, "offset 0 scrolled left")
+        XCTAssertGreaterThanOrEqual(scrolledEnd.minX, 18)
+        XCTAssertLessThanOrEqual(scrolledEnd.minX, 134)
+
+        // Password, number, out-of-range, reversed, and hidden inputs return nil.
+        XCTAssertNil(p.rangeFrame(8, start: 1, end: 1), "password refused")
+        XCTAssertNil(p.rangeFrame(9, start: 1, end: 1), "number refused")
+        XCTAssertNil(p.rangeFrame(2, start: 8, end: 6), "reversed refused")
+        XCTAssertNil(p.rangeFrame(2, start: 0, end: 99), "past end refused")
+        node.isHidden = true
+        XCTAssertNil(p.rangeFrame(2, start: 0, end: 0), "hidden refused")
+    }
 }
 #endif

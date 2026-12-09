@@ -511,10 +511,14 @@ impl PaintedField {
     /// value last painted, each of its boxes through the transform it was
     /// painted with, then bounded as `Range.getBoundingClientRect()` bounds
     /// them: the empty ones skipped unless all are, then the first; never
-    /// clipped, as the field's scroll leaves it. A single-line field has
-    /// none (an `input` is unavailable).
+    /// clipped, as the field's scroll leaves it. Masked (`password`) and
+    /// Windows RichEdit-hosted single-line fields answer `None`.
     pub(crate) fn range_frame(&self, start: u32, end: u32) -> Option<Rect4> {
-        if !self.multiline {
+        if self.masked {
+            return None;
+        }
+        #[cfg(windows)]
+        if self.windows_hosted {
             return None;
         }
         let rects = self.geometry.range(start, end)?;
@@ -558,6 +562,17 @@ impl PaintedBox {
             && self
                 .affine
                 .is_none_or(|(ts, _)| ts.kx == 0.0 && ts.ky == 0.0)
+    }
+
+    /// Drawn without a perspective, rotation, skew, or scale (pure translation).
+    pub(crate) fn unscaled_flat(&self) -> bool {
+        self.projective.is_none()
+            && self.affine.is_none_or(|(ts, _)| {
+                ts.kx == 0.0
+                    && ts.ky == 0.0
+                    && (ts.sx - 1.0).abs() < 1e-4
+                    && (ts.sy - 1.0).abs() < 1e-4
+            })
     }
 
     /// A viewport point in the island where the field was painted. Its

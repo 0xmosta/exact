@@ -257,6 +257,50 @@ fn field_ranges_read_the_presented_viewport_only_while_the_field_is_live() {
         answer
     );
     assert_eq!(reader.calls.get(), 2);
+    // Plain text input types reach the host; masked, numeric and non-text inputs are refused.
+    for (input_type, allowed) in [
+        ("text", true),
+        ("search", true),
+        ("email", true),
+        ("url", true),
+        ("tel", true),
+        ("password", false),
+        ("number", false),
+        ("color", false),
+    ] {
+        kernel
+            .apply(
+                0,
+                2,
+                &[Op::SetProp {
+                    id: 2,
+                    prop: PropId::Type,
+                    value: exact_kernel::PropValue::Str(input_type.into()),
+                }],
+            )
+            .unwrap();
+        let got = field_range_frame(&kernel, &scrolled, kernel_range_frame, 2, 2., 5.);
+        assert_eq!(
+            got,
+            if allowed {
+                answer
+            } else {
+                GeometryAnswer::UNAVAILABLE
+            },
+            "type={input_type}"
+        );
+    }
+    kernel
+        .apply(
+            0,
+            2,
+            &[Op::SetProp {
+                id: 2,
+                prop: PropId::Type,
+                value: exact_kernel::PropValue::Str("text".into()),
+            }],
+        )
+        .unwrap();
     for (view, start, end) in [
         (1, 2., 5.),
         (99, 2., 5.),
@@ -273,7 +317,7 @@ fn field_ranges_read_the_presented_viewport_only_while_the_field_is_live() {
     }
     assert_eq!(
         reader.calls.get(),
-        2,
+        7,
         "refused reads do not reach the presenter"
     );
     reader.answer.set(GeometryAnswer {
@@ -301,7 +345,7 @@ fn field_ranges_read_the_presented_viewport_only_while_the_field_is_live() {
         field_range_frame(&kernel, &scrolled, kernel_range_frame, 2, 2., 5.),
         GeometryAnswer::UNAVAILABLE
     );
-    assert_eq!(reader.calls.get(), 3);
+    assert_eq!(reader.calls.get(), 8);
 }
 
 #[test]
