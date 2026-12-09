@@ -169,12 +169,14 @@ export async function waitForBoot(page, what = 'the page never booted', { lines 
   // The first frame precedes the runtime's readiness, which a deferred module's fetch can hold: one limit covers both.
   // `exact.ready` is a promise where something is awaited (the wasm host, a development JS build's agent clock), else `true`.
   // No built page has its mark and an `exact` without `ready`: mount.js stamps the mark in the task where the entry assigns `ready`, the wasm host's `ready` is a getter from before its boot, and a rendered page's HTML holds no mark.
-  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null && !!globalThis.exact && Promise.resolve(globalThis.exact.ready).then(() => true), null, { timeout }); }
+  try { await page.waitForFunction(() => !!globalThis.__exactSeedError || document.getElementById('exact-root')?.dataset.bootMs != null && !!globalThis.exact && Promise.resolve(globalThis.exact.ready).then(() => true), null, { timeout }); }
   catch (cause) {
     // `waitForFunction` has a limit where `evaluate` has none: a page whose script never yields cannot hold the error back.
     const state = await pageStateLine(page.waitForFunction(unbootedPage, null, { timeout: 1000 }).then(seen => seen.jsonValue()));
     throw new Error([what, `wait: ${String(cause?.message ?? cause).split('\n')[0]}`, state, ...lines.slice(-20)].join('\n'), { cause });
   }
+  const seedError = await page.evaluate(() => globalThis.__exactSeedError ?? null);
+  if (seedError) throw Object.assign(new Error(seedError), { testFailure: true });
   return Number(await page.locator('#exact-root').getAttribute('data-boot-ms'));
 }
 
@@ -417,7 +419,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
     booted = true; documentReplaced = false;
     if (seedScript) {
       await seedScript.dispose();
-      if (await page.evaluate(() => !!globalThis.__exactSeedStored)) throw new Error('stored: the web build did not load the initial persisted state');
+      if (await page.evaluate(() => !!globalThis.__exactSeedStored)) throw Object.assign(new Error('stored: the web build did not load the initial persisted state'), { testFailure: true });
     }
     if (await page.evaluate(() => { globalThis[Symbol.for('exact.drivenDocument')] = true; return matchMedia('(prefers-reduced-transparency: reduce)').matches; })) throw new Error(`${name} cannot emulate the required prefers-reduced-transparency: no-preference launch fact`);
     if (plan && !hosted.js) {

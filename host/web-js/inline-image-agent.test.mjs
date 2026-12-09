@@ -108,6 +108,48 @@ component ParagraphAgent
   });
 }, 60000);
 
+// A paragraph flowed around an exclusion (`wrap-flow="both"`) leaves a run whose exit animation is playing
+// out of the agent tree and out of `expect text` (both beside a kept run and when it was the only run).
+test('a flowed paragraph leaves an exiting run out of the agent tree and text', async () => {
+  await drive(`keyframes leave
+  from opacity=1
+  to opacity=0
+component FlowedLeaving
+  state kept = true
+  action drop
+    kept = false
+  view
+    column
+      button "drop" press=drop testId="drop"
+      box display="block" position="relative" width=300 height=200
+        text width=300 height=80 testId="leaving"
+          text "keep" testId="keep-run"
+          if kept
+            text "gone" testId="gone-run" -exact-exit-animation="leave 1s linear"
+        text width=300 height=80 testId="left"
+          if kept
+            text "gone" testId="only-gone" -exact-exit-animation="leave 1s linear"
+        box position="absolute" left=0 top=0 width=60 height=60 wrap-flow="both"
+`, async (page, tree) => {
+    const isFlowed = () => page.carrier.evaluate('[\'leaving\', \'left\'].every(id => !!document.querySelector(`[data-testid="${id}"] > [data-flow-fragment]`))');
+    for (let at = Date.now(); !await isFlowed(); await new Promise(r => setTimeout(r, 50))) if (Date.now() - at > 20000) throw new Error('the paragraphs were never flowed');
+    const read = async () => {
+      const nodes = await tree();
+      const by = id => nodes.find(x => x.props?.testId === id);
+      return {
+        leaving: textOf(nodes, by('leaving')),
+        left: textOf(nodes, by('left')),
+        gone: !!by('gone-run'),
+        onlyGone: !!by('only-gone'),
+      };
+    };
+    expect(await read()).toEqual({ leaving: 'keepgone', left: 'gone', gone: true, onlyGone: true });
+    await page.tap('drop');
+    for (let at = Date.now(); !await isFlowed(); await new Promise(r => setTimeout(r, 50))) if (Date.now() - at > 20000) throw new Error('the paragraphs did not reflow after drop');
+    expect(await read()).toEqual({ leaving: 'keep', left: '', gone: false, onlyGone: false });
+  });
+}, 60000);
+
 // A served text's value is the node the runtime writes, and the region it holds is adopted after it.
 for (const render of ['js', 'rust']) test(`a served paragraph's value changes in place and its run shows after it (${render})`, async () => {
   await drive(`routes nav

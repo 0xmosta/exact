@@ -133,12 +133,20 @@ export function storedScript(env, origin) {
     globalThis.__exactSeedStored = (prefix, secret, plainSecrets) => {
       delete globalThis.__exactSeedStored;
       const allowed = Array.isArray(plainSecrets) ? new Set(plainSecrets) : null;
+      if (allowed) {
+        for (const [name] of entries) {
+          if (!name.startsWith('#oauth.') && !name.startsWith('#secret.')) continue;
+          const key = name.startsWith('#oauth.') ? name.slice('#oauth.'.length) : name.slice('#secret.'.length);
+          if (!allowed.has(key)) {
+            const message = `stored: secret "${key}" requires a plain secret.keep grant`;
+            globalThis.__exactSeedError = message;
+            throw new Error(message);
+          }
+        }
+      }
       for (const [name, json] of entries) {
         if (name.startsWith('#oauth.') || name.startsWith('#secret.')) {
           const key = name.startsWith('#oauth.') ? name.slice('#oauth.'.length) : name.slice('#secret.'.length);
-          if (allowed && !allowed.has(key)) {
-            throw new Error(`stored: secret "${key}" requires a plain secret.keep grant`);
-          }
           localStorage.setItem(secret + key, json);
           continue;
         }
@@ -703,11 +711,15 @@ export async function attachWebTarget({
     while (boot == null) {
       if (Date.now() - t > 30000) throw await neverBooted('the page never booted');
       await sleep(15);
-      boot = await evaluate("document.getElementById('exact-root')?.dataset.bootMs ?? null").catch(() => null);
+      const seen = await evaluate("({ boot: document.getElementById('exact-root')?.dataset.bootMs ?? null, seedError: globalThis.__exactSeedError ?? null })").catch(() => null);
+      if (seen?.seedError) throw Object.assign(new Error(seen.seedError), { testFailure: true });
+      boot = seen?.boot ?? null;
     }
     if (seedScript) {
       await call('Page.removeScriptToEvaluateOnNewDocument', { identifier: seedScript.identifier });
-      if (await evaluate('!!globalThis.__exactSeedStored')) throw new Error('stored: the web build did not load the initial persisted state');
+      const seed = await evaluate('({ pending: !!globalThis.__exactSeedStored, error: globalThis.__exactSeedError ?? null })');
+      if (seed.error) throw Object.assign(new Error(seed.error), { testFailure: true });
+      if (seed.pending) throw Object.assign(new Error('stored: the web build did not load the initial persisted state'), { testFailure: true });
     }
     await ready('the page never booted', t + 30000);
     bootedLoader = documentLoader;

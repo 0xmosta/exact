@@ -158,7 +158,7 @@ export function install(exact, { passive = false } = {}) {
   // A paragraph text flows around shapes is its fragments on the page; the
   // tree is its own text and runs (flow.js keeps them).
   const flowed = el => el.$flow && el.querySelector(':scope > [data-flow-fragment]');
-  const kids = el => (el.getAttribute('markup') === 'markdown' || el.hasAttribute('data-atoms')) ? [] : flowed(el) ? el.$flow.kids : viewChildren(el).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
+  const kids = el => (el.getAttribute('markup') === 'markdown' || el.hasAttribute('data-atoms')) ? [] : (flowed(el) ? el.$flow.kids : viewChildren(el)).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
   // A head is no element: its node is the comment mount.js `hd` keeps at its place, a `Head` among the views where
   // it stands, as the runner's tree has it. It takes an id of the views' and is no view: `views` holds elements.
   const under = el => { const heads = [...el.childNodes].filter(c => c.nodeType === 8 && c.$exactTree); return heads.length ? [...kids(el), ...heads].sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1) : kids(el); };
@@ -189,7 +189,7 @@ export function install(exact, { passive = false } = {}) {
     // The words under `n` that are drawn: none of a run that is leaving (the tree leaves it out too), nor, with
     // `shown`, of one that is not displayed.
     const words = (n, shown) => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType !== 1 || n.hasAttribute('data-exiting') || shown && getComputedStyle(n).display === 'none' ? '' : [...n.childNodes].map(c => words(c, shown)).join('');
-    if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (flowed(el) ? el.$flow.text : el.querySelector('[data-exiting]') ? words(el) : el.textContent);
+    if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (flowed(el) ? (el.$flow.nodes ? el.$flow.nodes.map(c => words(c)).join('') : el.$flow.text) : el.querySelector('[data-exiting]') ? words(el) : el.textContent);
     // A formatted live time's text is the node before its hidden fallback children (live-time.js), as the runner's tree has it.
     else if (el.localName === 'time' && el.hasAttribute('data-time-shown')) props.text = el.firstChild?.nodeType === Node.TEXT_NODE ? el.firstChild.data : '';
     // A paragraph of runs with no value has no text of its own: its runs carry its words. One with a value (a bound

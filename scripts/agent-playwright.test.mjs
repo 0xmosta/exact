@@ -8,7 +8,10 @@ need('chromium', await browserMissing('chromium'))('a page that does not boot fa
   // other JS build. `/stalled` has its first frame and a runtime that never becomes ready, as when a deferred module's
   // fetch hangs; `/bare` has its first frame and no runtime yet.
   const frame = '<!doctype html><div id="exact-root" data-boot-ms="12"></div>', booted = ready => `${frame}<script>exact = { ready: ${ready} }</script>`;
-  const pages = { '/booted': booted('Promise.resolve()'), '/production': booted('true'), '/stalled': booted('new Promise(() => {})'), '/bare': frame };
+  const pages = {
+    '/booted': booted('Promise.resolve()'), '/production': booted('true'), '/stalled': booted('new Promise(() => {})'), '/bare': frame,
+    '/seed-refused': '<!doctype html><div id="exact-root"></div><script>globalThis.__exactSeedError = \'stored: secret "castle.other" requires a plain secret.keep grant\';</script>',
+  };
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => new Response(
     pages[new URL(request.url).pathname] ?? '<!doctype html><div id="exact-root"></div>',
     { headers: { 'content-type': 'text/html' } },
@@ -19,6 +22,10 @@ need('chromium', await browserMissing('chromium'))('a page that does not boot fa
       await page.goto(new URL(ready, server.url).href);
       assert.equal(await waitForBoot(page), 12, ready);
     }
+    await page.goto(new URL('/seed-refused', server.url).href);
+    const seedRefused = await waitForBoot(page, 'the page never booted', { timeout: 5000 }).catch(error => error);
+    assert.equal(seedRefused.message, 'stored: secret "castle.other" requires a plain secret.keep grant');
+    assert.equal(seedRefused.testFailure, true);
     // The drive's parameters and the fragment are the app's and the carrier's to know, not an error's to print.
     await page.goto(new URL('/unbooted?agent=1&authFixture=held#at', server.url).href);
     const slow = await waitForBoot(page, 'the page never booted', { lines: ['console.log: last'], timeout: 300 }).catch(error => error);
