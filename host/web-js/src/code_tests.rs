@@ -415,6 +415,7 @@ fn call_fn_web_js_matches_runner_in_bun_across_nesting_derives_callbacks_and_tra
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let r_dag = eval(plan.shared(code_dag), &env, &[]).unwrap().value;
     let r_map = eval(plan.shared(code_map), &env, &[]).unwrap().value;

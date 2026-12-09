@@ -119,6 +119,13 @@ pub(super) fn share_props(e: &Expr, names: &BTreeSet<String>) -> Expr {
         .collect();
     let n = names.len();
     let summaries = vec![Summary::new(n); n];
+    if !summarize(e, &indices, &summaries)
+        .reads
+        .iter()
+        .any(|&r| r > 1)
+    {
+        return e.clone();
+    }
     let e = freshen(e, &mut 0);
     let bodies: Vec<_> = names
         .iter()

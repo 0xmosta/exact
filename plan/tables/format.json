@@ -209,6 +209,11 @@
         {
           "name": "unsettled",
           "codec": "bool"
+        },
+        {
+          "name": "cached",
+          "codec": "bool",
+          "_comment": "@ref LLP 1017.000 (cached child derive, expo/exact#2783): an unsettled child derive evaluated lazily once per instance and cached until an input it reads changes, with its own evaluation budget. Always false when unsettled is false."
         }
       ]
     },

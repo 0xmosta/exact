@@ -223,6 +223,25 @@ impl Uses {
 pub use crate::fns::touches_rows;
 use crate::fns::{checked, metered, stepped};
 
+/// Whether evaluating `code` (including transitive unsettled rows) can throw a VM `Trap`.
+pub(crate) fn row_can_trap(plan: &Plan, code: &[u8]) -> bool {
+    exact_runner::vm::transitive_instructions(plan, code)
+        .flatten()
+        .any(|i| match i.op {
+            Opcode::Map
+            | Opcode::Filter
+            | Opcode::Record
+            | Opcode::List
+            | Opcode::Concat
+            | Opcode::NativeProps
+            | Opcode::CallFn => true,
+            Opcode::LoadDerive => plan.at_read_body(i.args[0] as u32).is_some(),
+            Opcode::Call => Stdlib::from_wire(i.args[0] as u8)
+                .is_some_and(|f| f == Stdlib::Join || stepped(f as u64) || checked(f)),
+            _ => false,
+        })
+}
+
 /// A JavaScript function expression for `code` (`() => …`, or `(p0, …) =>`
 /// with `params` parameters).
 pub fn function(
@@ -238,7 +257,7 @@ pub fn function(
     let before = uses.metered;
     let loads = ins
         .iter()
-        .filter(|i| i.op == Opcode::LoadDerive && plan.unsettled_body(i.args[0] as u32).is_some())
+        .filter(|i| i.op == Opcode::LoadDerive && plan.at_read_body(i.args[0] as u32).is_some())
         .count();
     let fn_budget = crate::fns::calls_budgeted_fn(plan, &ins);
     let shared = scope.unsettled || fn_budget || loads > 1 || loads != 0 && metered(&ins);
@@ -927,14 +946,32 @@ impl<'a> Translator<'a> {
                     self.push(format!("{getter}{args}"))
                 }
                 Opcode::LoadDerive => {
-                    let pc = if self.plan.unsettled_body(x.args[0] as u32).is_some() {
+                    let id = x.args[0] as u32;
+                    if self.plan.at_read_body(id).is_some() {
                         self.uses.budget("$atRead");
-                        Some(x.pc.to_string())
+                        let pc = x.pc.to_string();
+                        let args = getter_args(self.scope.capture, self.shared, Some(&pc));
+                        self.push(format!("{}{args}", self.scope.derive(id as usize)));
+                    } else if let Some(row) = self.plan.cached_body(id) {
+                        if row_can_trap(self.plan, self.plan.code(row.body)) {
+                            self.uses.metered += 1;
+                        }
+                        let args = getter_args(self.scope.capture, self.shared, None);
+                        if self.scope.action && row.owner.is_some() {
+                            let rows = self
+                                .scope
+                                .rows
+                                .clone()
+                                .ok_or("a row derive read with no row in force")?;
+                            let key = self.scope.operand(format!("\"d{id}\""));
+                            self.push(format!("{rows}[{key}]{args}"));
+                        } else {
+                            self.push(format!("{}{args}", self.scope.derive(id as usize)));
+                        }
                     } else {
-                        None
-                    };
-                    let args = getter_args(self.scope.capture, self.shared, pc.as_deref());
-                    self.push(format!("{}{args}", self.scope.derive(x.args[0] as usize)));
+                        let args = getter_args(self.scope.capture, self.shared, None);
+                        self.push(format!("{}{args}", self.scope.derive(id as usize)));
+                    }
                 }
                 Opcode::LoadResource => {
                     let r = self.resource(x.args[0])?;

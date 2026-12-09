@@ -1173,13 +1173,14 @@ fn uncalled_declared_fn_on_68_overlapping_one_megabyte_suffixes_leaves_pool_byte
     let mut wire = b.finish().unwrap().encode();
 
     // Patch each derive's (body.offset, body.len) on the wire to suffix `i * 9..full_len`.
-    // Each DerivesRow is (name: u32, ty: u32, offset: u32, len: u32, owner: u32, unsettled: u8).
-    let mut pattern = Vec::with_capacity(17);
+    // Each DerivesRow is (name: u32, ty: u32, offset: u32, len: u32, owner: u32, unsettled: u8, cached: u8).
+    let mut pattern = Vec::with_capacity(18);
     pattern.extend_from_slice(&0u32.to_le_bytes()); // ty = TypesId(0)
     pattern.extend_from_slice(&0u32.to_le_bytes()); // body.offset = 0
     pattern.extend_from_slice(&full_len.to_le_bytes()); // body.len = 1_000_009
     pattern.extend_from_slice(&u32::MAX.to_le_bytes()); // owner = None
     pattern.push(0u8); // unsettled = false
+    pattern.push(0u8); // cached = false
     let mut patched = 0u32;
     let mut pos = 0usize;
     while pos + pattern.len() <= wire.len() {
@@ -1189,7 +1190,7 @@ fn uncalled_declared_fn_on_68_overlapping_one_megabyte_suffixes_leaves_pool_byte
             wire[pos + 4..pos + 8].copy_from_slice(&skip.to_le_bytes());
             wire[pos + 8..pos + 12].copy_from_slice(&len.to_le_bytes());
             patched += 1;
-            pos += 21;
+            pos += 22;
         } else {
             pos += 1;
         }

@@ -151,6 +151,8 @@ pub struct Reads {
     pub(crate) positions: u64,
     /// Whether any row slot is among `bits`.
     pub(crate) row_slots: bool,
+    /// Whether any arm-owned resource or mutation is read.
+    pub(crate) owned_reads: bool,
     /// Reads a parameter or has an effect: never skipped.
     pub(crate) opaque: bool,
 }
@@ -158,7 +160,11 @@ pub struct Reads {
 impl Reads {
     /// Reads no input, frame, row slot or parameter: the same value always.
     pub(crate) fn is_constant(&self) -> bool {
-        !self.opaque && !self.row_slots && self.frames == 0 && self.bits.is_empty()
+        !self.opaque
+            && !self.row_slots
+            && !self.owned_reads
+            && self.frames == 0
+            && self.bits.is_empty()
     }
 
     /// Fold another read set at the same frame depth into `self`.
@@ -179,6 +185,7 @@ impl Reads {
         self.frames |= frames;
         self.positions |= out_of(other.positions, shift);
         self.row_slots |= other.row_slots;
+        self.owned_reads |= other.owned_reads;
         self.opaque |= other.opaque;
     }
     /// Reads nothing that can change: the value it had at creation stands.
@@ -832,14 +839,30 @@ fn scan(
                         reads.opaque = true;
                     }
                 }
-                Opcode::LoadResource => reads.bits.set(layout.resource(index)),
-                Opcode::PendingResource => reads.bits.set(layout.pending_resource(index)),
-                Opcode::CurrentResource => reads.bits.set(layout.current_resource(index)),
+                Opcode::LoadResource => {
+                    reads.bits.set(layout.resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
+                Opcode::PendingResource => {
+                    reads.bits.set(layout.pending_resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
+                Opcode::CurrentResource => {
+                    reads.bits.set(layout.current_resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                    reads.bits.set(layout.pending_mutation(index))
+                    reads.bits.set(layout.pending_mutation(index));
+                    reads.owned_reads |=
+                        plan.mutations.get(index).is_some_and(|m| m.owner.is_some());
                 }
                 Opcode::FailedResource | Opcode::FailureResource => {
                     reads.bits.set(layout.failed_resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
                 }
                 Opcode::Call if Stdlib::from_wire(index as u8) == Some(Stdlib::PerformanceNow) => {
                     reads.bits.set(layout.clock())
@@ -1213,6 +1236,7 @@ component App
                 failed_mutations: &[],
                 store_dependent_derives: &[],
                 store_dependent_resources: (&[false][..]).into(),
+                child_derives: None,
             }
         }
         let v1 = [Some(Held::new(Value::str("a")))];

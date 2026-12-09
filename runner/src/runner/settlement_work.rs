@@ -591,6 +591,10 @@ impl<D: DataSource> Runner<D> {
                 &self.resources[..declared],
                 |row| &row.store_reader,
             ),
+            child_derives: Some(crate::vm::ChildDerives::new(
+                self.sites.deps(),
+                &self.child_derives,
+            )),
         }
     }
 

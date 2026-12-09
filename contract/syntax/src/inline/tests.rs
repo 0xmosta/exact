@@ -225,7 +225,9 @@ component Cell
     };
     assert!(matches!(&args[0], Expr::Binary(BinOp::Add, a, b, _)
         if matches!(**a, Expr::Binary(BinOp::Mul, ..)) && matches!(**b, Expr::Binary(BinOp::Mul, ..))));
-    assert!(expressions.iter().any(|e| matches!(e, Expr::Let { .. })));
+    assert!(expressions
+        .iter()
+        .any(|e| e.walk().any(|e| matches!(e, Expr::Let { .. }))));
     let clock = expressions
         .iter()
         .find(|e| call_count(e, "performanceNow") > 0)

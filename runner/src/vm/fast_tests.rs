@@ -58,6 +58,7 @@ fn run_both(
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let mut scratch = Scratch::default();
     let expected = eval_machine(code, &env, &[], &mut scratch);
@@ -155,6 +156,7 @@ fn format_number_fast_matches_stdlib_to_string_for_edge_values() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[][..]).into(),
+        child_derives: None,
     };
     for n in cases {
         let expected =
@@ -301,6 +303,7 @@ fn owned_slot_bails_out_of_fast_path() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let mut fast_scratch = FastScratch::default();
     assert!(
@@ -419,6 +422,7 @@ fn eval_value_reusing_preserves_exact_trap_pc_on_fast_fallback() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let mut s1 = Scratch::default();
     let expected = eval_machine(code, &env, &[], &mut s1).unwrap_err();
@@ -549,6 +553,7 @@ fn a_compiled_binding_that_declines_delivers_the_general_vm_trap() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let prog = FastProg::compile(code, &plan, usize::MAX).expect("compiles");
     let expected = eval_machine(code, &env, &[], &mut Scratch::default()).unwrap_err();
@@ -721,6 +726,7 @@ fn fast_eval_and_fast_prog_match_general_vm_on_call_fn() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     assert_eq!(
         super::eval_compiled(&prog, plan.shared(code), &env, &mut Scratch::default()).unwrap(),
@@ -766,6 +772,7 @@ fn fast_eval_and_fast_prog_match_general_vm_on_call_fn() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let prog = FastProg::compile(plan.shared(bad_code), &plan, super::fast::MAX_FAST_OPS)
         .expect("compiles before runtime type mismatch");

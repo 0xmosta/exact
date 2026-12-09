@@ -241,9 +241,11 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             ctx.thunks.push(Thunk {
                 name: format!("@argument:{}#{n}", prop.name),
                 expr: expr.clone(),
+                action_expr: None,
                 owner,
                 instance,
                 span: prop.span,
+                cached: false,
             });
         }
     }
@@ -394,7 +396,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     // Lift action bodies first so components in files with computed `after`
     // delays capture only the props and curried action args each action (or a
     // callee) reads, keeping unread delay expressions out of unrelated actions.
-    let component_names = {
+    let (component_names, action_resolved) = {
         let mut action_subst = BTreeMap::new();
         for (param, _, source_name) in captures.iter().filter(|(_, _, n)| !n.is_empty()) {
             action_subst.insert(
@@ -427,10 +429,10 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 .map(|(_, expr)| subst_expr(expr, &mut base))
                 .collect()
         };
-        for ((derive, _), expr) in derives.iter().zip(resolved) {
-            action_subst.insert(derive.name.clone(), expr);
+        for ((derive, _), expr) in derives.iter().zip(&resolved) {
+            action_subst.insert(derive.name.clone(), expr.clone());
         }
-        action_subst
+        (action_subst, resolved)
     };
     let raw_bodies: Vec<Vec<Stmt>> = c
         .actions
@@ -494,20 +496,34 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             Expr::Call(names[&action.name].clone(), args_for(&action.name), *span),
         );
     }
+    let shared_props: BTreeSet<String> = c
+        .props
+        .iter()
+        .chain(&c.injects)
+        .filter(|p| !p.ty.as_ref().is_some_and(is_action))
+        .filter(|p| computed(&child_subst[&p.name]))
+        .filter(|p| !reads_clock(&child_subst[&p.name], ctx.file, &mut BTreeSet::new()))
+        .map(|p| p.name.clone())
+        .collect();
     let resolved: Vec<Expr> = {
         let mut base = Subst::new(&child_subst, records).with_value_only(&value_names);
         derives
             .iter()
-            .map(|(_, expr)| subst_expr(expr, &mut base))
+            .map(|(_, expr)| {
+                let expr = derives::share_props(expr, &shared_props);
+                subst_expr(&expr, &mut base)
+            })
             .collect()
     };
-    for ((derive, _), expr) in derives.iter().zip(resolved) {
+    for (((derive, _), expr), action_expr) in derives.iter().zip(resolved).zip(action_resolved) {
         ctx.thunks.push(Thunk {
             name: lifted(&derive.name),
             expr: expr.clone(),
+            action_expr: Some(action_expr),
             owner,
             instance,
             span: derive.span,
+            cached: true,
         });
         child_subst.insert(derive.name.clone(), expr);
     }
@@ -676,7 +692,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         ctx.discarded_slots,
         &mut ctx.source_keys,
     );
-    share_instance_props(c, &mut renamed, &child_subst, &derives, &value_names, ctx);
+    share_instance_props(c, &mut renamed, &shared_props, ctx);
     let provides = substitute_providers(&c.provides, &mut child);
     Some(Prepared {
         view: renamed,
@@ -689,32 +705,17 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
 }
 
 /// Share the instance's repeated computed prop and inject reads in its
-/// renamed view (`share_view_props`).
+/// renamed view (`share_view_props`), leaving child derive reads intact so
+/// lowering shares and caches their bodies per instance.
 fn share_instance_props(
     c: &Component,
     renamed: &mut [Node],
-    child_subst: &BTreeMap<String, Expr>,
-    derives: &[(&Binding, Expr)],
-    value_names: &BTreeSet<String>,
+    shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) {
-    let shared: BTreeSet<_> = c
-        .props
-        .iter()
-        .chain(&c.injects)
-        .filter(|p| !p.ty.as_ref().is_some_and(is_action))
-        .filter(|p| computed(&child_subst[&p.name]))
-        .filter(|p| !reads_clock(&child_subst[&p.name], ctx.file, &mut BTreeSet::new()))
-        .map(|p| p.name.clone())
-        .collect();
     if shared.is_empty() {
         return;
     }
-    let derive_map = derives
-        .iter()
-        .map(|(d, e)| (d.name.clone(), e.clone()))
-        .collect();
-    let mut derive_subst = Subst::new(&derive_map, ctx.records).with_value_only(value_names);
     let actions = c
         .actions
         .iter()
@@ -727,7 +728,7 @@ fn share_instance_props(
                 .map(|p| p.name.clone()),
         )
         .collect();
-    share_view_props(renamed, &mut derive_subst, &shared, &actions, ctx.file);
+    share_view_props(renamed, shared, &actions, ctx.file);
 }
 
 fn computed(mut e: &Expr) -> bool {
@@ -772,7 +773,6 @@ fn reads_clock(e: &Expr, file: &File, seen: &mut BTreeSet<String>) -> bool {
 /// action reference keeps the shape its callee calls.
 fn share_view_props(
     nodes: &mut [Node],
-    derives: &mut Subst<'_, Expr>,
     shared: &BTreeSet<String>,
     actions: &BTreeSet<String>,
     file: &File,
@@ -780,7 +780,7 @@ fn share_view_props(
     let names_action =
         |e: &Expr| matches!(e, Expr::Ident(n, _) | Expr::Call(n, _, _) if actions.contains(n));
     for node in nodes {
-        let mut share = |e: &Expr| derives::share_props(&subst_expr(e, derives), shared);
+        let mut share = |e: &Expr| derives::share_props(e, shared);
         match node {
             Node::Element {
                 tag,
@@ -820,7 +820,7 @@ fn share_view_props(
             Node::Children { .. } => {}
         }
         for children in node.child_lists_mut() {
-            share_view_props(children, derives, shared, actions, file);
+            share_view_props(children, shared, actions, file);
         }
     }
 }

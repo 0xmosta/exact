@@ -151,7 +151,7 @@ pub use warnings::{warnings, WarningSelection, MAX_WARNINGS};
 
 use contract_analyze::Analysis;
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
-use contract_types::{Checked, EventRecordFields, Ref, Scope, Ty, Types};
+use contract_types::{Checked, EventRecordFields, Scope, Ty, Types};
 use exact_kernel::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -766,27 +766,6 @@ fn lower_body(
         l.b.set_resource_args(row, range);
         l.b.set_resource_placeholder(l.resources[i], row);
     }
-    for (i, a) in root.actions.iter().enumerate() {
-        let mut inner = scope.clone();
-        inner.push(
-            a.params
-                .iter()
-                .enumerate()
-                .map(|(pi, p)| {
-                    (
-                        p.name.clone(),
-                        Ref::Param(pi as u32),
-                        root_types.actions[i][pi].clone(),
-                    )
-                })
-                .collect(),
-        );
-        let mut asm = Asm::new();
-        let mut locals = 0u16;
-        l.block(&mut asm, &a.body, &inner, &mut locals)?;
-        let code = l.b.code(asm);
-        l.b.set_action_body(l.actions[i], code);
-    }
     for (i, m) in root.mutations.iter().enumerate() {
         let mode = match m.mode {
             contract_syntax::MutationMode::Newest => exact_plan::MutationMode::Newest,
@@ -861,6 +840,7 @@ fn lower_body(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     l.nodes(view, None, None, &scope, 0, None)?;
+    l.lower_actions(ex, root_types, &scope)?;
     if !l.errors.is_empty() {
         // Row slots name regions a refused element may not have lowered.
         return Err(Vec::new());

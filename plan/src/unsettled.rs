@@ -1,10 +1,26 @@
 use crate::{DerivesRow, Opcode, Operand, Plan, PlanError};
 
 impl Plan {
-    /// The body and owner behind an at-read derive load; settled loads stay values.
+    /// The body and owner behind any unsettled derive load (cached child derive
+    /// or uncached argument thunk); settled root loads stay opaque values.
     /// Static readers use this accessor before interpreting a load as an opaque value.
     pub fn unsettled_body(&self, index: u32) -> Option<&DerivesRow> {
         self.derives.get(index as usize).filter(|row| row.unsettled)
+    }
+
+    /// The body and owner behind an uncached at-read executable row (`unsettled && !cached`),
+    /// which evaluates in its caller's budget at every read.
+    pub fn at_read_body(&self, index: u32) -> Option<&DerivesRow> {
+        self.derives
+            .get(index as usize)
+            .filter(|row| row.unsettled && !row.cached)
+    }
+
+    /// The body and owner behind a cached per-instance child derive (`unsettled && cached`).
+    pub fn cached_body(&self, index: u32) -> Option<&DerivesRow> {
+        self.derives
+            .get(index as usize)
+            .filter(|row| row.unsettled && row.cached)
     }
 
     /// Follow a body consisting of one at-read load. Shape readers receive
@@ -165,6 +181,13 @@ impl Plan {
                         field: "owner",
                     });
                 }
+                if row.cached {
+                    return Err(PlanError::BadReference {
+                        table: "derives",
+                        row: i as u32,
+                        field: "cached",
+                    });
+                }
                 continue;
             }
             let mut reader = crate::bytes::Reader::new(self.shared(row.body));
@@ -261,5 +284,27 @@ mod tests {
                 Err(PlanError::DeriveOrder { row: 0, .. })
             ));
         }
+    }
+
+    #[test]
+    fn settled_derives_refuse_cached_flag() {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let code = b.constant(&Value::Number(1.0));
+        let row = b.derive("d", ty, code);
+        b.set_derive_cached(row, None);
+        let mut plan = b.finish().unwrap();
+        assert!(plan.cached_body(row.0).is_some());
+        assert!(plan.at_read_body(row.0).is_none());
+        assert!(plan.unsettled_body(row.0).is_some());
+        plan.derives[0].unsettled = false;
+        assert!(matches!(
+            plan.validate(),
+            Err(PlanError::BadReference {
+                table: "derives",
+                row: 0,
+                field: "cached",
+            })
+        ));
     }
 }

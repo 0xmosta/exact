@@ -1344,6 +1344,7 @@ component App
             failed_mutations: &[],
             store_dependent_derives: &fast.derive_store_dependent,
             store_dependent_resources: (&store_dep[..]).into(),
+            child_derives: None,
         };
         let out = crate::vm::eval(plan.code(plan.derives[1].body), &env, &[]).unwrap();
         assert_eq!(out.value, Value::Number(120.0));

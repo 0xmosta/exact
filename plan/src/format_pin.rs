@@ -97,10 +97,14 @@ use crate::FORMAT_DIGEST;
 /// `EventKind::Visiblerangechange` reports the half-open `[start, end)` row
 /// range intersecting a virtualized list's viewport (LLP 1010,
 /// expo/exact#3127): every plan-reading host rebuilds for it.
+/// Cached per-instance child derives (`derives.cached`; LLP 1017.000,
+/// expo/exact#2783) evaluate lazily once per instance and cache until an input
+/// changes, with their own evaluation budget: every plan-reading host rebuilds
+/// for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0x4ea6_3226_8a6d_d3cb;
+    const PINNED: u64 = 0x7f20_6b84_5c26_2d2c;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

@@ -35,6 +35,7 @@ fn run_reusing(body: Asm, scratch: &mut Scratch) -> Result<Outcome, Trap> {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     eval_reusing(plan.code(code), &env, &[], scratch)
 }
@@ -228,6 +229,7 @@ fn a_shared_string_counts_its_bytes_in_every_place() {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     assert!(eval(plan.code(fits), &env, &[]).is_ok());
     assert!(matches!(
@@ -455,6 +457,7 @@ fn join_takes_a_step_per_item() {
             failed_mutations: &[],
             store_dependent_derives: &[],
             store_dependent_resources: (&[]).into(),
+            child_derives: None,
         };
         eval(plan.code(code), &env, &[]).map(|o| o.value)
     };
@@ -523,6 +526,7 @@ fn bare_env<'a>(plan: &'a Plan, strings: &'a Strings) -> Env<'a> {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     }
 }
 
@@ -619,7 +623,6 @@ fn call_fn_executes_arity_zero_through_multi_nested_dag_and_depth_33() {
     let plan = b.finish().unwrap();
     let strings = intern(&plan);
     let env = bare_env(&plan, &strings);
-
     assert_eq!(
         eval(plan.shared(dag_code), &env, &[]).unwrap().value,
         Value::Number(415.0)

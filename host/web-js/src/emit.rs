@@ -145,6 +145,7 @@ struct Em<'a> {
     paint: bool,
     warnings: Vec<String>,
     row_actions: std::collections::BTreeSet<usize>,
+    action_owned_derives: std::collections::BTreeSet<usize>,
     markdown: bool,
     dialogs: bool,
     canvas2d: std::collections::BTreeSet<String>,
@@ -269,6 +270,7 @@ pub fn emit_with_answers(
         paint,
         warnings,
         row_actions: Default::default(),
+        action_owned_derives: regions::action_owned_derives(plan),
         markdown: false,
         dialogs: false,
         canvas2d: Default::default(),
@@ -1434,8 +1436,7 @@ impl Em<'_> {
                 format!("{action}.t(()=>[{}])", args.join(","))
             };
             // The motion and input pieces' events (rt.js), only where used.
-            let piece = crate::events::piece(h.event);
-            if let Some(piece) = piece {
+            if let Some(piece) = crate::events::piece(h.event) {
                 let f = self.uses.rt(piece);
                 let _ = write!(self.out, "{f}({e},{handler});");
                 continue;
@@ -1460,8 +1461,7 @@ impl Em<'_> {
             let (bind, name) = (bind.unwrap_or_default(), h.event.name());
             let prefix = plan
                 .event_record_prefix(h)
-                .map(|len| format!(",{len}"))
-                .unwrap_or_default();
+                .map_or(String::new(), |len| format!(",{len}"));
             let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind}{prefix});");
         }
         if panel || route {

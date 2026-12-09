@@ -122,10 +122,33 @@ export function read(n) {
 function fresh(n) {
   if (n.s === CHECK)
     for (const s of n.src) {
-      if (s.fn) fresh(s);
+      if (s.fn) {
+        if (s.lazy) {
+          try {
+            fresh(s);
+          } catch {
+            n.s = DIRTY;
+            break;
+          }
+        } else {
+          fresh(s);
+        }
+      }
       if (n.s === DIRTY) break;
     }
-  if (n.s === DIRTY) run(n);
+  if (n.s === DIRTY || n.trapped) {
+    n.trapped = 0;
+    try {
+      run(n);
+    } catch (e) {
+      if (n.lazy) {
+        n.v = undefined;
+        n.trapped = 1;
+        n.s = CLEAN;
+      }
+      throw e;
+    }
+  }
   n.s = CLEAN;
 }
 function drop(n) {
@@ -398,6 +421,13 @@ export function memo(fn, t, name) {
  * reach its reader: a binding probe's the tree update, a task's gate or key the commit's gate step (schedule.js). */
 export function bindingMemo(fn) {
   const n = node(fn);
+  return () => read(n);
+}
+/** A child derive's lazy per-instance cache (LLP 1017.000, #2783): evaluates on
+ * read with its own budget, caches until an input changes, and never caches traps. */
+export function childMemo(fn) {
+  const n = node(fn);
+  n.lazy = 1;
   return () => read(n);
 }
 export function effect(fn) {

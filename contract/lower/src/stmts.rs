@@ -8,13 +8,55 @@
 //! (LLP 1005 §2).
 
 use crate::{expr, LowerError, Lowerer};
-use contract_syntax::{Expr, Node, Span, Stmt};
-use contract_types::{Ref, Scope, Ty};
+use contract_syntax::{inline::Owner, Expr, Node, Span, Stmt};
+use contract_types::{ComponentTypes, Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::Opcode;
 use std::collections::BTreeSet;
 
 impl Lowerer<'_> {
+    /// Lower every action body after view regions so child actions can share
+    /// their component's cached derive rows in the owning arm scope.
+    pub(crate) fn lower_actions(
+        &mut self,
+        ex: &contract_syntax::Expanded,
+        root_types: &ComponentTypes,
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        for (i, a) in ex.root.actions.iter().enumerate() {
+            let mut inner = scope.clone();
+            inner.push(
+                a.params
+                    .iter()
+                    .enumerate()
+                    .map(|(pi, p)| {
+                        (
+                            p.name.clone(),
+                            Ref::Param(pi as u32),
+                            root_types.actions[i][pi].clone(),
+                        )
+                    })
+                    .collect(),
+            );
+            self.sharing.instance = ex.action_instances[i];
+            self.sharing.arm = match ex.action_owners[i] {
+                Owner::Arm { tag, arm } => self.arm_scopes.get(&(tag, arm)).map(|(id, _)| *id),
+                Owner::Root | Owner::Instance => None,
+            };
+            self.sharing.in_action = true;
+            let mut asm = Asm::new();
+            let mut locals = 0u16;
+            let result = self.block(&mut asm, &a.body, &inner, &mut locals);
+            self.sharing.in_action = false;
+            self.sharing.arm = None;
+            self.sharing.instance = 0;
+            result?;
+            let code = self.b.code(asm);
+            self.b.set_action_body(self.actions[i], code);
+        }
+        Ok(())
+    }
+
     /// The slot a state's or a mutation's name writes.
     pub(crate) fn slot_named(&self, name: &str) -> exact_plan::SlotsId {
         match self

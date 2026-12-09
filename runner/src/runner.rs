@@ -650,6 +650,8 @@ pub struct Runner<D: DataSource> {
     settled_history: settlement::SettledHistory,
     /// Per derive: its value depends on the durable store (bake provenance).
     derive_store_dependent: Vec<bool>,
+    /// Per-instance cache for top-level cached child derives (`derives.cached`).
+    child_derives: vm::ChildDeriveCache,
     activities: activities::Activities,
     /// What this binary and its update store know about delivery (LLP 1030
     /// D4, D7): the embedded answer until a host says otherwise.
@@ -1112,6 +1114,7 @@ impl<D: DataSource> Runner<D> {
             settled: None,
             settled_history: Default::default(),
             derive_store_dependent: Vec::new(),
+            child_derives: vm::ChildDeriveCache::default(),
             generation: sequence.map_or(1, |c| {
                 c.generation
                     .checked_add(1)
@@ -1143,6 +1146,7 @@ impl<D: DataSource> Runner<D> {
         runner.carry_modes(carried.map_or(&[], |c| &c.modes));
         runner.ask_kept_scheme();
         runner.derives = vec![None; runner.plan.derives.len()];
+        runner.child_derives = vm::ChildDeriveCache::new(runner.plan.derives.len());
         runner.sync_store_clock();
         runner.adopt_carried_resources(carried, same_logic);
         // @ref LLP 1016.000 D10 — the uploads asked, carried by resource,

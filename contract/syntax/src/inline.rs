@@ -156,19 +156,25 @@ pub struct Expanded {
 }
 
 /// One instance expression. Source expansion keeps substitution; lowering
-/// may replace its occurrences with a load of one executable row.
+/// may replace its occurrences with a load of one executable or cached row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thunk {
     /// A name outside the authored namespace.
     pub name: String,
     /// The resolved expression in the use site's scope.
     pub expr: Expr,
+    /// For a child `derive`, the same resolved expression in the component's
+    /// lifted action scope (with captured props), so actions share the derive row.
+    pub action_expr: Option<Expr>,
     /// The instance frame in which the expression is evaluated.
     pub owner: Owner,
     /// The declaring component use in the source map.
     pub instance: u32,
     /// The declaration or argument's source span.
     pub span: crate::Span,
+    /// True for a child component's `derive` declaration (cached per instance);
+    /// false for a non-atomic prop or inject argument thunk.
+    pub cached: bool,
 }
 
 /// What owns a slot of the expanded root, and so when its initializer runs.

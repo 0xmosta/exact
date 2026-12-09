@@ -86,7 +86,16 @@ impl<D: DataSource> Runner<D> {
             failed_mutations: &self.failed_mut,
             store_dependent_derives: &[],
             store_dependent_resources: (&[]).into(),
+            child_derives: Some(crate::vm::ChildDerives::new(
+                self.sites.deps(),
+                &self.child_derives,
+            )),
         }
+    }
+
+    /// Number of cached child derive evaluations (cache misses) since boot.
+    pub fn child_derives_evaluated(&self) -> u64 {
+        self.child_derives.evaluations()
     }
 
     pub(super) fn eval(

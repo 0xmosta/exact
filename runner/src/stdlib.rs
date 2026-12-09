@@ -864,6 +864,7 @@ mod tests {
             failed_mutations: &[],
             store_dependent_derives: &[],
             store_dependent_resources: (&[][..]).into(),
+            child_derives: None,
         };
         call(f, args, &env)
     }

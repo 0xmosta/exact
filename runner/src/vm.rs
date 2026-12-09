@@ -9,6 +9,8 @@
 //! trusted. There is no closure, no heap of the VM's own, no ambient read that
 //! is not an operand: `performanceNow()` reads the clock the runner passes in.
 
+mod child_cache;
+pub use child_cache::{CachedDerive, ChildDeriveCache, ChildDerives};
 mod constant;
 pub use constant::{eval_constant, ConstantFailure};
 mod column;
@@ -78,7 +80,7 @@ pub const MAX_CALL_DEPTH: u16 = 64;
 pub type RowSlots = Rc<RefCell<Owned>>;
 
 /// What one instance owns.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone)]
 pub struct Owned {
     /// Its state, by slot index.
     pub slots: BTreeMap<u32, Value>,
@@ -91,6 +93,18 @@ pub struct Owned {
     pub sends: Vec<(u32, usize)>,
     /// The task sites this instance owns.
     pub tasks: Vec<u32>,
+    /// Cached values for child `derive` rows owned by this arm instance.
+    pub(crate) derives: BTreeMap<u32, CachedDerive>,
+}
+
+impl PartialEq for Owned {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots == other.slots
+            && self.initializer_facts == other.initializer_facts
+            && self.requests == other.requests
+            && self.sends == other.sends
+            && self.tasks == other.tasks
+    }
 }
 
 impl Owned {
@@ -221,6 +235,8 @@ pub struct Env<'a> {
     pub store_dependent_derives: &'a [bool],
     /// Store dependence of settled resources, for bake provenance propagation.
     pub store_dependent_resources: Column<'a, bool>,
+    /// Per-instance cache and dependency table for cached child derives (`derives.cached`).
+    pub child_derives: Option<ChildDerives<'a>>,
 }
 
 /// What the instance in `env`'s frames that owns resource `i` shows of it
@@ -396,72 +412,7 @@ pub fn decode(r: &mut Reader<'_>) -> Result<Instruction, Trap> {
 
 /// Every instruction of `code` in order, without following jumps; stops
 /// after the first malformed one.
-pub fn instructions(code: &[u8]) -> impl Iterator<Item = Result<Instruction, Trap>> + '_ {
-    let mut r = Reader::new(code);
-    let mut failed = false;
-    std::iter::from_fn(move || {
-        if failed || r.is_empty() {
-            return None;
-        }
-        let next = decode(&mut r);
-        failed = next.is_err();
-        Some(next)
-    })
-}
-/// Instructions reachable through at-read rows and `fns` calls, each row
-/// scanned once. This is a dependency walk; nested offsets remain local to
-/// their bodies.
-pub fn transitive_instructions<'a>(
-    plan: &'a Plan,
-    code: &'a [u8],
-) -> impl Iterator<Item = Result<Instruction, Trap>> + 'a {
-    let mut bodies = vec![code];
-    let mut seen = std::collections::BTreeSet::new();
-    let mut seen_fns = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
-    while let Some(body) = bodies.pop() {
-        for i in instructions(body) {
-            if let Ok(i) = &i {
-                if i.op == Opcode::LoadDerive {
-                    if let Some(row) = plan.unsettled_body(i.args[0] as u32) {
-                        if seen.insert(i.args[0]) {
-                            bodies.push(plan.code(row.body));
-                        }
-                    }
-                } else if i.op == Opcode::CallFn {
-                    let idx = i.args[0] as usize;
-                    if idx < plan.fn_count() && seen_fns.insert(i.args[0]) {
-                        let row = plan.fn_row(exact_plan::FnsId(idx as u32));
-                        bodies.push(plan.shared(row.body));
-                    }
-                }
-            }
-            out.push(i);
-        }
-    }
-    out.into_iter()
-}
-
-/// Whether `code` is a literal — pushes of values and `Return`, nothing
-/// read — so a binding can be told from an expression without running it
-/// (LLP 1035.002 D5: a row bound by an expression is `dynamic`). Malformed
-/// code is not a literal.
-pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
-    transitive_instructions(plan, code).all(|i| {
-        i.is_ok_and(|i| {
-            matches!(
-                i.op,
-                Opcode::Number
-                    | Opcode::Bool
-                    | Opcode::Str
-                    | Opcode::None
-                    | Opcode::Unit
-                    | Opcode::Some
-                    | Opcode::Return
-            ) || i.op == Opcode::LoadDerive && plan.unsettled_body(i.args[0] as u32).is_some()
-        })
-    })
-}
+pub use decoded::{instructions, is_literal, transitive_instructions};
 
 /// Evaluate `code` in `env`. `allowed_writes` bounds `StoreSlot`; an action
 /// passes its `writes` range, an expression passes nothing.
@@ -997,17 +948,28 @@ impl Host<Value> for Run<'_, '_> {
         let derive = i as usize;
         let env = self.env;
         if let Some(row) = env.plan.unsettled_body(derive as u32) {
-            self.calls += 1;
-            if self.calls > 65_536 {
-                return Err(Trap::CallLimit { pc });
-            }
-            if self.depth >= MAX_CALL_DEPTH {
-                return Err(Trap::CallDepth { pc });
-            }
             let frames = env
                 .plan
                 .owner_frames(env.frames, row.owner, |f| f.region)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
+            if row.cached {
+                if self.observer.is_none() {
+                    if let Some((value, store_dependent)) =
+                        child_cache::lookup(env, derive, row, frames)
+                    {
+                        self.out.store_dependent |= store_dependent;
+                        return Ok(value);
+                    }
+                }
+            } else {
+                self.calls += 1;
+                if self.calls > 65_536 {
+                    return Err(Trap::CallLimit { pc });
+                }
+            }
+            if self.depth >= MAX_CALL_DEPTH {
+                return Err(Trap::CallDepth { pc });
+            }
             let nested_env = Env {
                 frames,
                 params: &[],
@@ -1026,23 +988,36 @@ impl Host<Value> for Run<'_, '_> {
                 extents: std::mem::take(&mut self.extents),
                 decoded: Decoded::default(),
                 fn_machines: std::mem::take(&mut self.fn_machines),
-                steps: self.steps,
-                calls: self.calls,
+                steps: if row.cached { 0 } else { self.steps },
+                calls: if row.cached { 0 } else { self.calls },
                 depth: self.depth + 1,
                 fn_depth: 0,
                 fn_limit: None,
                 refused_read: None,
             };
-            let value = lazy::run(&mut nested, &mut Machine::default());
+            let result = lazy::run(&mut nested, &mut Machine::default());
             if nested.refused_read.is_some() {
                 self.refused_read = nested.refused_read;
             }
-            self.steps = nested.steps;
-            self.calls = nested.calls;
+            if !row.cached {
+                self.steps = nested.steps;
+                self.calls = nested.calls;
+            }
             self.extents = nested.extents;
             self.fn_machines = nested.fn_machines;
             self.out.store_dependent |= nested.out.store_dependent;
-            return value;
+            let value = result?;
+            if row.cached && self.observer.is_none() {
+                return Ok(child_cache::store(
+                    env,
+                    derive,
+                    row,
+                    frames,
+                    value,
+                    nested.out.store_dependent,
+                ));
+            }
+            return Ok(value);
         }
         let value = env
             .derives

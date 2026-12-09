@@ -55,13 +55,15 @@ pub(crate) fn metered(ins: &[Instruction]) -> bool {
     })
 }
 
-/// Whether `code` reads or writes a row slot.
+/// Whether `code` reads or writes a row slot, owned resource, owned mutation,
+/// or arm-owned child derive.
 pub fn touches_rows(plan: &Plan, code: &[u8]) -> bool {
     exact_runner::vm::transitive_instructions(plan, code)
         .flatten()
         .any(|i| {
             matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot)
                 && plan.slots[i.args[0] as usize].owner.is_some()
+                || i.op == Opcode::LoadDerive && plan.derives[i.args[0] as usize].owner.is_some()
                 || reads_resource(i.op) && plan.resources[i.args[0] as usize].owner.is_some()
                 || reads_mutation(i.op) && plan.mutations[i.args[0] as usize].owner.is_some()
         })
