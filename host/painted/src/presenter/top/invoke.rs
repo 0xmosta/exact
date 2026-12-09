@@ -537,19 +537,33 @@ impl<D: DataSource> Presenter<D> {
             .flatten()
     }
 
+    /// Whether authored insets place an in-page popover at its CSS `viewport_origin`.
+    pub(in crate::presenter) fn popover_authored_inset(
+        &self,
+        target: Option<NodeKey>,
+        modal: bool,
+    ) -> bool {
+        let Some(node) = target.and_then(|key| self.host.kernel().node_by_key(key)) else {
+            return false;
+        };
+        if modal || node.props.str(PropId::Popover).is_none() {
+            return false;
+        }
+        let style = node.placed_style(exact_kernel::StyleMask::INHERITED);
+        area::authored_inset_origin(&style, &self.host.kernel().env_of(node.id))
+    }
+
     /// Dispatch `toggle` (`closed` -> `open`, preserving any queued `old_open`)
     /// before reading a popover's shape when it currently has no rows (e.g. rows
     /// guarded by `if open` mounted by its own `toggle` handler), matching HTML
     /// and iOS pull-down menus (#1877), or when its author painted it, where
-    /// what the handler leaves decides between a card and a menu. With
-    /// `replace`, a popover that is not `manual` first closes the open surface
-    /// it would replace and delivers that close toggle, so replacement
-    /// ordering is preserved.
+    /// what the handler leaves decides between a card and a menu. An `auto`
+    /// popover first closes any non-modal popover it would replace and delivers
+    /// that close toggle, keeping open modal dialogs and confirmations open.
     pub(super) fn eager_open_popover_toggle(
         &mut self,
         target: Option<NodeKey>,
         invoker: Option<ViewId>,
-        replace: bool,
         now_ms: f64,
     ) -> (bool, Option<NodeKey>) {
         let Some(key) = target else {
@@ -570,14 +584,18 @@ impl<D: DataSource> Presenter<D> {
         if !listens {
             return (false, None);
         }
-        let replaces = replace
-            && self.host.kernel().node_by_key(key).is_some_and(|n| {
-                exact_kernel::PopoverKind::of(&n) == Some(exact_kernel::PopoverKind::Auto)
-                    && !self.opens_in_hint_stack(n.id, key, invoker)
-            });
+        let replaces = self.host.kernel().node_by_key(key).is_some_and(|n| {
+            exact_kernel::PopoverKind::of(&n) == Some(exact_kernel::PopoverKind::Auto)
+                && !self.opens_in_hint_stack(n.id, key, invoker)
+        });
+        let closes_shell = self
+            .top
+            .open
+            .as_ref()
+            .is_some_and(|o| !self.manual_surface() && !o.modal);
         let replaced_restore =
-            if replaces && (self.shape_surface_open() || self.dismissible_alert().is_some()) {
-                let restore = self.replace_surface(invoker, now_ms);
+            if replaces && (closes_shell || self.first_replacing_alert(true).is_some()) {
+                let restore = self.replace_popover_surface(invoker, now_ms);
                 let mark = self.surface_mark();
                 self.dispatch_toggles();
                 if self.surface_mark() != mark {
@@ -698,17 +716,6 @@ impl<D: DataSource> Presenter<D> {
             self.settle_eager_toggle(target, opened);
         }
         opened
-    }
-
-    /// Whether an alert or a modal dialog is open on a windowed shell without
-    /// overlays (Android), where a painted popover does not open over it and
-    /// only an opening menu replaces it (LLP 1035.001 D11).
-    pub(super) fn windowed_modal_open(&self) -> bool {
-        let shell = self.top.open.as_ref();
-        !self.top.overlay.enabled
-            && self.has_windows()
-            && (self.alert_inert()
-                || shell.is_some_and(|o| o.modal || o.kind == super::SurfaceKind::Alert))
     }
 
     /// Finish presenting a shell surface: step remote/desktop alerts, settle or

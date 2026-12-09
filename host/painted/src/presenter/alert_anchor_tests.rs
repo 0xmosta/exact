@@ -1196,26 +1196,40 @@ component App
     );
     assert_eq!(p.host.runner().slot("pageClicks"), Some(&Value::Number(1.)));
 
-    // Opening a painted popover while a modal dialog is open is refused by name
-    // and leaves the modal dialog open (LLP 1035.001 D11).
+    // Opening a painted popover while a modal dialog is open keeps the modal
+    // dialog open and stacks the popover in the page top layer (#3179).
     let mbox = p.rect_of(id(&p, "modal-btn")).unwrap();
     p.pointer_down(mbox.0 + 10., mbox.1 + 10., 20.).unwrap();
     p.pointer_up(mbox.0 + 10., mbox.1 + 10., 21.).unwrap();
     p.run_commands(|| ());
     p.frame();
-    assert_eq!(p.alert_root(), Some(id(&p, "dlg")));
+    let dlg = id(&p, "dlg");
+    assert_eq!(p.alert_root(), Some(dlg));
     act(&mut p, "define", vec![Value::str("Slowing")]);
-    assert_eq!(p.alert_root(), Some(id(&p, "dlg")), "modal stays open");
+    assert_eq!(p.alert_root(), Some(dlg), "modal stays open");
+    assert_eq!(p.alert_roots(), vec![dlg, card]);
     assert!(
-        p.rect_of(card).is_none(),
-        "painted popover refused under modal"
+        p.rect_of(card).is_some(),
+        "painted popover opens above modal"
     );
     assert!(
-        p.host
+        p.top_inert(card),
+        "sibling popover outside modal stays inert under HTML modal inertness"
+    );
+    assert!(
+        !p.host
             .runner()
             .journal()
             .any(|line| line.contains("popover \"card\" refused")),
-        "refusal names the popover"
+        "no refusal logged"
+    );
+    p.key_down("Escape", 30.);
+    p.run_commands(|| ());
+    p.frame();
+    assert_eq!(
+        p.alert_roots(),
+        vec![dlg],
+        "Escape closes the popover before the modal dialog"
     );
 }
 

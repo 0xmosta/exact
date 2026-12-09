@@ -181,6 +181,8 @@ pub(super) struct Open {
     /// The kernel epoch its plan was read at, and the palette revision it measured with.
     epoch: u64,
     palette: u64,
+    /// Persistent `position-area` fallback choice across re-measures and moves (#2788).
+    placement: area::History,
     /// A status item's menu, in its host's window of its own, not the page's.
     detached: bool,
 }
@@ -603,32 +605,6 @@ impl<D: DataSource> Presenter<D> {
     /// (`exact_kernel::invocation::element`).
     pub(super) fn element(&self, name: &str) -> Option<NodeKey> {
         exact_kernel::invocation::element(self.host.kernel(), name)
-    }
-
-    /// Close any previous non-manual surface and carry its original focus return target.
-    /// Open `popover="manual"` surfaces stay open (HTML popover rules; #2311).
-    pub(super) fn replace_surface(&mut self, invoker: Option<ViewId>, now: f64) -> Option<NodeKey> {
-        let key = |id| self.host.kernel().node(id).map(|n| n.key);
-        let restore = if let Some(open) = self.top.open.as_ref().filter(|_| !self.manual_surface())
-        {
-            match self.select_holder_to_replace(open.node) {
-                Some(holder) => holder.restore,
-                None => open.restore.and_then(key),
-            }
-        } else if let Some(open) = self.first_dismissible_alert() {
-            open.restore
-        } else {
-            self.focus.or(invoker).and_then(key)
-        };
-        let select_list = self.top.open.as_ref().is_some_and(|o| o.select_list);
-        if self.top.open.is_some() && !self.manual_surface() {
-            self.close_shape_surface(now, !select_list);
-        }
-        if self.menu.is_some() {
-            self.close_painted_menu();
-        }
-        self.alert_close_non_manual(now);
-        restore
     }
 
     /// Close the specific open surface `target` (shell surface or authored alert/popover).
@@ -1289,6 +1265,28 @@ impl<D: DataSource> Presenter<D> {
     fn place_surface(&mut self) {
         let (window, margins) = self.surface_window();
         let scale = self.brush.scale;
+        let area_menu = self.top.open.as_ref().and_then(|open| {
+            if open.kind != SurfaceKind::Menu
+                || open.detached
+                || open.select_list
+                || open.point.is_some()
+                || open.invoker.is_none()
+            {
+                return None;
+            }
+            let k = self.host.kernel();
+            let node = k.node_by_key(open.key)?;
+            let style = node.placed_style(exact_kernel::StyleMask::INHERITED);
+            (style.position_area != exact_kernel::PositionArea::None)
+                .then(|| (style, k.env_of(node.id), k.document_direction()))
+        });
+        let safe_y = if self.top.overlay.enabled {
+            (0.0, 0.0)
+        } else {
+            self.window()
+                .map(|w| (w.bars[0].max(w.cutout[0]), w.bars[2].max(w.cutout[2])))
+                .unwrap_or((0.0, 0.0))
+        };
         let Some(open) = self.top.open.as_mut() else {
             return;
         };
@@ -1303,12 +1301,26 @@ impl<D: DataSource> Presenter<D> {
             SurfaceKind::Alert => ((0.0, 0.0), 0),
             SurfaceKind::Menu if open.detached => ((0.0, 0.0), 0),
             SurfaceKind::Menu => {
-                let direction = if self.top.overlay.enabled {
-                    exact_kernel::Direction::Ltr
+                let at = if let Some((style, env, dir)) = area_menu {
+                    area::menu_origin(
+                        &style,
+                        &env,
+                        dir,
+                        open.anchor,
+                        open.layout.size,
+                        window,
+                        safe_y,
+                        &mut open.placement,
+                    )
                 } else {
-                    open.inputs.direction
+                    open.placement = area::History::default();
+                    let direction = if self.top.overlay.enabled {
+                        exact_kernel::Direction::Ltr
+                    } else {
+                        open.inputs.direction
+                    };
+                    look::place(open.anchor, open.layout.size, window, margins, direction)
                 };
-                let at = look::place(open.anchor, open.layout.size, window, margins, direction);
                 (at, look::origin(open.anchor, at, open.layout.size))
             }
         };

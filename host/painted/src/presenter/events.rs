@@ -108,13 +108,15 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         // A control can be hidden or disabled after the reader bound its callback.
-        if matches!(
+        let interactive = matches!(
             kind,
             EventKind::Press | EventKind::Change | EventKind::Input | EventKind::Focus
-        ) && (!self.host.retained_action_eligible(key) || !self.host.paints(id))
-        {
+        );
+        if interactive && (!self.host.retained_action_eligible(key) || !self.host.paints(id)) {
             return false;
         }
+        let dismissed =
+            interactive && !self.top_inert(id) && self.dismiss_popovers_for(Some(id), now_ms);
         if matches!(kind, EventKind::Focus | EventKind::Blur) {
             let next = match kind {
                 EventKind::Focus if self.focus_refusal(id).is_none() => Some(id),
@@ -129,7 +131,7 @@ impl<D: DataSource> Presenter<D> {
                     }
                     None
                 }
-                _ => return false,
+                _ => return dismissed,
             };
             if let Some(error) = self.set_focus(next, now_ms) {
                 eprintln!("exact: native module: {error}");
@@ -138,7 +140,7 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         if !self.host.runner().handlers_of(id).contains(&kind) {
-            return false;
+            return dismissed;
         }
         let event = match kind {
             EventKind::Press => Event::Press,

@@ -716,6 +716,9 @@ impl<D: DataSource> Presenter<D> {
             self.keyboard_changed();
             return;
         }
+        if focused {
+            self.dismiss_popovers_for(Some(id), now_ms);
+        }
         let next = match focused {
             true if self.focusable(id) => Some(id),
             false if self.focus == Some(id) => None,
@@ -741,7 +744,13 @@ impl<D: DataSource> Presenter<D> {
             self.host.flights.focus_prevent_scroll = false;
             self.hold_input(Some(id));
             match kind {
-                1 => self.touched(),
+                1 => {
+                    self.touched();
+                    if !self.top_inert(id) {
+                        let now = self.host.now();
+                        self.dismiss_popovers_for(Some(id), now);
+                    }
+                }
                 2 => self.key_shows_ring("Unidentified"),
                 _ => {}
             }

@@ -1027,7 +1027,8 @@ tree, so it is written twice; it belongs in shared Rust.
   in body-medium and on-surface-variant. A checked row keeps its symbol leading and shows its check trailing, or shows
   a leading check when it has no symbol. A destructive action uses the error role. An `hr` draws a divider. It hangs under its invoker from the invoker's start, ends at
   the invoker's end where that does not fit, and opens upward where there is no room below (Compose's
-  `DropdownMenuPositionProvider`); a context menu opens where the finger is.
+  `DropdownMenuPositionProvider`); an authored `position-area` and its fallbacks place it through the shared
+  region solver (`area::origin`), and a context menu opens where the finger is.
 - *A dialog whose author painted its surface* (its own `background-color` or `background-image`, of any rows, a field
   included) is no window of the platform's but the author's box in HTML's top layer (LLP 1035.001 D11, as on iOS):
   the subtree laid out by the kernel and painted in the page's own stream over a scrim, as on the Linux desktop and
@@ -1039,8 +1040,9 @@ tree, so it is written twice; it belongs in shared Rust.
   `role="menu"` or `role="listbox"`, or not shaped as an alert or menu) opens the same way in the page's top layer (`alert.rs`, LLP 1035.001 D11, #3179): laid out as
   written, with no scrim and a live page beneath; Back, Escape and a completed tap outside close it
   (starting a scroll or drag leaves it open, and a completed outside tap still reaches what is under it), and a block `anchor()` inset places it against the element that
-  opened it (LLP 1021 D2). Showing one while a confirmation or modal dialog is open is refused in the journal and the
-  alert or dialog stays open; a `role="menu"` or `role="listbox"` popover's `toggle` handler runs first, so rows that handler mounts make it a native menu, which
+  opened it (LLP 1021 D2). Opening one while a modal dialog or modal confirmation is open keeps that dialog open and
+  stacks the popover in the page's top layer (a descendant of a painted modal dialog stays interactive, while a sibling
+  outside it remains inert under HTML modal inertness); a `role="menu"` or `role="listbox"` popover's `toggle` handler runs first, so rows that handler mounts make it a native menu, which
   opens.
 - Anything else (a chooser with no text, a sheet, a `dialog` its author lays out on the platform's surface, an unpainted
   `auto` popover that is no menu) is refused in the journal, and nothing opens.

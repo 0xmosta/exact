@@ -77,7 +77,9 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
             event::OUTSIDE => {
-                if self.surface_outside() {
+                if self.modal_surface_open() && self.alert_above_surface() {
+                    self.close_popovers_until(None, now_ms);
+                } else if self.surface_outside() {
                     self.dismiss_shape_surface(now_ms);
                 }
             }
@@ -342,7 +344,7 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         if modal && self.alert_above_surface() {
-            self.alert_close_hints(None, 0, now_ms);
+            self.close_popovers_until(None, now_ms);
         } else if outside {
             self.dismiss_shape_surface(now_ms);
             self.alert_close_hints(None, 0, now_ms);
@@ -492,9 +494,9 @@ impl<D: DataSource> Presenter<D> {
             }
             None if outside || (modal && self.alert_above_surface()) => {
                 let dismissed = if modal && self.alert_above_surface() {
-                    let hint = self.dismissible_alert().map(|a| a.serial);
-                    self.alert_close_hints(None, 0, now);
-                    hint.filter(|s| !self.alerts.iter().any(|a| a.serial == *s))
+                    let top = self.dismissible_alert().map(|a| a.serial);
+                    self.close_popovers_until(None, now);
+                    top.filter(|s| !self.alerts.iter().any(|a| a.serial == *s))
                 } else {
                     self.dismiss_shape_surface(now);
                     self.alert_close_hints(None, 0, now);

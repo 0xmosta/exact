@@ -479,6 +479,10 @@ impl<D: DataSource> Presenter<D> {
         focused: bool,
     ) {
         if focused && self.live_frame(id, key, session) {
+            if !self.top_inert(id) {
+                let now = self.host.now();
+                self.dismiss_popovers_for(Some(id), now);
+            }
             self.window.guest = Some((id, key, session));
             // Focused while the keyboard is already up (moving from a field to the frame's).
             if self.window.keyboard > 0.0 {

@@ -283,13 +283,12 @@ component App
     assert!(p.alert_root().is_none());
 }
 
-/// While a native alert (`showModal` or `popover="manual" role="alertdialog"`)
-/// or an in-page painted modal dialog is open, showing a painted non-menu
-/// popover (with or without a `toggle` listener, `auto` or `manual`) is refused
-/// by name before anything closes and before any eager `toggle` runs. A native
-/// menu in the slot does not block it.
+/// While a native modal alert or an in-page painted modal dialog is open,
+/// showing a painted non-menu popover keeps the modal dialog open and stacks
+/// the popover in the page's top layer; a non-modal `popover="auto"
+/// role="alertdialog"` or native menu is replaced as an `auto` popover (#3179).
 #[test]
-fn painted_popover_refused_while_alert_or_modal_is_open() {
+fn painted_popover_stacks_with_alert_or_modal_without_closing_it() {
     let source = r##"component App
   state shown = "closed"
   state closes = 0
@@ -368,7 +367,8 @@ fn painted_popover_refused_while_alert_or_modal_is_open() {
 "##;
     let mut p = boot_windowed(source);
 
-    // 1. Native `showModal` confirmation open in the window slot.
+    // 1. Native `showModal` confirmation open in the window slot: painted
+    // popovers open in the page without closing the modal confirmation.
     tap(&mut p, "ask-confirm");
     assert_eq!(
         p.surface().map(|s| (s.kind, s.node)),
@@ -376,11 +376,8 @@ fn painted_popover_refused_while_alert_or_modal_is_open() {
     );
     show_popover(&mut p, "note");
     assert_eq!(
-        count_journal(
-            &p,
-            "popover \"note\" refused: an alert or a modal dialog is open"
-        ),
-        1,
+        count_journal(&p, "refused"),
+        0,
         "journal: {:?}",
         journal_lines(&p)
     );
@@ -390,22 +387,27 @@ fn painted_popover_refused_while_alert_or_modal_is_open() {
         "confirmation stayed open"
     );
     assert_eq!(slot(&p, "modalClosed"), Some(Value::Number(0.)));
-    assert_eq!(slot(&p, "noteEvents"), Some(Value::Number(0.)));
-    assert_eq!(slot(&p, "shown"), Some(Value::str("closed")));
+    assert_eq!(slot(&p, "noteEvents"), Some(Value::Number(1.)));
+    assert_eq!(slot(&p, "shown"), Some(Value::str("open")));
     assert_eq!(slot(&p, "closes"), Some(Value::Number(0.)));
-    assert!(p.alert_root().is_none());
+    assert_eq!(p.alert_roots(), vec![named(&p, "note")]);
+    assert!(p.top_inert(named(&p, "note")));
 
     show_popover(&mut p, "quiet");
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"quiet\" refused: an alert or a modal dialog is open"
-        ),
-        1
-    );
+    assert_eq!(count_journal(&p, "refused"), 0);
     assert_eq!(p.surface().map(|s| s.node), Some(named(&p, "confirm")));
     assert_eq!(slot(&p, "modalClosed"), Some(Value::Number(0.)));
-    assert!(p.alert_root().is_none());
+    assert_eq!(slot(&p, "shown"), Some(Value::str("closed")));
+    assert_eq!(slot(&p, "closes"), Some(Value::Number(1.)));
+    assert_eq!(p.alert_roots(), vec![named(&p, "quiet")]);
+
+    // Back dismisses the newer popover first while keeping the confirmation open.
+    assert!(p.system_back(0.5));
+    p.run_commands(|| ());
+    p.frame();
+    assert!(p.alert_roots().is_empty());
+    assert_eq!(p.surface().map(|s| s.node), Some(named(&p, "confirm")));
+    assert_eq!(slot(&p, "modalClosed"), Some(Value::Number(0.)));
 
     // A `popover="manual"` opens as an in-page manual overlay without closing
     // the open confirmation, and stays inert behind it (#3617).
@@ -424,75 +426,57 @@ fn painted_popover_refused_while_alert_or_modal_is_open() {
     assert!(p.surface().is_none());
     assert_eq!(slot(&p, "modalClosed"), Some(Value::Number(1.)));
 
-    // 2. Native `popover="auto" role="alertdialog"` open in the window slot
-    // (`kind == Alert`, `modal == false`).
+    // 2. Native `popover="auto" role="alertdialog"` (`modal == false`) is an
+    // `auto` popover, so another `popover="auto"` replaces it.
     tap(&mut p, "ask-pop-alert");
     assert_eq!(
         p.surface().map(|s| (s.kind, s.node)),
         Some((top::SurfaceKind::Alert, named(&p, "pop-alert")))
     );
     show_popover(&mut p, "note");
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"note\" refused: an alert or a modal dialog is open"
-        ),
-        2
+    assert_eq!(count_journal(&p, "refused"), 0);
+    assert!(
+        p.surface().is_none(),
+        "auto alertdialog popover was replaced"
     );
-    assert_eq!(
-        p.surface().map(|s| s.node),
-        Some(named(&p, "pop-alert")),
-        "popover confirmation stayed open"
-    );
-    assert_eq!(slot(&p, "popAlertClosed"), Some(Value::Number(0.)));
-    assert_eq!(slot(&p, "noteEvents"), Some(Value::Number(0.)));
-    assert!(p.alert_root().is_none());
-
-    show_popover(&mut p, "quiet");
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"quiet\" refused: an alert or a modal dialog is open"
-        ),
-        2
-    );
-    assert_eq!(p.surface().map(|s| s.node), Some(named(&p, "pop-alert")));
-    assert_eq!(slot(&p, "popAlertClosed"), Some(Value::Number(0.)));
-    assert!(p.alert_root().is_none());
-
-    hide_popover(&mut p, "pop-alert");
-    assert!(p.surface().is_none());
     assert_eq!(slot(&p, "popAlertClosed"), Some(Value::Number(1.)));
+    assert_eq!(p.alert_roots(), vec![named(&p, "note")]);
+    hide_popover(&mut p, "note");
+    assert!(p.alert_roots().is_empty());
 
-    // 3. Painted modal dialog open in the page (`alert_inert()`).
+    // 3. Painted modal dialog open in the page (`alert_inert()`): painted
+    // popovers open above it without closing the modal dialog.
     tap(&mut p, "ask-painted-modal");
     assert!(p.surface().is_none());
     assert!(p.alert_inert());
     assert_eq!(p.alert_root(), Some(named(&p, "painted-modal")));
 
     tap(&mut p, "modal-open-note");
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"note\" refused: an alert or a modal dialog is open"
-        ),
-        3
-    );
+    assert_eq!(count_journal(&p, "refused"), 0);
     assert!(p.alert_inert());
     assert_eq!(p.alert_root(), Some(named(&p, "painted-modal")));
+    assert_eq!(
+        p.alert_roots(),
+        vec![named(&p, "painted-modal"), named(&p, "note")]
+    );
+    assert!(p.top_inert(named(&p, "note")));
     assert_eq!(slot(&p, "paintedClosed"), Some(Value::Number(0.)));
-    assert_eq!(slot(&p, "noteEvents"), Some(Value::Number(0.)));
 
     tap(&mut p, "modal-open-quiet");
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"quiet\" refused: an alert or a modal dialog is open"
-        ),
-        3
-    );
+    assert_eq!(count_journal(&p, "refused"), 0);
     assert!(p.alert_inert());
     assert_eq!(p.alert_root(), Some(named(&p, "painted-modal")));
+    assert_eq!(
+        p.alert_roots(),
+        vec![named(&p, "painted-modal"), named(&p, "quiet")]
+    );
+    assert_eq!(slot(&p, "paintedClosed"), Some(Value::Number(0.)));
+
+    // Back closes only the stacked popover, leaving the modal dialog open.
+    assert!(p.system_back(1.5));
+    p.run_commands(|| ());
+    p.frame();
+    assert_eq!(p.alert_roots(), vec![named(&p, "painted-modal")]);
     assert_eq!(slot(&p, "paintedClosed"), Some(Value::Number(0.)));
 
     show_popover(&mut p, "manual-note");
@@ -519,7 +503,6 @@ fn painted_popover_refused_while_alert_or_modal_is_open() {
     assert!(p.surface().is_none(), "menu was replaced");
     assert_eq!(p.alert_root(), Some(named(&p, "note")));
     assert_eq!(slot(&p, "shown"), Some(Value::str("open")));
-    assert_eq!(slot(&p, "noteEvents"), Some(Value::Number(1.)));
 }
 
 /// An unpainted non-menu popover is refused with the amended message; a painted
@@ -596,11 +579,10 @@ fn unpainted_popover_refused_and_painted_menu_stays_native() {
 }
 
 /// When an alert or modal dialog is open and an initially unpainted popover
-/// activates a background class in its eager `toggle` handler, `present` still
-/// refuses it by name and delivers its closing `toggle` instead of opening it
-/// in the page. When no alert or modal is open, that same popover opens.
+/// activates a background class in its eager `toggle` handler, `present` opens
+/// it in the page while keeping the alert or modal dialog open (#3179).
 #[test]
-fn toggle_painted_popover_refused_when_alert_or_modal_was_open() {
+fn toggle_painted_popover_opens_while_alert_or_modal_is_open() {
     let source = r##"style Painted
   background-color="#1f2937"
 
@@ -659,20 +641,20 @@ component App
     );
     show_popover(&mut p, "lazy-auto");
     assert_eq!(
-        count_journal(
-            &p,
-            "popover \"lazy-auto\" refused: an alert or a modal dialog is open"
-        ),
-        1,
+        count_journal(&p, "refused"),
+        0,
         "journal: {:?}",
         journal_lines(&p)
     );
-    assert!(
-        !p.alert_roots().contains(&named(&p, "lazy-auto")),
-        "lazy-auto must not remain open in the page"
+    assert_eq!(
+        p.surface().map(|s| s.node),
+        Some(named(&p, "confirm")),
+        "confirmation stayed open"
     );
-    assert_eq!(slot(&p, "autoState"), Some(Value::str("closed")));
-    assert_eq!(slot(&p, "autoCloses"), Some(Value::Number(1.)));
+    assert_eq!(p.alert_roots(), vec![named(&p, "lazy-auto")]);
+    assert!(p.top_inert(named(&p, "lazy-auto")));
+    assert_eq!(slot(&p, "autoState"), Some(Value::str("open")));
+    assert_eq!(slot(&p, "autoCloses"), Some(Value::Number(0.)));
 
     // 2. Native confirmation open, then `manual` popover opens in the page
     // without closing the confirmation and stays inert behind it (#3617).
@@ -684,10 +666,7 @@ component App
     );
     show_popover(&mut p, "lazy-manual");
     assert_eq!(
-        count_journal(
-            &p,
-            "popover \"lazy-manual\" refused: an alert or a modal dialog is open"
-        ),
+        count_journal(&p, "refused"),
         0,
         "journal: {:?}",
         journal_lines(&p)
@@ -709,20 +688,18 @@ component App
     assert_eq!(p.alert_root(), Some(named(&p, "painted-modal")));
     show_popover(&mut p, "lazy-auto");
     assert_eq!(
-        count_journal(
-            &p,
-            "popover \"lazy-auto\" refused: an alert or a modal dialog is open"
-        ),
-        1,
+        count_journal(&p, "refused"),
+        0,
         "journal: {:?}",
         journal_lines(&p)
     );
-    assert!(
-        !p.alert_roots().contains(&named(&p, "lazy-auto")),
-        "lazy-auto must not remain open after painted modal"
+    assert_eq!(
+        p.alert_roots(),
+        vec![named(&p, "painted-modal"), named(&p, "lazy-auto")]
     );
-    assert_eq!(slot(&p, "autoState"), Some(Value::str("closed")));
-    assert_eq!(slot(&p, "autoCloses"), Some(Value::Number(1.)));
+    assert!(p.top_inert(named(&p, "lazy-auto")));
+    assert_eq!(slot(&p, "autoState"), Some(Value::str("open")));
+    assert_eq!(slot(&p, "autoCloses"), Some(Value::Number(0.)));
 
     // 4. With no alert or modal open (fresh presenter), the toggle-painted popover opens cleanly.
     let mut p = boot_plan(&plan);
@@ -865,19 +842,20 @@ fn painted_lazy_menu_from_modal_preserves_native_menu_path() {
     assert!(p.top_inert(named(&p, "lazy-manual-menu")));
     assert_eq!(count_journal(&p, "refused"), 0);
 
-    // 4. Painted `role="menu"` that mounts no rows is still refused and never opens in the page.
+    // 4. Painted `role="menu"` that mounts no rows opens as a painted popover
+    // above the painted modal while keeping the modal open (#3179).
     let mut p = boot_plan(&plan);
     tap(&mut p, "ask-painted-modal");
     tap(&mut p, "open-empty-menu");
     assert!(p.surface().is_none());
-    assert!(!p.alert_roots().contains(&named(&p, "empty-menu")));
-    assert_eq!(slot(&p, "emptyOpen"), Some(Value::Bool(false)));
     assert_eq!(
-        count_journal(
-            &p,
-            "popover \"empty-menu\" refused: an alert or a modal dialog is open"
-        ),
-        1,
+        p.alert_roots(),
+        vec![named(&p, "painted-modal"), named(&p, "empty-menu")]
+    );
+    assert_eq!(slot(&p, "emptyOpen"), Some(Value::Bool(true)));
+    assert_eq!(
+        count_journal(&p, "refused"),
+        0,
         "journal: {:?}",
         journal_lines(&p)
     );
@@ -895,34 +873,25 @@ fn painted_lazy_menu_from_modal_preserves_native_menu_path() {
     assert_eq!(slot(&p, "emptyManualOpen"), Some(Value::Bool(true)));
     assert_eq!(count_journal(&p, "refused"), 0);
 
-    // 6. Painted `role="menu"` with no `toggle` listener and no rows keeps an open confirmation intact.
+    // 6. Painted `role="menu"` with no `toggle` listener and no rows opens in
+    // the page while keeping an open confirmation intact.
     let mut p = boot_plan(&plan);
     tap(&mut p, "ask-confirm");
     show_popover(&mut p, "quiet-empty-menu");
     assert_eq!(p.surface().map(|s| s.node), Some(named(&p, "confirm")));
     assert_eq!(slot(&p, "confirmClosed"), Some(Value::Number(0.)));
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"quiet-empty-menu\" refused: an alert or a modal dialog is open"
-        ),
-        1
-    );
+    assert_eq!(p.alert_roots(), vec![named(&p, "quiet-empty-menu")]);
+    assert_eq!(count_journal(&p, "refused"), 0);
 
-    // 7. An unroled lazy painted card is still refused early without closing an open confirmation.
+    // 7. An unroled lazy painted card opens in the page while keeping an open confirmation intact.
     let mut p = boot_plan(&plan);
     tap(&mut p, "ask-confirm");
     show_popover(&mut p, "lazy-card");
     assert_eq!(p.surface().map(|s| s.node), Some(named(&p, "confirm")));
     assert_eq!(slot(&p, "confirmClosed"), Some(Value::Number(0.)));
-    assert_eq!(slot(&p, "lazyCardEvents"), Some(Value::Number(0.)));
-    assert_eq!(
-        count_journal(
-            &p,
-            "popover \"lazy-card\" refused: an alert or a modal dialog is open"
-        ),
-        1
-    );
+    assert_eq!(slot(&p, "lazyCardEvents"), Some(Value::Number(1.)));
+    assert_eq!(p.alert_roots(), vec![named(&p, "lazy-card")]);
+    assert_eq!(count_journal(&p, "refused"), 0);
 }
 
 #[test]
@@ -1310,3 +1279,6 @@ fn outside_press_closes_in_page_popover_only_on_completed_tap() {
         "invoker click toggles popover closed once"
     );
 }
+
+#[path = "painted_popover_stack_tests.rs"]
+mod stack_tests;

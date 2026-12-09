@@ -341,6 +341,24 @@ impl<D: DataSource> Presenter<D> {
     /// `auto` popovers after the hint stack's owner; past an `auto` popover,
     /// every hint and the `auto` popovers after it; with none, every hint
     /// and every `auto` popover. Whether any closed.
+    pub(in crate::presenter) fn alert_close_non_modal_popovers(&mut self, now: f64) {
+        self.alert_close_where(|p, a| !a.modal && !p.manual_popover(a), now);
+    }
+    /// Light-dismiss open non-modal popovers for a press on a chrome bar,
+    /// hosted field, or hosted module (`node`: the authored node pressed, so
+    /// a button targeting an open popover or a hosted control inside one keeps
+    /// its own popover open).
+    pub(in crate::presenter) fn dismiss_popovers_for(
+        &mut self,
+        node: Option<ViewId>,
+        now: f64,
+    ) -> bool {
+        if self.dismissible_alert().is_none_or(|a| a.modal) || !self.alert_light_dismiss() {
+            return false;
+        }
+        let target = node.and_then(|id| self.popover_hit(id, false, 0, true));
+        self.close_popovers_until(target, now)
+    }
     pub(in crate::presenter) fn close_popovers_until(
         &mut self,
         target: Option<(NodeKey, PopoverKind)>,
@@ -370,7 +388,8 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         if modal {
-            return self.alert_close_hints(Some(node), 0, now);
+            let target = self.popover_hit(node, false, 0, false);
+            return self.close_popovers_until(target, now);
         }
         let target = if self.manual_surface() {
             self.popover_hit(node, false, 0, false)
@@ -379,6 +398,26 @@ impl<D: DataSource> Presenter<D> {
             Some(hint.map_or((key, PopoverKind::Auto), |k| (k, PopoverKind::Hint)))
         };
         self.close_popovers_until(target, now)
+    }
+
+    fn popover_target_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        hit: Option<ViewId>,
+    ) -> Option<(NodeKey, PopoverKind)> {
+        hit.and_then(|id| self.popover_hit(id, false, 0, true))
+            .or_else(|| {
+                if hit.is_some_and(|id| self.in_popover(id)) {
+                    return None;
+                }
+                let (_, what, _) = self.sheet_bar_target_at(x, y)?;
+                let node = match what {
+                    bars::What::Item(id) | bars::What::Tab(id) => id,
+                    bars::What::Up => return None,
+                };
+                self.popover_hit(node, false, 0, true)
+            })
     }
 
     /// Record pointer-down target for non-modal popover light dismiss so
@@ -402,7 +441,7 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         if self.alert_light_dismiss() {
-            let target = hit.and_then(|id| self.popover_hit(id, false, 0, true));
+            let target = self.popover_target_at(x, y, hit);
             self.top.popover_down = Some(PopoverDown {
                 owner: self.pointer_kind,
                 origin: (x, y),
@@ -418,9 +457,8 @@ impl<D: DataSource> Presenter<D> {
         if self.dismissible_alert().is_none_or(|a| a.modal) || !self.alert_light_dismiss() {
             return;
         }
-        let target = self
-            .hit(x, y)
-            .and_then(|id| self.popover_hit(id, false, 0, true));
+        let hit = self.hit(x, y);
+        let target = self.popover_target_at(x, y, hit);
         self.close_popovers_until(target, now);
     }
 
@@ -492,9 +530,8 @@ impl<D: DataSource> Presenter<D> {
         if self.dismissible_alert().is_none_or(|a| a.modal) || !self.alert_light_dismiss() {
             return;
         }
-        let up_target = self
-            .hit(x, y)
-            .and_then(|id| self.popover_hit(id, false, 0, true));
+        let hit = self.hit(x, y);
+        let up_target = self.popover_target_at(x, y, hit);
         if down.target == up_target {
             self.close_popovers_until(up_target, now);
         }

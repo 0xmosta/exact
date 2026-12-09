@@ -64,22 +64,17 @@ impl<D: DataSource> Presenter<D> {
         } else {
             pop.and_then(|(id, ..)| self.surface_plan(id, mode))
         };
-        let blocked = popover && !in_hint && !manual && self.alert_or_modal_open();
         let id = pop.map(|(id, ..)| id);
         let painted_before = self.painted_surface(id, modal);
-        if blocked && plan.is_none() && !self.menu_role(id) && self.block_painted(id, name, true) {
-            return false;
-        }
         // Its `toggle` handler can mount a menu's rows, paint its surface or,
         // where it is painted, replace its rows with a card's content, so it
         // runs before the shape is read, leaving an open alert or modal dialog
-        // to what opens (LLP 1035.001 D11). A menu its author did not paint
-        // keeps HTML's toggle, queued after it opens.
+        // open (LLP 1035.001 D11). A menu its author did not paint keeps HTML's
+        // toggle, queued after it opens.
         let (toggled, replaced) =
             if popover && !in_hint && !manual && !keep_manual && (plan.is_none() || painted_before)
             {
-                let replace = !self.windowed_modal_open();
-                self.eager_open_popover_toggle(target, invoker, replace, now_ms)
+                self.eager_open_popover_toggle(target, invoker, now_ms)
             } else {
                 (false, None)
             };
@@ -94,20 +89,6 @@ impl<D: DataSource> Presenter<D> {
             && mode != SurfaceOpen::Status
             && (self.top.overlay.enabled || ((painted || in_hint || manual) && self.has_windows()))
         {
-            if popover
-                && !in_hint
-                && !manual
-                && self.block_painted(pop.map(|(id, ..)| id), name, blocked)
-            {
-                if toggled {
-                    self.settle_eager_toggle(target, false);
-                }
-                return false;
-            }
-            let clear = !blocked && !self.alert_or_modal_open();
-            debug_assert!(
-                modal || in_hint || manual || self.top.overlay.enabled || !painted || clear
-            );
             return self.present_overlay(
                 target,
                 name,
@@ -285,6 +266,7 @@ impl<D: DataSource> Presenter<D> {
             hovered: None,
             epoch: self.host.kernel().epoch(),
             palette: self.colors.revision(),
+            placement: area::History::default(),
             detached: status,
         });
         self.resolve_back_layer(request);
@@ -378,5 +360,63 @@ impl<D: DataSource> Presenter<D> {
         self.top.aside = None;
         self.queue_surface_closed(target, false);
         true
+    }
+
+    /// Close any previous non-manual surface and carry its original focus return target.
+    /// Open `popover="manual"` surfaces stay open (HTML popover rules; #2311).
+    pub(in crate::presenter) fn replace_surface(
+        &mut self,
+        invoker: Option<ViewId>,
+        now: f64,
+    ) -> Option<NodeKey> {
+        self.replace_surface_inner(invoker, false, now)
+    }
+
+    /// Close prior non-manual popovers and menus while keeping open modal
+    /// dialogs and modal confirmations open (HTML top-layer rules; #3179).
+    pub(in crate::presenter) fn replace_popover_surface(
+        &mut self,
+        invoker: Option<ViewId>,
+        now: f64,
+    ) -> Option<NodeKey> {
+        self.replace_surface_inner(invoker, true, now)
+    }
+
+    fn replace_surface_inner(
+        &mut self,
+        invoker: Option<ViewId>,
+        keep_modal: bool,
+        now: f64,
+    ) -> Option<NodeKey> {
+        let key = |id| self.host.kernel().node(id).map(|n| n.key);
+        let closes_shell = self
+            .top
+            .open
+            .as_ref()
+            .is_some_and(|o| !self.manual_surface() && !(keep_modal && o.modal));
+        let restore = if closes_shell {
+            let open = self.top.open.as_ref().unwrap();
+            match self.select_holder_to_replace(open.node) {
+                Some(holder) if !(keep_modal && holder.modal) => holder.restore,
+                _ => open.restore.and_then(key),
+            }
+        } else if let Some(open) = self.first_replacing_alert(keep_modal) {
+            open.restore
+        } else {
+            self.focus.or(invoker).and_then(key)
+        };
+        let select_list = self.top.open.as_ref().is_some_and(|o| o.select_list);
+        if closes_shell {
+            self.close_shape_surface(now, !select_list);
+        }
+        if self.menu.is_some() {
+            self.close_painted_menu();
+        }
+        if keep_modal {
+            self.alert_close_non_modal_popovers(now);
+        } else {
+            self.alert_close_non_manual(now);
+        }
+        restore
     }
 }

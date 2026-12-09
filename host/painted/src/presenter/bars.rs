@@ -1158,23 +1158,49 @@ impl<D: DataSource> Presenter<D> {
             }
             _ => {}
         }
-        // Under a sheet the bars are the page's, under its scrim, and inert.
+        // Under a sheet or modal box the bars are the page's, under its scrim, and inert.
         if self.sheet_open() {
             return;
         }
-        self.sync_bars();
-        let at = match which {
-            TOP => self.bars.top.as_ref().map(|s| &s.layout),
-            BOTTOM => self.bars.bottom.as_ref().map(|s| &s.layout),
-            _ => None,
+        if self.alert_inert() {
+            if action == 0 {
+                if self.dismissible_alert().is_some_and(|a| !a.modal) {
+                    if self.dismiss_popovers_for(None, now) {
+                        self.executor.notify();
+                    }
+                } else if self.alert_light_dismiss() {
+                    self.alert_close_request(now);
+                    self.executor.notify();
+                }
+            }
+            return;
         }
-        .and_then(|layout| {
-            let index = layout.target_at(x, y)?;
-            let target = layout.targets[index];
-            target
-                .enabled
-                .then_some((index, target.what, target.held_at(x, y)))
-        });
+        let lookup = |p: &mut Self| {
+            p.sync_bars();
+            match which {
+                TOP => p.bars.top.as_ref().map(|s| &s.layout),
+                BOTTOM => p.bars.bottom.as_ref().map(|s| &s.layout),
+                _ => None,
+            }
+            .and_then(|layout| {
+                let index = layout.target_at(x, y)?;
+                let target = layout.targets[index];
+                target
+                    .enabled
+                    .then_some((index, target.what, target.held_at(x, y)))
+            })
+        };
+        let mut at = lookup(self);
+        if action == 0 {
+            let node = at.and_then(|(_, what, _)| match what {
+                What::Item(id) | What::Tab(id) => Some(id),
+                What::Up => None,
+            });
+            if self.dismiss_popovers_for(node, now) {
+                self.executor.notify();
+                at = lookup(self);
+            }
+        }
         let at = at.map(|(index, what, point)| {
             if action == 0 {
                 let now = now.max(self.host.now());
@@ -1333,8 +1359,22 @@ impl<D: DataSource> Presenter<D> {
         if !target.enabled {
             return Some(Err(format!("view {id} is disabled in the {name} bar")));
         }
+        let now = self.host.now();
+        let node = match target.what {
+            What::Item(n) | What::Tab(n) => Some(n),
+            What::Up => None,
+        };
+        if self.dismiss_popovers_for(node, now) {
+            self.sync_bars();
+            let Some((_, live)) = self.bar_target(id) else {
+                return Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")));
+            };
+            if !live.enabled {
+                return Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")));
+            }
+        }
         let sample = ptr.then_some(((0., 0.), (1, pointer::HOST_POINTER_KIND.label())));
-        self.bar_choose(target.what, sample, self.host.now());
+        self.bar_choose(target.what, sample, now);
         Some(Ok(format!("{{\"tapped\":{id},\"bar\":\"{name}\"}}")))
     }
 
