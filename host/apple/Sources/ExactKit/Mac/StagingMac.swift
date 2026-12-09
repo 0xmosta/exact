@@ -256,6 +256,176 @@ extension Presenter {
         }
     }
 
+    /// Plain destroyed subtrees pulled out of a non-staged batch's op loop so
+    /// their AppKit removals and cache teardown do not stall a single turn
+    /// (for example a keyed virtual list page shift dropping offscreen rows).
+    struct DirectRetire {
+        static let minimumDestroys = 32
+        static let plainKinds: Set<String> = ["view", "text", "image"]
+        let ops: [Bool]
+        let all: [UInt32]
+        let tops: [UInt32]
+    }
+
+    /// Classifies plain destroyed subtrees in a non-staged batch with many
+    /// `destroy` ops. Any subtree holding a non-plain or cross-referenced node
+    /// stays on `destroyOne`.
+    func prepareDirectRetire(_ batch: Batch) -> DirectRetire? {
+        let ops = batch.ops
+        guard ops.count >= DirectRetire.minimumDestroys else { return nil }
+        var destroyed = Set<UInt32>()
+        for op in ops where op.op == .destroy { destroyed.insert(op.id) }
+        guard destroyed.count >= DirectRetire.minimumDestroys else { return nil }
+        var touched = Set<UInt32>()
+        for op in ops where op.op != .destroy {
+            if op.op == .create { touched.insert(op.id) }
+            StagePlan.collectDestroyedReferences(in: op, destroyed: destroyed, into: &touched)
+        }
+        if let reads = batch.controlReads {
+            for id in reads.keys where destroyed.contains(id) { touched.insert(id) }
+        }
+        if let inspectors = batch.routeInspectors {
+            for item in inspectors {
+                if destroyed.contains(item.route) { touched.insert(item.route) }
+                if destroyed.contains(item.view) { touched.insert(item.view) }
+            }
+        }
+        func isPlain(_ id: UInt32, _ v: NodeView) -> Bool {
+            guard !touched.contains(id), v.superview != nil, DirectRetire.plainKinds.contains(v.kind) else { return false }
+            guard v.scroll == nil, !scrollers.contains(id), listViews[id] == nil, leaving[id] == nil,
+                  !navigation.keepsForExit(id), !navigation.tracks(id), v.props["hatch"] == nil,
+                  controls.controls[id] == nil else { return false }
+            guard subsystemTracked.isEmpty || !subsystemTracked.contains(id) else { return false }
+            guard !boxAnimations.tracks(id), !blocks.hasEntry(id), tableGrid.sizes[id] == nil,
+                  tableGrid.places[id] == nil, !toolbar.reads.nodes.contains(id) else { return false }
+            return !v.hasBoxFilter && v.field == nil && v.textArea == nil && v.video == nil
+                && v.web == nil && v.metal == nil && v.overlay == nil && v.glassFollower == nil
+        }
+        var topOf: [UInt32: UInt32] = [:]
+        var unsafeTops = Set<UInt32>()
+        func outermost(of node: NodeView) -> UInt32 {
+            if let known = topOf[node.id] { return known }
+            var chain: [UInt32] = [node.id]
+            var cur = node
+            while let up = cur.nodeSuperview, destroyed.contains(up.id) {
+                if let known = topOf[up.id] {
+                    for id in chain { topOf[id] = known }
+                    return known
+                }
+                cur = up
+                chain.append(cur.id)
+            }
+            for id in chain { topOf[id] = cur.id }
+            return cur.id
+        }
+        for op in ops where op.op == .destroy {
+            guard let v = views[op.id] else { continue }
+            let top = outermost(of: v)
+            if !isPlain(op.id, v) { unsafeTops.insert(top) }
+        }
+        var skip = [Bool](repeating: false, count: ops.count)
+        var all: [UInt32] = [], tops: [UInt32] = [], seenTops = Set<UInt32>(), seen = Set<UInt32>()
+        all.reserveCapacity(destroyed.count)
+        for (index, op) in ops.enumerated() where op.op == .destroy {
+            let id = op.id
+            guard let v = views[id], let top = topOf[id], !unsafeTops.contains(top),
+                  seen.insert(id).inserted else { continue }
+            skip[index] = true
+            all.append(id)
+            if id == top, seenTops.insert(top).inserted { tops.append(top) }
+        }
+        guard all.count >= DirectRetire.minimumDestroys else { return nil }
+        return DirectRetire(ops: skip, all: all, tops: tops)
+    }
+
+    /// Retires the plain subtrees collected by `prepareDirectRetire` before the
+    /// batch's op loop. On interactive turns, outermost tops stay offstage for
+    /// incremental `Teardown`; tops inside a `TableRowCell` detach once at the
+    /// top and defer descendant `forget()`. Under a frozen clock, each top
+    /// detaches once (skipping redundant descendant `removeFromSuperview()`).
+    func applyDirectRetire(_ plan: DirectRetire, retiring: inout Set<UInt32>) {
+        let ids = Set(plan.all)
+        if let sw = mouseSwipe.candidate?.id, ids.contains(sw) { mouseSwipe.retire(sw) }
+        if let lp = mouseLayoutPan.candidate?.id, ids.contains(lp) { mouseLayoutPan.retire(lp) }
+        if let hd = mouseDrags.height.armed?.id, ids.contains(hd) { mouseDrags.height.retire(hd) }
+        if let td = mouseDrags.transform.armed?.id, ids.contains(td) { mouseDrags.transform.retire(td) }
+        if let rm = reorders.mouse.armed?.id, ids.contains(rm) { reorders.mouse.retire(rm) }
+        focusEvents.removed(all: ids)
+        if let ph = pointerHeld, ids.contains(ph) { pointerHeld = nil }
+        if !pointerPath.isEmpty { pointerPath.removeAll { ids.contains($0) } }
+        MainActor.assumeIsolated { if let held = HeldState.view, held.presenter === self, ids.contains(held.id) { held.holdGone() } }
+        let bubbled = mouseChain.bubbledPress
+        let hasReader = session?.text.readerParagraphs.isEmpty == false
+        let hasAutofocus = !autofocusProcessed.isEmpty
+        let hasPendingScrolls = !pendingScrolls.isEmpty
+        let hasListTravel = !listTravel.isEmpty
+        let hasListFill = !listFillCosts.isEmpty
+        let hasTextOwed = !textWorkOwed.isEmpty
+        let deferTeardown = !ExactEnv.agentFreezes && session?.clock == nil
+        let rasters = session?.rasters
+        var removed: [UInt32: NodeView] = [:]
+        removed.reserveCapacity(plan.all.count)
+        retiring.reserveCapacity(retiring.count + plan.all.count)
+        for id in plan.all {
+            chrome.unplace(id)
+            guard let gone = views.removeValue(forKey: id) else { continue }
+            if let bubbled { bubbled.cancel(in: gone) }
+            if hasReader { session?.text.readerParagraphs.removeValue(forKey: id) }
+            if hasAutofocus { autofocusProcessed.remove(ObjectIdentifier(gone)) }
+            if hasPendingScrolls { pendingScrolls.remove(id) }
+            if hasListTravel { listTravel.removeValue(forKey: id) }
+            if hasListFill { listFillCosts.removeValue(forKey: id) }
+            if hasTextOwed { textWorkOwed.remove(id) }
+            if gone.kind == "image" { rasters?.cancel(id) }
+            gone.stage = .retired
+            if gone.hasToolTip { gone.setToolTip(nil) }
+            if gone.hasCursorRects { gone.window?.invalidateCursorRects(for: gone) }
+            removed[id] = gone
+            retiring.insert(id)
+        }
+        if deferTeardown {
+            var detachedTops = Set<UInt32>()
+            for topID in plan.tops {
+                guard let top = removed[topID] else { continue }
+                if let window = top.window, let responder = window.firstResponder as? NSView,
+                   responder.isDescendant(of: top), !window.makeFirstResponder(nil) {
+                    window.endEditing(for: nil)
+                }
+                if tables.holdsRow(topID) {
+                    detachedTops.insert(topID)
+                    top.removeFromSuperview()
+                    teardown.forgetAsRemoved(top)
+                } else {
+                    top.needsTeardownForget = true
+                    top.holdOffstage()
+                    teardown.add(top)
+                }
+            }
+            for id in plan.all {
+                guard let gone = removed[id] else { continue }
+                if gone.needsTeardownForget { continue }
+                if detachedTops.isEmpty {
+                    gone.needsTeardownForget = true
+                } else {
+                    var up = gone.nodeSuperview
+                    var inDetached = detachedTops.contains(id)
+                    while !inDetached, let parent = up {
+                        if detachedTops.contains(parent.id) { inDetached = true; break }
+                        up = parent.nodeSuperview
+                    }
+                    if inDetached {
+                        if !detachedTops.contains(id) { teardown.forgetAsRemoved(gone) }
+                    } else {
+                        gone.needsTeardownForget = true
+                    }
+                }
+            }
+        } else {
+            for topID in plan.tops { removed[topID]?.removeFromSuperview() }
+            for id in plan.all { removed[id]?.forget() }
+        }
+    }
+
     func destroyOne(_ id: UInt32, stage: StagePlan?, retired: inout Set<UInt32>) {
         chrome.unplace(id)
         elements.destroyed(id)
@@ -269,9 +439,10 @@ extension Presenter {
         if navigation.keepsForExit(id) { beginExit(id); return }
         // A plain box under one the reveal takes down lets its caches go as it leaves (`Teardown`).
         let underRetired = stage.map { stage in views[id].map { StagePlan.plainKinds.contains($0.kind) && $0.nodeSuperview.map { stage.destroyed.contains($0.id) } == true } == true } == true
+        let parentAlreadyRetired = stage == nil && views[id]?.nodeSuperview.map { retired.contains($0.id) } == true
         if let gone = release(id, forget: !underRetired, retiring: &retired) {
             if underRetired { teardown.forgetAsRemoved(gone) }
-            if !(stage.map { retire(gone, $0) } ?? false) { gone.removeFromSuperview() }
+            if !(stage.map { retire(gone, $0) } ?? false), !parentAlreadyRetired { gone.removeFromSuperview() }
         }
     }
 
@@ -281,6 +452,7 @@ extension Presenter {
         plan.publication.committed = true
         for view in plan.titleBarRegionNodes { titleBarRegions.note(view) }
         for view in plan.dragNodes { dragIndex.note(view) }
+        if !plan.made.isEmpty { textWorkNeedsScan = true }
         if !plan.preparedButtons.isEmpty {
             for (id, button) in plan.preparedButtons {
                 guard let owner = views[id] else { button.owner = nil; button.removeFromSuperview(); continue }

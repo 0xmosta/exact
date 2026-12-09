@@ -140,14 +140,69 @@ extension Presenter {
         dialogs.owns(v) || menus.owns(v) || v.superview is TableRowCell || v.superview is DataTableCell
     }
 
+    /// Whether `next` shifts `previous` by an exact whole number of device pixels
+    /// at the same scale, leaving every descendant's subpixel phase and drawn frame
+    /// invariant.
+    private static func wholePixelShift(from previous: GridOrigin, to next: GridOrigin) -> Bool {
+        let scale = next.scale
+        guard scale > 0, previous.scale == scale else { return false }
+        let dux = PixelGrid.units(next.layoutX) - PixelGrid.units(previous.layoutX)
+        let duy = PixelGrid.units(next.layoutY) - PixelGrid.units(previous.layoutY)
+        return abs(CGFloat(dux) * scale - CGFloat(next.pixelX - previous.pixelX) * 64) < 1e-6
+            && abs(CGFloat(duy) * scale - CGFloat(next.pixelY - previous.pixelY) * 64) < 1e-6
+    }
+
+    /// Advance descendant `grid.origin` in place after an exact whole-pixel
+    /// shift of `parent`, avoiding `PixelGrid.place` and `subviews` bridging
+    /// across plain row subtrees. Returns `false` if any descendant needs the
+    /// full `regridChildren` pass (falling back is idempotent because each
+    /// child's `grid.layout` is unchanged).
+    private func shiftWholePixel(of parent: NodeView, dx: CGFloat, dy: CGFloat, dpx: Int, dpy: Int, scale: CGFloat) -> Bool {
+        guard parent.scroll == nil,
+              ScrollportBars.holders.object(forKey: parent) == nil,
+              fixedOverlay.gridOrigin(above: parent.container) == nil else { return false }
+        let ids = chrome.childIDs(of: parent.id)
+        for id in ids {
+            guard let child = views[id], child.nodeSuperview === parent else { continue }
+            guard var old = child.grid else { return false }
+            guard old.origin.scale == scale, !child.hasFrameOutset, child.arrangeShift == .zero,
+                  !hostPlaces(child), flightHost.slot(of: child) == nil else { return false }
+            old.origin.layoutX += dx
+            old.origin.layoutY += dy
+            old.origin.pixelX += dpx
+            old.origin.pixelY += dpy
+            child.grid = old
+            if child.scroll != nil {
+                if isApplying { scrollFitOwed.insert(child.id) } else { child.fitScroll() }
+                continue
+            }
+            if !shiftWholePixel(of: child, dx: dx, dy: dy, dpx: dpx, dpy: dpy, scale: scale) {
+                return false
+            }
+        }
+        return true
+    }
+
     /// A frame layout sent for `v`, drawn on the grid; a box whose origin
     /// moves moves its children's edges with it.
     func applyFrame(_ v: NodeView, _ rect: CGRect) {
         let place = gridPlace(v, rect)
-        let moved = place.origin != v.grid?.origin
+        let old = v.grid
+        let moved = place.origin != old?.origin
         let labelClip = v.isParagraph ? v.prepareLabelMove(to: place) : nil
+        var skipRegrid = false
         v.grid = place
-        defer { if moved { if isApplying { gridMoved.append(v) } else { regridChildren(of: v) } } }
+        if moved, let prev = old, stickies.isEmpty, !v.hasFrameOutset, v.arrangeShift == .zero,
+           Self.wholePixelShift(from: prev.origin, to: place.origin) {
+            let dx = place.origin.layoutX - prev.origin.layoutX
+            let dy = place.origin.layoutY - prev.origin.layoutY
+            let dpx = place.origin.pixelX - prev.origin.pixelX
+            let dpy = place.origin.pixelY - prev.origin.pixelY
+            if v.scroll != nil || shiftWholePixel(of: v, dx: dx, dy: dy, dpx: dpx, dpy: dpy, scale: place.origin.scale) {
+                skipRegrid = true
+            }
+        }
+        defer { if moved && !skipRegrid { if isApplying { gridMoved.append(v) } else { regridChildren(of: v) } } }
         let frame = v.frameInScrollDocument(place.drawn)
         if flightHost.frame(v.id, frame) { return }
         // A host that places the box is given layout's frame, as before the grid.
@@ -260,6 +315,7 @@ extension Presenter {
     /// another page zoom), parents first; a flying view is placed from its
     /// slot, and a scroller's extent follows its frame (`fitScroll`).
     func regridAll() {
+        textWorkNeedsScan = true
         func depth(_ v: NSView) -> Int { var d = 0, s = v.superview; while let x = s { d += 1; s = x.superview }; return d }
         for (v, _) in views.values.map({ ($0, depth($0)) }).sorted(by: { $0.1 < $1.1 }) {
             if v.layerBoxEligible && v.hasBoxPaint { v.layerPaintCache = nil; v.needsDisplay = true }

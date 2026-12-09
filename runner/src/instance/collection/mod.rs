@@ -500,9 +500,10 @@ impl Collection {
         } else {
             None
         };
-        // Items that changed in place: the same keys in the same order, and
-        // no input of the rows' bodies or keys changed (a live tick's prices).
-        let mut in_place: Option<Vec<usize>> = None;
+        // Surviving rows whose heights need invalidation when no external input
+        // of the rows' bodies or keys changed (in-place updates and keyed shifts).
+        let mut invalidate_positions: Option<Vec<usize>> = None;
+        let mut same_order_in_place = false;
         // A key put in, taken out or moved, or a row whose value is not
         // equal: what ends a `reachstart` asked. An answer's other fields, a
         // row body's or a key's inputs, and equal rows do not.
@@ -528,22 +529,39 @@ impl Collection {
                 });
             };
             let compare_previous = !fresh && items.len() == self.items.len();
+            let track_survivors = !fresh && !rows_changed;
+            let reads_position = deps.bodies[index].reads_position();
             // A different length with the same key inputs: keep the keys of
             // the items that are the same objects, key the rest.
-            let shared = !fresh
-                && !keys_stale
-                && !compare_previous
-                && self.rekey_shared(u, frames, descriptor.key, &items)?;
+            let shared = if !fresh && !keys_stale && !compare_previous {
+                self.rekey_shared(
+                    u,
+                    frames,
+                    descriptor.key,
+                    &items,
+                    track_survivors,
+                    reads_position,
+                )?
+            } else {
+                None
+            };
+            let was_shared = shared.is_some();
             let mut rekeyed = true;
-            if !shared {
-                rekeyed = self.rekey_full(
+            if let Some(stale) = shared {
+                invalidate_positions = stale;
+            } else {
+                let (did_rekey, stale) = self.rekey_full(
                     u,
                     frames,
                     descriptor.key,
                     &items,
                     compare_previous,
                     keys_stale,
+                    track_survivors,
+                    reads_position,
                 )?;
+                rekeyed = did_rekey;
+                invalidate_positions = stale;
             }
             // `keys_stale` only says the keys were evaluated again (always,
             // in full evaluation); `rekeyed` says whether one changed. Asking
@@ -552,11 +570,12 @@ impl Collection {
             // again at data_ready, 2026-10-04).
             // A key put in, taken out or moved: the rows that move are the
             // data's (`data_generation`).
-            if fresh || shared || rekeyed {
+            if fresh || was_shared || rekeyed {
                 self.data_generation += 1;
             }
             if compare_previous && !rekeyed && !rows_changed {
-                in_place = Some(
+                same_order_in_place = true;
+                invalidate_positions = Some(
                     (0..items.len())
                         .filter(|&p| !crate::compare::same(&items[p], &self.items[p]))
                         .collect(),
@@ -569,13 +588,17 @@ impl Collection {
                 && reach::rows_answered(&order, &self.index.order(), &self.items, &items);
             self.items = items;
             self.forget_departed();
+            if !self.zero_heights.is_empty() {
+                self.zero_heights
+                    .retain(|k| self.index.position(k).is_some());
+            }
         }
-        let previous = in_place.as_ref().map(|_| self.snapshot());
+        let previous = same_order_in_place.then(|| self.snapshot());
         if changed {
-            match &in_place {
-                // Only the changed rows' heights become estimates: the rows
-                // that show and did not change keep their measurements, so
-                // the host measures again only what changed.
+            match &invalidate_positions {
+                // Only the changed rows' heights become estimates: surviving
+                // rows whose item and (if read) position did not change keep
+                // their measurements, so the host measures again only what changed.
                 Some(positions) => self.invalidate_rows(positions)?,
                 // O(1): old heights remain estimates; stale measurements cannot confirm them.
                 None => self.invalidate_height_estimates()?,

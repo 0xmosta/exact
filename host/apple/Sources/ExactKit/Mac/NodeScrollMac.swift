@@ -66,13 +66,18 @@ extension NodeView {
         }
         if let sv = scroll { presenter?.session?.frameHealth.trackScrolled(sv) }
         presenter?.stickies.scrolled(id)
+        // Queue the authored `scroll` event before collection fill requests so
+        // an app rebase triggered on scroll lands before a deferred fill slice
+        // for the pre-shift window (and `deferPostSync` can push that fill to
+        // the next display frame).
+        queueScrollEvent()
         presenter?.collectionScrolled(id)
         presenter?.transformGeometry.changed(); presenter?.tipsScrolled()
         presenter?.videoVisibility?.changed()
         // The list window and the text bands follow the scroll; they are not
         // part of it (`Presenter.scrolled`).
         presenter?.scrolled(id: id)
-        repaintThrough(); queueScrollEvent(); scrollEndMoved()
+        repaintThrough(); scrollEndMoved()
     }
 
     private func queueScrollEvent() {

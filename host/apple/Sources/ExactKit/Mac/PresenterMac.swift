@@ -95,6 +95,7 @@ package final class Presenter {
         selection.clear()
         selection.structureChanged()
         textViewportIndex = nil
+        textWorkNeedsScan = true
         refreshVisibleText()
     }
     /// Scroll containers: the only views with a position to keep across a batch.
@@ -132,6 +133,9 @@ package final class Presenter {
     lazy package var reorders: any ReorderHosting = ReorderLink.make?(self) ?? NoReorders()
     private var scrollObserver: NSObjectProtocol?
     var visibleText: [UInt32: NSRect] = [:]
+    /// Paragraphs that may need rasterization or band admission (`refreshOwedText`).
+    var textWorkOwed = Set<UInt32>()
+    var textWorkNeedsScan = false
     /// The text namespace the paragraphs were last drawn in (`reconcileTextNamespace`).
     var textNamespace: Int?
     var textViewportIndex: TextViewportIndex?
@@ -275,7 +279,7 @@ package final class Presenter {
     static let textRasterReach: CGFloat = 1600
     static let textRastersPerSlice = 6
 
-    private func textBand(_ node: NodeView, reach: CGFloat) -> NSRect {
+    func textBand(_ node: NodeView, reach: CGFloat) -> NSRect {
         guard let document = node.enclosingScrollView?.documentView else { return node.bounds }
         return node.convert(document.visibleRect, from: document)
             .insetBy(dx: -reach, dy: -reach).intersection(node.bounds)
@@ -306,6 +310,7 @@ package final class Presenter {
         // hierarchy. Query its final geometry once the outermost batch ends.
         guard !applying else { return false }
         reconcileTextNamespace()
+        if let fast = refreshOwedText(limit: limit, inScrollCallback: inScrollCallback) { return fast }
         if textViewportIndex == nil { textViewportIndex = TextViewportIndex(selection.shownParagraphs) }
         var next: [UInt32: NSRect] = [:]
         var waiting: [(CGFloat, NodeView)] = []
@@ -365,10 +370,16 @@ package final class Presenter {
             next[node.id] = admit(node, after: visibleText[node.id])
         }
         visibleText = next
+        if textWorkNeedsScan || textWorkOwed.count > 24 {
+            textWorkNeedsScan = false
+            textWorkOwed = Set(selection.shownParagraphs.compactMap { node in
+                node.needsTextRaster && (!node.textIsSmall || node.canvasAbove != nil || !node.hasLayoutBox) ? node.id : nil
+            })
+        }
         return deferred || rastersDeferred || replacementsDeferred || readersDeferred
     }
 
-    private func admit(_ node: NodeView, after old: NSRect?) -> NSRect {
+    func admit(_ node: NodeView, after old: NSRect?) -> NSRect {
         let band = textBand(node, reach: Self.textBandReach)
         for exposed in Self.exposedTextRects(band, after: old) { node.setNeedsDisplay(exposed) }
         return band
@@ -821,6 +832,7 @@ package final class Presenter {
         listTravel.removeValue(forKey: id)
         listFillCosts.removeValue(forKey: id)
         subsystemTracked.remove(id)
+        textWorkOwed.remove(id)
         return gone
     }
     var onSubmit: ((UInt32) -> Void)?
@@ -1085,6 +1097,7 @@ package final class Presenter {
             PaintOrder.end()
             if outermost {
                 applying = false
+                if collections.batchShifted { pumpSchedule.deferPostSync(at: CACurrentMediaTime()) }
                 flushCursorRects()
                 videoVisibility?.changed()
                 let q = waiting
@@ -1101,7 +1114,6 @@ package final class Presenter {
                 titleBarRegions.sync()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
-                // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
                 canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true }
             }
             // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
@@ -1127,7 +1139,10 @@ package final class Presenter {
         if let stage { revealing = nil; views.merge(stage.made) { _, made in made }; publish(stage) }
         revealedStage = stage != nil
         var retired = Set<UInt32>()
-        for op in batch.ops {
+        let directRetire = stage == nil ? prepareDirectRetire(batch) : nil
+        if let directRetire { applyDirectRetire(directRetire, retiring: &retired) }
+        for (opIndex, op) in batch.ops.enumerated() {
+            if let directRetire, directRetire.ops[opIndex] { continue }
             let kind = op.op
             let id = op.id
             // `fieldContent` carries resolved padding the face holds (a percentage of a box that resized).
@@ -1310,7 +1325,6 @@ package final class Presenter {
         if structureChanged || batch.ops.contains(where: { $0.op == .props }) {
             keyViewLoopStale = true
         }
-        refreshVisibleText()
         // The nodes this batch touched and the views above them, as iOS
         // passes them: a full pass sorted every view in the session on
         // every batch, a list's scroll included.
@@ -1343,6 +1357,7 @@ package final class Presenter {
         dragIndex.note(v)
         titleBarRegions.note(v)
         elements.created(v)
+        if v.kind == "text" { textWorkOwed.insert(v.id) }
         if v.kind == "list" { listViews[v.id] = v }
         if v.kind == "video" { leaves?.created(v) }
     }

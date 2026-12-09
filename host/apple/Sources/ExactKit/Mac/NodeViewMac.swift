@@ -1232,7 +1232,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         } else if boxFilter != nil { renderFilter() }
         paintOrderMoved()
         syncDisabledLook() // a list's row is known by where it is mounted (PressLookMac.swift)
-        if superview != nil { refreshMovedFieldDecorations() }
+        if superview != nil { if kind == "text" { presenter?.textWorkOwed.insert(id) }; refreshMovedFieldDecorations() }
         if window != nil, (presenter?.accentNodeCount ?? 1 > 0 || tintSource != nil) { retintSubtree() } // and its tint by what is above it (NodeColorMac.swift)
     }
 

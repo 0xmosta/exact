@@ -644,6 +644,7 @@ extension NodeView {
         textRasterKey = nil
         textRasterNamespace = nil
         textRasterPending = false
+        presenter?.textWorkOwed.insert(id)
         // Position the accepted surface at its original dimensions immediately;
         // the node's new frame must never stretch old glyphs.
         if textRaster != nil { presentTextRaster() }
@@ -688,6 +689,7 @@ extension NodeView {
         guard rastersText else { return }
         if deferOffscreen, let presenter, !presenter.textIsVisible(self) {
             textRasterPending = true
+            presenter.textWorkOwed.insert(id)
             presenter.requestTextPublication()
         } else { presentTextRaster() }
     }
@@ -743,6 +745,7 @@ extension NodeView {
         textRasterFailed = false
         textRasterPending = false
         textRasterUsesStrips = false
+        presenter?.textWorkOwed.insert(id)
     }
 }
 

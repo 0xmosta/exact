@@ -280,6 +280,8 @@ final class CollectionHost: ListHosting {
     /// Whether this presenter's viewport has been attached to an `NSWindow`:
     /// once windowed, a detached viewport or list is off-window, not headless.
     var hadWindow = false
+    /// Whether the current outermost batch applied a relative anchor shift (`shift`).
+    package var batchShifted = false
     #endif
     /// LLP 1050.000's fill. A platform with a pump reports each moving
     /// collection's velocity (nil at rest) and builds `fillPending` in slices;
@@ -298,32 +300,6 @@ final class CollectionHost: ListHosting {
         return false
         #endif
     }
-    #if os(macOS)
-    /// After the reader's last move outside a live scroll, its scroll is
-    /// taken to have ended, as the web glue's `QUIET` after its last `scroll`.
-    static let quiet = 0.3
-    /// The reader moved `id`'s port outside a live scroll (a wheel's notch, a
-    /// key's step, momentum AppKit carries on past a live scroll's end: any
-    /// move the host did not make): its scroll is under way until `quiet`
-    /// after the last, and the report that follows says when it ended. A live
-    /// scroll ends with its own notification.
-    private func readerMoved(_ id: UInt32) {
-        guard let entry = entries[id], let scroll = presenter?.views[id]?.scroll, KnobDrag.of(scroll)?.live != true else { return }
-        entry.movedAt = ProcessInfo.processInfo.systemUptime
-        if !entry.quietDue { entry.quietDue = true; checkQuiet(id, after: Self.quiet) }
-    }
-    private func checkQuiet(_ id: UInt32, after delay: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, let entry = entries[id], entry.quietDue else { return }
-            let left = entry.movedAt + Self.quiet - ProcessInfo.processInfo.systemUptime
-            if left > 0 { checkQuiet(id, after: left) } else {
-                entry.quietDue = false
-                if let scroll = presenter?.views[id]?.scroll, KnobDrag.of(scroll)?.live != true { rested(id) }
-                changed(id)
-            }
-        }
-    }
-    #endif
     /// Lists the host is animating to a smooth correction: their offset
     /// moves by the platform's scroll animation, not the reader, so the fill
     /// reports no travel for them.
@@ -506,6 +482,7 @@ final class CollectionHost: ListHosting {
         focusFound = nil
         #else
         hadWindow = false
+        batchShifted = false
         #endif
     }
     func beginBatch(_ batch: Batch) {
@@ -513,6 +490,9 @@ final class CollectionHost: ListHosting {
         // feedback sequences and correction revisions all start over.
         if batch.replacesTree { reset() }
         if batchDepth == 0 {
+            #if os(macOS)
+            batchShifted = false
+            #endif
             #if os(iOS) || os(tvOS)
             batchLeaving = presenter.map { Set($0.leaving.keys) } ?? []
             #endif
@@ -680,6 +660,9 @@ final class CollectionHost: ListHosting {
                     correcting = true
                     shift(view, by: delta, extent: entry.snapshot.extent, from: entry.batchStart)
                     correcting = false
+                    #if os(macOS)
+                    if abs(delta) >= port.portMain { batchShifted = true }
+                    #endif
                 }
                 #if os(macOS)
                 if !covers(view) { shiftedUncovered.insert(view) }

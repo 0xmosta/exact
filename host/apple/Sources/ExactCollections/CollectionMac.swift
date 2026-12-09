@@ -464,6 +464,56 @@ extension CollectionHost {
         guard let node = presenter?.views[id], !node.isHiddenOrHasHiddenAncestor else { return nil }
         return Double(horizontal ? node.layoutBounds.width : node.layoutBounds.height)
     }
+    /// After the reader's last move outside a live scroll, its scroll is
+    /// taken to have ended, as the web glue's `QUIET` after its last `scroll`.
+    static let quiet = 0.3
+    /// The reader moved `id`'s port outside a live scroll (a wheel's notch, a
+    /// key's step, momentum AppKit carries on past a live scroll's end: any
+    /// move the host did not make): its scroll is under way until `quiet`
+    /// after the last, and the report that follows says when it ended. A live
+    /// scroll ends with its own notification.
+    func readerMoved(_ id: UInt32) {
+        guard let entry = entries[id], let scroll = presenter?.views[id]?.scroll, KnobDrag.of(scroll)?.live != true else { return }
+        entry.movedAt = ProcessInfo.processInfo.systemUptime
+        if !entry.quietDue { entry.quietDue = true; checkQuiet(id, after: Self.quiet) }
+    }
+    private func checkQuiet(_ id: UInt32, after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, let entry = entries[id], entry.quietDue else { return }
+            let left = entry.movedAt + Self.quiet - ProcessInfo.processInfo.systemUptime
+            if left > 0 { checkQuiet(id, after: left) } else {
+                entry.quietDue = false
+                if let scroll = presenter?.views[id]?.scroll, KnobDrag.of(scroll)?.live != true { rested(id) }
+                changed(id)
+            }
+        }
+    }
+    /// Whether `id` has an unconsumed relative anchor shift eligible to run
+    /// ahead of `TableFeed.sync` for a uniform keyed index shift.
+    func hasPendingShift(_ id: UInt32) -> Bool {
+        guard batchDepth > 0, let entry = entries[id],
+              let correction = entry.snapshot.correction, correction.from != nil,
+              !(entry.snapshot.atEnd && !entry.snapshot.underWay && (entry.snapshot.count > 0 || !entry.snapshot.fixed.isEmpty)),
+              let port = geometry(id) else { return false }
+        if let insets = entry.batchInsets, let nowInsets = batchPortInsets(id), insets != nowInsets { return false }
+        let dimensions = [port.portCross, port.portMain, port.cross]
+        if let previous = entry.port, previous != dimensions { return false }
+        return true
+    }
+    /// Apply a pending relative anchor shift before `TableFeed.sync` updates
+    /// its `NSTableView`, so the table's visible rect already matches the shifted
+    /// rows instead of tearing down and recreating cells at the pre-shift offset.
+    @discardableResult
+    func preShift(_ id: UInt32) -> Bool {
+        guard hasPendingShift(id), let entry = entries[id],
+              let correction = entry.snapshot.correction,
+              let delta = entry.cursor.takeShift(revision: entry.snapshot.revision, correction, jumpedBefore: entry.cursor.jumpedAt) else { return false }
+        correcting = true
+        shift(id, by: delta, extent: entry.snapshot.extent, from: entry.batchStart)
+        correcting = false
+        if delta != 0 { batchShifted = true }
+        return delta != 0
+    }
     /// An anchor's correction (`CollectionCursor.takeShift`): the offset
     /// moves by `delta` with the rows that moved, from `start` (where the
     /// batch began, before the clip view clamped to a document that shrank

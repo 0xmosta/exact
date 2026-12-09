@@ -339,7 +339,7 @@ extension StagePlan {
     }
     /// Collect every destroyed node ID referenced by a non-destroy op, across
     /// typed fields and adapter payloads (`flight.from`, drag targets/clips, etc.).
-    private static func collectDestroyedReferences(in op: BatchOp, destroyed: Set<UInt32>, into out: inout Set<UInt32>) {
+    static func collectDestroyedReferences(in op: BatchOp, destroyed: Set<UInt32>, into out: inout Set<UInt32>) {
         guard !destroyed.isEmpty else { return }
         func mark(_ id: UInt32?) { if let id, destroyed.contains(id) { out.insert(id) } }
         func markAll(_ ids: [UInt32]?) {

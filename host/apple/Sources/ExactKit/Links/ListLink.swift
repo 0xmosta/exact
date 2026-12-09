@@ -99,6 +99,12 @@ package protocol ListHosting: AnyObject {
     func observeKnobDrags()
     func limitPrepared()
     func heard(_ event: NSEvent)
+    /// Whether the most recent outermost batch applied a relative anchor shift.
+    var batchShifted: Bool { get }
+    /// Whether `id` has a pending relative anchor shift eligible for `preShift`.
+    func hasPendingShift(_ id: UInt32) -> Bool
+    /// Apply a pending relative anchor shift before `TableFeed.sync` lays out its table.
+    @discardableResult func preShift(_ id: UInt32) -> Bool
     #endif
 }
 
@@ -116,6 +122,10 @@ extension ListHosting {
     #if os(iOS) || os(tvOS)
     package func portMoved(_ id: UInt32, since mark: ListPortMark) { portMoved(id, since: mark, at: nil) }
     package func invalidatePresent(_ batch: Batch) {}
+    #else
+    package var batchShifted: Bool { false }
+    package func hasPendingShift(_ id: UInt32) -> Bool { false }
+    @discardableResult package func preShift(_ id: UInt32) -> Bool { false }
     #endif
 }
 

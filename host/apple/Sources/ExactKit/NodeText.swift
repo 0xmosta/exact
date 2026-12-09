@@ -290,6 +290,7 @@ extension NodeView {
         textRasterNamespace = nil
         #if os(macOS)
         textRasterPending = false
+        presenter?.textWorkOwed.insert(id)
         if hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #else
         presenter?.requestTextPublication()
@@ -569,7 +570,9 @@ extension Presenter {
         let namespace = session?.text.namespace
         guard namespace != textNamespace else { return }
         textNamespace = namespace
-        #if !os(macOS)
+        #if os(macOS)
+        textWorkNeedsScan = true
+        #else
         textRasters.invalidatePreraster()
         #endif
         func drawAgain(_ node: NodeView) {

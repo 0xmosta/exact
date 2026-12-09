@@ -170,6 +170,13 @@ extension Presenter {
             // Emptying or settling the pump cancels its queued turn, but
             // fresh work in this same frame still shares the slice allowance.
         }
+        /// Record a heavy frame (such as a collection rebase shift) so the next
+        /// overscan slice waits for the following display refresh instead of
+        /// stacking onto the same run-loop turn.
+        mutating func deferPostSync(at time: TimeInterval) {
+            queued = nil
+            lastPostSyncSlice = time
+        }
     }
 
     /// Charge the report (decode, layout and apply) to the

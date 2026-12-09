@@ -114,7 +114,7 @@ extension Presenter {
             drags.reset()
             videoVisibility?.reset()
             selection.reset()
-            visibleText.removeAll(); textNamespace = nil
+            visibleText.removeAll(); textWorkOwed.removeAll(); textWorkNeedsScan = false; textNamespace = nil
             textViewportIndex = nil
             stopPump()
             listTravel.removeAll()

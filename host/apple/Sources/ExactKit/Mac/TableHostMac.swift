@@ -321,6 +321,11 @@ package final class TableHost {
     /// `state.tables` (the agent): each list that is a table.
     var summary: [[String: Any]] { feeds.values.sorted { $0.id < $1.id }.map(\.summary) }
 
+    /// Whether any active native table feed currently holds row wrapper `id`.
+    func holdsRow(_ id: UInt32) -> Bool {
+        guard !feeds.isEmpty else { return false }
+        return feeds.values.contains { $0.holdsRowID(id) }
+    }
     /// After a batch's ops (`Presenter.apply`).
     func sync(_ batch: Batch) {
         for op in batch.ops where op.op == .collections {
