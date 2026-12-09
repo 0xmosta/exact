@@ -104,7 +104,7 @@ On the web, an `exact-map` with `position="static"` places its surface against t
 | `@exact/camera` | A viewfinder and photo capture, and a photo or video from the system camera. |
 | `@exact/media-capture` | Camera and microphone streams (`getUserMedia`), which the camera and recording modules share. |
 | `@exact/recording` | Camera and microphone streams recorded to files, and audio levels. Its `<audio-waveform>` view draws a track's level as bars: each bar's height shows the level in dBFS on a scale from 50 dB below full scale to full scale, and the bars scroll by one bar every 50 ms of the session's time. |
-| `@exact/photos` | The person's photo library: read photos, read what changed since a token (`photoChanges`), and add new photos and movies. |
+| `@exact/photos` | The person's photo library: read photos (`PhotoAsset`, including optional `location: PhotoLocation` from `PHAsset.location` on Apple and EXIF GPS under `ACCESS_MEDIA_LOCATION` on Android), read what changed since a token (`photoChanges`), and add new photos and movies. |
 | `@exact/speech-recognition` | Speech to text from the microphone, a stream, or a file. |
 | `@exact/speech-synthesis` | Text spoken aloud. |
 
