@@ -597,8 +597,10 @@ final class FrameHealthCardView: UIView {
         }
     }
     var scale: CGFloat = 1 { didSet { if scale != oldValue { setNeedsDisplay(); updateAccessibility(); updatePlots() } } }
-    /// The charts, fed by each frame while the card reads
-    private(set) lazy var chart = FrameHealthChart(in: content.layer)
+    /// The charts, fed by each frame while the card reads. Mounted on the card's own layer above
+    /// `content` (the plots stay well inside the card's rounded corners), so gliding chart updates
+    /// never invalidate `content`'s rounded-corner clip pass.
+    private(set) lazy var chart = FrameHealthChart(in: layer)
     /// The chart filling the chart area after a tap: 0 frame rate, 1 frame time
     private(set) var expanded: Int?
     private(set) var drag: FrameHealthCardFace.Drag?
@@ -688,8 +690,12 @@ final class FrameHealthCardView: UIView {
         content.frame = bounds
         for band in bands {
             let span = band.band.span
+            let wasHidden = band.isHidden
             band.isHidden = minimized && band.band != .header
-            band.frame = view(CGRect(x: 0, y: span.lowerBound, width: layout.width, height: span.upperBound - span.lowerBound))
+            let next = view(CGRect(x: 0, y: span.lowerBound, width: layout.width, height: span.upperBound - span.lowerBound))
+            let resized = band.frame.size != next.size
+            band.frame = next
+            if !band.isHidden && (wasHidden || resized) { band.requestDisplay() }
         }
         detailsScroll.isHidden = minimized || !state.showsDetails
         // UIKit lays the card out again when it moves, with its corners already for where it is; the bands beside a
@@ -772,10 +778,10 @@ final class FrameHealthCardView: UIView {
     /// Where Share is drawn, for the share sheet's popover
     var shareFrame: CGRect { view(layout.share) }
 
-    // Pass redraws to the face's bands, since the card's own layer draws nothing; each draws only when what it shows
-    // changed. A view that draws nothing of its own ignores `setNeedsDisplay()`, so the layers are asked directly
+    // Pass redraws only to visible bands whose subject changed, since the card's own layer draws
+    // nothing; unchanged bands stay clean and avoid redundant `display()` calls and CA commits.
     override func setNeedsDisplay() {
-        bands.forEach { $0.layer.setNeedsDisplay() }
+        for band in bands where !band.isHidden { band.requestDisplay() }
     }
 
     /// Lay out and draw now what needs it: the face, Details and the plots.
@@ -786,7 +792,7 @@ final class FrameHealthCardView: UIView {
         chart.drawNow()
     }
     override func setNeedsDisplay(_ rect: CGRect) {
-        for band in bands where band.frame.intersects(rect) { band.layer.setNeedsDisplay() }
+        for band in bands where !band.isHidden && band.frame.intersects(rect) { band.requestDisplay() }
     }
 
     /// A view of the card's that renders its picture as an image, which Core Animation commits in the update that asks
@@ -810,6 +816,14 @@ final class FrameHealthCardView: UIView {
         var subject: String? { nil }
         /// The subject last drawn, with the scale and size it was drawn at
         fileprivate var drawn: String?
+
+        /// Ask Core Animation to display this layer only if its subject, size or scale changed.
+        func requestDisplay() {
+            let scale = traitCollection.displayScale
+            if scale > 0, let subject = subject.map({ "\(scale) \(bounds.size) \($0)" }),
+               subject == drawn, layer.contents != nil { return }
+            layer.setNeedsDisplay()
+        }
 
         final class Picture: CALayer {
             override func display() {

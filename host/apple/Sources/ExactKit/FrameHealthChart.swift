@@ -5,16 +5,17 @@ import QuartzCore
 /// plots a moving average over the last half second, and the frame-time chart each frame's own frame
 /// time and work, or, measuring the screen, the main thread's long spells of work (§7.4), kept as 30
 /// seconds of tenth-of-a-second columns. Each plot's gridlines and lines are one layer, wider than the
-/// plot by five seconds of axis, whose opaque tiles, about a second of axis each, render themselves as
-/// images. The frame hooks only store each frame; `present()`, after them, moves the layers left by
-/// whole device pixels, and draws the tiles frames changed once a column has ended since they were
-/// drawn, so at most ten times a second. As a layer nears the end of its reach, its tiles' pictures
-/// move left by whole tiles, and only the tiles that come in are drawn: the plots scroll rather than
-/// draw again, which keeps the card's work in the app's frames small (LLP 1079.000 §7.4). While the card
-/// follows the time, the layers move with it between frames too, until 30 seconds pass without one;
-/// measuring the screen, they glide, Core Animation moving them at the rate iOS chooses.
-/// Held, as the card pauses, the layers keep the picture they showed, and the charts take no frames, so the paused span
-/// is a gap.
+/// plot by five seconds of axis, whose opaque tiles, about four seconds of axis each, render themselves
+/// as independent images. The frame hooks only store each frame; `present()`, after them, moves the
+/// layers left by whole device pixels, and draws the tiles frames changed once a column has ended
+/// (or once half a second has ended while gliding). As a layer nears the end of its reach, its tiles'
+/// pictures move left by whole tiles, and only the tiles that come in are drawn: the plots scroll
+/// rather than draw again, keeping both CPU drawing and render-server layer count small (LLP 1079.000
+/// §7.4). While the card follows the time, the layers move with it between frames too, until 30 seconds
+/// pass without one; measuring the screen, they glide via Core Animation at a low frame rate (10 Hz,
+/// about one column per step) so the card neither triggers app updates nor contends with a 60/120 Hz
+/// GPU canvas on every refresh. Held, as the card pauses, the layers keep the picture they showed, and
+/// the charts take no frames, so the paused span is a gap.
 /// Shared by iOS and macOS.
 final class FrameHealthChart {
     /// A tenth of a second of frames.
@@ -98,8 +99,12 @@ final class FrameHealthChart {
             }
         }
     }
-    /// Each tile is about a second of axis
-    private static let tileSeconds = 1.0
+    /// Each tile is about four seconds of axis, keeping layer count low over live GPU canvases while
+    /// advancing one whole tile every four seconds.
+    private static let tileSeconds = 4.0
+    /// Tenth-of-a-second columns batched per live repaint while gliding (0.5 s, matching the card's
+    /// figure reads), reducing render-server texture uploads without losing per-column resolution.
+    private static let glideRepaintColumns: Int64 = 5
     private let windows = [CALayer(), CALayer()], lines = [Lines(), Lines()]
     /// Runs each plot's drawing, which Core Animation asks for as it commits, so the card can count it as its own work
     var drawing: ((() -> Void) -> Void)?
@@ -118,6 +123,7 @@ final class FrameHealthChart {
         for (index, (window, layer)) in zip(windows, lines).enumerated() {
             window.actions = still
             window.masksToBounds = true
+            window.isOpaque = true
             window.isHidden = true
             layer.actions = still
             layer.anchorPoint = .zero
@@ -313,6 +319,10 @@ final class FrameHealthChart {
             let animation = CABasicAnimation(keyPath: "position.x")
             (animation.fromValue, animation.toValue, animation.duration) = (x(now), x(end), end - now)
             animation.timingFunction = CAMediaTimingFunction(name: .linear)
+            // A 30-second plot travels ~8.5 pt/s (~25 device px/s at 3x); 10 Hz steps by about one
+            // tenth-of-a-second column and keeps Core Animation from compositing the card on every
+            // 60/120 Hz refresh over a full-window GPU surface.
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 12, preferred: 10)
             layer.position.x = x(end)
             layer.add(animation, forKey: Self.glide)
             gliding = true
@@ -395,13 +405,22 @@ final class FrameHealthChart {
         return changed
     }
 
-    /// Gliding, the layers move on their own: draw the tiles frames changed once a column has ended since they were
-    /// drawn, or at `flush`, and move the pictures back once a layer nears the end of its reach, or when they stand still.
+    /// Whether `chart` has glided at least one whole tile past its base, ready to shift left.
+    private func needsAdvance(_ chart: Int, at now: Double) -> Bool {
+        let r = rate(chart)
+        let step = r > 0 ? max(Self.reach - 1, Double(tiling(chart).width) / Double(r)) : Self.reach - 1
+        return now - bases[chart] >= step
+    }
+
+    /// Gliding, the layers move on their own: draw the tiles frames changed once half a second of
+    /// columns has ended since they were drawn, or at `flush`, and move the pictures back once the
+    /// layers have glided a whole tile past their base, or when they stand still.
     private func presentGliding(flush: Bool) -> Bool {
         let now = CACurrentMediaTime()
         head = max(head, now)
-        if latest > 0, !gliding || plots.keys.contains(where: { now - bases[$0] >= Self.reach - 1 }) { advance(); return true }
-        guard pending, flush || Self.index(latest) > drawnThrough else { return false }
+        if latest > 0, !gliding || plots.keys.allSatisfy({ needsAdvance($0, at: now) })
+            || plots.keys.contains(where: { now - bases[$0] >= Self.reach - 0.5 }) { advance(); return true }
+        guard pending, flush || Self.index(latest) >= drawnThrough + Self.glideRepaintColumns else { return false }
         takeChanges()
         for (chart, _) in plots { paintLater(chart) }
         return true
@@ -422,7 +441,12 @@ final class FrameHealthChart {
         guard !same else { return }
         (plots, self.scale, self.palette) = (next, scale, palette)
         for chart in 0..<2 {
-            guard let plot = plots[chart] else { windows[chart].isHidden = true; continue }
+            guard let plot = plots[chart] else {
+                windows[chart].isHidden = true
+                lines[chart].removeAnimation(forKey: Self.glide)
+                lines[chart].tile(0, width: 0)
+                continue
+            }
             let width = plot.right - plot.left, top = plot.top - 8
             windows[chart].isHidden = false
             windows[chart].frame = CGRect(x: plot.left * scale, y: top * scale, width: width * scale, height: (plot.bottom + 1 - top) * scale)
@@ -484,7 +508,7 @@ final class FrameHealthChart {
         if glides, !held { head = max(head, CACurrentMediaTime()) }
         for (chart, _) in plots {
             let (width, count) = tiling(chart), tiles = lines[chart].tiles
-            let moved = Int(min(CGFloat(count), (CGFloat(head - bases[chart]) * rate(chart) / CGFloat(width)).rounded(.down)))
+            let moved = Int(min(CGFloat(count), (CGFloat(head - bases[chart]) * rate(chart) / CGFloat(width) + 1e-4).rounded(.down)))
             guard moved > 0 else { continue }
             guard !whole[chart], moved < count, tiles.count == count else {
                 (bases[chart], whole[chart], repaint[chart]) = (head, true, [])
@@ -532,13 +556,10 @@ final class FrameHealthChart {
             all = true
         }
         let height = Int((layer.bounds.height * pixel).rounded(.up))
-        // Each run of tiles is one picture, which its tiles show a part of each
-        for run in (all ? IndexSet(integersIn: 0..<count) : repaint[chart]).rangeView where run.lowerBound < count {
-            let run = run.lowerBound..<min(run.upperBound, count)
-            guard let image = image(chart, from: run.lowerBound * width, width: run.count * width, height: height, scale: pixel) else { continue }
-            for index in run {
-                layer.tiles[index].contents = image.cropping(to: CGRect(x: (index - run.lowerBound) * width, y: 0, width: width, height: height))
-            }
+        // Each tile owns its own exact-size image so old tiles free their backing store as they
+        // scroll off without pinning an earlier multi-tile bitmap.
+        for index in all ? IndexSet(integersIn: 0..<count) : repaint[chart] where index < count {
+            layer.tiles[index].contents = image(chart, from: index * width, width: width, height: height, scale: pixel)
         }
         (whole[chart], repaint[chart]) = (false, [])
     }
