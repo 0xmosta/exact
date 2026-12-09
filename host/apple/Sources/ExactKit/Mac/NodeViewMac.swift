@@ -1470,17 +1470,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         return true
     }
     package override func rightMouseDown(with event: NSEvent) {
-        // DOM's order on a Mac: the secondary button's `pointerdown`, then
-        // the `contextmenu` at its point, on the button's down (studio diary R22).
-        // A canvas that wants input takes the pointer as well; the node's
-        // own `contextmenu` still runs (review b5-b 2), and then no system
-        // menu opens.
-        pointerPressed(event)
-        let endKeeping = keepingFocus(for: event)
-        defer { endKeeping() }
-        let canvas = canvasInput?.pointer(event, phase: "down") == true
-        if inlineContextMenu(event) || dispatchContextMenu(at: convert(event.locationInWindow, from: nil), sample: pointerSample(event), click: event) { return }
-        if !canvas, !bubbleContextMenu(event) { super.rightMouseDown(with: event) }
+        handleRightMouseDown(with: event) { super.rightMouseDown(with: $0) }
     }
     package override func scrollWheel(with event: NSEvent) {
         // A canvas that wants input scrolls itself; the nodes' `wheel` is

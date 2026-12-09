@@ -708,6 +708,10 @@ package final class Presenter {
     /// The last wheel or magnify event and whether a `wheel` handler
     /// prevented it: every view it passes up asks once (MouseEventsMac.swift).
     var lastWheel: (NSEvent, Bool)?
+    /// The secondary click whose authored `contextmenu` ran without calling
+    /// `preventDefault()` on a node with no `contextPopover`: passing views
+    /// skip authored `contextmenu` and expose their own menus (MouseEventsMac.swift).
+    weak var unpreventedContextEvent: NSEvent?
     /// A `key` handler called `stopPropagation()` (`keyDown(at:_:)`, KeyEvents.swift).
     var propagationStopped = false
     /// The ⌘ chord that last ended a composition (`endComposition`, KeyEvents.swift).

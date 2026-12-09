@@ -23,10 +23,10 @@ extension Presenter {
             if handled { contextmenu(node.id, line: sample.line) }
             let prevented = defaultPrevented
             defaultPrevented = false
-            if prevented { return true }
-            guard let node = nodeRef.wrappedValue else { return handled }
+            // `preventDefault()` suppresses only the system menu; a named `contextPopover` still opens unless inert.
+            guard let node = nodeRef.wrappedValue, views[node.id] === node, !node.inert else { return handled || prevented }
             let opened = ExactEnv.agentPaints ? menus.agentContext(node) : menus.context.showKeyboard(node, at: point)
-            return opened || handled
+            return opened || handled || prevented
         }
         return false
     }

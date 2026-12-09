@@ -1098,9 +1098,9 @@ final class TextSelectionMacTests: XCTestCase {
     /// word, the one a double click selects, before the text menu opens for
     /// it, as Chrome and an `NSTextView` do on a Mac; inside the selection
     /// it keeps it. Unselectable text keeps what is selected and opens
-    /// nothing, and an authored `contextmenu` on the text or above it runs
-    /// instead and selects nothing, as in Chrome (the web host prevents the
-    /// browser's menu, and Chrome selects only for its own).
+    /// nothing, and an authored `contextmenu` on the text or above it that
+    /// calls `preventDefault()` runs instead and selects nothing, as in Chrome
+    /// (Chrome selects only for its own menu).
     func testASecondaryClickSelectsTheWordUnderItThenOpensTheTextMenu() throws {
         try XCTSkipIf(ExactEnv.agentMode, "the agent opens no native menu")
         let p = fixture(measured: true)
@@ -1108,7 +1108,7 @@ final class TextSelectionMacTests: XCTestCase {
         var heard: [String] = []
         p.onSelectionChange = { id, text, start, end, _ in heard.append("\(id) \(start)-\(end):\(text)") }
         var authored: [UInt32] = []
-        p.onClipboard = { id, kind, _ in if kind == 10 { authored.append(id) } }
+        p.onClipboard = { id, kind, _ in if kind == 10 { p.defaultPrevented = true; authored.append(id) } }
         var menus: [(titles: [String], copy: Bool, heard: String?)] = []
         let center = NotificationCenter.default
         let observer = center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in

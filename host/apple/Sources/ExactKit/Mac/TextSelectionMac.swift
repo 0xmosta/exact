@@ -1220,8 +1220,10 @@ package final class TextSelection {
 /// the agent's click.
 extension NodeView: NSServicesMenuRequestor {
     package override func menu(for event: NSEvent) -> NSMenu? {
-        guard isParagraph, let selection = presenter?.selection, !contextMenuAuthored,
-              inlineContextTarget(at: local(event.locationInWindow)) == nil else { return super.menu(for: event) }
+        let passThrough = presenter?.unpreventedContextEvent === event
+        if !passThrough, !Self.keyboardMenuRequest,
+           contextMenuAuthored || inlineContextTarget(at: local(event.locationInWindow)) != nil { return nil }
+        guard isParagraph, let selection = presenter?.selection else { return super.menu(for: event) }
         if !Self.keyboardMenuRequest, event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
            !selection.secondaryClick(self, event: event, answered: {
                // The reader's worker placed the click: its menu opens on the

@@ -210,7 +210,7 @@ final class ContextMenuMacTests: XCTestCase {
         ]))
         try XCTUnwrap(windows.last).orderFrontRegardless()
         var heard: [UInt32] = [], pressed: [UInt32] = []
-        p.onClipboard = { id, kind, _ in if kind == 10 { heard.append(id) } }
+        p.onClipboard = { id, kind, _ in if kind == 10 { p.defaultPrevented = true; heard.append(id) } }
         p.onPress = { pressed.append($0) }
         for request: [String: Any] in [["id": NSNumber(value: 81), "contextmenu": true], ["id": NSNumber(value: 81), "modifiers": "Control"]] {
             let reply = agent.tap(request)
@@ -1114,6 +1114,7 @@ final class ContextMenuMacTests: XCTestCase {
         var heard: [String] = [], sample: [String] = []
         p.onClipboard = { id, kind, line in
             guard kind == 10 else { return }
+            p.defaultPrevented = true
             heard.append("contextmenu \(id)")
             sample = line.components(separatedBy: ",")
         }

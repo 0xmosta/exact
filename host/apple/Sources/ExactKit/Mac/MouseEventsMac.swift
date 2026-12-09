@@ -360,22 +360,84 @@ extension NodeView {
         }
     }
 
+    /// DOM's order on a Mac: the secondary button's `pointerdown`, then the
+    /// `contextmenu` at its point, on the button's down (studio diary R22).
+    /// A canvas that wants input takes the pointer as well; the node's own
+    /// `contextmenu` still runs (review b5-b 2), and then no system menu opens.
+    /// An action that did not call `preventDefault()` on a node with no
+    /// `contextPopover` leaves the click to the view's or responders' menu
+    /// without firing any ancestor's authored `contextmenu` (LLP 1021 §5.1).
+    func handleRightMouseDown(with event: NSEvent, forward: (NSEvent) -> Void) {
+        if presenter?.unpreventedContextEvent === event {
+            forward(event)
+            return
+        }
+        pointerPressed(event)
+        let endKeeping = keepingFocus(for: event)
+        defer { endKeeping() }
+        let canvas = canvasInput?.pointer(event, phase: "down") == true
+        if inlineContextMenu(event) { return }
+        if presenter?.unpreventedContextEvent !== event,
+           dispatchContextMenu(at: convert(event.locationInWindow, from: nil), sample: pointerSample(event), click: event) { return }
+        if presenter?.unpreventedContextEvent === event {
+            defer { if presenter?.unpreventedContextEvent === event { presenter?.unpreventedContextEvent = nil } }
+            if !canvas { passUnpreventedContextClick(event, forward: forward) }
+            return
+        }
+        guard !canvas else { return }
+        if bubbleContextMenu(event) { return }
+        if presenter?.unpreventedContextEvent === event {
+            defer { if presenter?.unpreventedContextEvent === event { presenter?.unpreventedContextEvent = nil } }
+            passUnpreventedContextClick(event, forward: forward)
+            return
+        }
+        forward(event)
+    }
+
+    /// Offer an unprevented secondary click to views strictly below `self`
+    /// whose `menu(for:)` waited on an ancestor's `contextmenu`, then fall
+    /// through to `self` and the responder chain.
+    private func passUnpreventedContextClick(_ event: NSEvent, forward: (NSEvent) -> Void) {
+        if let content = window?.contentView,
+           let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
+           hit !== self, hit.isDescendant(of: self) {
+            var current: NSView? = hit
+            while let view = current, view !== self {
+                if !(view is NSControl), let menu = view.menu(for: event) {
+                    NSMenu.popUpContextMenu(menu, with: event, for: view)
+                    return
+                }
+                current = view.superview
+            }
+        }
+        forward(event)
+    }
+
     /// Whether its own `contextmenu` or `contextPopover` answers a context request.
     var answersContextMenu: Bool { handlers.contains("contextmenu") || props["contextPopover"]?.isEmpty == false }
 
     /// The context action runs before the menu is read, for pointer and
     /// keyboard alike. A context action cannot leak its preventDefault to
     /// another input; keydown cancellation was handled before this default.
+    /// On a secondary click (`click != nil`), an action that did not call
+    /// `preventDefault()` on a node with no `contextPopover` leaves the click
+    /// to the view's or responders' menu (LLP 1021 §5.1).
     func dispatchContextMenu(at point: NSPoint, sample: PointerSample, bubbled: Bool = false, click: NSEvent? = nil) -> Bool {
         guard let presenter, presenter.views[id] === self, !formDisabled, !(bubbled ? authoredInert : inert) else { return false }
-        let action = handlers.contains("contextmenu"), menu = props["contextPopover"]?.isEmpty == false
+        let action = handlers.contains("contextmenu"), hadMenu = props["contextPopover"]?.isEmpty == false
+        guard action || hadMenu else { return false }
         let outer = presenter.defaultPrevented
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
         if action { presenter.mouseEvent(id, 10, sample.line(primary: false)) }
+        let prevented = presenter.defaultPrevented
+        let menu = presenter.views[id] === self && props["contextPopover"]?.isEmpty == false
         // In the browser this ancestor's popover opens behind the modal, inert.
         if menu, !inert { presenter.menus.context(self, at: point, click: click) }
-        return action || menu
+        guard click != nil else { return true }
+        if prevented || menu { return true }
+        presenter.unpreventedContextEvent = click
+        return false
     }
 
     /// AppKit keeps the ordinary responder chain; only a lifted view's
@@ -386,9 +448,11 @@ extension NodeView {
         guard let presenter, let parent = presenter.pointerParent(of: self), parent !== superview else { return false }
         var next: NSView? = parent
         while let view = next {
-            if let node = view as? NodeView,
-               node.dispatchContextMenu(at: node.convert(Self.point(event, in: node.window), from: nil),
-                                        sample: node.pointerSample(event), bubbled: true, click: event) { return true }
+            if let node = view as? NodeView {
+                if node.dispatchContextMenu(at: node.convert(Self.point(event, in: node.window), from: nil),
+                                            sample: node.pointerSample(event), bubbled: true, click: event) { return true }
+                if presenter.unpreventedContextEvent === event { return false }
+            }
             next = presenter.pointerParent(of: view)
         }
         return presenter.declaredParent(of: self) != nil
@@ -486,12 +550,20 @@ extension NodeView {
     /// (this view's space), as `dispatchContextMenu` sends a node's.
     private func dispatchInlineContextMenu(_ run: InlineText, at point: NSPoint, sample: PointerSample, click: NSEvent? = nil) -> Bool {
         guard let presenter, presenter.views[id] === self, inlineAnswersContextMenu(run.id) else { return false }
+        let action = run.handlers.contains("contextmenu"), hadMenu = run.props["contextPopover"]?.isEmpty == false
+        guard action || hadMenu else { return false }
         let outer = presenter.defaultPrevented
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
-        if run.handlers.contains("contextmenu") { presenter.mouseEvent(run.id, 10, sample.line(primary: false)) }
-        if run.props["contextPopover"]?.isEmpty == false { presenter.menus.context(self, at: point, run: run.id, click: click) }
-        return true
+        if action { presenter.mouseEvent(run.id, 10, sample.line(primary: false)) }
+        let prevented = presenter.defaultPrevented
+        let menu = presenter.views[id] === self && !presenter.inlineInert(run.id)
+            && presenter.inlineText(run.id)?.props["contextPopover"]?.isEmpty == false
+        if menu { presenter.menus.context(self, at: point, run: run.id, click: click) }
+        guard click != nil else { return true }
+        if prevented || menu { return true }
+        presenter.unpreventedContextEvent = click
+        return false
     }
 
     // Any button holds the pointer, as in a browser (review b5-b 1): the
