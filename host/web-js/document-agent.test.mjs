@@ -30,6 +30,35 @@ test('a kept page is shared across primary inputs unless the plan reads one', as
   }
 });
 
+test('viewport-varying pages name legacy Viewport-Width in Vary and not Accept-CH', async () => {
+  const { pageServer } = await import('./render.mjs');
+  for (const readsViewport of [false, true]) {
+    const seenWidths = [];
+    const page = pageServer('/unused', { begin: async (location, viewport) => {
+      seenWidths.push(viewport.width);
+      return {
+        policy: 'cached', readsViewport, readsInput: false, canSetStatus: false, head: '<!doctype html>',
+        finish: async () => ({ html: `w=${viewport.width}`, rest: `w=${viewport.width}`, status: 200, policy: 'cached', failed: [], refused: [], location }),
+      };
+    } }, () => {});
+    const buffered = await page('/', name => name === 'viewport-width' ? '500' : undefined);
+    const streamed = await page('/', name => name === 'sec-fetch-dest' ? 'document' : name === 'viewport-width' ? '1200' : undefined);
+    const varyOf = res => res.headers.vary.split(', ');
+    if (readsViewport) {
+      expect(seenWidths).toEqual([500, 1200]);
+      expect(varyOf(buffered)).toContain('Sec-CH-Viewport-Width');
+      expect(varyOf(buffered)).toContain('Viewport-Width');
+      expect(varyOf(streamed)).toContain('Viewport-Width');
+      expect(buffered.headers['accept-ch'].split(', ')).toContain('Sec-CH-Viewport-Width');
+      expect(buffered.headers['accept-ch'].split(', ')).not.toContain('Viewport-Width');
+    } else {
+      expect(varyOf(buffered)).toEqual(['Accept-Encoding']);
+      expect(varyOf(streamed)).toEqual(['Accept-Encoding']);
+      expect(buffered.headers['accept-ch']).toBeUndefined();
+    }
+  }
+});
+
 // The first root hears keys with nothing focused, so its `key` handler makes it no Tab stop (docs/contract-grammar.md,
 // "Keys"): a click on the page's text leaves the focus on `<body>`, and Tab moves on from the click.
 test('a click on the text of a root that hears keys leaves the focus, and Tab moves on from the click', async () => {

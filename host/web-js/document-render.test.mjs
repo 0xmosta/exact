@@ -1488,12 +1488,13 @@ component App
 `, async (_, html, dist) => {
     const { pageServer } = await import('./render.mjs');
     const page = pageServer(dist, undefined, () => {});
-    const at = async headers => { const r = await page('/', name => headers[name]); return [/>(\w+ (?:fine|coarse) \w+)</.exec(Buffer.from(r.body).toString())?.[1], r.headers['accept-ch']?.includes('Sec-CH-Viewport-Width')]; };
+    const at = async headers => { const r = await page('/', name => headers[name]); return [/>(\w+ (?:fine|coarse) \w+)</.exec(Buffer.from(r.body).toString())?.[1], r.headers['accept-ch']?.includes('Sec-CH-Viewport-Width') && !r.headers['accept-ch']?.split(', ').includes('Viewport-Width') && r.headers.vary?.split(', ').includes('Viewport-Width')]; };
     const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15';
     const phone = 'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36';
     expect(await at({ 'user-agent': mac })).toEqual(['wide fine hover', true]);
     expect(await at({ 'user-agent': phone, 'sec-ch-ua-mobile': '?1' })).toEqual(['narrow coarse none', true]);
     expect(await at({ 'user-agent': mac, 'sec-ch-viewport-width': '500' })).toEqual(['narrow fine hover', true]);
+    expect(await at({ 'user-agent': mac, 'viewport-width': '500' })).toEqual(['narrow fine hover', true]);
     expect(await at({})).toEqual(['narrow fine hover', true]);
   });
 }, 60000);
