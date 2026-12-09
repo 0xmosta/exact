@@ -314,7 +314,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         if (movedOffset || moved), !deferVisibleTextPaint, let p = presenter {
             p.paintVisibleText()
         }
-        textPending = true
+        if let p = presenter, !p.textViews.isEmpty { textPending = true }
         schedule()
     }
     func requestText() { textPending = true; schedule() }
@@ -377,11 +377,18 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         }
         return rows
     }
-    /// What a slice has to build now: text a worker's slot has room for, and collections' owed rows. Text that
+    /// Whether any collection has owed rows a slice can build now: outside an open batch (`!inBatch`),
+    /// not waiting for `exact.owner` (`waitingForOwner`), and not waiting for an off-main slice in flight
+    /// (`filling?() == true`). Each wait schedules again when it ends (`endBatch`, `resumeAfterOwnerIdle`, `landed`).
+    private var collectionsOwed: Bool {
+        guard let collections = presenter?.collections else { return false }
+        return !collections.fillPending.isEmpty && !collections.waitingForOwner && !collections.inBatch && collections.filling?() != true
+    }
+    /// What a slice has to build now: text a worker's slot has room for, and collections' buildable rows. Text that
     /// waits only for a slot is scheduled again when one frees (`textSlotFreed`).
     private var owed: Bool {
         guard let p = presenter else { return false }
-        return (textPending && p.textRasters.hasRoom) || !p.collections.fillPending.isEmpty
+        return (textPending && p.textRasters.hasRoom) || collectionsOwed
     }
     /// Schedules slices (`slice(until:)`) for as long as work is owed: at the end of UIKit's UI updates of the
     /// viewport ([`UIUpdateLink`](https://developer.apple.com/documentation/uikit/uiupdatelink)), which UIKit runs
@@ -537,7 +544,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         guard let p = presenter, !p.applying else { return }
         syncScreenRefreshInterval()
         let deadline = min(clock() + sliceBudget, end)
-        if !p.collections.fillPending.isEmpty, !p.collections.waitingForOwner {
+        if collectionsOwed {
             let post = Presenter.signpostLog.signpostsEnabled ? Presenter.signposts.beginInterval("pump-collection") : nil
             let rows = HostPhases.shared.measure(.rows) { fillCollections(deadline: deadline, end: end) }
             if let post { Presenter.signposts.endInterval("pump-collection", post, "rows=\(rows)") }

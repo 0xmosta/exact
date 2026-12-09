@@ -1,6 +1,7 @@
 #if os(iOS)
 import UIKit
 import XCTest
+import ExactCore
 import ExactSurfaces
 @testable import ExactKit
 @testable import ExactImages
@@ -891,6 +892,141 @@ final class ScrollPumpIOSTests: XCTestCase {
         }
         fake.fakeDragging = false
         p.scrollPump.scrollEnded()
+    }
+
+    /// At rest, when the only owed rows wait for `exact.owner` (`waitingForOwner`) or for an off-main
+    /// fill slice in flight (`filling?() == true`), the pump neither requests continuous `UIUpdateLink`
+    /// updates nor burns empty `fillCollections` passes; ending either wait resumes scheduling at once.
+    func testPumpDoesNotRequestIdleUpdatesWhileWaitingForOwnerOrOffMainFillAndResumesOnCompletion() throws {
+        // Use a bare `Presenter` (not an unstarted `ExactSession`) so Core Animation's first draw
+        // during `waitFor` does not trigger session activation and owner jobs behind the test's back.
+        let p = Presenter()
+        defer { p.reset(); window.isHidden = true }
+        mount(p)
+        p.apply(wireBatch([
+            ["op": "create", "id": 100, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 20, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10]],
+            ["op": "children", "id": 2, "ids": [20]],
+            ["op": "children", "id": 100, "ids": [1, 2]],
+            ["op": "roots", "ids": [100]],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 200.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 2000.0],
+            ["op": "content", "id": 2, "w": 400.0, "h": 2000.0],
+            ["op": "collections", "items": [
+                ["view": 1, "revision": 1, "scrollSequence": 0, "count": 40, "totalExtent": 2000.0, "pending": true,
+                 "rows": [["view": 10, "root": 10, "epoch": 1, "index": 0, "measured": true, "size": 200.0]]],
+                ["view": 2, "revision": 1, "scrollSequence": 0, "count": 40, "totalExtent": 2000.0, "pending": true,
+                 "rows": [["view": 20, "root": 20, "epoch": 1, "index": 0, "measured": true, "size": 200.0]]],
+            ]],
+        ]))
+        window.layoutIfNeeded()
+        // Complete the initial facts reports so later slices take the off-main `onFill` path,
+        // and drain any boot text work so only collection rows are owed.
+        let host = p.listHost, pump = p.scrollPump
+        var inFlight = false
+        var offMainViews: [UInt32] = []
+        host.onFeedback = { _ in }
+        host.settle()
+        host.onFill = { view, _ in inFlight = true; offMainViews.append(view) }
+        host.filling = { inFlight }
+        host.drain = {}
+        host.fillPending = []
+        pump.slice(until: .infinity)
+        XCTAssertFalse(pump.asksForFrames)
+        XCTAssertFalse(pump.requestsUpdates)
+
+        // 1. Off-main fill in flight while another list still sits in `fillPending`:
+        // starting the first slice drops `asksForFrames`/`requestsUpdates` until `landed` finishes.
+        host.fillPending = [1, 2]
+        pump.requestFill()
+        XCTAssertTrue(pump.asksForFrames)
+        XCTAssertTrue(pump.requestsUpdates)
+        pump.slice(until: .infinity)
+        XCTAssertTrue(inFlight)
+        XCTAssertEqual(offMainViews, [1])
+        XCTAssertTrue(host.fillPending.contains(2), "list 2 still waits while list 1 builds off main")
+        XCTAssertFalse(pump.asksForFrames, "must not ask for frames while an off-main slice is in flight")
+        XCTAssertFalse(pump.requestsUpdates, "must not request UIUpdateLink continuous updates while waiting on an off-main slice")
+        let passesWhileFilling = pump.fillPasses
+        pump.slice(until: .infinity)
+        XCTAssertEqual(pump.fillPasses, passesWhileFilling, "slice skips fillCollections while filling is true")
+        XCTAssertFalse(pump.asksForFrames)
+        XCTAssertFalse(pump.requestsUpdates)
+
+        // Even a stale/early-return `landed` (e.g., list 1 removed or missing fillLimits) wakes list 2 immediately.
+        inFlight = false
+        host.landed(999, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertTrue(pump.asksForFrames, "landed must wake the pump when another list remains in fillPending")
+        XCTAssertTrue(pump.requestsUpdates)
+
+        // Finish list 1 via real `landed(1, ...)` while list 1 becomes quiet and list 2 still waits.
+        inFlight = true
+        pump.requestFill()
+        XCTAssertFalse(pump.asksForFrames)
+        inFlight = false
+        host.landed(1, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertTrue(pump.asksForFrames, "landed wakes the pump for remaining owed lists")
+        XCTAssertTrue(pump.requestsUpdates)
+
+        // 2. Waiting on `exact.owner` (`waitingForOwner`):
+        // deferring drops `asksForFrames`/`requestsUpdates`; releasing the owner resumes immediately.
+        waitFor("owner idle before deferral") { !Owner.shared.isBusy }
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Owner.shared.post {
+            entered.signal()
+            _ = release.wait(timeout: .now() + 5)
+        }
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(host.deferIfOwnerBusy())
+        XCTAssertTrue(host.waitingForOwner)
+        XCTAssertFalse(pump.asksForFrames, "must not ask for frames while waiting for exact.owner")
+        XCTAssertFalse(pump.requestsUpdates, "must not request continuous updates while waiting for exact.owner")
+        let passesWhileOwnerBusy = pump.fillPasses
+        pump.slice(until: .infinity)
+        XCTAssertEqual(pump.fillPasses, passesWhileOwnerBusy, "slice skips fillCollections while waitingForOwner")
+        XCTAssertFalse(pump.asksForFrames)
+        XCTAssertFalse(pump.requestsUpdates)
+
+        release.signal()
+        waitFor("owner idle resumes deferred collection fill and re-enables pump") {
+            !Owner.shared.isBusy && !host.waitingForOwner
+        }
+        XCTAssertTrue(pump.asksForFrames, "resumeAfterOwnerIdle wakes the pump for remaining fillPending")
+        XCTAssertTrue(pump.requestsUpdates)
+
+        // 3. If `resumeAfterOwnerIdle` runs while a batch is open (`batchDepth > 0`), `endBatch` wakes the pump.
+        let enteredBatch = DispatchSemaphore(value: 0), releaseBatch = DispatchSemaphore(value: 0)
+        Owner.shared.post {
+            enteredBatch.signal()
+            _ = releaseBatch.wait(timeout: .now() + 5)
+        }
+        XCTAssertEqual(enteredBatch.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(host.deferIfOwnerBusy())
+        XCTAssertFalse(pump.asksForFrames)
+        host.beginBatch(wireBatch([]))
+        releaseBatch.signal()
+        waitFor("owner idle clears waitingForOwner while batch is open") {
+            !Owner.shared.isBusy && !host.waitingForOwner
+        }
+        XCTAssertFalse(pump.asksForFrames, "pump stays off until the open batch ends")
+        XCTAssertFalse(pump.requestsUpdates)
+        let passesDuringBatch = pump.fillPasses
+        pump.requestFill()
+        pump.slice(until: .infinity)
+        XCTAssertEqual(pump.fillPasses, passesDuringBatch, "slice skips fillCollections while a collection batch is open")
+        XCTAssertFalse(pump.asksForFrames, "schedule does not re-enable the pump while a collection batch is open")
+        XCTAssertFalse(pump.requestsUpdates)
+        host.endBatch()
+        XCTAssertTrue(pump.asksForFrames, "endBatch wakes the pump when fillPending remains after batch close")
+        XCTAssertTrue(pump.requestsUpdates)
     }
 }
 #endif

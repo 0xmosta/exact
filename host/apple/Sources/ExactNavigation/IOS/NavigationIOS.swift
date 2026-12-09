@@ -274,22 +274,22 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
-    /// A deferred projection, a removed owner or UIKit's disagreement with the router still owes a sync, even for a
-    /// batch that only fills list rows. The coordinator terms cover `changing`'s push or pop, which is on a presented
-    /// stack, a split column or `primaryNavigation`: reading `changing` too would ask UIKit for them again.
+    private var transitionUnsettled: Bool {
+        syncing || resyncOwed || tapping != nil || presenter.modalHost.inTransition
+            || routerStacks.contains(where: routesInFlight) || restDifference != nil
+    }
+    /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
-        if heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+        heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
-            || presentedNavigations.contains(where: { $0.transitionCoordinator != nil }) { return true }
-        if nativeMove == .transition {
-            guard !syncing, !resyncOwed, tapping == nil, !presenter.modalHost.inTransition,
-                  !routerStacks.contains(where: routesInFlight), restDifference == nil else { return true }
-            // UIKit finished the projected push or restored a cancelled pop.
-            // Check once per transition, not once per row fill.
-            nativeMove = .none
-        }
-        return false
+            || presentedNavigations.contains(where: { $0.transitionCoordinator != nil })
+            || (nativeMove == .transition && transitionUnsettled)
+    }
+    /// Clears `.transition` once UIKit rests with the stacks matching the projection, so later row fills skip `restDifference`.
+    func settleNativeMove() {
+        guard nativeMove == .transition, !syncOwed else { return }
+        nativeMove = .none
     }
     /// A removed owner needs restoration even when the remaining stacks
     /// agree. A transition can finish exactly what was already projected.

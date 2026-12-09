@@ -818,7 +818,9 @@ package final class Presenter {
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
         let emptyForMenus = menus.prepareBatch(batch, languageChanged: languageChanged)
         let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
-        if stage == nil, applySnapshots(batch) || applyPresentOnly(batch, languageChanged: languageChanged) { return }
+        if stage == nil, applySnapshots(batch) { return }
+        navigation.settleNativeMove()
+        if stage == nil, applyPresentOnly(batch, languageChanged: languageChanged) { return }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin(); let schemes = ColorSchemes.begin(); defer { schemes.end() }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil

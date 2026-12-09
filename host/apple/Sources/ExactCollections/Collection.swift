@@ -233,6 +233,7 @@ final class CollectionHost: ListHosting {
     var interaction: UInt32?
     var contactEvent: AnyObject?
     var batchDepth = 0
+    var inBatch: Bool { batchDepth > 0 }
     var correcting = false
     #if os(iOS) || os(tvOS)
     /// The exits under way when the outermost batch began, the lists the
@@ -509,6 +510,7 @@ final class CollectionHost: ListHosting {
             }
         }
         batchDepth += 1
+        if batchDepth == 1, presenter?.applying != true, !fillPending.isEmpty { requestFill?() }
         #if os(iOS) || os(tvOS)
         rideOwed.formUnion(batch.rides)
         invalidateRecords(batch)
@@ -699,7 +701,7 @@ final class CollectionHost: ListHosting {
         #if os(iOS) || os(tvOS)
         if batchDepth == 1 { riding.removeAll(); batchLeaving.removeAll(); rideOwed.removeAll() }
         #endif
-        batchDepth = max(0, batchDepth - 1)
+        batchDepth = max(0, batchDepth - 1); if batchDepth == 0, !fillPending.isEmpty, !waitingForOwner, filling?() != true { requestFill?() }
     }
     /// The collection whose mounted row holds `descendant`: the nearest row
     /// wrapper at or above it names the owner, as the web host's `liveView`
@@ -1026,7 +1028,7 @@ final class CollectionHost: ListHosting {
     func landed(_ view: UInt32, at now: Double) -> Int {
         if let sent = fillSent.removeValue(forKey: view) { fillLatency[view] = now - sent }
         let added = fillStartedRows.removeValue(forKey: view).flatMap { entries[view]?.added(since: $0) } ?? 0
-        defer { if !dirty.isEmpty && !waitingForOwner { schedule() } }
+        defer { if !dirty.isEmpty && !waitingForOwner { schedule() }; if !fillPending.isEmpty && !waitingForOwner && filling?() != true { requestFill?() } }
         guard let limit = fillLimits.removeValue(forKey: view), entries[view] != nil else { return added }
         let facts = geometry(view)
         if let entry = entries[view], let facts {
@@ -1044,14 +1046,13 @@ final class CollectionHost: ListHosting {
             let built = quiet(view, facts: facts, ignoringDirty: true, requiringMeasurements: needMeasurements)
             dirty.remove(view)
             fillPending.remove(view)
-            if !built { fillPending.insert(view); requestFill?() }
+            if !built { fillPending.insert(view) }
             return added
         }
         retireOwed[view] = entries[view]?.travelled != true || entries[view]?.snapshot.window == nil ? limit : 0
         // The pump's next frame: the slice's apply and its retirement are
         // two frames' work, not one (LLP 1072 §5).
         fillPending.insert(view)
-        requestFill?()
         return added
     }
     /// Both identities are reported even when no data row is mounted.
@@ -1079,7 +1080,7 @@ final class CollectionHost: ListHosting {
         if waitingForOwner || filling?() == true { drain?() }
         waitingForOwner = false
         let outer = settling; settling = true
-        defer { settling = outer }
+        defer { settling = outer; if !fillPending.isEmpty && !waitingForOwner && filling?() != true { requestFill?() } }
         for (id, entry) in entries where entry.travelled { rested(id) }
         for id in resting { sliceLimits[id] = UInt32.max - 1; dirty.insert(id) }
         for _ in 0..<8 {
@@ -1428,7 +1429,7 @@ final class CollectionHost: ListHosting {
                         fillStartedRows[id] = entry.rowsAdded
                         onFill(id, report.encode(view: id, revision: entry.snapshot.revision, sequence: entry.cursor.sequence,
                             velocity: velocity ?? 0, limit: limit == UInt32.max - 1 ? nil : limit, ancestorMoving: ancestorMoving, createOnly: true, reading: reading))
-                        budget.end()
+                        budget.end(); if filling?() == true { requestFill?() }
                         return
                     }
                     if activeGlimpse != nil { glimpseBudgets[id]?.passes += 1 }
