@@ -190,6 +190,58 @@ check('a letter in a menu moves the focus to the item it starts', () => inChrome
   expect(await typed('o')).toEqual(['Dora', true, 0]);
   expect(await typed('z', 600)).toEqual(['Dora', false, 0]);
   expect(await typed(' ', 600)).toEqual(['Dora', false, 1]);
+
+  // Menu arrows, Home/End and type-ahead skip rows disabled by an ancestor <fieldset disabled>
+  // (while keeping a button inside the fieldset's first <legend>, which HTML leaves enabled).
+  const fs = (id, children) => ({ id, tag: 'fieldset', attrs: { disabled: true }, children });
+  await evaluate(`mount(${JSON.stringify({
+    id: 'fs-menu', role: 'menu', children: [
+      fs('fs-top', [item('TopDisabled')]),
+      item('Alpha'),
+      fs('fs-mid', [{ id: 'leg', tag: 'legend', children: [item('BetaLegend')] }, item('CharlieDisabled'), item('DeltaDisabled')]),
+      item('DoraEnabled'),
+      fs('fs-end', [item('EndDisabled')]),
+    ],
+  })}, false); document.getElementById('Alpha').focus()`);
+  await key('ArrowDown'); expect(await evaluate('document.activeElement.id')).toBe('BetaLegend');
+  await key('ArrowDown'); expect(await evaluate('document.activeElement.id')).toBe('DoraEnabled');
+  await key('ArrowUp'); expect(await evaluate('document.activeElement.id')).toBe('BetaLegend');
+  await key('End'); expect(await evaluate('document.activeElement.id')).toBe('DoraEnabled');
+  await key('Home'); expect(await evaluate('document.activeElement.id')).toBe('Alpha');
+  expect(await typed('c', 600)).toEqual(['Alpha', false, 0]);
+  expect(await typed('d', 600)).toEqual(['DoraEnabled', true, 0]);
+
+  // Type-ahead buffers are scoped to one menu (and its opening): switching to a submenu or reopening
+  // within 500 ms starts fresh, and Space activates instead of appending to the previous menu's buffer.
+  await evaluate(`(() => {
+    const root = document.getElementById('exact-root');
+    const makeMenu = (id, labels) => {
+      const m = document.createElement('div'); m.id = id; m.setAttribute('role', 'menu');
+      for (const label of labels) {
+        const b = document.createElement('button'); b.id = id + '-' + label; b.setAttribute('role', 'menuitem'); b.textContent = label;
+        m.append(b);
+      }
+      return m;
+    };
+    const outer = makeMenu('outer', ['Alpha', 'Bravo']);
+    const sub = makeMenu('sub', ['Apple', 'Banana', 'Cherry']);
+    outer.exactOpened = 1; sub.exactOpened = 2;
+    root.replaceChildren(outer, sub);
+    document.getElementById('outer-Alpha').focus();
+    pressed.length = 0;
+  })()`);
+  expect(await typed('b')).toEqual(['outer-Bravo', true, 0]);
+  await evaluate(`document.getElementById('sub-Cherry').focus()`);
+  // Within 500 ms in the submenu: 'a' matches Apple (not 'ba' -> Banana).
+  expect(await typed('a')).toEqual(['sub-Apple', true, 0]);
+  // Back in outer menu within 500 ms: Space activates instead of continuing the submenu's buffer.
+  await evaluate(`document.getElementById('outer-Bravo').focus()`);
+  expect(await typed(' ')).toEqual(['outer-Bravo', false, 1]);
+  // Reopening the same menu within 500 ms resets its buffer.
+  await evaluate(`document.getElementById('sub-Cherry').focus()`);
+  expect(await typed('b')).toEqual(['sub-Banana', true, 0]);
+  await evaluate(`document.getElementById('sub').exactOpened = 3; document.getElementById('sub-Cherry').focus()`);
+  expect(await typed('a')).toEqual(['sub-Apple', true, 0]);
 }), 60000);
 
 // #3621: on the web JS target, ArrowDown and ArrowUp on a focused menu button open a closed `role="menu"` popover
@@ -1232,7 +1284,7 @@ check('ArrowDown and ArrowUp on a menu button open the menu at its first and las
       await evaluate(`if (window.origCheckVisibility) Element.prototype.checkVisibility = window.origCheckVisibility; document.querySelector('[data-testid=big-btn]')?.remove(); document.getElementById('m-big')?.remove();`);
     }
 
-    // Existing tablist navigation is unchanged: a tab inside a disabled fieldset keeps origin/main's radioUsable behavior.
+    // Tablist navigation skips a tab disabled by an ancestor <fieldset disabled>.
     await evaluate(`(() => {
       const root = document.getElementById('exact-root');
       const list = document.createElement('div');
@@ -1247,7 +1299,7 @@ check('ArrowDown and ArrowUp on a menu button open the menu at its first and las
     })()`);
     await focusButton('t-fs-1');
     await sendKey('ArrowRight');
-    expect(await evaluate('document.activeElement?.dataset?.testid ?? null')).toBe('t-fs-1');
+    expect(await evaluate('document.activeElement?.dataset?.testid ?? null')).toBe('t-fs-3');
   } finally {
     await session?.close();
     server?.close();

@@ -78,12 +78,13 @@ function roveArrow(root, event) {
  * goes on to the next item it starts, wrapping, past disabled ones. The items are the menu's `menuitem`s, whether the
  * author or the host (menu-rows.js) gave the role. Space starts no search (it presses), and a field in the menu keeps
  * its keys. Whether it moved the focus. */
-let typed = "", typedAt = -Infinity;
+let typed = "", typedAt = -Infinity, typedMenu = null, typedOpened;
 function typeAhead(root, event) {
   const el = event.target, menu = el?.closest?.('[role="menu"]'), key = event.key;
-  if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || event.timeStamp - typedAt > 500 && key === " ") return false;
-  typed = (event.timeStamp - typedAt > 500 ? "" : typed) + key.toLocaleLowerCase();
-  typedAt = event.timeStamp;
+  const fresh = menu !== typedMenu?.deref() || menu?.exactOpened !== typedOpened || event.timeStamp - typedAt > 500;
+  if (!menu || !root.contains(menu) || [...key].length !== 1 || el.matches("input, textarea, select, [contenteditable]") || fresh && key === " ") { if (fresh && menu) typed = "", typedMenu = null; return false; }
+  typed = (fresh ? "" : typed) + key.toLocaleLowerCase();
+  typedAt = event.timeStamp; typedMenu = new WeakRef(menu); typedOpened = menu.exactOpened;
   // One letter, or the same one again, steps on from the focused item; more letters refine the match from it. A menu
   // with no highlight yet has no item to step from: the search starts at its top, over its usable items.
   const quiet = menu.hasAttribute("data-exact-quiet"), again = [...typed].every(c => c === typed[0]);
@@ -875,7 +876,10 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // takes the focus, which the arrows move on from, and the pointer leaving the rows gives it back to what held it
   // before (the menu's button, where Escape leaves it too), so the arrows enter the menu again from its ends. What
   // held it is noted as the focus comes into the menu, by the pointer or by the arrows.
-  if (ROVING) watchMenuHover(root, topMenu);
+  if (ROVING) {
+    watchMenuHover(root, topMenu);
+    root.addEventListener("focusin", e => { if (typedMenu && e.target.closest?.('[role="menu"]') !== typedMenu.deref()) typed = "", typedMenu = null; }, true);
+  }
   if (STATE_LOOKS) {
     const deepFocus = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
     { const el = deepFocus(); if (el instanceof Element) focusSeen.set(el, el.matches(":focus-visible")); }
