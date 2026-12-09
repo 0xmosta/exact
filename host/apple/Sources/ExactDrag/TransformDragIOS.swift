@@ -110,6 +110,7 @@ extension NodeView {
         }
         return true
     }
+    @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
     package func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         guard presenter?.transformBindings[id]?.axis == .both else { return false }
         let pair: [UIGestureRecognizer?] = [transformRecognizer, contact?.pinch]
