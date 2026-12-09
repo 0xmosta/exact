@@ -282,6 +282,8 @@ pub enum AnimationError {
     /// A keyframe's `clip-path` with a negative radius, an empty polygon,
     /// or a path that does not begin with a move.
     InvalidClip,
+    /// A keyframe's `visibility` is not `visible`, `hidden` or `collapse`.
+    InvalidVisibility,
     /// An animation reached an artifact that does not link CSS animations
     /// ([`crate::link_animations`]); its plan is refused at boot (LLP 1047 D6).
     Unlinked,
@@ -345,6 +347,9 @@ impl std::fmt::Display for AnimationError {
             ),
             AnimationError::InvalidClip => f.write_str(
                 "a keyframe `clip-path` is a basic shape with nonnegative radii, or a path that begins with a move",
+            ),
+            AnimationError::InvalidVisibility => f.write_str(
+                "a keyframe `visibility` is `visible`, `hidden` or `collapse`",
             ),
             AnimationError::Unlinked => {
                 f.write_str("CSS animations are not linked into this artifact (LLP 1047 D6)")
@@ -467,6 +472,9 @@ impl Keyframes {
                 }
                 if !v.fits(*p) {
                     return Err(AnimationError::ValueShape);
+                }
+                if *p == Property::Visibility && !crate::property::valid_visibility(*v) {
+                    return Err(AnimationError::InvalidVisibility);
                 }
                 // `box-shadow` is one declaration: its geometry and colour
                 // are set together or not at all (LLP 1062 D9).
@@ -699,8 +707,10 @@ impl Animation {
                 || (track.windows(3))
                     .any(|w| w[0].1.progress(1.0) != 1.0 || w[1].1.progress(0.0) != 0.0)
         };
+        let properties = self.keyframes.properties();
         self.keyframes.0.iter().any(|f| !f.lists.is_empty())
-            || self.keyframes.properties().into_iter().any(narrow)
+            || properties.contains(&Property::Visibility)
+            || properties.into_iter().any(narrow)
             || self.iterations > 1.0
                 && matches!(self.direction, Direction::Normal | Direction::Reverse)
             || self.delay > 0.0 && !self.fill.backwards()
@@ -899,10 +909,10 @@ impl Animation {
         }
         let local = (p - a.0) / span;
         let eased = a.1.progress_from(local, before);
-        if property == Property::Rotate {
-            crate::rotation::interpolate(a.2, b.2, eased)
-        } else {
-            a.2.lerp(b.2, eased)
+        match property {
+            Property::Rotate => crate::rotation::interpolate(a.2, b.2, eased),
+            Property::Visibility => crate::property::interpolate_visibility(a.2, b.2, eased),
+            _ => a.2.lerp(b.2, eased),
         }
     }
 

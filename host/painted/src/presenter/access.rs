@@ -300,6 +300,7 @@ pub(super) struct State {
 struct Key {
     epoch: u64,
     boxes: u64,
+    visibility: u64,
     scroll: Vec<(ViewId, i32, i32)>,
     page: (i32, i32),
     surface: Option<(u32, u32)>,
@@ -441,7 +442,7 @@ impl<D: DataSource> Presenter<D> {
         words: impl FnOnce() -> Option<(String, String)>,
     ) -> Option<i32> {
         let kernel = self.host.kernel();
-        if !self.display.allows(kernel, node.id) || !crate::paint::paints(kernel, node.id, None) {
+        if !self.display.allows(kernel, node.id) || !self.host.paints(node.id) {
             return None;
         }
         let painted = b
@@ -820,6 +821,7 @@ impl<D: DataSource> Presenter<D> {
         Key {
             epoch: self.host.kernel().epoch(),
             boxes: self.boxes_serial,
+            visibility: self.host.visibility_generation,
             scroll: (self.scroll.iter())
                 .map(|(id, at)| (*id, ten(at.0), ten(at.1)))
                 .collect(),
@@ -1305,7 +1307,7 @@ impl<D: DataSource> Presenter<D> {
                             n.node_type == NodeType::Control
                                 && n.props.bool(PropId::Disabled) != Some(true)
                                 && !p.host.route_visibility(view).1
-                                && !events::css_hidden(kernel, view, &p.alert_roots())
+                                && !p.host.css_hidden(view, &p.alert_roots())
                         })
                         .map(|n| exact_kernel::Range::of(n.props))
                 };
@@ -1348,9 +1350,7 @@ impl<D: DataSource> Presenter<D> {
     /// Whether it was such a node.
     pub(crate) fn access_step_range(&mut self, view: ViewId, up: bool, now_ms: f64) -> bool {
         let kernel = self.host.kernel();
-        if self.host.route_visibility(view).1
-            || events::css_hidden(kernel, view, &self.alert_roots())
-        {
+        if self.host.route_visibility(view).1 || self.host.css_hidden(view, &self.alert_roots()) {
             return false;
         }
         let Some(node) = kernel.node(view) else {

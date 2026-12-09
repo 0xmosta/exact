@@ -626,7 +626,7 @@ fn clip_keyframes_round_trip_and_malformed_payloads_are_refused() {
         w.animations(&row("to{clip-path:none}"));
         let mut bytes = w.into_vec();
         assert_eq!(bytes.pop(), Some(0), "kind 0, `none`");
-        assert_eq!(bytes.last(), Some(&30), "tag 30, `clip-path`");
+        assert_eq!(bytes.last(), Some(&31), "tag 31, `clip-path`");
         bytes
     };
     let read = |payload: &[u8]| Reader::new(&[&prefix[..], payload].concat()).animations();
@@ -683,4 +683,122 @@ fn clip_keyframes_round_trip_and_malformed_payloads_are_refused() {
     }
     assert!(read(&rounded(5.)).is_ok(), "a corner of 5px");
     assert!(read(&circle(&length(0.))).is_ok(), "a radius of 0");
+}
+
+#[test]
+fn visibility_keyframes_round_trip_and_invalid_values_are_refused() {
+    exact_kernel::style::link_all();
+    let row = |body: &str| {
+        let rule = Keyframes::parse(body).unwrap();
+        let mut a = Animations::parse("v 250ms linear forwards").unwrap();
+        assert!(a.resolve(|_| Some(&rule)).is_empty());
+        a
+    };
+    let good = row("from{visibility:visible}50%{visibility:collapse}to{visibility:hidden}");
+    assert_eq!(through_the_wire(&good), good);
+
+    // Corrupt a visibility scalar from 1.0 (`hidden`) to 3.0 -> InvalidVisibility.
+    let mut w = Writer::new();
+    w.animations(&row("to{visibility:hidden}"));
+    let mut bad = w.into_vec();
+    let tail = bad.len() - 4;
+    bad[tail..].copy_from_slice(&3.0f32.to_le_bytes());
+    assert_eq!(
+        Reader::new(&bad).animations(),
+        Err(exact_kernel::DecodeError::InvalidAnimation(
+            AnimationError::InvalidVisibility
+        ))
+    );
+}
+
+#[test]
+fn svg_scene_respects_animated_visibility_and_child_override() {
+    use exact_kernel::svg::scene::{self, Kind, Present};
+    use exact_kernel::{Dimension, NodeKey, PropId, PropValue, Visibility};
+    use exact_motion::{Property, Value};
+    struct Override(NodeKey, Value);
+    impl Present for Override {
+        fn value(&self, key: NodeKey, p: Property) -> Option<Value> {
+            (key == self.0 && p == Property::Visibility).then_some(self.1)
+        }
+    }
+    let rect_style = |vis: Option<Visibility>| {
+        let mut s = StyleProps::default();
+        s.width = Dimension::Points(20.0);
+        s.height = Dimension::Points(20.0);
+        s.mask.set(StyleId::Width);
+        s.mask.set(StyleId::Height);
+        if let Some(v) = vis {
+            s.visibility = v;
+            s.mask.set(StyleId::Visibility);
+        }
+        Box::new(s)
+    };
+    let mut k = Kernel::with_monospace();
+    k.apply(
+        0,
+        1,
+        &[
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::Svg,
+            },
+            Op::SetProp {
+                id: 1,
+                prop: PropId::ViewBox,
+                value: PropValue::Str("0 0 100 100".into()),
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::SvgGroup,
+            },
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::SvgRect,
+            },
+            Op::SetStyle {
+                id: 3,
+                patch: rect_style(None),
+            },
+            Op::CreateView {
+                id: 4,
+                node_type: NodeType::SvgRect,
+            },
+            Op::SetStyle {
+                id: 4,
+                patch: rect_style(Some(Visibility::Visible)),
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![3, 4],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ],
+    )
+    .unwrap();
+    let g_key = k.node(2).unwrap().key;
+    let svg = k.node(1).unwrap();
+    let hidden_override = Override(g_key, Value::scalar(1.0));
+    let resolved = scene::resolve(&k, &svg, (0., 0., 100., 100.), &hidden_override, false);
+    let Kind::Group(children) = &resolved.items[0].kind else {
+        panic!("expected group");
+    };
+    let Kind::Shape(inherited) = &children[0].kind else {
+        panic!("expected shape");
+    };
+    let Kind::Shape(explicit) = &children[1].kind else {
+        panic!("expected shape");
+    };
+    assert!(
+        !inherited.visible,
+        "child inherits parent group's animated hidden visibility"
+    );
+    assert!(
+        explicit.visible,
+        "explicit visibility=visible overrides hidden parent"
+    );
 }

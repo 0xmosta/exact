@@ -36,6 +36,7 @@ mod kept;
 #[cfg(test)]
 mod negative_rows;
 use kept::kept_geometry;
+pub use kept::Shown;
 
 /// `thickness` with a percentage resolved to points against `font_size`, the
 /// decorating box's own (CSS Text Decoration 4 §2.4); any other unchanged.
@@ -929,38 +930,6 @@ pub fn style_json_for(node: &NodeRef<'_>, env: &Env) -> (String, Vec<Skipped>) {
     style_json_presented(node, env, &Shown::default())
 }
 
-/// Presented paint over the rows while it moves (LLP 1055.000 D6, LLP
-/// 1062): one slot per [`Property::PAINT`], and the `filter` a transition
-/// moves (LLP 1003.002 D8); `None` shows the row.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Shown {
-    paint: [Option<exact_motion::Value>; Property::PAINT.len()],
-    /// The presented `filter`.
-    pub filter: Option<exact_kernel::svg::filter::FilterList>,
-    /// The presented `clip-path` the engine samples (LLP 1003.003 D7).
-    pub clip: Option<exact_kernel::clip::ClipPath>,
-}
-
-impl Shown {
-    /// The presented value of one paint property.
-    pub fn get(&self, property: Property) -> Option<exact_motion::Value> {
-        let i = Property::PAINT.iter().position(|p| *p == property)?;
-        self.paint[i]
-    }
-
-    /// Whether anything is presented over the rows.
-    pub fn moving(&self) -> bool {
-        self.paint.iter().any(Option::is_some) || self.filter.is_some() || self.clip.is_some()
-    }
-
-    /// Set one paint property's presented value.
-    pub fn set(&mut self, property: Property, value: Option<exact_motion::Value>) {
-        if let Some(i) = Property::PAINT.iter().position(|p| *p == property) {
-            self.paint[i] = value;
-        }
-    }
-}
-
 pub(crate) fn fixed(v: exact_motion::Value) -> ColorValue {
     // LLP 1100 D2: Oklab motion keeps its gamut frame by frame.
     if v.oklab {
@@ -971,9 +940,17 @@ pub(crate) fn fixed(v: exact_motion::Value) -> ColorValue {
     ColorValue::Fixed(exact_kernel::Color(u32::from_be_bytes([r, g, b, a])))
 }
 
-/// The presented colour, background, tint, shadow and filter over
-/// `computed`'s rows.
+/// The presented colour, background, tint, shadow, filter, clip and visibility
+/// over `computed`'s rows.
 fn paint_over(computed: &mut StyleProps, shown: &Shown) {
+    if let Some(v) = shown.visibility {
+        computed.visibility = v;
+        if v == exact_kernel::Visibility::Visible {
+            computed.mask.clear(StyleId::Visibility);
+        } else {
+            computed.mask.set(StyleId::Visibility);
+        }
+    }
     if let Some(f) = &shown.filter {
         computed.filter = f.clone();
         computed.mask.set(StyleId::Filter);
@@ -1041,6 +1018,9 @@ fn says_moving_color(node: &NodeRef<'_>) -> bool {
 pub fn restyle_presented(last: &str, env: &Env, shown: &Shown, own: bool) -> String {
     let mut paint = StyleProps::default();
     paint_over(&mut paint, shown);
+    if shown.visibility.is_some() {
+        paint.mask.set(StyleId::Visibility);
+    }
     for (p, id) in [
         (Property::BorderTopColor, StyleId::BorderColorTop),
         (Property::BorderRightColor, StyleId::BorderColorRight),

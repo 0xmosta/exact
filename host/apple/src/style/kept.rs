@@ -2,6 +2,44 @@
 //! (`style_json_presented`).
 use exact_kernel::props::Presentation;
 use exact_kernel::{BoxSizing, NodeRef, NodeType, PropId, StyleId, StyleMask};
+use exact_motion::Property;
+
+/// Presented paint over the rows while it moves (LLP 1055.000 D6, LLP
+/// 1062): one slot per [`Property::PAINT`], and the `filter`, `clip-path`, or
+/// `visibility` a transition or animation moves; `None` shows the row.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shown {
+    paint: [Option<exact_motion::Value>; Property::PAINT.len()],
+    /// The presented `filter`.
+    pub filter: Option<exact_kernel::svg::filter::FilterList>,
+    /// The presented `clip-path` the engine samples (LLP 1003.003 D7).
+    pub clip: Option<exact_kernel::clip::ClipPath>,
+    /// The presented `visibility` while a transition or animation owns it.
+    pub visibility: Option<exact_kernel::Visibility>,
+}
+
+impl Shown {
+    /// The presented value of one paint property.
+    pub fn get(&self, property: Property) -> Option<exact_motion::Value> {
+        let i = Property::PAINT.iter().position(|p| *p == property)?;
+        self.paint[i]
+    }
+
+    /// Whether anything is presented over the rows.
+    pub fn moving(&self) -> bool {
+        self.paint.iter().any(Option::is_some)
+            || self.filter.is_some()
+            || self.clip.is_some()
+            || self.visibility.is_some()
+    }
+
+    /// Set one paint property's presented value.
+    pub fn set(&mut self, property: Property, value: Option<exact_motion::Value>) {
+        if let Some(i) = Property::PAINT.iter().position(|p| *p == property) {
+            self.paint[i] = value;
+        }
+    }
+}
 
 /// The layout rows a node's style sends though its frame carries them: a
 /// video's size, which its box waits on; a popover route's, its popover's

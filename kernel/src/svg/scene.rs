@@ -312,6 +312,11 @@ pub fn resolve(
         node.style.overflow_x != Overflow::Visible || node.style.overflow_y != Overflow::Visible;
     // As CSS computes it: Bold Text steps each text run, after its cascade.
     let mut inherited = node.arena.computed_rows(node.slot, StyleMask::INHERITED);
+    inherited.visibility = kernel.effective_visibility(node.id, |key| {
+        presented
+            .value(key, Property::Visibility)
+            .map(crate::motion::visibility_from_value)
+    });
     let mut r = Resolver {
         kernel,
         presented,
@@ -480,6 +485,9 @@ impl<'k> Resolver<'k, '_> {
         // (LLP 1003.002 D7).
         if let Some(f) = self.presented.filter(key) {
             style.filter = crate::motion::filter_list(&f, style.text_color);
+        }
+        if let Some(v) = self.value(key, Property::Visibility) {
+            style.visibility = crate::motion::visibility_from_value(v);
         }
     }
 

@@ -77,11 +77,22 @@ pub(crate) fn text_palette(
     reveal: Option<exact_kernel::ViewId>,
     out: &mut Vec<RunPaint>,
 ) {
+    text_palette_presented(kernel, None, node, dark, reveal, out);
+}
+
+pub(crate) fn text_palette_presented(
+    kernel: &Kernel,
+    presented: Option<&dyn Fn(exact_kernel::ViewId) -> super::Presented>,
+    node: &NodeRef<'_>,
+    dark: bool,
+    reveal: Option<exact_kernel::ViewId>,
+    out: &mut Vec<RunPaint>,
+) {
     let _accent = super::accent_scope(node);
     if node.props.str(PropId::Text).is_some() {
         // A hidden run keeps its advance and paints no glyphs. The ghost's
         // `reveal` is `revealed`, so a label the wrapper hid still draws.
-        let color = if super::paints(kernel, node.id, reveal) {
+        let color = if super::visibility::paints_opt(kernel, presented, node.id, reveal) {
             rgba(node.text_color().resolve(dark))
         } else {
             [0, 0, 0, 0]
@@ -96,7 +107,7 @@ pub(crate) fn text_palette(
                 continue;
             };
             if child.node_type == NodeType::Text && child.is_shown_run() {
-                text_palette(kernel, &child, dark, reveal, out);
+                text_palette_presented(kernel, presented, &child, dark, reveal, out);
             } else if child.inline_box().is_some() {
                 // An image's run (LLP 1011.002): a box, no glyphs.
                 out.push(RunPaint {
@@ -115,17 +126,20 @@ pub(crate) fn text_palette(
 /// own are its box's, painted with the box.
 pub(super) fn text_backgrounds(
     kernel: &Kernel,
+    presented: Option<&dyn Fn(exact_kernel::ViewId) -> super::Presented>,
     node: &NodeRef<'_>,
     dark: bool,
     reveal: Option<exact_kernel::ViewId>,
 ) -> Vec<Option<InlineBackground>> {
     let mut out = Vec::new();
-    collect_backgrounds(kernel, node, None, false, dark, reveal, &mut out);
+    collect_backgrounds(kernel, presented, node, None, false, dark, reveal, &mut out);
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_backgrounds(
     kernel: &Kernel,
+    presented: Option<&dyn Fn(exact_kernel::ViewId) -> super::Presented>,
     node: &NodeRef<'_>,
     inherited: Option<InlineBackground>,
     has_clone: bool,
@@ -224,7 +238,7 @@ fn collect_backgrounds(
                 let child_clone = has_clone
                     || child.style.rare.box_decoration_break
                         == exact_kernel::BoxDecorationBreak::Clone;
-                let own = super::paints(kernel, child.id, reveal)
+                let own = super::visibility::paints_opt(kernel, presented, child.id, reveal)
                     .then(|| own(&child))
                     .flatten()
                     .map(|mut own| {
@@ -235,7 +249,16 @@ fn collect_backgrounds(
                         own
                     });
                 let background = own.or_else(|| inherited.clone());
-                collect_backgrounds(kernel, &child, background, child_clone, dark, reveal, out);
+                collect_backgrounds(
+                    kernel,
+                    presented,
+                    &child,
+                    background,
+                    child_clone,
+                    dark,
+                    reveal,
+                    out,
+                );
             }
         }
     }
@@ -379,7 +402,12 @@ pub(super) fn presented_text_colors(
     // After presented colours and Markdown's expansion: a hidden run's ink
     // stays clear, including a colour animation on that run.
     for run in palette.iter_mut() {
-        if !super::paints(walk.scene.kernel, run.source, walk.reveal) {
+        if !super::visibility::paints_with(
+            walk.scene.kernel,
+            walk.scene.presented,
+            run.source,
+            walk.reveal,
+        ) {
             run.color = [0, 0, 0, 0];
         }
     }

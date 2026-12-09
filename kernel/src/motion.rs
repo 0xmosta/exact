@@ -337,6 +337,27 @@ pub type TimelineRows = (
     Option<(exact_motion::NamedTimeline, [f64; 2])>,
 );
 
+/// Encode CSS `visibility` as its `exact-motion` scalar value.
+pub fn visibility_value(visibility: crate::Visibility) -> Value {
+    let x = match visibility {
+        crate::Visibility::Visible => exact_motion::property::VISIBILITY_VISIBLE,
+        crate::Visibility::Hidden => exact_motion::property::VISIBILITY_HIDDEN,
+        crate::Visibility::Collapse => exact_motion::property::VISIBILITY_COLLAPSE,
+    };
+    Value::scalar(x)
+}
+
+/// Decode an `exact-motion` scalar value back into CSS `visibility`.
+pub fn visibility_from_value(v: Value) -> crate::Visibility {
+    if v.x == exact_motion::property::VISIBILITY_HIDDEN {
+        crate::Visibility::Hidden
+    } else if v.x == exact_motion::property::VISIBILITY_COLLAPSE {
+        crate::Visibility::Collapse
+    } else {
+        crate::Visibility::Visible
+    }
+}
+
 /// The animatable rows of one style, as engine values. CSS's own property
 /// vocabulary: `translate` (two lengths, then two percentages of the box),
 /// `scale`, `rotate` (degrees),
@@ -922,15 +943,15 @@ impl Kernel {
         let mut stack = Vec::new();
         for key in &receipt.display_changed {
             if let Some(node) = self.node_by_key(*key) {
-                stack.extend(node.children());
+                stack.extend(node.children().into_iter().map(|id| (id, false)));
             }
         }
         for key in &receipt.reparented {
             if let Some(node) = self.node_by_key(*key) {
-                stack.push(node.id);
+                stack.push((node.id, true));
             }
         }
-        while let Some(id) = stack.pop() {
+        while let Some((id, reparented)) = stack.pop() {
             let Some(d) = self.node(id) else {
                 continue;
             };
@@ -950,8 +971,18 @@ impl Kernel {
                     sync.clips
                         .push((motion_node(d.key), self.clip_value(&d), false));
                 }
+                if reparented {
+                    sync.changes.push(Change {
+                        node: motion_node(d.key),
+                        property: Property::Visibility,
+                        value: visibility_value(
+                            d.computed_row(StyleId::Visibility, |s| s.visibility),
+                        ),
+                        velocity: None,
+                    });
+                }
             }
-            stack.extend(d.children());
+            stack.extend(d.children().into_iter().map(|c| (c, reparented)));
         }
         // A list row that showed: the animations below it that waited start
         // (LLP 1055 D13), as a resumed `animation-play-state` starts them.
@@ -1231,6 +1262,12 @@ impl Kernel {
                     velocity,
                 });
             }
+            sync.changes.push(Change {
+                node: id,
+                property: Property::Visibility,
+                value: visibility_value(node.computed_row(StyleId::Visibility, |s| s.visibility)),
+                velocity: None,
+            });
             // @ref LLP 1055.000 D15 — an unset row still covers `d` with
             // `all 0s`, so clearing it must retain an existing path's curve.
             if node.node_type == NodeType::SvgPath {

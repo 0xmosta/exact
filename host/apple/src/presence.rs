@@ -436,6 +436,7 @@ impl<D: DataSource> Host<D> {
         }
         self.holds.retain(|_, token| self.engine.has_hold(*token));
         let mut colored: Vec<(u64, ViewId, bool)> = Vec::new();
+        let mut vis_changed: Vec<ViewId> = Vec::new();
         // Before sampling: a transition handed over presents its target.
         // Under the agent's clock (no first-frame rule) motion is sampled:
         // nothing new is handed over, and what was comes back.
@@ -475,6 +476,33 @@ impl<D: DataSource> Host<D> {
                 }
                 continue;
             }
+            if p.property == Property::Visibility {
+                let next = self.engine.presented_visibility(p.node).map(|x| {
+                    exact_kernel::motion::visibility_from_value(exact_motion::Value::scalar(x))
+                });
+                let was = if next.is_some() {
+                    self.paint.visibilities.insert(view);
+                    true
+                } else {
+                    self.paint.visibilities.remove(&view)
+                };
+                if next.is_some() || was {
+                    if !self.svg.touch(self.runner.kernel(), view) {
+                        if let Some((owner, _)) = self.inline_runs.get(&view) {
+                            let prev = match next {
+                                Some(v) => self.paint.run_visibilities.insert(view, v),
+                                None => self.paint.run_visibilities.remove(&view),
+                            };
+                            if prev != next {
+                                self.dirty_paragraphs.insert(*owner);
+                            }
+                        } else if !vis_changed.contains(&view) {
+                            vis_changed.push(view);
+                        }
+                    }
+                }
+                continue;
+            }
             if p.property == Property::Opacity {
                 // A run has no layer: its paragraph paints the value.
                 if let Some((owner, _)) = self.inline_runs.get(&view) {
@@ -490,6 +518,9 @@ impl<D: DataSource> Host<D> {
         self.merge_press_paint(&mut colored, batch);
         for (_, view, inherits) in colored {
             self.present_colors(view, batch, inherits);
+        }
+        for view in vis_changed {
+            self.present_visibility(view, batch);
         }
         if !self.dirty_paragraphs.is_empty() {
             self.emit_paragraphs(batch);

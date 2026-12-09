@@ -489,7 +489,7 @@ impl<D: DataSource> Presenter<D> {
         self.input_live(key)
             && self.host.kernel().node_by_key(key).is_some_and(|node| {
                 self.focus_refusal(node.id).is_none()
-                    && crate::paint::paints(self.host.kernel(), node.id, None)
+                    && self.host.paints(node.id)
                     && node.computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                         != exact_kernel::PointerEvents::None
                     // While a frame is submitted, `boxes` are the acknowledged

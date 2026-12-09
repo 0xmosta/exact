@@ -6840,8 +6840,8 @@ component App
 - **Ranges:** `animation-range` takes lengths and percentages of the timeline, and on a view
   timeline `cover`, `contain`, `entry`, `exit`, `entry-crossing` and `exit-crossing`, each
   with an optional length or percentage.
-- **Paint rows only:** keyframes under a timeline animate opacity, transforms, colours and
-  `box-shadow`. Every host moves them in the scroll's own frame; the web leaves them to the
+- **Paint rows only:** keyframes under a timeline animate opacity, transforms, colours,
+  `visibility` and `box-shadow`. Every host moves them in the scroll's own frame; the web leaves them to the
   browser, and a browser without scroll-driven animations shows the nodes' own values.
 
 Transform springs retain velocity when interrupted. An SVG path's `d` instead
@@ -10089,9 +10089,11 @@ handles, magnifier and accessibility bounds stay at the box's upright corner). A
 `transform` in `keyframes` or `transition` is not built yet; use `translate`, `rotate` and
 `scale` for animated transforms.
 
-Transitions animate translate/scale/rotate/opacity, box paint (color,
+Transitions animate translate/scale/rotate/opacity, `visibility` (a change to `visible`
+flips at the start, a change to `hidden` at the end, gating painting, hit testing and
+accessibility on every host; `hidden` ↔ `collapse` snaps), box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry
-and pixel heights. On Apple, numeric `height` transitions work with either
+and pixel heights. `@keyframes` also animates `visibility`. On Apple, numeric `height` transitions work with either
 `box-sizing`, without `interpolate-size="allow-keywords"`. An `auto` endpoint
 requires that opt-in and `box-sizing="border-box"`; automatic height transitions
 require one layout root and no registered content region. `width` and other general layout

@@ -465,31 +465,27 @@ impl Running {
         let now = self.pending.unwrap_or(now);
         let mut out = match &self.curve {
             Curve::Easing { easing, duration } => {
-                let elapsed = now - self.start;
-                if elapsed < 0.0 {
+                if now < self.start {
                     running_sample(self.from, Value::ZERO, false)
-                } else if elapsed >= *duration {
+                } else if now >= self.end_time() {
                     running_sample(self.to, Value::ZERO, true)
                 } else {
+                    let elapsed = now - self.start;
                     let progress = easing.progress(elapsed / duration);
                     self.sample_active_easing(easing, progress, elapsed, *duration, 1.0)
                 }
             }
             Curve::Spring {
-                config,
-                velocity,
-                settle,
+                config, velocity, ..
             } => {
                 if now < self.start {
                     running_sample(self.from, *velocity, false)
+                } else if now >= self.end_time() {
+                    running_sample(self.to, Value::ZERO, true)
                 } else {
                     let elapsed = now - self.start;
                     let (value, speed) = self.spring_sample(config, *velocity, elapsed);
-                    if elapsed >= *settle {
-                        running_sample(self.to, Value::ZERO, true)
-                    } else {
-                        running_sample(value, speed, false)
-                    }
+                    running_sample(value, speed, false)
                 }
             }
         };
@@ -525,10 +521,12 @@ impl Running {
     }
 
     fn interpolate(&self, progress: f64) -> Value {
-        if self.property == Property::Rotate {
-            crate::rotation::interpolate_axis(self.from, self.to, progress)
-        } else {
-            self.from.lerp(self.to, progress)
+        match self.property {
+            Property::Rotate => crate::rotation::interpolate_axis(self.from, self.to, progress),
+            Property::Visibility => {
+                crate::property::interpolate_visibility(self.from, self.to, progress)
+            }
+            _ => self.from.lerp(self.to, progress),
         }
     }
 

@@ -754,7 +754,7 @@ impl Painter {
             let start = end;
             end += group.len();
             let source = group[0].source;
-            if !super::paints(kernel, source, reveal) {
+            if !super::visibility::paints_opt(kernel, presented, source, reveal) {
                 continue;
             }
             let mut boxes = Vec::new();

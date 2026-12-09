@@ -83,18 +83,18 @@ pub(super) fn empty_bounds(
     Some((x, y, w, h))
 }
 
-fn has_inline_live_region(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
+fn has_inline_live_region(paints: &impl Fn(ViewId) -> bool, node: &NodeRef<'_>) -> bool {
     node.child_nodes().any(|child| {
         child.node_type == NodeType::Text
             && child.style.display != Display::None
             && child.props.bool(PropId::AccessibilityElementsHidden) != Some(true)
-            && (crate::paint::paints(kernel, child.id, None)
+            && (paints(child.id)
                 && (child.props.str(PropId::AccessibilityLive).is_some()
                     || matches!(
                         child.props.str(PropId::AccessibilityRole),
                         Some("status" | "alert")
                     ))
-                || has_inline_live_region(kernel, &child))
+                || has_inline_live_region(paints, &child))
     })
 }
 
@@ -131,8 +131,7 @@ impl<D: DataSource> Presenter<D> {
             {
                 continue;
             }
-            let visible = child.computed_row(StyleId::Visibility, |s| s.visibility)
-                == exact_kernel::Visibility::Visible;
+            let visible = self.host.paints(child.id);
             if visible && (self.access_pressable(&child) || self.action_group(&child)) {
                 self.access_walk(b, child.id, scope);
             } else {
@@ -203,7 +202,7 @@ impl<D: DataSource> Presenter<D> {
         // `visibility: hidden` and `collapse` suppress this element without
         // pruning its subtree: a descendant computing `visible` still exposes
         // under its container's scroll and clip.
-        if !crate::paint::paints(kernel, id, None) {
+        if !self.host.paints(id) {
             if node.node_type == NodeType::Text {
                 if node.props.str(PropId::Text).is_none() {
                     for child in node.child_nodes().filter(|c| c.node_type == NodeType::Text) {
@@ -258,7 +257,7 @@ impl<D: DataSource> Presenter<D> {
             let toggle = (kernel
                 .grouped_toggle(id, &acts)
                 .and_then(|t| kernel.node(t)))
-            .filter(|t| !self.access_excluded(t) && crate::paint::paints(kernel, t.id, None));
+            .filter(|t| !self.access_excluded(t) && self.host.paints(t.id));
             if let Some((target, kind)) =
                 toggle.and_then(|t| Some((t, ControlKind::of(t.node_type, t.props)?)))
             {
@@ -394,7 +393,7 @@ impl<D: DataSource> Presenter<D> {
                 // A single label cannot give its spans different announcement priorities.
                 if text
                     && self.access_label(&node).is_none()
-                    && has_inline_live_region(kernel, &node)
+                    && has_inline_live_region(&|id| self.host.paints(id), &node)
                 {
                     let role = if node.props.heading().is_some() {
                         role::HEADING
@@ -676,7 +675,7 @@ impl<D: DataSource> Presenter<D> {
                         return None;
                     }
                     Some(own_access_label(&n).unwrap_or_else(|| {
-                        let include_hidden = !crate::paint::paints(kernel, n.id, None);
+                        let include_hidden = !self.host.paints(n.id);
                         self.access_words_in(&n, true, false, include_hidden, seen)
                     }))
                 })
@@ -702,7 +701,7 @@ impl<D: DataSource> Presenter<D> {
                     .filter_map(|name| kernel.find_by_id(name).into_iter().next())
                     .filter_map(|key| kernel.node_by_key(key))
                     .map(|n| {
-                        let include_hidden = !crate::paint::paints(kernel, n.id, None);
+                        let include_hidden = !self.host.paints(n.id);
                         self.access_name_in(&n, include_hidden)
                     })
                     .filter(|words| !words.is_empty())
@@ -788,7 +787,7 @@ impl<D: DataSource> Presenter<D> {
             return String::new();
         }
         let kernel = self.host.kernel();
-        let visible = include_hidden || crate::paint::paints(kernel, node.id, None);
+        let visible = include_hidden || self.host.paints(node.id);
         let words = match node.node_type {
             NodeType::Text => self.access_inline_words(node, include_hidden),
             NodeType::Image | NodeType::Svg if visible => node
@@ -805,13 +804,13 @@ impl<D: DataSource> Presenter<D> {
             _ => (node.children().into_iter())
                 .filter_map(|id| kernel.node(id))
                 .filter(|n| {
-                    let child_visible = include_hidden || crate::paint::paints(kernel, n.id, None);
+                    let child_visible = include_hidden || self.host.paints(n.id);
                     n.props.bool(PropId::AccessibilityElementsHidden) != Some(true)
                         && n.style.display != Display::None
                         && (all || !(child_visible && self.access_pressable(n)))
                 })
                 .map(|n| {
-                    let child_visible = include_hidden || crate::paint::paints(kernel, n.id, None);
+                    let child_visible = include_hidden || self.host.paints(n.id);
                     let label = child_visible
                         .then(|| match follow_labelledby {
                             true => self.access_label_in(&n, seen),
@@ -833,7 +832,7 @@ impl<D: DataSource> Presenter<D> {
     fn access_inline_words(&self, node: &NodeRef<'_>, include_hidden: bool) -> String {
         let kernel = self.host.kernel();
         if let Some(text) = node.props.str(PropId::Text) {
-            if !include_hidden && !crate::paint::paints(kernel, node.id, None) {
+            if !include_hidden && !self.host.paints(node.id) {
                 return String::new();
             }
             // A Markdown text reads as the pieces `markup::expand` draws,
@@ -848,7 +847,7 @@ impl<D: DataSource> Presenter<D> {
         // box around it is hidden, else the outermost label around it, said
         // once, else its text. Without a label an image's run reads as
         // nothing (LLP 1011.002 D4).
-        let visible = |id| include_hidden || crate::paint::paints(kernel, id, None);
+        let visible = |id| include_hidden || self.host.paints(id);
         let runs = node.text_runs();
         let mut said = BTreeSet::new();
         let words: Vec<&str> = runs

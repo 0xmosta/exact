@@ -23,6 +23,11 @@ pub(super) struct Paint {
     /// Inline runs' own `opacity` other than 1, as their paragraph last
     /// painted it: a frame that moves it paints the paragraph again.
     pub(super) opacities: BTreeMap<ViewId, f64>,
+    /// Views whose presented `visibility` currently overrides (or held across
+    /// commit) their committed style row.
+    pub(super) visibilities: exact_kernel::id::IdSet<ViewId>,
+    /// Inline runs whose presented `visibility` currently overrides their row.
+    pub(super) run_visibilities: BTreeMap<ViewId, exact_kernel::Visibility>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -87,7 +92,89 @@ impl<D: DataSource> Host<D> {
             .engine
             .presented_clip(node)
             .and_then(|c| exact_kernel::clip::ClipPath::from_motion(&c));
+        shown.visibility = self
+            .engine
+            .presented_visibility(node)
+            .map(|x| exact_kernel::motion::visibility_from_value(exact_motion::Value::scalar(x)));
         shown
+    }
+
+    /// Effective presented `visibility` override for `node` (its own active
+    /// transition/animation, else an ancestor's if `node` inherits `visibility`),
+    /// or `None` when the committed computed row shows.
+    pub(super) fn effective_presented_visibility(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+    ) -> Option<exact_kernel::Visibility> {
+        let arena = self.runner.kernel().arena();
+        let mut at = Some(node.key.index);
+        for _ in 0..arena.live_count() {
+            let Some(slot) = at else {
+                return None;
+            };
+            let key = arena.key(slot);
+            if let Some(x) = self
+                .engine
+                .presented_visibility(exact_kernel::motion::motion_node(key))
+            {
+                return Some(exact_kernel::motion::visibility_from_value(
+                    exact_motion::Value::scalar(x),
+                ));
+            }
+            if arena
+                .style(slot)
+                .mask
+                .has(exact_kernel::StyleId::Visibility)
+            {
+                return None;
+            }
+            at = arena.parent(slot);
+        }
+        None
+    }
+
+    /// Presented `visibility` to apply when emitting `node`'s style during a
+    /// commit (before `motion_sync` starts any newly triggered transition).
+    pub(super) fn initial_shown_visibility(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+    ) -> Option<exact_kernel::Visibility> {
+        if let Some(vis) = self.effective_presented_visibility(node) {
+            return Some(vis);
+        }
+        let arena = self.runner.kernel().arena();
+        let mut at = Some(node.key.index);
+        for _ in 0..arena.live_count() {
+            let Some(slot) = at else {
+                return None;
+            };
+            let key = arena.key(slot);
+            let style = arena.style(slot);
+            if let Some(before) = self
+                .engine
+                .value(exact_kernel::motion::motion_node(key), Property::Visibility)
+            {
+                let after = exact_kernel::motion::visibility_value(
+                    arena
+                        .computed_source(slot, exact_kernel::StyleId::Visibility)
+                        .visibility,
+                );
+                if before != after
+                    && exact_motion::property::visibility_interpolable(before, after)
+                    && style
+                        .transition
+                        .matching(Property::Visibility)
+                        .is_some_and(|t| t.starts())
+                {
+                    return Some(exact_kernel::motion::visibility_from_value(before));
+                }
+            }
+            if style.mask.has(exact_kernel::StyleId::Visibility) {
+                return None;
+            }
+            at = arena.parent(slot);
+        }
+        None
     }
 
     /// The presenter's appearance: a `light-dark()` colour an owner shows
@@ -158,6 +245,10 @@ impl<D: DataSource> Host<D> {
         self.finish(batch, None)
     }
 }
+
+#[cfg(test)]
+#[path = "visibility_motion_tests.rs"]
+mod visibility_motion_tests;
 
 #[cfg(test)]
 mod tests {

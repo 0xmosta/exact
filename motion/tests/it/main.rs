@@ -20,6 +20,7 @@ mod schedule;
 mod spring;
 mod transform_hold;
 mod uikit;
+mod visibility;
 
 use exact_motion::{Animations, Keyframes};
 

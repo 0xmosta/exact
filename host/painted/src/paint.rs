@@ -8,7 +8,7 @@
 //! and [`crate::raster`] (the CPU fallback and pixel oracle).
 
 use crate::image::Bitmap;
-use crate::text::{Paragraph, Run, RunPaint, Shared, Spec, TextEngine};
+use crate::text::{Paragraph, Run, RunPaint, Shared, TextEngine};
 use exact_kernel::style::{BackdropFilter, BackdropOp};
 use exact_kernel::{
     BorderStyle, Dimension, Display, Kernel, NodeRef, NodeType, ObjectFit, Overflow, PropId,
@@ -62,7 +62,7 @@ mod visibility;
 #[cfg(test)]
 pub(crate) use visibility::revealed;
 mod ground;
-pub(crate) use visibility::{accent_of, accent_scope, paints, tree_accent_scope};
+pub(crate) use visibility::{accent_of, accent_scope, paints, paints_with, tree_accent_scope};
 pub(crate) mod look;
 pub use look::page_color;
 pub(crate) mod material;
@@ -102,7 +102,9 @@ mod text_stroke;
 mod tint;
 mod window_fade;
 pub(crate) mod zoom;
-use inline::{presented_color, presented_text_colors, text_backgrounds, text_palette};
+#[cfg(test)]
+use inline::text_palette;
+use inline::{presented_color, presented_text_colors, text_backgrounds};
 pub use presented::{PaintValues, Presented};
 pub(crate) use region::{ActionNode, ActionSlot, RegionActions, ScrollBounds};
 pub use svg::{resolve_with, Ink, SvgPaint};
@@ -889,13 +891,15 @@ impl Painter {
             return;
         }
         // A ghost reveals the wrapper's inherited visibility (LLP 1094).
+        let mut p = (walk.scene.presented)(id);
         let (visible, pointer_events, _accent, saved_inherited) = visibility::Inherited::enter(
             &mut walk.inherited,
             walk.scene.kernel,
+            walk.scene.presented,
             &node,
+            p.visibility,
             walk.reveal,
         );
-        let mut p = (walk.scene.presented)(id);
         if self.paint_leaf_view(
             walk,
             &node,
@@ -1106,7 +1110,14 @@ impl Painter {
     ) {
         let owner = walk.boxes.len() - 1;
         let paints_self = walk.inherited.filter(|i| i.node == node.id).map_or_else(
-            || paints(walk.scene.kernel, node.id, walk.reveal),
+            || {
+                visibility::paints_with(
+                    walk.scene.kernel,
+                    walk.scene.presented,
+                    node.id,
+                    walk.reveal,
+                )
+            },
             |i| i.visible,
         );
         // States follow motion (LLP 1061 D7, LLP 1121 D8).
@@ -1437,44 +1448,8 @@ impl Painter {
     }
 }
 
-/// CSS object-fit and object-position in the content box (LLP 1011 §4).
-pub fn object_fit(
-    natural: (u32, u32),
-    fit: ObjectFit,
-    position: &exact_kernel::object::Position,
-    content: Rect4,
-    env: &exact_kernel::Env,
-) -> Option<Rect4> {
-    exact_kernel::object::placed(
-        (natural.0 as f32, natural.1 as f32),
-        fit,
-        position,
-        content,
-        env,
-    )
-}
-
-/// Paragraph style and CSS white-space handling for a text node. A caller that
-/// replaces its runs must repeat [`Spec::collapse_white_space`].
-pub fn text_spec(s: &StyleProps, text: &str) -> Spec {
-    Spec {
-        strut: Run::from_style("", exact_kernel::TextStyle::from_style(s)),
-        runs: vec![Run::from_style(
-            text,
-            exact_kernel::TextStyle::from_style(s),
-        )],
-        align: s.text_align.physical(s.direction),
-        line_clamp: s.line_clamp,
-        overflow_wrap: s.overflow_wrap,
-        white_space: s.white_space,
-        text_wrap_style: s.text_wrap_style,
-        direction: s.direction,
-        text_indent: s.text_indent,
-        text_box_trim: s.text_box_trim,
-        text_box_edge: s.text_box_edge,
-    }
-    .collapse_white_space()
-}
+pub use prose::text_spec;
+pub use space::object_fit;
 
 pub use field::effective_overflow;
 

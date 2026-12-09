@@ -1268,3 +1268,20 @@ mod tests {
         }
     }
 }
+
+/// CSS object-fit and object-position in the content box (LLP 1011 §4).
+pub fn object_fit(
+    natural: (u32, u32),
+    fit: exact_kernel::ObjectFit,
+    position: &exact_kernel::object::Position,
+    content: crate::paint::Rect4,
+    env: &exact_kernel::Env,
+) -> Option<crate::paint::Rect4> {
+    exact_kernel::object::placed(
+        (natural.0 as f32, natural.1 as f32),
+        fit,
+        position,
+        content,
+        env,
+    )
+}

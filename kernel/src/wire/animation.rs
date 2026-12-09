@@ -2,7 +2,7 @@
 //!
 //! @ref LLP 1055 D5 — each entry travels with its resolved keyframes, so a
 //! decoded row is complete without the plan.
-//! @ref LLP 1003.003 D4 — list-valued keyframes (`clip-path`, tag 30) travel
+//! @ref LLP 1003.003 D4 — list-valued keyframes (`clip-path`, tag 31) travel
 //! as bounds-checked typed binary payloads alongside the 4-float values.
 
 use super::codec::{Reader, Writer};

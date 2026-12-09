@@ -58,7 +58,13 @@ impl<D: DataSource> Presenter<D> {
             || self.stage_moving();
         let pass_before = self.host.kernel().layout_stamp().2;
         let height_before = self.host.height_owner();
+        let vis_before = self.host.visibility_generation;
         let (layout, paint) = self.host.tick_effects(now_ms);
+        if self.host.visibility_generation != vis_before {
+            if let Some(error) = self.blur_disabled_now() {
+                self.host.log(error);
+            }
+        }
         if layout {
             self.note_motion_layout(pass_before, self.host.height_owner().or(height_before));
         }

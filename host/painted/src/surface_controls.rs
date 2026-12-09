@@ -805,8 +805,7 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         !self.in_hidden_mover(id) && self.host.kernel().node(id).is_some_and(|n| {
-            n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
-                == exact_kernel::Visibility::Visible
+            self.host.paints(id)
                 && !disabled_control(&n)
                 && (n.props.get(PropId::TabIndex).is_some()
                     || self.desktop_scroll_focus(id)

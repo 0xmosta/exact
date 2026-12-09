@@ -332,13 +332,15 @@ impl<D: DataSource> Host<D> {
                     }
                     props.insert(PropId::Text.name(), exact_kernel::INLINE_BOX_TEXT.into());
                     // Its own `visibility`: its style here is its paragraph's.
-                    if run
-                        .computed_style(exact_kernel::StyleMask::of(
-                            exact_kernel::StyleId::Visibility,
-                        ))
-                        .visibility
-                        != exact_kernel::Visibility::Visible
-                    {
+                    let run_vis = self
+                        .effective_presented_visibility(&run)
+                        .unwrap_or_else(|| {
+                            run.computed_style(exact_kernel::StyleMask::of(
+                                exact_kernel::StyleId::Visibility,
+                            ))
+                            .visibility
+                        });
+                    if run_vis != exact_kernel::Visibility::Visible {
                         props.insert("inlineBoxHidden", "true".into());
                     }
                     props.insert(
@@ -375,9 +377,10 @@ impl<D: DataSource> Host<D> {
                 if border.iter().any(|w| *w > 0.0) {
                     props.insert("inlineBorder", border.map(style::num).join(" "));
                 }
-                // A run painting an inherited `color` that moves (LLP 1062 D5).
+                // A run painting an inherited `color` or presented `visibility` that moves.
                 let mut shown = style::Shown::default();
                 shown.set(Property::Color, self.paint.runs.get(&id).copied());
+                shown.visibility = self.effective_presented_visibility(&run);
                 // An image's box is in its paragraph's font, as the kernel measures it.
                 let styled = inline.and(run.parent).and_then(|p| kernel.node(p));
                 let styled = styled.as_ref().unwrap_or(&run);
@@ -567,7 +570,18 @@ impl<D: DataSource> Host<D> {
             props.insert("faceBoxSize", size);
         }
         let env = self.runner.kernel().env_of(id);
-        let (style, _skipped) = style::style_json_for(&node, &env);
+        let held_vis = self.initial_shown_visibility(&node);
+        let (style, _skipped) = match held_vis {
+            Some(v) => {
+                let mut shown = style::Shown::default();
+                shown.visibility = Some(v);
+                style::style_json_presented(&node, &env, &shown)
+            }
+            None => style::style_json_for(&node, &env),
+        };
+        if held_vis.is_some() {
+            self.paint.visibilities.insert(id);
+        }
         let overflow_transform = layout::scroll_overflow::has_overflow_transform(&node);
         let handlers: Vec<&str> = events.iter().copied().filter_map(handler_name).collect();
         if let Some(drag) = self.turn.drag {
@@ -690,10 +704,19 @@ impl<D: DataSource> Host<D> {
             props.insert("faceBoxSize", size);
         }
         let env = self.runner.kernel().env_of(id);
-        let (style, _skipped) = match hold_press {
-            Some(pt) => style::style_json_holding_press(&node, &env, pt),
-            None => style::style_json_for(&node, &env),
+        let held_vis = self.initial_shown_visibility(&node);
+        let (style, _skipped) = match (hold_press, held_vis) {
+            (Some(pt), _) => style::style_json_holding_press(&node, &env, pt),
+            (None, Some(v)) => {
+                let mut shown = style::Shown::default();
+                shown.visibility = Some(v);
+                style::style_json_presented(&node, &env, &shown)
+            }
+            (None, None) => style::style_json_for(&node, &env),
         };
+        if held_vis.is_some() {
+            self.paint.visibilities.insert(id);
+        }
         if self.mirror.get(&id).and_then(|m| m.props.get("spellcheck")) != props.get("spellcheck")
             || self
                 .mirror
@@ -851,7 +874,10 @@ impl<D: DataSource> Host<D> {
             return self.restyle_leaving(view, batch);
         };
         let key = motion_node(node.key);
-        let shown = self.shown_paint(key);
+        let mut shown = self.shown_paint(key);
+        if shown.visibility.is_none() {
+            shown.visibility = self.effective_presented_visibility(&node);
+        }
         let color = shown.get(Property::Color);
         // Each node's own owner resolves its lengths (LLP 1123 D9, D12)
         let env = |key: exact_kernel::NodeKey| kernel.arena().env_of(key.index);
@@ -892,6 +918,67 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    /// A box whose presented `visibility` moved (or settled back to its row):
+    /// restyle the box and every descendant inheriting its `visibility`.
+    pub(super) fn present_visibility(&mut self, view: ViewId, batch: &mut Batch) {
+        let kernel = self.runner.kernel();
+        let Some(node) = kernel.node(view) else {
+            return self.restyle_leaving(view, batch);
+        };
+        let key = motion_node(node.key);
+        let mut shown = self.shown_paint(key);
+        if shown.visibility.is_none() {
+            shown.visibility = self.effective_presented_visibility(&node);
+        }
+        let env = |key: exact_kernel::NodeKey| kernel.arena().env_of(key.index);
+        let own = style::style_json_presented(&node, &env(node.key), &shown).0;
+        let mut restyled = vec![(view, own)];
+        let mut dirty_runs: Vec<(ViewId, ViewId, Option<exact_kernel::Visibility>)> = Vec::new();
+        let mut dirty_owners = Vec::new();
+        let mut stack = node.children();
+        while let Some(child) = stack.pop() {
+            let Some(c) = kernel.node(child) else {
+                continue;
+            };
+            if c.style.mask.has(exact_kernel::StyleId::Visibility)
+                || self
+                    .engine
+                    .presented_visibility(motion_node(c.key))
+                    .is_some()
+            {
+                continue;
+            }
+            if let Some((owner, _)) = self.inline_runs.get(&child) {
+                let next = self.effective_presented_visibility(&c);
+                dirty_runs.push((child, *owner, next));
+            } else {
+                if let Some(owner) = self.image_paragraph(child) {
+                    dirty_owners.push(owner);
+                }
+                restyled.push((child, self.inherited_style(&c, None)));
+            }
+            stack.extend(c.children());
+        }
+        for (run, owner, next) in dirty_runs {
+            let before = match next {
+                Some(v) => self.paint.run_visibilities.insert(run, v),
+                None => self.paint.run_visibilities.remove(&run),
+            };
+            if before != next {
+                self.dirty_paragraphs.insert(owner);
+            }
+        }
+        for owner in dirty_owners {
+            self.dirty_paragraphs.insert(owner);
+        }
+        for (id, style) in restyled {
+            self.restyle_painted(id, style, batch);
+        }
+        if !self.dirty_paragraphs.is_empty() {
+            self.emit_paragraphs(batch);
+        }
+    }
+
     /// The style of a descendant inheriting `color` from a box whose paint
     /// is shown: its own moving values (its clip, its filter, its colours)
     /// with the colour it inherits.
@@ -903,6 +990,9 @@ impl<D: DataSource> Host<D> {
         let mut inherited = self.shown_paint(motion_node(node.key));
         if inherited.get(Property::Color).is_none() {
             inherited.set(Property::Color, color);
+        }
+        if inherited.visibility.is_none() {
+            inherited.visibility = self.effective_presented_visibility(node);
         }
         let env = self.runner.kernel().arena().env_of(node.key.index);
         style::style_json_inherited(node, &env, &inherited).0

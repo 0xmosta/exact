@@ -91,7 +91,14 @@ impl Painter {
         };
         let paragraph = paragraph?;
         let mut palette = Vec::new();
-        text_palette(kernel, node, self.dark, walk.reveal, &mut palette);
+        super::inline::text_palette_presented(
+            kernel,
+            Some(walk.scene.presented),
+            node,
+            self.dark,
+            walk.reveal,
+            &mut palette,
+        );
         presented_text_colors(walk, node, &paragraph, &mut palette, self.dark);
         let shown_before = self.accepted_text.get(&node.key);
         let roll = (self.numerals)
@@ -117,7 +124,13 @@ impl Painter {
         let backgrounds = if node.props.str(PropId::Text).is_some() {
             Vec::new()
         } else {
-            text_backgrounds(kernel, node, self.dark, walk.reveal)
+            text_backgrounds(
+                kernel,
+                Some(walk.scene.presented),
+                node,
+                self.dark,
+                walk.reveal,
+            )
         };
         let groups = inline_opacity::Groups::capture(kernel, node.id, &palette, |id| {
             (walk.scene.presented)(id).opacity
@@ -283,7 +296,13 @@ impl Painter {
             at(self, &shown, (content.0 + g.dx, content.1 + g.dy));
             self.backend.pop_clip();
         }
-        if let Some(inline) = inline_frame::Captured::new(kernel, node, &paragraph, &palette) {
+        if let Some(inline) = inline_frame::Captured::new(
+            kernel,
+            Some(walk.scene.presented),
+            node,
+            &paragraph,
+            &palette,
+        ) {
             let local_origin = (
                 geometry.inset.0 + kernel.text_item_box(node).map_or(0., |item| item.x),
                 geometry.inset.1

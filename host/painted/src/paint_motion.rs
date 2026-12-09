@@ -374,6 +374,25 @@ impl<D: DataSource> Host<D> {
             let Some(view) = self.keys.get(&key).copied() else {
                 continue;
             };
+            if p.property == Property::Visibility {
+                let next = self.engine.presented_visibility(p.node).map(|x| {
+                    exact_kernel::motion::visibility_from_value(exact_motion::Value::scalar(x))
+                });
+                let was = self.presented.get(&view).and_then(|e| e.visibility);
+                if next != was {
+                    if let Some(vis) = next {
+                        let base = self.unpresented(view);
+                        self.presented.entry(view).or_insert(base).visibility = Some(vis);
+                    } else if let Some(entry) = self.presented.get_mut(&view) {
+                        entry.visibility = None;
+                    }
+                    self.row_dirty.node(key);
+                    self.flow_damage.repaint();
+                    self.visibility_generation = self.visibility_generation.wrapping_add(1);
+                    presented_changed = true;
+                }
+                continue;
+            }
             if p.property == Property::Height || self.presents_nothing(view, &p) {
                 continue;
             }

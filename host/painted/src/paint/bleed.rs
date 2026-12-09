@@ -147,7 +147,12 @@ impl Painter {
     ) {
         if self.flatten == Some(node.id)
             || !self.suppresses_owner_background(walk.scene.kernel, node)
-            || !paints(walk.scene.kernel, node.id, walk.reveal)
+            || !super::visibility::paints_with(
+                walk.scene.kernel,
+                walk.scene.presented,
+                node.id,
+                walk.reveal,
+            )
         {
             return;
         }

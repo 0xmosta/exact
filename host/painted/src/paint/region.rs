@@ -512,7 +512,13 @@ impl Picture {
                             .paragraph()
                             .ok_or("intrinsic answer cannot paint final content")?;
                         let palette = native.palette(painter.dark).to_vec();
-                        let inline = inline_frame::Captured::new(scene.kernel, &node, p, &palette);
+                        let inline = inline_frame::Captured::new(
+                            scene.kernel,
+                            Some(scene.presented),
+                            &node,
+                            p,
+                            &palette,
+                        );
                         // The accepted source's opacities, except where the
                         // engine presents another (an animation, a transition,
                         // a press look), which the live painter shows too.
@@ -535,7 +541,13 @@ impl Picture {
                             })
                             .collect();
                         let groups = inline_opacity::Groups::new(node.id, &chains);
-                        let backgrounds = text_backgrounds(scene.kernel, &node, painter.dark, None);
+                        let backgrounds = text_backgrounds(
+                            scene.kernel,
+                            Some(scene.presented),
+                            &node,
+                            painter.dark,
+                            None,
+                        );
                         let mut commands = Vec::new();
                         groups.visit(&mut |paint| match paint {
                             inline_opacity::Paint::Begin(index, alpha) => {
@@ -687,7 +699,7 @@ impl Picture {
                 pointer_hit: node
                     .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                     != exact_kernel::PointerEvents::None,
-                visible: super::paints(scene.kernel, id, None),
+                visible: super::visibility::paints_with(scene.kernel, scene.presented, id, None),
                 scrollbar: node.style.scrollbar_width != exact_kernel::ScrollbarWidth::None,
                 paint,
                 payload,

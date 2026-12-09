@@ -860,6 +860,7 @@ pub fn resolve_with(
                 Property::Rx => Value::scalar(v.svg[6]? as f64),
                 Property::Ry => Value::scalar(v.svg[7]? as f64),
                 p if Property::PAINT.contains(&p) => v.colors.value(p)?,
+                Property::Visibility => exact_kernel::motion::visibility_value(v.visibility?),
                 _ => return None,
             })
         };

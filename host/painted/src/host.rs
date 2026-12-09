@@ -194,6 +194,8 @@ pub struct Host<D: DataSource> {
     painted_press_generation: u64,
     /// Bumped when `Host::present` changes any presented value (`paint_motion.rs`).
     pub(crate) presented_generation: u64,
+    /// Bumped when an active presented `visibility` override changes (`paint_motion.rs`).
+    pub(crate) visibility_generation: u64,
     /// False until boot's initial presentation finishes, so boot restates seed without motion.
     pub(super) booted: bool,
     /// True once a display host acknowledges a picture or takes over presentation.
@@ -461,6 +463,7 @@ impl<D: DataSource> Host<D> {
             press_generation: 0,
             painted_press_generation: 0,
             presented_generation: 0,
+            visibility_generation: 0,
             booted: false,
             picture_acknowledged: false,
             restated_motion: false,
@@ -1443,6 +1446,35 @@ impl<D: DataSource> Host<D> {
     /// A shell presents the top layer (`presenter/top.rs`), or none does.
     pub(crate) fn top_layer(&mut self, on: bool) {
         self.navigation.top_layer = on;
+    }
+
+    /// Active presented `visibility` override for `key`, if any.
+    pub(crate) fn presented_visibility(&self, key: NodeKey) -> Option<exact_kernel::Visibility> {
+        self.keys
+            .get(&key)
+            .and_then(|v| self.presented.get(v)?.visibility)
+    }
+
+    /// Whether `id` paints, honouring active `visibility` motion.
+    pub(crate) fn paints(&self, id: ViewId) -> bool {
+        self.runner
+            .kernel()
+            .effective_visibility(id, |k| self.presented_visibility(k))
+            == exact_kernel::Visibility::Visible
+    }
+
+    /// Whether `id` is hidden by effective `visibility` or `display: none`.
+    pub(crate) fn css_hidden(&self, id: ViewId, shown: &[ViewId]) -> bool {
+        self.runner
+            .kernel()
+            .css_hidden_with(id, shown, |k| self.presented_visibility(k))
+    }
+
+    /// Whether `id` loses focus under HTML's focus fixup, honouring `visibility` motion.
+    pub(crate) fn focus_lost(&self, id: ViewId, keep_disabled: bool, shown: &[ViewId]) -> bool {
+        self.runner
+            .kernel()
+            .focus_lost_with(id, keep_disabled, shown, |k| self.presented_visibility(k))
     }
 
     /// Every live node in preorder.

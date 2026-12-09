@@ -646,8 +646,7 @@ impl<D: DataSource> Presenter<D> {
                         .into_iter()
                         .filter(|&c| {
                             kernel.node(c).is_some_and(|cn| {
-                                cn.style.display != Display::None
-                                    && crate::paint::paints(kernel, c, None)
+                                cn.style.display != Display::None && self.host.paints(c)
                             })
                         })
                         .collect()

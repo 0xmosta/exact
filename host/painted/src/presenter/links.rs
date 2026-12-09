@@ -236,7 +236,7 @@ impl<D: DataSource> Presenter<D> {
         let retained = self.brush.region_blocks_action(id);
         let live = mode == PaintHit::Current && !retained;
         let slop = (!b.projected()).then(|| inline.slop_read(kernel, live, retained));
-        let allowed = |view| self.display.allows(kernel, view);
+        let allowed = |view| self.display.allows(kernel, view) && (!live || self.host.paints(view));
         let hit = inline.run_at(kernel, sx, sy, live, slop, false, allowed)?;
         let valid = live || (inline.node_intact(kernel, hit) && allowed(hit));
         let mut at = Some(hit);
@@ -405,7 +405,10 @@ impl<D: DataSource> Presenter<D> {
                     }))
             {
                 return Some(
-                    if child_restricts || !inline.is_eligible(kernel, leaf_id, mode.live) {
+                    if child_restricts
+                        || !inline
+                            .is_eligible(kernel, leaf_id, mode.live, &mut |v| self.host.paints(v))
+                    {
                         hit
                     } else {
                         leaf_id
@@ -452,7 +455,8 @@ impl<D: DataSource> Presenter<D> {
             return InlineHit::Miss;
         }
         let slop = (!b.projected()).then(|| inline.slop_read(kernel, mode.live, mode.retained));
-        let allowed = |view| self.display.allows(kernel, view);
+        let allowed =
+            |view| self.display.allows(kernel, view) && (!mode.live || self.host.paints(view));
         let Some(run) = inline.run_at(kernel, sx, sy, mode.live, slop, mode.outer, allowed) else {
             return InlineHit::Miss;
         };
@@ -576,7 +580,7 @@ impl<D: DataSource> Presenter<D> {
     ) -> Option<PaintedBox> {
         let kernel = self.host.kernel();
         let node = kernel.node(id)?;
-        if node.node_type != NodeType::Text || !crate::paint::paints(kernel, id, None) {
+        if node.node_type != NodeType::Text || !self.host.paints(id) {
             return None;
         }
         let parent = self.inline_block_in(id, boxes)?;
@@ -607,7 +611,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(node) = kernel.node(id) else {
             return Vec::new();
         };
-        if node.node_type != NodeType::Text || !crate::paint::paints(kernel, id, None) {
+        if node.node_type != NodeType::Text || !self.host.paints(id) {
             return Vec::new();
         }
         let Some(parent) = self.inline_block(id) else {

@@ -270,10 +270,21 @@ impl InlineGeometry for Painted {
         (x, y): (f64, f64),
     ) -> Option<[f64; 6]> {
         let node = kernel.node(view)?;
-        if !crate::paint::paints(kernel, view, None) {
+        let state = self.scroll.borrow();
+        if !crate::paint::paints_with(
+            kernel,
+            &|id| {
+                state
+                    .presented
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(Presented::IDENTITY)
+            },
+            view,
+            None,
+        ) {
             return None;
         }
-        let state = self.scroll.borrow();
         if state
             .region
             .as_ref()

@@ -38,6 +38,8 @@ pub struct Presented {
     pub transform: Option<exact_kernel::svg::transform::BoxTransform>,
     /// Zero to one.
     pub opacity: f32,
+    /// Presented `visibility` while a transition or animation owns it; `None` uses the committed row.
+    pub visibility: Option<exact_kernel::Visibility>,
     /// An SVG shape's presented `r`, `stroke-dashoffset`, `cx`, `cy`, `x`, `y`, `rx`, `ry`.
     pub svg: [Option<f32>; 8],
     /// Presented paint while it moves (LLP 1055.000 D6, LLP 1062): one slot
@@ -77,6 +79,7 @@ impl Presented {
         rotate_axis: exact_kernel::style::space::RotateAxis([0.0, 0.0, 1.0]),
         transform: None,
         opacity: 1.0,
+        visibility: None,
         svg: [None; 8],
         colors: PaintValues::NONE,
         layout: [0.0; 4],
@@ -144,6 +147,7 @@ impl Presented {
             rotate_axis,
             transform: Self::box_transform(node_type, s),
             opacity: s.opacity,
+            visibility: None,
             svg: [None; 8],
             colors: PaintValues::NONE,
             layout: Presented::IDENTITY.layout,

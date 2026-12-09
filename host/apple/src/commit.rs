@@ -191,6 +191,8 @@ impl<D: DataSource> Host<D> {
                     self.flat.paths.remove(&id);
                     self.paint.runs.remove(&id);
                     self.paint.opacities.remove(&id);
+                    self.paint.visibilities.remove(&id);
+                    self.paint.run_visibilities.remove(&id);
                     if let Some((owner, _)) = self.inline_runs.remove(&id) {
                         self.dirty_paragraphs.insert(owner);
                     } else if self.svg.destroyed(id) {

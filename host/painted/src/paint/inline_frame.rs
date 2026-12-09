@@ -361,6 +361,7 @@ impl Captured {
 
     pub(super) fn new(
         kernel: &Kernel,
+        presented: Option<&dyn Fn(ViewId) -> super::Presented>,
         owner: &NodeRef<'_>,
         paragraph: &Rc<Paragraph>,
         palette: &[RunPaint],
@@ -396,7 +397,8 @@ impl Captured {
                     let metrics = paragraph.inline_metrics(style);
                     let sides = node.inline_background_reach();
                     let is_text = node.node_type == NodeType::Text;
-                    let painted_paints = is_text && super::paints(kernel, at, None);
+                    let painted_paints =
+                        is_text && super::visibility::paints_opt(kernel, presented, at, None);
                     let painted_eligible = painted_paints
                         && node.computed_row(StyleId::PointerEvents, |s| s.pointer_events)
                             != exact_kernel::PointerEvents::None;
@@ -826,7 +828,13 @@ impl PaintedInline {
             .is_some_and(|run| run.painted_eligible)
     }
 
-    pub(crate) fn is_eligible(&self, kernel: &Kernel, view: ViewId, live: bool) -> bool {
+    pub(crate) fn is_eligible(
+        &self,
+        kernel: &Kernel,
+        view: ViewId,
+        live: bool,
+        paints: &mut impl FnMut(ViewId) -> bool,
+    ) -> bool {
         let Some(run) = self.captured.runs.get(&view) else {
             return false;
         };
@@ -839,7 +847,7 @@ impl PaintedInline {
         kernel.node(view).is_some_and(|n| {
             n.computed_row(StyleId::PointerEvents, |s| s.pointer_events)
                 != exact_kernel::PointerEvents::None
-                && super::paints(kernel, view, None)
+                && paints(view)
         })
     }
 
@@ -929,7 +937,7 @@ impl PaintedInline {
                     if view == target {
                         break;
                     }
-                    if allowed(view) && self.is_eligible(kernel, view, live) {
+                    if allowed(view) && self.is_eligible(kernel, view, live, &mut |_| true) {
                         return true;
                     }
                     at = self.parent_of(view);
@@ -1015,7 +1023,7 @@ impl PaintedInline {
         allowed: &mut impl FnMut(ViewId) -> bool,
     ) -> bool {
         if live {
-            allowed(view) && self.is_eligible(kernel, view, true)
+            allowed(view) && self.is_eligible(kernel, view, true, &mut |_| true)
         } else {
             self.is_painted_eligible(view)
         }
@@ -1168,7 +1176,7 @@ impl PaintedInline {
         if !self.node_intact(kernel, target) {
             return false;
         }
-        let target_eligible = self.is_eligible(kernel, target, live);
+        let target_eligible = self.is_eligible(kernel, target, live, &mut |v| allowed(v));
         if self.glyph_hits_subtree(kernel, target, target_eligible, live, sx, sy, &mut allowed) {
             return true;
         }
@@ -1180,7 +1188,9 @@ impl PaintedInline {
             if is_self && !target_eligible {
                 continue;
             }
-            if !is_self && !(self.is_eligible(kernel, run.view, live) && allowed(run.view)) {
+            if !is_self
+                && !(allowed(run.view) && self.is_eligible(kernel, run.view, live, &mut |_| true))
+            {
                 continue;
             }
             let [t, sr, bt, l] = if allow_slop {

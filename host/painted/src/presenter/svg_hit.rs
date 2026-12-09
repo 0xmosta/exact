@@ -124,7 +124,7 @@ impl<D: DataSource> Presenter<D> {
                 hit.pointer_hit = node
                     .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                     != exact_kernel::PointerEvents::None
-                    && crate::paint::paints(kernel, b.id, None);
+                    && self.host.paints(b.id);
                 Some(hit)
             });
             let b = match current {

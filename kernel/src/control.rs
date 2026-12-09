@@ -820,6 +820,27 @@ impl Kernel {
             .collect()
     }
 
+    fn display_or_inert_hidden(&self, slot: u32, check_inert: bool, shown: &[ViewId]) -> bool {
+        let arena = self.arena();
+        let mut at = Some(slot);
+        for _ in 0..arena.live_count() {
+            let Some(s) = at else {
+                return false;
+            };
+            if arena.style(s).display == crate::Display::None
+                || (check_inert && arena.props(s).bool(PropId::Inert) == Some(true))
+            {
+                return true;
+            }
+            if shown.contains(&arena.local_id(s)) {
+                return false;
+            }
+            at = arena.parent(s);
+        }
+        debug_assert!(at.is_none(), "parent chain exceeded live node count");
+        at.is_some()
+    }
+
     pub(crate) fn hidden_in(
         &self,
         id: ViewId,
@@ -832,23 +853,34 @@ impl Kernel {
         {
             return Some(true);
         }
-        let mut at = Some(slot);
+        Some(self.display_or_inert_hidden(slot, check_inert, shown))
+    }
+
+    /// Effective `visibility` of `id`, reading active presented `visibility`
+    /// overrides from `presented` before falling back to computed/inherited
+    /// style rows (CSS Transitions 1 §7; CSS 2.2 §11.2).
+    pub fn effective_visibility(
+        &self,
+        id: ViewId,
+        presented: impl Fn(crate::NodeKey) -> Option<crate::Visibility>,
+    ) -> crate::Visibility {
+        let arena = self.arena();
+        let mut at = arena.slot_of(id);
         for _ in 0..arena.live_count() {
-            let Some(s) = at else {
-                return Some(false);
+            let Some(slot) = at else {
+                return crate::Visibility::Visible;
             };
-            if arena.style(s).display == crate::Display::None
-                || (check_inert && arena.props(s).bool(PropId::Inert) == Some(true))
-            {
-                return Some(true);
+            if let Some(v) = presented(arena.key(slot)) {
+                return v;
             }
-            if shown.contains(&arena.local_id(s)) {
-                return Some(false);
+            let style = arena.style(slot);
+            if style.mask.has(StyleId::Visibility) {
+                return style.visibility;
             }
-            at = arena.parent(s);
+            at = arena.parent(slot);
         }
         debug_assert!(at.is_none(), "parent chain exceeded live node count");
-        Some(at.is_some())
+        crate::Visibility::Visible
     }
 
     /// Whether `view` is rendered and reachable: computed `visibility: visible`,
@@ -863,10 +895,37 @@ impl Kernel {
         self.hidden_in(id, false, shown) == Some(true)
     }
 
+    /// [`Self::css_hidden`] reading active presented `visibility` overrides.
+    pub fn css_hidden_with(
+        &self,
+        id: ViewId,
+        shown: &[ViewId],
+        presented: impl Fn(crate::NodeKey) -> Option<crate::Visibility>,
+    ) -> bool {
+        let Some(slot) = self.arena().slot_of(id) else {
+            return false;
+        };
+        if self.effective_visibility(id, presented) != crate::Visibility::Visible {
+            return true;
+        }
+        self.display_or_inert_hidden(slot, false, shown)
+    }
+
     /// Whether `id` loses focus under HTML's focus fixup: CSS-hidden, or a
     /// disabled form control when `keep_disabled` is false (non-TV hosts).
     pub fn focus_lost(&self, id: ViewId, keep_disabled: bool, shown: &[ViewId]) -> bool {
-        if self.css_hidden(id, shown) {
+        self.focus_lost_with(id, keep_disabled, shown, |_| None)
+    }
+
+    /// [`Self::focus_lost`] reading active presented `visibility` overrides.
+    pub fn focus_lost_with(
+        &self,
+        id: ViewId,
+        keep_disabled: bool,
+        shown: &[ViewId],
+        presented: impl Fn(crate::NodeKey) -> Option<crate::Visibility>,
+    ) -> bool {
+        if self.css_hidden_with(id, shown, presented) {
             return true;
         }
         !keep_disabled

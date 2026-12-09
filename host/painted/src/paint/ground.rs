@@ -42,7 +42,7 @@ pub(super) fn read(
         };
         let background = if !stage.bare(&node)
             && node.style.background_clip != exact_kernel::BackgroundClip::Text
-            && super::paints(kernel, node.id, walk.reveal)
+            && super::visibility::paints_with(kernel, walk.scene.presented, node.id, walk.reveal)
         {
             let _accent = tree_accent_scope(kernel, &node);
             split::row_background(split, &node, dark)

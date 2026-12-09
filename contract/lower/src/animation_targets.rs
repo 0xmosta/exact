@@ -186,6 +186,7 @@ impl Lowerer<'_> {
                                         | Property::Translate
                                         | Property::Scale
                                         | Property::Rotate
+                                        | Property::Visibility
                                 ) && !Property::PAINT.contains(p)
                             })
                         });

@@ -46,13 +46,19 @@ impl Painter {
             })
     }
 
-    fn run_look(&self, kernel: &Kernel, run: &RunPaint, reveal: Option<ViewId>) -> RunLook {
+    fn run_look(
+        &self,
+        kernel: &Kernel,
+        presented: Option<&dyn Fn(ViewId) -> super::presented::Presented>,
+        run: &RunPaint,
+        reveal: Option<ViewId>,
+    ) -> RunLook {
         let Some(node) = kernel.node(run.source) else {
             return RunLook::default();
         };
         // A shadow or stroke is the run's own paint. `only` would
         // redraw a hidden run in the shadow colour if the look stayed.
-        if !super::paints(kernel, run.source, reveal) {
+        if !super::visibility::paints_opt(kernel, presented, run.source, reveal) {
             return RunLook::default();
         }
         // Each row where it is set: no whole style copied per run,
@@ -72,12 +78,13 @@ impl Painter {
     fn run_looks(
         &self,
         kernel: &Kernel,
+        presented: Option<&dyn Fn(ViewId) -> super::presented::Presented>,
         palette: &[RunPaint],
         reveal: Option<ViewId>,
     ) -> Vec<RunLook> {
         palette
             .iter()
-            .map(|run| self.run_look(kernel, run, reveal))
+            .map(|run| self.run_look(kernel, presented, run, reveal))
             .collect()
     }
 
@@ -104,7 +111,7 @@ impl Painter {
             && range.end == palette.len()
             && palette
                 .iter()
-                .all(|run| self.run_look(kernel, run, reveal) == RunLook::default())
+                .all(|run| self.run_look(kernel, presented, run, reveal) == RunLook::default())
         {
             let decorations = self.text_decorations(
                 kernel,
@@ -120,7 +127,18 @@ impl Painter {
             );
             if decorations.is_empty() {
                 self.glyph_pass(paragraph, roll, palette, origin, ts, |p, text, ink, at| {
-                    p.text_clip(node, kernel, text, ink, at, rect, ts, reveal, range.clone());
+                    p.text_clip(
+                        node,
+                        kernel,
+                        presented,
+                        text,
+                        ink,
+                        at,
+                        rect,
+                        ts,
+                        reveal,
+                        range.clone(),
+                    );
                 });
                 self.glyph_pass(paragraph, roll, palette, origin, ts, |p, text, ink, at| {
                     p.fill_pass(text, ink, at, ts);
@@ -156,6 +174,7 @@ impl Painter {
                 p.text_clip(
                     node,
                     kernel,
+                    presented,
                     text,
                     ink,
                     at,
@@ -194,7 +213,7 @@ impl Painter {
             })
             .collect();
 
-        let mut looks = self.run_looks(kernel, &palette, reveal);
+        let mut looks = self.run_looks(kernel, presented, &palette, reveal);
         for (i, look) in looks.iter_mut().enumerate() {
             if !selected.contains(&i) {
                 *look = RunLook::default();

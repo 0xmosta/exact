@@ -111,8 +111,7 @@ impl<D: DataSource> Presenter<D> {
         if matches!(
             kind,
             EventKind::Press | EventKind::Change | EventKind::Input | EventKind::Focus
-        ) && (!self.host.retained_action_eligible(key)
-            || !crate::paint::paints(self.host.kernel(), id, None))
+        ) && (!self.host.retained_action_eligible(key) || !self.host.paints(id))
         {
             return false;
         }
@@ -377,9 +376,7 @@ impl<D: DataSource> Presenter<D> {
     /// select; not a link, box, or progress — and kept on a TV remote until an
     /// arrow leaves it).
     pub(crate) fn focus_fixup(&self, id: ViewId) -> bool {
-        self.host
-            .kernel()
-            .focus_lost(id, self.remote(), &self.alert_roots())
+        self.host.focus_lost(id, self.remote(), &self.alert_roots())
     }
 
     /// Between one press's events (a checkbox's click, input and change), a
@@ -499,7 +496,7 @@ impl<D: DataSource> Presenter<D> {
         let skipped_pending = region
             .filter(|r| matches!(self.brush.published_region(r), Ok(Some(_))))
             .map(|r| r.binding().pending);
-        if !crate::paint::paints(kernel, id, None) {
+        if !self.host.paints(id) {
             return Some("not rendered");
         }
         if kernel
@@ -1405,9 +1402,6 @@ impl<D: DataSource> Presenter<D> {
 
 /// Whether `id` is hidden by CSS `visibility` (inherited) or by
 /// `display: none` on itself or an ancestor, stopping at an open alert's root.
-pub(crate) fn css_hidden(kernel: &exact_kernel::Kernel, id: ViewId, shown: &[ViewId]) -> bool {
-    kernel.css_hidden(id, shown)
-}
 
 #[cfg(test)]
 #[path = "focus_disabled_tests.rs"]

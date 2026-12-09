@@ -77,7 +77,7 @@ impl<D: DataSource> Presenter<D> {
                 if !self.surface_row(id) && !self.bar_node(id) {
                     if self.host.route_visibility(id).1
                         || self.placement_hidden(id)
-                        || events::css_hidden(self.host.kernel(), id, &self.alert_roots())
+                        || self.host.css_hidden(id, &self.alert_roots())
                     {
                         return Err(format!("view {id} is hidden or inert"));
                     }

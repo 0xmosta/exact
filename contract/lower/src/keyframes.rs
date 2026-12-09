@@ -1046,6 +1046,7 @@ fn check_timeline_rows(
                             | Property::Translate
                             | Property::Scale
                             | Property::Rotate
+                            | Property::Visibility
                     ) && !Property::PAINT.contains(p)
                 })
             });
