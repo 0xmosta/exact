@@ -915,7 +915,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // at the virtual time the test had reached, as a phone restarted at 9:05 wakes at 9:05 (LLP 1116.009 D1).
     // It asks what persists, so storage the app started and did not await finishes first, as `clock data` lands it
     // (LLP 1097 D9): a write lost at `reload` is what a crash does. The next `logs` begins with what it waited for.
-    const reload = async () => {
+    let sessionClosed = false;
+    const reload = async (overrideUrl = undefined) => {
       facts.restoreSubstitutes = true;
       mutationClocks.clear();
       const b = (await s.state().catch(() => ({}))).background, waiting = b ? b.queued + b.inFlight : 0;
@@ -941,7 +942,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           environment.EXACT_AGENT_RESTORE_WINDOW = id;
         }
         await s.close();
-        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? '', env: environment, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+        sessionClosed = true;
+        const nextUrl = overrideUrl !== undefined ? overrideUrl : url;
+        s = await open({ host, browser, plan, ...facts, failFetch: failFetch ?? '', env: environment, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url: nextUrl, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+        sessionClosed = false;
       }
       s.notes = notes;
       // A module's permission is the runner's, which starts again, as a phone keeps a granted one across a restart.
@@ -949,6 +953,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const r = await s.prefer({ [name]: value });
         if (r?.error) throw new Error(r.error);
       }
+      return s;
     };
     // The clock stands still between steps: a reply may land between them
     // (host I/O, LLP 1012 §2), but what an input started (a reply, a
@@ -1416,7 +1421,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       } catch { /* advice only */ }
       // The screen the test ended on against a fresh build (UIKit hosts); not under `verify`, whose end checks read it
       if (closedAt == null && !failures.length && !atEnd && ['ios', 'host-ios'].includes(host)) await compareWithFreshBuild(s, t.name, notes, failures);
-      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }, host), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(s.host === 'web' ? { restart: async () => { await reload(); await data(); } } : {}) }).catch((e) => ({ error: e.message }));
+      const restartEnd = async () => {
+        const current = s.host === 'android' && !(url && /^https?:\/\//i.test(url)) ? ((await s.state().catch(() => ({}))).navigation?.url ?? undefined) : undefined;
+        await reload(current); await data(); return s;
+      };
+      if (atEnd && closedAt == null) end = await atEnd(s, { name: t.name, index: n, size: facts.size, store, failures, reload: t.steps.some((st) => st.op === 'reload'), seeded: stored.length > 0, launch: { ...launchFacts({ ...facts, epoch: first, env: env ?? {} }, host), media: { ...media }, permissions: { ...permissions } }, reached: await reached(), typed: [...typed], touched: [...touched], expectedRefusals: [...expectedRefusals], ...(['web', 'android'].includes(s.host) ? { restart: restartEnd } : {}) }).catch((e) => ({ error: e.message }));
       // A failed test shows what the data module logged, the last lines of it (sb4 farm wave 7, E1: 093 rendered
       // values into the view to see them; `logs` had them all along). Advice only.
       if (failures.length && closedAt == null) try {
@@ -1429,9 +1438,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (said.length) notes.push(`the data module logged${said.length > 8 ? ` (the last 8 of ${said.length})` : ''}: ${said.slice(-8).join(' | ')}`);
       } catch { /* advice only */ }
     } finally {
-      if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
-      // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
-      await s.close().catch((e) => { if (closedAt == null) throw e; });
+      if (!sessionClosed) {
+        if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
+        // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
+        await s.close().catch((e) => { if (closedAt == null) throw e; });
+      }
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });

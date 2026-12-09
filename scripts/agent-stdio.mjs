@@ -264,7 +264,7 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
       });
     };
     return {
-      host, touches, touch, reader: android && bin.endsWith('.apk'), boot: ready.boot, hostLines, gpuMs: () => null, sessions: ready.sessions ?? null, state, plan,
+      host, touches, touch, reader: android && bin.endsWith('.apk'), ...(droid?.serial ? { serial: droid.serial } : {}), boot: ready.boot, hostLines, gpuMs: () => null, sessions: ready.sessions ?? null, state, plan,
       // What input a drive holds down that another session's requests would release in the wrong one.
       holding: () => heldWheel.open ? 'a wheel is held: `tap <target> wheel 0 0 release` lifts it first' : heldButton.held ? 'the mouse button is held: tap up first' : null,
       background: device ? ms => backgroundIOS(lines, ms, a.id, bundle => activateIOS(['devicectl', 'device', 'process', 'launch', '--device', ph.udid], bundle)) : undefined,

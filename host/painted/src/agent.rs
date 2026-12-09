@@ -286,9 +286,13 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 };
                 s.push_str(&format!(",\"bars\":{bars}"));
                 s.push_str(&format!(",\"split\":{}", p.split_json()));
-                s.push_str(
-                    ",\"keyboard\":{\"unavailable\":true},\"navigation\":{\"unavailable\":true}}",
-                );
+                let navigation = match p.host().router_op().filter(|op| !op.url.is_empty()) {
+                    Some(op) => serde_json::json!({"url": op.location(), "unavailable": true}),
+                    None => serde_json::json!({"unavailable": true}),
+                };
+                s.push_str(&format!(
+                    ",\"keyboard\":{{\"unavailable\":true}},\"navigation\":{navigation}}}"
+                ));
             }
             s
         }

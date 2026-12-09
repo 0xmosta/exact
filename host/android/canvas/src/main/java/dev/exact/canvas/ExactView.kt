@@ -178,8 +178,10 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             lastTimerFlags = flags; if (Native.timerObservation(active, samplerPosted, false, false)) pump()
         }
     }
+    @Volatile internal var scrollFeel: ScrollFeel? = null
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (!running) return true
+        scrollFeel?.touch(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) touchDown = true
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touchDown = false
         return try { contacts.dispatch(event) { super.dispatchTouchEvent(event) } } finally { timerReport() }

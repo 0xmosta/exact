@@ -223,7 +223,7 @@ Ports    web: --port/EXACT_PORT, else a named store’s port (20000-47999), else
       DRIVE.find(([flag]) => flag === '--backend <url>'),
       ['--sim <udid|name> · --duo <udid|name>|none · --touch platform|agent · --variant <name>', 'iOS: which simulator (else EXACT_SIM, a booted iPhone, or the newest Pro) · which iPhone Duo (else EXACT_DUO, .exact/duo, the Phone leg\'s Duo, the sole booted Duo or sole booted with the app installed, or the sole available Duo on iOS 27.1+; never guesses among several; none skips) · send every test tap through XCTest (`platform`; native-view taps and drags route through XCTest automatically) · which app.json variant (or EXACT_VARIANT)'],
       ['--shots <dir>', 'also copy every screenshot it captured there, named as in .exact/verify/ (a test\'s own `screenshot` steps too)'],
-      ['--rescroll · --strict · --json', 'ios: measure scrolling again though nothing it depends on changed · exit 1 on any counted problem (for CI) · the report as one JSON object (ios: `scrolling`, each finding\'s metric, value, UIKit\'s and remedy)'],
+      ['--rescroll · --strict · --json', 'ios, android: measure scrolling again though nothing it depends on changed · exit 1 on any counted problem (for CI) · the report as one JSON object (ios, android: `scrolling`, each finding\'s metric, value, reference and remedy)'],
     ],
     internal: ['--app <name>'],
     body: `Host     unnamed: one app.json ships (host, deploy.store, deploy.binaries): web when they name it or nothing, else the
@@ -239,9 +239,9 @@ once, naming the screens it was on), tree --ax's (each screen's accessibility tr
 test's named by the test, the relaunch's): look at them when the features work.
 Large    each of those screens again at the largest text size (ios: simulator setting, restored after; android: in-process 2.0x fontScale, 32 dp body, restored after; web: 53 px root at 390x844, plus up to 12 toured screens). Reports spills, squeezing and overlap, with remedies that give text room. The web omits iOS projected bars. A smaller or fixed font is a tell, as is a list row's line-clamp or hyphens="auto" on several words. Counted ("3 at the largest text size"), never failing.
 Duo      ios: by default runs the tests again on an unambiguous existing iPhone Duo simulator (iOS 27.1+): boots it headless by default if shut down, installs the development build on it and runs with scratch app data, folds and turns it through its poses and keyboard check, restores its keyboard setting and flat pose, shuts it down if this run booted it, and leaves .exact/simulator unchanged. Skips with a note when none or several match; --duo <udid|name> remembers in .exact/duo; --duo none (or EXACT_DUO=none) skips.
-Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); no check, tree --ax, largest text or scroll probe yet. android: APK, checked light and dark, at largest text size (fontScale 2.0, 32 dp), plus tree --ax; no scroll probe or test-end reload yet.
-Scroll   ios: ~15 s of real touches on a long first-screen list, once per build (host/apple/feel): "like UIKit", or
-         a counted finding per metric the app can fix; Exact's own one uncounted line; load > cores: physics only.
+Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); no check, tree --ax, largest text or scroll probe yet. android: APK, checked light and dark, at largest text size (fontScale 2.0, 32 dp), tree --ax, test-end reload and scrolling probe.
+Scroll   ios, android: real touches on a long first-screen list, once per build (host/apple/feel, host/android/feel): "like UIKit" or "like Android", or
+         a counted finding per metric the app can fix; Exact's own one uncounted line; busy simulator/emulator: physics only.
 Runs     to completion: exit 1 when the build, a test, a launch or the relaunch fails; the findings (check's, tree --ax's, the
          relaunch's, the largest text size's, scrolling's) and the compiler's warnings are counted, never fail it but under --strict. A
          screen no test ends on is not checked: end a test there. Its first line says about how long it takes (its last run's time): wait that once.

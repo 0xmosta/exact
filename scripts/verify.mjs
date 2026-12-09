@@ -13,13 +13,13 @@
 // relaunches once on the store a passing test left, on real time (at most REAL_MS) and under the zone, locale and seed
 // the test launched with and the date it had reached (its launch date plus its `clock` steps, as a `reload` relaunches,
 // LLP 1116.007 D3.4, LLP 1116.009 D1), and its first screen is compared with a fresh launch's under the same (the
-// driver's when unchanged): what the test stored should come back. On the web each test's end screen is also
-// reloaded where it stands (the test's `reload` step: the page loads again on its URL and storage, at the date it had reached) and
-// its texts compared before and after (LLP 1116.010 D6; `judgeReload` says what it forgives): a screen that reloads into another state
-// ('Card 2 of 3' → '0 / 0') is a note, not a problem, since a game or a draft in progress lives in memory by design (LLP 1116.011 D5);
-// it is a finding only when a saved value came back different (`savedChanges`: a `persist` state, a field showing what the app kept).
-// Native relaunch opens at the launch location (on iOS, the manifest's `start_url` by default), so verify
-// compares end-route reloads only on the web. A refusal the host journaled during the run
+// (the driver's when unchanged): what the test stored should come back. On the web and Android each test's end screen is
+// also reloaded where it stands (the test's `reload` step: web reloads in place; Android relaunches on its current route and
+// storage, at the date it had reached) and its texts compared before and after (LLP 1116.010 D6; `judgeReload` says what it
+// forgives): a screen that reloads into another state ('Card 2 of 3' → '0 / 0') is a note, not a problem, since a game or a
+// draft in progress lives in memory by design (LLP 1116.011 D5); it is a finding only when a saved value came back different
+// (`savedChanges`: a `persist` state, a field showing what the app kept). iOS relaunch opens at the manifest's `start_url` by
+// default, so verify compares end-route reloads on web and Android. A refusal the host journaled during the run
 // (`logs`: 'swipeContent … is refused: …') is shown first in the report (LLP 1116.010 D5). One capture of each screen is kept in
 // .exact/verify/ for milestones (four of the first screen: each width and scheme); where app.json names a launch colour,
 // or on iOS the build read one from the app's own background, that is not the first screen's ground, read from those
@@ -46,12 +46,10 @@
 import { LAUNCH_MEDIA } from './agent-prefer.mjs';
 import { toolEnv } from './tools.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
-import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { findings as feelFindings, summary as feelSummary } from '../host/apple/feel/analyze.mjs';
 import { authoredTests } from './app.mjs';
 import { compilerWarnings, information, oneScheme, shippedHost, windowsWindow } from './app-cli.mjs';
 import { guardFlags } from './help.mjs';
@@ -63,7 +61,8 @@ import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, re
 import { cargoDiagnosticFilter } from './cargo-check.mjs';
 import { duoLeg, resolveDuoChoice, startParallelDuo } from './verify-duo.mjs';
 export { byRule, groups, ruleOf, largeRemedy };
-import { serverModules } from './app-imports.mjs';
+import { ago, androidScrollKey, reusable, scrollKey, scrollingAndroid, scrollingIos, scrollingOut, scrollingReport, tallContent } from './verify-scroll.mjs';
+export { ago, androidScrollKey, reusable, scrollKey, tallContent };
 import { appServer, answering, heldLine, serverRun, startServer, whenEnded } from './app-server.mjs';
 export { appServer, answering, driveServer, heldLine, onThisMachine, recordedServerAddress, serverChoice, serverRun, serverUrl, startServer, withAppServer } from './app-server.mjs';
 
@@ -344,20 +343,20 @@ export function refusalsOf({ lines = [], host = [] } = {}, expected = []) {
 /** A session's refusals so far (`refusalsOf` its `logs`). */
 const refusalsIn = async (s, expected = []) => refusalsOf(await s.logs().catch(() => ({})), expected);
 
-/** The end screen reloaded where it stands (the test's `reload` step, run on the session; the web only), and what it
+/** The end screen reloaded where it stands (the test's `reload` step, run on web or Android), and what it
  * showed before and after compared (`judgeReload`): `finding` when a saved value came back different (`savedChanges`),
  * else `note` for any other change, which is the app's state in memory and no problem (LLP 1116.011 D5). `{ ran: false }` when
- * there is nothing to compare: a native host, a failed test, or one that ended on a draft it typed and did not submit (a page
- * keeps none). `persisted` names the app's `persist` states. */
-async function reloadEnd(s, t, persisted = []) {
+ * there is nothing to compare: a host without `restart`, a failed test, or one that ended on a draft it typed and did not submit
+ * (a page keeps none). `persisted` names the app's `persist` states. */
+export async function reloadEnd(s, t, persisted = []) {
   if (!t.restart || t.failures.length) return { ran: false };
-  const read = async () => ({ state: await s.state().catch(() => ({})), nodes: (await s.tree().catch(() => ({ nodes: [] }))).nodes ?? [] });
-  const before = await read();
+  const read = async (session) => ({ state: await session.state().catch(() => ({})), nodes: (await session.tree().catch(() => ({ nodes: [] }))).nodes ?? [] });
+  const before = await read(s);
   if (before.nodes.some((n) => n.type === 'TextInput' && !n.inactive && (t.typed ?? []).includes(n.props?.testId))) return { ran: false };
   try {
-    await t.restart();
-    await s.clock('settle');
-    const after = await read();
+    const next = (await t.restart()) ?? s;
+    await next.clock('settle');
+    const after = await read(next);
     const states = { before: before.state, after: after.state };
     const leave = draftFields(before.nodes, after.nodes, t.touched, states);
     const shown = ({ state, nodes }) => ({ url: state.navigation?.url ?? null, texts: screenTexts(nodes, leave) });
@@ -395,9 +394,6 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
   }
   return Object.defineProperty(runs, 'ax', { value: read });
 }
-
-/** What verify android does not do yet, said in its report. */
-const ANDROID = 'not on Android yet: the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)';
 
 // LLP 1116.019 D2: each screen verify visits is read again at the largest text size, and what spills is reported, counted
 // and never failing the run (LLP 1116.020 D4: uncounted, half of the builders who saw them stopped at "verify: clean"): the
@@ -587,9 +583,11 @@ export const testEnd = (host, shots, persisted, capture = true, { baseline = nul
   const runs = await checkHere(s, { screen: t.name, sizes: host === 'web' ? WEB_SIZES : [null], shot, state });
   if (host === 'ios') scaledEnd(runs, t.size);
   const refusals = await refusalsIn(s, t.expectedRefusals);
+  // On Android, largestText restores root-font-size in place while reloadEnd replaces the session process.
+  const large = host === 'android' ? await largestText(s, t.name, { baseline }) : null;
   const reloaded = await reloadEnd(s, t, persisted);
-  const large = await largestText(s, t.name, { baseline });
-  return { ...kept, runs, shot: path, refusals, reloaded, large };
+  const finalLarge = host === 'android' ? large : await largestText(s, t.name, { baseline });
+  return { ...kept, runs, shot: path, refusals, reloaded, large: finalLarge };
 };
 
 /** The authored tests (app.mjs `authoredTests`), a file at a time: `{ passed, failed, results }` (each with its file,
@@ -737,57 +735,15 @@ async function checkAt(host, app, size, store, shots, { baseline = null, appServ
     if (facts) Object.defineProperty(runs, 'seen', { value: facts });
     Object.defineProperty(runs, 'refusals', { value: await refusalsIn(s) });
     // Read tallContent before largestText so the height check sees normal text size, not LARGEST.
-    const tall = host === 'ios' ? await tallContent(s) : undefined;
+    const tall = host === 'ios' || host === 'android' ? await tallContent(s) : undefined;
     if (host === 'ios' || host === 'android' || size === WEB_SIZES[0]) Object.defineProperty(runs, 'large', { value: await largestText(s, FIRST, { baseline }) });
     if (host === 'ios') Object.defineProperties(runs, { tall: { value: tall }, udid: { value: s.carrier?.udid ?? null } });
+    else if (host === 'android') Object.defineProperties(runs, { tall: { value: tall }, serial: { value: s.carrier?.serial ?? null } });
     return runs;
   } finally {
     await s.close();
     if (host === 'web') await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
   }
-}
-
-/** Whether the screen `s` shows lays content out well beyond its height, below it or above (a chat opens at its
- * end): the feel probe's own test (`pickList`, 1.5 × the list's height + 100 pt) made on the screen's height, so a
- * screen that cannot hold a long list costs no probe. */
-async function tallContent(s) {
-  const l = await s.layout().catch(() => null), h = l?.viewport?.h ?? l?.screen?.h;
-  if (!h) return true;
-  const boxes = (l.nodes ?? []).filter((n) => Number.isFinite(n.y + n.h) && n.h > 0);
-  return boxes.length > 0 && Math.max(...boxes.map((n) => n.y + n.h)) - Math.min(...boxes.map((n) => n.y)) > h * 1.5 + 100;
-}
-
-/** Whether a probe's timing can be judged: the 1-minute load average, at its start or end, no higher than the
- * cores. Above them, other work (builds) takes the simulator's frames, so a hitch says nothing about the app. */
-const timingJudged = (load) => !load || load.avg <= load.cores;
-/** `--json`'s `scrolling`: the verdict, the metrics found a tell or a bad with UIKit's values, remedies and owner
- * (`exact`, `app`, `either`: host/apple/feel/analyze.mjs `ownerOf`), the load it ran under, where feel.json
- * (every number) is, and when it was measured if this run reused it (`reused`). */
-const scrollingOut = (sc) => sc.error ? { error: sc.error, ms: sc.ms }
-  : { ms: sc.ms, verdict: sc.result.verdict, list: sc.result.list ?? null, summary: feelSummary(sc.result),
-    findings: feelFindings(sc.result, null, { timing: timingJudged(sc.load) }), ...(sc.load ? { load: { ...sc.load, timingJudged: timingJudged(sc.load) } } : {}), feel: resolve(sc.out, 'feel.json'),
-    ...(sc.reused ? { reused: new Date(sc.reused).toISOString() } : {}) };
-
-const digest = (value) => createHash('sha256').update(value).digest('hex');
-const fileDigest = (path) => { try { return digest(readFileSync(path)); } catch { return null; } };
-/** What the probe is: its recorder, gestures and analysis, and the touch runner that plays them. */
-const PROBE = ['host/apple/feel/feel.m', 'host/apple/feel/probe.mjs', 'host/apple/feel/analyze.mjs', 'host/apple/touches.mjs'];
-
-/** What can change how the first screen's list scrolls, as one digest, or null when it cannot be told (no build, or
- * one stale in more than its plan): the build the drive launches (its receipt) and the bake of a plan-only edit it
- * runs on it (agent-build.mjs `planOverride`), the app's own server and the modules of its own that it imports, the
- * simulator, and the probe. Any edit to the plan's sources makes another bake or build, so it measures again. */
-export async function scrollKey(app, { udid, server = null } = {}) {
-  const [{ nativeBuild, planOverride, planSource }, { appleArtifacts }] = await Promise.all([import('./agent-build.mjs'), import('../host/apple/build.mjs')]);
-  const receipt = resolve(appleArtifacts(app, { destination: 'ios-simulator' }).bundle, 'receipt.json'), built = fileDigest(receipt);
-  if (!built || !udid) return null;
-  const state = nativeBuild('ios', app, { hashed: built });
-  if (state.missing || state.changed.some((path) => !planSource(path, app))) return null;
-  const override = state.changed.length ? planOverride('ios', app, state) : null;
-  if (state.changed.length && !override) return null;
-  const served = server ? [...serverModules(app.dir, server.entry)].sort().map((p) => [p, fileDigest(resolve(app.dir, p))]) : null;
-  return digest(JSON.stringify({ built, plan: override && fileDigest(resolve(override.dir, 'override.json')), served, udid,
-    probe: PROBE.map((p) => fileDigest(resolve(ROOT, p))) }));
 }
 
 /** The app's own background as its iOS simulator build read it for the launch screen (the bake's `launchGround`,
@@ -803,50 +759,6 @@ export async function builtGround(app, state = null) {
     const build = resolve(bakeOutput(app, developmentBuildEnv()), `ios-${iosSimulatorTarget().target}.build.json`);
     return JSON.parse(readFileSync(build, 'utf8')).graph?.launchGround ?? null;
   } catch { return null; }
-}
-
-/** Whether the measurement `last` (`{ key, load }`) stands for this run, whose key is `key` and whose load is `now`:
- * the same key, and timing judged then or not judgeable now either. */
-export const reusable = (last, key, now) => !!key && last?.key === key && (timingJudged(last.load) || !timingJudged(now));
-
-/** How long ago `at` was, in a few words. */
-export const ago = (at, now = Date.now()) => {
-  const min = (now - at) / 60_000;
-  return min < 1 ? 'under a minute ago' : min < 90 ? `${Math.round(min)} min ago` : `${Math.round(min / 60)} h ago`;
-};
-
-/** How the first screen's list scrolls against UIKit's (host/apple/feel): the app launched again on a fresh scratch
- * store, on real time (`timing: 'platform'`, no `clock`), with the recorder inserted, and the probe's short script of
- * real touches played on its largest list. `{ ms, out, result, load }` (`result.verdict` is `no-scrollable-list` when
- * no shown list is long; `load`: the higher 1-minute load average of its start and end, and the cores), or
- * `{ error }`. A measurement is kept with its `key` (`scrollKey`) and taken again only when the key changed, `force`
- * (`--rescroll`) asks, or it could not judge timing and the machine now can: a reused one has `reused`, when it was
- * measured. */
-async function scrolling(app, shots, { key = null, force = false } = {}) {
-  const started = Date.now(), out = resolve(shots, 'ios-feel'), tracePath = resolve(out, 'trace.jsonl'), kept = resolve(out, 'measured.json');
-  const load0 = loadavg()[0];
-  if (!force) {
-    try {
-      const last = JSON.parse(readFileSync(kept, 'utf8'));
-      if (reusable(last, key, { avg: load0, cores: availableParallelism() })) return { ms: last.ms, out, result: JSON.parse(readFileSync(resolve(out, 'feel.json'), 'utf8')), load: last.load, reused: last.at };
-    } catch {}
-  }
-  try {
-    const [{ open }, feel] = await Promise.all([import('./agent.mjs'), import('../host/apple/feel/probe.mjs')]);
-    rmSync(out, { recursive: true, force: true });
-    mkdirSync(out, { recursive: true });
-    writeFileSync(tracePath, '');
-    const s = await open({ host: 'ios', app: app.selector, storage: 'verify', env: { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_STORE: 'memory', ...feel.recorderEnv(tracePath) }, chrome: 'platform', timing: 'platform', touch: 'drag' });
-    let played;
-    try {
-      await Bun.sleep(2500); // its first loads, on real time; the accessibility runtime the touch runner turns on
-      played = await feel.play({ touches: s.carrier.touches, tracePath, script: 'short' });
-    } finally { await s.close(); }
-    const load = { avg: Math.round(Math.max(load0, loadavg()[0]) * 10) / 10, cores: availableParallelism() };
-    const result = feel.finish(out, app.id, played, s.carrier.udid), ms = Date.now() - started;
-    if (key) writeFileSync(kept, JSON.stringify({ key, at: Date.now(), ms, load }) + '\n');
-    return { ms, out, result, load };
-  } catch (e) { return { ms: Date.now() - started, error: e.message }; }
 }
 
 const quoted = (text, n = 40) => JSON.stringify(text.length > n ? `${text.slice(0, n - 1)}…` : text);
@@ -1118,24 +1030,10 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
   // one line, not counted; on a busy machine the timing metrics are left out. A list like UIKit's is one line; no
   // long list, nothing; a probe that could not run is said, not counted, since it is the tool's.
   if (axError) { out.push(`accessibility: could not restore: ${firstLine(axError)}`); broken++; }
-  if (scrolled?.error) out.push(`scrolling: could not measure: ${firstLine(scrolled.error)}`);
-  else if (scrolled?.result?.verdict === 'probed') {
-    const r = scrolled.result, place = relative(cwd, scrolled.out), timing = timingJudged(scrolled.load);
-    const all = feelFindings(r, null, { timing }), found = all.filter((f) => !f.unsure && f.owner !== 'exact'), own = all.filter((f) => !f.unsure && f.owner === 'exact');
-    const said = `${secs(scrolled.ms)} of real touches on the first screen's list, ${r.list?.cls?.split('.').at(-1) ?? 'a scroll view'}${scrolled.reused ? `, measured ${ago(scrolled.reused)} on this build (--rescroll measures again)` : ''}`;
-    const value = (f) => { const u = f.unit ? ` ${f.unit}` : ''; return `${f.metric} ${f.value}${u} (${f.verdict}; UIKit ${f.uikit}${u})`; };
-    const line = (f) => `scrolling ${value(f)}: ${f.remedy}`;
-    const notes = all.filter((f) => f.unsure).map((f) => `  note, not counted (the probe also reads plain regions as blank): ${line(f)}`);
-    const busy = timing ? [] : [`  the machine is busy (load ${scrolled.load.avg} on ${scrolled.load.cores} cores): timing not judged; physics only`];
-    const exacts = own.length ? [`  Exact's own (not yours to fix; nothing in your app changes them): ${own.map(value).join('; ')}; report with ${place}/feel.json`] : [];
-    if (!found.length) out.push(`scrolling: ${own.length ? 'nothing for the app to fix' : 'like UIKit'} (${feelSummary(r)}; ${said})`, ...busy, ...exacts, ...notes);
-    else {
-      const lines = found.map((f) => `  ${line(f)}`), head = `scrolling: ${plural(found.length, 'finding')} against UIKit (${said}); each says whose it is`;
-      out.push(head, ...busy, ...lines, ...exacts, ...notes, `  the numbers: ${place}/feel.txt`);
-      full.push(head, ...lines);
-      findings += found.length; counted('scrolling', found.length);
-    }
-  }
+  const scrollRep = scrollingReport(scrolled, cwd);
+  if (scrollRep.lines.length) out.push(...scrollRep.lines);
+  if (scrollRep.full.length) full.push(...scrollRep.full);
+  if (scrollRep.count) { findings += scrollRep.count; counted('scrolling', scrollRep.count); }
   // The app on an iPhone Duo (LLP 1188 D4): what its poses and the keyboard show that the phone did not.
   if (duo?.why) out.push(`iPhone Duo: not read (${duo.why})`);
   else if (duo) {
@@ -1175,7 +1073,6 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
   if (desktop) out.push(desktop.error ? `window: not captured (${firstLine(desktop.error)})` : `window: ${relative(cwd, desktop.shot)}, the app opened on the desktop at ${desktop.size?.join('x')} with the system's font, title bar and theme${desktop.foreground ? '' : ' (not the foreground window: its title bar is drawn inactive)'}`,
     '  not on Windows yet: check\'s findings (the host has no check observation; each screen is captured unjudged), a read of the accessibility tree (tree --ax), the largest text size, the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)');
   // How a person opens what ran (LLP 1116.008 D2): the dev loop serves the web app, the simulator build launches on iOS.
-  if (host === 'android') out.push(ANDROID);
   if (!failedTests && !broken) out.push(host === 'ios' ? 'open it: bun exact.mjs ios --run (launches what verify checked)' : host === 'windows' ? 'open it: bun exact.mjs windows --run (opens what verify checked)' : host === 'android' ? 'open it: bun exact.mjs android --run (installs and launches what verify checked)' : 'open it: bun exact.mjs web (serves what verify checked)');
   // Every finding, one a line, where the groups above left any out.
   const grouped = full.length && out.some((l) => /^ {4}also |^ {2}… and \d+ more/.test(l));
@@ -1401,9 +1298,15 @@ async function deviceMain(argv, emitJSON, declined, ended) {
       else {
         if (running) await freshServer();
         const key = await scrollKey(app, { udid: firsts.find((runs) => runs.udid)?.udid, server: owned ? server : null }).catch(() => null);
-        scrolled = await scrolling(app, shots, { key, force: args.includes('--rescroll') });
+        scrolled = await scrollingIos(app, shots, { key, force: args.includes('--rescroll') });
         serverHealth();
       }
+    } else if (host === 'android' && firsts.some((runs) => runs.tall)) {
+      if (running) await freshServer();
+      const serial = firsts.find((runs) => runs.serial)?.serial ?? null;
+      const key = await androidScrollKey(app, { serial, server: owned ? server : null }).catch(() => null);
+      scrolled = await scrollingAndroid(app, shots, { key, force: args.includes('--rescroll'), serial, appServerUrl: running?.url });
+      serverHealth();
     }
     if (wantsDuo && !parallelDuo) {
       duo = await onDuo(app, { pick: duoPick, remember: Boolean(duoFlag), chosen: resolvedDuo, phoneUdid: phoneUdid ?? firsts.find((runs) => runs.udid)?.udid ?? null, shots, running, freshServer, passed, selectedFiles, touch });

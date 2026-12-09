@@ -295,10 +295,9 @@ const androidDriverSession = (raw, { plainTree = PIXEL_FIRST_PLAIN, surface = nu
   return { host: 'android', tree: (target, options) => axTree(driver, target, options) };
 };
 
-const ANDROID_NOTICE = "not on Android yet: the scrolling probe (iOS's), a test end's reload (the web's)";
 const ANDROID_UNNAMED = '  unnamed  unnamed-btn: a button with no name: a screen reader says only its role; give it aria-label="…", or aria-labelledby="<id>" of the text that labels it';
 
-test('Android axHere reads recorded Pixel 10 Pro XL replies, counts findings, honours verify.accept and --strict, and drops tree --ax from the notice', async () => {
+test('Android axHere reads recorded Pixel 10 Pro XL replies, counts findings, honours verify.accept and --strict, and emits no not-on-Android notice', async () => {
   let asked;
   const session = (reply) => ({ host: 'android', tree: async (target, options) => { asked = [target, options]; return reply; } });
   const read = await axHere(session(pixelReply(PIXEL_FIRST_RAW)), 'first screen');
@@ -310,8 +309,7 @@ test('Android axHere reads recorded Pixel 10 Pro XL replies, counts findings, ho
   const strict = report({ ...base, host: 'android', ax: [read], strict: true });
   assert.equal(strict.lines[1], 'tree --ax first screen: 1 finding');
   assert.equal(strict.lines[2], ANDROID_UNNAMED);
-  assert.ok(strict.lines.includes(ANDROID_NOTICE), strict.lines.join('\n'));
-  assert.ok(!strict.lines.some((l) => l.includes('not on Android yet:') && l.includes('tree --ax')), strict.lines.join('\n'));
+  assert.ok(!strict.lines.some((l) => l.includes('not on Android yet:')), strict.lines.join('\n'));
   assert.deepEqual([strict.exit, strict.problems, strict.axUnread, strict.lines.at(-1)], [1, 1, 0, 'verify: 1 problem (1 finding; the tests passed) in 1.0 s']);
 
   // Naming the button makes the read clean; an in-page painted modal dialog walked on `window` with its modal node

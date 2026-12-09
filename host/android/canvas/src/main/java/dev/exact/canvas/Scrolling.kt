@@ -987,6 +987,9 @@ internal class Scrolling(private val view: ExactView) {
 
     /** Whether [Scrolling] currently tracks scroller [id]. */
     internal fun tracks(id: Int): Boolean = scrollers.containsKey(id)
+    internal fun scroller(id: Int): Scroller? = scrollers[id]
+    internal val currentMode: Int get() = mode
+    internal fun currentPointsOf(s: Scroller, sideways: Boolean): Float = currentPoints(s, sideways)
 
     /** exact2 says a driver moves scroller [id] and no longer tells the reader of it (`CanvasHost::driven` calls
      * `reader_forgets`), though no statement may have said so yet: what the reader kept of it goes, so [pointsOf] does

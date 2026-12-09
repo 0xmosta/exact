@@ -267,7 +267,7 @@ describe('Android largestText and verify report', () => {
       strict: true,
     });
     expect(r.lines.some((l) => l.includes('largest text size (fontScale 2.0, body 32 dp), 1 screen: 1 finding'))).toBe(true);
-    expect(r.lines).toContain("not on Android yet: the scrolling probe (iOS's), a test end's reload (the web's)");
+    expect(r.lines.some((l) => l.includes('not on Android yet:'))).toBe(false);
     expect(r.lines.some((l) => l.includes('captured unjudged'))).toBe(false);
     expect(r.exit).toBe(1);
     expect(r.problems).toBe(1);
