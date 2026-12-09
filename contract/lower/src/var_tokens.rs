@@ -929,8 +929,19 @@ fn text(
                     }
                     continue;
                 }
+                // Keep a rewritten token name separated from adjacent token-name
+                // characters so `var(--pane.primary).stripe` never joins into
+                // another token `pane.primary.stripe` (CSS Syntax 3 §4.3.1).
+                let token_char =
+                    |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
                 out.push_str(&text[at..range.start]);
+                if out.chars().next_back().is_some_and(token_char) {
+                    out.push(' ');
+                }
                 out.push_str(&name);
+                if text[range.end..].chars().next().is_some_and(token_char) {
+                    out.push(' ');
+                }
                 at = range.end;
             }
             Found::Bad(why) => return Err(why),

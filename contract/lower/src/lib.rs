@@ -333,6 +333,9 @@ pub(crate) struct Lowerer<'a> {
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     /// First displayed style span per conditional-class state refusal site.
     state_class_spans: BTreeMap<(u32, u32, u32, String), Span>,
+    /// Synthetic token fold refusals (`(span, id, backticked subject)`) already
+    /// reported in `declare_theme`, so literal-word fallback does not repeat them.
+    pub(crate) refused_synthetic: Vec<(Span, &'static str, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -545,6 +548,7 @@ fn lower_with_sites(
         bar_context: false,
         host_transforms: Default::default(),
         state_class_spans: BTreeMap::new(),
+        refused_synthetic: Vec::new(),
         arm_scopes: BTreeMap::new(),
         declaration_arms: prune::declaration_arms(ex),
         font_stacks: BTreeMap::new(),

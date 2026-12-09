@@ -458,10 +458,9 @@ fn unknown_whole_value_tokens_report_at_the_value() {
         errors[0]
     );
 
-    // A row whose text the loader rewrote from `var(...)` is ineligible for
-    // whole-token rewording: `width="var(--space.row)px"` with `space.row`
-    // declared keeps `lower-attr-value` instead of naming a synthesized
-    // `space.rowpx` token, while an adjacent authored `width="space.missing"`
+    // A row whose text the loader rewrote from `var(...)` keeps token boundaries
+    // (`space.row px`, never a synthesized `space.rowpx` token) and reports
+    // `lower-attr-value`, while an adjacent authored `width="space.missing"`
     // still reports `forma-unknown-token`.
     let var_card = "component Card\n  view\n    view width=\"var(--space.row)px\"\n";
     let var_app = r#"use Card from "./ui/card.contract"
@@ -488,11 +487,12 @@ component App
         .expect("refused");
     let var_errors: Vec<_> = errors
         .iter()
-        .filter(|e| e.message.contains("space.rowpx"))
+        .filter(|e| e.message.contains("space.row px"))
         .collect();
     assert_eq!(var_errors.len(), 3, "{errors:#?}");
     for e in var_errors {
         assert_eq!(e.id, "lower-attr-value", "{e}");
+        assert!(!e.message.contains("space.rowpx"), "{e}");
     }
     let missing = errors
         .iter()
@@ -640,7 +640,7 @@ fn malformed_declared_and_non_whole_forms_keep_baseline_diagnostics() {
   view
     column
       view width="space.own--exact-gap"
-      text "a" text-indent="indent.hanging"
+      text "a" text-indent="indent.lead hanging"
       view width="param.a.b"
 "#;
     for &(mode, with_design) in &[("no-design", false), ("with-design", true)] {
@@ -1103,4 +1103,76 @@ component Holder
     );
     let err = contract::compile_path(&path).expect_err("refused");
     assert_eq!(err.id, "forma-kind", "{err}");
+}
+
+#[test]
+fn token_diagnostic_edges_text_indent_light_dark_and_var_suffix() {
+    // 1. `text-indent="indent.hanging"` / `indent.each-line` with length tokens
+    //    must not trip the keyword substring check, while literal keywords stay refused.
+    let indent_design =
+        "forma t\n\ntheme\n  indent.hanging: length = 12px\n  indent.each-line: length = 16px\n";
+    let indent_ok = app(
+        "indent-token-names",
+        &[
+            ("app.forma", indent_design),
+            (
+                "app.contract",
+                "component App\n  view\n    column\n      text \"a\" text-indent=\"indent.hanging\"\n      text \"b\" text-indent=\"indent.each-line\"\n",
+            ),
+        ],
+    );
+    assert!(
+        contract::compile_path(&indent_ok).is_ok(),
+        "length tokens containing hanging/each-line must compile"
+    );
+    for bad in ["12px hanging", "12px each-line", "hanging", "50%"] {
+        let src = format!("component App\n  view\n    text \"a\" text-indent=\"{bad}\"\n");
+        let err = contract::compile(&src).expect_err(bad);
+        assert_eq!(err.id, "lower-attr-value", "{bad}: {err}");
+    }
+
+    // 2. `color="light-dark(ink.other, ink.missing)"` with `ink.other` declared
+    //    reports `ink.missing` once at that span, not twice.
+    let ld_design = "forma t\n\ntheme\n  ink.other = #112233\n";
+    let ld_path = app(
+        "light-dark-dedup",
+        &[
+            ("app.forma", ld_design),
+            (
+                "app.contract",
+                "component App\n  view\n    text \"a\" color=\"light-dark(ink.other, ink.missing)\"\n",
+            ),
+        ],
+    );
+    let ld_errors = contract::compile_path_all(&ld_path, false)
+        .err()
+        .expect("refused");
+    let at_line3: Vec<_> = ld_errors.iter().filter(|e| e.span.line == 3).collect();
+    assert_eq!(
+        at_line3.len(),
+        1,
+        "ink.missing must be reported once: {ld_errors:#?}"
+    );
+    assert_eq!(at_line3[0].id, "forma-unknown-token");
+    assert!(at_line3[0].message.contains("`ink.missing`"));
+
+    // 3. `color="var(--pane.primary).stripe"` must never join into a declared
+    //    `pane.primary.stripe` token (and prefix `foo.var(--pane.primary)` must
+    //    never join into `foo.pane.primary`).
+    let var_design =
+        "forma t\n\ntheme\n  pane.primary = #112233\n  pane.primary.stripe = #445566\n  foo.pane.primary = #778899\n";
+    for bad in ["var(--pane.primary).stripe", "foo.var(--pane.primary)"] {
+        let p = app(
+            "var-no-suffix-join",
+            &[
+                ("app.forma", var_design),
+                (
+                    "app.contract",
+                    &format!("component App\n  view\n    text \"a\" color=\"{bad}\"\n"),
+                ),
+            ],
+        );
+        let err = contract::compile_path(&p).expect_err(bad);
+        assert_eq!(err.id, "lower-attr-value", "{bad}: {err}");
+    }
 }

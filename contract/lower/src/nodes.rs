@@ -926,7 +926,12 @@ impl Lowerer<'_> {
                     &font,
                     whole,
                 ) {
-                    self.errors.push(native::name_the_fix(n, e));
+                    let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
+                        *span == e.span && *id == e.id && e.message.contains(subject.as_str())
+                    });
+                    if !duplicate {
+                        self.errors.push(native::name_the_fix(n, e));
+                    }
                 } else if let Some(key) = cache_key {
                     if self.errors.len() == before.1
                         && handlers.len() == before.2

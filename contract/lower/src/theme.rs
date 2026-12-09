@@ -511,6 +511,12 @@ impl Lowerer<'_> {
             )
         } else if d.line >= SYNTHETIC {
             let s = &synthetic[(d.line - SYNTHETIC) as usize];
+            let subject = d
+                .message
+                .strip_prefix('`')
+                .and_then(|rest| rest.find('`').map(|end| format!("`{}`", &rest[..end])))
+                .unwrap_or_else(|| s.expr.clone());
+            self.refused_synthetic.push((s.span, d.id, subject));
             (s.span, format!("`{}`: {}", s.expr, d.message))
         } else {
             (
