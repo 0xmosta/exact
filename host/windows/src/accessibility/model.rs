@@ -232,6 +232,7 @@ mod tests {
             value: "a🦀e\u{301}".into(),
             hint: "Draft".into(),
             test_id: String::new(),
+            role_description: String::new(),
             action_owner: 1,
             actions: Vec::new(),
         }

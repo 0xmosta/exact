@@ -4,7 +4,8 @@
 //! (non-empty distinct `window`, `shortcut`, `pointer`), `sync` is `""`, `request` is `"never"`,
 //! its source is neither built-in nor shared, its declared name is not reserved (`exact:*`, `#`,
 //! empty), settings carry only `origin`, `nameGrants`, `grants`, `unsupported`,
-//! `implementationTargets`, `implementationOverrides`, `owner` and `from` naming itself, and no
+//! `implementationTargets`, `implementationOverrides`, `owner`, `from` naming itself and an
+//! optional single non-asking `permission` object with `denied` and `whilePrompt`, and no
 //! other row or view shares its key, sync alias, agent-implementation extension, runner-constructed
 //! name or names it in settings. Boot checks every row under its own name; `decide_listed` decides
 //! every listed call and opens no ticket.
@@ -24,7 +25,7 @@ use std::collections::BTreeMap;
 const MAX_ISSUED: usize = 256;
 
 /// Compatibility revision of the listed input-origin reader ([`read_listed`]).
-pub const LISTED_INPUT_REVISION: u32 = 1;
+pub const LISTED_INPUT_REVISION: u32 = 2;
 
 /// Input kinds admitted by a listed row (`"origin": {"input": [...]}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +139,7 @@ fn read_listed_with(
             "implementationTargets" | "implementationOverrides" => strings(v),
             "owner" => v.is_string(),
             "from" => v.as_str() == Some(decl),
+            "permission" => valid_listed_permission(v, decl),
             _ => return Err(format!("listed row cannot carry setting `{k}`")),
         };
         if !ok {
@@ -263,6 +265,48 @@ fn parse_object(raw: &str) -> Result<Json, String> {
 
 fn row_key(ext: &str, decl: &str, owner: Option<&str>) -> String {
     owner.map_or_else(|| format!("{ext}.{decl}"), |o| format!("{ext}.{decl}#{o}"))
+}
+
+fn valid_listed_permission(v: &Json, decl: &str) -> bool {
+    let Some(map) = v.as_object() else {
+        return false;
+    };
+    let non_empty = |v: &Json| v.as_str().is_some_and(|s| !s.is_empty());
+    let state = |v: &Json| {
+        v.as_str()
+            .is_some_and(|s| matches!(s, "granted" | "prompt" | "denied"))
+    };
+    let strings = |v: &Json| v.as_array().is_some_and(|a| a.iter().all(Json::is_string));
+    let Some(name) = map.get("name").and_then(Json::as_str) else {
+        return false;
+    };
+    if name.is_empty() || name.ends_with('*') || !map.get("denied").is_some_and(non_empty) {
+        return false;
+    }
+    let Some(while_prompt) = map.get("whilePrompt").and_then(Json::as_object) else {
+        return false;
+    };
+    if !while_prompt.get("error").is_some_and(non_empty)
+        || !while_prompt.iter().all(|(k, v)| match k.as_str() {
+            "error" => non_empty(v),
+            "message" => v.is_string(),
+            _ => false,
+        })
+    {
+        return false;
+    }
+    map.iter().all(|(k, v)| match k.as_str() {
+        "name" | "denied" | "whilePrompt" => true,
+        "status" => v.as_str().is_some_and(|s| !s.is_empty() && s != decl),
+        "field" => non_empty(v),
+        "initial" => {
+            state(v)
+                || v.as_object()
+                    .is_some_and(|m| !m.is_empty() && m.values().all(state))
+        }
+        "targets" | "grants" => strings(v),
+        _ => false,
+    })
 }
 
 fn contains_string(root: &Json, matches: impl Fn(&str) -> bool) -> bool {
@@ -442,6 +486,9 @@ impl<D: DataSource> Runner<D> {
             let err = json!({ "error": "NotAllowedError", "message": "person-required" });
             return Decision::Now(err);
         }
+        if let Some(refused) = self.listed_permission(row) {
+            return Decision::Now(refused);
+        }
         if let Some(value) = self.preferred(row) {
             return Decision::Now(value);
         }
@@ -450,6 +497,23 @@ impl<D: DataSource> Runner<D> {
         }
         let msg = format!("{}: no implementation bound", self.plan.str(row.package));
         Decision::Now(json!({ "error": "NotSupportedError", "message": msg }))
+    }
+
+    /// Permission refusal for a listed row's single non-asking permission, checked after input
+    /// evidence without opening a ticket. On `Route::Real` the platform decides unless the drive
+    /// set the permission state explicitly.
+    fn listed_permission(&self, row: &ModulesRow) -> Option<Json> {
+        let sub = self.substitute(row);
+        let permission = &sub["permission"];
+        let name = permission["name"].as_str()?;
+        if self.route(row) == Route::Real && !self.extensions.permission.contains_key(name) {
+            return None;
+        }
+        match self.own_permission_state(name, permission).as_str() {
+            "denied" => Some(json!({ "error": permission["denied"] })),
+            "prompt" => Some(permission["whilePrompt"].clone()),
+            _ => None,
+        }
     }
 
     /// Scripted `source_answer` hook or `answer source` / `fail source` for a Contract listed call,

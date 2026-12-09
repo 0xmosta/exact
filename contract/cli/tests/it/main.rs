@@ -78,6 +78,7 @@ mod decorations;
 mod delete_rows;
 mod delivery;
 mod desktop;
+mod desktop_accessibility;
 mod device;
 mod devices;
 mod diagnostic_edits;

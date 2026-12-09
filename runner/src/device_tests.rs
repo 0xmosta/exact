@@ -285,6 +285,12 @@ fn window_management_and_screen_recording_are_desktop_lines() {
     assert_eq!(all[0].device.macos, ["NSScreenCaptureUsageDescription"]);
     assert!(all[0].device.web.is_none() && all[0].device.ios.is_empty());
     assert!(device_grants("device.screen-recording").is_err());
+    let all = device_grants("device.accessibility").unwrap();
+    let row = all[0].device;
+    assert!(!row.purpose && !row.tvos && row.web.is_none());
+    assert!(row.ios.is_empty() && row.macos.is_empty() && row.android.is_empty());
+    assert!(matches!(sandbox::device(row), Sandbox::Refused(_)));
+    assert!(device_grants("device.accessibility purpose.ax").is_err());
 }
 
 #[test]

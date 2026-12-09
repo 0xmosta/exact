@@ -819,3 +819,112 @@ fn unreadable_module_settings_refused_at_runner_boot() {
         assert!(Runner::boot(p, App, k, Default::default(), "/").is_err());
     }
 }
+
+#[test]
+fn listed_permission_checks_state_after_input_without_tickets() {
+    let base = contract::compile("component App\n  mutation m as shape string\n  action run\n    send m = act()\n  view\n    text \"ok\"\n").unwrap();
+    let act_id = src_id(&base, "act");
+    let ty = base.sources[act_id.0 as usize].ty;
+    let perm = json!({
+        "origin": { "input": ["window"] },
+        "from": "act",
+        "permission": {
+            "name": "ax",
+            "initial": "prompt",
+            "targets": ["macos"],
+            "status": "axStatus",
+            "field": "state",
+            "denied": "NotAllowedError",
+            "whilePrompt": { "error": "NotAllowedError", "message": "requestAx first" }
+        }
+    });
+    let mut b = PlanBuilder::from_plan(base);
+    add_row(&mut b, act_id, "act", true, false, &perm.to_string());
+    let plan = b.finish().unwrap();
+
+    // Unbound macOS drive: input origin runs before permission; prompt/denied refuse without tickets.
+    let (mut r, calls) = boot_listed(plan.clone());
+    r.set_module_target("macos");
+    let no_input = under(&mut r, "app", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    let Err(DataError::Failed(_, msg, code)) = no_input else {
+        panic!("expected person-required: {no_input:?}");
+    };
+    assert_eq!(code, "NotAllowedError");
+    assert!(msg.contains("person-required"), "{msg}");
+
+    let prompt = under(&mut r, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    let Err(DataError::Failed(_, msg, code)) = prompt else {
+        panic!("expected whilePrompt: {prompt:?}");
+    };
+    assert_eq!(code, "NotAllowedError");
+    assert!(msg.contains("requestAx first"), "{msg}");
+    assert!(r.device_holds().is_empty());
+
+    // Setting a preferred answer does not bypass a prompt or denied permission.
+    let _ = r.extension_agent_linked(r#"{"op":"prefer","extension":{"listed.act":"scripted"}}"#);
+    let still_prompt = under(&mut r, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert!(
+        matches!(still_prompt, Err(DataError::Failed(_, ref m, ref c)) if c == "NotAllowedError" && m.contains("requestAx first"))
+    );
+
+    let _ = r.extension_agent_linked(r#"{"op":"prefer","permission":{"ax":"denied"}}"#);
+    let denied = under(&mut r, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert!(
+        matches!(denied, Err(DataError::Failed(_, ref m, ref c)) if c == "NotAllowedError" && !m.contains("requestAx first"))
+    );
+
+    // Once granted, preferred answers without forwarding; clearing preferred on unbound fails NotSupportedError.
+    let _ = r.extension_agent_linked(r#"{"op":"prefer","permission":{"ax":"granted"}}"#);
+    let ok = under(&mut r, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert_eq!(ok.unwrap(), Answer::Now(Value::str("scripted")));
+
+    let _ = r.extension_agent_linked(r#"{"op":"prefer","extension":{"listed.act":"clear"}}"#);
+    let unbound = under(&mut r, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert!(
+        matches!(unbound, Err(DataError::Failed(_, ref m, ref c)) if c == "NotSupportedError" && m.contains("no implementation bound"))
+    );
+    assert_eq!(*calls.lock().unwrap(), 0);
+
+    // Bound Route::Real: without explicit prefer permission, initial prompt lets the platform decide;
+    // with preferred set, answers preferred and never forwards; with prefer permission denied, refuses.
+    let (mut bound, bound_calls) = boot_listed(plan.clone());
+    bound.set_module_target("macos");
+    bound.bind_extensions(&["listed"], &[]);
+    let forwarded = under(&mut bound, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert!(matches!(forwarded, Ok(Answer::Later(_))));
+    let _ =
+        bound.extension_agent_linked(r#"{"op":"prefer","extension":{"listed.act":"scripted"}}"#);
+    let scripted = under(&mut bound, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert_eq!(scripted.unwrap(), Answer::Now(Value::str("scripted")));
+    assert_eq!(*bound_calls.lock().unwrap(), 0);
+    let _ = bound.extension_agent_linked(r#"{"op":"prefer","permission":{"ax":"denied"}}"#);
+    let bound_denied = under(&mut bound, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert!(matches!(bound_denied, Err(DataError::Failed(_, _, ref c)) if c == "NotAllowedError"));
+
+    // Target filtering: on Windows, macOS-only permission is stripped and never blocks.
+    let (mut win, _) = boot_listed(plan);
+    win.set_module_target("windows");
+    let _ = win.extension_agent_linked(r#"{"op":"prefer","extension":{"listed.act":"win-hit"}}"#);
+    let win_ok = under(&mut win, "window", |r| {
+        r.module_target(Target::Mutation(0), "act", &[], ty)
+    });
+    assert_eq!(win_ok.unwrap(), Answer::Now(Value::str("win-hit")));
+}

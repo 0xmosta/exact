@@ -638,6 +638,19 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // @ref LLP 1133.025 D1a — cross-app accessibility hit testing
+    // (`@exact/desktop-accessibility`). macOS has no usage string or sandbox
+    // entitlement (it requires an unsandboxed app and Accessibility trust in
+    // System Settings); Windows reads UI Automation without prompting.
+    Device {
+        name: "accessibility",
+        sandbox: Some(Sandbox::Refused(
+            "cross-app accessibility requires an unsandboxed macOS app",
+        )),
+        purpose: false,
+        tvos: false,
+        ..ROW
+    },
     // @ref LLP 1178 D4 — a still of every display without a picker (LLP
     // 1133.032 D9's row). macOS asks once (Screen Recording, TCC), which
     // ScreenCaptureKit needs no sandbox entitlement for; Windows asks nothing.
