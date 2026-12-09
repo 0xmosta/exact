@@ -578,18 +578,18 @@ fn raster_demand_follows_the_content_box_fit_and_device_scale() {
     view.requested_scale = 2.;
     view.desired = (764., 200.);
     assert!(
-        !resize_changes_view(header, view, 2.),
+        !resize_changes_view(header, view, 2., SESSION_BYTES),
         "a small resize keeps its size class"
     );
     view.desired = view.requested_for;
     view.requested_fit = ObjectFit::Contain;
     assert!(
-        resize_changes_view(header, view, 2.),
+        resize_changes_view(header, view, 2., SESSION_BYTES),
         "cover replaces the smaller contain raster"
     );
     view.requested_fit = ObjectFit::Cover;
     view.desired = (1100., 200.);
-    assert!(resize_changes_view(header, view, 2.));
+    assert!(resize_changes_view(header, view, 2., SESSION_BYTES));
     assert_eq!(
         drawn_size(header, (4000., 4000.), ObjectFit::ScaleDown, 2.),
         (3200., 1800.)
@@ -603,9 +603,15 @@ fn resize_buckets_and_an_invalid_source_takes_the_accepted_pixels_down() {
     assert!(!resize_changes_decode(
         header,
         (300., 150.),
-        (310.125, 155.0625)
+        (310.125, 155.0625),
+        SESSION_BYTES,
     ));
-    assert!(resize_changes_decode(header, (300., 150.), (700., 350.)));
+    assert!(resize_changes_decode(
+        header,
+        (300., 150.),
+        (700., 350.),
+        SESSION_BYTES,
+    ));
     let mut k = kernel(1);
     let mut images = Images::with_assets(assets());
     images.sync(&k, &k.roots());

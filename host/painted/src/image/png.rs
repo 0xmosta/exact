@@ -464,7 +464,7 @@ impl DecodePlan {
     }
 
     #[cfg(windows)]
-    fn streamed(mut self) -> Option<Self> {
+    pub(super) fn streamed(mut self) -> Option<Self> {
         if !self.header.is_wic_baseline_jpeg() {
             return None;
         }

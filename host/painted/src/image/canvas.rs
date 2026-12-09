@@ -114,6 +114,7 @@ impl Images {
         // with the next frame (`RevealState::parts_returning`). One refused
         // a subscription or a queue place asks again once they let go.
         let parts = self.has_parts();
+        let returning = self.returning_released_bytes();
         let (hold, mut refused) = (parts || self.reveal.parts_returning, None);
         self.canvas_reads.retain(|name, read| {
             if let Some((req, _)) = read.request {
@@ -130,6 +131,7 @@ impl Images {
                 self.canvas_generation,
                 name,
                 hold,
+                returning,
             );
             match result {
                 Ok(None) => true,
@@ -179,6 +181,7 @@ impl Read {
         canvas_generation: u64,
         name: &str,
         hold: bool,
+        returning: u64,
     ) -> Result<Option<RasterLease>, Refusal> {
         self.backend = Arc::downgrade(backend);
         self.canvas_generation = canvas_generation;
@@ -263,7 +266,7 @@ impl Read {
         if let Some((_, peak)) = self.request {
             let n = header.metadata.natural;
             let fits = |l| sizing::fit(header, (n.width, n.height), l).is_some();
-            match sizing::parked(&backend.session, peak, fits) {
+            match sizing::parked(&backend.session, returning, peak, fits) {
                 Parked::Hold | Parked::Wait(None) => return Ok(None),
                 Parked::Replace(l) | Parked::Wait(Some(l)) => available = l,
             }

@@ -180,13 +180,14 @@ pub(super) fn resize_changes(
     previous: (f32, f32),
     next_ask: Ask,
     next: (f32, f32),
+    budget: u64,
 ) -> bool {
     if previous_ask == next_ask && previous == next {
         return false;
     }
     let (Ok(before), Ok(after)) = (
-        plan(header, previous, previous_ask, exact_raster::SESSION_BYTES),
-        plan(header, next, next_ask, exact_raster::SESSION_BYTES),
+        plan(header, previous, previous_ask, budget),
+        plan(header, next, next_ask, budget),
     ) else {
         return false;
     };

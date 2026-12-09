@@ -759,25 +759,25 @@ fn a_softer_cached_or_held_crop_never_replaces_a_sharper_ordinary_decode() {
     let named = vec![
         ("photo.png", stub_png(4000, 3000)),
         ("pad1.png", stub_png(2048, 1536)),
-        ("pad2.png", stub_png(2048, 1536)),
+        ("pad2.png", stub_png(2048, 1024)),
     ];
     let (g, _w, mut i) = iso(assets(named, stub_png(8, 8)));
     let k = tree(&[
         (1, "photo.png", (1800., 1350.)),
         (2, "photo.png", (2150., 1613.)),
         (3, "pad1.png", (2048., 1536.)),
-        (4, "pad2.png", (2048., 1536.)),
+        (4, "pad2.png", (2048., 1024.)),
     ]);
-    // Pin two 12 MiB pads (24 MiB of 32 MiB budget) so view 1's ordinary decode
-    // downsizes to 960×720 under memory pressure.
+    // Pin 20 MiB of pads (12 MiB + 8 MiB of 32 MiB budget) so view 1's 1,920×1,440
+    // ordinary decode (~12.2 MiB peak) downsizes to 960×720 (~2.6 MiB), leaving
+    // ~9.4 MiB unheld: still below 1,920×1,440 so pressure keeps ordinary reduced,
+    // yet enough for an unshrunk 1,800-cut sharp crop.
     place(&mut i, &k, &[3, 4], STAGE);
     while i.backend.prepare() {}
     for _ in 0..4 {
         place(&mut i, &k, &[3, 4], STAGE);
         while deliver(&g, &i) {}
     }
-    // Place view 1 unclipped while pads are pinned so its ordinary decode
-    // downsizes to 960×720 without decoding a budget-shrunk 1,575-cut part yet.
     let full_stage = (1800., 1350.);
     place(&mut i, &k, &[1, 3, 4], full_stage);
     while i.backend.prepare() {}
@@ -788,26 +788,28 @@ fn a_softer_cached_or_held_crop_never_replaces_a_sharper_ordinary_decode() {
     let ord1 = i.views[&1].lease.as_ref().expect("reduced ordinary").key();
     assert!(cut(&ord1) <= 1024, "ord1={ord1:?}");
     assert!(i.views[&1].sharp.held.is_none());
-    // Release the pads and clip view 1 on STAGE so it decodes an 1,800-cut crop.
+    // Clip view 1 on STAGE while the pads hold pressure so it decodes an 1,800-cut crop.
     for _ in 0..4 {
-        place(&mut i, &k, &[1], STAGE);
+        place(&mut i, &k, &[1, 3, 4], STAGE);
         while deliver(&g, &i) {}
-        paint(&mut i, &k, &[1], STAGE);
+        paint(&mut i, &k, &[1, 3, 4], STAGE);
     }
-    let k1800 = i.views[&1].sharp.held.as_ref().expect("1800 crop").key();
-    assert_eq!(cut(&k1800), 1800);
-    // Mount view 2 drawn at 2,150 px: its ordinary decode is 2,048 px.
+    let pin_1800 = i.views[&1].sharp.held.clone().expect("1800 crop");
+    assert_eq!(cut(&pin_1800.key()), 1800);
+    // Drop the pads and view 1 while keeping the 1,800-cut crop pinned; mount view 2
+    // drawn at 2,150 px: its ordinary decode is 2,048 px and must not pick the pinned crop.
     for _ in 0..4 {
-        place(&mut i, &k, &[1, 2], STAGE);
+        place(&mut i, &k, &[2], STAGE);
         while deliver(&g, &i) {}
-        paint(&mut i, &k, &[1, 2], STAGE);
+        paint(&mut i, &k, &[2], STAGE);
     }
     assert_eq!(cut(&i.views[&2].lease.as_ref().unwrap().key()), 2048);
     assert!(
         i.views[&2].sharp.held.is_none() && i.bitmaps[&2].crop().whole(),
         "view with 2,048 px ordinary must not pick another view's pinned 1,800-cut crop"
     );
-    // Drop view 1 so the 1,800-cut crop moves to the cold cache; view 2 must still refuse it.
+    // Drop the pin so the 1,800-cut crop moves to the cold cache; view 2 must still refuse it.
+    drop(pin_1800);
     place(&mut i, &k, &[2], STAGE);
     paint(&mut i, &k, &[2], STAGE);
     place(&mut i, &k, &[2], STAGE);
@@ -818,8 +820,9 @@ fn a_softer_cached_or_held_crop_never_replaces_a_sharper_ordinary_decode() {
     );
     // Also verify a view whose ordinary decode upgrades past a held 1,800-cut crop
     // drops the softer crop and paints its sharper 2,048 px ordinary decode:
-    // view 1 starts at 1,536 px (ordinary downsizes to 768), takes the 1,800-cut
-    // crop (in band for 1,536), then resizes to 2,150 px so ordinary upgrades to 2,048.
+    // view 1 starts at 1,536 px (ordinary downsizes to 768 under pressure), takes
+    // view 2's 1,800-cut crop (in band for 1,536), then pressure clears and view 1
+    // resizes to 2,150 px so ordinary upgrades to 2,048.
     let (g3, _w3, mut i3) = iso(assets(
         vec![
             ("photo.png", stub_png(4000, 3000)),
@@ -848,10 +851,22 @@ fn a_softer_cached_or_held_crop_never_replaces_a_sharper_ordinary_decode() {
     }
     assert!(cut(&i3.views[&1].lease.as_ref().unwrap().key()) <= 1024);
     assert!(cut(&i3.views[&2].lease.as_ref().unwrap().key()) <= 1024);
-    // Release pads while keeping view 1 mounted unclipped (preserving its reduced
-    // 768 ordinary) so view 2 decodes the 1,800-cut crop first.
+    // Drop pad2 without polling and pin enough alongside pad1 to leave 8.4 MB
+    // unheld: below view 1's 1,536 ordinary (~8.74 MB) and view 2's 1,920 ordinary
+    // (~12.75 MB), yet above view 2's quarter-margin 1,800-cut crop (~8.08 MB),
+    // so view 2 decodes a crop covering view 1 while both keep reduced ordinaries.
+    i3.backend.forget_source(i3.generation, "pad2.png");
+    i3.remove(4);
+    let hold_bytes = i3.backend.session.unheld_bytes() - 8_400_000;
+    let pressure = i3
+        .backend
+        .session
+        .reserve_allocation(hold_bytes)
+        .unwrap()
+        .commit(hold_bytes)
+        .unwrap();
     for _ in 0..4 {
-        i3.sync_placed(&k3, &[1, 2], 1., &|id, _| {
+        i3.sync_placed(&k3, &[1, 2, 3], 1., &|id, _| {
             let (w, h) = size(&k3, id);
             let shown = if id == 2 {
                 order::shown_part((0., 0., w, h), None, STAGE, (w, h), 1.)
@@ -865,21 +880,22 @@ fn a_softer_cached_or_held_crop_never_replaces_a_sharper_ordinary_decode() {
             }
         });
         while deliver(&g3, &i3) {}
-        paint(&mut i3, &k3, &[1, 2], STAGE);
+        paint(&mut i3, &k3, &[1, 2, 3], STAGE);
     }
     assert_eq!(
         i3.views[&2].sharp.held.as_ref().map(|l| cut(&l.key())),
         Some(1800)
     );
     // Now clip view 1 on STAGE: it shares view 2's covering 1,800-cut crop.
-    place(&mut i3, &k3, &[1, 2], STAGE);
-    paint(&mut i3, &k3, &[1, 2], STAGE);
+    place(&mut i3, &k3, &[1, 2, 3], STAGE);
+    paint(&mut i3, &k3, &[1, 2, 3], STAGE);
     assert_eq!(
         i3.views[&1].sharp.held.as_ref().map(|l| cut(&l.key())),
         Some(1800)
     );
-    // Resize view 1 from 1,536 to 2,150 px: ordinary upgrades from 768 to 2,048 px
-    // (`2048*4 > 1536*5`); the softer held 1,800-cut crop must be dropped.
+    // Release pressure and pad1, then resize view 1 from 1,536 to 2,150 px: ordinary
+    // upgrades to 2,048 px; the softer held 1,800-cut crop must be dropped.
+    drop(pressure);
     resize(&mut k3, 1, (2150., 1613.));
     for _ in 0..4 {
         place(&mut i3, &k3, &[1, 2], STAGE);
