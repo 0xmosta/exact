@@ -294,7 +294,6 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     private var stepPosted = false
     /** The steps posted: the last is the one that takes what is owed now, the reader's scrolls since it was posted. */
     private var stepsPosted = 0
-    private class Moved(val id: Int, val dx: Float, val dy: Float, val rev: Int)
     private var owedMoves = ArrayList<Moved>()
     /** What a step posted before a window change takes ([window]): what was owed when the window changed. */
     private class Closed(val dy: Float, val driven: Boolean, val seq: Int, val moves: ArrayList<Moved>) {
@@ -630,7 +629,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     /** The reader moved scroller [id] by ([dx], [dy]) px, knowing revision [rev] of it ([Scrolling]); the main
-     * thread's [seq]th scroll. exact2 applies each sample in order, as the reader did. The step that takes it. */
+     * thread's [seq]th scroll. exact2 applies them in order, a run of one
+     * scroller's as one ([mergedMoves]). The step that takes it. */
     fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int): Int {
         val posted: Int
         synchronized(lock) {
@@ -675,7 +675,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         check(driven || dy == 0f) { "scroll step carried $dy without a driver scroll" }
         if (moves.isEmpty() && !driven) return@Runnable
         traceSection("exact scroll") {
-            for (m in moves) Native.scrolled(m.id, m.dx, m.dy, m.rev)
+            for (m in mergedMoves(moves)) Native.scrolled(m.id, m.dx, m.dy, m.rev)
             if (driven) Native.scroll(dy)
         }
         seq = s
