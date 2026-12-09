@@ -274,12 +274,16 @@ if (process.argv.includes('--stress-url')) {
 // features landed since e5edfe3b8d (`Origin` provenance #710, `treeWatch` index, sliced adoption and boundary
 // marks, unmarked arm scrubbing, menu focus/hover, share/checkpoint URL normalization, served autofocus /
 // early focus capture, `env(keyboard-inset-*)`, `fitVisualViewport`, keepalive, and reverse-scroller scroll lock).
+// The detail's Back beside a live inspector column goes back past both (navigation/routes.js `appBack`, with one
+// `refusal` it shares with `pressBack`): RealWorld's two rose by 43 and 33 B and Caltrain's by 72 and 58 B. The
+// starter's measured 46 and 36 B smaller, and hello's and the video player's did not change; they do not move.
+// Measured on `origin/main` (10619843c9) against this change. Main was over all ten then, which these do not take in.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10915, eager: 10915 },
   starter: { target: 45 * 1024, entry: 73729, eager: 88114 },
-  realworld: { target: 45 * 1024, entry: 95476, eager: 118764 },
+  realworld: { target: 45 * 1024, entry: 95519, eager: 118797 },
   'video-player': { target: 17 * 1024, entry: 39168, eager: 47154 },
-  caltrain: { target: 25 * 1024, entry: 92499, eager: 134350 },
+  caltrain: { target: 25 * 1024, entry: 92571, eager: 134408 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

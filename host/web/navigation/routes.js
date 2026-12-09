@@ -945,14 +945,22 @@ function appBack(route, record) {
   }
   const at = hit.routes.indexOf(route);
   const leadingBack = SPLITS && at > 0 && at < hit.index && route.getAttribute("data-exact-split") === "list";
-  if (route !== hit.route && !leadingBack) {
+  // The detail's top beside the inspector's column, whose selected route a pop of that top takes too (the inspector,
+  // LLP 1127 §7): a history selection past both, to the route beneath it, unless the selected route's Back control refuses
+  const underInspector = SPLITS && at > 0 && at === hit.index - 1 && hit.route.getAttribute("data-exact-split") === "inspector";
+  if (route !== hit.route && !leadingBack && !underInspector) {
     return;
   }
-  if (leadingBack) {
+  if (leadingBack || underInspector) {
     const below = hit.routes[at - 1];
     record ??= deliveryForRoute(below);
-    if (backControl(nav, route)) {
+    const control = backControl(nav, leadingBack ? route : hit.route);
+    if (leadingBack && control) {
       return pressBack(nav, record, route);
+    }
+    const refused = underInspector && control ? refusal(control) : undefined;
+    if (refused) {
+      return refused;
     }
     const belowId = visitOf(below), belowUrl = belowId == null ? undefined : visits.get(String(belowId));
     const location = (record?.url || belowUrl)?.split("#")[0];
@@ -1020,15 +1028,18 @@ export function pressBack(nav, record, route = selectedRoute(nav)) {
   if (!control) {
     return `route ${route.getAttribute("navigationKey")} has no id="${nav.getAttribute("navigationBack")}" control`;
   }
-  if (control.matches(":disabled") || inertAncestor(control)) {
+  const refused = refusal(control);
+  if (refused) {
     if (sheet(route)) {
       route.dispatchEvent(new Event("cancel"));
     }
-    return `its id="${control.id}" control is disabled or inert`;
+    return refused;
   }
   pressing = record;
   try { control.click(); } finally { pressing = null; }
 }
+/** Why a Back control presses nothing, as `pressBack` reads it: it is disabled or inert. */
+const refusal = (control) => control.matches(":disabled") || inertAncestor(control) ? `its id="${control.id}" control is disabled or inert` : undefined;
 export const navigation = {
   get entry() { return entryShown(); },
   samePage(url) { return canonicalOf(url) === navigation.entry?.url.split("#")[0]; },
