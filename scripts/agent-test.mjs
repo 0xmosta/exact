@@ -24,8 +24,8 @@ import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
 import { canCacheWebTestRun, createWebTestCache } from './agent-web-test-cache.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
-import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
-export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry, ACTION_REFUSAL_STEPS, checkStepRefusals } from './agent-launch-facts.mjs';
+export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry, actionRefusals } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, scopeAppTarget, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
@@ -716,7 +716,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const unrun = unlaunched(t);
     if (unrun) return unrun;
     const failures = [], expectedRefusals = [], index = n;
-    const refusalCursors = new Map(), personaJars = new Map();
+    const refusalCursors = new Map(), stepLogCursors = new Map(), personaJars = new Map();
     let end = null;
     // The app's server is the auth fixture: a sign-in held for its origin shows its whole URL, for `authorize` (LLP 1146 D4).
     const fixture = server ? { EXACT_AUTH_FIXTURE: new URL(server).origin } : {};
@@ -944,7 +944,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const why = unsupportedPlatformView((await s.tree().catch(() => null))?.nodes, selected.manifest, scope, facts.platform, platformLine ?? 1, t.name);
         if (why) failures.push(`${t.name}: ${why}`);
       };
-      try { if (!failures.length) { await data(); await checkPlatformViews(); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
+      try { if (!failures.length) { await data(); await checkPlatformViews(); const refused = await checkStepRefusals(s, stepLogCursors, peekLogs); if (refused.length) failures.push(`${t.name}: before the first step: ${refused.join('; ')}`); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
       if (properties.length && !beforeData && !failures.length) await checkProperties(await s.state(), { op: 'clock', arg: 'data', line: t.line }, -1);
       // A counted fault that matched no fetch fails the test at the line that armed it (LLP 1103 D3).
       // A table the host never made (no fetch consulted it) matched nothing either; an unreadable state is said so.
@@ -1074,7 +1074,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             delivered(await s.type(st.target, text)); input = st.line; break;
           }
-          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
+          case 'reload': await reload(); refusalCursors.clear(); stepLogCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
           case 'key': delivered(await s.type(st.target, { key: st.key, ...(st.phase ? { phase: st.phase } : {}), ...(st.for != null ? { for: st.for } : {}) })); input = st.line; break;
           // A held picker, by the node its answer arrives at or its capability (files F11); paths are the test file's.
           case 'pick': {
@@ -1329,6 +1329,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
           } else held.set(s.session, state);
         } : undefined);
+        if (closedAt == null && ACTION_REFUSAL_STEPS.has(st.op)) { const refused = await checkStepRefusals(s, stepLogCursors, peekLogs); if (refused.length) throw new Error(refused.join('; ')); }
       };
       for (const [n, st] of (failures.length ? [] : t.steps).entries()) {
         const at = `${t.name}: line ${st.line}`;
@@ -1341,7 +1342,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             if (next === 'stop' || next === 'done') break;
           }
         } catch (e) {
-          failures.push(`${t.name}: line ${current}: ${e.message}`);
+          const refused = closedAt == null && /Poisoned|is poisoned/.test(e.message) ? await checkStepRefusals(s, stepLogCursors, peekLogs) : [];
+          failures.push(`${t.name}: line ${current}: ${refused.length ? refused.join('; ') : e.message}`);
           break;
         }
       }

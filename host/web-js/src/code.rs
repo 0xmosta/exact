@@ -1095,6 +1095,18 @@ impl<'a> Translator<'a> {
                         self.push(regs[0].clone());
                     } else if checked(f) {
                         args.push(x.pc.to_string());
+                        if f == Stdlib::EncodeRouteSegment {
+                            if let Some((route, param)) =
+                                exact_runner::vm::path_parameter_ins(self.plan, ins, x.pc)
+                            {
+                                args.push(
+                                    self.scope.operand(serde_json::to_string(route).unwrap()),
+                                );
+                                args.push(
+                                    self.scope.operand(serde_json::to_string(param).unwrap()),
+                                );
+                            }
+                        }
                         let name = self.uses.budget(&format!("x_{}", f.name()));
                         self.push(format!("{name}({})", args.join(",")))
                     } else {

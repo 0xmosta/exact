@@ -27,6 +27,8 @@ use extent::{Extent, Extents};
 pub(crate) use fast::{FastProg, MAX_FAST_OPS};
 mod lazy;
 mod list_call;
+pub(crate) mod path_param;
+pub use path_param::{path_parameter, path_parameter_detail, path_parameter_ins};
 mod prepared;
 use decoded::Decoded;
 use list_call::list_call;
@@ -654,8 +656,12 @@ fn eval_machine_main<R>(
         fn_depth: 0,
         fn_limit: None,
         refused_read: None,
+        path_param: None,
     };
     let value = lazy::run(&mut run, &mut scratch.machine);
+    if let Err(Trap::PathParameter { pc }) = &value {
+        path_param::record(*pc, run.path_param);
+    }
     let captured = capture(&run);
     scratch.machine.pos = 0;
     scratch.machine.stack.clear();
@@ -846,6 +852,7 @@ struct Run<'e, 'a> {
     fn_depth: u16,
     fn_limit: Option<u32>,
     refused_read: Option<String>,
+    path_param: Option<(&'a str, &'a str)>,
 }
 
 impl Run<'_, '_> {
@@ -994,10 +1001,14 @@ impl Host<Value> for Run<'_, '_> {
                 fn_depth: 0,
                 fn_limit: None,
                 refused_read: None,
+                path_param: None,
             };
             let result = lazy::run(&mut nested, &mut Machine::default());
             if nested.refused_read.is_some() {
                 self.refused_read = nested.refused_read;
+            }
+            if nested.path_param.is_some() {
+                self.path_param = nested.path_param;
             }
             if !row.cached {
                 self.steps = nested.steps;
@@ -1279,6 +1290,7 @@ impl Host<Value> for Run<'_, '_> {
                 if f == Stdlib::EncodeRouteSegment
                     && call_args.first().is_some_and(Value::is_str) =>
             {
+                self.path_param = path_param::path_parameter(self.env.plan, self.code, pc);
                 Trap::PathParameter { pc }
             }
             stdlib::CallError::TypeMismatch => Trap::TypeMismatch { pc, op },
@@ -1334,6 +1346,7 @@ impl Host<Value> for Run<'_, '_> {
             fn_depth: self.fn_depth + 1,
             fn_limit: Some(fn_idx),
             refused_read: None,
+            path_param: None,
         };
         let res = lazy::run(&mut nested, &mut machine);
         let clean_exit = machine.locals.len() == arity && machine.stack.is_empty();
@@ -1343,6 +1356,9 @@ impl Host<Value> for Run<'_, '_> {
         machine.callbacks.clear();
         if nested.refused_read.is_some() {
             self.refused_read = nested.refused_read;
+        }
+        if nested.path_param.is_some() {
+            self.path_param = nested.path_param;
         }
         self.steps = nested.steps;
         self.calls = nested.calls;

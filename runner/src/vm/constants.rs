@@ -231,6 +231,7 @@ mod tests {
             fn_depth: 0,
             fn_limit: None,
             refused_read: None,
+            path_param: None,
         };
         assert_eq!(
             crate::machine::run(&mut run, &mut vm::Machine::new()).unwrap(),

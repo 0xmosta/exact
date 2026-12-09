@@ -333,7 +333,12 @@ impl RunnerError {
         match self {
             Self::Trap(trap @ Trap::Pending { .. }) => Self::Trap(trap),
             Self::Trap(trap) => {
-                let evaluation = format!("{}{}", label(), trap.bound());
+                let evaluation = format!(
+                    "{}{}{}",
+                    label(),
+                    trap.bound(),
+                    crate::vm::path_param::take_detail(&trap)
+                );
                 Self::Evaluation {
                     error: Box::new(Self::Trap(trap)),
                     evaluation,
@@ -341,6 +346,21 @@ impl RunnerError {
             }
             other => other,
         }
+    }
+
+    /// Whether refusing a commit with this error alerts the developer in
+    /// development builds (LLP 1142 D4): ordinary no-handler, stale-view and
+    /// repeat-poisoned lines stay in the journal alone, and `Data`/`Shape`
+    /// replies already emit their own failure alert on admission.
+    pub(crate) fn alerts_developer(&self) -> bool {
+        !matches!(
+            self,
+            Self::NoHandler { .. }
+                | Self::UnknownView(_)
+                | Self::Poisoned
+                | Self::Data { .. }
+                | Self::Shape { .. }
+        )
     }
 }
 

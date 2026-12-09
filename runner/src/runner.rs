@@ -1292,6 +1292,7 @@ impl<D: DataSource> Runner<D> {
         result: &Result<CommitReceipt, RunnerError>,
         was_poisoned: bool,
     ) {
+        let mut alert = false;
         let line = match result {
             Ok(r) => lines::committed(
                 what,
@@ -1301,12 +1302,20 @@ impl<D: DataSource> Runner<D> {
                 r.touched.len(),
             ),
             Err(e) if self.poisoned && !was_poisoned => {
+                alert = true;
                 format!("{what} poisoned the runner: {e:?}")
             }
-            Err(e) => format!("{what} refused: {e:?}"),
+            Err(e) => {
+                alert = e.alerts_developer();
+                format!("{what} refused: {e:?}")
+            }
         };
         self.log_router_refusals();
-        self.log(line);
+        if alert {
+            self.alert(line);
+        } else {
+            self.log(line);
+        }
     }
 
     /// The kernel, for layout and export.

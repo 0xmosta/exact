@@ -205,7 +205,7 @@ test.each(modes)('%s reports typed evaluation outcomes from mounted views and co
     expect(boot.filter(line => line.startsWith('boot:'))).toHaveLength(1);
     expect(takeErrors()).toEqual([]);
     alert(await step('body'), /^refused action \(bigAction\): Trap\(IterationLimit.* in action "bigAction":/);
-    alert(await step('open-empty'), /^refused action \(openEmpty\): Trap\(PathParameter \{ pc: \d+ \}\) in action "openEmpty"$/);
+    alert(await step('open-empty'), /^refused action \(openEmpty\): Trap\(PathParameter \{ pc: \d+ \}\) in action "openEmpty": route "item" parameter "id" cannot be empty, `\.` or `\.\.`$/);
     alert(await step('argument'), /^refused action \(take\): Trap\(IterationLimit.* in site \d+ press argument 1:/);
     alert(await step(p => p.getByTestId('input').fill('x')), /^refused action \(edit\): Trap\(IterationLimit.* in action "edit":/);
     alert(await step('settlement'), /^refused action \(tripDerive\): Trap\(IterationLimit.* in derive "heavy":/);

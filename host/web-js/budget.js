@@ -7,8 +7,8 @@ import { Probing } from './rt-link.js';
 /** `MAX_STRING` and `MAX_VALUE_BYTES`, in UTF-8 bytes; `MAX_VALUE_NODES`. */
 const MAX = 67108864, NODES = 16777216;
 /** A trap: the runner's `Trap` at `pc`, journaled as its `Debug` text (D6). */
-export class Trap extends (globalThis.__exactCommitTraps !== false ? EvaluationTrap : Refusal) { constructor(kind, pc) { super(`Trap(${kind} { pc: ${pc} })`); this.kind = kind; this.pc = pc; } }
-const bound = x => ({ IterationLimit: ": past the 65,536 list steps one evaluation may take", CallLimit: ": past the 65,536 derive calls one evaluation may take", CallDepth: ": past 64 derive call levels", StringTooLong: ": past the 64 MiB a string may hold", ValueTooLarge: ": past the 16,777,216 nodes or 64 MiB a value may hold", ValueTooDeep: ": past 64 levels" }[x.kind] ?? "");
+export class Trap extends (globalThis.__exactCommitTraps !== false ? EvaluationTrap : Refusal) { constructor(kind, pc, route, param) { super(`Trap(${kind} { pc: ${pc} })`); this.kind = kind; this.pc = pc; this.route = route; this.param = param; } }
+const bound = x => x.kind === "PathParameter" && x.route != null ? `: route ${JSON.stringify(x.route)} parameter ${JSON.stringify(x.param)} cannot be empty, \`.\` or \`..\`` : ({ IterationLimit: ": past the 65,536 list steps one evaluation may take", CallLimit: ": past the 65,536 derive calls one evaluation may take", CallDepth: ": past 64 derive call levels", StringTooLong: ": past the 64 MiB a string may hold", ValueTooLarge: ": past the 16,777,216 nodes or 64 MiB a value may hold", ValueTooDeep: ": past 64 levels" }[x.kind] ?? "");
 /** A named evaluation refused. Labels are evaluated in the emitted catch only. */
 export function $E(x, label, instance) {
   if (!(x instanceof Trap) || x.evaluation) throw x;
@@ -329,8 +329,8 @@ export function x_escapeHtml(v, pc) {
   return v.replace(/[&<>"']/g, (c) => HTML[c]);
 }
 /** The route parameter's trap precedes its encoded-size check (D6). */
-export function x_encodeRouteSegment(v, pc) {
-  if (v === "" || v === "." || v === "..") throw new Trap("PathParameter", pc);
+export function x_encodeRouteSegment(v, pc, route, param) {
+  if (v === "" || v === "." || v === "..") throw new Trap("PathParameter", pc, route, param);
   if (9 * v.length > MAX) encodedBytes(v, pc, true);
   return segmentOf(v);
 }
