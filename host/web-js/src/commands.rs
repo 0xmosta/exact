@@ -276,9 +276,37 @@ pub(super) fn unregistered_surfaces() -> Vec<String> {
     surface_list("EXACT_JS_UNREGISTERED_SURFACES")
 }
 
+std::thread_local! {
+    static SURFACE_OVERRIDE: std::cell::RefCell<Option<(String, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with explicit GPU and unregistered surface lists (used by
+/// `compile-serve` so per-request surface settings never mutate process env).
+pub(crate) fn with_surfaces<R>(gpu: String, unregistered: String, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<(String, String)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let prev = self.0.take();
+            SURFACE_OVERRIDE.with(|s| *s.borrow_mut() = prev);
+        }
+    }
+    let prev = SURFACE_OVERRIDE.with(|s| s.borrow_mut().replace((gpu, unregistered)));
+    let _restore = Restore(prev);
+    f()
+}
+
 fn surface_list(var: &str) -> Vec<String> {
-    std::env::var(var)
-        .unwrap_or_default()
+    let raw = SURFACE_OVERRIDE.with(|s| {
+        s.borrow().as_ref().map(|(gpu, unregistered)| {
+            if var == "EXACT_JS_GPU_SURFACES" {
+                gpu.clone()
+            } else {
+                unregistered.clone()
+            }
+        })
+    });
+    raw.unwrap_or_else(|| std::env::var(var).unwrap_or_default())
         .split(',')
         .filter(|s| !s.is_empty())
         .map(str::to_string)

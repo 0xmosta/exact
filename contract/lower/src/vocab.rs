@@ -447,20 +447,47 @@ pub fn tags() -> Vec<(&'static str, Tag)> {
 /// names (`style_names::STYLE_NAMES`, LLP 1081 D8). Attributes consumed
 /// earlier are [`COMPILE_ATTRS`].
 pub fn attrs() -> Vec<(&'static str, AttrTarget)> {
-    // A part's declaration (`::placeholder color`) is no attribute to write:
-    // `contract vocab ::placeholder` and `::backdrop` describe the blocks. Nor is lowering's
-    // own row for `:active`'s `opacity` (LLP 1121 D8).
-    let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
-        .iter()
-        .map(|(n, ..)| *n)
-        .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
-        .collect();
-    sorted(&[ATTR_CANDIDATES, &styles, &crate::transfer::ATTRS].concat())
-        .into_iter()
-        // A retired swipe name is a row for what the plan holds, no attribute to write (LLP 1057.001 §8)
-        .filter(|n| crate::handlers::swipe::retired(n).is_none())
-        .filter_map(|n| tags::attr(n).map(|t| (n, t)))
-        .collect()
+    attrs_slice().to_vec()
+}
+
+/// Cached view of [`attrs`], computed once per process.
+pub(crate) fn attrs_slice() -> &'static [(&'static str, AttrTarget)] {
+    static CACHE: std::sync::OnceLock<Vec<(&'static str, AttrTarget)>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        // A part's declaration (`::placeholder color`) is no attribute to write:
+        // `contract vocab ::placeholder` and `::backdrop` describe the blocks. Nor is lowering's
+        // own row for `:active`'s `opacity` (LLP 1121 D8).
+        let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
+            .iter()
+            .map(|(n, ..)| *n)
+            .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
+            .collect();
+        sorted(&[ATTR_CANDIDATES, &styles, &crate::transfer::ATTRS].concat())
+            .into_iter()
+            // A retired swipe name is a row for what the plan holds, no attribute to write (LLP 1057.001 §8)
+            .filter(|n| crate::handlers::swipe::retired(n).is_none())
+            .filter_map(|n| tags::attr(n).map(|t| (n, t)))
+            .collect()
+    })
+}
+
+/// First CSS longhand attribute name in [`attrs_slice`] that writes only `id`.
+pub(crate) fn style_longhand(id: StyleId) -> Option<&'static str> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<StyleId, &'static str>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for &(name, ref target) in attrs_slice() {
+            if let AttrTarget::Styles(ids) = target {
+                if ids.len() == 1 {
+                    map.entry(ids[0]).or_insert(name);
+                }
+            }
+        }
+        map
+    })
+    .get(&id)
+    .copied()
 }
 
 /// Every old spelling with the name it became.
@@ -738,5 +765,29 @@ mod tests {
         assert!(HTML_CANDIDATES.contains(&"label"));
         assert_eq!(default(StyleId::PaddingTop), Some("0"));
         assert_eq!(default(StyleId::FlexDirection), Some("row"));
+    }
+
+    #[test]
+    fn cached_attrs_and_style_longhand_match_live_scan() {
+        let live = attrs();
+        assert_eq!(attrs_slice(), live.as_slice());
+        assert_eq!(
+            style_longhand(StyleId::BackgroundColor),
+            Some("background-color")
+        );
+        for (name, target) in &live {
+            if let AttrTarget::Styles(ids) = target {
+                if ids.len() == 1 {
+                    let expected = live.iter().find_map(|(n, t)| {
+                        matches!(t, AttrTarget::Styles(s) if *s == [ids[0]]).then_some(*n)
+                    });
+                    assert_eq!(
+                        style_longhand(ids[0]),
+                        expected,
+                        "style_longhand mismatch for `{name}`"
+                    );
+                }
+            }
+        }
     }
 }

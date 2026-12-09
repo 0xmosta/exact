@@ -7,11 +7,13 @@ mod library;
 mod load;
 use load::digest;
 mod members;
+pub(crate) mod parse_cache;
 pub(crate) use members::standalone_members;
 pub(crate) mod packages;
 mod refused;
 mod tail;
 mod uses;
+pub(crate) use tail::graph_from_loaded;
 pub use tail::GraphBase;
 
 pub(crate) use refused::Refused;
@@ -810,12 +812,13 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let parse = if self.view_ranges {
-            contract_syntax::parse_source_with_view_ranges
-        } else {
-            contract_syntax::parse_source_partial
-        };
-        let file = match parse(src, source_id) {
+        let digest = self
+            .sources
+            .digests
+            .get(source_id as usize)
+            .map(String::as_str)
+            .unwrap_or("");
+        let file = match parse_cache::parse(src, digest, source_id, self.view_ranges) {
             Ok(file) => file,
             Err(partial) => {
                 let sources = &self.sources;

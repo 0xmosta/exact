@@ -16,8 +16,9 @@ use build_advice::compile_path_all_warned_with;
 pub mod controls;
 pub use build_advice::{
     compile_frame_with_warnings, compile_path_advised, compile_path_for_target_with_warnings,
-    compile_path_in_app_with_warnings, compile_web_js, information, resource_clock_warnings,
-    surface_findings, warning_rank, web_only, web_only_line, web_only_said, Advised,
+    compile_path_in_app_with_warnings, compile_web_js, compile_web_js_details, information,
+    resource_clock_warnings, surface_findings, warning_rank, web_only, web_only_line,
+    web_only_said, Advised, WebJsDetails,
 };
 
 mod activities;
@@ -848,9 +849,17 @@ fn compile_path_checked(
     )
 }
 
+pub(crate) struct WebJsCapture {
+    pub(crate) want_graph: bool,
+    pub(crate) entry_app: Option<PathBuf>,
+    pub(crate) graph: Option<SourceGraph>,
+    pub(crate) entries: Option<Result<std::collections::BTreeMap<String, snapshot::Entry>, String>>,
+}
+
 enum CompileCapture<'a> {
     Swift(&'a mut Option<String>),
     Watch(rerun::WatchOutput),
+    WebJs(&'a mut WebJsCapture),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -873,6 +882,15 @@ fn compile_path_warned(
     let mut refused = sources::Refused::default();
     let loaded = sources::load_partial_with(path, src, &app_root, &mut refused, None, frame);
     let mut own = Vec::new();
+    let mut web_capture = None;
+    let capture = match capture {
+        Some(CompileCapture::WebJs(slot)) => {
+            web_capture = Some(slot);
+            None
+        }
+        other => other,
+    };
+    let mut entry_loaded: Option<(PathBuf, File, Vec<PathBuf>)> = None;
     let compiled = loaded.and_then(|(file, sources)| {
         let watch = match capture {
             Some(CompileCapture::Swift(output)) => {
@@ -882,6 +900,31 @@ fn compile_path_warned(
             Some(CompileCapture::Watch(output)) if refused.errors.is_empty() => Some(output),
             _ => None,
         };
+        if let Some(slot) = web_capture.as_deref_mut() {
+            if slot.want_graph {
+                slot.graph = Some(sources::graph_from_loaded(path, &app_root, &file, &sources));
+            }
+            if frame.is_none() && refused.errors.is_empty() {
+                if let Some(app_dir) = slot.entry_app.as_deref() {
+                    let same_entry = app_dir
+                        .canonicalize()
+                        .ok()
+                        .zip(path.canonicalize().ok())
+                        .is_some_and(|(a, p)| a.join("app.contract") == p);
+                    if same_entry
+                        && Manifest::read(app_dir).is_ok_and(|m| snapshot::has_entries(&m))
+                    {
+                        let mut paths = sources.paths().to_vec();
+                        if let Some(first) = paths.first_mut() {
+                            if let Ok(canon) = path.canonicalize() {
+                                *first = canon;
+                            }
+                        }
+                        entry_loaded = Some((app_dir.to_path_buf(), file.clone(), paths));
+                    }
+                }
+            }
+        }
         let selection = warned.as_ref().map(|_| {
             manifest.warning_selection(
                 usize::MAX,
@@ -905,6 +948,22 @@ fn compile_path_warned(
             &mut refused,
         )
     });
+    if compiled.is_ok() && refused.errors.is_empty() {
+        if let (Some(slot), Some((app_dir, file, paths))) = (web_capture, entry_loaded) {
+            let compiled_entries = Manifest::read(&app_dir).and_then(|m| {
+                snapshot::compile_entries_loaded(&app_dir, &m, Some((file, paths))).map_err(
+                    |errors| {
+                        errors
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    },
+                )
+            });
+            slot.entries = Some(compiled_entries);
+        }
+    }
     // A warning about a program some of which was refused may be about what
     // is missing: none is said until the syntax is whole.
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {

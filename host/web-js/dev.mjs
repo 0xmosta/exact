@@ -47,6 +47,7 @@ import { DEV_STATUS_TYPE, FAILED, PHASE, gist } from '../web/dev-phase.mjs';
 import { startupBuilds, stopBuildTree } from '../web/dev-startup.mjs';
 import { findMovedInput, watchDirectoryInputs } from '../web/dev-watch.mjs';
 import { devAttach } from './dev-attach.mjs';
+import { createCargoWatcher, resetBuildWorker, runDevBuild, stopBuildWorker } from './dev-incremental.mjs';
 import { fileURLToPath } from 'node:url';
 import { declaredSources, installedFileDependencies } from '../../scripts/file-dependencies.mjs';
 
@@ -149,23 +150,16 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
   const known = new Set(lastSources.filter((path) => existsSync(path)));
   return new Promise((resolveDone) => {
     const done = (result) => { if (!result.superseded) applyManifest(app, manifest, { idOnly: Boolean(result.error) }); resolveDone(result); };
-    // The JS target's shell-only build, with host/web/build.mjs's completion marker.
-    const child = building = spawn(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app.name, ...(manifest ? ['--resolved-app-id', manifest.app.id] : []), '--out', stage, '--render', 'none', '--dev'],
-      { cwd: root, env: { ...process.env, EXACT_APP_DIR: app.dir, ...(compiler ? { EXACT_WEB_COMPILER: compiler } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
-    let log = '';
-    child.stdout.on('data', (d) => { log += d; });
-    child.stderr.on('data', (d) => { log += d; });
-    // EXACT_DEV_BUILD_HOLD_MS (a test's): the build's end taken that much later, as a slow one ends.
+    const buildArgs = [app.name, ...(manifest ? ['--resolved-app-id', manifest.app.id] : []), '--out', stage, '--render', 'none', '--dev'];
+    const buildEnv = { ...process.env, EXACT_APP_DIR: app.dir, ...(compiler ? { EXACT_WEB_COMPILER: compiler } : {}) };
     const hold = Number(process.env.EXACT_DEV_BUILD_HOLD_MS) || 0;
-    // Its end is its whole group's (cargo and the compilers it ran, which
-    // outlive a stopped leader for a moment, holding Cargo's lock): waited
-    // for, 5 s at most before they are killed.
     const groupGone = (then, until = Date.now() + 5000) => {
       try { process.kill(-child.pid, 0); } catch (e) { if (e.code === 'ESRCH') { clearTimeout(child.escalate); return then(); } }
       if (Date.now() > until) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
       setTimeout(() => groupGone(then, until), 20);
     };
-    child.on('exit', (code) => groupGone(() => setTimeout(() => {
+    const onDone = (code, log, exited) => {
+      const finish = () => setTimeout(() => {
       building = null;
       const packages = devPackages(stage);
       // Or a source it read moved since it began (a watcher's event can come
@@ -218,7 +212,10 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
         replaceBuild(stage, dist);
         done({ error: null, logic, packages, design, designSource, files: filesBuilt, warnings: compilerWarnings(log) });
       });
-    }, hold)));
+    }, hold);
+      if (exited) groupGone(finish); else finish();
+    };
+    const child = building = runDevBuild({ root, args: buildArgs, env: buildEnv, compilerPath: compiler, hasMounts: Object.keys(manifest?.typescript?.sources ?? {}).length > 0, isEdit: Boolean(superseded), onDone });
   });
 }
 
@@ -274,7 +271,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   };
   const stopCompilers = () => {
     for (const child of [building, tool.child, tool.cleaner, patcher.child, ...readers]) stopGroup(child);
-    return Promise.all(toolExits);
+    return Promise.all([...toolExits, stopBuildWorker()]);
   };
   const startup = startupBuilds();
   startup.handoff(() => shutdown ??= (async () => { stopping = true; await stopCompilers(); process.exit(); })());
@@ -712,6 +709,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
       && next.structure === design.structure && next.tokens.length === design.tokens.length
       && next.tokens.every((t, i) => t.name === design.tokens[i].name && String(t.accent) === String(design.tokens[i].accent) && (!t.inline || same(t, design.tokens[i])));
     buildBegan = Date.now();
+    if (pendingEdits.some(p => within(resolve(root, 'host/web-js'), p) || within(resolve(root, 'host/web'), p))) resetBuildWorker();
     console.log(`edit → building${checking ? ' (checking the batch)' : ''}`);
     built = await build(app, dist, keep, compiler, () => inputs !== began, () => stopping);
     if (stopping) return;
@@ -877,6 +875,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   let skipCargoTarget = () => false;
   // A source, or a directory holding one (its event names the directory).
   const compilerInput = path => compilerSources.has(path) || [...compilerSources].some(s => s.startsWith(path + sep));
+  const watchCargoRoots = createCargoWatcher({ packages, watchers, watch, changed, skipped, compilerInput });
   const watchPackages = ({ trees = [], shallow = [], sources = [], roots } = {}) => {
     // A successful build replaces the input set. A failed build can still
     // report new reads whose next edit will repair it.
@@ -916,29 +915,10 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     // changed entry or link target, rather than every notification. An
     // installed `file:` package is watched at its declared directory too,
     // where its files are edited: an install of links reports none of that.
-    const watchCargo = (dir, at, file) => {
-      const key = `cargo:${at}:${file ?? ''}`;
-      if (packages.has(key) || !existsSync(at)) return;
-      packages.add(key);
-      const notify = changed(dir, skipped, true, file ? resolve(at, basename(file)) : null, at);
-      watchers.push(watch(at, { recursive: !file }, (event, name) => {
-        if (file && !name) name = basename(file);
-        if (file && name !== basename(file)) return;
-        const path = resolve(dir, name ?? '');
-        if (/(?:^|[\\/])\.exact[\\/]shells(?:[\\/]|$)/.test(path)) return;
-        if (name && !compilerInput(path) && !existsSync(path)) return;
-        notify(event, name);
-      }));
-    };
     if (!roots) return;
     const { active, skipTarget } = partitionWebRoots(roots);
     skipCargoTarget = skipTarget;
-    const declared = declaredSources(app.dir);
-    for (const input of active) {
-      const file = input.file, dir = file ? dirname(file) : input, source = declared(dir);
-      watchCargo(dir, dir, file);
-      if (source && source !== dir) watchCargo(dir, source, file);
-    }
+    watchCargoRoots(active, declaredSources(app.dir));
   };
   watchPackages(built.packages);
   // The first build was served though a source moved during its last try:

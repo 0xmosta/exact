@@ -62,6 +62,23 @@ pub fn compile_entries(
     app: &Path,
     manifest: &Manifest,
 ) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
+    compile_entries_loaded(app, manifest, None)
+}
+
+/// Whether `manifest` declares any widget, live activity, or watch entry.
+pub(crate) fn has_entries(manifest: &Manifest) -> bool {
+    !manifest.widgets().unwrap_or_default().is_empty()
+        || !manifest.live_activities().unwrap_or_default().is_empty()
+        || manifest.watch().ok().flatten().is_some()
+}
+
+/// Compile every entry, reusing an already-loaded `(File, Sources)` for
+/// `app.contract` when supplied so the app's source graph is loaded once.
+pub(crate) fn compile_entries_loaded(
+    app: &Path,
+    manifest: &Manifest,
+    loaded: Option<(File, Vec<std::path::PathBuf>)>,
+) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
     let widgets = manifest
         .widgets()
         .map_err(|m| refusal("snapshot-manifest", m, Span::default()))?;
@@ -79,8 +96,25 @@ pub fn compile_entries(
         .map_err(|e| refusal("snapshot-app", e.to_string(), Span::default()))?;
     let app = app.as_path();
     let path = app.join("app.contract");
-    let src = crate::read_source(&path)?;
-    let (file, sources) = crate::sources::load(&path, &src, app)?;
+    let (file, resolve_paths): (File, Vec<std::path::PathBuf>) = match loaded {
+        Some((file, paths)) => (file, paths),
+        None => {
+            let src = crate::read_source(&path)?;
+            let (file, sources) = crate::sources::load(&path, &src, app)?;
+            (file, sources.paths().to_vec())
+        }
+    };
+    let resolve_error = |mut e: CompileError| {
+        if let Some(p) = resolve_paths.get(e.span.source_id as usize) {
+            e.file.get_or_insert_with(|| p.as_path().into());
+        }
+        for related in e.related.iter_mut() {
+            if let Some(p) = resolve_paths.get(related.span.source_id as usize) {
+                related.file = Some(p.clone());
+            }
+        }
+        e
+    };
     let apply_header = |plan: &mut Plan| {
         crate::reach::apply_manifest_header(manifest, plan)
             .map_err(|(_, m)| vec![refusal("snapshot-manifest", m, Span::default())])
@@ -99,7 +133,7 @@ pub fn compile_entries(
                     },
                 );
             }
-            Err(all) => errors.extend(all.into_iter().map(|e| sources.resolve(e))),
+            Err(all) => errors.extend(all.into_iter().map(resolve_error)),
         }
     }
     for activity in activities {
@@ -114,7 +148,7 @@ pub fn compile_entries(
                     },
                 );
             }
-            Err(all) => errors.extend(all.into_iter().map(|e| sources.resolve(e))),
+            Err(all) => errors.extend(all.into_iter().map(resolve_error)),
         }
     }
     if let Some(watch) = watch {

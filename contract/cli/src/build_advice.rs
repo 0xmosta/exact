@@ -1,8 +1,8 @@
 //! Compilation and advice share a loaded program while retaining separate diagnostics.
 
 use crate::{
-    app_root, compile_loaded, compile_path_warned, read_source, sources, surface, CompileCapture,
-    CompileError, SurfaceFindings, Warned,
+    app_root, compile_loaded, compile_path_warned, read_source, snapshot, sources, surface,
+    CompileCapture, CompileError, SourceGraph, SurfaceFindings, Warned, WebJsCapture,
 };
 use contract_lower::Profile;
 use contract_syntax::File;
@@ -46,6 +46,51 @@ pub fn web_only_line(first: &str, count: usize) -> String {
         if one { "" } else { "s" },
         if one { "s" } else { "" },
     )
+}
+
+/// Result of [`compile_web_js_details`]: the compiled plan and any graph or
+/// snapshot entries collected from the same source load.
+pub struct WebJsDetails {
+    /// Compiled plan (with source map when requested) and sorted warnings.
+    pub compiled: Warned,
+    /// Source graph collected from the already-loaded sources when loading succeeded.
+    pub graph: Option<SourceGraph>,
+    /// Pre-compiled widget, live activity, and watch entries when `entry_app` matches `path`.
+    pub entries: Option<Result<std::collections::BTreeMap<String, snapshot::Entry>, String>>,
+}
+
+/// Compile a web JS entry, capturing its source graph and snapshot entries from
+/// the same source load so `exact-web-js` avoids re-loading the source graph.
+pub fn compile_web_js_details(
+    path: &Path,
+    app: Option<&Path>,
+    frame: Option<&Path>,
+    mapped: bool,
+    want_graph: bool,
+    entry_app: Option<&Path>,
+) -> WebJsDetails {
+    let app = app.filter(|_| frame.is_none());
+    let mut capture = WebJsCapture {
+        want_graph,
+        entry_app: entry_app.map(Path::to_path_buf),
+        graph: None,
+        entries: None,
+    };
+    let compiled = compile_path_all_warned_with(
+        path,
+        app,
+        mapped,
+        true,
+        frame,
+        Profile::Web,
+        Some("web"),
+        Some(CompileCapture::WebJs(&mut capture)),
+    );
+    WebJsDetails {
+        compiled,
+        graph: capture.graph,
+        entries: capture.entries,
+    }
 }
 
 /// Compile a web JS entry with warnings, using its frame or owning app when supplied.
@@ -354,5 +399,39 @@ mod tests {
             }
             assert_eq!(diagnostics(&resource_clock_warnings(&path).unwrap_or_default()), diagnostics(&advised.clocks));
         }
+    }
+
+    #[test]
+    fn compile_web_js_details_loads_source_graph_once_with_exact_parity() {
+        let dir =
+            super::scratch::Scratch::new(format!("contract-webjs-details-{}", std::process::id()));
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"name":"details","app":{"id":"dev.exact.details","name":"Details"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("leaf.contract"),
+            "component Leaf\n  view\n    text \"hi\"\n",
+        )
+        .unwrap();
+        let path = dir.join("app.contract");
+        std::fs::write(
+            &path,
+            "use Leaf from \"./leaf.contract\"\ncomponent App\n  view\n    Leaf()\n",
+        )
+        .unwrap();
+
+        sources::LOADS.with(|loads| loads.set(0));
+        let details = compile_web_js_details(&path, Some(&*dir), None, true, true, Some(&*dir));
+        assert_eq!(sources::LOADS.with(|loads| loads.get()), 1);
+        assert!(details.compiled.0.is_ok());
+        let captured = details.graph.expect("source graph captured");
+        let standalone = crate::source_graph(&path);
+        assert_eq!(captured.sources, standalone.sources);
+        assert_eq!(captured.packages, standalone.packages);
+        assert_eq!(captured.consulted, standalone.consulted);
+        assert_eq!(captured.looked_for, standalone.looked_for);
+        assert_eq!(captured.listed, standalone.listed);
     }
 }

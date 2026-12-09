@@ -238,8 +238,10 @@ export async function buildHostGlue(root, { production = false, packageViews = f
 }
 
 /** Specialize the staged runtime's URL boundaries for a non-root `siteBase` (`/sub/`). */
-export function applySiteBase(gen, here, siteBase, runtime) {
-  writeFileSync(resolve(gen, 'site.js'), readFileSync(resolve(here, 'site.js'), 'utf8').replace('__EXACT_SITE_BASE__', JSON.stringify(siteBase)));
+export function applySiteBase(gen, here, siteBase, runtime, io = null) {
+  const read = io ? f => io.read(f) : f => readFileSync(resolve(gen, f), 'utf8');
+  const write = io ? (f, s) => io.write(f, s) : (f, s) => writeFileSync(resolve(gen, f), s);
+  write('site.js', readFileSync(resolve(here, 'site.js'), 'utf8').replace('__EXACT_SITE_BASE__', JSON.stringify(siteBase)));
   runtime.push('site.js');
   const edits = [
     ['rt.js', "export { animationClocks, launchVisits } from './navigation.js';", `export { animationClocks } from './navigation.js';
@@ -268,8 +270,8 @@ export { canonical };`],
     ['document.js', 'const MOUNTED = null;', `import { siteHref as MOUNTED } from './site.js';`],
   ];
   for (const [file, from, to] of edits) {
-    const path = resolve(gen, file), source = readFileSync(path, 'utf8');
+    const source = read(file);
     if (!source.includes(from)) throw new Error(`${file} has no URL boundary to mount: ${from}`);
-    writeFileSync(path, source.replace(from, to));
+    write(file, source.replace(from, to));
   }
 }
