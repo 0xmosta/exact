@@ -57,7 +57,7 @@ export function webCompilerStamp(env = process.env) {
 }
 
 /** Deterministic file and symlink inventory of `directory` with SHA-256 content hashes. */
-function treeInventory(directory, prefix = '') {
+export function treeInventory(directory, prefix = '') {
   return readdirSync(resolve(directory, prefix)).sort().flatMap((name) => {
     const rel = prefix ? `${prefix}/${name}` : name;
     const abs = resolve(directory, rel);

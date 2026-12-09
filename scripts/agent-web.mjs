@@ -32,7 +32,7 @@ import {
 } from './agent-launch.mjs';
 import { worldFile } from './agent-inspect.mjs';
 import { LAUNCH_MEDIA, anyInputCarrier, displayModeCarrier, preferWeb } from './agent-prefer.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -56,6 +56,7 @@ import { withBase } from '../host/web-js/route-pattern.js';
 import { builtAppMatches, jsTargetBuild, serveBuildTree, serveStatic } from '../host/web/serve.mjs';
 import { buildBase, bootedGeneration, leaseGeneration } from '../host/web/generations.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { preparePlanWebBuild } from './agent-web-plan.mjs';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** Every desktop carrier's viewport unless a drive names one (LLP 1012.001.000 D8, Charlie 2026-09-30: 900, the
@@ -213,6 +214,8 @@ async function openWebUnlocked({
   mediaClock = 'wall',
   lineHeight = null,
   port: fixed = null,
+  planCache = null,
+  noCache = false,
 }) {
   env = { ...process.env, ...env };
   const selected = resolveApp(app),
@@ -238,6 +241,8 @@ async function openWebUnlocked({
       facts,
       env,
       port: fixed,
+      planCache,
+      noCache,
       parity: parityScript({ mediaClock, lineHeight }),
     });
   }
@@ -260,35 +265,10 @@ async function openWebUnlocked({
   // it has one), served instead of the app's; on the wasm target the page
   // boots the app and swaps the plan in (`exact.reload`).
   const js = !pageURL && jsTargetBuild(dist);
-  let served = dist,
-    planBuild = null;
-  if (js && plan) {
-    planBuild = mkdtempSync(resolve(tmpdir(), 'exact-agent-plan-'));
-    const b = spawnSync(
-      process.execPath,
-      [
-        resolve(ROOT, 'host/web-js/build.mjs'),
-        selected.name,
-        '--resolved-app-id',
-        selected.id,
-        '--plan',
-        resolve(plan),
-        '--out',
-        planBuild,
-        '--render',
-        'none',
-        ...(existsSync(resolve(dist, 'rust/wasm/app.module.wasm')) ? ['--data', dist] : []),
-      ],
-      { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: selected.dir }, encoding: 'utf8', maxBuffer: 64 << 20 },
-    );
-    if (b.status !== 0) {
-      rmSync(planBuild, { recursive: true, force: true });
-      throw new Error(
-        `--plan ${plan}: its JS build failed: ${(b.stderr ?? '').trim().split('\n').slice(-3).join(' ')}`,
-      );
-    }
-    served = planBuild;
-  }
+  const preparedPlan = js && plan
+    ? preparePlanWebBuild({ selected, dist, plan, env, noCache, cache: planCache })
+    : null;
+  const served = preparedPlan?.served ?? dist;
   // The drive's build: the generation it boots, leased while it runs, so another build put in place meanwhile (a dev
   // loop's, another `test web`'s) never answers this page (generations.mjs). One kept no more (a lease a crash lost)
   // ends the drive: it never moves to another build on its own.
@@ -320,6 +300,9 @@ async function openWebUnlocked({
   if (kept && fresh) await removeBrowserProfile(kept.profile);
   const pagePort = drivePagePort(fixed, pageURL ? null : kept, env?.EXACT_AGENT_EPHEMERAL_PORT === '1', env);
   await listenOn(server, pagePort, '127.0.0.1', undefined, !!fixed, env).catch(e => {
+    server.close();
+    preparedPlan?.close();
+    release();
     throw e.code !== 'EADDRINUSE' || fixed || pagePort !== kept?.port
       ? e
       : new Error(
@@ -385,6 +368,8 @@ async function openWebUnlocked({
   } catch (error) {
     server.close();
     if (!kept) rmSync(profile, { recursive: true, force: true });
+    preparedPlan?.close();
+    release();
     throw new Error(missing(error));
   }
   onProcess?.(child);
@@ -433,7 +418,7 @@ async function openWebUnlocked({
     if (child.exitCode === null && child.signalCode === null)
       throw new Error(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
     if (!kept) await removeBrowserProfile(profile);
-    if (planBuild) rmSync(planBuild, { recursive: true, force: true });
+    preparedPlan?.close();
     release();
   })();
   try {

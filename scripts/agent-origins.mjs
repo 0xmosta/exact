@@ -485,6 +485,21 @@ function originMatchesPrefix(prefix, rawOrigin) {
   return exactOriginMatchesPrefix(prefix, tuple[1], tuple[2], tuple[3]);
 }
 
+/** Canonical http(s) origin for a driven web `--url`, or null when `url` is absent, relative, or invalid. */
+export function pageOriginOf(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  return splitCanonicalNetUrl(url)?.[0] ?? null;
+}
+
+/** The net.fetch grants used to resolve rooted fault prefixes: on web, read the build's grants; under a remote
+ * `--url`, read them only when a build path was explicitly named (`webDist` or `EXACT_WEB_DIST`). */
+export function faultGrants({ host, url, webDist, env = process.env } = {}) {
+  if (host !== 'web') return [];
+  const remote = Boolean(url && !String(url).startsWith('/'));
+  const dist = remote ? (webDist ?? env?.EXACT_WEB_DIST) : webDist;
+  return dist ? fetchOrigins(resolve(dist)) : [];
+}
+
 /** Whether `prefix` is a grant alias (`self`, `backend`, or rooted `/…`) that requires origin resolution. */
 export const isFaultPrefixAlias = (prefix) =>
   prefix === 'self' || prefix.startsWith('self/')
@@ -492,15 +507,17 @@ export const isFaultPrefixAlias = (prefix) =>
   || prefix.startsWith('/');
 
 /** Resolve the built grant alias (`backend`, `self`, `self/…`, `/…`) and diagnose a fault that cannot meet a granted URL. */
-export function resolveFaultPrefix(prefix, origins, say = console.warn, { host, backend, unavailable } = {}) {
+export function resolveFaultPrefix(prefix, origins, say = console.warn, { host, backend, unavailable, pageOrigin } = {}) {
   const selectedBackend = backend ? normalizeFetchOrigin(backend) : null;
+  const resolvedPageOrigin = pageOrigin ? pageOriginOf(pageOrigin) : null;
   const unique = [...new Set(origins.map(normalizeFetchOrigin).filter(Boolean))];
   const hasSelf = unique.includes('self');
+  const isWeb = !host || host === 'web';
+  const usePageOrigin = isWeb && Boolean(resolvedPageOrigin) && unique.length === 0;
   if (isFaultPrefixAlias(prefix)) {
     if (unavailable) throw unavailable;
-    const isWeb = !host || host === 'web';
     if (prefix === 'self' || prefix.startsWith('self/')) {
-      if (!hasSelf) throw new Error(`fetch ${JSON.stringify(prefix)} requires a net.fetch self grant; found ${unique.join(', ') || 'none'}.`);
+      if (!hasSelf && !usePageOrigin) throw new Error(`fetch ${JSON.stringify(prefix)} requires a net.fetch self grant; found ${unique.join(', ') || 'none'}.`);
       if (!isWeb) throw new Error(`fetch ${JSON.stringify(prefix)} resolves to net.fetch self, which is only available on web (native hosts have no page origin).`);
       return prefix === 'self' ? '/' : prefix.slice('self'.length);
     }
@@ -509,7 +526,7 @@ export function resolveFaultPrefix(prefix, origins, say = console.warn, { host, 
     const concrete = unique.filter(isConcreteOrigin);
     const loopback = concrete.filter(origin => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(origin));
     const candidates = selectedBackend && isConcreteOrigin(selectedBackend) ? [selectedBackend] : loopback.length ? loopback : concrete;
-    if (!isBackend && hasSelf) {
+    if (!isBackend && (hasSelf || usePageOrigin)) {
       if (candidates.length === 0) {
         if (!isWeb) throw new Error(`fetch ${JSON.stringify(prefix)} resolves to net.fetch self, which is only available on web (native hosts have no page origin).`);
         return prefix;
@@ -523,7 +540,7 @@ export function resolveFaultPrefix(prefix, origins, say = console.warn, { host, 
     return tail ? candidates[0] + tail : candidates[0];
   }
   if (unavailable) return prefix;
-  if (!unique.some(origin => originMatchesPrefix(prefix, origin)))
+  if (!unique.some(origin => originMatchesPrefix(prefix, origin)) && !(usePageOrigin && originMatchesPrefix(prefix, resolvedPageOrigin)))
     say(`warning: fetch fault prefix ${JSON.stringify(prefix)} matches no granted origin (${unique.join(', ') || 'none'}); it will not intercept the backend`);
   return prefix;
 }

@@ -209,7 +209,7 @@ const SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/?\/?$/i;
  * (`longest` in host/web/faults.js): same canonical origin with a longer path (or same path
  * with a method), a full URL under a scheme-only prefix, or a longer relative path. Never
  * matches across distinct hosts or ports (such as `:431` vs `:4311`). */
-export function answerCoversFailPrefix(answerPrefix, failPrefix, answerMethod = undefined) {
+export function answerCoversFailPrefix(answerPrefix, failPrefix, answerMethod = undefined, pageOrigin = null) {
   if (typeof answerPrefix !== 'string' || typeof failPrefix !== 'string' || !answerPrefix || !failPrefix) return false;
   const parsedFail = splitCanonicalNetUrl(failPrefix);
   const parsedAns = splitCanonicalNetUrl(answerPrefix);
@@ -225,6 +225,10 @@ export function answerCoversFailPrefix(answerPrefix, failPrefix, answerMethod = 
   if (!parsedFail && !parsedAns && failPrefix.startsWith('/') && answerPrefix.startsWith('/')) {
     return answerPrefix.startsWith(failPrefix) && (answerPrefix.length > failPrefix.length || (answerPrefix.length === failPrefix.length && answerMethod != null));
   }
+  if (pageOrigin && !parsedAns && answerPrefix.startsWith('/') && (parsedFail || SCHEME_PREFIX.test(failPrefix))) {
+    const resolvedOrigin = splitCanonicalNetUrl(pageOrigin)?.[0];
+    if (resolvedOrigin) return answerCoversFailPrefix(resolvedOrigin + answerPrefix, failPrefix, answerMethod);
+  }
   return false;
 }
 
@@ -235,7 +239,7 @@ const flatSteps = (steps) => (steps ?? []).flatMap((st) => (st.op === 'perf' && 
  *    prefix in the same test (or anywhere in the file, for a file-level `fail fetch` line).
  *  - Emits any remaining file-level `fail fetch` note at most once per run, while keeping
  *    per-test leading `fail fetch` notes intact on their own tests. */
-export function createEarlyFetchNote(allTests, { activeIndices = null, resolvePrefix = (p) => p } = {}) {
+export function createEarlyFetchNote(allTests, { activeIndices = null, resolvePrefix = (p) => p, pageOrigin = null } = {}) {
   const safeResolve = (prefix) => { try { return resolvePrefix(prefix); } catch { return prefix; } };
   const answersOf = (steps, resolved) => flatSteps(steps)
     .filter((st) => st.op === 'answer-fetch' || st.op === 'answer-stream')
@@ -258,7 +262,7 @@ export function createEarlyFetchNote(allTests, { activeIndices = null, resolvePr
     return (st) => {
       const isFileLevel = st.line != null && (lineCounts.get(st.line) ?? 0) > 1;
       const answers = isFileLevel ? fileAnswers : testAnswers;
-      if (answers.some((a) => answerCoversFailPrefix(a.prefix, st.prefix, a.method))) return;
+      if (answers.some((a) => answerCoversFailPrefix(a.prefix, st.prefix, a.method, pageOrigin))) return;
       const dedupeKey = st.line != null ? `${st.line}\0${faultPrefixKey(st.prefix)}` : null;
       if (dedupeKey && notedLines.has(dedupeKey)) return;
       if (dedupeKey) notedLines.add(dedupeKey);

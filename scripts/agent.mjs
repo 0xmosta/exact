@@ -90,9 +90,10 @@ import { fileURLToPath } from 'node:url';
 import { checkOp } from './agent-check.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
-import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, resolveNativeFaultOrigins, faultRequest, testScope } from './agent-test.mjs';
+import { driveNotes, runTests, reloadWeb, faultGrants, loopbackOrigins, pageOriginOf, resolveNativeFaultOrigins, faultRequest, testScope } from './agent-test.mjs';
 import { canUseWebPool, createSlotGate, requestedTestWorkers } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
+import { createPlanBuildCache } from './agent-web-plan.mjs';
 import { webPort } from './agent-launch.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
@@ -261,7 +262,10 @@ export async function main(argv, injected = {}) {
         const fixedPort = host === 'web' ? webPort(flags.port) : null;
         const sharedServer = !elsewhere && Boolean(requestServer(dir).url);
         const sharedPool = !injected.runTests && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
-          ? createWebTestPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort })
+          ? createWebTestPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort, noCache: flags.noCache })
+          : null;
+        const sharedPlanCache = !injected.runTests && !sharedPool && testFiles.length > 1 && host === 'web' && !elsewhere && flags.plan
+          ? createPlanBuildCache()
           : null;
         const parallelFiles = testFiles.length > 1 && host === 'web' && !elsewhere && !running && !sharedServer && browserName === 'chrome' && fixedPort == null && requested > 1;
         const gate = parallelFiles ? createSlotGate(requested) : null;
@@ -319,6 +323,8 @@ export async function main(argv, injected = {}) {
             jobs: flags.jobs,
             workers: flags.workers,
             webPool: sharedPool,
+            ...(sharedPlanCache ? { planCache: sharedPlanCache } : {}),
+            ...(flags.noCache ? { noCache: true } : {}),
             gate,
           });
           return { r, said };
@@ -379,6 +385,7 @@ export async function main(argv, injected = {}) {
         } finally {
           clearInterval(beat);
           await sharedPool?.close();
+          sharedPlanCache?.close();
         }
       },
       { verb: 'test', optional: true },
@@ -538,7 +545,10 @@ export async function main(argv, injected = {}) {
       if (drivesFetchFaults) {
         const app = resolveApp(flags.app);
         faultContext = host === 'web'
-          ? { origins: fetchOrigins(resolve(flags.webDist ?? defaultWebDist(app))) }
+          ? {
+              origins: faultGrants({ host, url: flags.url, webDist: elsewhere ? flags.webDist : (flags.webDist ?? defaultWebDist(app)) }),
+              pageOrigin: pageOriginOf(flags.url),
+            }
           : resolveNativeFaultOrigins(app, process.env, { host, device: Boolean(flags.device), reader: flags.reader });
       }
       return await (injected.open ?? open)({
@@ -553,6 +563,7 @@ export async function main(argv, injected = {}) {
           ...(flags.login ? { EXACT_LOGIN_LAUNCH: flags.login } : {}),
         },
         plan: flags.plan,
+        ...(flags.noCache ? { noCache: true } : {}),
         world: flags.world,
         size: flags.size,
         app: flags.app,
@@ -786,8 +797,8 @@ export async function main(argv, injected = {}) {
       case 'pass':
       case 'hold':
       case 'release': {
-        const { origins, backend, unavailable } = faultContext;
-        r = await s.op(faultRequest(op, args, origins, console.warn, { host, backend, unavailable }));
+        const { origins, backend, unavailable, pageOrigin } = faultContext;
+        r = await s.op(faultRequest(op, args, origins, console.warn, { host, backend, unavailable, ...(pageOrigin ? { pageOrigin } : {}) }));
         break;
       }
       case 'perf':

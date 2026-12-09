@@ -2,12 +2,11 @@
 // Opens an isolated incognito CDP BrowserContext per test so concurrent workers
 // share one browser process and one upfront dist check with full storage/cookie/
 // viewport/timezone/fault isolation and guaranteed teardown on completion or signal.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   Cdp,
   DESKTOP_INPUT,
@@ -34,8 +33,7 @@ import { VIEWPORT, assertWebDistApp, attachWebTarget, openWeb } from './agent-we
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { buildBase, bootedGeneration, leaseGeneration } from '../host/web/generations.mjs';
 import { jsTargetBuild, serveBuildTree, serveStatic } from '../host/web/serve.mjs';
-
-const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+import { preparePlanWebBuild } from './agent-web-plan.mjs';
 
 const ownWebBuild = (app, dist) =>
   app.dir &&
@@ -46,7 +44,7 @@ const ownWebBuild = (app, dist) =>
     : null;
 
 /** Create a lazy Chromium BrowserContext pool for running web tests against one built dist. */
-export function createWebTestPool({ app, webDist, plan, env, port: fixed = null, onProcess } = {}) {
+export function createWebTestPool({ app, webDist, plan, env, port: fixed = null, noCache = false, onProcess } = {}) {
   let starting = null;
   let state = null;
   let closed = false;
@@ -84,7 +82,7 @@ export function createWebTestPool({ app, webDist, plan, env, port: fixed = null,
       throw new Error(`Chrome ${s.child.pid} did not exit; owned profile retained at ${s.profile}`);
     }
     if (s.profile) await removeBrowserProfile(s.profile);
-    if (s.planBuild) rmSync(s.planBuild, { recursive: true, force: true });
+    s.preparedPlan?.close();
     s.release?.();
   };
 
@@ -103,32 +101,10 @@ export function createWebTestPool({ app, webDist, plan, env, port: fixed = null,
       `${envHint}bun host/web/build.mjs ${selected.crate('web')}${js ? '' : ' --wasm'}`;
     refuseStale('web', resolve(dist, '.exact-build.json'), webChanges(dist, selected).all, command);
 
-    let served = dist, planBuild = null;
-    if (js && plan) {
-      planBuild = mkdtempSync(resolve(tmpdir(), 'exact-agent-plan-'));
-      const b = spawnSync(
-        process.execPath,
-        [
-          resolve(ROOT, 'host/web-js/build.mjs'),
-          selected.name,
-          '--resolved-app-id',
-          selected.id,
-          '--plan',
-          resolve(plan),
-          '--out',
-          planBuild,
-          '--render',
-          'none',
-          ...(existsSync(resolve(dist, 'rust/wasm/app.module.wasm')) ? ['--data', dist] : []),
-        ],
-        { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: selected.dir }, encoding: 'utf8', maxBuffer: 64 << 20 },
-      );
-      if (b.status !== 0) {
-        rmSync(planBuild, { recursive: true, force: true });
-        throw new Error(`--plan ${plan}: its JS build failed: ${(b.stderr ?? '').trim().split('\n').slice(-3).join(' ')}`);
-      }
-      served = planBuild;
-    }
+    const preparedPlan = js && plan
+      ? preparePlanWebBuild({ selected, dist, plan, env: baseEnv, noCache })
+      : null;
+    const served = preparedPlan?.served ?? dist;
 
     const pinned = js ? await bootedGeneration(served) : null;
     const release = pinned ? leaseGeneration(served, pinned) : () => {};
@@ -158,7 +134,7 @@ export function createWebTestPool({ app, webDist, plan, env, port: fixed = null,
       await listenOn(server, pagePort, '127.0.0.1', undefined, !!fixed, baseEnv);
     } catch (error) {
       server.close();
-      if (planBuild) rmSync(planBuild, { recursive: true, force: true });
+      preparedPlan?.close();
       release();
       throw error;
     }
@@ -210,7 +186,7 @@ export function createWebTestPool({ app, webDist, plan, env, port: fixed = null,
     } catch (error) {
       server.close();
       rmSync(profile, { recursive: true, force: true });
-      if (planBuild) rmSync(planBuild, { recursive: true, force: true });
+      preparedPlan?.close();
       release();
       throw new Error(missing(error));
     }
@@ -233,7 +209,7 @@ export function createWebTestPool({ app, webDist, plan, env, port: fixed = null,
       dist,
       served,
       js,
-      planBuild,
+      preparedPlan,
       release,
       scale,
       baseEnv,

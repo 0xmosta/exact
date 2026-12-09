@@ -4,10 +4,9 @@
 import { checkModeInPage, checkWebInputs, finishWebPrefer } from './agent-prefer.mjs';
 import { pageStateLine, storedScript, substitutesScript, unbootedPage } from './agent-web.mjs';
 import { MalformedOperation, keyArguments } from './agent-keys.mjs';
-import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentPage, faultSpec, backLayer, builtSettingLines, chromium, launchFacts, listenOn, netOptions, refuseStale, staleError, suiteBrowser, warnStale, webChanges, withEpoch, withFaults } from './agent-launch.mjs';
@@ -15,6 +14,7 @@ import { deliverClipboard, pasteChord } from './agent-keys.mjs';
 import { pageAim, pagePoint, pageOutside } from './agent-aim.mjs';
 import { builtAppMatches, jsTargetBuild, serveBuildTree, serveStatic } from '../host/web/serve.mjs'; import { buildBase, bootedGeneration, leaseGeneration } from '../host/web/generations.mjs';
 import { resolveApp, webBuildCommand, webDist as defaultWebDist } from './app.mjs';
+import { preparePlanWebBuild } from './agent-web-plan.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PLAYWRIGHT = `bunx playwright@${JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).devDependencies['playwright-core']}`;
@@ -116,24 +116,20 @@ async function assertDist(dist, app) {
   if (!await builtAppMatches(dist, app)) throw staleError(`web dist is not a complete build for selected app ${app.id}; stale receipt ${resolve(dist, '.exact-build.json')}; run ${webBuildCommand(app, dist)}`);
 }
 
-async function files({ plan, pageURL, app, webDist, port, env }) {
+async function files({ plan, pageURL, app, webDist, port, env, planCache, noCache }) {
   const selected = resolveApp(app), dist = resolve(webDist ?? defaultWebDist(selected));
   if (!pageURL) {
     await assertDist(dist, selected);
-    const js = jsTargetBuild(dist), env = selected.outside || webDist || process.env.EXACT_WEB_DIST ? `EXACT_APP_DIR=${selected.dir} EXACT_WEB_DIST=${dist} ` : '';
-    const command = webBuildCommand(selected, dist, js ? '' : ' --wasm', `${env}bun host/web/build.mjs ${selected.crate('web')}${js ? '' : ' --wasm'}`), changed = webChanges(dist, selected);
+    const js = jsTargetBuild(dist), envHint = selected.outside || webDist || process.env.EXACT_WEB_DIST ? `EXACT_APP_DIR=${selected.dir} EXACT_WEB_DIST=${dist} ` : '';
+    const command = webBuildCommand(selected, dist, js ? '' : ' --wasm', `${envHint}bun host/web/build.mjs ${selected.crate('web')}${js ? '' : ' --wasm'}`), changed = webChanges(dist, selected);
     refuseStale('web', resolve(dist, '.exact-build.json'), changed.app, command);
     warnStale('web', resolve(dist, '.exact-build.json'), changed.shared, `if they matter, run ${command}`);
   }
   const js = !pageURL && jsTargetBuild(dist);
-  let served = dist, planBuild = null;
-  if (js && plan) {
-    planBuild = mkdtempSync(resolve(tmpdir(), 'exact-agent-plan-'));
-    const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), selected.name, '--resolved-app-id', selected.id, '--plan', resolve(plan), '--out', planBuild, '--render', 'none',
-      ...(existsSync(resolve(dist, 'rust/wasm/app.module.wasm')) ? ['--data', dist] : [])], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: selected.dir }, encoding: 'utf8', maxBuffer: 64 << 20 });
-    if (b.status !== 0) { rmSync(planBuild, { recursive: true, force: true }); throw new Error(`--plan ${plan}: its JS build failed: ${(b.stderr ?? '').trim().split('\n').slice(-3).join(' ')}`); }
-    served = planBuild;
-  }
+  const preparedPlan = js && plan
+    ? preparePlanWebBuild({ selected, dist, plan, env, noCache, cache: planCache })
+    : null;
+  const served = preparedPlan?.served ?? dist;
   // The drive's build, leased while its server runs (host/web/generations.mjs; agent-web.mjs's Chrome carrier does
   // the same).
   const pinned = js ? await bootedGeneration(served) : null, release = pinned ? leaseGeneration(served, pinned) : () => {};
@@ -145,8 +141,14 @@ async function files({ plan, pageURL, app, webDist, port, env }) {
   });
   server.once('close', release);
   // `--port`/EXACT_PORT (agent-launch.mjs `webPort`), else a free one.
-  await listenOn(server, port ?? 0, '127.0.0.1', undefined, port != null, env);
-  return { js, server, planBuild, url: pageURL ?? `http://127.0.0.1:${server.address().port}${js ? buildBase(served) : "/"}` };
+  try {
+    await listenOn(server, port ?? 0, '127.0.0.1', undefined, port != null, env);
+  } catch (error) {
+    server.close();
+    preparedPlan?.close();
+    throw error;
+  }
+  return { js, server, preparedPlan, url: pageURL ?? `http://127.0.0.1:${server.address().port}${js ? buildBase(served) : "/"}` };
 }
 
 const init = `
@@ -296,17 +298,17 @@ export async function evaluateAgentRequest(page, req) {
 
 /** Open Firefox or WebKit through Playwright. The page still owns Exact's
  * deterministic runner/motion clock; Playwright carries only browser IO. */
-export async function openPlaywrightWeb({ browser: name, plan, world, size, url: pageURL, app, webDist, onProcess, reuse, storage, facts: givenFacts, parity = '', port = null, env = process.env }) {
+export async function openPlaywrightWeb({ browser: name, plan, world, size, url: pageURL, app, webDist, onProcess, reuse, storage, facts: givenFacts, parity = '', port = null, env = process.env, planCache = null, noCache = false }) {
   if (!['firefox', 'webkit'].includes(name)) throw new Error(`browser: chrome, firefox or webkit, not ${name}`);
   const facts = givenFacts ?? launchFacts({});
   if (reuse) await reuse.close(); // Chrome reuse is intentionally not crossed with another engine.
-  const hosted = await files({ plan, pageURL, app, webDist, port, env });
+  const hosted = await files({ plan, pageURL, app, webDist, port, env, planCache, noCache });
   let browserServer, browser, context, page, poolKey;
   // Only Chrome keeps a named store's profile between drives (agent-web.mjs `openWeb`); here it is this drive's own.
   const hostLines = [...pageURL ? [] : builtSettingLines(resolve(webDist ?? defaultWebDist(resolveApp(app)))), ...storage === undefined ? [] : [`${name}: --storage ${storage} is this drive's own profile, emptied when it ends; Chrome keeps a store between drives`]];
   const closeFiles = () => {
     hosted.server.close();
-    if (hosted.planBuild) rmSync(hosted.planBuild, { recursive: true, force: true });
+    hosted.preparedPlan?.close();
   };
   try {
     const playwright = await import('playwright-core');

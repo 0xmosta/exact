@@ -21,6 +21,7 @@ import { backendClock, backendClockNote, backendHead } from './agent-backend-clo
 import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView, webPort } from './agent-launch.mjs';
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
+import { createPlanBuildCache } from './agent-web-plan.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
 import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
@@ -33,13 +34,13 @@ import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.
 import { formatStatePathError, formatStateValue, needsReveal, readStatePath, resolveStatePath } from './agent-test-state.mjs';
 export { formatStatePathError, resolveStatePath } from './agent-test-state.mjs';
 import {
-  backendFetchPrefixes, backendOriginSource, backendPreflight, faultRequest, fetchOrigins,
-  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, prefixMatchesGrants,
+  backendFetchPrefixes, backendOriginSource, backendPreflight, faultGrants, faultRequest, fetchOrigins,
+  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, pageOriginOf, prefixMatchesGrants,
   resolveFaultPrefix, resolveNativeBinary, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 export {
-  backendFetchPrefixes, backendOriginSource, backendPreflight, faultRequest, fetchOrigins,
-  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, resolveFaultPrefix, resolveNativeFaultOrigins,
+  backendFetchPrefixes, backendOriginSource, backendPreflight, faultGrants, faultRequest, fetchOrigins,
+  hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, pageOriginOf, resolveFaultPrefix, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 
 /** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, which is what it draws, else a checkbox's
@@ -693,15 +694,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-/** The net.fetch grants used to resolve rooted fault prefixes: on web, read the build's grants; under `--url`, read
- * them only when a build path was explicitly named (`webDist` or `EXACT_WEB_DIST`). */
-export function faultGrants({ host, url, webDist, env = process.env } = {}) {
-  if (host !== 'web') return [];
-  const dist = url ? (webDist ?? env?.EXACT_WEB_DIST) : webDist;
-  return dist ? fetchOrigins(resolve(dist)) : [];
-}
-
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
@@ -716,8 +709,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
   const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
   // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
-  const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: launched });
+  const granted = faultGrants({ host, url, webDist: elsewhere ? explicitWebDist : webDist, env: launched });
   let schema = '';
   try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
   // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
@@ -760,22 +754,24 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const nativeFaults = host !== 'web' && hasFetchPrefixSteps(activeTests)
     ? resolveNativeFaultOrigins(scopedSelected, launched, { host, device: isDevice, reader: androidReader, bin: nativeBin })
     : { origins: [], backend: null, unavailable: null };
-  const faultOrigins = granted.length ? granted : nativeFaults.origins, faultOpts = { host, backend: nativeFaults.backend, unavailable: nativeFaults.unavailable };
-  const active = backendFetchPrefixes(activeTests, faultOrigins, faultOpts), earlyNoteFor = createEarlyFetchNote(authored.tests, { activeIndices: new Set(activeTests.map(t => t.index)), resolvePrefix: p => resolveFaultPrefix(p, faultOrigins, () => {}, faultOpts) });
+  const pageOrigin = host === 'web' ? pageOriginOf(url) : null;
+  const faultOrigins = granted.length ? granted : nativeFaults.origins, faultOpts = { host, backend: nativeFaults.backend, unavailable: nativeFaults.unavailable, ...(pageOrigin ? { pageOrigin } : {}) };
+  const active = backendFetchPrefixes(activeTests, faultOrigins, faultOpts), earlyNoteFor = createEarlyFetchNote(authored.tests, { activeIndices: new Set(activeTests.map(t => t.index)), resolvePrefix: p => resolveFaultPrefix(p, faultOrigins, () => {}, faultOpts), pageOrigin });
   const reseeded = active.filter(t => t.steps.some(s => s.op === 'fresh')).length;
   if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
   const id = selected.id, browserName = browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome', chrome = host === 'web' && browserName === 'chrome';
   const base = isDevice ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(scopedSelected, launched), host === 'macos' || host === 'mac' ? macAppGroup(scopedSelected, launched) : null);
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
-  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
   const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
   const fixedPort = host === 'web' ? webPort(port, launched) : null;
   const hasSharedServer = Boolean(server) || active.some((t) => t.steps.some((st) => ['request', 'authorize', 'signed-in'].includes(st.op) || st.steps?.some((inner) => ['request', 'authorize', 'signed-in'].includes(inner.op))));
   const effectiveWorkers = resolveTestWorkers({ host, browser: browserName, jobs, workers, env: launched, activeCount: active.length, running, hasSharedServer, sharedCount: shared.length, reseeded, fixedPort, elsewhere, atStep, atEnd, replayShots, replayLaunch });
   const usePool = canUseWebPool({ host, browser: browserName, elsewhere, atStep, atEnd, env: launched });
-  const ownedPool = usePool && !webPool ? createWebTestPool({ app, webDist, plan, env, port: fixedPort }) : null;
+  const ownedPool = usePool && !webPool ? createWebTestPool({ app, webDist, plan, env, port: fixedPort, noCache }) : null;
   const activePool = usePool ? (webPool ?? ownedPool) : null;
+  const ownedPlanCache = host === 'web' && !elsewhere && plan && !activePool && !planCache ? createPlanBuildCache() : null;
+  const activePlanCache = !activePool ? (planCache ?? ownedPlanCache) : null;
   let done = false;
   const timing = launched.EXACT_AGENT_TIMING;
   const runOne = async (t) => {
@@ -877,7 +873,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from
     const reached = async () => { const { clock } = await s.op({ op: 'tags' }).catch(() => ({})); return facts.epoch + Math.floor(Number.isFinite(clock) ? clock : s.now); };
-    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, webPool: activePool, device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, webPool: activePool, ...(activePlanCache ? { planCache: activePlanCache } : {}), ...(noCache ? { noCache: true } : {}), device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
     let s;
     try { s = await launch(fresh); } catch (e) {
       if ((!running && !e.retrySimulator) || e.missingBuild) throw e; // no build: the next test would say the same
@@ -1448,6 +1444,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });
   } finally {
     await ownedPool?.close();
+    ownedPlanCache?.close();
   }
   return outcome();
 }
