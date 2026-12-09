@@ -1084,8 +1084,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             sv.contentView.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification, object: sv.contentView)
             observeLiveScroll(sv, replacing: scroll)
+            // The boxes the base container holds (a glass group keeps its own), taken before `scroll` names the scroller
+            let children = NodeView.structural(baseContainer.subviews)
             GlassGroups.moving(in: self) {
-                let children = structuralChildren
                 scroll = sv
                 addSubview(sv)
                 for child in children { sv.documentView?.addSubview(child) }
@@ -1099,12 +1100,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
         if ox != "scroll" && ox != "auto" && oy != "scroll" && oy != "auto", let sv = scroll {
             // Neither axis scrolls any more: the children come back out.
+            let children = NodeView.structural(baseContainer.subviews)
+            scroll = nil
+            let target = container
             GlassGroups.moving(in: self) {
-                for child in sv.documentView?.subviews ?? [] where child is NodeView { (overlay ?? materialContent ?? self).addSubview(child) }
+                for child in children { target.addSubview(child) }
                 sv.removeFromSuperview()
             }
             detachScroll(sv)
-            scroll = nil
             presenter?.covers.report("scroller-\(id)", [:])
             presenter?.scrollers.remove(id)
         }

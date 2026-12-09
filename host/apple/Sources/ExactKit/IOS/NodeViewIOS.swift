@@ -1240,13 +1240,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // Placed by its box and its reach as one value (`scrollFrame`; LLP 1123, the insets model's "Frames"), never by
             // its box alone
             sv.autoresizingMask = []
+            // The boxes the base container holds (a glass group keeps its own), taken before `scroll` names the scroller
+            let children = NodeView.structural(baseContainer.subviews)
             GlassGroups.moving(in: self) {
-                // In the window first, as `syncClipBox` says.
-                let children = subviews.filter { $0 is NodeView }
-                addSubview(sv); ScrollportBars.raise(in: self)
+                // In the window first, as `syncClipBox` says, and before it is the node's scroll view, which
+                // `didMoveToWindow` writes for
+                addSubview(sv); scroll = sv; ScrollportBars.raise(in: self)
                 for child in children { sv.content?.addSubview(child) }
             }
-            scroll = sv
             applyScrollEdge(sv) // a scroll view made when first needed (`needScroll`) has no restyle to give it its edge effects
             forgetReach()
             // It reaches and is inset by the terms the node kept, as the old backend was, before the kernel sends new ones:
@@ -1267,9 +1268,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             KeyboardDrag.bind(sv, to: nil) // no longer the node's scroller
             ScrollInsetsIOS.release(sv) // the writer lets it go with the node (LLP 1123 D14)
             // Neither axis scrolls any more: the children come back out.
+            let children = NodeView.structural(baseContainer.subviews)
+            scroll = nil; sv.snap = ScrollSnap.State()
+            let target = container
             GlassGroups.moving(in: self) {
-                for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }
-                scroll = nil; sv.snap = ScrollSnap.State()
+                for child in children { target.addSubview(child) }
                 if presenter?.navigation.container === self { presenter?.navigation.fitOwner() }
                 sv.removeFromSuperview()
             }

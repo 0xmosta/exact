@@ -819,24 +819,25 @@ extension NodeView {
             #endif
             box.clipsToBounds = true
             box.autoresizesSubviews = !clipsOneAxis
+            #if os(macOS)
+            let holders = [self, clipsOneAxis ? materialContent : nil].compactMap { $0 }
+            #else
+            let holders = [self, clipsOneAxis ? materialView?.contentView : nil].compactMap { $0 }
+            #endif
+            let children = holders.flatMap(\.subviews).filter {
+                #if os(iOS)
+                $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === searchChrome || $0 === stepper || $0 === textView || (isParagraph && $0 === vibrancyView)
+                #elseif os(tvOS)
+                $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === textView
+                #else
+                $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textAreaScroll || $0 === symbolClip || $0 === field || $0 === stepper
+                #endif
+            }
+            clipBox = box
             GlassGroups.moving(in: self) {
                 // The box is in the window before the children move into it,
                 // so they never leave it: UIKit cancels the touches of a
                 // view that does, and AppKit its first responder.
-                #if os(macOS)
-                let holders = [self, clipsOneAxis ? materialContent : nil].compactMap { $0 }
-                #else
-                let holders = [self, clipsOneAxis ? materialView?.contentView : nil].compactMap { $0 }
-                #endif
-                let children = holders.flatMap(\.subviews).filter {
-                    #if os(iOS)
-                    $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === searchChrome || $0 === stepper || $0 === textView || (isParagraph && $0 === vibrancyView)
-                    #elseif os(tvOS)
-                    $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === textView
-                    #else
-                    $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textAreaScroll || $0 === symbolClip || $0 === field || $0 === stepper
-                    #endif
-                }
                 addSubview(box)
                 for child in children { box.addSubview(child) }
                 #if os(iOS) || os(tvOS)
@@ -847,20 +848,17 @@ extension NodeView {
                 }
                 #endif
             }
-            clipBox = box
         } else if !wanted, let box = clipBox {
+            let children = box.subviews
+            clipBox = nil
             GlassGroups.moving(in: self) {
                 #if os(macOS)
                 let target = overlay ?? materialContent ?? self
                 #else
                 let target = overlay ?? (Materials.glass(materialKind) || blurHostsChildren ? materialView?.contentView : nil) ?? self
                 #endif
-                for child in box.subviews {
-                    #if os(macOS)
+                for child in children {
                     let own = child === metal || child === overlay || child === web || child === video?.platformView
-                    #else
-                    let own = child === metal || child === overlay || child === web || child === video?.platformView
-                    #endif
                     if own { addSubview(child) } else { target.addSubview(child) }
                 }
                 #if os(iOS) || os(tvOS)
@@ -872,7 +870,6 @@ extension NodeView {
                 #endif
                 box.removeFromSuperview()
             }
-            clipBox = nil
         }
     }
 
