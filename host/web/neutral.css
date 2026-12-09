@@ -659,7 +659,7 @@
        on hover or through a close transition, declares that popover's fallbacks there with `!important`. */
     :where(#exact-root [popover]:not(:popover-open)) { position-try-fallbacks: none !important; }
   }
-  #exact-root [data-exact-chooser]:not([popover="manual" i]) > button:not([data-exact-on~="press"]) { display: none !important; }
+  #exact-root [data-exact-chooser]:is([popover=""], [popover="auto" i], [popover="hint" i]) > button:not([data-exact-on~="press"]) { display: none !important; }
   :where(#exact-root [data-exact-chooser][aria-label])::before { content: attr(aria-label) / ""; display: block; padding: .25em .625em; color: var(--exact-secondary-label); font-size: smaller; }
   @position-try --exact-menu-down-span { position-area: block-end span-all; margin: 4px 8px; }
   @position-try --exact-menu-up-span { position-area: block-start span-all; margin: 4px 8px; }

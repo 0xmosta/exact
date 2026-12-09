@@ -256,6 +256,28 @@ check('with no navigation root a move to another page closes the popovers a ligh
   expect(await evaluate('open()')).toEqual(['menu', 'manual']);
   await evaluate(`move(2, '/other')`);
   await until('open()', ['manual']);
+  // A <form popover="auto|hint"> with a control named "popover" shadows form.popover,
+  // yet still closes on path change while manual and invalid ("bogus") modes stay open.
+  await evaluate(`(() => {
+    for (const mode of ['auto', 'hint', 'manual', 'bogus']) {
+      const f = document.createElement('form');
+      f.id = 'form-' + mode; f.setAttribute('popover', mode);
+      const inp = document.createElement('input'); inp.name = 'popover';
+      f.append(inp); document.body.append(f);
+    }
+  })()`);
+  for (const [mode, closes] of [['auto', true], ['hint', true], ['manual', false], ['bogus', false]]) {
+    const info = await evaluate(`(() => {
+      const f = document.getElementById('form-${mode}');
+      f.showPopover({ source: document.getElementById('opener') });
+      return [f.popover === f.firstChild, f.matches(':popover-open')];
+    })()`);
+    expect(info, mode).toEqual([true, true]);
+    await evaluate(`move(10 + ${['auto', 'hint', 'manual', 'bogus'].indexOf(mode)}, '/path-${mode}')`);
+    if (closes) await until(`document.getElementById('form-${mode}').matches(':popover-open')`, false);
+    else { await frames(); expect(await evaluate(`document.getElementById('form-${mode}').matches(':popover-open')`), mode).toBe(true); }
+    await evaluate(`document.getElementById('form-${mode}').remove()`);
+  }
   // Under a navigation root the route is the screen, and the menu's opener is still shown.
   await evaluate(`document.body.appendChild(document.createElement('main')).setAttribute('navigationBack', 'back')`);
   await press('opener');
