@@ -55,31 +55,6 @@ fn is_none(mut value: &Expr) -> bool {
     matches!(value, Expr::None(_))
 }
 
-/// Refuse non-literal inset expressions (templates or other folded values)
-/// that folded into literal `anchor()` queries, removing them from `folded`
-/// so remaining attributes and children still check.
-pub(crate) fn filter_folded(authored: &[Attr], folded: &mut Cow<'_, [Attr]>) -> Vec<LowerError> {
-    debug_assert_eq!(authored.len(), folded.len());
-    let mut errors = Vec::new();
-    let mut skip = Vec::new();
-    for (i, (a, f)) in authored.iter().zip(folded.iter()).enumerate() {
-        if !matches!(a.value, Expr::Str(..)) && literal_query(f) {
-            errors.push(refusal_error(a, "a bound value"));
-            skip.push(i);
-        }
-    }
-    if !skip.is_empty() {
-        let kept = folded
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !skip.contains(i))
-            .map(|(_, a)| a.clone())
-            .collect();
-        *folded = Cow::Owned(kept);
-    }
-    errors
-}
-
 /// Refuse an `anchor()` query that reached plain inset validation (a literal
 /// branch inside a conditional or bound expression, or an unbuilt literal
 /// checked directly by lint).

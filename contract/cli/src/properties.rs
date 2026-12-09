@@ -981,15 +981,13 @@ pub(crate) fn extract_state_facts(
         &file,
         false,
         contract_lower::tags::style,
-        crate::strings_tables(path.parent().unwrap_or_else(|| Path::new("."))).map_err(
-            |message| {
-                vec![CompileError::from(TypeError {
-                    id: "type-test-state",
-                    message,
-                    span: contract_syntax::Span::point(1, 1),
-                })]
-            },
-        )?,
+        crate::strings_tables(&crate::app_root(path)?).map_err(|message| {
+            vec![CompileError::from(TypeError {
+                id: "type-test-state",
+                message,
+                span: contract_syntax::Span::point(1, 1),
+            })]
+        })?,
     )
     .map_err(|errors| {
         errors
@@ -1233,14 +1231,13 @@ pub fn check_suggestions(
 pub fn property_program(
     path: &Path,
 ) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
-    // A relative path makes the `use` containment check compare a canonical
-    // sibling against a relative root and refuse it as leaving the app directory
-    // (`docs/agent-pitfalls.md`); the device runner passes the test file as typed.
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let path = canonical.as_path();
+    // Canonicalize the parent directory rather than `path` itself: a relative
+    // path still gets a canonical root, and a linked-out entry keeps its
+    // staging directory as `app_root` while `sources::load` admits its real
+    // directory too (LLP 1091 D9).
     let src = crate::read_source(path)?;
-    let root = path.parent().unwrap_or_else(|| Path::new("."));
-    let (file, sources) = crate::sources::load(path, &src, root)?;
+    let root = crate::app_root(path)?;
+    let (file, sources) = crate::sources::load(path, &src, &root)?;
     let expanded = contract_syntax::expand(&file).map_err(|e| sources.resolve(e.into()))?;
     Ok((file, expanded))
 }

@@ -14,6 +14,7 @@ use exact_kernel::{PropId, StyleId, StyleValue, StyleValueError};
 pub(crate) use length_tokens::{call_tokens, fallback_tokens, grid_tokens};
 use std::{cell::Cell, rc::Rc};
 use templates::numeric_template_error;
+pub use templates::TemplateFolder;
 pub(super) use templates::{
     check_numeric_prop, fold_attr_template, fold_attr_templates, name_template_holes, number_holes,
 };

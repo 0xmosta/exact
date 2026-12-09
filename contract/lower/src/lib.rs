@@ -137,6 +137,7 @@ pub use sites::{ButtonSite, Declared, NodeSite, Origin, Sites, SourceOutput, Wri
 pub use states::PRESS_OPACITY_TO;
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{names_tokens_outside_views, vocab as forma_vocab};
+pub use values::TemplateFolder;
 
 pub use theme::packages::{
     join_package_designs, package_band_line, package_line, package_references, package_unband,
@@ -610,8 +611,8 @@ fn lower_body(
     let root_types = &types.components[0];
     let params = params::tokens(file);
     theme::set_shown(params.clone());
-    l.declare_fonts(file, roots.assets)?;
-    l.declare_sounds(file, roots.assets)?;
+    l.declare_fonts(file, roots)?;
+    l.declare_sounds(file, roots)?;
     // Bound before any style is parsed, the profiles first: an entry may be
     // a profile's colour.
     let _profiles = l.declare_color_profiles(file);

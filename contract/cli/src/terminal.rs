@@ -596,6 +596,7 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
     let mut errors = Vec::new();
     let empty = HashSet::new();
     let empty_names = HashSet::new();
+    let folder = contract_lower::TemplateFolder::new(file);
     contract_lower::with_lint_scope(file, || {
         let mut check_view = |view: &[Node]| {
             for n in Node::walk(view) {
@@ -612,6 +613,8 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
                         *span,
                     ));
                 }
+                let folded = folder.fold_attrs(attrs);
+                let attrs = folded.as_ref();
                 let unseen = own_unseen(file, attrs);
                 check_attrs(
                     tag,
@@ -720,6 +723,22 @@ mod tests {
         assert_eq!(
             ids("component A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=\"anchor(bottom)\"\n"),
             ["terminal-anchor-inset"]
+        );
+    }
+
+    #[test]
+    fn constant_template_anchor_insets_and_lengths_hit_terminal_admission() {
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" height=`30px` top=`anchor(bottom)`\n"),
+            ["terminal-length", "terminal-anchor-inset"]
+        );
+        assert_eq!(
+            ids("fn edge(): string = \"bottom\"\ncomponent A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=`anchor(${edge()})`\n"),
+            ["terminal-anchor-inset"]
+        );
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=`anchor(bottom)` inset=\"1lh\"\n"),
+            Vec::<String>::new()
         );
     }
 

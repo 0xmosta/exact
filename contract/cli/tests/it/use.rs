@@ -1002,6 +1002,267 @@ fn staged_forma_params_and_linked_out_use_hints() {
             .contains("`contract fmt --uses in_app_miss.contract` writes it"),
         "{in_app_err}"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_app_admits_frames_fonts_sounds_and_property_program() {
+    let base = temp_dir("staged-assets-frame-props");
+    let src = base.join("src");
+    let stage = base.join("stage");
+    let outside = base.join("outside");
+    let font_fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/fixtures/fonts/assets/DejaVuSans.ttf");
+    let minimal_wav = || {
+        let (rate, block, data): (u32, u16, u32) = (44_100, 2, 16);
+        let mut body = b"WAVEfmt ".to_vec();
+        body.extend_from_slice(&16u32.to_le_bytes());
+        for x in [1u16, 1] {
+            body.extend_from_slice(&x.to_le_bytes());
+        }
+        body.extend_from_slice(&rate.to_le_bytes());
+        body.extend_from_slice(&(rate * u32::from(block)).to_le_bytes());
+        for x in [block, 16u16] {
+            body.extend_from_slice(&x.to_le_bytes());
+        }
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&data.to_le_bytes());
+        body.resize(body.len() + data as usize, 0);
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+        out
+    };
+    let wav_bytes = minimal_wav();
+    let app_json = r#"{"app":{"id":"dev.test.staged","name":"Staged"},"host":{"web":{}}}"#;
+
+    write_files(
+        &src,
+        &[
+            ("app.json", app_json),
+            (
+                "shared.contract",
+                "component Badge\n  view\n    text \"real\"\n",
+            ),
+            (
+                "frame.contract",
+                "use Badge from \"./shared.contract\"\ncomponent Frame\n  view\n    column\n      Badge()\n",
+            ),
+            (
+                "node_modules/pkg/bad_frame.contract",
+                "component Bad\n  view\n    text \"bad\"\n",
+            ),
+            (
+                "app.contract",
+                "use Badge from \"./shared.contract\"\ncomponent App\n  state count = 0\n  action inc\n    count = count + 1\n  view\n    column\n      Badge()\n      button \"+\" press=inc\n",
+            ),
+        ],
+    );
+    write_files(
+        &stage,
+        &[
+            ("app.json", app_json),
+            (
+                "staged_frame.contract",
+                "component StagedFrame\n  view\n    text \"staged\"\n",
+            ),
+            (
+                "staged_only.contract",
+                "component Banner\n  view\n    text \"only-in-stage\"\n",
+            ),
+        ],
+    );
+    write_files(
+        &outside,
+        &[(
+            "escape.contract",
+            "component Esc\n  view\n    text \"esc\"\n",
+        )],
+    );
+    std::fs::create_dir_all(src.join("assets")).unwrap();
+    std::fs::create_dir_all(stage.join("assets")).unwrap();
+    std::fs::create_dir_all(outside.join("assets")).unwrap();
+
+    // Symlink forest entry and linked frame.
+    link(src.join("app.contract"), stage.join("app.contract"));
+    link(src.join("shared.contract"), stage.join("shared.contract"));
+    link(src.join("frame.contract"), stage.join("frame.contract"));
+    link(
+        outside.join("escape.contract"),
+        stage.join("escape.contract"),
+    );
+
+    // 1. Frames: linked frame in real dir matches in-place bytes; staged-only frame builds;
+    // escapes, real/node_modules, and self are refused with `contract-frame-path`.
+    let staged_frame_plan = contract::compile_frame_with_warnings(
+        &stage.join("app.contract"),
+        &stage.join("frame.contract"),
+        false,
+    )
+    .0
+    .expect("linked staged frame builds")
+    .0;
+    let inplace_frame_plan = contract::compile_frame_with_warnings(
+        &src.join("app.contract"),
+        &src.join("frame.contract"),
+        false,
+    )
+    .0
+    .expect("in-place frame builds")
+    .0;
+    assert_eq!(staged_frame_plan.encode(), inplace_frame_plan.encode());
+
+    let fg =
+        contract::frame_source_graph(&stage.join("app.contract"), &stage.join("frame.contract"));
+    assert!(fg
+        .sources
+        .iter()
+        .any(|s| s.path == src.join("frame.contract").canonicalize().unwrap()));
+
+    contract::compile_frame_with_warnings(
+        &stage.join("app.contract"),
+        &stage.join("staged_frame.contract"),
+        false,
+    )
+    .0
+    .expect("staged-only frame builds");
+
+    for (label, bad_frame) in [
+        ("escape", stage.join("escape.contract")),
+        (
+            "real-node-modules",
+            src.join("node_modules/pkg/bad_frame.contract"),
+        ),
+        ("same-as-entry", stage.join("app.contract")),
+    ] {
+        let errs =
+            contract::compile_frame_with_warnings(&stage.join("app.contract"), &bad_frame, false)
+                .0
+                .err()
+                .expect(label);
+        assert_eq!(errs[0].id, "contract-frame-path", "{label}: {errs:?}");
+    }
+
+    // 2. Fonts: staged-only, symlinked into real, and real-only all build; outside escapes and
+    // broken staged links are refused.
+    std::fs::copy(&font_fixture, stage.join("assets/StagedOnly.ttf")).unwrap();
+    std::fs::copy(&font_fixture, src.join("assets/Linked.ttf")).unwrap();
+    std::fs::copy(&font_fixture, src.join("assets/RealOnly.ttf")).unwrap();
+    std::fs::copy(&font_fixture, src.join("assets/Broken.ttf")).unwrap();
+    std::fs::copy(&font_fixture, outside.join("assets/Escape.ttf")).unwrap();
+    link(
+        src.join("assets/Linked.ttf"),
+        stage.join("assets/Linked.ttf"),
+    );
+    link(
+        outside.join("assets/Escape.ttf"),
+        stage.join("assets/Escape.ttf"),
+    );
+    link(base.join("missing.ttf"), stage.join("assets/Broken.ttf"));
+
+    write_files(
+        &src,
+        &[(
+            "fonts_app.contract",
+            "font \"Staged\" = \"assets/StagedOnly.ttf\"\nfont \"Linked\" = \"assets/Linked.ttf\"\nfont \"Real\" = \"assets/RealOnly.ttf\"\ncomponent App\n  view\n    column\n      text \"a\" font-family=\"Staged\"\n      text \"b\" font-family=\"Linked\"\n      text \"c\" font-family=\"Real\"\n",
+        )],
+    );
+    link(
+        src.join("fonts_app.contract"),
+        stage.join("fonts_app.contract"),
+    );
+    let font_plan =
+        contract::compile_path(&stage.join("fonts_app.contract")).expect("staged fonts build");
+    assert_eq!(font_plan.faces.len(), 3);
+
+    for (label, file_name, asset) in [
+        ("escape", "fonts_escape.contract", "assets/Escape.ttf"),
+        ("broken", "fonts_broken.contract", "assets/Broken.ttf"),
+    ] {
+        write_files(
+            &src,
+            &[(
+                file_name,
+                &format!(
+                    "font \"Bad\" = \"{asset}\"\ncomponent App\n  view\n    text \"x\" font-family=\"Bad\"\n"
+                ),
+            )],
+        );
+        link(src.join(file_name), stage.join(file_name));
+        let err = contract::compile_path(&stage.join(file_name)).expect_err(label);
+        assert_eq!(err.id, "lower-font-unreadable", "{label}: {err}");
+    }
+
+    // 3. Sounds: staged-only, symlinked into real, and real-only all build; outside escapes and
+    // broken staged links are refused.
+    std::fs::write(stage.join("assets/staged.wav"), &wav_bytes).unwrap();
+    std::fs::write(src.join("assets/linked.wav"), &wav_bytes).unwrap();
+    std::fs::write(src.join("assets/real.wav"), &wav_bytes).unwrap();
+    std::fs::write(src.join("assets/broken.wav"), &wav_bytes).unwrap();
+    std::fs::write(outside.join("assets/escape.wav"), &wav_bytes).unwrap();
+    link(
+        src.join("assets/linked.wav"),
+        stage.join("assets/linked.wav"),
+    );
+    link(
+        outside.join("assets/escape.wav"),
+        stage.join("assets/escape.wav"),
+    );
+    link(base.join("missing.wav"), stage.join("assets/broken.wav"));
+
+    write_files(
+        &src,
+        &[(
+            "sounds_app.contract",
+            "sound \"assets/staged.wav\"\nsound \"assets/linked.wav\"\nsound \"assets/real.wav\"\ncomponent App\n  action beep\n    playSound(\"assets/staged.wav\")\n    playSound(\"assets/linked.wav\")\n    playSound(\"assets/real.wav\")\n  view\n    button \"Beep\" press=beep\n",
+        )],
+    );
+    link(
+        src.join("sounds_app.contract"),
+        stage.join("sounds_app.contract"),
+    );
+    let sound_plan =
+        contract::compile_path(&stage.join("sounds_app.contract")).expect("staged sounds build");
+    assert_eq!(sound_plan.sounds.len(), 3);
+
+    for (label, file_name, asset) in [
+        ("escape", "sounds_escape.contract", "assets/escape.wav"),
+        ("broken", "sounds_broken.contract", "assets/broken.wav"),
+    ] {
+        write_files(
+            &src,
+            &[(
+                file_name,
+                &format!("sound \"{asset}\"\ncomponent App\n  view\n    text \"x\"\n"),
+            )],
+        );
+        link(src.join(file_name), stage.join(file_name));
+        let err = contract::compile_path(&stage.join(file_name)).expect_err(label);
+        assert_eq!(err.id, "lower-sound-unreadable", "{label}: {err}");
+    }
+
+    // 4. `property_program`: keeps the staging directory as `app_root` so staged-only files and
+    // `app.forma` load alongside files in the entry's real directory.
+    write_files(&stage, &[("app.forma", "forma Staged\n  space.sm = 4px\n")]);
+    link(
+        stage.join("staged_only.contract"),
+        src.join("staged_only.contract"),
+    );
+    write_files(
+        &src,
+        &[(
+            "app.contract",
+            "use Badge from \"./shared.contract\"\nuse Banner from \"./staged_only.contract\"\ncomponent App\n  state count = 0\n  action inc\n    count = count + 1\n  view\n    column padding=\"space.sm\"\n      Badge()\n      Banner()\n      button \"+\" press=inc\n",
+        )],
+    );
+    let (file, expanded) =
+        contract::property_program(&stage.join("app.contract")).expect("staged property_program");
+    assert!(file.design.is_some(), "reads staged-only app.forma");
+    assert!(expanded.root.states.iter().any(|s| s.name == "count"));
+    let props = contract::properties("always \"nonneg\"\n  expect state count >= 0\n").unwrap();
+    contract::check_properties_path(&stage.join("app.contract"), &props)
+        .expect("check_properties_path succeeds on staged app");
 
     let _ = std::fs::remove_dir_all(&base);
 }

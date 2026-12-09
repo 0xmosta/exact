@@ -26,18 +26,26 @@ impl Loader<'_> {
         let key = frame
             .canonicalize()
             .map_err(|e| refused(format!("{}: {e}", frame.display())))?;
+        let owner = if key.starts_with(self.app_root) {
+            Some(self.app_root)
+        } else {
+            self.root
+                .real
+                .as_deref()
+                .filter(|real| key.starts_with(real))
+        };
         if key.extension().is_none_or(|ext| ext != "contract")
             || key == root
-            || !key.starts_with(self.app_root)
-            || key
-                .ancestors()
-                .skip(1)
-                .take_while(|dir| *dir != self.app_root)
-                .any(|dir| {
-                    dir.ends_with("node_modules")
-                        || dir.join("app.json").is_file()
-                        || dir.join("package.json").is_file()
-                })
+            || owner.is_none_or(|owner| {
+                key.ancestors()
+                    .skip(1)
+                    .take_while(|dir| *dir != owner)
+                    .any(|dir| {
+                        dir.ends_with("node_modules")
+                            || dir.join("app.json").is_file()
+                            || dir.join("package.json").is_file()
+                    })
+            })
         {
             return Err(refused(
                 "a frame must be a separate Contract file owned by the app".into(),
@@ -194,6 +202,7 @@ pub(super) fn digest(text: &str) -> String {
 impl super::Sources {
     pub(crate) fn empty() -> Self {
         Self {
+            real_dir: None,
             frame_components: None,
             paths: Vec::new(),
             origins: Vec::new(),

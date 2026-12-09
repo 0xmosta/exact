@@ -448,7 +448,13 @@ pub(crate) fn with_text_styles(
     crate::warning_rank::keep_first(&mut out, selection.limit);
     selection.omitted.set(ranked - out.len());
     crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
-    crate::style_hosts::undrawn(&checked_view, &checked.file.styles, &mut platform);
+    let constants = crate::keyframes::Context::checked(checked);
+    crate::style_hosts::undrawn(
+        &checked_view,
+        &checked.file.styles,
+        &constants,
+        &mut platform,
+    );
     out.extend(platform.into_iter().filter(unaccepted));
     one_scheme(
         &checking,

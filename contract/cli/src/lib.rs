@@ -1039,6 +1039,7 @@ fn compile_loaded(
         &file,
         contract_lower::Roots {
             assets: Some(app_root),
+            assets_real: sources.real_dir.as_deref(),
             manifest: Some(&manifest.dir),
         },
         strings,
@@ -1193,7 +1194,7 @@ fn compile_file_warned(
         .and_then(|built| {
             // A component nothing uses is not lowered; its literal values
             // are checked as the lint checks them (LLP 1156.005 D3).
-            let unused = contract_lower::lint_unused(file, &checked.types.shapes);
+            let unused = contract_lower::lint_unused(file, &checked.types);
             if !unused.is_empty() {
                 return Err(each(unused, |e| e));
             }

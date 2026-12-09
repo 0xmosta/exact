@@ -789,7 +789,8 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
 /// rows. The driver runs this when an earlier pass refused, so a misspelled
 /// tag or a bad colour is reported in the same run as a type error.
 pub fn lint(file: &File) -> Vec<LowerError> {
-    let mut out = lint_components(file, |_| true, &Default::default(), None);
+    let shapes = contract_types::Shapes::from_decls(file);
+    let mut out = lint_components(file, |_| true, &shapes, None, None);
     for s in &file.styles {
         for a in &s.attrs {
             out.extend(crate::anchor_inset::style(a).err());
@@ -804,7 +805,7 @@ pub fn lint(file: &File) -> Vec<LowerError> {
 /// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
 /// from the root, so without this it built clean and was refused only at the
 /// component's first use, far from the edit.
-pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerError> {
+pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError> {
     let Some(root) = file.components.first() else {
         return Vec::new();
     };
@@ -864,7 +865,13 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
             }
         }
     }
-    let mut errors = lint_components(file, unused, shapes, Some(&mut set_errors));
+    let mut errors = lint_components(
+        file,
+        unused,
+        &types.shapes,
+        Some(types),
+        Some(&mut set_errors),
+    );
     errors.retain(|e| {
         e.id == "lower-anchor-inset" || (e.id == "lower-attr-value" && spans.contains(&e.span))
     });
@@ -939,6 +946,7 @@ fn lint_components(
     file: &File,
     checked: impl Fn(usize) -> bool,
     shapes: &contract_types::Shapes,
+    types: Option<&contract_types::Types>,
     mut set: Option<&mut Vec<LowerError>>,
 ) -> Vec<LowerError> {
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
@@ -970,7 +978,6 @@ fn lint_components(
                     values::fold_attr_templates(&mut folded, &|e, string_only| {
                         ctx.1.template_constant(e, string_only)
                     });
-                    errors.extend(crate::anchor_inset::filter_folded(attrs, &mut folded));
                     let attrs = folded.as_ref();
                     if tags::tag(tag).is_none() && !native::is_module_tag(tag) {
                         errors.push(unknown_tag(tag, *span));
@@ -1128,6 +1135,33 @@ fn lint_components(
                     let tag_parent = crate::anchor_inset::Parent::Tag(tag);
                     walk(children, tag_parent, ctx, names, errors, set);
                 }
+                Node::Each {
+                    var,
+                    index,
+                    list,
+                    body,
+                    ..
+                } => {
+                    let inner = ctx.1.for_each(var, index.as_deref(), list);
+                    let mut binds = vec![var.as_str()];
+                    if let Some(index) = index {
+                        binds.push(index.as_str());
+                    }
+                    let hidden = names.hiding(binds);
+                    walk(body, parent, (ctx.0, &inner), &hidden, errors, set);
+                }
+                Node::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    let some_ctx = ctx.1.for_match_some(&some.0, subject);
+                    let hidden = names.hiding([some.0.as_str()]);
+                    walk(&some.1, parent, (ctx.0, &some_ctx), &hidden, errors, set);
+                    let none_ctx = ctx.1.for_none();
+                    walk(none, parent, (ctx.0, &none_ctx), names, errors, set);
+                }
                 node => {
                     let child_parent = if matches!(node, Node::Use { .. }) {
                         crate::anchor_inset::Parent::Unknown
@@ -1180,7 +1214,9 @@ fn lint_components(
                 imported: imported.clone(),
             },
         };
-        let scope = Scope::default();
+        let scope = types
+            .and_then(|t| t.components.get(i).map(|ct| t.component_scope(c, ct)))
+            .unwrap_or_default();
         let constants = crate::keyframes::Context::new(&file.fns, &scope, shapes);
         let root_parent = if i == 0 {
             crate::anchor_inset::Parent::Root

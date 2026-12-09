@@ -1114,10 +1114,11 @@ longhands.
 
 **Expanded (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3150; LLP 1021 D2):**
 a popover's literal `anchor()` inset may reach it through a component's
-parameter: a literal after component expansion is a literal. Consumer: the
+parameter or a constant template: a literal after component expansion and
+constant-template folding is a literal. Consumer: the
 reporter's card under a tapped word, wrapped in a component. Take: waived
 (Charlie, 2026-12-05). Still out: `anchor()` in `left` or `right`, inside
-`calc()`, on a box inside the popover, a constant template, an inline `enum<...>`
+`calc()`, on a box inside the popover, an inline `enum<...>`
 parameter, a terminal entry, and any value chosen at run time.
 
 **Admitted (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#2788;

@@ -42,12 +42,34 @@ fn unused_component_anchor_insets_reuse_lowering_placement_checks() {
     let e = contract::compile(unused_class).expect_err("refused");
     assert_eq!(e.id, "lower-anchor-inset", "{}", e.message);
 
-    // A valid unused anchor popover, including one whose inset or accompanying inset comes from a prop, builds cleanly.
-    let unused_valid = "component App\n  view\n    text \"Hi\"\n\ncomponent Card\n  props\n    insetX: number\n  view\n    box popover=\"auto\" left=insetX right=14 top=\"anchor(bottom)\" position-try-fallbacks=\"flip-block\"\n\ncomponent PropCard\n  props\n    pos: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n";
+    // A valid unused anchor popover, including one whose inset or accompanying inset comes from a
+    // prop or a constant template, builds cleanly.
+    let unused_valid = "fn edge(): string = \"bottom\"\ncomponent App\n  view\n    text \"Hi\"\n\ncomponent Card\n  props\n    insetX: number\n  view\n    box popover=\"auto\" left=insetX right=14 top=\"anchor(bottom)\" position-try-fallbacks=\"flip-block\"\n\ncomponent PropCard\n  props\n    pos: string\n    side: string\n  view\n    column\n      column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n      column id=\"tpl-card\" popover=\"auto\" left=14 right=14 top=`anchor(${side})` position-try-fallbacks=\"flip-block\"\n      column id=\"const-tpl\" popover=\"auto\" left=14 right=14 top=`anchor(bottom)` position-try-fallbacks=\"flip-block\"\n      column id=\"fn-tpl\" popover=\"auto\" left=14 right=14 top=`anchor(${edge()})` position-try-fallbacks=\"flip-block\"\n";
     contract::compile(unused_valid).expect("valid unused anchor components build");
 
-    // Independent errors after type checking fails still report placement refusals.
-    let with_type_err = "component App\n  state n = 1 + \"bad\"\n  view\n    column\n      box popover=\"auto\" position=\"absolute\" top=\"anchor(bottom)\"\n";
+    // Constant template anchor() refusals apply in unused components too, including fn-backed and
+    // dead-arm state expressions that fold in lowering's scope.
+    for (label, src) in [
+        (
+            "unused-tpl-abs",
+            "component App\n  view\n    text \"Hi\"\ncomponent Card\n  view\n    box popover=\"auto\" position=\"absolute\" top=`anchor(bottom)`\n",
+        ),
+        (
+            "unused-tpl-fn",
+            "fn edge(): string = \"bottom\"\ncomponent App\n  view\n    text \"Hi\"\ncomponent Card\n  view\n    box popover=\"auto\" position=\"absolute\" top=`anchor(${edge()})`\n",
+        ),
+        (
+            "unused-tpl-dead-arm",
+            "component App\n  view\n    text \"Hi\"\ncomponent Card\n  state fallback = \"top\"\n  view\n    box popover=\"auto\" position=\"absolute\" top=`anchor(${true ? \"bottom\" : fallback})`\n",
+        ),
+    ] {
+        let e = contract::compile(src).expect_err(label);
+        assert_eq!(e.id, "lower-anchor-inset", "{label}: {}", e.message);
+    }
+
+    // Independent errors after type checking fails still report placement refusals, including
+    // fn-backed constant templates.
+    let with_type_err = "fn edge(): string = \"bottom\"\ncomponent App\n  state n = 1 + \"bad\"\n  view\n    column\n      box popover=\"auto\" position=\"absolute\" top=`anchor(${edge()})`\n";
     let errs = contract::compile_path_source_all(
         std::path::Path::new("app.contract"),
         with_type_err,
