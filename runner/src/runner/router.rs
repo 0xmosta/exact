@@ -12,7 +12,7 @@
 use super::{Carried, CommitReceipt, DataSource, Event, Runner, RunnerError};
 use exact_kernel::{SortedSet, ViewId};
 use exact_plan::{EventKind, Plan, SlotsId, Stdlib, TypeKind, TypesId, Value};
-use exact_route::{Entry, Router, Tab, Table};
+use exact_route::{Router, Tab, Table};
 use router_context::{element, integer, list, primitive, record, shape};
 use std::cell::RefCell;
 
@@ -21,7 +21,7 @@ mod back;
 pub use back::TabBackTarget;
 #[path = "router_change.rs"]
 mod change;
-pub use change::{InputCommit, RouterChange};
+pub use change::{InputCommit, LaunchedEntry, RouterChange};
 
 /// Share bindings as `(token, visit_id)`, `(token, uuid)`, and `(uuid, file_tokens)` lists.
 pub type ShareIdState = (
@@ -240,6 +240,9 @@ pub struct RouterContext {
     /// The launch was rooted (LLP 1030.004 D2): a launch or relaunch opens
     /// the location's screen alone, and only the tabs selected are retained.
     rooted: bool,
+    /// Earlier browser entries replayed by the initial launch, published once
+    /// on the boot [`RouterChange`] and cleared on commit (LLP 1038 D7).
+    pub(super) launched: RefCell<Vec<Option<LaunchedEntry>>>,
     pub(super) web: bool,
 }
 
@@ -326,6 +329,7 @@ impl RouterContext {
             share_file_tokens: RefCell::new(std::collections::BTreeMap::new()),
             claims: RefCell::new(crate::time::launch_claims()),
             rooted: crate::time::launch_rooted(),
+            launched: RefCell::new(Vec::new()),
             web: false,
         }))
     }
@@ -759,80 +763,7 @@ impl Routing for RouterContext {
     }
 
     fn change(&self, value: &Value) -> Result<Option<RouterChange>, RunnerError> {
-        // A committed value was validated, so it holds no NaN: the same
-        // object is an equal one.
-        if self
-            .committed
-            .as_ref()
-            .is_some_and(|c| crate::compare::same(c, value) || c == value)
-        {
-            return Ok(None);
-        }
-        // A value the reads hold was validated (or built valid) when read.
-        let read = self
-            .reads
-            .borrow()
-            .as_ref()
-            .filter(|reads| crate::compare::same(&reads.value, value))
-            .map(|reads| reads.router.clone());
-        let r = match read {
-            Some(r) => r,
-            None => self
-                .router(value)
-                .ok_or_else(|| invalid("invalid router value"))?,
-        };
-        let top = exact_route::top(&r).ok_or_else(|| invalid("router has no top"))?;
-        let ids: SortedSet<_> = r.tabs.iter().flat_map(|t| &t.stack).map(|e| e.id).collect();
-        let committed = self.committed.as_ref().and_then(|v| self.router(v));
-        let shown = committed.as_ref().and_then(exact_route::top).map(|e| e.id);
-        let before: Vec<Entry> = committed
-            .into_iter()
-            .flat_map(|r| r.tabs)
-            .flat_map(|t| t.stack)
-            .collect();
-        // @ref LLP 1153 D5, D5.1 — a new visit with a fragment, a fragment
-        // that changed, a navigation to the top's fragment, or the top at
-        // another path (a new page in the same visit) scrolls; a visit
-        // returned to, or given only a new query, keeps its place.
-        let scroll = self.activates(value, top)
-            || self.unshown.contains(&top.id)
-            || match before.iter().find(|e| e.id == top.id) {
-                Some(old) => {
-                    old.fragment != top.fragment
-                        || old.url.split('?').next() != top.url.split('?').next()
-                }
-                None => !top.fragment.is_empty(),
-            };
-        let removed = before
-            .iter()
-            .filter(|e| !ids.contains(&e.id))
-            .map(|e| e.id)
-            .collect();
-        let (pattern, params, chain) = self.route_facts(top);
-        Ok(Some(RouterChange {
-            top: top.id,
-            url: top.url.clone(),
-            external: self.opens_external(&top.url),
-            fragment: top.fragment.clone(),
-            scroll,
-            activation: 0,
-            removed,
-            visits: r
-                .tabs
-                .iter()
-                .flat_map(|t| &t.stack)
-                .map(|e| (e.id, e.url.clone()))
-                .collect(),
-            roots: change::roots(&r),
-            previous: change::previous(&r, shown),
-            tab: r.tab.clone(),
-            chain,
-            pattern,
-            params,
-            due: false,
-            traversed: self.traversed(value),
-            delivery: None,
-        }))
+        self.build_change(value)
     }
 
     fn commit(
@@ -885,10 +816,12 @@ impl Routing for RouterContext {
                 due: false,
                 traversed,
                 delivery: None,
+                launched: Vec::new(),
             })
         });
         self.navigations.borrow_mut().clear();
         self.traversals.borrow_mut().clear();
+        self.launched.borrow_mut().clear();
         let revised = self
             .committed
             .as_ref()
@@ -955,6 +888,9 @@ impl Routing for RouterContext {
                 if let Some((id, _)) = pending.previous {
                     let r = self.committed.as_ref().and_then(|v| self.router(v));
                     change.previous = r.and_then(|r| change::previous(&r, Some(id)));
+                }
+                if change.launched.is_empty() && !pending.launched.is_empty() {
+                    change.launched = pending.launched;
                 }
                 if !change.scroll
                     && pending.scroll

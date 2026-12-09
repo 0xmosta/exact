@@ -204,7 +204,7 @@ pub use carry::Carried;
 pub use checkpoint::{Checkpoint, FaultRow, RenderHttpPolicy};
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
-pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
+pub use router::{launch_matches, routing, InputCommit, LaunchedEntry, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
 

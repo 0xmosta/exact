@@ -191,14 +191,14 @@ function apply(batch) {
           headOp = op;
           break;
         // the title at once: the head's, else the route's (LLP 1115.000 D4.1)
-        case "router":
+        case "router": {
           host.fragmentTurn++;
           if (!op.mirrored) navigation.apply(op);
-          if (op.scroll) {
-            op.since = navigation.personScrolls;
-            (loadOnce(host, "fragmentGlue", () => loadAfterPaint("./fragment.js", "fragment"))).then((f) => f.arm(root, op, navigation));
-          } else host.fragmentGlue?.then((f) => f.cancel());
+          const loadFrag = () => loadOnce(host, "fragmentGlue", () => loadAfterPaint("./fragment.js", "fragment"));
+          if (op.scroll) { op.since = navigation.personScrolls; loadFrag().then((f) => f.arm(root, op, navigation)); }
+          else { host.fragmentGlue?.then((f) => f.cancel()); if (op.launched?.some((e) => e?.url.includes("#"))) loadFrag().then((f) => f.bind?.(navigation)); }
           break;
+        }
         // a scroll to the visit's fragment, made at the runner's `scrollToFragment` once its content has arrived, which a scroll by the person since cancels (LLP 1153 D5)
         case "create": {
           // Canvas overlays use a div; data-surface is the host-owned drawing leaf.

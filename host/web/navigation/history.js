@@ -3,7 +3,7 @@
 // browser makes, delivered with its entry's stamp so that a `go` there returns to that visit (LLP 1038 §3, a traversal's
 // `go`) and settled by that delivery's own result.
 import { root, log, last, navigate, hostGo, canonicalOf, backControl, pressBack, navigation, historyURL, sheetBack, shownSheet, underlayOf, NAV_ROOTS } from "./routes.js";
-import { launchVisits, launchLocation } from "./environment.js";
+import { launchLocation } from "./environment.js";
 import { firstDisplay, landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
 
 let memory = false, written = [], gone = new Set(), cursor = 0, first = null, echo = null, draining = false, popping = false, deliveries = 0, syncingTarget = false;
@@ -106,8 +106,13 @@ export function delivery(stamp, url = stamp?.url ?? "") {
 /** The delivery `id`'s input ran: the runtime's word for one it held (wasm/commit.js, rt.js `act`). */
 export const ran = (id) => { if (pop?.record.delivery === id) pop.record.ran(); };
 
-/** The entry shown: the one a Back or Forward goes to while it is delivered. */
-export const entryShown = () => pop?.entry ?? written[cursor];
+/** The entry shown: the one a Back or Forward goes to while it is delivered, with its live visit id. */
+export const entryShown = () => {
+  const e = pop?.entry ?? written[cursor];
+  if (!e) return e;
+  const id = pop ? resolved(e.id, pop, pop.op) : now(e.id);
+  return id === e.id ? e : { ...e, id };
+};
 /** The entry beneath the shown one, when this page wrote both and they hold visit `id` and the visit beneath it, `below`. */
 export const entryBeneath = (id, below) => cursor > first && now(written[cursor]?.id) === id && now(written[cursor - 1]?.id) === below ? written[cursor - 1] : null;
 /** The newest entry before `cursor` holding visit `id`, or null when none does. */
@@ -201,7 +206,7 @@ function backIndex(op) {
   while (j > first && (gone.has(now(written[j]?.id)) || op.removed.includes(now(written[j]?.id)))) {
     j--;
     if (now(written[j]?.id) === op.top) return j;
-    if (written[j]?.reconstructed) return null;
+    if (written[j]?.reconstructed && (op.roots?.length ?? 0) > 1) return null;
   }
   return null;
 }
@@ -217,20 +222,21 @@ export function commit(op, carried) {
     first = cursor = !memory && !globalThis.navigation?.currentEntry && Number.isInteger(history.state?.exact) ? history.state.exact : 0;
     written[cursor] = stamp(cursor, op);
     writeEntry("replaceState", written[cursor]);
-    // After a reload, this document's entries before the current one (`launchVisits`) are paired with visits beneath
-    // on the selected tab, newest first, when the reloaded entry's recorded tab agrees with the rebuilt tab and each
-    // entry is at the URL of the visit beneath the one after it: Back, the app bar's as well as the browser's, then
-    // steps back to it rather than pushing it (#527). Browser traversals also verify the entry's recorded tab (`popped`).
-    const before = launchVisits(), beneath = op.visits ?? [], listed = globalThis.navigation?.entries?.() ?? [], at = globalThis.navigation?.currentEntry?.index;
-    const topAt = beneath.findIndex(([id]) => id === op.top);
-    const tabRoot = topAt < 0 || !op.roots ? 0 : Math.max(0, beneath.findLastIndex(([id], i) => i <= topAt && op.roots.includes(id)));
-    if (priorTab === null || op.tab === undefined || priorTab === op.tab) {
-      for (let k = 1, v = topAt - 1; k <= before.length && v >= tabRoot; k++, v--) {
-        const prevUrl = fullCanonical(before[before.length - k]);
-        if (prevUrl.split("#")[0] !== beneath[v][1]) {
-          break;
-        }
-        const entry = stamp(cursor - k, { ...op, top: beneath[v][0], url: prevUrl });
+    // After a reload, each earlier same-document entry the launch replayed (`op.launched`, oldest first) is paired
+    // with its visit, tab, fragment and beneath stack when the reloaded entry's recorded tab agrees with the rebuilt
+    // tab, carrying the browser's key so Back, Forward and the app bar's Back address that visit (#527; LLP 1038 D7).
+    const launched = op.launched ?? [], listed = globalThis.navigation?.entries?.() ?? [], at = globalThis.navigation?.currentEntry?.index;
+    if (launched.length && (priorTab === null || op.tab === undefined || priorTab === op.tab)) {
+      for (let k = 1; k <= launched.length; k++) {
+        const item = launched[launched.length - k];
+        if (!item) continue;
+        const entry = {
+          exact: cursor - k,
+          id: item.id,
+          url: item.url,
+          tab: item.tab,
+          ...item.beneath?.length && { beneath: item.beneath.join(), under: item.under },
+        };
         const key = at !== undefined ? listed[at - k]?.key : undefined;
         if (key) {
           entry.key = key;

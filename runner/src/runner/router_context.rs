@@ -1,8 +1,11 @@
 //! Private `RouterContext` verb dispatch, location sanitization and external
 //! admission, and shape helpers.
 
-use super::{invalid, DataSource, Reads, RouterChange, RouterContext, Routing, Runner};
+use super::{
+    change, invalid, DataSource, LaunchedEntry, Reads, RouterChange, RouterContext, Routing, Runner,
+};
 use crate::RunnerError;
+use exact_kernel::SortedSet;
 use exact_plan::{Plan, Stdlib, TypeKind, TypesId, Value};
 use exact_route::{Destination, Entry, Router, Traversal};
 
@@ -292,6 +295,7 @@ impl RouterContext {
     /// pops to the visit beneath (#527). A rooted launch and a refused one keep
     /// the location alone.
     pub(super) fn launch(&self, launch: &str) -> Result<Router, RunnerError> {
+        self.launched.borrow_mut().clear();
         let mut visits: Vec<String> = launch
             .split('\n')
             .map(|v| self.sanitize_location(v))
@@ -323,17 +327,39 @@ impl RouterContext {
             }
         }
         let (r, refusal) = start(&self.table, &location);
-        if refusal.is_none() && !self.rooted {
-            let mut before = visits
-                .into_iter()
-                .filter(|v| Router::launch(&self.table, v).1.is_none());
-            if let Some(first) = before.next() {
-                let r = before
-                    .chain([location])
-                    .fold(Router::launch(&self.table, &first).0, |r, v| {
-                        exact_route::follow(&self.table, r, &v).0
-                    });
-                return Ok(r);
+        if refusal.is_none() && !self.rooted && !visits.is_empty() {
+            let mut replayed: Option<Router> = None;
+            let mut entries = Vec::with_capacity(visits.len());
+            for v in visits {
+                if Router::launch(&self.table, &v).1.is_some() {
+                    entries.push(None);
+                    continue;
+                }
+                let next = match replayed {
+                    Some(cur) => exact_route::follow(&self.table, cur, &v).0,
+                    None => Router::launch(&self.table, &v).0,
+                };
+                let stack = exact_route::stack(&next);
+                let top = stack.last().expect("replayed launch stack has a top");
+                let frag = exact_route::fragment_of(&v);
+                let url = if frag.is_empty() {
+                    top.url.clone()
+                } else {
+                    format!("{}#{frag}", top.url)
+                };
+                let beneath = &stack[..stack.len() - 1];
+                entries.push(Some(LaunchedEntry {
+                    id: top.id,
+                    url,
+                    tab: next.tab.clone(),
+                    beneath: beneath.iter().map(|e| e.id).collect(),
+                    under: beneath.iter().map(|e| e.url.clone()).collect(),
+                }));
+                replayed = Some(next);
+            }
+            if let Some(cur) = replayed {
+                *self.launched.borrow_mut() = entries;
+                return Ok(exact_route::follow(&self.table, cur, &location).0);
             }
         }
         match refusal {
@@ -347,6 +373,89 @@ impl RouterContext {
                 Ok(r)
             }
         }
+    }
+
+    pub(super) fn build_change(&self, value: &Value) -> Result<Option<RouterChange>, RunnerError> {
+        // A committed value was validated, so it holds no NaN: the same
+        // object is an equal one.
+        if self
+            .committed
+            .as_ref()
+            .is_some_and(|c| crate::compare::same(c, value) || c == value)
+        {
+            return Ok(None);
+        }
+        // A value the reads hold was validated (or built valid) when read.
+        let read = self
+            .reads
+            .borrow()
+            .as_ref()
+            .filter(|reads| crate::compare::same(&reads.value, value))
+            .map(|reads| reads.router.clone());
+        let r = match read {
+            Some(r) => r,
+            None => self
+                .router(value)
+                .ok_or_else(|| invalid("invalid router value"))?,
+        };
+        let top = exact_route::top(&r).ok_or_else(|| invalid("router has no top"))?;
+        let ids: SortedSet<_> = r.tabs.iter().flat_map(|t| &t.stack).map(|e| e.id).collect();
+        let committed = self.committed.as_ref().and_then(|v| self.router(v));
+        let shown = committed.as_ref().and_then(exact_route::top).map(|e| e.id);
+        let before: Vec<Entry> = committed
+            .into_iter()
+            .flat_map(|r| r.tabs)
+            .flat_map(|t| t.stack)
+            .collect();
+        // @ref LLP 1153 D5, D5.1 — a new visit with a fragment, a fragment
+        // that changed, a navigation to the top's fragment, or the top at
+        // another path (a new page in the same visit) scrolls; a visit
+        // returned to, or given only a new query, keeps its place.
+        let scroll = self.activates(value, top)
+            || self.unshown.contains(&top.id)
+            || match before.iter().find(|e| e.id == top.id) {
+                Some(old) => {
+                    old.fragment != top.fragment
+                        || old.url.split('?').next() != top.url.split('?').next()
+                }
+                None => !top.fragment.is_empty(),
+            };
+        let removed = before
+            .iter()
+            .filter(|e| !ids.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
+        let (pattern, params, chain) = self.route_facts(top);
+        let launched = if self.committed.is_none() {
+            self.launched.borrow().clone()
+        } else {
+            Vec::new()
+        };
+        Ok(Some(RouterChange {
+            top: top.id,
+            url: top.url.clone(),
+            external: self.opens_external(&top.url),
+            fragment: top.fragment.clone(),
+            scroll,
+            activation: 0,
+            removed,
+            visits: r
+                .tabs
+                .iter()
+                .flat_map(|t| &t.stack)
+                .map(|e| (e.id, e.url.clone()))
+                .collect(),
+            roots: change::roots(&r),
+            previous: change::previous(&r, shown),
+            tab: r.tab.clone(),
+            chain,
+            pattern,
+            params,
+            due: false,
+            traversed: self.traversed(value),
+            delivery: None,
+            launched,
+        }))
     }
 
     pub(super) fn relaunch_external(&self, value: &Value, location: &str) -> Option<Value> {

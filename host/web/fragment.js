@@ -72,6 +72,9 @@ function decoded(fragment) {
 }
 const byId = (r, id) => id ? [...r.querySelectorAll("[id]")].find(el => el.id === id && !el.closest("[data-exiting]")) ?? null : null;
 
+/** Bind the history owner so scroll events record each entry's place before the first fragment scroll runs. */
+export function bind(person) { navigation = person; }
+
 /** A router change asked for a scroll to its top's fragment (`op`: its `top`, `fragment` and `activation`; `traversal`
  * when the browser's Back or Forward made it, `pushed` when it pushed a history entry of the visit, navigation.js;
  * `since`, the person's scrolls when it was made). A pushed entry keeps where the one it left had the route; a scroll
@@ -131,23 +134,27 @@ export function scroll(root, visit, fragment, log, activation) {
   const r = route(root, visit);
   if (!r) return log(`fragment #${fragment}: no route of visit ${visit} is on the page`);
   if (was?.traversal) {
-    const at = entry(), place = new Map(kept.get(at)), since = was.person?.personScrolls, h = holding();
+    const at = entry(), place = new Map(kept.get(at)), since = was.person?.personScrolls;
+    const ownsPage = () => was.person?.places?.owns();
+    const live = ref => {
+      const el = ref.deref();
+      // Skip the page's own place where the JS target's runtime puts it back (document-scroll.js `Places`)
+      if (el === document.scrollingElement && ownsPage()) return null;
+      return el?.isConnected && (el === document.scrollingElement || r.contains(el) || el.contains(r)) ? el : null;
+    };
+    if (![...place.keys()].some(live)) { held?.abort(); return; }
+    const h = holding();
     const restore = h.restore = () => {
       if (h.signal.aborted) return false;
       if (!r.isConnected || entry() !== at || !shows(visit, fragment) || was.person?.personScrolls !== since) { h.abort(); return false; }
       for (const [ref, [top, left]] of place) {
-        const el = ref.deref();
-        // Skip the page's own place where the JS target's runtime puts it back (document-scroll.js `Places`)
-        if (el === document.scrollingElement && was.person?.places?.owns()) continue;
-        if (el?.isConnected && (el === document.scrollingElement || r.contains(el) || el.contains(r))) {
-          if (Math.abs(el.scrollTop - top) > 0.5 || Math.abs(el.scrollLeft - left) > 0.5) {
-            el.scrollTo({ top, left, behavior: "instant" });
-          }
+        const el = live(ref);
+        if (el && (Math.abs(el.scrollTop - top) > 0.5 || Math.abs(el.scrollLeft - left) > 0.5)) {
+          el.scrollTo({ top, left, behavior: "instant" });
         }
       }
       return true;
     };
-    if (!place.size) { h.abort(); return; }
     // Chrome may keep aligning its own fragment until the document finishes loading. Those scrolls must neither
     // replace the saved place nor outlive this activation's cancellation by navigation or authored/user scrolling.
     restore();
@@ -213,4 +220,4 @@ function arrive(r) {
 }
 
 // The wasm host loads this module by a script tag (glue.js `loadAfterPaint`), which finds it here.
-(globalThis.exact ??= {}).fragment = { arm, scroll, cancel, shows, forget, traverse };
+(globalThis.exact ??= {}).fragment = { arm, bind, scroll, cancel, shows, forget, traverse };
