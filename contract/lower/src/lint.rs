@@ -801,17 +801,15 @@ pub fn lint(file: &File) -> Vec<LowerError> {
     out
 }
 
-/// A bad literal value (`color="notacolor"`) in a component of the root's
-/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
-/// from the root, so without this it built clean and was refused only at the
-/// component's first use, far from the edit.
-pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError> {
-    let Some(root) = file.components.first() else {
-        return Vec::new();
-    };
+/// Which of `file`'s components the root's view uses, directly or through
+/// another it uses: the ones lowering inlines. The root is the first.
+pub(crate) fn reached(file: &File) -> Vec<bool> {
     let mut reached = vec![false; file.components.len()];
-    reached[0] = true;
-    let mut todo = vec![0];
+    let mut todo = Vec::new();
+    if let Some(first) = reached.first_mut() {
+        *first = true;
+        todo.push(0);
+    }
     while let Some(i) = todo.pop() {
         fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             for n in nodes {
@@ -839,6 +837,18 @@ pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError
             }
         }
     }
+    reached
+}
+
+/// A bad literal value (`color="notacolor"`) in a component of the root's
+/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
+/// from the root, so without this it built clean and was refused only at the
+/// component's first use, far from the edit.
+pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError> {
+    let Some(root) = file.components.first() else {
+        return Vec::new();
+    };
+    let reached = reached(file);
     let own = root.span.source_id;
     let unused = |i: usize| !reached[i] && file.components[i].span.source_id == own;
     // The lint stands beside a type error; as the only verdict it may judge

@@ -19,6 +19,7 @@ use exact_kernel::StyleId;
 use exact_plan::Stdlib;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod accept;
 mod border;
 mod container;
 mod counts;
@@ -64,7 +65,7 @@ pub const MAX_WARNINGS: usize = 20;
 /// line where the warning is reported, including lines in imported files.
 pub struct WarningSelection {
     limit: usize,
-    accepted: BTreeMap<(u32, u32), String>,
+    accepted: accept::Accepts,
     omitted: std::cell::Cell<usize>,
     targets: u16,
 }
@@ -73,24 +74,9 @@ impl WarningSelection {
     /// Read whole-line `// exact-accept <warning-id> …` comments from the
     /// texts being compiled. A comment applies only to the next physical line.
     pub fn new<'a>(limit: usize, sources: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut accepted = BTreeMap::new();
-        for (source, text) in sources.into_iter().enumerate() {
-            if !text.contains("exact-accept") {
-                continue;
-            }
-            for (line, text) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-                let Some(comment) = text.trim_start().strip_prefix("//") else {
-                    continue;
-                };
-                if let Some(("exact-accept", ids)) = comment.trim().split_once(char::is_whitespace)
-                {
-                    accepted.insert((source as u32, line as u32 + 2), ids.to_owned());
-                }
-            }
-        }
         Self {
             limit,
-            accepted,
+            accepted: accept::Accepts::read(sources),
             omitted: std::cell::Cell::new(0),
             targets: crate::platform_reach::ALL_PLATFORMS,
         }
@@ -119,9 +105,7 @@ impl WarningSelection {
     }
 
     pub(crate) fn accepts(&self, id: &str, span: Span) -> bool {
-        self.accepted
-            .get(&(span.source_id, span.line))
-            .is_some_and(|ids| ids.split_whitespace().any(|word| word == id))
+        self.accepted.accepts(id, span)
     }
 }
 
@@ -419,6 +403,17 @@ pub(crate) fn with_text_styles(
     svg::use_foreign_object(&checked_view, &mut out);
     menu_shape::check(&checked_view, selection.targets(), &mut out);
     safe_area_readers::check(&checking, checked.file, selection.targets(), &mut out);
+    // These two depend on the build's hosts: an accept a bake for another
+    // host needs is not one that accepts nothing.
+    let all = crate::platform_reach::ALL_PLATFORMS;
+    if selection.accepted.any() && selection.targets() != all {
+        let mut wider = Vec::new();
+        menu_shape::check(&checked_view, all, &mut wider);
+        safe_area_readers::check(&checking, checked.file, all, &mut wider);
+        for w in wider {
+            selection.accepted.reported(w.id, w.span);
+        }
+    }
     out.extend(crate::icons::warnings());
     out.extend(
         contract_analyze::warnings(checked)
@@ -468,6 +463,18 @@ pub(crate) fn with_text_styles(
         selection,
         &mut out,
     );
+    // Every warning has now been offered for acceptance. A refused or
+    // retention-only lowering offered only some, so it judges no comment.
+    if !refused && !crate::theme::retained::stops_at_retention() {
+        let unused = selection.accepted.unused(checked.file);
+        // Within the text build's limit, after the ranked warnings it kept.
+        let kept = ranked - selection.omitted.get();
+        let room = selection.limit.saturating_sub(kept).min(unused.len());
+        selection
+            .omitted
+            .set(selection.omitted.get() + unused.len() - room);
+        out.extend(unused.into_iter().take(room));
+    }
     crate::theme::shown_errors(out) // a param by the name its author wrote
 }
 
