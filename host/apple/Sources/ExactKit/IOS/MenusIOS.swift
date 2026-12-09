@@ -202,7 +202,8 @@ package final class MenuHost {
         #endif
         // Paint ordinary menus for the agent; confirmations use UIKit with either input carrier (LLP 1021 D4).
         guard let presenter else { return }
-        for pop in presenter.carrying("popover") where pop.props["accessibilityRole"] == "menu" {
+        let allPopovers = presenter.carrying("popover")
+        for pop in allPopovers where pop.props["accessibilityRole"] == "menu" {
             rejectActiveMenuProperties(in: pop); noteMenuShape(pop, noted: &kept.notedShapes)
         }
         observeTouches()
@@ -220,7 +221,14 @@ package final class MenuHost {
         }
         syncAnchorCards()
         var lifting: [Lifted] = []
-        for v in presenter.carrying("popover") + presenter.carrying("tag:dialog").filter({ $0.props["popover"] == nil }) {
+        var resolvedNamed: [String: Invocation.Named?] = [:]
+        func resolveNamed(_ name: String) -> Invocation.Named? {
+            if let cached = resolvedNamed[name] { return cached }
+            let value = presenter.named(name)
+            resolvedNamed[name] = value
+            return value
+        }
+        for v in allPopovers + presenter.carrying("tag:dialog").filter({ $0.props["popover"] == nil }) {
             // The agent's painted presentation: in the top layer while open,
             // hidden while closed, as on the web and macOS, so a closed
             // popover covers nothing (`agentTap`).
@@ -235,7 +243,7 @@ package final class MenuHost {
             // A dialog in its sheet shows there (LLP 1115.000 D11.5).
             if !v.isHidden, !sheets.owns(v) { v.isHidden = true }
             // Among several with one `id`, the one `invocation(of:)` names: the first in tree order.
-            if let name = v.props["id"], presenter.element(named: name) === v { popovers[name] = v }
+            if let name = v.props["id"], case .view(let first)? = resolveNamed(name), first === v { popovers[name] = v }
         }
         // In the order they opened, so a submenu stays above its menu.
         for entry in lifting.sorted(by: { $0.order < $1.order }) { lift(entry) }
@@ -244,7 +252,7 @@ package final class MenuHost {
             guard let target = target(of: v), let pop = popovers[target],
                   // A row that only hides its popover (a menu item closing
                   // itself, the spec's way) is not an invoker.
-                  opens(v, pop)
+                  Invocation(of: v, element: resolveNamed).map({ $0.target === pop && $0.opens }) == true
             else { continue }
             if v.isNativeButton {
                 #if os(iOS)

@@ -81,6 +81,7 @@ extension Presenter {
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
+            decoratedNodeCount = 0; extensionsRefreshPending = false; pendingFlowDecorationRoots.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
             hoverTransition &+= 1; inlineHoverTransition &+= 1

@@ -454,15 +454,16 @@ extension RasterLoader {
         // visible cells are bound and views have frames, never during animation.
         let epochBefore = session.revealState.applyEpoch
         if projectionRoot == nil {
+            let roots = Self.outermostContainers(containers)
             #if os(iOS) || os(tvOS)
             if let searchContainer = session.presenter.navigation.compactSearchResultsContainer {
                 searchContainer.layoutIfNeeded()
             }
-            for container in containers {
+            for container in roots {
                 container.layoutIfNeeded()
             }
             #else
-            for container in containers {
+            for container in roots {
                 container.layoutSubtreeIfNeeded()
             }
             #endif
@@ -850,6 +851,28 @@ extension RasterLoader {
         return nil
     }
 
+    private static func isUnder(_ view: NodeView, ancestors: Set<ObjectIdentifier>) -> Bool {
+        var cur: PlatformView? = view
+        while let v = cur {
+            if ancestors.contains(ObjectIdentifier(v)) { return true }
+            cur = v.superview
+        }
+        return false
+    }
+
+    private static func outermostContainers(_ containers: [NodeView]) -> [NodeView] {
+        guard containers.count > 1 else { return containers }
+        let ids = Set(containers.map(ObjectIdentifier.init))
+        return containers.filter { container in
+            var cur = container.superview
+            while let v = cur {
+                if ids.contains(ObjectIdentifier(v)) { return false }
+                cur = v.superview
+            }
+            return true
+        }
+    }
+
     private func affectedInterestIDs(under root: NodeView?) -> Set<UInt32> {
         if let root {
             var ids = Set<UInt32>()
@@ -861,9 +884,10 @@ extension RasterLoader {
         if reveal.affectedAll { return Set(interests.keys) }
         var ids = reveal.affectedViews.filter { interests[$0] != nil }
         let subtrees = reveal.affectedSubtrees.compactMap(\.view)
-        if !subtrees.isEmpty {
+        if !subtrees.isEmpty && interests.count > ids.count {
+            let subtreeIDs = Set(subtrees.map(ObjectIdentifier.init))
             for (viewID, item) in interests where !ids.contains(viewID) {
-                if let view = item.view, subtrees.contains(where: { view === $0 || view.isDescendant(of: $0) }) {
+                if let view = item.view, Self.isUnder(view, ancestors: subtreeIDs) {
                     ids.insert(viewID)
                 }
             }
@@ -904,14 +928,15 @@ extension RasterLoader {
         }
         if all {
             for view in presenter.views.values { consider(view) }
-        } else if !containers.isEmpty {
+        } else if !containers.isEmpty, interests.count > seen.count || !deferred.isEmpty {
+            let containerIDs = Set(containers.map(ObjectIdentifier.init))
             for (id, item) in interests where !seen.contains(id) {
-                if let view = item.view, containers.contains(where: { view === $0 || view.isDescendant(of: $0) }) {
+                if let view = item.view, Self.isUnder(view, ancestors: containerIDs) {
                     consider(view)
                 }
             }
             for (id, item) in deferred where !seen.contains(id) {
-                if let view = item.view, containers.contains(where: { view === $0 || view.isDescendant(of: $0) }) {
+                if let view = item.view, Self.isUnder(view, ancestors: containerIDs) {
                     consider(view)
                 }
             }

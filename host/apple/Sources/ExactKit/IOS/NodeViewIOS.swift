@@ -145,6 +145,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var style: NodeStyle = [:] {
         didSet {
             textStyleEpoch &+= 1
+            let hadDec = (tintFlags & 0b10000) != 0
             tintFlags &= ~0b10011
             if oldValue["text_decoration_line"] != style["text_decoration_line"]
                 || oldValue["text_decoration_style"] != style["text_decoration_style"]
@@ -152,7 +153,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 || oldValue["text_decoration_thickness"] != style["text_decoration_thickness"] {
                 Self.textTemplateEpoch &+= 1
             }
-            if let line = style["text_decoration_line"]?.string, !line.isEmpty, line != "none" { tintFlags |= 0b10000 }
+            let hasDec = style["text_decoration_line"]?.string.map { !$0.isEmpty && $0 != "none" } ?? false
+            if hasDec { tintFlags |= 0b10000 }
+            if hadDec != hasDec { presenter?.decoratedNodeCount += hasDec ? 1 : -1 }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
@@ -420,8 +423,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// Inert by an `inert` attribute at or above it, whatever is presented:
     /// what an event bubbling out of a presentation still reaches.
     package var authoredInert: Bool {
+        if let presenter, presenter.chrome.ids("inert").isEmpty { return false }
         // Its logical ancestors, a presented route's included (LLP 1123 D2)
-        (presenter?.logicalAncestry(of: self) ?? sequence(first: self as UIView, next: \.superview))
+        return (presenter?.logicalAncestry(of: self) ?? sequence(first: self as UIView, next: \.superview))
             .contains { ($0 as? NodeView)?.props["inert"] == "true" }
     }
     /// Images loaded since launch (smoke reporting).
@@ -674,6 +678,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if let textArea { presenter?.dragIn?.fieldInvalidated(textArea) }
         presenter?.dragIn?.dropped(self)
         #endif
+        if hasDecorationLine { presenter?.decoratedNodeCount -= 1; tintFlags &= ~0b10000 }
+        untrackExtension()
         destroyEmbedded()
         web = nil
         untrackCanvasOverlay(); setPlacedTracked(false)
@@ -682,6 +688,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     deinit {
         untrackCanvasOverlay(); setPlacedTracked(false)
+        untrackExtension()
         if clipboardListening { presenter?.clipboardHandlerCount -= 1 }
         if isRegionBar { Self.releaseRegionBar() }
     }
@@ -1101,13 +1108,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             if hasOwnBoxShadow { applyBoxLayer() }
             presenter?.boxFilters?.add(self) { [weak self] in self?.renderFilter(fresh: $0) }
             // Before the picture is drawn, which paints them as it draws them: no extension shows beneath a filter (LLP 1123 D13)
-            Self.extensionsUnder(self)
+            Self.extensionsUnder(self, in: presenter)
             redrawFilter()
         } else if let f = boxFilter {
             f.remove()
             boxFilter = nil
             presenter?.boxFilters?.remove(self)
-            Self.extensionsUnder(self)
+            Self.extensionsUnder(self, in: presenter)
             applyBoxMask()
             presenter?.afterBatch { [weak self] in self?.filterPublished() }
         }
@@ -1149,7 +1156,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         coverDidMoveToSuperview()
         if superview != nil { presenter?.session?.natives.retryWaitingScreens(in: self) }
         Self.textRasterAncestryChanged(self)
-        Self.extensionsUnder(self)
+        Self.extensionsUnder(self, in: presenter)
         ScrollMembership.epoch &+= 1
         overflowClipGeometryChanged()
         Self.textGeometry &+= 1

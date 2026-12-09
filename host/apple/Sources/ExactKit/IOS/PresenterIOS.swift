@@ -114,6 +114,7 @@ package final class Presenter {
     package func carrying(_ key: String) -> [NodeView] { chrome.ids(key).sorted().compactMap { views[$0] } }
     package func takeChangedNames() -> Set<String> { chrome.takeChangedNames() }
     var scrollers: Set<UInt32> = [], webNodes: Set<UInt32> = []
+    var decoratedNodeCount = 0, extensionsRefreshPending = false, pendingFlowDecorationRoots: Set<UInt32> = []
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
     var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
@@ -1207,9 +1208,11 @@ package final class Presenter {
         glassGroups.reconcile()
         positionContexts()
         // A view a `children` op moved within its parent keeps its ancestors.
+        var unavailableMemo: [ObjectIdentifier: Bool] = [:]
         let ariaMoved = Set(placedAnew[anewFrom...].filter { id in
             guard let node = views[id] else { return false }
-            return node.heldAccessibilityTraits.contains(.notEnabled) != (node.disabled || node.ariaUnavailable)
+            let unavailable = node.disabled || (AriaCarriers.any && node.ariaUnavailable(memo: &unavailableMemo))
+            return node.heldAccessibilityTraits.contains(.notEnabled) != unavailable
         })
         let disabledRoots = Set(ariaProps).union(ariaMoved)
         let reparentedExisting = placedAnew[anewFrom...].contains { !createdIDs.contains($0) }

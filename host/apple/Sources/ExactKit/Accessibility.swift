@@ -91,20 +91,28 @@ extension NodeView {
     /// ARIA disabled applies to focusable descendants, without changing input.
     package var ariaUnavailable: Bool {
         guard AriaCarriers.any else { return false }
-        #if os(macOS)
-        var ancestor: NSView? = self
-        #else
-        var ancestor: UIView? = self
-        #endif
+        var memo: [ObjectIdentifier: Bool] = [:]
+        return ariaUnavailable(memo: &memo)
+    }
+
+    func ariaUnavailable(memo: inout [ObjectIdentifier: Bool]) -> Bool {
+        guard AriaCarriers.any else { return false }
+        var chain: [ObjectIdentifier] = [], ancestor: PlatformView? = self, unavailable = false
         while let view = ancestor {
-            if let value = (view as? NodeView)?.props["accessibilityDisabled"] { return value == "true" }
+            let oid = ObjectIdentifier(view)
+            if let cached = memo[oid] { unavailable = cached; break }
+            if let value = (view as? NodeView)?.props["accessibilityDisabled"] {
+                unavailable = value == "true"; memo[oid] = unavailable; break
+            }
+            chain.append(oid)
             #if os(macOS)
             ancestor = presenter?.menus.parent(of: view) ?? view.superview
             #else
             ancestor = presenter?.accessibilityParent(of: view) ?? view.superview
             #endif
         }
-        return false
+        for oid in chain { memo[oid] = unavailable }
+        return unavailable
     }
     /// A button to assistive technology: a `button`, or a box whose ARIA
     /// role is `button` or `link`, as the web's tree has a `div` with one
@@ -343,7 +351,7 @@ extension NodeView {
     /// UIKit's hint) and, on AppKit, `aria-required` (AXRequired) and a
     /// field's name. Each AppKit write posts a notification, so only a
     /// change is written.
-    func applyFormAccessibility() {
+    func applyFormAccessibility(ariaUnavailable cachedUnavailable: Bool? = nil) {
         let description = accessibleDescription
         #if os(macOS)
         // A control's typed values are what AppKit serves its cell.
@@ -351,7 +359,7 @@ extension NodeView {
         let target: NSView = field ?? control ?? textArea as NSView? ?? self
         let required = props["accessibilityRequired"] == "true"
         // A control a hatch disabled reads disabled, as AppKit reports one.
-        let enabled = !disabled && !ariaUnavailable && control?.isEnabled != false
+        let enabled = !disabled && !(cachedUnavailable ?? ariaUnavailable) && control?.isEnabled != false
         if target === self {
             // The host owns these values on the node; native controls still
             // read their cell's values below.
@@ -381,7 +389,7 @@ extension NodeView {
         #else
         // UIKit has no property for `aria-required`, `aria-invalid`, `aria-haspopup` or `aria-current` (a button's current is its selected trait, NodeViewIOS).
         let target: UIView = field ?? presenter?.controls.controls[id] ?? textArea as UIView? ?? self
-        let unavailable = disabled || ariaUnavailable
+        let unavailable = disabled || (cachedUnavailable ?? ariaUnavailable)
         // Only on change: a set is kept in UIKit's associated object table.
         if target === self {
             if heldAccessibilityTraits.contains(.notEnabled) != unavailable {
@@ -893,12 +901,17 @@ extension Presenter {
                     }
                 }
                 #else
-                for node in views.values {
-                    var ancestor: UIView? = node
+                var underDisabled: [ObjectIdentifier: Bool] = [:]
+                for node in views.values where !ids.contains(node.id) {
+                    var chain: [ObjectIdentifier] = [], ancestor: UIView? = node, found = false
                     while let view = ancestor {
-                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { ids.insert(node.id); break }
-                        ancestor = accessibilityParent(of: view)
+                        let oid = ObjectIdentifier(view)
+                        if let cached = underDisabled[oid] { found = cached; break }
+                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { found = true; break }
+                        chain.append(oid); ancestor = accessibilityParent(of: view)
                     }
+                    for oid in chain { underDisabled[oid] = found }
+                    if found { ids.insert(node.id) }
                 }
                 #endif
             }
@@ -951,8 +964,10 @@ extension Presenter {
                 node.video?.update()
             }
         }
+        var unavailableMemo: [ObjectIdentifier: Bool] = [:]
         for node in nodes {
-            node.applyFormAccessibility()
+            let unavailable = AriaCarriers.any ? node.ariaUnavailable(memo: &unavailableMemo) : false
+            node.applyFormAccessibility(ariaUnavailable: unavailable)
             if node.usesButtonName {
                 #if os(macOS)
                 let name = node.accessibleName

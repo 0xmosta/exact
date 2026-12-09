@@ -410,10 +410,43 @@ extension NodeView {
         if field != nil || textArea != nil {
             refreshFieldDecorations()
         } else if left || hasDecoratedInFlowAncestor {
+            #if !os(macOS)
+            if let presenter, presenter.applying {
+                presenter.scheduleFlowDecorations(self)
+                return
+            }
+            #endif
             invalidateFlowDecorations()
         }
     }
 }
+
+#if !os(macOS)
+extension Presenter {
+    /// Coalesces `invalidateFlowDecorations` subtree walks across a batch so
+    /// mounting a deep tree under a decorated ancestor walks each subtree once.
+    func scheduleFlowDecorations(_ node: NodeView) {
+        let first = pendingFlowDecorationRoots.isEmpty
+        pendingFlowDecorationRoots.insert(node.id)
+        guard first else { return }
+        afterBatch { [weak self] in
+            guard let self else { return }
+            let roots = self.pendingFlowDecorationRoots
+            self.pendingFlowDecorationRoots.removeAll(keepingCapacity: false)
+            for id in roots {
+                guard let view = self.views[id] else { continue }
+                var ancestor = view.nodeSuperview
+                var covered = false
+                while let up = ancestor {
+                    if roots.contains(up.id) { covered = true; break }
+                    ancestor = up.nodeSuperview
+                }
+                if !covered { view.invalidateFlowDecorations() }
+            }
+        }
+    }
+}
+#endif
 
 /// A field's `text-decoration` strokes (own and propagated in-flow ancestor lines), drawn with
 /// `TextDecorationPaint` under each line of its laid-out text (LLP 1121 D8).

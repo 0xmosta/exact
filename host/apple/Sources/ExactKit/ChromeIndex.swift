@@ -93,6 +93,8 @@ package struct ChromeIndex {
     private var changedAccessibilityNames = Set<String>()
     private var labelledByRefs: [UInt32: [String]] = [:]
     private var labelledByCarriers: [String: Set<UInt32>] = [:]
+    private var popoverParentOf: [UInt32: UInt32] = [:]
+    private var popoversByParent: [UInt32: Set<UInt32>] = [:]
     package private(set) var dropHandlerIDs = Set<UInt32>()
     package private(set) var dragoverHandlerIDs = Set<UInt32>()
     private static let dropEvents: Set<String> = ["dragenter", "dragover", "dragleave", "drop"]
@@ -166,10 +168,27 @@ package struct ChromeIndex {
         nameOf[id] = name
     }
 
+    private mutating func setPopoverParent(_ id: UInt32, _ parent: UInt32?) {
+        let prior = popoverParentOf[id]
+        guard prior != parent else { return }
+        if let prior {
+            popoversByParent[prior]?.remove(id)
+            if popoversByParent[prior]?.isEmpty == true { popoversByParent.removeValue(forKey: prior) }
+        }
+        if let parent {
+            popoversByParent[parent, default: []].insert(id)
+        }
+        popoverParentOf[id] = parent
+    }
+
+    func popovers(forParent parent: UInt32) -> Set<UInt32> { popoversByParent[parent] ?? [] }
+    var regionPopoverIDs: Dictionary<UInt32, UInt32>.Keys { popoverParentOf.keys }
+
     mutating func note(_ id: UInt32, props: [String: String]) {
         if props.isEmpty {
             if nameOf[id] != nil { rename(id, nil) }
             if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+            if popoverParentOf[id] != nil { setPopoverParent(id, nil) }
             if let prior = keysOf.removeValue(forKey: id) {
                 for bucket in prior { byKey[bucket]?.remove(id) }
             }
@@ -177,10 +196,14 @@ package struct ChromeIndex {
         }
         var nextName: String?
         var nextLabelledBy: String?
+        var isPopover = false
+        var nextPopoverParent: UInt32?
         var nextBuckets: [String] = []
         for (key, value) in props {
             if key == "id" { nextName = value }
             if key == "accessibilityLabelledBy" { nextLabelledBy = value }
+            if key == "popover" { isPopover = true }
+            if key == "popoverParent" { nextPopoverParent = UInt32(value) }
             guard let rule = Self.rules[key] else { continue }
             switch rule {
             case .presence(let bucket):
@@ -191,6 +214,8 @@ package struct ChromeIndex {
         }
         if nextName != nil || nameOf[id] != nil { rename(id, nextName) }
         if nextLabelledBy != nil || labelledByRefs[id] != nil { setLabelledBy(id, nextLabelledBy) }
+        let resolvedPopoverParent = isPopover ? nextPopoverParent : nil
+        if resolvedPopoverParent != nil || popoverParentOf[id] != nil { setPopoverParent(id, resolvedPopoverParent) }
         if let prior = keysOf[id] {
             if prior == nextBuckets { return }
             for bucket in prior where !nextBuckets.contains(bucket) { byKey[bucket]?.remove(id) }
@@ -207,6 +232,7 @@ package struct ChromeIndex {
         for id in ids {
             if nameOf[id] != nil { rename(id, nil) }
             if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+            if popoverParentOf[id] != nil { setPopoverParent(id, nil) }
             dropHandlerIDs.remove(id)
             dragoverHandlerIDs.remove(id)
             if let buckets = keysOf.removeValue(forKey: id) { touched.formUnion(buckets) }
@@ -220,6 +246,7 @@ package struct ChromeIndex {
     mutating func forget(_ id: UInt32) {
         if nameOf[id] != nil { rename(id, nil) }
         if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+        if popoverParentOf[id] != nil { setPopoverParent(id, nil) }
         dropHandlerIDs.remove(id)
         dragoverHandlerIDs.remove(id)
         if let buckets = keysOf.removeValue(forKey: id) {
