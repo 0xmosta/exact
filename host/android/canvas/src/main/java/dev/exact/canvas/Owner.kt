@@ -1276,13 +1276,20 @@ internal object Exact {
     fun dragLeft() = dragged { Native.dragLeft() }
     fun dragDropped(x: Float, y: Float) = dragged { Native.dragDropped(x, y) }
 
-    /** The drag, the app's own lift [lift] or another app's (0), was released at ([x], [y]) px: the drop's number, 0
-     * when nothing there takes it. Waited for, since Android is answered with whether the window took the drop, and
-     * published after the answer. */
-    fun dropReleased(x: Float, y: Float, lift: Int): Int {
-        val o = owner ?: return Native.dropReleased(x, y, lift).also { mainThreadTurned() }
+    /** Capture the release at ([x], [y]) px before Android requests the read grant. The answer is the drop number,
+     * or 0 when nothing takes it. */
+    fun claimDrop(x: Float, y: Float, lift: Int): Int {
+        val o = owner ?: return Native.claimDrop(x, y, lift)
         o.input()
-        return o.sync(publish = false) { Native.dropReleased(x, y, lift) }.also { o.call {} }
+        return o.sync(publish = false) { Native.claimDrop(x, y, lift) }
+    }
+
+    fun finishDropRelease() = dragged { Native.finishDropRelease() }
+
+    fun dropReady(x: Float, y: Float, lift: Int, items: String): Boolean {
+        val o = owner ?: return Native.dropReady(x, y, lift, items).also { mainThreadTurned() }
+        o.input()
+        return o.sync(publish = false) { Native.dropReady(x, y, lift, items) }.also { o.call {} }
     }
 
     /** Who takes a drop Android gives field [id]'s view at ([x], [y]) px ([Native.fieldDrop]), asked once as it lands. */

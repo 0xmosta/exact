@@ -621,12 +621,15 @@ extension NodeView {
         settled: @escaping (Bool) -> Void
     ) {
         guard let presenter, let session = presenter.session else { return settled(false) }
-        let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !FileDrag.isStaged($0) },
-                                         keep: { session.keepDocument($0, noting: true) }, mint: { session.mintHanded($0, "drop") })
-        if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
-        guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,
-              let json = DragAccept.dropJSON(files: docs, text: text, url: url, types: types, items: items) else { return settled(false) }
-        presenter.drop(id, line + "\n" + json, settled: settled)
+        presenter.drop(id, payload: { [weak session] in
+            guard let session else { return nil }
+            let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !FileDrag.isStaged($0) },
+                                             keep: { session.keepDocument($0, noting: true) }, mint: { session.mintHanded($0, "drop") })
+            if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
+            guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,
+                  let json = DragAccept.dropJSON(files: docs, text: text, url: url, types: types, items: items) else { return nil }
+            return line + "\n" + json
+        }, settled: settled)
     }
 
     /// The handles of dropped `urls`. A file of a type the manifest declares

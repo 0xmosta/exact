@@ -3403,9 +3403,9 @@ plain text goes to the `drop` above; a macOS field takes links too. On
 Windows a field takes no drag, so any drag goes to the `drop` above unless
 the field itself declares `drop`. On Android a field keeps a drag only over
 its content box: over its padding the drag goes to the `drop` above. While a drop waits for its files,
-the taker on the web and the nodes it was over on native hosts defer the next drag's `dragenter`.
-They hear it when the waiting drops land or the next drag drops. The next drag's leave cancels the
-deferred enter. Web, macOS
+only the taker defers the next drag's `dragenter`; other entered zones leave on release and can re-enter
+on a later drag (on Wayland, an earlier pending drop can still hold a later drag's enters until settlement).
+A deferred enter runs when the waiting drop lands or the next drag drops, and the next drag's leave cancels it. Web, macOS
 and Windows deliver files in the order the source supplies them, and macOS
 receives a promised file (Photos', an Exact app's) before the action runs.
 A browser without `getAsFileSystemHandle` hands the app read-only copies.
@@ -3512,12 +3512,19 @@ on the page, including ancestors, hear `dragleave` at the claim. If delivery
 fails, the taker hears `dragleave`. Retirement ends a taker's waiting visit
 before its files can be delivered. After an unclaimed
 release, a newer drag's `dragenter` waits for the earlier `dragleave`
-unless the newer drag drops first. On macOS, iOS and iPadOS too, the other
-entered nodes still on screen, ancestors among them, hear `dragleave` once the
-taker takes the drop: after its delivery when the drop is read at once, and at
-the claim when its files arrive later. On Android, Linux and Windows, a drop
-delivered to a descendant sends no end event to its ancestors. A drop no
-node takes, including one a field keeps, leaves the entered nodes. The `DragEvent` for
+unless the newer drag drops first. On macOS, iOS, iPadOS, Android, Linux
+and Windows, the other visits in the release chain end from innermost
+to outermost. When the data is in hand at release, the taker hears `drop`
+first, even if the release crossed a sibling zone. When data is pending,
+the host starts the reads before dispatching `dragleave` to the other
+entered zones at release. Only the taker's visit waits for those reads.
+Native delivery requires the original taker to stay mounted, enabled and outside inert
+content, with its `drop` handler still bound. On failure, a still-mounted
+taker with a hover visit hears its own `dragleave`. Painted keeps the last
+live event record and the row's arguments for an entered zone removed with
+an exit animation, including a zone removed by a descendant's handler.
+A drop no node takes, including one a field keeps, leaves the entered
+nodes. The `DragEvent` for
 `dragenter` and `dragleave` has the point, the modifiers and, on iOS, macOS
 and the web, the drag's `types` (`"files"`, `"text/plain"`, `"text/uri-list"`,
 a file's media type where the host knows it, and `x-exact/<name>`; `[]` on

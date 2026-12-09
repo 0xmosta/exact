@@ -207,7 +207,10 @@ object Native {
     @JvmStatic external fun liftEnded(lift: Int, taken: Boolean)
     /** The drag, the app's own lift [lift] or another app's (0), was released at ([x], [y]) px before its items
      * arrive: the drop's number, 0 when nothing takes it. */
-    @JvmStatic external fun dropReleased(x: Float, y: Float, lift: Int): Int
+    @JvmStatic external fun claimDrop(x: Float, y: Float, lift: Int): Int
+    @JvmStatic external fun finishDropRelease()
+    /** Delivers the drag whose payload already arrived at ([x], [y]) px. */
+    @JvmStatic external fun dropReady(x: Float, y: Float, lift: Int, items: String): Boolean
     /** Who takes a drop Android gives field [id]'s view at ([x], [y]) px: -1 not the field (another node is painted
      * there, or the field takes no touch), else 0 the field, 1 its own node, 2 one above it. */
     @JvmStatic external fun fieldDrop(id: Int, x: Float, y: Float): Int

@@ -277,8 +277,9 @@ impl Drops {
             } => {
                 self.hover = None;
                 // Drops still waiting are about to land, as this one ended their wait
-                let id = p.drop_released_behind(point, p.modifiers(), lift);
+                let id = p.claim_drop_behind(point, p.modifiers(), lift);
                 self.send(Command::Released { number, id });
+                p.finish_drop_release();
             }
             Heard::Landed { number, landing } => {
                 let Landing {

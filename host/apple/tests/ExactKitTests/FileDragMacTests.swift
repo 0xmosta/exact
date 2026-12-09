@@ -178,6 +178,46 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(column.draggingEntered(drag([], at: middle(box), text: "words", operations: .move)), [])
     }
 
+    func testQueuedDragEventsRecheckTheMountBeforeSendingOrBuildingPayload() throws {
+        let p = presenter(column: ["drop", "dragleave"], editor: ["dragleave"])
+        let outer = try XCTUnwrap(p.views[1]), inner = try XCTUnwrap(p.views[2])
+        p.onClipboard = { [unowned self] id, kind, _ in
+            heard.append("\(id):\(kind)")
+            if id == inner.id { outer.incarnation &+= 1 }
+        }
+        p.onDrop = { _, _ in XCTFail("the replacement did not claim a drop"); return false }
+        let leaves = [inner, outer].map {
+            FileDrag.LeaveRecord(node: $0, line: "0,0,0,0", renewals: $0.renewals, typesJSON: "[]", enter: nil)
+        }
+        var delivered: [Bool] = []
+        p.applying = true
+        FileDrag.leave(leaves)
+        p.drop(outer.id, payload: {
+            XCTFail("a refused drop must not build its payload")
+            return nil
+        }, settled: { delivered.append($0) })
+        p.applying = false
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["testId": "outer"]]]))
+        XCTAssertEqual(heard, ["2:56"])
+        XCTAssertEqual(delivered, [false])
+    }
+
+    func testSkippingAQueuedEnterAlsoSkipsItsLeave() throws {
+        let p = presenter(column: ["drop", "dragenter", "dragleave"], editor: ["drop", "dragenter", "dragleave"])
+        let outer = try XCTUnwrap(p.views[1]), inner = try XCTUnwrap(p.views[2])
+        p.onClipboard = { [unowned self] id, kind, _ in
+            heard.append("\(id):\(kind)")
+            if id == inner.id && kind == 55 { outer.props["disabled"] = "true" }
+        }
+        p.applying = true
+        let point = middle(inner)
+        FileDrag.update([inner, outer], at: point, in: window)
+        FileDrag.leave(FileDrag.claim(inner, records: [:], point: point, typesJSON: "[]").others)
+        p.applying = false
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["testId": "outer"]]]))
+        XCTAssertEqual(heard, ["2:55"])
+    }
+
     func testEnterAndLeaveAreTheColumnsBoxNotItsChildren() throws {
         let p = presenter(column: ["drop", "dragenter", "dragleave"])
         let column = try XCTUnwrap(p.views[1]), editor = try XCTUnwrap(p.views[2]?.textArea), box = try XCTUnwrap(p.views[3])
@@ -667,14 +707,18 @@ final class FileDragMacTests: XCTestCase {
         // A handle the runner cannot size leaves nothing to deliver: the runner refuses the drop.
         let column = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "column" })
         var refused: [Bool] = []
-        session.presenter.drop(column.id, column.dragLine(NSPoint(x: 10, y: 10)) + "\n" + #"[["doc:/999999/gone.txt"],"","",["files"],[]]"#) { refused.append($0) }
+        session.presenter.drop(column.id, payload: {
+            column.dragLine(NSPoint(x: 10, y: 10)) + "\n" + #"[["doc:/999999/gone.txt"],"","",["files"],[]]"#
+        }) { refused.append($0) }
         XCTAssertEqual(refused, [false])
 
         // A drop that comes while a batch is applying waits for that batch, as the presenter's other events do,
         // and is delivered once at the end of the next one; the drag settles from the runner's answer then.
         var settled: [Bool] = []
         session.presenter.applying = true
-        session.presenter.drop(column.id, column.dragLine(NSPoint(x: 10, y: 10)) + "\n[[],\"hi\",\"\",[\"text/plain\"],[]]") { settled.append($0) }
+        session.presenter.drop(column.id, payload: {
+            column.dragLine(NSPoint(x: 10, y: 10)) + "\n[[],\"hi\",\"\",[\"text/plain\"],[]]"
+        }) { settled.append($0) }
         session.presenter.applying = false
         XCTAssertEqual(settled, [], "a drop does not settle inside the batch")
         // A `dragenter` whose action changes the shown log applies a batch; the drop goes at its end

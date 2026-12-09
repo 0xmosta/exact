@@ -7694,8 +7694,10 @@ if a lent file changed after the drop). A file drag over a
 not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
 no drag, it lands on the `drop` above. An app can show an overlay at
-`dragenter` and clear it on `drop` or `dragleave`. On both web targets, an
-ancestor also hears `dragleave` when a nested zone takes the drop
+`dragenter` and clear it on `drop` or `dragleave`. An entered ancestor
+hears `dragleave` when a nested zone takes the drop. Native hosts deliver
+an in-hand payload before the ancestor's leave. A pending payload lets the
+ancestor leave on release
 ([grammar](contract-grammar.md#pointer)). `dragover`
 tells a node where the drag is, at most once a frame, for a line where a drop
 would land; it decides nothing. A dropped

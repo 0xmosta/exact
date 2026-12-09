@@ -669,10 +669,7 @@ fn dispatch<D: DataSource>(
             };
             match drag {
                 Drag::Drop(_, _, dropped) => {
-                    let takes = p
-                        .drop_released_lift(at, held, own_lift.get())
-                        .and_then(|id| p.drop_landed(id, &dropped))
-                        .is_some();
+                    let takes = p.dropped_lift(at, held, &dropped, own_lift.get()).is_some();
                     Answer {
                         takes,
                         scrolls: false,
