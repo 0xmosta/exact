@@ -65,6 +65,7 @@ package struct ScrollInsetsIOS: Equatable {
         SafeAreaSteps.stepping {
             writing += 1; defer { writing -= 1 }
             let collectionNode = (scroll as? ScrollView)?.scrollingNode
+            let scrollNode = collectionNode ?? (scroll as? any GroupedScroller)?.scrollingNode
             var mark = collectionNode.flatMap { $0.presenter?.collections.portMark($0.id) }
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
@@ -145,13 +146,21 @@ package struct ScrollInsetsIOS: Equatable {
             if !near(scroll.horizontalScrollIndicatorInsets, next.horizontalIndicator, half) {
                 scroll.horizontalScrollIndicatorInsets = next.horizontalIndicator
             }
+            // The kept position lands clamped to the range the insets give, as CSS keeps a scroll position in its range,
+            // on each axis a scroll under way does not hold; a refresh or a scroll to the top holds the vertical one
+            // until the insets move
             let now = scroll.adjustedContentInset
-            if behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil {
-                let desired = CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top)
-                let unclamped = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: false)
-                let target = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: true)
+            let insetsMoved = behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil
+            let keep = (x: free.x, y: free.y || (!insetsMoved && scroll.holdsVerticalOffset(for: scrollNode)))
+            let desired = CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top)
+            let target = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: keep, clamped: true)
+            if insetsMoved || !PixelGrid.same(scroll.contentOffset, target, in: scroll) {
                 // Close the port mark at the unclamped offset before writing `contentOffset` so clamping does not shift `batchStart`
-                if let collectionNode, let m = mark { mark = nil; collectionNode.presenter?.collections.portMoved(collectionNode.id, since: m, at: unclamped) }
+                if let collectionNode, let m = mark {
+                    mark = nil
+                    let unclamped = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: keep, clamped: false)
+                    collectionNode.presenter?.collections.portMoved(collectionNode.id, since: m, at: unclamped)
+                }
                 if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             }
             (scroll as? ScrollView)?.kept(under: scroll.adjustedContentInset)
@@ -480,6 +489,13 @@ extension UIScrollView {
         return (canX, allowsVerticalScroll && (alwaysBounceVertical || contentSize.height + inset.top + inset.bottom > bounds.height + 0.5 || hasRefresh))
     }
 
+    /// Whether pull-to-refresh or an active scroll-to-top / held-size sequence owns `contentOffset.y`.
+    package func holdsVerticalOffset(for node: NodeView?) -> Bool {
+        #if os(iOS)
+        if refreshControl?.isRefreshing == true { return true }
+        #endif
+        return node.map { $0.toTopBegan != nil || $0.heldSize != nil } ?? false
+    }
 }
 
 #if os(iOS) || os(tvOS)

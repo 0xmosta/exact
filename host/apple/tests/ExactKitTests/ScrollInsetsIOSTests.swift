@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import ExactKit
+@testable import ExactGroupedLists
 import ExactCore
 import UIKit
 import XCTest
@@ -1242,6 +1243,149 @@ final class ScrollInsetsIOSTests: XCTestCase {
         outerNode.lastScrollEvent = []; outerNode.sendScrollEvent()
         XCTAssertEqual(outerNode.lastScrollEvent[2], Double(openW), accuracy: 0.5, "scrollWidth equals cleared port after round-trip")
         XCTAssertEqual(winX(heading), safeMinX, accuracy: 0.5, "heading still clears side band after round-trip")
+    }
+
+    /// `ScrollInsetsIOS.write` clamps a stray out-of-bounds offset even when adjusted insets did not change,
+    /// clamping only the out-of-bounds axis so active `scrollsToTop` on `GroupedCollectionView` and active
+    /// `UIRefreshControl` holds on Y are preserved even while stray X is clamped.
+    func testWriterClampsStrayOffsetAndPreservesGroupedScrollToTopAndRefreshHolds() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets write requires a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 928, height: 600)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        let side: CGFloat = 320
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: 60, left: side, bottom: 0, right: 0)
+        root.view.layoutIfNeeded()
+        let safeMinX = root.view.safeAreaInsets.left
+        let safeMaxX = root.view.safeAreaInsets.right
+        let openW = root.view.bounds.width - safeMinX - safeMaxX
+
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "one-card"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": Double(safeMinX), "y": 60.0, "w": Double(openW), "h": 180.0],
+            ["op": "frame", "id": 2, "x": 28.0, "y": 0.0, "w": 240.0, "h": 180.0],
+            ["op": "content", "id": 1, "w": 268.0, "h": 180.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": [
+                "reach": [0, Double(safeMaxX), 0, Double(safeMinX)],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [false, true, false, true],
+                "container": [true, true, true, true],
+            ]],
+        ]))
+        root.view.layoutIfNeeded()
+
+        let stripNode = try XCTUnwrap(p.views[1])
+        let stripSV = try XCTUnwrap(stripNode.scroll)
+        let card = try XCTUnwrap(p.views[2])
+        func winX(_ v: UIView) -> CGFloat { v.convert(v.bounds, to: window).minX }
+
+        // Force a stray out-of-bounds offset (`0` when range is `[-320, -320]`): card sits 320 pt under the sidebar.
+        stripSV.bounds.origin.x = 0
+        XCTAssertEqual(winX(card), 28, accuracy: 0.5)
+        // Re-writing unchanged terms (`before == now`) must still clamp X and put the card back at `safeMinX + 28`.
+        XCTAssertTrue(stripNode.writeTerms())
+        XCTAssertEqual(winX(card), safeMinX + 28, accuracy: 0.5, "writer clamps stray out-of-bounds X even when insets did not change")
+
+        // GroupedCollectionView under `scrollsToTop()` (`toTopBegan != nil`) keeps its Y hold while stray X clamps.
+        let groupedNode = NodeView(id: 90, kind: "list", presenter: p)
+        groupedNode.frame = CGRect(x: 0, y: 0, width: 320, height: 500)
+        root.view.addSubview(groupedNode)
+        let layout = UICollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 320, height: 44)
+        let grouped = GroupedCollectionView(frame: groupedNode.bounds, collectionViewLayout: layout)
+        grouped.listNode = groupedNode
+        groupedNode.addSubview(grouped)
+        groupedNode.mountNativeScrollView(grouped)
+        grouped.contentSize = CGSize(width: 320, height: 2000)
+        root.view.layoutIfNeeded()
+        var groupedRows = ScrollInsetsIOS.Rows()
+        groupedRows.adjustment = .never
+        let groupedTerms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [60, nil, 0, 0],
+                                                 keyboard: [0, 0, 0, 0], bandReaches: [false, false, false, false],
+                                                 container: [true, false, false, false])
+        XCTAssertTrue(ScrollInsetsIOS.write(grouped, in: root.view, terms: groupedTerms, rows: groupedRows))
+        groupedNode.scrollsToTop()
+        grouped.bounds.origin = CGPoint(x: 40, y: -120)
+        XCTAssertTrue(ScrollInsetsIOS.write(grouped, in: root.view, terms: groupedTerms, rows: groupedRows))
+        XCTAssertEqual(grouped.contentOffset.x, 0, accuracy: 0.5, "stray X is clamped on GroupedCollectionView")
+        XCTAssertEqual(grouped.contentOffset.y, -120, accuracy: 0.5, "GroupedCollectionView scrollsToTop Y hold is preserved even while X clamps")
+        groupedNode.endScrollToTop()
+        groupedNode.removeFromSuperview()
+
+        // Active `UIRefreshControl` keeps its Y hold on `ScrollView` even while stray X clamps.
+        let refreshScroll = ScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        refreshScroll.contentSize = CGSize(width: 320, height: 2000)
+        root.view.addSubview(refreshScroll)
+        let control = UIRefreshControl()
+        refreshScroll.refreshControl = control
+        root.view.layoutIfNeeded()
+        XCTAssertTrue(ScrollInsetsIOS.write(refreshScroll, in: root.view, terms: groupedTerms, rows: groupedRows))
+        control.beginRefreshing()
+        refreshScroll.bounds.origin = CGPoint(x: 40, y: -160)
+        XCTAssertTrue(ScrollInsetsIOS.write(refreshScroll, in: root.view, terms: groupedTerms, rows: groupedRows))
+        XCTAssertEqual(refreshScroll.contentOffset.x, 0, accuracy: 0.5, "stray X is clamped on refreshing ScrollView")
+        XCTAssertEqual(refreshScroll.contentOffset.y, -160, accuracy: 0.5, "refreshing Y hold is preserved even while X clamps")
+        control.endRefreshing()
+        refreshScroll.removeFromSuperview()
+    }
+
+    /// A scroller off a window, scrolled near its end, keeps its `scrollTop` as its reach grows into a band that
+    /// appeared meanwhile (a fold or a turn under a pushed route): back in a window, a card near the end is where it was.
+    func testAScrollerOffAWindowKeepsItsScrollTopAsItsReachGrows() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the writer writes in a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        root.view.layoutIfNeeded()
+        let base = root.view.safeAreaInsets
+        func terms(_ bottom: CGFloat) -> [String: Any] {
+            ["reach": [0, 0, Double(bottom), 0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+             "keyboard": [0, 0, 0, 0], "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        }
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "overflow_x": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "card"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 2700.0, "w": 400.0, "h": 100.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 3000.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": terms(0)],
+        ]))
+        root.view.layoutIfNeeded()
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        let card = try XCTUnwrap(p.views[2])
+        func winY(_ v: UIView) -> CGFloat { v.convert(v.bounds, to: window).minY }
+        sv.contentOffset.y = 2350 - sv.adjustedContentInset.top
+        let before = winY(card)
+
+        // Off the window a 100-point band appears below the box, and the kernel reaches the scroller into it
+        p.viewport.removeFromSuperview()
+        root.additionalSafeAreaInsets.bottom = max(0, 200 - base.bottom)
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms(100)]]))
+        XCTAssertEqual(sv.bounds.height, 700, accuracy: 0.5, "the scroller reaches into the band")
+        root.view.addSubview(p.viewport)
+        root.view.layoutIfNeeded()
+        XCTAssertEqual(sv.adjustedContentInset.bottom, 100, accuracy: 0.5, "back in the window the band is its inset")
+        XCTAssertEqual(winY(card), before, accuracy: 0.5, "the card near the end is where it was")
     }
 
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
