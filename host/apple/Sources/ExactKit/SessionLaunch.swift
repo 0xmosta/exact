@@ -142,7 +142,9 @@ struct LaunchPlace: Equatable {
             timeZone = environment["EXACT_AGENT_TIME_ZONE"] ?? "UTC"
             seed = UInt32(environment["EXACT_AGENT_SEED"] ?? "1").map(UInt64.init) ?? 1 // below 2^32 (LLP 1116.005 D5); else 1, as exact_data::crypto takes it
             formatLocale = environment["EXACT_AGENT_FORMAT_LOCALE"] ?? ""
-            epoch = Double(environment["EXACT_AGENT_EPOCH"] ?? "1767225600000") ?? 1_767_225_600_000
+            epoch = environment["EXACT_AGENT_EPOCH"]
+                .flatMap(Double.init)
+                .flatMap { $0.isFinite && $0 >= 0 && $0.rounded() == $0 ? $0 : nil } ?? 1_767_225_600_000
         } else {
             epoch = nil
             locale = SessionFacts.viewerLocale()

@@ -124,7 +124,7 @@ impl<D: DataSource> Presenter<D> {
     /// drive's (`agent.rs` `retell_offset`), never this.
     pub fn follow_local_offset(&mut self) -> Option<String> {
         let clock = self.live_clock.as_ref()?;
-        let epoch = unix_ms() - clock();
+        let epoch = (unix_ms() - clock()).floor().max(0.0);
         let time = self.host.runner().wall_time();
         let offset = crate::zone::local_offset_minutes();
         let moved = (epoch - time.epoch_at_zero).abs() >= 1000.0;

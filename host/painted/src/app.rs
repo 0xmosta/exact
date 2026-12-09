@@ -812,7 +812,9 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
     let (epoch_at_zero, utc_offset) = agent_time.unwrap_or_else(|| {
         let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         (
-            wall.map_or(0.0, |d| d.as_secs_f64() * 1000.0) - clock().unwrap_or(0.0),
+            (wall.map_or(0.0, |d| d.as_secs_f64() * 1000.0) - clock().unwrap_or(0.0))
+                .floor()
+                .max(0.0),
             crate::zone::local_offset_minutes(),
         )
     });

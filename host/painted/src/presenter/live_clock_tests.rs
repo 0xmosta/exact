@@ -1041,10 +1041,12 @@ component App
         let text = node.props.str(exact_kernel::PropId::Text).unwrap();
         text.parse::<f64>().unwrap()
     };
-    p.set_live_clock(Some(Rc::new(|| 5000.0)));
+    p.set_live_clock(Some(Rc::new(|| 5000.375)));
     let zero = || {
         let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        wall.unwrap().as_secs_f64() * 1000.0 - 5000.0
+        (wall.unwrap().as_secs_f64() * 1000.0 - 5000.375)
+            .floor()
+            .max(0.0)
     };
     let offset = crate::zone::local_offset_minutes();
     // Less than a second away is the same date.
@@ -1052,13 +1054,18 @@ component App
     assert!(p.set_time(near, offset).is_none());
     assert!(p.follow_local_offset().is_none());
     assert_eq!(p.host().runner().wall_time().epoch_at_zero, near);
-    // An hour's sleep, through which the live clock stood at 5000, and a
-    // clock set back a day: each is retold at the next check.
+    // An hour's sleep, through which the live clock stood at 5000.375, and a
+    // clock set back a day: each is retold at the next check as whole milliseconds.
     for told in [zero() - 3_600_000.0, zero() + 86_400_000.0] {
         assert!(p.set_time(told, offset).is_none());
         assert_eq!(shown(&p), told);
         assert!(p.follow_local_offset().is_none());
         let retold = p.host().runner().wall_time().epoch_at_zero;
+        assert_eq!(
+            retold.fract(),
+            0.0,
+            "retold epoch_at_zero must be whole ms: {retold}"
+        );
         assert!((retold - zero()).abs() < 1000.0, "{retold} for {told}");
         assert_eq!(shown(&p), retold);
     }
@@ -1199,11 +1206,12 @@ component App
 "#,
     );
     let unix_ms = || {
-        std::time::SystemTime::now()
+        (std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs_f64()
-            * 1000.
+            * 1000.)
+            .floor()
     };
     for live in [false, true] {
         let (mut p, error) = Presenter::boot_with(
@@ -1232,6 +1240,11 @@ component App
             .and_then(Value::as_number)
             .unwrap();
         if live {
+            assert_eq!(
+                p.host().runner().wall_time().epoch_at_zero.fract(),
+                0.0,
+                "live epoch_at_zero must be whole ms"
+            );
             assert!(
                 (before..=after).contains(&observed),
                 "observed {observed}, expected {before}..={after}"

@@ -575,7 +575,7 @@ impl Module {
             std::env::var("EXACT_AGENT_EPOCH")
                 .ok()
                 .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v >= 0.0)
+                .filter(|v| v.is_finite() && *v >= 0.0 && v.fract() == 0.0)
                 .unwrap_or(1_767_225_600_000.0)
         } else {
             std::time::SystemTime::now()

@@ -6729,7 +6729,7 @@ in 1970, and one stored is meaningless after a relaunch. Anything stored or sent
 `time.epochAtZero + performanceNow()` ([timer recipe](recipes/timer-that-survives-relaunch.md)). For the date, read the reserved
 `exactTime` source and add `time.epochAtZero + performanceNow()`. There is no
 `now()`: it is refused (`type-now-renamed`) with those two repairs. Its fields, which a shape declares as it reads them:
-`epochAtZero` (Unix milliseconds when `performanceNow()` read zero), `utcOffset` (minutes east
+`epochAtZero` (whole Unix milliseconds when `performanceNow()` read zero), `utcOffset` (minutes east
 of UTC), `locale` (BCP 47, the first preferred language), `formatLocale` (BCP 47, the
 regional format the platform's own formatters use: macOS and iOS's Region, so English
 with a Korean region is `en-US` and `en-KR`, with the hour cycle the user forces as

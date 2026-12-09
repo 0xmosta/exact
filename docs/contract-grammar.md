@@ -601,7 +601,10 @@ literal whole number from 1 to 4,294,967,295 (with `scrollend` or `idle`), and
 (`lower-timer-wait`). On a task with `when` or `key=`, `after(expr, action)` may
 take a computed delay, read only when the gate turns true or `key=` changes
 (`key=` is how the delay is read again); a value that is not a whole number from
-1 to 4,294,967,295 refuses the arming commit (`TaskInterval`).
+1 to 4,294,967,295 refuses the arming commit (`TaskInterval`). `time.epochAtZero`
+is whole milliseconds on every host, while `performanceNow()` can carry a
+fractional part on live clocks, so wrap a delay derived from `performanceNow()`
+in `floor()` or `round()`.
 A `change(action)` schedule requires `key=` and accepts no timer options. It queues
 one action after the first active commit, a changed key or a reopened gate. Pending
 changes coalesce, a closed gate cancels them, and a refused action waits for another

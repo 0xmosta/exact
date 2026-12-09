@@ -229,6 +229,61 @@ final class SessionClockTimerTests: XCTestCase {
         #endif
     }
 
+    /// @ref #3888 — on the live clock (`clock == nil`, `launchPlace.epoch == nil`), `epochAtZero`
+    /// is whole Unix milliseconds at boot and after a sleep/clock change, so a gated `after()`
+    /// whose computed delay uses `time.epochAtZero` arms cleanly instead of failing with `TaskInterval`.
+    func testLiveClockEpochAtZeroIsWholeMillisecondsAndArmsComputedAfterDelay() throws {
+        #if os(macOS)
+        defer { ExactSession.machineDate = Date.init }
+        let source = """
+        shape Time
+          epochAtZero: number
+          utcOffset: number
+        component App
+          resource time = exactTime() as shape Time
+          state on = false
+          state fired = 0
+          task later when on key=time.epochAtZero
+            after(86400000 - time.epochAtZero % 86400000, tick)
+          action turnOn
+            on = true
+          action tick
+            fired = fired + 1
+          view
+            column
+              button press=turnOn testId="turn-on"
+                text "Turn on"
+              text `on ${on}` testId="on"
+              text `${time.epochAtZero}` testId="epoch"
+        """
+        let session = ExactSession(app: ExactApp.shared, label: "live-epoch-after", launchPlace: LaunchPlace(environment: [:]))
+        defer { session.destroy() }
+        XCTAssertNil(session.clock, "uses the live Apple clock")
+        XCTAssertNil(session.boot(plan: try TableFixture.plan(source + "\n"), size: CGSize(width: 390, height: 844)).error)
+        func node(_ testId: String) -> UInt32? { session.presenter.views.values.first { $0.props["testId"] as? String == testId }?.id }
+        func text(_ testId: String) -> String? { node(testId).flatMap { session.presenter.views[$0]?.props["text"] as? String } }
+        waitFor("the live epoch") { (text("epoch").flatMap(Double.init) ?? 0) > 0 }
+        let liveEpoch = try XCTUnwrap(text("epoch").flatMap(Double.init))
+        XCTAssertEqual(liveEpoch.truncatingRemainder(dividingBy: 1), 0, "boot epochAtZero is whole milliseconds: \(liveEpoch)")
+        XCTAssertEqual(session.dateNow().epoch.truncatingRemainder(dividingBy: 1), 0, "dateNow() epochAtZero is whole milliseconds")
+
+        let turnOn = try XCTUnwrap(node("turn-on"))
+        session.presenter.onPress?(turnOn)
+        XCTAssertEqual(text("on"), "on true", "arming commit must not be refused with TaskInterval")
+        XCTAssertFalse(session.agent(#"{"op":"logs","since":0}"#).contains("TaskInterval"))
+
+        // A sub-millisecond sleep/clock jump also stays whole milliseconds and re-arms cleanly.
+        ExactSession.machineDate = { Date(timeIntervalSinceNow: 3600.4321) }
+        session.followOffset()
+        waitFor("re-told epoch after sleep") {
+            text("epoch").flatMap(Double.init).map { abs($0 - (liveEpoch + 3_600_000)) < 2000 } ?? false
+        }
+        let shifted = try XCTUnwrap(text("epoch").flatMap(Double.init))
+        XCTAssertEqual(shifted.truncatingRemainder(dividingBy: 1), 0, "post-sleep epochAtZero is whole milliseconds: \(shifted)")
+        XCTAssertFalse(session.agent(#"{"op":"logs","since":0}"#).contains("TaskInterval"))
+        #endif
+    }
+
     func testTargetedLayoutDigestStaysWithEachSessionsNode() throws {
         #if os(macOS)
         let a = ExactApp.shared.makeSession(), b = ExactApp.shared.makeSession()

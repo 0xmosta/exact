@@ -56,7 +56,7 @@ extension ExactSession {
     private func dateMoved() -> (epoch: Double, offset: Double)? {
         guard launchPlace.epoch == nil else { return nil }
         let zone = TimeZone.autoupdatingCurrent, wall = Self.machineDate()
-        let epoch = wall.timeIntervalSince1970 * 1000 - now()
+        let epoch = SessionFacts.wholeEpochAtZero(date: wall, clock: now())
         let moved = toldEpoch.map { abs(epoch - $0) >= 1000 } ?? true
         if !moved, let held = offsetHeld, held.zone == zone.identifier, wall < held.until { return nil }
         // An hour at most: a zone's rules can move its offset at a time that
@@ -82,7 +82,7 @@ extension ExactSession {
     /// under the agent (at the virtual instant), the machine's otherwise.
     func dateNow() -> (epoch: Double, offset: Double) {
         guard let epoch = launchPlace.epoch else {
-            return (Self.machineDate().timeIntervalSince1970 * 1000 - now(), Double(TimeZone.autoupdatingCurrent.secondsFromGMT()) / 60)
+            return (SessionFacts.wholeEpochAtZero(date: Self.machineDate(), clock: now()), Double(TimeZone.autoupdatingCurrent.secondsFromGMT()) / 60)
         }
         let zone = TimeZone(identifier: launchPlace.timeZone) ?? TimeZone(secondsFromGMT: 0)!
         return (epoch, Double(zone.secondsFromGMT(for: Date(timeIntervalSince1970: (epoch + now()) / 1000))) / 60)

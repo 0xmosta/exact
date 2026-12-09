@@ -909,7 +909,7 @@ export function placeReporter(params, platform = globalThis) {
 export function timeReporter(params, platform = globalThis) {
   return (elapsed) => {
     if (!(AGENT_ADMITTED && ["", "1"].includes(params.get("agent")))) {
-      return [platform.Date.now() - elapsed, -new platform.Date().getTimezoneOffset()];
+      return [Math.max(0, Math.floor(platform.Date.now() - elapsed)), -new platform.Date().getTimezoneOffset() || 0];
     }
     const epoch = Number(params.get("epoch") ?? Date.UTC(2026, 0, 1));
     if (!Number.isSafeInteger(epoch) || epoch < 0) {

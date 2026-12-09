@@ -90,7 +90,7 @@ fn posix_locale(value: &str) -> String {
 /// host that has not supplied it, answer an unknown date as `0`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WallTime {
-    /// Unix milliseconds at which `performanceNow()` read zero.
+    /// Whole Unix milliseconds at which `performanceNow()` read zero.
     pub epoch_at_zero: f64,
     /// Minutes east of UTC in the viewer's zone (UTC+2 is `120`).
     pub utc_offset: f64,
@@ -429,6 +429,7 @@ impl WallTime {
     pub fn validate(self) -> Result<(), crate::RunnerError> {
         if self.epoch_at_zero.is_finite()
             && self.epoch_at_zero >= 0.0
+            && self.epoch_at_zero.fract() == 0.0
             && self.utc_offset.is_finite()
             && self.utc_offset.abs() <= 18.0 * 60.0
         {
@@ -581,6 +582,41 @@ mod tests {
                 ))
                 .0,
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn wall_time_requires_whole_non_negative_epoch_at_zero() {
+        for epoch_at_zero in [0.0, 1_767_225_600_000.0, 1_796_802_509_476.0] {
+            assert!(
+                WallTime {
+                    epoch_at_zero,
+                    utc_offset: 0.0,
+                }
+                .validate()
+                .is_ok(),
+                "{epoch_at_zero}"
+            );
+        }
+        for epoch_at_zero in [
+            0.25,
+            1_796_802_509_475.9766,
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert!(
+                matches!(
+                    WallTime {
+                        epoch_at_zero,
+                        utc_offset: 0.0,
+                    }
+                    .validate(),
+                    Err(crate::RunnerError::InvalidTime)
+                ),
+                "{epoch_at_zero}"
             );
         }
     }
