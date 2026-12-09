@@ -265,22 +265,20 @@ const openModals = () => {
   return open.sort(inTreeOrder);
 };
 
-function canScrollInDirection(node, oy, ox, rtl, dx, dy) {
+function canScrollAxis(offset, max, rev, delta) {
+  const pos = rev ? -offset : offset;
+  return (rev ? delta < 0 : delta > 0) ? pos > 0 : pos < max - 1;
+}
+
+function canScrollInDirection(node, oy, ox, revX, revY, dx, dy) {
   const canY = (oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1;
   const canX = (ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth + 1;
   if (!canY && !canX) return false;
   if (dx === null || dy === null || (dx === 0 && dy === 0)) return true;
   if (Math.abs(dy) >= Math.abs(dx)) {
-    if (!canY) return false;
-    return dy > 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+    return canY && canScrollAxis(node.scrollTop, node.scrollHeight - node.clientHeight, revY, dy);
   }
-  if (!canX) return false;
-  const maxLeft = node.scrollWidth - node.clientWidth;
-  if (rtl) {
-    const left = Math.abs(node.scrollLeft);
-    return dx < 0 ? left > 0 : left < maxLeft - 1;
-  }
-  return dx > 0 ? node.scrollLeft > 0 : node.scrollLeft < maxLeft - 1;
+  return canX && canScrollAxis(node.scrollLeft, node.scrollWidth - node.clientWidth, revX, dx);
 }
 
 function resolveLockedScrollChain(target, modals) {
@@ -298,7 +296,11 @@ function resolveLockedScrollChain(target, modals) {
       const style = getComputedStyle(node);
       const oy = style.overflowY, ox = style.overflowX;
       if (oy === "auto" || oy === "scroll" || ox === "auto" || ox === "scroll") {
-        chain.push({ node, oy, ox, rtl: style.direction === "rtl" });
+        // Reversed flex axes and RTL start at 0 and scroll into negative offsets; RTL + row-reverse cancel out.
+        const flex = !!style.display?.endsWith("flex");
+        const revX = (style.direction === "rtl") !== (flex && style.flexDirection === "row-reverse");
+        const revY = flex && style.flexDirection === "column-reverse";
+        chain.push({ node, oy, ox, revX, revY });
       }
     }
     node = node.parentElement;
@@ -309,7 +311,7 @@ function resolveLockedScrollChain(target, modals) {
 function hasLiveInnerScroller(chain, dx, dy) {
   if (chain === "range") return true;
   for (const entry of chain) {
-    if (canScrollInDirection(entry.node, entry.oy, entry.ox, entry.rtl, dx, dy)) return true;
+    if (canScrollInDirection(entry.node, entry.oy, entry.ox, entry.revX, entry.revY, dx, dy)) return true;
   }
   return false;
 }

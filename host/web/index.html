@@ -572,12 +572,13 @@
     &[data-exact-scroll-locked] { overflow: hidden !important; overscroll-behavior: none; }
     &[data-exact-scroll-locked] body { padding-right: var(--exact-scroll-gutter, 0px); }
     &[data-exact-scroll-locked] [data-exact-scroll-clip] { clip-path: inset(-100vh -100vw var(--exact-scroll-clip-bottom, 0px) -100vw); }
-    &[data-exact-scroll-locked] [data-scroll="true"]:not([data-scrolldocument="true"], [data-exact-page-scroller]) { overscroll-behavior: contain; }
     & #exact-root { height: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(100vh, max-content); grid-template-rows: minmax(100svh, max-content); }
     & [data-exact-frame] { position: relative !important; max-height: none !important; min-height: auto !important; }
     & [data-exact-frame][navigationKey] { min-height: 100% !important; }
     & :is([data-scrolldocument="true"]:not([data-exact-offpage]), [data-exact-page-scroller]) { overflow: visible !important; height: auto !important; max-height: none !important; min-height: auto !important; }
   }
+  /* Zero specificity so an authored overscroll-behavior class wins (LLP 1115). */
+  :where(html[data-scrolldocument][data-exact-scroll-locked] [data-scroll="true"]:not([data-scrolldocument="true"], [data-exact-page-scroller])) { overscroll-behavior: contain; }
   /* A route turns to the page's scroller, and back, while the page runs, so here `#exact-root` stays the block it is
      on a bounded page: a change of its `display` builds every box under it again. In place of the grid's row, the
      route's frame is at least the viewport tall itself, and the frames around it, in flow, are as tall as it. */
