@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { focusController } from './navigation/focus.js';
 import { placeReporter, timeReporter, launchLocation, shortcutKeyboard } from './navigation/environment.js';
 import { backButton } from './input-glue.js';
-import { viewBox, layoutBoxes, scrollRange } from './agent-input.js';
+import { flowRun, viewBox, layoutBoxes, scrollRange } from './agent-input.js';
 import { faultOperationError } from './agent-parameters.js';
 
 // Like http-body/request-refusal.test.mjs, run the actual glue with host doubles.
@@ -87,7 +87,7 @@ export function fixture(agentMode = true) {
   context.gpuInPlay = () => Boolean(context.gpuLoading || context.exact?.gpu || context.exact?.pendingSurfaces?.length);
   context.gpuLoading = null;
   context.frameSampler = null;
-  vm.runInContext(`let toldOffset = null; const folded = () => false; /* no folded text here (LLP 1007.001) */ const backButton = ${backButton}; const viewBox = ${viewBox}; const layoutBoxes = ${layoutBoxes}; const scrollRange = ${scrollRange}; Object.assign(host, { backButton, viewBox, layoutBoxes, scrollRange });\n` + glueDeclarations(source, ['POST_BOUND', 'followOffset', 'shownValue', 'heldNamed', 'ModuleStopped', 'StageNotLoaded', 'guardedExports', 'stopModule', 'storeName', 'pageEntries']) + '\n' + ['nodeDetail', 'agentInputReady', 'agent', 'agentNow', 'agentReply', 'settleGpu', 'gpuPendingReply', 'agentSettled', 'tagged', 'clock', 'startClock', 'mutate', 'boot', 'restoreStore', 'bootNow', 'reportColors'].map(declaration).join('\n') + '\n' + publicObject, context);
+  vm.runInContext(`let toldOffset = null; const folded = () => false; /* no folded text here (LLP 1007.001) */ const backButton = ${backButton}; const flowRun = ${flowRun}; const viewBox = ${viewBox}; const layoutBoxes = ${layoutBoxes}; const scrollRange = ${scrollRange}; Object.assign(host, { backButton, flowRun, viewBox, layoutBoxes, scrollRange });\n` + glueDeclarations(source, ['POST_BOUND', 'followOffset', 'shownValue', 'heldNamed', 'ModuleStopped', 'StageNotLoaded', 'guardedExports', 'stopModule', 'storeName', 'pageEntries']) + '\n' + ['nodeDetail', 'agentInputReady', 'agent', 'agentNow', 'agentReply', 'settleGpu', 'gpuPendingReply', 'agentSettled', 'tagged', 'clock', 'startClock', 'mutate', 'boot', 'restoreStore', 'bootNow', 'reportColors'].map(declaration).join('\n') + '\n' + publicObject, context);
   context.reportPlace = placeReporter(new URLSearchParams(agentMode ? 'agent=1' : ''), context);
   context.reportTime = timeReporter(new URLSearchParams(agentMode ? 'agent=1' : ''), context);
   return context;

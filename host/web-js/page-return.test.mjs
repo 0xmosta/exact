@@ -1348,3 +1348,53 @@ button "ReplacePush" press=replaceAndPush position="fixed" top=0 left=0 testId="
     expect([engine, await settled()]).toEqual([engine, ['/redirected', 450]]);
   });
 }, 120000);
+
+// A top-only stack keyed by `e.name` (named routes) rebuilds its scroller on Back and Forward; both document-scroll.js
+// and fragment.js match visits via `data-exact-visit` while keeping `navigationKey` for view selection.
+chromeTest('named routes restore document scroll on Back and Forward when the scroller is rebuilt', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+    detail "/detail" render=build activate=idle
+
+component App
+  action open
+    nav = push(nav, path("detail"))
+  action openMid
+    nav = push(nav, "/detail#mid")
+  action back
+    nav = back(nav)
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=top(nav).name navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav).slice(-1) key=e.id
+        column navigationKey=e.name position="absolute" inset=0
+          scroll document flex=1 min-height=0 testId=\`scroll-\${e.name}\`
+            text e.name testId="page"
+            column height=800
+            text "Mid" id="mid"
+            column height=2200
+      button "Open" press=open position="fixed" top=0 right=0 testId="open"
+      button "Mid" press=openMid position="fixed" top=0 left=0 testId="open-mid"
+`;
+  await drive(source, { engines: BOTH, restorations: RESTORATIONS }, async ({ page, engine, restoration, settled, scrolled, press }) => {
+    await scrolled(500);
+    await press('open');
+    await page.waitForURL('**/detail');
+    expect([engine, restoration, await settled()]).toEqual([engine, restoration, ['/detail', 0]]);
+    await scrolled(700);
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/', null, { timeout: 5000 });
+    expect([engine, restoration, await settled()]).toEqual([engine, restoration, ['/', 500]]);
+    await page.goForward();
+    await page.waitForFunction(() => location.pathname === '/detail', null, { timeout: 5000 });
+    expect([engine, restoration, await settled()]).toEqual([engine, restoration, ['/detail', 700]]);
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/', null, { timeout: 5000 });
+    await settled();
+    await press('open-mid');
+    await page.waitForFunction(() => location.pathname + location.hash === '/detail#mid', null, { timeout: 5000 });
+    const midTop = await settled(() => Math.round(document.getElementById('mid')?.getBoundingClientRect().top ?? -999));
+    expect([engine, restoration, Math.abs(midTop) <= 2]).toEqual([engine, restoration, true]);
+  });
+}, 120000);

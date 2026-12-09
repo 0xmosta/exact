@@ -97,8 +97,8 @@ function beneathOf(nav) {
   return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
 }
 /** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
-const visitOf = (el) => {
-  const v = el?.getAttribute("data-exact-visit");
+export const visitOf = (el) => {
+  const v = el?.getAttribute?.("data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
 /** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */

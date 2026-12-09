@@ -496,3 +496,18 @@ test('traversal restores the latest scroll event on both axes while the route is
     return [port.scrollTop, port.scrollLeft];
   })).toEqual([200, 80]);
 }), 30_000);
+
+test('named routes match visit ids via data-exact-visit rather than navigationKey', () => inBrowser(async page => {
+  expect(await page.evaluate(async () => {
+    const fragment = await import('./fragment.js'), root = document.getElementById('root');
+    root.innerHTML = `<main navigationBack="back" navigationKey="detail" data-exact-visit="2">
+      <section navigationKey="home" data-exact-visit="1" style="height:100px;overflow:auto"><div style="height:600px"></div><div id="hit" style="height:20px">Home</div><div style="height:600px"></div></section>
+      <section navigationKey="detail" data-exact-visit="2" style="height:100px;overflow:auto"><div style="height:800px"></div><div id="hit" style="height:20px">Detail</div><div style="height:800px"></div></section>
+    </main>`;
+    const [home, detail] = root.querySelectorAll('section');
+    history.replaceState({ exact: 1, id: 2, url: '/detail#hit' }, '');
+    fragment.arm(root, { top: 2, fragment: 'hit', traversal: false }, { personScrolls: 0 });
+    fragment.scroll(root, 2, 'hit', () => {});
+    return [home.scrollTop, detail.scrollTop >= 790];
+  })).toEqual([0, true]);
+}), 30_000);

@@ -6,9 +6,12 @@ import { loadOnce } from '../load-once.js';
 
 function nodeDetail(id, plan = false) {
   const el = views.get(id);
-  if (!el || !el.isConnected) {
+  const flowed = el && !el.isConnected ? host.flowRun?.(el) : null;
+  if (!el || (!el.isConnected && !flowed)) {
     return { error: `stale node #${id}` };
   }
+  const sample = flowed?.clones[0] ?? null, liveEl = sample ?? flowed?.owner ?? el;
+  const parentOf = (node) => node.parentElement ?? (flowed && node === flowed.top ? flowed.owner : null);
   const node = ask({
     op: "node",
     id,
@@ -46,7 +49,7 @@ function nodeDetail(id, plan = false) {
   const r = exact.gpu?.placementHidden(el) ? new DOMRect() : host.viewBox(el);
   node.space = {
     viewport: rect(r),
-    ...(node.type === "Text" ? { baseline: host.textBaseline(el) } : {}),
+    ...(node.type === "Text" ? { baseline: host.textBaseline(sample ?? el) } : {}),
     local: {
       w: r2(el.clientWidth),
       h: r2(el.clientHeight)
@@ -55,7 +58,7 @@ function nodeDetail(id, plan = false) {
   };
   const scroll = [], clip = [];
   let clipped = r.width === 0 || r.height === 0;
-  for (let a = el.parentElement; a; a = a.parentElement) {
+  for (let a = parentOf(el); a; a = parentOf(a)) {
     const aid = idOf(a);
     if (aid == null) {
       continue;
@@ -94,8 +97,10 @@ function nodeDetail(id, plan = false) {
   node.scroll = scroll;
   node.clip = clip;
   node.visible = {
-    hidden: el.checkVisibility ? !el.checkVisibility({ visibilityProperty: true }) : false,
-    inert: !!inertAncestor(el),
+    hidden: flowed
+      ? (flowed.clones.length ? !flowed.clones.some((c) => c.checkVisibility ? c.checkVisibility({ visibilityProperty: true }) : true) : (flowed.owner.checkVisibility ? !flowed.owner.checkVisibility({ visibilityProperty: true }) : false))
+      : (el.checkVisibility ? !el.checkVisibility({ visibilityProperty: true }) : false),
+    inert: !!inertAncestor(liveEl),
     inViewport: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight,
     clipped
   };
@@ -109,7 +114,7 @@ function nodeDetail(id, plan = false) {
       ...!found ? { reason: source === "symbol:sf/" || source === "symbol:" ? "empty" : source.startsWith("symbol:sf/") ? "platform" : "role" } : {}
     };
   }
-  const cs = getComputedStyle(el);
+  const cs = getComputedStyle(liveEl);
   node.browser = Object.fromEntries(Object.entries(INHERITED_CSS).map(([row, prop]) => [row, cs.getPropertyValue(prop)]));
   const pressed = globalThis.exact?.pressShown?.(el);
   if (pressed) {
@@ -121,7 +126,7 @@ function nodeDetail(id, plan = false) {
     node.flow = flow;
     node.flow_shapes = flow.shapes;
   }
-  if (el.getClientRects().length > 1) {
+  if (el.isConnected && el.getClientRects().length > 1) {
     node.column_fragments = [...el.getClientRects()].map(rect);
   }
   // a box a multi-column flow fragments, one rect per column (LLP 1093 D12)
@@ -258,7 +263,7 @@ export function agentInputReady() {
     return Promise.resolve();
   }
   return loadOnce(host, "agentInputLoading", () => loadAfterPaint("./agent-input.js", "agentInput").then((helpers) => {
-    ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, typeRefusal: host.typeRefusal, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
+    ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, flowRun: host.flowRun, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, typeRefusal: host.typeRefusal, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
     helpers.watchGlides?.();
     // a scroller gliding on its own holds `clock settle` (agent-input.js)
   }));

@@ -187,11 +187,47 @@ function clear(el, middle) {
 // touch. A paragraph's inline runs are not `data-exact-text`; only the paragraph is.
 const folded = el => { const d = getComputedStyle(el).display; return d === "contents" || d === "inline" && el.hasAttribute("data-exact-text"); };
 
+/** Connected painted clones and owning flowed paragraph for a detached inline run, or null if stale. */
+export function flowRun(el) {
+  if (!el || el.isConnected !== false || typeof document?.querySelectorAll !== "function") return null;
+  let top = el;
+  while (top.parentElement) top = top.parentElement;
+  const clones = [];
+  for (const node of document.querySelectorAll("[data-flow-fragment] *")) {
+    if (node.exactFlowOriginal === el) clones.push(node);
+  }
+  if (clones.length) {
+    const owner = clones[0].closest("[data-flow-fragment]")?.parentElement ?? null;
+    if (owner?.isConnected) return { owner, top, clones };
+  }
+  for (const para of document.querySelectorAll("[data-exact-text]")) {
+    if (!para.isConnected || !para.querySelector(":scope > [data-flow-fragment]")) continue;
+    const originals = para.exactFlowOriginals ?? para.$flow?.kids;
+    if (originals?.includes(top)) return { owner: para, top, clones };
+  }
+  return null;
+}
+
 // A view's box as the agent reports it. A folded text has no block box of its own: its box is the anonymous block its
 // text is, as a style-less block child's was — its line boxes along the main axis, and its box's content box across
 // when the box stretches its items (a block, or a flex or grid box that stretches). A Back control its route's bar
 // stands for (index.html) is where that bar's Back is, so a tap that names it presses that Back, as a person does.
 export function viewBox(el) {
+  if (el.isConnected === false) {
+    const flow = flowRun(el);
+    if (!flow?.clones.length) return new DOMRect(0, 0, 0, 0);
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const clone of flow.clones) {
+      for (const rect of clone.getClientRects()) {
+        if (!rect.width && !rect.height) continue;
+        if (rect.left < left) left = rect.left;
+        if (rect.top < top) top = rect.top;
+        if (rect.right > right) right = rect.right;
+        if (rect.bottom > bottom) bottom = rect.bottom;
+      }
+    }
+    return left < Infinity ? new DOMRect(left, top, right - left, bottom - top) : new DOMRect(0, 0, 0, 0);
+  }
   const back = backButton(el, false);
   if (back) return back.getBoundingClientRect();
   if (!folded(el)) return el.getBoundingClientRect();
@@ -240,7 +276,7 @@ export function layoutBoxes(views, gpu) {
   const r2 = (x) => Math.round(x * 100) / 100;
   const nodes = [];
   for (const [id, el] of [...views].sort((a, b) => a[0] - b[0])) {
-    if (!el.isConnected) continue;
+    if (!el.isConnected && !flowRun(el)) continue;
     const r = gpu?.placementHidden(el) ? new DOMRect() : viewBox(el);
     const n = { id, x: r2(r.x), y: r2(r.y), w: r2(r.width), h: r2(r.height) };
     if (el instanceof HTMLIFrameElement) {
@@ -380,5 +416,5 @@ export async function glidesSettled(budget) {
     budget.ms = Math.max(0, budget.ms - (performance.now() - started));
   }
 }
-export const agentInput = { backButton, guestOutline, guestTap, guestType, reveal, viewBox, textBaseline, layoutBoxes, scrollRange, selectAll, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen };
+export const agentInput = { backButton, guestOutline, guestTap, guestType, reveal, flowRun, viewBox, textBaseline, layoutBoxes, scrollRange, selectAll, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen };
 if (globalThis.exact) Object.assign(globalThis.exact, { agentInput });

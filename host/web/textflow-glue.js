@@ -425,6 +425,7 @@ export function createTextFlow({ views, request, advance, present, admitTimers =
     s.el.style.position = s.position;
     s.el.style.contain = s.contain;
     s.el.style.height = s.height;
+    delete s.el.exactFlowOriginals;
     s.rendered = false;
     s.last = [];
   }
@@ -698,6 +699,7 @@ export function createTextFlow({ views, request, advance, present, admitTimers =
       // a static paragraph's authored insets.
       s.el.style.contain = 'layout';
       s.height = s.el.style.height;
+      s.el.exactFlowOriginals = s.original;
       s.rendered = true;
     }
     for (const change of diff.updates) {

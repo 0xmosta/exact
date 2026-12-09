@@ -1,7 +1,8 @@
 import { hostFixtureFile as readFileSync } from './tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
 
-import { layoutBoxes, agentInput, viewBox } from './agent-input.js';
+import { layoutBoxes, agentInput, viewBox, flowRun } from './agent-input.js';
+import { fixture } from './glue-fixture.mjs';
 
 // The wasm host loads the agent's helpers as `agentInput` and binds each by name (glue.js `agentInputReady`): a name
 // it binds that `agentInput` lacks is undefined at the first call, as `scrollRange` once was in every `layout <target>`.
@@ -53,5 +54,48 @@ test('a folded text\'s box is empty, never of negative size, when its parent\'s 
     }
   } finally {
     Object.assign(globalThis, { getComputedStyle: saved.style, document: saved.doc, DOMRect: saved.rect });
+  }
+});
+
+test('wasm nodeDetail and layoutBoxes inspect detached flowed inline runs and still reject genuinely stale nodes', () => {
+  const f = fixture();
+  const rect1 = { x: 64, y: 12, left: 64, top: 12, right: 140, bottom: 30, width: 76, height: 18 };
+  const rect2 = { x: 10, y: 32, left: 10, top: 32, right: 90, bottom: 50, width: 80, height: 18 };
+  const detached = { isConnected: false, localName: 'span', dataset: {}, clientWidth: 0, clientHeight: 0, parentElement: null, hasAttribute: () => false, getClientRects: () => [] };
+  const stale = { isConnected: false, localName: 'span', dataset: {}, clientWidth: 0, clientHeight: 0, parentElement: null, hasAttribute: () => false, getClientRects: () => [] };
+  const owner = { isConnected: true, localName: 'span', dataset: {}, parentElement: null, exactFlowOriginals: [detached], querySelector: sel => sel === ':scope > [data-flow-fragment]' ? fragment : null, checkVisibility: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, right: 300, bottom: 200 }) };
+  const fragment = { parentElement: owner };
+  const clone1 = { exactFlowOriginal: detached, closest: () => fragment, getClientRects: () => [rect1], checkVisibility: () => true };
+  const clone2 = { exactFlowOriginal: detached, closest: () => fragment, getClientRects: () => [rect2], checkVisibility: () => true };
+  f.DOMRect = class { constructor(x = 0, y = 0, width = 0, height = 0) { Object.assign(this, { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height }); } };
+  f.document.querySelectorAll = sel => sel === '[data-flow-fragment] *' ? [clone1, clone2] : sel === '[data-exact-text]' ? [owner] : [];
+  f.INHERITED_CSS = { font_size: 'font-size' };
+  f.getComputedStyle = el => el === clone1
+    ? { overflowX: 'visible', overflowY: 'visible', clipPath: 'none', getPropertyValue: p => (p === 'font-size' ? '15px' : '') }
+    : { overflowX: 'visible', overflowY: 'visible', clipPath: 'none', getPropertyValue: () => '' };
+  f.textBaseline = el => (el === clone1 ? 26 : undefined);
+  f.views.set(2, owner);
+  f.views.set(3, detached);
+  f.views.set(4, stale);
+
+  const detail = f.nodeDetail(3);
+  expect(detail.error).toBeUndefined();
+  expect(detail.space.viewport).toEqual({ x: 10, y: 12, w: 130, h: 38 });
+  expect(detail.space.baseline).toBe(26);
+  expect(detail.visible).toEqual({ hidden: false, inert: false, inViewport: true, clipped: false });
+  expect(detail.browser.font_size).toBe('15px');
+  expect(f.nodeDetail(4)).toEqual({ error: 'stale node #4' });
+
+  const saved = { doc: globalThis.document, rect: globalThis.DOMRect };
+  globalThis.DOMRect = f.DOMRect;
+  globalThis.document = f.document;
+  try {
+    expect(flowRun(detached)).toEqual({ owner, top: detached, clones: [clone1, clone2] });
+    expect(flowRun(stale)).toBe(null);
+    const box = viewBox(detached);
+    expect([box.x, box.y, box.width, box.height]).toEqual([10, 12, 130, 38]);
+  } finally {
+    globalThis.document = saved.doc;
+    globalThis.DOMRect = saved.rect;
   }
 });

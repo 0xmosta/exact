@@ -1,5 +1,5 @@
 // @ref LLP 1048.003 D4 — the page's scroller and the places it takes between routes.
-import { NAV_ROOTS, viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
+import { NAV_ROOTS, viewParent, visitOf, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
 import { Fit } from './document.js';
 import { Hooks } from './tree.js';
 import { onMount, onEnd } from './rt.js';
@@ -176,10 +176,18 @@ const Places = {
 const manual = e => e.dataset?.scrollrestoration === "manual";
 /** The page's navigation root, or null where it has none. */
 const navigationRoot = () => (NAV_ROOTS ? document.querySelector?.("#exact-root [navigationBack]") ?? null : null);
-/** The `navigationKey` of the route that holds `e`. A page with no navigation root is the route of the visit on top,
+/** The router visit id (`data-exact-visit`) of `el`, falling back to `navigationKey` when unvisited. */
+const visitKey = el => {
+  const v = visitOf(el);
+  return v != null ? String(v) : el?.getAttribute?.("navigationKey") ?? null;
+};
+/** The visit id of the route that holds `e`. A page with no navigation root is the route of the visit on top,
  * as a website's page is the route of its location (LLP 1153 D5), and so takes the places a route does; null outside
  * every route of a page that has a root. */
-const routeOf = e => e.closest?.("[navigationKey]")?.getAttribute("navigationKey") ?? (navigationRoot() ? null : Top);
+const routeOf = e => {
+  const r = e.closest?.("[navigationKey]");
+  return r ? visitKey(r) : navigationRoot() ? null : Top;
+};
 const Scrolling = new Set();
 const hidden = e => {
   for (let a = e; a; a = a.parentElement) {
@@ -214,7 +222,7 @@ const dispatchDocScroll = (prop, ending) => ev => {
 // window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
 const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
 export function markDocument() {
-  if (Launched === undefined) { const root = navigationRoot(); Launched = root ? root.getAttribute("navigationKey") : Top; }
+  if (Launched === undefined) { const root = navigationRoot(); Launched = root ? visitKey(root) : Top; }
   // `<html>` is served marked where the page rendered ahead scrolls the document. Once no row of that page waits to
   // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
   // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so

@@ -1167,9 +1167,27 @@ component FlowAgent
       return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
     } });
     browser = await open({ host: 'web', url: server.url.href, size: [420, 900] });
-    // The runs are off the page once the flow paints its fragments, which it loads after first paint.
     const flowed = () => browser.carrier.evaluate('!!document.querySelector(\'[data-testid="prose"] > [data-flow-fragment]\') && !document.querySelector(\'[data-testid="run-a"]\')?.isConnected');
-    for (let at = Date.now(); !await flowed(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() - at > 20000) throw new Error('the paragraph was never flowed');
+    // The first layout read awaits `exact.flowSettle()` and inspects detached flowed inline runs without stale errors.
+    const initialTree = await browser.tree();
+    const proseId = initialTree.nodes.find((n) => n.props.testId === 'prose').id;
+    const runAId = initialTree.nodes.find((n) => n.props.testId === 'run-a').id;
+    const runBId = initialTree.nodes.find((n) => n.props.testId === 'run-b').id;
+    expect(await flowed()).toBe(true);
+    const runALayout = await browser.layout(runAId);
+    expect(runALayout.error).toBeUndefined();
+    expect(runALayout.node.id).toBe(runAId);
+    expect(runALayout.node.parent).toBe(proseId);
+    expect(runALayout.node.space.viewport.w).toBeGreaterThan(0);
+    expect(runALayout.node.space.viewport.h).toBeGreaterThan(0);
+    expect(runALayout.node.space.baseline).toBeGreaterThan(0);
+    expect(runALayout.node.visible).toEqual({ hidden: false, inert: false, inViewport: true, clipped: false });
+    expect(runALayout.node.browser.font_size).toMatch(/px$/);
+    const batchRuns = await browser.carrier.evaluate('exact.agentSettled({ op: "layout", targets: ["run-a", "run-b"] })');
+    expect(batchRuns.details.map((d) => [d.id, d.error ?? null, d.space.viewport.w > 0, d.visible.hidden])).toEqual([
+      [runAId, null, true, false],
+      [runBId, null, true, false],
+    ]);
     const runs = async () => {
       const { nodes } = await browser.tree();
       return ['run-a', 'run-b'].map((id) => nodes.find((n) => n.props.testId === id)).map((n) => [!!n.inactive, !!n.hidden]);

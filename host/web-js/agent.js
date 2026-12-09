@@ -83,7 +83,7 @@ function dropStreams(prefix) {
 }
 import { inertAncestor, displayMode, rootFullscreen, environment, navigation, openPopover, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
-import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
+import { guestOutline, guestTap, guestType, flowRun, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
 
 // A zoomable scroller's zoom and range (zoom.js, LLP 1057.001.000 §6).
@@ -324,25 +324,28 @@ export function install(exact, { passive = false } = {}) {
   const r2 = x => Math.round(x * 100) / 100;
   const nodeDetail = nid => {
     const el = views.get(nid);
-    if (!el || !el.isConnected) return { error: `stale node #${nid} (incarnation 1)` };
-    const own = declared(el), cs = getComputedStyle(el), style = {};
+    const flow = el && !el.isConnected ? flowRun(el) : null;
+    if (!el || (!el.isConnected && !flow)) return { error: `stale node #${nid} (incarnation 1)` };
+    const sample = flow?.clones[0] ?? null, liveEl = sample ?? flow?.owner ?? el;
+    const parentOf = node => node.parentElement ?? (flow && node === flow.top ? flow.owner : null);
+    const own = declared(el), cs = getComputedStyle(liveEl), style = {};
     // A row naming a token that varies by an app axis says which (modes.js, LLP 1121 D7).
     // `value` is the resolved value (a box's used width, say); `computed`,
     // where the browser has a typed computed style, the value before layout
     // (an svg's written width, though flex shrinks it), as the runner's are.
-    const typed = el.computedStyleMap?.();
+    const typed = liveEl.computedStyleMap?.();
     const computedOf = p => { try { return typed?.get(p)?.toString(); } catch { return undefined; } };
     for (const [p, text] of own) if (!p.startsWith('--') || SPELLED[p]) { const token = exact.modes?.token(el, p, text), computed = computedOf(p); style[rowOf(p)] = { value: cs.getPropertyValue(p), ...(computed !== undefined ? { computed } : {}), ...(token ? { token } : {}), source: el.$css?.[p] !== undefined || el.$lowered?.includes(p) ? 'dynamic' : 'authored' }; }
     for (const [row, prop] of Object.entries(INHERITED)) {
       if (own.has(prop)) continue;
       let from = null;
-      for (let a = el.parentElement; a && a.id !== 'exact-root'; a = a.parentElement) if (a.style.getPropertyValue(prop) || declared(a).has(prop)) { from = id(a); break; }
+      for (let a = parentOf(el); a && a.id !== 'exact-root'; a = parentOf(a)) if (a.style.getPropertyValue(prop) || declared(a).has(prop)) { from = id(a); break; }
       style[row] = { value: cs.getPropertyValue(prop), ...(from != null ? { source: 'inherited', from } : { source: 'initial' }) };
     }
     const r = viewBox(el), rect = b => ({ x: r2(b.x), y: r2(b.y), w: r2(b.width), h: r2(b.height) });
     const scroll = [], clip = [];
     let clipped = r.width === 0 || r.height === 0, parent = null;
-    for (let a = el.parentElement; a && a.id !== 'exact-root'; a = a.parentElement) {
+    for (let a = parentOf(el); a && a.id !== 'exact-root'; a = parentOf(a)) {
       const aid = id(a);
       if (aid == null) continue;
       parent ??= aid;
@@ -357,17 +360,20 @@ export function install(exact, { passive = false } = {}) {
     const page = scrollRange(document.scrollingElement ?? document.documentElement);
     if (scrollX || scrollY || page.rx || page.ry) scroll.unshift({ viewport: true, sx: r2(scrollX), sy: r2(scrollY), ...page });
     const n = record(el, 0);
+    const hidden = flow
+      ? (flow.clones.length ? !flow.clones.some(c => c.checkVisibility ? c.checkVisibility({ visibilityProperty: true }) : true) : (flow.owner.checkVisibility ? !flow.owner.checkVisibility({ visibilityProperty: true }) : false))
+      : (el.checkVisibility ? !el.checkVisibility({ visibilityProperty: true }) : false);
     return {
       ...tags(), id: nid, type: n.type, parent, props: n.props, style,
       // What a pressed paint shows (it is on the page's images: the computed opacity and background are the base).
       ...(globalThis.exact?.pressShown?.(el) ? { press_shown: exact.pressShown(el) } : {}),
       // A development build names the element's plan node (emit.rs `data-site`).
       ...(el.dataset?.site != null ? { site: Number(el.dataset.site) } : {}),
-      space: { viewport: rect(r), ...(n.type === 'Text' ? { baseline: textBaseline(el) } : {}), local: { w: r2(el.clientWidth), h: r2(el.clientHeight) }, capture: { scale: devicePixelRatio } },
+      space: { viewport: rect(r), ...(n.type === 'Text' ? { baseline: textBaseline(sample ?? el) } : {}), local: { w: r2(el.clientWidth), h: r2(el.clientHeight) }, capture: { scale: devicePixelRatio } },
       // A box a multi-column flow fragments: one rect per column (LLP 1093 D12).
-      ...(el.getClientRects().length > 1 ? { column_fragments: [...el.getClientRects()].map(rect) } : {}),
+      ...(el.isConnected && el.getClientRects().length > 1 ? { column_fragments: [...el.getClientRects()].map(rect) } : {}),
       scroll, clip,
-      visible: { hidden: el.checkVisibility ? !el.checkVisibility({ visibilityProperty: true }) : false, inert: !!inertAncestor(el), inViewport: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight, clipped },
+      visible: { hidden, inert: !!inertAncestor(liveEl), inViewport: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight, clipped },
       native: { element: el.localName, ...(el.hasAttribute('data-symbol-source') ? { symbol: {
         source: el.dataset.symbolSource, name: el.dataset.symbolSource.slice(el.dataset.symbolSource.startsWith('symbol:sf/') ? 10 : 7), found: !!el.dataset.symbolPath || el.hasAttribute('data-symbol-file'),
         ...(!el.dataset.symbolPath && !el.hasAttribute('data-symbol-file') ? { reason: el.dataset.symbolSource === 'symbol:sf/' || el.dataset.symbolSource === 'symbol:' ? 'empty' : el.dataset.symbolSource.startsWith('symbol:sf/') ? 'platform' : 'role' } : {}),
@@ -440,6 +446,7 @@ export function install(exact, { passive = false } = {}) {
       if (!PASSIVE.has(req.op) || req.reveal || req.picture || req.frames || req.streams || req.hatches) return { error: `unsupported: ${req.op} is not a read of a page a person has open` };
     } else {
       await pieces();
+      await exact.flowSettle?.();
       const beforeGpu = await settleGpu();
       if (beforeGpu.length) return gpuPendingReply(req, beforeGpu);
       // A read presents this clock without standing in for a commit hook.

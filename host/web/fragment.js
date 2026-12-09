@@ -7,6 +7,8 @@
 // which runs the runner's `scrollToFragment`. `arm` comes with the router change that asks for a scroll, `scroll` once
 // the data has settled, and `cancel` with the app's own `scrollIntoView`, which wins.
 
+import { visitOf } from "./navigation.js";
+
 let armed = null, held = null, navigation;
 // Where each history entry (navigation.js's `exact`) left the scrollers it moved: what Back or Forward between two
 // fragments of one visit puts back, as the browser restores a traversed entry's scroll position. Weak references
@@ -26,14 +28,22 @@ addEventListener("scroll", e => {
   kept.get(at).set(reference(el), [el.scrollTop, el.scrollLeft]);
 }, { capture: true, passive: true });
 
-/** The route of `visit`: the element keyed by it that is not a navigation root, whose key is its top's. A page with no
- * navigation root is the route of the visit on top, the only one its runtime asks for, as a website's page is the
- * route of its location. */
+/** The route of `visit`: the element bound to `visit` by `data-exact-visit`, falling back to an unvisited element
+ * keyed by it that is not a navigation root. A page with no navigation root is the route of the visit on top, the
+ * only one its runtime asks for, as a website's page is the route of its location. */
 function route(root, visit) {
+  const want = String(visit);
+  let fallback = null;
   for (const el of root?.querySelectorAll("[navigationKey]") ?? []) {
-    if (el.getAttribute("navigationKey") === String(visit) && !el.hasAttribute("navigationBack") && !el.hasAttribute("data-exiting")) return el;
+    if (el.hasAttribute("navigationBack") || el.hasAttribute("data-exiting")) continue;
+    const v = visitOf(el);
+    if (v != null) {
+      if (String(v) === want) return el;
+    } else if (!fallback && el.getAttribute("navigationKey") === want) {
+      fallback = el;
+    }
   }
-  return root?.querySelector("[navigationBack]") ? null : root;
+  return fallback ?? (root?.querySelector("[navigationBack]") ? null : root);
 }
 const scrolls = el => el && (el.scrollTop || el.scrollLeft || el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
 /** Every element in the route that scrolls or is scrolled. */
