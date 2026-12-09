@@ -110,10 +110,14 @@ final class Canvas2DHost: Canvas2DEnv {
         self.replay = replay
     }
     /// Replays dispatched and not yet shown (`loadingCount`); each one's end,
-    /// shown or dropped, tells `onReplayEnded`.
-    private var pending = 0 { didSet { if pending < oldValue { onReplayEnded?() } } }
+    /// shown or dropped, tells `onReplayEnded` whether it installed pixels.
+    private var pending = 0
     /// A replay ended: what the session counts as outstanding may have cleared.
-    var onReplayEnded: (() -> Void)?
+    var onReplayEnded: ((Bool) -> Void)?
+    private func finishReplay(showed: Bool) {
+        pending -= 1
+        onReplayEnded?(showed)
+    }
     /// Each canvas's latest arrival, and the newest one shown: an older
     /// replay's pixels are never shown over a newer one's.
     private var sequence: [UInt32: Int] = [:]
@@ -378,7 +382,7 @@ final class Canvas2DHost: Canvas2DEnv {
             if !still { self.onHeld?(id, false) }
         }
         guard !cancelled else {
-            DispatchQueue.main.async { [weak self] in self?.pending -= 1 }
+            DispatchQueue.main.async { [weak self] in self?.finishReplay(showed: false) }
             return
         }
         if job.fresh {
@@ -389,7 +393,7 @@ final class Canvas2DHost: Canvas2DEnv {
             kept[id] = Canvas2DKept(t)
         }
         guard let k = kept[id], k.tracker.lifetime == job.lifetime, k.tracker.generation == job.generation else {
-            DispatchQueue.main.async { [weak self] in self?.pending -= 1 }
+            DispatchQueue.main.async { [weak self] in self?.finishReplay(showed: false) }
             return
         }
         defer { if job.drawing > 0 { completed[id] = job.drawing } }
@@ -448,7 +452,8 @@ final class Canvas2DHost: Canvas2DEnv {
             let (drawn, missed) = Canvas2DSnapshot.taken([env, gpuEnv])
             land { [weak self] in
                 guard let self else { return }
-                self.pending -= 1
+                var showed = false
+                defer { self.finishReplay(showed: showed) }
                 guard job.seq > self.resetSeq else { return }
                 self.drew(drawn, missed: missed)
                 for _ in 0..<unreadable { self.errors.append("canvas \(id): unreadable list") }
@@ -458,6 +463,7 @@ final class Canvas2DHost: Canvas2DEnv {
                 layer.contents = contents
                 self.recorders[id]?.hide()
                 Canvas2DStats.shown(gpu: surface != nil, recorded: false, ms: ms)
+                showed = true
             }
             return
         }
@@ -507,7 +513,8 @@ final class Canvas2DHost: Canvas2DEnv {
         withExtendedLifetime(env) {}
         land { [weak self] in
             guard let self else { return }
-            self.pending -= 1
+            var showed = false
+            defer { self.finishReplay(showed: showed) }
             guard job.seq > self.resetSeq else { return }
             self.drew(drawn, missed: missed)
             for _ in 0..<unreadable { self.errors.append("canvas \(id): unreadable list") }
@@ -524,6 +531,7 @@ final class Canvas2DHost: Canvas2DEnv {
             } else {
                 self.recorders[id]?.hide()
             }
+            showed = true
         }
     }
 

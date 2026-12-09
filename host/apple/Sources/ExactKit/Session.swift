@@ -346,7 +346,7 @@ public final class ExactSession {
     package internal(set) var openedAtStartLocation = false
     var seenNavigationEntries: Set<UInt64>?
     /// When work last ended (`workEnded`), on the `CACurrentMediaTime` clock: a metric's ledger read is no earlier (`ExactLaunch.readLedger`).
-    var workEndedAt = 0.0
+    var workEndedAt = 0.0, activeApply: UInt64? = nil, nextApply: UInt64 = 0
     var pendingLaunchLocations: [String] = []
     package var openPanel: ((_ location: String, _ window: String) -> Void)?
     /// A link’s target window (LLP 1030.004 D1). Settings uses `resume` to reopen at its last location.
@@ -566,7 +566,7 @@ public final class ExactSession {
         // handles this session decodes and backs at the display's scale (D4).
         presenter.canvas2d.textEngine = { [weak self] in self?.text }
         presenter.canvas2d.assetBytes = { [weak app] in app?.assetBytes($0) }
-        presenter.canvas2d.onReplayEnded = { [weak self] in self?.workEnded() }
+        presenter.canvas2d.onReplayEnded = { [weak self] showed in self?.workEnded(changedScreen: showed) }
         #if canImport(UIKit)
         let scale = presenter.viewport.traitCollection.displayScale
         #else
@@ -734,7 +734,7 @@ public final class ExactSession {
     static func drainAll() { for weak in live.values { weak.session?.drainForRead() } }
 
     /// Work that every session counts ended: the last SVG picture in flight (`hostOutstanding`).
-    package static func workEndedEverywhere() { for weak in live.values { weak.session?.workEnded() } }
+    package static func workEndedEverywhere(changedScreen: Bool = false) { for weak in live.values { weak.session?.workEnded(changedScreen: changedScreen) } }
 
     private func wire() {
         runtime.topLayer = { [weak self] in self?.presenter.openTopLayer ?? ([], nil, nil) }
@@ -1178,7 +1178,7 @@ public final class ExactSession {
         let outermost = !applying
         // After the batch's own accounting below, which a later defer runs first
         defer { if outermost { advanceIfDue(); rasters?.readmitPictures() } }
-        applying = true
+        let applyToken = outermost ? beginApply() : nil; defer { if let applyToken { activeApply = applyToken.saved } }; applying = true
         // What applying it cost, with its transactions, for the next sampled frame (LLP 1079 D3), told to the sampler there was when it began while the session keeps it: a recording the batch starts makes a new one, and one it stops lets a production bake's go.
         let timed = sampler, began = CACurrentMediaTime()
         defer { if let timed, timed === sampler { timed.batch(batch.seq, ms: outermost ? (CACurrentMediaTime() - began) * 1000 : 0) }; reportAlerts(batch); logJournal(batch.journal); relayStore(batch) }
@@ -1265,7 +1265,7 @@ public final class ExactSession {
                 }
             }
             ExactLaunch.shared.applied(self, batch, orientationChanged: orientationChanged)
-            workEnded()
+            workEnded(apply: applyToken?.apply)
             if !batch.refused && batch.error == nil { keyboardGeometry.retryPendingCommit(in: self) }
             #if os(macOS)
             regions.flush()
