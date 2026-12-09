@@ -65,7 +65,8 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
         if let Err(e) = crate::entry::decode_source_answer(runner.plan(), row.ty, answer) {
             return error(&format!("answer source {source}: {e}"));
         }
-        if let Err(e) = table.answer_source(&source, answer.clone()) {
+        let page_bytes = page_fault_bytes(&value["faults"]);
+        if let Err(e) = table.answer_source_extra(&source, answer.clone(), page_bytes) {
             return error(&e);
         }
         runner.supersede_source(&source);
@@ -87,7 +88,8 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
                 _ => return error("fail source: `times` is a positive integer"),
             },
         };
-        if let Err(e) = table.arm_source(&source, message, times) {
+        let page_bytes = page_fault_bytes(&value["faults"]);
+        if let Err(e) = table.arm_source_extra(&source, message, times, page_bytes) {
             return error(&e);
         }
     } else if let Some(source) = field_str(request, "passSource") {
@@ -145,8 +147,23 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
                 "pass fetch \"{prefix}\": no fault was armed for it"
             ));
         }
+    } else if after_member(request, "bytes").is_some() {
+        return format!(
+            "{{\"faultBytes\":{},\"hasPayload\":{}}}",
+            table.table_bytes(),
+            table.has_payload()
+        );
     }
     format!("{{\"faults\":{}}}", runner.faults_json())
+}
+
+fn page_fault_bytes(faults: &serde_json::Value) -> usize {
+    match faults.get("pageBytes") {
+        None | Some(serde_json::Value::Null) => 0,
+        Some(v) => v
+            .as_u64()
+            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX)),
+    }
 }
 
 /// Handle an immediate stream fault before the host's read-only agent operations.

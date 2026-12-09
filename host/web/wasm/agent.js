@@ -644,7 +644,10 @@ function agentReply(request) {
             return { error: "hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host" };
           }
           if ("failSource" in faults || "passSource" in faults || "answerSource" in faults) {
-            const reply = ask(request);
+            const pageBytes = ("failSource" in faults || "answerSource" in faults)
+              ? ((host.faults ?? globalThis.exact?.faults)?.pageFaultBytes?.() ?? 0)
+              : 0;
+            const reply = ask(pageBytes ? { ...request, faults: { ...faults, pageBytes } } : request);
             if ("answerSource" in faults && reply?.error == null) {
               const due = typeof reply.clock === "number" ? reply.clock : host.agentClock;
               host.flowDue = host.flowDue == null ? due : Math.min(host.flowDue, due);
@@ -652,7 +655,15 @@ function agentReply(request) {
             }
             return tagged(reply);
           }
-          return loadAfterPaint("./faults.js", "faults").then((m) => tagged(m.faultOp(faults)));
+          return loadAfterPaint("./faults.js", "faults").then((m) => {
+            host.faults = m;
+            const arming = "fail" in faults || "answer" in faults || "answerStream" in faults;
+            const runner = arming ? ask({ op: "prefer", faults: { bytes: true } }) : null;
+            const extra = typeof runner?.faultBytes === "number"
+              ? { extraBytes: runner.faultBytes, extraHasPayload: !!runner.hasPayload, excludeSource: true }
+              : { excludeSource: true };
+            return tagged(m.faultOp(faults, extra));
+          });
         }
         /* LLP 1103 D3: a fetch fault, a form of `prefer` */
         if (request.op === "midi" || request.midi) {

@@ -684,3 +684,96 @@ fn compositionstart_and_compositionend_dispatch_through_web_abi() {
         .find_map(|op| op["set"]["text"].as_str());
     assert_eq!(log_text, Some("[s:seed][e:seed日]"));
 }
+
+#[test]
+fn wasm_mid_drive_fault_arming_reports_bytes_and_enforces_combined_64kib_bound() {
+    crate::link::link_for_tests();
+    let plan = contract::compile(
+        "component App\n  resource feed = feed() as shape string\n  view\n    text feed\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_links(crate::HostLinks::ALL);
+    bridge.launch_facts.faults = Some(String::new());
+    let len = bridge.boot(&plan, Data, 400., 400., "/");
+    assert_eq!(output(&bridge, len)["error"], Json::Null);
+
+    let ask = |bridge: &mut Bridge<Data>, q: &str| -> Json {
+        let n = bridge.input_write(q.as_bytes());
+        let out = bridge.agent(n);
+        output(bridge, out)
+    };
+
+    // Empty runner table reports 0 bytes and no payload.
+    let empty = ask(&mut bridge, r#"{"op":"prefer","faults":{"bytes":true}}"#);
+    assert_eq!(empty["faultBytes"], 0);
+    assert_eq!(empty["hasPayload"], false);
+
+    // Arming `answerSource` with `pageBytes` exceeding 64 KiB combined is refused without mutating.
+    let val = "a".repeat(20_000);
+    let over = ask(
+        &mut bridge,
+        &format!(
+            r#"{{"op":"prefer","faults":{{"answerSource":"feed","value":"{val}","pageBytes":50000}}}}"#
+        ),
+    );
+    assert_eq!(over["error"], "answer fetch: launch fixtures exceed 64 KiB");
+    assert_eq!(
+        ask(&mut bridge, r#"{"op":"prefer","faults":{"bytes":true}}"#)["faultBytes"],
+        0
+    );
+
+    // Fitting within 64 KiB combined succeeds and reports exact `faultBytes` + `hasPayload`.
+    let fit = ask(
+        &mut bridge,
+        &format!(
+            r#"{{"op":"prefer","faults":{{"answerSource":"feed","value":"{val}","pageBytes":40000}}}}"#
+        ),
+    );
+    assert_eq!(fit["error"], Json::Null, "{fit}");
+    let reported = ask(&mut bridge, r#"{"op":"prefer","faults":{"bytes":true}}"#);
+    let bytes = reported["faultBytes"].as_u64().unwrap() as usize;
+    assert!(bytes > 20_000 && bytes < 21_000, "{reported}");
+    assert_eq!(reported["hasPayload"], true);
+    assert_eq!(
+        bytes,
+        bridge
+            .host
+            .as_ref()
+            .unwrap()
+            .runner()
+            .faults()
+            .table_bytes()
+    );
+
+    // Exact boundary check on `failSource` (including a message containing `"bytes":true`).
+    let msg = r#"err \"bytes\":true"#;
+    let probe = ask(
+        &mut bridge,
+        &format!(r#"{{"op":"prefer","faults":{{"failSource":"feed","message":"{msg}"}}}}"#),
+    );
+    assert_eq!(probe["error"], Json::Null, "{probe}");
+    let fail_bytes = ask(&mut bridge, r#"{"op":"prefer","faults":{"bytes":true}}"#)["faultBytes"]
+        .as_u64()
+        .unwrap() as usize;
+    let at_cap = 65536 - fail_bytes;
+    let ok_cap = ask(
+        &mut bridge,
+        &format!(
+            r#"{{"op":"prefer","faults":{{"failSource":"feed","message":"{msg}","pageBytes":{at_cap}}}}}"#
+        ),
+    );
+    assert_eq!(ok_cap["error"], Json::Null, "{ok_cap}");
+    let past_cap = ask(
+        &mut bridge,
+        &format!(
+            r#"{{"op":"prefer","faults":{{"failSource":"feed","message":"{msg}","pageBytes":{}}}}}"#,
+            at_cap + 1
+        ),
+    );
+    assert_eq!(
+        past_cap["error"],
+        "answer fetch: launch fixtures exceed 64 KiB"
+    );
+}

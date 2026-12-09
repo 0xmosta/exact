@@ -884,8 +884,8 @@ vgen.write('main-server.js', [
   "import { segmentOf } from './route-pattern.js';",
   ...(siteBase === '/' ? [] : ["import { appLocation } from './site.js';"]),
   ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { compileReaders } from './markdown.js';", 'globalThis.__markdown = () => compileReaders(markdownPaths, planResources.map(g => g.r));'] : []),
-  "import { viewportFacts } from './facts.js';",
-  "import { answers } from './checkpoint.js';",
+  "import { viewportFacts } from './facts.js'; import { answers } from './checkpoint.js';",
+  ...(production ? [] : ["import { sourceFaultSpec, hasSourceRule } from './faults.js';"]),
   `import { markBars, ${dialogs ? 'markMenuItems, ' : ''}routeTitle } from './navigation.js';`,
   "import { markRoutes } from './document.js';",
   ...(ts ? ["import './ts-link.js';", "import { unfinishedIO } from './ts-fetch.js';"] : []),
@@ -901,7 +901,7 @@ vgen.write('main-server.js', [
   ] : []),
   // Two steps, so a server can send the page's head between them
   // (render.mjs): the app starts and names its route, then settles.
-  `globalThis.__exactRenderOrigin = ${JSON.stringify(renderOrigin)}; globalThis.__exactPages = pages;`,
+  `globalThis.__exactRenderOrigin = ${JSON.stringify(renderOrigin)}; globalThis.__exactPages = pages;${production ? '' : ' globalThis.__exactSourceTypes = sourceTypes;'}`,
   'let t0, route, planResources;',
   'const prepare = async () => {',
   ...(ts ? [`  (await import('./ts-data.js')).install(data, ${JSON.stringify(rustSources)});`] : []),
@@ -961,7 +961,7 @@ vgen.write('main-server.js', [
   '  const root = document.getElementById("exact-root");',
   '  return { root: document.rootHTML(resolvedLanguage()?.[1]), held: document.heldHTML(resolvedLanguage()?.[1]), hero, title: Head.headTitle ?? routeTitle(root), description: Head.headDescription, image: Head.headImage, canonical: Head.headCanonical, robots: Head.headRobots, themeColor: Head.headThemeColor,',
   // The manifest's origin, against which a crawler's URLs are made absolute (page.rs `page_head`).
-  `    origin: ${JSON.stringify(manifest.app?.origin ?? null)}, status: Head.headStatus ?? null, time: clock.now, ...answers(planResources, types[2], sourceTypes),`,
+  `    origin: ${JSON.stringify(manifest.app?.origin ?? null)}, status: Head.headStatus ?? null, time: clock.now, ...answers(planResources, types[2], sourceTypes${production ? '' : ', sourceFaultSpec, hasSourceRule'}),`,
   // Each resource whose source failed, with its message: the server's log names it (render.mjs), as the page cannot.
   '    failed: Resources.filter(r => r.failed).map(r => `${r.name}: ${r.error}`),',
   // Each pending resource deferred to the reader's device, by its request or call, for the log.

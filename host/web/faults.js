@@ -320,7 +320,10 @@ const tableBytes = (entries, options) => {
   return entries.length ? new TextEncoder().encode(faultSpecOf(entries, options)).length + growth + 1 : 0;
 };
 function tableFits(entries, options) {
-  if (entries.some(f => f.response || f.stream || f.family === 'source' || f.family === 'hold' || f.family === 'holdSource' || escapesPrefix(f)) && tableBytes(entries, options) > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
+  const extra = options?.extraBytes ?? 0;
+  const hasPayload = options?.extraHasPayload === true
+    || entries.some(f => f.response || f.stream || f.family === 'source' || f.family === 'hold' || f.family === 'holdSource' || escapesPrefix(f));
+  if (hasPayload && tableBytes(entries, options) + extra > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
 }
 
 /** Launch lines are a prefix and optional count; reload also carries left, hits, armed, response/stream/hold and cumulative failureHits. */
@@ -393,7 +396,10 @@ function launchTable() {
   if (!(AGENT_ADMITTED && ['', '1'].includes(params.get('agent')))) return [];
   if (!params.has('failFetch')) return [];
   const spec = globalThis.__exactLaunchFaults;
-  if (typeof spec !== 'string' || !spec) throw Object.assign(new Error('fetch fixtures are missing from the browser carrier'), { launchFault: true });
+  if (typeof spec !== 'string' || !spec) {
+    if (globalThis.__exactRender) return [];
+    throw Object.assign(new Error('fetch fixtures are missing from the browser carrier'), { launchFault: true });
+  }
   try { return parseFaults(spec); }
   catch (error) {
     if (error.faultEntryKind) error.message += ' on the web';
@@ -878,6 +884,21 @@ export const faultsJson = () => {
     : { ...f });
 };
 
+/** Remaining `source` rules as launch lines (or `null` when none), mirroring `Faults::source_spec`. */
+export function sourceFaultSpec() {
+  if (!AGENT_ADMITTED) return null;
+  const sources = state().entries.filter(f => f.family === 'source');
+  return sources.length ? `${faultSpecOf(sources)}\n` : null;
+}
+
+/** Whether the table holds a `source` rule for `source`, mirroring `Faults::has_source_rule`. */
+export function hasSourceRule(source) {
+  return AGENT_ADMITTED && state().entries.some(f => f.family === 'source' && f.prefix === source);
+}
+
+/** Non-source page rules' serialized bytes including hit-count growth, for bounding wasm's combined table. */
+export const pageFaultBytes = () => AGENT_ADMITTED ? tableBytes(state().entries.filter(f => f.family !== 'source')) : 0;
+
 /** Rendered answers affected by this test, including a prefix disarmed before reload. A source rule the render carried
  * (`faults`, source rules only) settled its own rows there, which are not asked again; `restore` puts what remains of
  * each in this page's table, for the JS target's asks. The wasm runner takes the carried rules itself, and only when
@@ -924,10 +945,11 @@ export function drivenCheckpoint(text) {
 }
 
 /** Apply a fault operation or read the current table with `{}`. */
-export function faultOp(req) {
+export function faultOp(req, options) {
   const refused = faultOperationError(req);
   if (refused) return refused;
   const { entries } = state();
+  const fits = next => tableFits(options?.excludeSource ? next.filter(f => f.family !== 'source') : next, options);
   if (req.answerSource !== undefined) {
     if (typeof req.answerSource !== 'string' || !req.answerSource || /[\t\r\n]/.test(req.answerSource)) return { malformed: true, error: 'answer source needs a source name without tabs or newlines' };
     if (!Object.hasOwn(req, 'value')) return { malformed: true, error: 'answer source needs a JSON value' };
@@ -939,7 +961,7 @@ export function faultOp(req) {
     const same = f => f.family === 'source' && f.prefix === req.answerSource;
     const next = entries.filter(f => !same(f));
     next.push({ family: 'source', prefix: req.answerSource, hasAnswer: true, answer: req.value, times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.failSource !== undefined) {
     if (typeof req.failSource !== 'string' || !req.failSource || /[\t\r\n]/.test(req.failSource)) return { malformed: true, error: 'fail source needs a source name without tabs or newlines' };
@@ -948,7 +970,7 @@ export function faultOp(req) {
     const same = f => f.family === 'source' && f.prefix === req.failSource;
     const next = entries.filter(f => !same(f)), times = req.times ?? null;
     next.push({ family: 'source', prefix: req.failSource, ...(typeof req.message === 'string' ? { message: req.message } : {}), times, left: times, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.passSource !== undefined) {
     const matching = entries.filter(f => f.family === 'source' && f.prefix === req.passSource);
@@ -965,7 +987,7 @@ export function faultOp(req) {
     const same = f => f.family === 'stream' && sameFaultPrefix(f.prefix, req.answerStream) && f.method === method;
     const next = entries.filter(f => !same(f));
     next.push({ family: 'stream', prefix: req.answerStream, ...(method === undefined ? {} : { method }), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true, stream });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.passStream !== undefined) {
     const matching = entries.filter(f => f.family === 'stream' && sameFaultPrefix(f.prefix, req.passStream));
@@ -978,7 +1000,7 @@ export function faultOp(req) {
     const same = f => (f.family ?? 'fetch') === 'fetch' && sameFaultPrefix(f.prefix, req.answer) && f.method === method;
     const next = entries.filter(f => !same(f));
     next.push({ prefix: req.answer, ...(method === undefined ? {} : { method }), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true, response });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.fail !== undefined) {
     if (typeof req.fail !== 'string' || !req.fail) return { malformed: true, error: 'fail fetch needs a URL prefix' };
@@ -986,7 +1008,7 @@ export function faultOp(req) {
     const same = f => (f.family ?? 'fetch') === 'fetch' && sameFaultPrefix(f.prefix, req.fail) && f.method === undefined;
     const next = entries.filter(f => !same(f)), times = req.times ?? null;
     next.push({ prefix: req.fail, times, left: times, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.hold !== undefined) {
     if (typeof req.hold !== 'string' || !req.hold || /[\t\r\n]/.test(req.hold)) return { malformed: true, error: 'hold fetch needs a URL prefix without tabs or newlines' };
@@ -995,7 +1017,7 @@ export function faultOp(req) {
     const same = f => f.family === 'hold' && sameFaultPrefix(f.prefix, req.hold) && f.method === method;
     const next = entries.filter(f => !same(f));
     next.push({ family: 'hold', prefix: req.hold, ...(method === undefined ? {} : { method }), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.release !== undefined) {
     if (typeof req.release !== 'string' || !req.release || /[\t\r\n]/.test(req.release)) return { malformed: true, error: 'release fetch needs a URL prefix without tabs or newlines' };
@@ -1017,6 +1039,6 @@ export function faultOp(req) {
 
 // The wasm host's staged loader reads the helpers from `exact`.
 if (AGENT_ADMITTED && globalThis.exact) {
-  globalThis.exact.faults = { faultOp, faultsJson, fetchesJson, countStreamFailureByPrefix, countStreamCreditByPrefix };
+  globalThis.exact.faults = { faultOp, faultsJson, fetchesJson, pageFaultBytes, countStreamFailureByPrefix, countStreamCreditByPrefix };
   globalThis.exact.drivenCheckpoint = drivenCheckpoint;
 }

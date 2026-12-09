@@ -1117,6 +1117,22 @@ fn lint_components(
                                 let out = set.as_deref_mut().unwrap_or(errors);
                                 out.extend(crate::roles::check_aria_number_value(p, a).err());
                                 out.extend(crate::roles::check_aria_state_value(p, a).err());
+                                if p == exact_kernel::PropId::GlassGroup {
+                                    out.extend(values::glass_group(&a.value).err());
+                                } else if p != exact_kernel::PropId::ImageSource {
+                                    let aria_bool = values::aria_bool_literal(&a.name, p, &a.value);
+                                    let value = aria_bool.as_ref().unwrap_or(&a.value);
+                                    out.extend(
+                                        values::check_prop_value(
+                                            &a.name,
+                                            value,
+                                            a.span,
+                                            p,
+                                            &Ty::Unknown,
+                                        )
+                                        .err(),
+                                    );
+                                }
                                 continue;
                             }
                             let check = |a: &contract_syntax::Attr| match tags::attr_valued(

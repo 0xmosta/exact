@@ -367,3 +367,96 @@ component Unused
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn unused_component_literal_prop_words_are_refused() {
+    for (label, element, expect_id) in [
+        ("wakelock", "box wakelock=\"bogus\"", "lower-attr-value"),
+        (
+            "wakelock-template",
+            "box wakelock=`bogus`",
+            "lower-attr-value",
+        ),
+        (
+            "decoding",
+            "image \"/a.png\" decoding=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("popover", "box popover=\"bogus\"", "lower-attr-value"),
+        (
+            "popover-template",
+            "box popover=`bogus`",
+            "lower-attr-value",
+        ),
+        (
+            "popover-ternary",
+            "box popover=(ok ? \"bogus\" : \"auto\")",
+            "lower-attr-value",
+        ),
+        (
+            "popover-some",
+            "box popover=some(\"bogus\")",
+            "lower-attr-value",
+        ),
+        (
+            "orientationlock",
+            "box orientationlock=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("menuOrder", "box menuOrder=\"bogus\"", "lower-attr-value"),
+        (
+            "navigationBar",
+            "box navigationBar=\"bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "navigationDetent",
+            "box navigationDetent=\"bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "navigationSplit",
+            "box navigationSplit=\"bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "target",
+            "link href=\"/x\" target=\"_bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "preload",
+            "video \"/a.mp4\" preload=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("aria-live", "box aria-live=\"bogus\"", "lower-attr-value"),
+        (
+            "backgroundMaterial",
+            "box backgroundMaterial=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("glassGroup", "box glassGroup=\"bogus\"", "lower-attr-value"),
+        ("role", "box role=\"bogus\"", "lower-unknown-role"),
+    ] {
+        let unused_src = format!(
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    {element}\n"
+        );
+        let e = contract::compile(&unused_src).expect_err(label);
+        assert_eq!(e.id, expect_id, "{label}: {e}");
+        assert_eq!(e.span.line, 7, "{label}: {e}");
+    }
+
+    // Valid literal words, dynamic prop expressions, and ARIA bool words still build cleanly.
+    contract::compile(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  props\n    w: string\n    d: string\n    p: string\n    ok: bool\n  view\n    column\n      box wakelock=\"screen\" popover=\"hint\" aria-live=\"polite\" aria-checked=true glassGroup=\"auto\"\n      image \"/a.png\" decoding=\"sync\"\n      box wakelock=w popover=(ok ? p : \"auto\")\n      image \"/b.png\" decoding=d\n",
+    )
+    .expect("valid unused prop values build");
+
+    // Filtered-out diagnostics never crowd out an unused component's prop word refusal behind MAX_REFUSALS.
+    let noise: String = (0..25).map(|i| format!("      box bogus{i}=1\n")).collect();
+    let crowded = contract::compile(&format!(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    column\n{noise}      box wakelock=\"bogus\"\n"
+    ))
+    .expect_err("crowded unused component");
+    assert_eq!(crowded.id, "lower-attr-value", "{crowded}");
+}

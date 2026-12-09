@@ -45,6 +45,9 @@ async function withFaultAgent(target, run) {
       // The runner's routes are observable at the browser-to-wasm boundary.
       f.ask = req => {
         if (req.op !== 'prefer') return ask(req);
+        if (req.faults?.bytes === true && Object.keys(req.faults).length === 1) {
+          return { faultBytes: 0, hasPayload: false };
+        }
         runnerRequests.push(req);
         if ('dropStream' in req.faults) { drops++; return { ops: [] }; }
         const reply = runnerSourceReplies.get(JSON.stringify(req.faults));
@@ -517,4 +520,79 @@ test('JS drop stream matches canonical HTTP(S)/WS(S) origins (mixed case, defaul
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('wasm mid-drive arming bounds the combined 64 KiB table across runner and page halves', async () => {
+  const f = wasmAgentFixture(), ask = f.ask;
+  f.loadAfterPaint = async () => faultHelpers;
+  let runnerBytes = 0, runnerHasPayload = false;
+  const seenRunnerReqs = [];
+  f.ask = req => {
+    if (req.op !== 'prefer') return ask(req);
+    if (req.faults?.bytes === true && Object.keys(req.faults).length === 1) {
+      return { faultBytes: runnerBytes, hasPayload: runnerHasPayload };
+    }
+    seenRunnerReqs.push(req.faults);
+    const { pageBytes = 0, answerSource, value } = req.faults;
+    if (answerSource) {
+      const entry = { family: 'source', prefix: answerSource, hasAnswer: true, answer: value, times: null, left: null, hits: 0, failureHits: 0, armed: true };
+      const bytes = new TextEncoder().encode(faultSpecOf([entry])).length + (20 - 2) + 1;
+      if (bytes + pageBytes > 65536) return { error: 'answer fetch: launch fixtures exceed 64 KiB' };
+      runnerBytes = bytes;
+      runnerHasPayload = true;
+      return { faults: [entry], generation: 1, epoch: 1, incarnation: 1, clock: 0 };
+    }
+    return { faults: [], generation: 1, epoch: 1, incarnation: 1, clock: 0 };
+  };
+  // 1. Page half holds ~40 KiB; arming a ~30 KiB source fixture passes pageBytes and is refused past 64 KiB.
+  const pageBody = 'a'.repeat(40000);
+  const armedPage = await f.exact.agentSettled({
+    op: 'prefer',
+    faults: { answer: 'https://api.test/a', response: { status: 200, headers: {}, body: pageBody } },
+  });
+  expect(armedPage.error).toBeUndefined();
+  const expectedPageBytes = faultHelpers.pageFaultBytes();
+  expect(expectedPageBytes).toBeGreaterThan(40000);
+
+  const overSource = await f.exact.agentSettled({
+    op: 'prefer',
+    faults: { answerSource: 'feed', value: 'b'.repeat(30000) },
+  });
+  expect(overSource.error).toBe('answer fetch: launch fixtures exceed 64 KiB');
+  expect(seenRunnerReqs.at(-1).pageBytes).toBe(expectedPageBytes);
+  expect(runnerBytes).toBe(0);
+
+  // 2. A ~20 KiB source fixture fits alongside the 40 KiB page fixture.
+  const fitSource = await f.exact.agentSettled({
+    op: 'prefer',
+    faults: { answerSource: 'feed', value: 'b'.repeat(20000) },
+  });
+  expect(fitSource.error).toBeUndefined();
+  expect(runnerBytes).toBeGreaterThan(20000);
+
+  // 3. Arming another page fixture (or plain fail fetch) past the combined 64 KiB bound is refused without mutating the page table.
+  const overPage = await f.exact.agentSettled({
+    op: 'prefer',
+    faults: { answer: 'https://api.test/b', response: { status: 200, headers: {}, body: 'c'.repeat(10000) } },
+  });
+  expect(overPage.error).toBe('answer fetch: launch fixtures exceed 64 KiB');
+  expect(faultHelpers.faultsJson().map(e => e.prefix)).toEqual(['https://api.test/a']);
+
+  const overPlainFail = await f.exact.agentSettled({
+    op: 'prefer',
+    faults: { fail: 'https://api.test/' + 'd'.repeat(10000) },
+  });
+  expect(overPlainFail.error).toBe('answer fetch: launch fixtures exceed 64 KiB');
+  expect(faultHelpers.faultsJson().map(e => e.prefix)).toEqual(['https://api.test/a']);
+
+  // 4. Stale launch source entries in faults.js are not double-counted against the live runner half.
+  globalThis.__exactFaults.entries.push({
+    family: 'source', prefix: 'staleLaunch', hasAnswer: true, answer: 'x'.repeat(30000),
+    times: null, left: null, hits: 0, failureHits: 0, armed: true,
+  });
+  const fitPage = await f.exact.agentSettled({
+    op: 'prefer',
+    faults: { answer: 'https://api.test/c', response: { status: 200, headers: {}, body: 'ok' } },
+  });
+  expect(fitPage.error).toBeUndefined();
 });

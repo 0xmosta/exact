@@ -298,7 +298,7 @@ function ask(source, args, name, mutation, forced, owner = mutation, send) {
   if (['startActivity', 'updateActivity', 'endActivity'].includes(source))
     throw new Refusal(`${source} is not linked into this artifact`);
   const answered = takeSourceAnswer(source);
-  if (answered !== null) return { v: answered.value };
+  if (answered !== null) return { v: answered.value, sourceFault: true };
   if (!data.reserved?.[source]) {
     const fault = takeSourceFault(source);
     if (fault !== null) throw Object.assign(new Error(fault), { code: 'error', reason: '', sourceFault: true });
@@ -455,6 +455,8 @@ export function res(
     origin: 0,
     marks: [],
     context: args.context ?? 0,
+    sourceFaultValue: false,
+    sourceFaultFailure: false,
     ...(fault && { fault: true, placeholder: fault.placeholder, asleep: fault.asleep, slept: fault.slept }),
     ...(fault?.fail && { failed: fault.fail[0], code: fault.fail[1], error: fault.fail[2], reason: fault.fail[3], overrun: !!fault.fail[4] }),
   };
@@ -475,12 +477,13 @@ export function res(
       }
       flag(pend, false);
     },
-    fails = (args, error, code, reason) => {
+    fails = (args, error, code, reason, sourceFault = false) => {
       r.failed = args;
       r.error = error;
       r.code = code;
       r.reason = reason;
       r.overrun = false;
+      r.sourceFaultFailure = !!sourceFault;
       flag(fail, failure());
       release();
       if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !givingUpAlerted) alertResource(r, `resource ${name} failed: ${error}`, args);
@@ -524,6 +527,7 @@ export function res(
       if (r.failed) {
         r.failed = null;
         r.error = r.code = r.reason = r.overrun = undefined;
+        r.sourceFaultFailure = false;
       }
       flag(fail, failure());
       hold();
@@ -537,7 +541,7 @@ export function res(
     Inspections.stoodIn(r);
   };
   // `origin`: when it was asked (overlay.js)
-  const take = (v, a, origin, generation, call) => {
+  const take = (v, a, origin, generation, call, sourceFault = false) => {
     if (type && !conforms(v, type, [0], r.checked))
       throw new Failed(
         loneSurrogate(v)
@@ -552,6 +556,8 @@ export function res(
     r.placeholder = false;
     // a fresh answer: current again after idleness (LLP 1161.001)
     r.slept = false;
+    r.sourceFaultValue = !!sourceFault;
+    r.sourceFaultFailure = false;
     // In a render, keep the call that gave the answer taken: the checkpoint lists the answer in `open` when that call
     // watched a document or was refused storage or visitor credentials (checkpoint.js `answers`)
     if (globalThis.__exactRender) {
@@ -640,6 +646,7 @@ export function res(
           r.code = code;
           r.reason = reason;
           r.overrun = false;
+          r.sourceFaultFailure = false;
           write(pend.n, false);
           write(fail.n, failure());
           Inspections.fail(r);
@@ -686,6 +693,7 @@ export function res(
         if (r.failed && ((forced && !mk?.failed) || !unchangedArguments(a, r.failed))) {
           r.failed = null;
           r.error = r.code = r.reason = r.overrun = undefined;
+          r.sourceFaultFailure = false;
         }
         flag(fail, failure());
         if (r.failed) {
@@ -766,7 +774,7 @@ export function res(
           if (globalThis.__exactRender || e?.sourceFault || r.placeholder) hold();
           // its newest ask failed: an older one in flight is let go
           r.deferred = null;
-          return Origin.as(cause, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e)));
+          return Origin.as(cause, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e), !!e?.sourceFault));
         }
         // a fresh answer's topics replace the last's (LLP 1016.002 D2), a later turn's joining them
         if (ans) noteReads(r, !!ans.store, ans.reads ?? callOf(ans)?.reads);
@@ -777,7 +785,7 @@ export function res(
           if (r.stand) stands();
           const stood = r.stale && r.stand && [eq(ans.v, r.value), r.stand];
           try {
-            take(ans.v, a, Ov.tick(), undefined, ans.madeBy);
+            take(ans.v, a, Ov.tick(), undefined, ans.madeBy, !!ans.sourceFault);
             r.fact = !!(ans.fact || ans.madeBy?.fact);
             r.replayUnsafe = !!ans.madeBy?.replayUnsafe;
           } catch (e) {
@@ -788,7 +796,7 @@ export function res(
             } catch {
               throw e;
             }
-            return Origin.as(cause, () => fails(a, String(e?.message ?? e), 'shape'));
+            return Origin.as(cause, () => fails(a, String(e?.message ?? e), 'shape', undefined, !!ans.sourceFault));
           }
           r.askCause = Origin.unowned(cause);
           r.deferred = null;
@@ -965,6 +973,8 @@ export function res(
       r.ticket?.fact,
       r.ticket?.replayUnsafe,
       r.overrun,
+      r.sourceFaultValue,
+      r.sourceFaultFailure,
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -1008,6 +1018,8 @@ export function res(
       r.landing = x[29];
       r.deferred = x[30];
       r.overrun = x[40];
+      r.sourceFaultValue = x[41];
+      r.sourceFaultFailure = x[42];
       write(pend.n, x[19]);
       // and what it shows is read again, from what was put back
       write(ver.n, ver.n.v + 1);
