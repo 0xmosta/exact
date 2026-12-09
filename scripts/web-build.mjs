@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { takeLock } from '../host/web/build-lock.mjs';
 import { within } from './paths.mjs';
@@ -221,7 +222,14 @@ function clearOwnedWebOutput(out) {
   rmSync(out, { recursive: true, force: true });
 }
 
-export function prepareWebOutput(output, inputs) {
+function hasPublishedSite(dir) {
+  let entries;
+  try { entries = readdirSync(dir); }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  return entries.some(name => name !== WEB_OUTPUT_MARK && name !== '.gen');
+}
+
+export function prepareWebOutput(output, inputs, { checkOnly = false } = {}) {
   const { arg, path: out } = output;
   if (dirname(out) === out) { console.error(`--out ${arg} cannot be a filesystem root`); process.exit(2); }
   mkdirSync(dirname(out), { recursive: true });
@@ -233,14 +241,29 @@ export function prepareWebOutput(output, inputs) {
       if (refusal === MISSING) continue;
       if (refusal) { console.error(refusal); process.exit(2); }
       requireWebInputs(inputs);
+      // Preserve an existing published site during `--check` by running compiler/typecheck products in a private scratch dir.
+      if (checkOnly && hasPublishedSite(out)) return realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-web-js-check-')));
       clearOwnedWebOutput(out);
       continue;
     }
     writeFileSync(resolve(out, WEB_OUTPUT_MARK), '', { flag: 'wx' });
-    return;
+    return out;
   }
   console.error(`--out ${arg} changed during the output check; retry the build`);
   process.exit(2);
+}
+
+/** Validate `dist` and allocate a private stage beside it (on the same filesystem so `replaceBuild` never hits EXDEV). */
+export function createOutputStage(dist, check) {
+  const target = resolveOutputParent(resolve(dist));
+  const checkOutput = () => {
+    const refusal = webOutputRefusal({ arg: dist, path: target }) ?? check?.(target);
+    if (refusal) throw new Error(refusal);
+  };
+  checkOutput();
+  mkdirSync(dirname(target), { recursive: true });
+  const stage = realpathSync(mkdtempSync(`${target}.stage-`));
+  return { target, stage, checkOutput };
 }
 
 // LLP 1172.010 E11: a frontend owns its publication; checks own one per invocation.

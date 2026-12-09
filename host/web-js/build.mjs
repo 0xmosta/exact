@@ -40,12 +40,13 @@ import { createBuildCache, createVirtualGen, readHostText } from './build-cache.
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { assetNames, packageStaticTrees } from '../web/serve.mjs';
 import { servedAssetNames } from './dev-gallery.mjs';
-import { prepareWebOutput, requireWebInputs, requireWebOutput, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
+import { prepareWebOutput, requireWebInputs, requireWebOutput, resolveOutputParent, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 let importNonce = 0;
 export class BuildExit extends Error { constructor(code = 0) { super(); this.code = code; } }
 export async function runBuild(args = process.argv.slice(2), runtimeCtx = {}) {
-const exit = (code = 0) => { if (runtimeCtx.inProcess) throw new BuildExit(code); process.exit(code); };
+let scratchOut = null;
+const cleanScratch = () => { if (scratchOut) { rmSync(scratchOut, { recursive: true, force: true }); scratchOut = null; } }, exit = (code = 0) => { cleanScratch(); if (runtimeCtx.inProcess) throw new BuildExit(code); process.exit(code); };
 invalidatePackageOriginCache();
 const buildCache = runtimeCtx.cache ?? createBuildCache(root, process.env);
 const cachedHost = (name, opts) => buildCache.bundleHostModule(name, opts, () => bundleHostModule(root, name, opts));
@@ -64,8 +65,7 @@ const inputFlags = { '--plan': pathOption('--plan'), '--contract': pathOption('-
 const planPath = inputFlags['--plan']?.path, contractPath = inputFlags['--contract']?.path;
 const dataPath = inputFlags['--data']?.path, frame = inputFlags['--frame']?.path;
 const defaultOut = frame ? resolve('/tmp/exact-web-js-frames', createHash('sha256').update(frame).digest('hex')) : `/tmp/exact-web-js-dist/${app}`;
-const output = pathOption('--out') ?? webBuildPath(callerCwd, defaultOut);
-const out = output.path, gen = resolve(out, '.gen');
+const rawOutput = pathOption('--out') ?? webBuildPath(callerCwd, defaultOut), output = { arg: rawOutput.arg, path: resolveOutputParent(rawOutput.path) }, out = output.path;
 requireWebOutput(output, inputFlags);
 // Before anything reads a package: the dev loop runs this build directly, not through resolveApp (#115).
 try { installedFileDependencies(appDir); } catch (error) { console.error(`error: ${error.message}`); exit(1); }
@@ -108,7 +108,8 @@ if (args.includes('--native') && !checkOnly) { console.error('--native requires 
 const prerequisitesOnly = args.includes('--prerequisites');
 const revision = production ? null : runtimeCtx.provenance ? Promise.resolve(runtimeCtx.provenance) : sourceProvenance(appDir);
 requireWebInputs(inputFlags);
-prepareWebOutput(output, inputFlags);
+const workOut = prepareWebOutput(output, inputFlags, { checkOnly: checkOnly || prerequisitesOnly }), gen = resolve(workOut, '.gen');
+if (workOut !== out) { scratchOut = workOut; process.once('exit', cleanScratch); }
 mkdirSync(gen);
 const planFile = resolve(gen, 'app.plan'), input = planPath ? planFile : contractPath ?? resolve(appDir, 'app.contract');
 const manifestNotes = [];
@@ -1495,4 +1496,4 @@ const builtBytes = statSync(resolve(out, contentFiles['app.js'])).size;
 console.log(`${out}: ${contentFiles['app.js']} ${builtBytes} B, built`);
 const large = sizeWarning(contentFiles['app.js'], builtBytes, planCosts); if (large) console.error(large);
 }
-if (import.meta.main) await runBuild(process.argv.slice(2));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runBuild(process.argv.slice(2));

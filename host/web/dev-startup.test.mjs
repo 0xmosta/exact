@@ -258,7 +258,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) for (const phase of ['js', 'producer
     writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "shutdown"\n');
     writeFileSync(resolve(dir, 'preload.mjs'), preload);
     writeFileSync(resolve(dir, 'tool.mjs'), tool);
-    mkdirSync(dist); writeFileSync(resolve(dist, 'index.html'), 'kept');
+    mkdirSync(dist); writeFileSync(resolve(dist, '.exact-web-output'), ''); writeFileSync(resolve(dist, 'index.html'), 'kept');
     if (phase === 'inspect') writeFileSync(resolve(dist, 'app.plan'), 'fixture');
     if (phase.startsWith('reader') || ['queued-edit', 'inspect'].includes(phase)) {
       const debug = resolve(dir, `target/debug/exact-web-js${EXE}`);
@@ -344,7 +344,8 @@ test('a frontend claim names its live owner, separates targets, and releases aft
 });
 
 test.each([false, true])('JS receipt recovers from metadata errors and records Cargo reads first seen during build: %s', async firstRead => {
-  const { cargoContractReads, changedContractReads, contractReadReceipt } = await import('../../scripts/web-build.mjs');
+  const { cargoContractReads, changedContractReads, contractReadReceipt, createOutputStage, WEB_OUTPUT_MARK } = await import('../../scripts/web-build.mjs');
+  const { foreignBeside } = await import('./generations.mjs');
   const { applyManifest, currentManifest, withManifest } = await import('../../scripts/app.mjs');
   const { webChanges } = await import('../../scripts/agent-launch.mjs');
   const source = readFileSync(resolve(root, 'host/web-js/dev.mjs'), 'utf8');
@@ -354,12 +355,13 @@ test.each([false, true])('JS receipt recovers from metadata errors and records C
   const app = { dir, target: resolve(dir, 'target'), name: 'receipt', manifest: {} };
   let produced = !firstRead, failed = false, edit = null;
   const began = Date.now() + 60_000;
-  const env = { resolve, dirname, basename, createHash, rmSync, existsSync, readFileSync, writeFileSync, cargoContractReads, changedContractReads, contractReadReceipt, applyManifest, currentManifest, withManifest,
+  const env = { resolve, dirname, basename, createHash, rmSync, existsSync, readFileSync, writeFileSync, cargoContractReads, changedContractReads, contractReadReceipt, createOutputStage, foreignBeside, applyManifest, currentManifest, withManifest,
     Date: class extends Date { static now() { return began; } },
     root, appSources: () => ({ digest: 'sources' }), installedFileDependencies() {}, designPath: () => null,
     devPackages: () => ({ sources: [], trees: [], shallow: [] }), changedSince: () => false, compilerWarnings: () => [], compilerError: () => false,
     devDesign: () => null, mapDesignSource: () => null, appManifestDigest: () => 'app', buildFileCards: () => ({}), builtSettings: () => ({}),
-    replaceBuild: (stage, output) => { rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true });
+    replaceBuild: (stage, output, beforeSwap) => { beforeSwap?.(); rmSync(output, { recursive: true, force: true }); mkdirSync(output, { recursive: true });
+      writeFileSync(resolve(output, WEB_OUTPUT_MARK), '');
       writeFileSync(resolve(output, '.exact-build.json'), readFileSync(resolve(stage, '.exact-build.json'))); },
     webSourceRoots: () => { if (failed) throw new Error('cargo metadata: invalid manifest'); return produced ? [crate, { file }, { file: rust }] : []; },
     runDevBuild({ args, onDone }) {

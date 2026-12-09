@@ -309,7 +309,7 @@ test.each(['directory', 'symlink'])('the wrapper refuses an unowned %s at .previ
   } finally { close(); }
 }, 180_000);
 
-test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default output after normal app setup', () => {
+test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default output before app setup', () => {
   const { app, dir, build, close } = outputFixture();
   try {
     const keep = write(app, 'target/web-dist/keep.txt', 'keep');
@@ -317,7 +317,7 @@ test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default o
     expect(result.status).toBe(2);
     expect(result.stderr).toContain(`--out ${resolve(dir, 'app/target/web-dist')} holds files this build did not write (keep.txt)`);
     expect(readFileSync(keep, 'utf8')).toBe('keep');
-    expect(existsSync(resolve(app, 'target/.exact-app-use.lock'))).toBe(true);
+    expect(existsSync(resolve(app, 'target/.exact-app-use.lock'))).toBe(false);
   } finally { close(); }
 });
 

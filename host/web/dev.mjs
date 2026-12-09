@@ -29,7 +29,8 @@ import { webPortRange } from '../../scripts/agent-launch.mjs';
 import { developmentOpenPage, localInstaller } from './local-install.mjs';
 import { attachDevControls, createLaunchGate, parseDevLaunchFlags } from './dev-keys.mjs';
 import { childTreeOptions, claimDevLoop, runBuildTree, startupBuilds, stopBuildTree } from './dev-startup.mjs';
-import { loopWebDist } from '../../scripts/web-build.mjs';
+import { loopWebDist, requireWebOutput, resolveOutputParent, webBuildPath } from '../../scripts/web-build.mjs';
+import { foreignBeside } from './generations.mjs';
 import { designPath, frameOnlyByTool, formaServer } from '../../scripts/forma-server.mjs';
 import { pluginOnLoopback, remoteArgs } from '../../scripts/forma-remote.mjs'; import { openRemoteCanvas } from '../../scripts/forma-canvas.mjs';
 import { designDigest, patchDesign } from '../../scripts/forma-patch.mjs';
@@ -44,6 +45,7 @@ const arg = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? 
 // The dev wasm links every capability (LLP 1047 D7): a new plan that adds
 // one restarts in place, never waiting on a wasm rebuild.
 const buildEnv = {...developmentBuildEnv(),EXACT_UPDATE_TRUST:'development',EXACT_WEB_LINK:'all'};
+if (process.env.EXACT_WEB_DIST) { const out = webBuildPath(process.cwd(), process.env.EXACT_WEB_DIST), path = resolveOutputParent(out.path), foreign = foreignBeside(path); requireWebOutput({ arg: out.arg, path }); if (foreign) { console.error(foreign); process.exit(2); } }
 let app, appDesign;
 try { app = resolveApp(arg('--app', undefined)); appDesign = designPath(app.dir); } catch (e) { console.error(e.message); process.exit(2); }
 if ((app.manifest.host?.web?.base ?? '/') !== '/') { console.error('host.web.base: the web/native development loop requires /; use web-build --out dist and serve dist, which rebuilds on edits'); process.exit(2); }

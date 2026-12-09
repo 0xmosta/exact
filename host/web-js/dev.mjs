@@ -21,10 +21,10 @@ import { compilerError, compilerWarnings, developmentStoreName, INPUT_TREE, OUTP
 import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
 import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, listenDelay, replaceBuild, saveTrace, sendStaticBody, watchLauncher, webContentType, authCallbackHeaders } from '../web/serve.mjs';
 import { sendDevBody } from '../web/compression.mjs';
-import { generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
+import { foreignBeside, generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
 import { besidePattern } from '../web/beside.mjs';
 import { agentParameters, editQuery } from '../web/agent-parameters.js';
-import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
+import { cargoContractReads, changedContractReads, contractReadReceipt, createOutputStage, resolveOutputParent, webOutputRefusal } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
 import { applyManifest, cargoEnvironment, currentManifest, shaderWatchRoots, withManifest } from '../../scripts/app.mjs';
 import { within } from '../../scripts/paths.mjs';
@@ -141,14 +141,17 @@ function mapDesignSource(app, dir) {
  * With none, it is published whatever moved. `cancelled()` still sets it
  * aside during shutdown, including the final startup attempt. */
 export function build(app, dist, keep = () => false, compiler = null, superseded = null, cancelled = () => false) {
-  // One stage per dist: two loops on one target/ (two apps outside a workspace, or one CARGO_TARGET_DIR) never
-  // build into each other's.
-  const stage = resolve(app.target, 'web-js-dev-stage', createHash('sha256').update(resolve(dist)).digest('hex').slice(0, 16));
-  rmSync(stage, { recursive: true, force: true });
+  // Stage beside dist (on its volume, so replaceBuild never hits EXDEV) after checking destination ownership.
+  let target, stage, checkOutput;
+  try { ({ target, stage, checkOutput } = createOutputStage(dist, foreignBeside)); }
+  catch (error) { return Promise.resolve({ packages: { trees: [], shallow: [], sources: [] }, error: error.message }); }
+  let liveStage = stage;
+  const dropStage = () => { if (!liveStage) return; rmSync(liveStage, { recursive: true, force: true }); liveStage = null; process.removeListener('exit', dropStage); };
+  process.once('exit', dropStage);
   // The app's `file:` packages as their directories hold them, before the build begins: installed during it, they
   // would be sources moved since it began, and it would be set aside (#115).
-  try { installedFileDependencies(app.dir); } catch (error) { applyManifest(app, currentManifest(app), { idOnly: true }); return Promise.resolve({ packages: devPackages(stage), error: error.message }); }
-  const began = Date.now(), sources = appSources(app.dir, resolve(dist), { stat: false }).digest, manifest = currentManifest(app), shown = withManifest(app, manifest);
+  try { installedFileDependencies(app.dir); } catch (error) { dropStage(); applyManifest(app, currentManifest(app), { idOnly: true }); return Promise.resolve({ packages: { trees: [], shallow: [], sources: [] }, error: error.message }); }
+  const began = Date.now(), sources = appSources(app.dir, target, { stat: false }).digest, manifest = currentManifest(app), shown = withManifest(app, manifest);
   // The app's own inputs beside its Contract sources, and which were there.
   const own = [designPath(app.dir) ?? resolve(app.dir, 'app.forma'), resolve(app.dir, 'app.ts'), resolve(app.dir, 'app.json'), resolve(app.dir, '.exact/backend-origin'), resolve(app.dir, '.env.local'), resolve(app.dir, '.env')];
   const there = new Set(own.filter((path) => existsSync(path)));
@@ -176,7 +179,7 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
       lastSources = packages.sources;
       const newer = () => packages.sources.some((path) => { try { return since(path); } catch { return known.has(path); } })
         || own.some((path) => { try { lstatSync(path); } catch { return there.has(path); } return !there.has(path) || since(path); });
-      const setAside = () => { rmSync(stage, { recursive: true, force: true }); done({ superseded: true, packages }); };
+      const setAside = () => { dropStage(); done({ superseded: true, packages }); };
       const moved = () => cancelled() || (superseded && (superseded() || newer()));
       // A failed one too: its errors may be of files since edited.
       if (moved()) return setAside();
@@ -192,13 +195,13 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
         lastSources = packages.sources;
       };
       if (code !== 0) {
-        rmSync(stage, { recursive: true, force: true });
+        dropStage();
         try { attachRoots(webSourceRoots(shown, true), false); } catch { /* manifest or cargo metadata itself broken */ }
         return done({ packages, error: said.slice(first >= 0 ? Math.min(first, Math.max(0, said.length - 12)) : -12).join('\n') || `build exited ${code}`, ...(/^error \[rust-missing\]:/m.test(log) ? { rustMissing: true } : {}) });
       }
       let cargo, roots;
       try { roots = webSourceRoots(shown, true); cargo = cargoContractReads(roots, began); }
-      catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message, ...(error?.rustMissing ? { rustMissing: error } : {}) }); }
+      catch (error) { dropStage(); return done({ packages, error: error.message, ...(error?.rustMissing ? { rustMissing: error } : {}) }); }
       attachRoots(roots, true);
       if (changedContractReads(cargo).length) return setAside();
       const logic = readFileSync(resolve(stage, '.exact-dev-logic.json'), 'utf8').trim();
@@ -206,22 +209,23 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
       if (keep(design, logic)) {
         return setImmediate(() => {
           if (moved() || changedContractReads(cargo).length) return setAside();
-          rmSync(stage, { recursive: true, force: true }); done({ error: null, logic, packages, design, designSource, kept: true, warnings: compilerWarnings(log) });
+          dropStage(); done({ error: null, logic, packages, design, designSource, kept: true, warnings: compilerWarnings(log) });
         });
       }
       let filesBuilt;
       try {
         // `sources` as host/web/build.mjs records it: null when a file came or went while it built.
-        const after = appSources(app.dir, resolve(dist), { stat: false }).digest;
+        const after = appSources(app.dir, target, { stat: false }).digest;
         filesBuilt = buildFileCards(stage);
         writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: shown.id, name: shown.displayName },
           manifestSha256: appManifestDigest(shown), files: filesBuilt, sources: after === sources ? after : null,
           reads: { contract: contractReadReceipt(resolve(stage, '.gen')), cargo }, ...builtSettings(stage) }) + '\n');
-      } catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message, ...(error?.rustMissing ? { rustMissing: error } : {}) }); }
+      } catch (error) { dropStage(); return done({ packages, error: error.message, ...(error?.rustMissing ? { rustMissing: error } : {}) }); }
       // Once more after the watchers' events queued meanwhile are taken.
       setImmediate(() => {
         if (moved() || changedContractReads(cargo).length) return setAside();
-        replaceBuild(stage, dist);
+        try { replaceBuild(stage, target, checkOutput); liveStage = null; process.removeListener('exit', dropStage); }
+        catch (error) { dropStage(); return done({ packages, error: error.message }); }
         done({ error: null, logic, packages, design, designSource, files: filesBuilt, warnings: compilerWarnings(log) });
       });
     }, hold);
@@ -255,6 +259,8 @@ const compilerCopy = (app) => resolve(app.target, `web-js-dev-compiler-${app.nam
 
 /** Build `app` on the JS target and serve it with reload, until the process ends. */
 export async function devJs({ app, dist, port, host, origins, gate, lan, allowHosts = [], remoteAsked = { remote: null, tunnel: null, plugin: false, hosts: [] }, residentPort = 0, pairTtlMs, devFlags = {} }) {
+  const distRefusal = (() => { dist = resolveOutputParent(resolve(dist)); return webOutputRefusal({ arg: process.env.EXACT_WEB_DIST || dist, path: dist }) ?? foreignBeside(dist); })();
+  if (distRefusal) { console.error(distRefusal); process.exit(2); }
   let stopping = false, shutdown = null, controls = null;
   // A design (`exact-web-js design`), read from the compiler with no build: a value-only edit's and a scrub's.
   // Optimised (host-dev), built as the loop starts and again after any edit that is not a design's, so it is the
@@ -303,7 +309,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
       if (!moved && name && input(name) && movedSince(resolve(base, name), begun)) moved = true;
     });
     const early = [
-      earlyWatch(app.dir, name => (!skipped.test(name) && name !== 'app.contract.d.ts') || backendFile(name) || settingsFile(name)),
+      earlyWatch(app.dir, name => { const p = resolve(app.dir, name); return !within(dist, p) && !p.startsWith(`${dist}.`) && ((!skipped.test(name) && name !== 'app.contract.d.ts') || backendFile(name) || settingsFile(name)); }),
       earlyWatch(resolve(root, 'host/web-js'), name => !skipped.test(name)),
     ];
     try { built = await build(app, dist, () => false, null, tries < 3 ? () => moved : null, () => stopping); } finally { for (const w of early) w.close(); }

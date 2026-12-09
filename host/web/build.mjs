@@ -30,7 +30,7 @@ import { buildHostGlue, bundleModuleGlue, modulePrelude, writeFalse } from '../w
 import { gateAgent } from '../web-js/agent-gate.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
@@ -444,17 +444,24 @@ const outDir = explicitOut?.arg;
 const envOut = process.env.EXACT_WEB_DIST;
 const outOption = explicitOut ?? (envOut ? webBuildPath(callerCwd, envOut) : null);
 if (!explicitOut && outOption && !checkOnly) requireWebOutput(outOption);
-const app = resolveApp(process.argv.slice(2).find((a) => !a.startsWith('-')));
+const selector = process.argv.slice(2).find((a) => !a.startsWith('-'));
+// Resolve without taking the app output lock or refreshing dependencies so an unowned destination fails first.
+const inspected = resolveApp(selector, { useOutput: false });
+const outRoot = explicitOut && outPath(explicitOut, inspected);
+const dist = outRoot ?? (outOption ? resolveOutputParent(outOption.path) : webDist(inspected));
+const output = { arg: outOption?.arg ?? dist, path: dist };
+if (!explicitOut && !checkOnly) {
+  if (!outOption || dist !== outOption.path) requireWebOutput(output);
+  const foreign = foreignBeside(dist);
+  if (foreign) { console.error(foreign); process.exit(2); }
+}
+const app = resolveApp(selector);
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
   throw new Error('host.web.base: the wasm target and native update store require /; build a standalone JS site');
 }
 if (app.manifest.host?.web?.authCallback !== undefined && (target === '--wasm' || app.manifest.game)) {
   throw new Error('host.web.authCallback: the wasm target returns to /.exact/auth/callback; remove the key or build the JS target');
 }
-const outRoot = explicitOut && outPath(explicitOut);
-const dist = outRoot ?? (outOption ? resolveOutputParent(outOption.path) : webDist(app));
-const output = { arg: outOption?.arg ?? dist, path: dist };
-if (!explicitOut && !checkOnly && (!outOption || dist !== outOption.path)) requireWebOutput(output);
 const checkOutput = () => {
   const refusal = webOutputRefusal(output);
   if (refusal) throw new Error(refusal);
@@ -462,11 +469,11 @@ const checkOutput = () => {
 const publish = stage => replaceBuild(stage, dist, checkOutput);
 /** Resolve ancestor links in an explicit site destination and return its physical path.
  * Within the app, `dist` and `target` stay out of source scans. */
-function outPath({ arg, path: at }) {
+function outPath({ arg, path: at }, targetApp) {
   const path = resolveOutputParent(at);
   const target = existsSync(path) ? realpathSync.native(path) : path;
   const refuse = (why) => { console.error(`web-build: --out ${arg}: ${why}`); process.exit(2); };
-  const appDir = realpathSync(app.dir), checkout = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
+  const appDir = realpathSync(targetApp.dir), checkout = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
   for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (within(target, dir)) refuse(`it is or holds ${what} (${dir}), which the build would replace`);
   const first = within(appDir, target) ? relative(appDir, target).split(sep)[0] : null;
   if (first !== null && !['dist', 'target'].includes(first)) refuse('inside the app, the build goes in dist (or under dist/ or target/), which no source scan of the app reads');
@@ -581,8 +588,12 @@ const previous = `${dist}.previous`;
 // A hard stop can land after dist moved aside but before the completed stage
 // took its place. Restore the prior complete build before doing slow work;
 // serve.mjs/dev.mjs also fall back to it during the live rename window.
-if (!existsSync(dist) && existsSync(previous)) renameSync(previous, dist);
-else if (existsSync(dist) && existsSync(previous)) rmSync(previous, { recursive: true, force: true });
+if (lstatSync(previous, { throwIfNoEntry: false })) {
+  const foreign = foreignBeside(dist);
+  if (foreign) { console.error(foreign); process.exit(2); }
+  if (!existsSync(dist)) renameSync(previous, dist);
+  else rmSync(previous, { recursive: true, force: true });
+}
 const buildEnv = developmentBuildEnv();
 mkdirSync(resolve(app.target, 'web-bakes'), { recursive: true });
 const packaging = mkdtempSync(resolve(app.target, 'web-bakes/build-'));
