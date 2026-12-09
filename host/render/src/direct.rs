@@ -292,6 +292,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             wake,
             runtime_form: true,
             chooses_scheme: exact_runner::uses::chooses_scheme(plan),
+            persisted_state: crate::persisted_state(plan),
             drew,
         },
         body,

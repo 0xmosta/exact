@@ -15,6 +15,11 @@ const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : 
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
     const e = adopt(p, tag, cls, attrs);
+    if (text !== 0 && tag !== 'textarea') {
+      const n = e.firstChild;
+      if (n?.nodeType !== 3) text && e.prepend(text);
+      else if (n.data !== text) n.data = text;
+    }
     // Literal `draggable` and drop-policy/springload attributes hook into their runtime owners on adoption too.
     if (attrs?.draggable !== undefined) PropHooks.draggable?.(e, attrs.draggable);
     for (const k of ['data-dropaccept', 'data-dropreject', 'data-springload'])

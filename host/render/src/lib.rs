@@ -127,6 +127,9 @@ pub struct Rendered {
     pub runtime_form: bool,
     /// Whether the document restores the reader's saved appearance before paint.
     pub chooses_scheme: bool,
+    /// Persisted root slots `(app, window)` the plan declares (LLP 1116 D5),
+    /// for waiting pages to wake when any is stored.
+    pub persisted_state: (Vec<String>, Vec<String>),
     /// The render drew secure randomness, which is the device's (LLP
     /// 1069.005 D2): its page is its reader's alone.
     pub drew: bool,
@@ -778,8 +781,23 @@ pub(crate) fn finish(
         activate: activation,
         runtime_form: false,
         chooses_scheme: exact_runner::uses::chooses_scheme(plan),
+        persisted_state: persisted_state(plan),
         drew,
     })
+}
+
+/// Persisted root slots `(app, window)` the plan declares (LLP 1116 D5).
+pub(crate) fn persisted_state(plan: &Plan) -> (Vec<String>, Vec<String>) {
+    let mut app = Vec::new();
+    let mut window = Vec::new();
+    for slot in &plan.slots {
+        match slot.persist {
+            exact_plan::PersistScope::App => app.push(plan.str(slot.name).to_owned()),
+            exact_plan::PersistScope::Window => window.push(plan.str(slot.name).to_owned()),
+            exact_plan::PersistScope::None => {}
+        }
+    }
+    (app, window)
 }
 
 /// `plan`'s bytes, for the digest: encoded once per plan a process renders,

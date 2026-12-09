@@ -665,14 +665,27 @@ pub fn emit_with_answers(
             )
         })
         .collect();
+    let persisted: [Vec<&str>; 2] = [
+        plan.slots
+            .iter()
+            .filter(|s| s.persist == exact_plan::PersistScope::App)
+            .map(|s| plan.str(s.name))
+            .collect(),
+        plan.slots
+            .iter()
+            .filter(|s| s.persist == exact_plan::PersistScope::Window)
+            .map(|s| plan.str(s.name))
+            .collect(),
+    ];
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const commitTraps={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};\n",
         source_types.join(","),
         pages::route_policies(plan),
         crate::facts::viewport_media(plan),
         crate::facts::activation(plan),
         markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme"),
+        serde_json::to_string(&persisted).unwrap(),
         em.uses.commit_trap
     );
     let action_names = em.action_names();

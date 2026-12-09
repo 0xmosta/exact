@@ -78,6 +78,7 @@ fn a_streamed_page_marks_its_scroller_after_the_head() {
         wake: String::new(),
         runtime_form: false,
         chooses_scheme: false,
+        persisted_state: (Vec::new(), Vec::new()),
         drew: false,
     };
     let js = Js::of(shell).unwrap();
@@ -164,6 +165,7 @@ fn the_shells_places_are_outside_its_scripts() {
             wake: String::new(),
             runtime_form: false,
             chooses_scheme: false,
+            persisted_state: (Vec::new(), Vec::new()),
             drew: false,
         };
         let page = head_js(&shell, &js, "en", "ltr", false, false, false)
@@ -262,4 +264,54 @@ fn a_rendered_page_uses_the_plans_lang_over_the_shells() {
     assert_eq!(lang_attr(""), "en");
     assert_eq!(lang_attr("pt-BR"), "pt-BR");
     assert_eq!(lang_attr("a\"b"), "a&quot;b");
+}
+
+#[test]
+fn wasm_page_emits_exact_state_meta_only_for_persisted_slots() {
+    let shell = concat!(
+        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n",
+        "<title>Exact</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
+        "<!-- Fetched in parallel -->\n",
+        "<link rel=\"preload\" href=\"./app.wasm\" as=\"fetch\" crossorigin>\n",
+        "<link rel=\"modulepreload\" href=\"./navigation.js\">\n",
+        "<style></style>\n<div id=\"exact-root\"></div>\n",
+        "<script type=\"module\" src=\"./glue.js\"></script>\n",
+    );
+    let mut rendered = Rendered {
+        document: exact_web::document::Document {
+            lang: "en".into(),
+            dir: "ltr".into(),
+            root: "<div></div>".into(),
+            viewport_fit: None,
+            interactive_widget: None,
+            head: Default::default(),
+            route_title: None,
+            keyframes: String::new(),
+            scroll_document: false,
+            hero_image: None,
+            controls: Vec::new(),
+        },
+        head: "<title>App</title><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">".into(),
+        checkpoint: "{}".into(),
+        digest: "0".into(),
+        state: Default::default(),
+        settled: crate::Settled::Complete,
+        activate: exact_plan::ActivatePolicy::Interaction,
+        wake: String::new(),
+        runtime_form: false,
+        chooses_scheme: false,
+        persisted_state: (Vec::new(), Vec::new()),
+        drew: false,
+    };
+    let plain = page(shell, &rendered).unwrap();
+    assert!(!plain.contains("meta name=\"exact-state\""), "{plain}");
+
+    rendered.persisted_state = (vec!["tone".into()], vec!["draft".into()]);
+    let with_state = page(shell, &rendered).unwrap();
+    assert!(
+        with_state.contains(
+            "<meta name=\"exact-state\" content=\"exact.state.\" data-app=\"tone\" data-window=\"draft\">\n"
+        ),
+        "{with_state}"
+    );
 }

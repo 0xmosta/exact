@@ -591,4 +591,28 @@ mod tests {
         assert!(js.contains(r#",["[",["e",["light","dark"]]]);"#), "{js}");
         assert!(js.contains(r#""mode",["e",["light","dark"]]);"#), "{js}");
     }
+
+    #[test]
+    fn names_js_exports_persisted_slots_by_scope() {
+        let plain =
+            contract::compile("component App\n  state n = 0\n  view\n    text `${n}`\n").unwrap();
+        let out = crate::emit::emit(&plain, false, false).unwrap();
+        assert!(
+            out.names.contains("export const persisted=[[],[]];"),
+            "{}",
+            out.names
+        );
+
+        let persisted = contract::compile(
+            "component App\n  state tone = \"default\" persist\n  state draft = \"\" persist window\n  state ephem = 0\n  view\n    text `${tone}:${draft}:${ephem}`\n",
+        )
+        .unwrap();
+        let out = crate::emit::emit(&persisted, false, false).unwrap();
+        assert!(
+            out.names
+                .contains(r#"export const persisted=[["tone"],["draft"]];"#),
+            "{}",
+            out.names
+        );
+    }
 }

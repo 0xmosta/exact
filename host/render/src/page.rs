@@ -56,12 +56,12 @@ pub(crate) fn page_at(
     } else {
         ""
     };
+    let state_meta = persisted_state_meta("exact.state.", &rendered.persisted_state);
     let mut html = shell.replace(&scheme_head, "");
-    if let Some(meta) = shell
-        .lines()
-        .find(|line| line.starts_with("<meta name=\"exact-scheme\""))
-    {
-        html = html.replace(&format!("{meta}\n"), "");
+    for prefix in ["<meta name=\"exact-scheme\"", "<meta name=\"exact-state\""] {
+        if let Some(meta) = shell.lines().find(|line| line.starts_with(prefix)) {
+            html = html.replace(&format!("{meta}\n"), "");
+        }
     }
     for line in shell.lines().filter(|line| line.contains(LAUNCH)) {
         html = html.replace(&format!("{line}\n"), "");
@@ -92,7 +92,7 @@ pub(crate) fn page_at(
         "<title>",
         "</title>\n",
         &format!(
-            "{}\n{}<script>{}</script>\n",
+            "{}\n{}{state_meta}<script>{}</script>\n",
             rendered.head,
             if scheme_meta.is_empty() {
                 String::new()
@@ -254,7 +254,8 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// policy ([`activate_js`]): an `eager` page's after first paint, once parsed;
 /// an `idle` page's when the browser is idle after `load`; an `interaction`
 /// page's at the first press, edit or such key, or at once where the device
-/// keeps a secret (LLP 1048.003 D5); every page's
+/// keeps a secret or a declared persisted state (LLP 1048.003 D5, LLP 1116
+/// D5); every page's
 /// at a press or such a key that comes first; that of a page served at a
 /// path that is not its own (`data-path` on its checkpoint, LLP 1048.000
 /// D6) as an `eager` page's, whatever its policy; and, in a development build,
@@ -306,6 +307,32 @@ fn wake_attr(wake: &str) -> String {
     } else {
         format!(" data-wake=\"{}\"", escape_attr(wake))
     }
+}
+
+/// `<meta name="exact-state">` naming the persisted slots the plan declares
+/// (LLP 1048.003 D5, LLP 1116 D5), or empty when the plan declares none.
+fn persisted_state_meta(prefix: &str, (app, window): &(Vec<String>, Vec<String>)) -> String {
+    if app.is_empty() && window.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(
+        "<meta name=\"exact-state\" content=\"{}\"",
+        escape_attr(prefix)
+    );
+    if !app.is_empty() {
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(" data-app=\"{}\"", escape_attr(&app.join(" "))),
+        );
+    }
+    if !window.is_empty() {
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(" data-window=\"{}\"", escape_attr(&window.join(" "))),
+        );
+    }
+    out.push_str(">\n");
+    out
 }
 
 /// `<html data-scrolldocument>` when an element is the page's scroller

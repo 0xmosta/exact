@@ -248,16 +248,34 @@ function documentBoot(options) {
     const idle = () => (globalThis.requestIdleCallback ?? (f => setTimeout(f, IDLE_FALLBACK_MS)))(go);
     if (document.readyState === "complete") idle(); else addEventListener("load", idle, { once: true });
   } else {
-    // The server is anonymous. Kept device state must still restore without a click.
-    try { for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i)?.startsWith("exact.secret.")) { start(); break; } } catch {}
-    const full = JSON.parse(script?.dataset.wake || "[]").find(([q]) => q === "fullscreen");
-    if (full) {
-      const on = () => Boolean(document.documentElement && document.fullscreenElement === document.documentElement);
-      if (on() !== full[1]) start();
-      else {
-        const fn = () => { if (on() !== full[1]) start(); };
-        document.addEventListener("fullscreenchange", fn);
-        wakeOff.push(() => document.removeEventListener("fullscreenchange", fn));
+    // The server is anonymous. Kept device secrets and persisted state must still restore without a click.
+    const stateMeta = document.head?.querySelector('meta[name="exact-state"]');
+    const statePrefix = stateMeta?.content ?? "";
+    const appSlots = statePrefix && stateMeta.dataset.app ? stateMeta.dataset.app.split(" ") : [];
+    const windowSlots = statePrefix && stateMeta.dataset.window ? stateMeta.dataset.window.split(" ") : [];
+    let hasKept = false;
+    try {
+      const store = globalThis.localStorage;
+      for (let i = 0; i < store.length; i++) if (store.key(i)?.startsWith("exact.secret.")) { hasKept = true; break; }
+      if (!hasKept) hasKept = appSlots.some(k => store.getItem(statePrefix + k) != null);
+    } catch {}
+    if (!hasKept && windowSlots.length) {
+      try {
+        const store = globalThis.sessionStorage;
+        hasKept = windowSlots.some(k => store.getItem(statePrefix + "#window." + k) != null);
+      } catch {}
+    }
+    if (hasKept) start();
+    else {
+      const full = JSON.parse(script?.dataset.wake || "[]").find(([q]) => q === "fullscreen");
+      if (full) {
+        const on = () => Boolean(document.documentElement && document.fullscreenElement === document.documentElement);
+        if (on() !== full[1]) start();
+        else {
+          const fn = () => { if (on() !== full[1]) start(); };
+          document.addEventListener("fullscreenchange", fn);
+          wakeOff.push(() => document.removeEventListener("fullscreenchange", fn));
+        }
       }
     }
   }
