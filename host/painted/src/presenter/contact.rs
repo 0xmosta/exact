@@ -1281,6 +1281,7 @@ impl<D: DataSource> Presenter<D> {
         self.mouse_selection.release();
         self.forget_range_drag();
         self.refresh_feedback();
+        self.settle_wheel_snaps();
         self.hatch_pointer(mark, crate::hatches::Phase::Up, x, y);
         result
     }

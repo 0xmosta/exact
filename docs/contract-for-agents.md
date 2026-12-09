@@ -3336,10 +3336,12 @@ that gains it later, or a reused list row that lacked it, glides as AppKit
 flings it); Android aims its fling there. On Linux and Windows, a mouse wheel's
 tick of 40 points or more moves one position at once, and its shorter ticks
 scroll freely and, once the wheel stops, glide to rest as a flick in their
-direction. On Windows a touchpad's ticks (any fraction of a wheel's notch)
+direction. Touchpad ticks on Windows (fractional `WM_MOUSEWHEEL` ticks without
+a matching `RIM_TYPEMOUSE` wheel report, plus whole-notch frames inside that
+run) and on Linux Wayland (`wl_pointer.axis_source` `finger` or `continuous`)
 scroll freely and glide to the snap position nearest where they stopped (for
 proximity, only within a third of the snapport), as Chromium rests a touchpad's
-gesture; Linux reads them as a mouse wheel's.
+gesture.
 On iOS, areas whose snap
 positions (alignment and `scroll-margin` applied) are each multiple of the
 scrollport, every one `scroll-snap-stop="always"` with nothing insetting the

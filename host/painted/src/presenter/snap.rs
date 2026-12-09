@@ -823,20 +823,25 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn wheel_snap_preempted(&self, id: ViewId) -> bool {
-        let inside = |node| node == id || self.is_inside(node, id);
         self.pending_model_scroll(id).is_some()
             || self.gliding(id)
             || self.zoom_animating(id)
             || self.scroll_held(id)
-            || self
-                .control_contact
-                .is_some_and(|(node, _, _)| inside(node))
             || self.brush.scrollbars.drag.is_some_and(|(key, _, _)| {
                 self.host
                     .kernel()
                     .node_by_key(key)
                     .is_some_and(|n| n.id == id)
             })
+    }
+
+    /// A plain press inside the scroller defers settlement until release so a
+    /// click without a drag never drops a pending snap run or yanks under the
+    /// held pointer.
+    fn wheel_snap_paused(&self, id: ViewId) -> bool {
+        let inside = |node| node == id || self.is_inside(node, id);
+        self.control_contact
+            .is_some_and(|(node, _, _)| inside(node))
             || !self.reader_dragging()
                 && [self.contact_hit(), self.pointer_held]
                     .into_iter()
@@ -912,7 +917,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn wheel_snap_due(&self) -> Option<f64> {
         self.wheel_snap
             .iter()
-            .filter(|(&id, w)| self.wheel_snap_valid(id, w))
+            .filter(|(&id, w)| self.wheel_snap_valid(id, w) && !self.wheel_snap_paused(id))
             .map(|(_, w)| w.due)
             .reduce(f64::min)
     }
@@ -984,7 +989,8 @@ impl<D: DataSource> Presenter<D> {
         if fine.0 || fine.1 {
             let due = self.wheel_now() + WHEEL_SNAP_QUIET_MS;
             let act = self.host.in_act();
-            let next = match active {
+            let glide_axes = self.glides.moving_axes(id);
+            let mut next = match active {
                 Some(w) => WheelSnap {
                     key,
                     start: (
@@ -1044,6 +1050,22 @@ impl<D: DataSource> Presenter<D> {
                     act,
                 },
             };
+            // Stopping a glide on one snapping axis because a fine tick arrived
+            // on the other must keep the interrupted axis in the pending settle.
+            if axes.0 && glide_axes.0 && !next.moved.0 {
+                next.moved.0 = true;
+                next.touchpad.0 = true;
+                next.start.0 = rests.0;
+                next.min.0 = rests.0;
+                next.max.0 = rests.0;
+            }
+            if axes.1 && glide_axes.1 && !next.moved.1 {
+                next.moved.1 = true;
+                next.touchpad.1 = true;
+                next.start.1 = rests.1;
+                next.min.1 = rests.1;
+                next.max.1 = rests.1;
+            }
             self.wheel_snap.insert(id, next);
             (rests, true)
         } else if let Some(mut w) = active.filter(|_| !snapped_notch) {
@@ -1077,7 +1099,7 @@ impl<D: DataSource> Presenter<D> {
                 self.wheel_snap.remove(&id);
                 continue;
             }
-            if w.due > self.wheel_now() {
+            if self.wheel_snap_paused(id) || w.due > self.wheel_now() {
                 continue;
             }
             let at = self.scroll_of(id);

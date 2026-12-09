@@ -292,17 +292,28 @@ impl<D: DataSource> Presenter<D> {
         let moved = self.anchor_input(id, off, if take_y { dy } else { 0. }, (nx, ny));
         self.scroll.insert(id, (nx, ny));
         self.publish_scroll_offset(id);
+        // A perpendicular tick along an axis a running glide does not animate
+        // shifts that idle axis instead of cancelling the glide mid-snap.
+        let keep_glide =
+            !wheel_pending && self.glides.shift_idle_axis(id, take_x, take_y, (nx, ny));
         if (nx, ny) != off || moved.is_some_and(|dy| dy != 0.) {
             let completion = if wheel_pending {
                 Completion::Wheel
+            } else if keep_glide {
+                Completion::Glide
             } else {
                 Completion::Instant
             };
+            if keep_glide {
+                self.snap_requested(id, off, (nx, ny));
+            }
             self.scroll_end_input(id, off, completion);
         }
         // Stop any running settle glide after transferring completion ownership so
         // `scroll_end_moved` does not emit a premature end for the replaced glide.
-        self.stop_glide(id);
+        if !keep_glide {
+            self.stop_glide(id);
+        }
         self.dirty = true;
         self.collection_scrolled_or_deferred(id, off);
         self.scroll_timelines();

@@ -136,6 +136,9 @@ impl<D: DataSource> Presenter<D> {
         let result = self.pointer_abandon(now_ms);
         self.cancel_ripple();
         self.refresh_feedback();
+        if keep == 0 {
+            self.settle_wheel_snaps();
+        }
         self.hatch_pointer(mark, crate::hatches::Phase::Cancel, at.0, at.1);
         result
     }
