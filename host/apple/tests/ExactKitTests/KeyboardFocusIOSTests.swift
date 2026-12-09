@@ -788,5 +788,26 @@ final class KeyboardFocusIOSTests: XCTestCase {
         XCTAssertNil(top.focusRing, "top keeps no ring")
         XCTAssertGreaterThanOrEqual(scroller.contentOffset.y, 700, "moveFocus must not scroll back to top after focus moved to bottom")
     }
+
+    func testFocusedNodeFindsHeaderFieldAndConsumesPendingLaunchAutofocus() throws {
+        let p = Presenter()
+        p.launchAutofocusReleased = false
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        let search = NodeView(id: 10, kind: "input", presenter: p)
+        search.frame = CGRect(x: 0, y: 0, width: 200, height: 40)
+        p.root.addSubview(search)
+        p.views[search.id] = search
+        let header = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 36))
+        window.addSubview(header)
+        defer { header.removeFromSuperview(); search.headerField = nil }
+        search.headerField = header
+        XCTAssertTrue(header.becomeFirstResponder())
+        XCTAssertTrue(p.focusedNode === search, "focusedNode must recognize an input's focused headerField")
+        p.restarted(foundFocus: p.focusedNode != nil)
+        XCTAssertTrue(p.launchAutofocusReleased, "finding focus in headerField must consume pending launch autofocus")
+    }
 }
 #endif

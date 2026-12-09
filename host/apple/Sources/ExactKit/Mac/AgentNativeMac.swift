@@ -224,10 +224,15 @@ extension Presenter {
                         seen[n.id] = n
                         report.hiddenCompared += 1
                         let hider = inspectionHider(n)
+                        let displayNone = kernel.frames[n.id]?.displayNone ?? (n.style["display"]?.string == "none")
                         if n.isHidden {
-                            if let hider { report.claim(hider) } else { report.add("hidden", ["id": Int(n.id), "native": ["hidden": true], "expected": ["hidden": false]]) }
+                            if let hider { report.claim(hider) }
+                            else if displayNone { report.claim("display") }
+                            else { report.add("hidden", ["id": Int(n.id), "native": ["hidden": true], "expected": ["hidden": false]]) }
                         } else if n.placementHidden {
                             report.add("hidden", ["id": Int(n.id), "native": ["hidden": false], "expected": ["hidden": true], "hider": "placement"])
+                        } else if displayNone {
+                            report.add("hidden", ["id": Int(n.id), "native": ["hidden": false], "expected": ["hidden": true], "hider": "display"])
                         }
                         stack.append((n, n))
                         continue

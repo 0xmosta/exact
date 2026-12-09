@@ -176,5 +176,51 @@ final class AgreementMacTests: XCTestCase {
         XCTAssertEqual(r.counts, ["stray": 1], "\(r.found)")
         XCTAssertEqual(r.found.first?["under"] as? Int, 2)
     }
+
+    func testOwnDisplayNoneClaimsDisplayAndDetectsHiddenDisagreements() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "agreement-display-none")
+        defer { session.destroy() }
+        let view = ExactView(session: session), p = session.presenter
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        let window = NSWindow(contentRect: view.frame, styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["display": "none"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0],
+        ]))
+        let hiddenNode = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(hiddenNode.isHidden)
+        func agree(_ bits: Int) -> AgreementReport {
+            let kernel = KernelFrames([
+                KernelFrame(id: 1, parent: nil, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0),
+                KernelFrame(id: 2, parent: 1, rect: .zero, bits: bits),
+            ])
+            let report = AgreementReport(tolerance: 1)
+            p.inspectAgreement(roots: [(view, "ExactView")], kernel: kernel, inFlight: false, report: report) { $0.frame }
+            return report
+        }
+        // Own display:none in both kernel and view agrees and is claimed under "display".
+        let clean = agree(1)
+        XCTAssertEqual(clean.counts, [:], "\(clean.found)")
+        XCTAssertEqual(clean.claimed, ["display": 1])
+        // Host hidden while kernel says display is not none still reports a hidden disagreement.
+        let spurious = agree(0)
+        XCTAssertEqual(spurious.counts, ["hidden": 1], "\(spurious.found)")
+        XCTAssertEqual((spurious.found.first?["expected"] as? [String: Bool])?["hidden"], false)
+        // Host visible while kernel says display:none reports expected hidden under "display".
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["display": "block"]]]))
+        XCTAssertFalse(hiddenNode.isHidden)
+        let unhidden = agree(1)
+        XCTAssertEqual(unhidden.counts, ["hidden": 1], "\(unhidden.found)")
+        XCTAssertEqual((unhidden.found.first?["expected"] as? [String: Bool])?["hidden"], true)
+        XCTAssertEqual(unhidden.found.first?["hider"] as? String, "display")
+    }
 }
 #endif

@@ -961,5 +961,22 @@ final class AlertMacTests: XCTestCase {
         XCTAssertEqual(secure.controlSize, .regular)
         XCTAssertEqual(secure.font?.pointSize, NSFont.systemFontSize(for: .regular))
     }
+
+    func testFocusedNodeFindsAlertPromptLentFieldAndConsumesPendingAutofocus() throws {
+        let p = fixture(field: true)
+        defer { p.alerts.reset() }
+        p.launchAutofocusReleased = false
+        let prompt = try XCTUnwrap(p.views[51])
+        let opener = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(window.makeFirstResponder(opener))
+        p.press(2)
+        let sheet = try XCTUnwrap(p.alerts.sheet)
+        let lent = try XCTUnwrap(prompt.field)
+        XCTAssertTrue(lent.window === sheet)
+        XCTAssertTrue(sheet.makeFirstResponder(lent))
+        XCTAssertTrue(p.focusedNode === prompt, "focusedNode must find the prompt field lent to NSAlert's window")
+        p.restarted(foundFocus: p.focusedNode != nil)
+        XCTAssertTrue(p.launchAutofocusReleased, "finding focus in an alert prompt field must end pending launch autofocus")
+    }
 }
 #endif

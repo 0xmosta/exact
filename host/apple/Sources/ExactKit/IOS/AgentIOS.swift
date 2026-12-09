@@ -160,7 +160,7 @@ extension Agent {
     /// in the viewport's space, the resize policy, whether a drag is
     /// dismissing it; the route the root names, UIKit's stack by key, the
     /// presentation and its close policy, and the transition's phase.
-    func stateSections() -> [String: Any] {
+    func stateSections(runnerState: String? = nil) -> [String: Any] {
         let vp = presenter.viewport
         var focus: [String: Any] = ["logical": NSNull(), "editor": NSNull(), "responder": NSNull(), "pending": NSNull(),
                                     "native": NSNull(), "events": ResignTrace.events]
@@ -222,8 +222,7 @@ extension Agent {
         // The list pool and the leaves it holds mid-fling (LLP 1068 §6, §5.1).
         var pool = presenter.pool.observation.merging(presenter.leaves?.observation ?? [:]) { a, _ in a }.merging(presenter.flats.observation) { a, _ in a }
         pool["native"] = session.natives.observation
-        let kernelState = (try? JSONSerialization.jsonObject(with: Data(session.agent("{\"op\":\"state\"}").utf8))) as? [String: Any]
-        let kernelLayout = kernelState?["kernelLayout"] as? [String: Any] ?? [:]
+        let kernelLayout = Agent.topLevelJSONObjectField("kernelLayout", in: runnerState ?? session.agent("{\"op\":\"state\"}")) ?? [:]
         let layout = kernelLayout.merging(["provisional": session.fieldChrome.presentedProvisional]) { _, host in host }
         return ["layout": layout, "focus": focus, "keyboard": keyboard, "navigation": navigation, "window": window, "pool": pool, "hatches": presenter.elements.observation(presenter.session?.hatchDiagnostics)]
     }

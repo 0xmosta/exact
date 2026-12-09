@@ -148,7 +148,7 @@ extension Agent {
     /// the focus (a field through its field editor), no software keyboard,
     /// and the routes as the props declare them — macOS projects nothing
     /// natively, so the stack is the rule's prefix and the phase is idle.
-    func stateSections() -> [String: Any] {
+    func stateSections(runnerState: String? = nil) -> [String: Any] {
         // `keyboardNavigation`: the mode Tab is in (LLP 1115.000 D7.2), the drive's (`prefer keyboard-navigation`), never the machine's.
         var focus: [String: Any] = ["logical": NSNull(), "editor": NSNull(), "responder": NSNull(), "pending": NSNull(), "keyboardNavigation": KeyboardNavigation.on]
         let responder = presenter.focusResponder // a sheet's window or a popover's, when the focus is there
@@ -185,8 +185,7 @@ extension Agent {
         // The window's title as AppKit shows it (LLP 1048.003 D1).
         let window: [String: Any] = ["title": presenter.root.window?.title ?? NSNull(), "toolbar": presenter.toolbar.summary,
                                      "sidebar": presenter.sidebar.summary, "split": presenter.navigation.stackSplit.summary]
-        let kernelState = (try? JSONSerialization.jsonObject(with: Data(session.agent("{\"op\":\"state\"}").utf8))) as? [String: Any]
-        let kernelLayout = kernelState?["kernelLayout"] as? [String: Any] ?? [:]
+        let kernelLayout = Agent.topLevelJSONObjectField("kernelLayout", in: runnerState ?? session.agent("{\"op\":\"state\"}")) ?? [:]
         let layout = kernelLayout.merging(["provisional": session.fieldChrome.presentedProvisional]) { _, host in host }
         return ["layout": layout, "focus": focus, "keyboard": keyboard, "navigation": navigation, "window": window, "tables": presenter.tables.summary,
                 "dialog": presenter.dialogs.observation ?? NSNull(), "hatches": presenter.elements.observation(presenter.session?.hatchDiagnostics)]

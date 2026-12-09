@@ -453,7 +453,7 @@ final class ReorderGroupIOSTests: XCTestCase {
     func testTheListIdCancelsItsKeyboardReorder() throws {
         let calls = ReorderGroupRecorder(), (p, grip) = fixture(calls)
         p.views[1]?.applyProps(set: ["id": "backlog"], clear: [])
-        grip.applyProps(set: ["tabIndex": "0"], clear: [])
+        grip.applyProps(set: ["reorderFor": "backlog", "tabIndex": "0"], clear: [])
         XCTAssertTrue(grip.becomeFirstResponder())
         key(" ", .keyboardSpacebar, at: grip)
         p.reorders.cancel("done")
@@ -479,6 +479,22 @@ final class ReorderGroupIOSTests: XCTestCase {
         key(" ", .keyboardSpacebar, at: grip)
         XCTAssertEqual(heard, [3])
         XCTAssertTrue(calls.log.isEmpty)
+    }
+
+    func testAGripNamingAnotherListTakesNoKeysOrReorderGroup() throws {
+        let calls = ReorderGroupRecorder(), (p, grip) = fixture(calls)
+        XCTAssertNotNil(grip.reorderGroupList)
+        XCTAssertTrue(grip.canBecomeFirstResponder)
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-b"]]]))
+        XCTAssertNil(grip.reorderGroupList)
+        XCTAssertFalse(grip.canBecomeFirstResponder)
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-a"]]]))
+        XCTAssertNotNil(grip.reorderGroupList)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["id": "renamed"]]]))
+        XCTAssertNil(grip.reorderGroupList)
+        XCTAssertFalse(grip.canBecomeFirstResponder)
     }
 }
 #endif

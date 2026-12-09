@@ -346,5 +346,41 @@ final class AgreementIOSTests: XCTestCase {
         XCTAssertEqual(drifted.counts, ["frame": 1], "\(drifted.found)")
         XCTAssertEqual(drifted.found.first?["id"] as? Int, 3)
     }
+
+    func testOwnDisplayNoneClaimsDisplayAndDetectsHiddenDisagreements() throws {
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["testId": "box"], "style": ["display": "none"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0],
+        ]))
+        let hiddenNode = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(hiddenNode.isHidden)
+        func run(_ bits: Int) -> AgreementReport {
+            agree(p, KernelFrames([
+                KernelFrame(id: 1, parent: nil, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0),
+                KernelFrame(id: 2, parent: 1, rect: .zero, bits: bits),
+            ]))
+        }
+        let clean = run(1)
+        XCTAssertEqual(clean.counts, [:], "\(clean.found)")
+        XCTAssertEqual(clean.claimed, ["display": 1])
+        let spurious = run(0)
+        XCTAssertEqual(spurious.counts, ["hidden": 1], "\(spurious.found)")
+        XCTAssertEqual((spurious.found.first?["expected"] as? [String: Bool])?["hidden"], false)
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["display": "block"]]]))
+        XCTAssertFalse(hiddenNode.isHidden)
+        let unhidden = run(1)
+        XCTAssertEqual(unhidden.counts, ["hidden": 1], "\(unhidden.found)")
+        XCTAssertEqual((unhidden.found.first?["expected"] as? [String: Bool])?["hidden"], true)
+        XCTAssertEqual(unhidden.found.first?["hider"] as? String, "display")
+    }
 }
 #endif

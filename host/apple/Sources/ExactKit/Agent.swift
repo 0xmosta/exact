@@ -658,7 +658,7 @@ public final class Agent {
         let json = (try? JSONSerialization.data(withJSONObject: forward)).map { String(decoding: $0, as: UTF8.self) } ?? line
         presenter.reportOrientationLock() // the scene's orientation now, after a turn
         var reply = session.agent(json)
-        var nativeSections = stateSections()
+        var nativeSections = stateSections(runnerState: reply)
         nativeSections["frameHealthUI"] = session.frameHealth.uiReply()
         nativeSections["observation"] = session.executionObservation()
         for (key, value) in Agent.hostState?() ?? [:] { nativeSections[key] = value }
@@ -685,7 +685,7 @@ public final class Agent {
         // The runner's report of the last replacement, with what a waiting one waits for (LLP 1029.000.002 D9).
         // This section comes after the runner's, so a reader takes it.
         let pending = session.app.replacements.reason
-        let report = (try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])?["replacement"] as? [String: Any]
+        let report = Agent.topLevelJSONObjectField("replacement", in: reply)
         nativeSections["replacement"] = report == nil && pending == nil ? NSNull() : (report ?? [:]).merging(["pending": pending ?? NSNull()]) { $1 }
         var raster = session.rasters?.diagnostics ?? [:]
         raster["encodedResolverBytes"] = session.app.resolver.encodedCacheBytes

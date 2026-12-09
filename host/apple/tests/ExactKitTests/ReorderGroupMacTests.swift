@@ -133,7 +133,9 @@ final class ReorderGroupMacTests: XCTestCase {
     func testTheListCanCancelWhileTheMouseIsStillDown() throws {
         let calls = ReorderGroupRecorder(), (p, grip) = fixture(calls)
         p.views[1]?.applyProps(set: ["id": "backlog"], clear: [])
+        p.views[3]?.applyProps(set: ["reorderFor": "backlog"], clear: [])
         p.views[5]?.applyProps(set: ["id": "done"], clear: [])
+        p.views[7]?.applyProps(set: ["reorderFor": "done"], clear: [])
         let mouse = p.reorders.mouse
         mouse.arm(grip, event: event(.leftMouseDown, grip, down: 0))
         XCTAssertTrue(mouse.drag(event(.leftMouseDragged, grip, down: 20)))
@@ -321,6 +323,33 @@ final class ReorderGroupMacTests: XCTestCase {
         XCTAssertEqual(grip.accessibilityLabel(), "Move Privacy")
         XCTAssertTrue(grip.accessibilityChildren()?.isEmpty ?? true)
         XCTAssertEqual(grip.accessibilityCustomActions()?.map(\.name), ["Move earlier", "Move later"])
+    }
+
+    func testAGripNamingAnotherListTakesNoKeysOrButtonRole() throws {
+        let calls = ReorderGroupRecorder()
+        let (p, _) = fixture(calls, gripLabel: nil)
+        let grip = try XCTUnwrap(p.views[3])
+        XCTAssertNotNil(grip.reorderGroupList)
+        XCTAssertTrue(grip.reorderKeys)
+        XCTAssertTrue(grip.acceptsFirstResponder)
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+
+        // Pointing reorderFor at a different list id disqualifies the grip from keys, focus, and button role.
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-b"]]]))
+        XCTAssertNil(grip.reorderGroupList)
+        XCTAssertFalse(grip.reorderKeys)
+        XCTAssertFalse(grip.acceptsFirstResponder)
+        XCTAssertFalse(grip.isAccessibilityElement())
+        XCTAssertFalse(grip.reorderKey(" "))
+        XCTAssertTrue(calls.log.isEmpty)
+
+        // Matching the enclosing list id again restores it; renaming the enclosing list drops it again.
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-a"]]]))
+        XCTAssertTrue(grip.reorderKeys)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["id": "renamed"]]]))
+        XCTAssertNil(grip.reorderGroupList)
+        XCTAssertFalse(grip.reorderKeys)
+        XCTAssertFalse(grip.acceptsFirstResponder)
     }
 }
 #endif

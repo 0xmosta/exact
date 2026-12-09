@@ -951,7 +951,7 @@ extension Presenter {
                 focusNode(node)
                 continue
             }
-            let target: UIResponder = node.textArea ?? node.field ?? node, caret = pressCaret(in: node)
+            let target: UIResponder = node.headerField ?? node.textArea ?? node.field ?? node, caret = pressCaret(in: node)
             autofocused(node) // the app's focus now, as Tab's and focus(id)'s
             #if !os(tvOS)
             session?.view?.installKeyboardProbe()
@@ -1257,18 +1257,24 @@ extension Presenter {
     /// AppKit) or its text area.
     package var focusedNode: NodeView? {
         #if os(macOS)
+        // A prompt's lent field lives in its NSAlert sheet window, which hosts no NodeView of its own.
+        if let alertWindow = alerts.sheet, let node = keyTarget(alertWindow.firstResponder),
+           node.pageField != nil, node.field?.window === alertWindow, views[node.id] === node {
+            return node
+        }
         // Each window keeps its first responder when it resigns key, including
         // unordered, ordered-out, or closed-but-retained windows hosting a view.
         var best: NodeView?
         for window in attachedWindows.allObjects {
-            guard let node = keyTarget(window.firstResponder), node.window === window,
+            guard let node = keyTarget(window.firstResponder),
+                  node.window === window || (node.pageField != nil && node.field?.window === window),
                   views[node.id] === node else { continue }
             if best == nil || node.id < best!.id { best = node }
         }
         return best
         #else
         return views.values.filter { node in
-            node.isFirstResponder || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
+            node.isFirstResponder || node.headerField?.isFirstResponder == true || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
         }.min(by: { $0.id < $1.id })
         #endif
     }
@@ -1306,7 +1312,7 @@ extension Presenter {
         let target = keyView(of: node)
         if target.acceptsFirstResponder { _ = node.window?.makeFirstResponder(target) }
         #else
-        let target: UIResponder = node.textArea ?? node.field ?? node
+        let target: UIResponder = node.headerField ?? node.textArea ?? node.field ?? node
         _ = target.becomeFirstResponder()
         #endif
     }

@@ -772,4 +772,26 @@ final class PresenterResetTests: XCTestCase {
         XCTAssertNotNil(p.fixedOverlay.gridOrigin(above: newHolder))
         XCTAssertTrue(p.fixedOverlay.inspectionOwns(newHolder, under: newOwner))
     }
+
+    func testStateReadsKernelLayoutAndReplacementPastA309DigitSlotFloat() throws {
+        let huge = "1" + String(repeating: "0", count: 308) + ".0"
+        let payload = """
+        {"slots":{"huge":\(huge),"nested":{"kernelLayout":{"provisionalLayouts":99},"text":"a\\"b\\\\c"}},"kernelLayout":{"provisionalLayouts":3,"maxPasses":2},"replacement":{"applied":true}}
+        """
+        // Confirm Foundation's JSONSerialization rejects the full payload because of the 309-digit literal.
+        XCTAssertThrowsError(try JSONSerialization.jsonObject(with: Data(payload.utf8)))
+        let kernelLayout = try XCTUnwrap(Agent.topLevelJSONObjectField("kernelLayout", in: payload))
+        XCTAssertEqual(kernelLayout["provisionalLayouts"] as? Int, 3)
+        XCTAssertEqual(kernelLayout["maxPasses"] as? Int, 2)
+        let replacement = try XCTUnwrap(Agent.topLevelJSONObjectField("replacement", in: payload))
+        XCTAssertEqual(replacement["applied"] as? Bool, true)
+
+        let session = ExactApp.shared.makeSession(label: "huge-float-state")
+        defer { session.destroy() }
+        let sections = Agent(session: session).stateSections(runnerState: payload)
+        let layout = try XCTUnwrap(sections["layout"] as? [String: Any])
+        XCTAssertEqual(layout["provisionalLayouts"] as? Int, 3)
+        XCTAssertEqual(layout["maxPasses"] as? Int, 2)
+        XCTAssertNotNil(layout["provisional"])
+    }
 }
