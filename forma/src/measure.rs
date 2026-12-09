@@ -160,6 +160,25 @@ impl Value {
     }
 }
 
+impl crate::Checked {
+    /// Each tuple's text as the plan carries it: the default's when its
+    /// value is the default's however written (`rgb(0 136 255 / 0.5)` and
+    /// `rgb(0 136 255 / 50%)`, each carried as written), so a token whose
+    /// tuples differ only so does not vary.
+    pub fn carried(&self) -> Vec<String> {
+        let Some(default) = self.values.first() else {
+            return Vec::new();
+        };
+        let text = default.css();
+        (self.values.iter())
+            .map(|v| match v == default || v.css() == text {
+                true => text.clone(),
+                false => v.css(),
+            })
+            .collect()
+    }
+}
+
 /// A number as CSS writes it: its shortest decimal, with no exponent, and
 /// `-0` as `0`.
 pub(crate) fn num(n: f64) -> String {

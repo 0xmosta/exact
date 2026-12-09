@@ -597,7 +597,7 @@ fn theme_map(plan: &Plan) -> Option<String> {
             .iter()
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
     );
-    let (mut names, mut roles) = (Vec::new(), Vec::new());
+    let [mut names, mut written, mut roles, mut written_roles] = [(); 4].map(|()| Vec::new());
     let varying = crate::modes::properties(plan);
     for row in &plan.theme {
         let value = plan.str(row.value);
@@ -615,31 +615,46 @@ fn theme_map(plan: &Plan) -> Option<String> {
         let mut css = String::new();
         exact_kernel::gradient::color_css(&mut css, colour);
         // A token that varies by an app axis is its property (LLP 1121 D7).
-        if let Some((_, prop)) = varying.iter().find(|(n, _)| n == plan.str(row.name)) {
-            css = format!("var({prop})");
-        }
-        names.push(format!(
-            "{}:{}",
-            serde_json::to_string(plan.str(row.name)).unwrap(),
-            serde_json::to_string(&css).unwrap()
-        ));
+        let varies = varying.iter().find(|(n, _)| n == plan.str(row.name));
+        let text = match varies {
+            Some((_, prop)) => {
+                css = format!("var({prop})");
+                None
+            }
+            None => crate::modes::written_colour(value, colour),
+        };
+        let json = |s: &str| serde_json::to_string(s).unwrap();
+        let entry = |name: String, to: &mut Vec<String>, written: &mut Vec<String>| {
+            to.push(format!("{name}:{}", json(&css)));
+            written.extend(text.map(|text| format!("{name}:{}", json(text))));
+        };
+        entry(json(plan.str(row.name)), &mut names, &mut written);
         if !role.is_empty() {
-            roles.push(format!(
-                "{}:{}",
-                serde_json::to_string(&role.to_ascii_lowercase()).unwrap(),
-                serde_json::to_string(&css).unwrap()
-            ));
+            entry(
+                json(&role.to_ascii_lowercase()),
+                &mut roles,
+                &mut written_roles,
+            );
         }
     }
-    // A colour function's own text is left whole, as the kernel reads no
-    // name inside one (a `light-dark()` half, LLP 1095 D1), unless it is a
-    // synthetic token's, which is named by that text (LLP 1121 D3); a
-    // gradient's stops and a shadow's colour are components, read as names.
-    // A comment, a `url()` or a quoted string is copied through whole.
+    // A name is read where the kernel reads one, as it reads it: a shadow's
+    // colour as its bytes (`N`, a role `R`); a gradient's stop, and a
+    // `color-mix()`'s operand after its `in <space>`, as the text the plan
+    // carries (`X`, a role's override `Y`), so the browser interpolates a
+    // stop as the kernel does and mixes as the build's fold does (LLP 1095
+    // D10). A role drawn in the tint is in neither map, as it is in no
+    // kernel table: its row keeps the role. A `light-dark()` half names
+    // nothing (D1), but a mix in one is read; any other colour function is
+    // copied whole, and so is one that is a synthetic token's text, which is
+    // its name (LLP 1121 D3), as are a comment, a `url()` and a quoted
+    // string. `E` finds the end of a function or a mix's method by CSS's
+    // tokens: a parenthesis or a comma in a comment or a string is neither.
     Some(format!(
-        r#"((N,R,H)=>{{const F=/\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![-\w])(?:light-dark|color-mix|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|-exact-platform-color)\(/gi,T=/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w.\\\u0080-￿]+\(?/gi,M=s=>s.replace(T,t=>Object.hasOwn(N,t)?H(N[t]):Object.hasOwn(R,t.toLowerCase())?H(R[t.toLowerCase()]):t);return v=>{{if(typeof v!=="string")return v;let o="",at=0,m;F.lastIndex=0;while((m=F.exec(v))){{if(m[0].slice(-1)!=="("){{o+=M(v.slice(at,m.index))+m[0];at=F.lastIndex;continue}}let d=1,j=F.lastIndex;while(j<v.length&&d){{const c=v[j++];if(c==="(")d++;else if(c===")")d--}}const f=v.slice(m.index,j);o+=M(v.slice(at,m.index))+(Object.hasOwn(N,f)?H(N[f]):f);at=j;F.lastIndex=j}}return o+M(v.slice(at))}}}})({{{}}},{{{}}},{})"#,
+        r#"((N,X,R,Y,H)=>{{X=Object.assign({{}},N,X);Y=Object.assign({{}},R,Y);const F=/\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![-\w])(?:light-dark|color-mix|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|-exact-platform-color|(?:repeating-)?(?:linear|radial|conic)-gradient)\(/gi,T=/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w.\\\u0080-￿]+\(?/gi,M=(s,D,Q)=>s.replace(T,t=>Object.hasOwn(D,t)?H(D[t]):Object.hasOwn(Q,t.toLowerCase())?H(Q[t.toLowerCase()]):t),E=(v,j,c)=>{{let d=0;while(j<v.length){{const x=v[j++];if(x==="\\")j++;else if(x==="/"&&v[j]==="*"){{const e=v.indexOf("*/",j+1);if(e<0)return -1;j=e+2}}else if(x==='"'||x==="'"){{while(j<v.length&&v[j]!==x)j+=v[j]==="\\"?2:1;j++}}else if(x==="(")d++;else if(d&&x===")")d--;else if(!d&&x===c)return j}}return -1}},S=(v,k)=>{{let o="",at=0,m;const W=k===2?s=>s:k?s=>M(s,X,Y):s=>M(s,N,R);if(k===1&&/^(?:\s|\/\*[\s\S]*?\*\/)*in(?:\s|\/\*)/i.test(v)){{at=E(v,0,",");if(at<0)return v;o=v.slice(0,at)}}F.lastIndex=at;while((m=F.exec(v))){{if(m[0].slice(-1)!=="("){{o+=W(v.slice(at,m.index))+m[0];at=F.lastIndex;continue}}let j=E(v,F.lastIndex,")");const open=j<0;if(open)j=v.length;const f=v.slice(m.index,j),n=F.lastIndex-m.index,x=open?-1:/gradient\($/i.test(m[0])?2:["color-mix(","light-dark("].indexOf(m[0].toLowerCase());o+=W(v.slice(at,m.index))+(Object.hasOwn(N,f)?H(N[f]):x<0?f:f.slice(0,n)+S(f.slice(n,-1),x+1)+")");at=j;F.lastIndex=j}}return o+W(v.slice(at))}};return v=>typeof v!=="string"?v:S(v,0)}})({{{}}},{{{}}},{{{}}},{{{}}},{})"#,
         names.join(","),
+        written.join(","),
         roles.join(","),
+        written_roles.join(","),
         // Whether a row read a token, which a mode boundary asks (modes.js).
         match crate::modes::runtime(plan) {
             true => "v=>((globalThis.exact??={}).$th=1,v)",

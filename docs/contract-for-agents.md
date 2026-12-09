@@ -10631,10 +10631,22 @@ token as they name a role, and an expression over tokens
 (`color-mix(in oklab, accent.fill 40%, surface.card)`) is folded by the build,
 written whole, in a choice's arm or inside a shadow; a mix of colours alone
 (`color-mix(in srgb, red 35%, transparent)`) is a token in the `theme` block.
-A mix built from data at run time is mixed by the host: off the web, a
-`color-mix()` built at run time paints only when it is `in srgb` over two opaque
-colours written as hex, a name or `rgb()`; any other mix is dropped with the
-same log line as before.
+A `color-mix()` built at run time (`` `color-mix(in srgb, ${tint} 9%, surface)` ``)
+is made where its row is set. Off the web the function the build folds one with
+makes it, so it is the colour the same mix written in the source is; on the web
+the browser makes it. Its operands are colours, `light-dark()` pairs, other
+mixes and colour tokens; a token is read in the node's mode, each side of its
+pair is mixed apart, and the row follows a `setMode` or a token edit. A
+`light-dark()` half names no token. Off the web, a platform colour as an operand
+(a role the design does not override, or one drawn in the accent (`AccentColor`,
+`LinkText`, `-exact-link`), which follows an authored `accent-color`, a token
+that stands for one, `-exact-platform-color()`) is refused and the log line says
+why, since a mix
+made once could not follow the platform's changes to it. So are `currentcolor`,
+a `none` component, a relative colour (`rgb(from …)`), `contrast-color()` and a
+`calc()` percentage, with the usual `invalid … value` line and no build warning,
+as the value is built at run time; the build folds the last three in a mix
+written in the source. The browser mixes all of them.
 `setMode("dark-style", "dim")` sets the window's mode; `-exact-mode="dark-style=black"`
 on a node holds its subtree in one (pins are `axis=value`, by spaces or commas;
 `axis:value` is refused), and inherited text inside takes the pin's value. The

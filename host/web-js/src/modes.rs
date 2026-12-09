@@ -780,10 +780,25 @@ fn css_of(entry: &exact_kernel::style::theme::Entry) -> String {
         .or_else(|| exact_kernel::Color::parse(value).map(exact_kernel::ColorValue::Fixed));
     let mut text = String::new();
     match colour {
-        Some(c) => exact_kernel::gradient::color_css(&mut text, c),
+        Some(c) => match written_colour(value, c) {
+            Some(written) => text.push_str(written),
+            None => exact_kernel::gradient::color_css(&mut text, c),
+        },
         None => text.push_str("transparent"),
     }
     text
+}
+
+/// A legacy colour token's text when the build carried it as the function
+/// it was read from, its bytes not its value (`exact_forma::Half::Written`:
+/// an `hsl()` hue, an alpha between two bytes): the page writes it as is,
+/// so a `color-mix()` the browser makes reads what the build's fold read
+/// (LLP 1095 D10). `None` for any other colour, which is the kernel's CSS.
+pub(crate) fn written_colour(text: &str, colour: exact_kernel::ColorValue) -> Option<&str> {
+    use exact_kernel::ColorValue::{Fixed, LightDark};
+    let halves = text.trim_start();
+    let halves = halves.strip_prefix("light-dark(").unwrap_or(halves);
+    (matches!(colour, Fixed(_) | LightDark(..)) && halves.contains('(')).then_some(text)
 }
 
 /// The same CSS source a painted row reads for this colour in the canvas's tuple.

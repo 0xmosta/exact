@@ -216,19 +216,20 @@ impl NodeInst {
                 });
                 let name = style.name().replace('_', "-");
                 let line = super::invalid(self.view, &name, value);
-                if matches!(
-                    e,
+                // A refusal that says why names it before the line.
+                let why = match e {
+                    bridge::BridgeError::Style(exact_kernel::StyleValueError::BadAnchorInset {
+                        ..
+                    }) => Some(exact_kernel::position_try::anchor::BOUND_ANCHOR),
                     bridge::BridgeError::Style(
-                        exact_kernel::StyleValueError::BadAnchorInset { .. }
-                    )
-                ) {
-                    u.notes.push(format!(
-                        "{}: {line}",
-                        exact_kernel::position_try::anchor::BOUND_ANCHOR
-                    ));
-                } else {
-                    u.notes.push(line);
-                }
+                        exact_kernel::StyleValueError::PlatformColorMix { .. },
+                    ) => Some(exact_kernel::style::color_mix::PLATFORM_OPERAND),
+                    _ => None,
+                };
+                u.notes.push(match why {
+                    Some(why) => format!("{why}: {line}"),
+                    None => line,
+                });
             }
             Err(e) => return Err(InstanceError::Bridge(e)),
         }

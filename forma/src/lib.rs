@@ -44,6 +44,7 @@ mod typeface;
 
 pub use bound::{MAX_AXES, MAX_REFERENCE_DEPTH, MAX_WHENS};
 pub use check::{Checked, MAX_TUPLES};
+pub use color_fn::Written;
 pub use component::{Component, Param};
 pub use css::{MAX_VALUE_BYTES, MAX_VALUE_DEPTH};
 pub use edit::{apply, apply_all, apply_all_with, undo, Edited, Op, WhenLine};

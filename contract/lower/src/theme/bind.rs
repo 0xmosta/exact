@@ -217,7 +217,7 @@ pub(crate) fn bind(
         let profile = profiled
             .iter()
             .find(|p| synthetic.is_none() && p.name == name);
-        let mut slices: Vec<String> = t.values.iter().map(|v| v.css()).collect();
+        let mut slices = t.carried();
         // Every tuple the default stands in, which no `when` replaced.
         if let Some(p) = profile {
             let stand_in = slices[0].clone();

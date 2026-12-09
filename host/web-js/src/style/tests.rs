@@ -148,6 +148,135 @@ fn a_bound_design_name_and_synthetic_token_write_their_values() {
     );
 }
 
+/// LLP 1095 D10 (#3188) — a token named as a `color-mix()` operand bound at
+/// run time is its colour, so the browser mixes it as the native runner
+/// does; a `light-dark()` half still names nothing (D1).
+#[test]
+fn a_token_in_a_bound_mix_writes_its_value() {
+    let dir = crate::TestDir::new("exact-web-js-mix");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  surface = light-dark(#ffffff, #1c1c1e)\n  surface.card = #000000\n  pale = hsl(120 0% 100%)\n  canvastext = hsl(120 0% 100%)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  state c: string = \"surface\"\n  view\n    column\n      text \"a\" color=c\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let surface = "light-dark(#ffffffff, #1c1c1eff)";
+    let values = [
+        "color-mix(in srgb, #5a6a6f 9%, surface)",
+        "Color-Mix(In sRGB, surface.card 9%, #5a6a6f)",
+        "color-mix(surface, #5a6a6f)",
+        "light-dark(color-mix(in srgb, #5a6a6f 30%, surface), #000)",
+        "linear-gradient(90deg, color-mix(in srgb, #5a6a6f 30%, surface), #fff)",
+        "color-mix(in srgb, color-mix(in oklab, surface 50%, white), black)",
+        "color-mix(in srgb, #5a6a6f, light-dark(surface, #000))",
+        "light-dark(surface, #000)",
+        "color-mix(in srgb, rgb(1 2 3), url(surface))",
+        "color-mix(in srgb, /* ( */ surface, red)",
+        "color-mix(/* in srgb, */ in srgb /* , */, surface, red)",
+        "color-mix(in srgb, rgb(1 2 3) /* ) */, surface) surface",
+        "color-mix(in hsl, pale, red) pale",
+        "color-mix(in hsl, red, CanvasText) CanvasText",
+        "color-mix(in hsl, red, canvastext)",
+        "linear-gradient(in hsl, pale, red) pale",
+        "Repeating-Radial-Gradient(pale, surface 10px)",
+        "linear-gradient(CanvasText, light-dark(pale, red))",
+    ];
+    assert_eq!(
+        run(&color_map(&plan), &values),
+        serde_json::json!([
+            format!("color-mix(in srgb, #5a6a6f 9%, {surface})"),
+            "Color-Mix(In sRGB, #000000ff 9%, #5a6a6f)",
+            format!("color-mix({surface}, #5a6a6f)"),
+            format!("light-dark(color-mix(in srgb, #5a6a6f 30%, {surface}), #000)"),
+            format!("linear-gradient(90deg, color-mix(in srgb, #5a6a6f 30%, {surface}), #fff)"),
+            format!("color-mix(in srgb, color-mix(in oklab, {surface} 50%, white), black)"),
+            "color-mix(in srgb, #5a6a6f, light-dark(surface, #000))",
+            "light-dark(surface, #000)",
+            "color-mix(in srgb, rgb(1 2 3), url(surface))",
+            format!("color-mix(in srgb, /* ( */ {surface}, red)"),
+            format!("color-mix(/* in srgb, */ in srgb /* , */, {surface}, red)"),
+            format!("color-mix(in srgb, rgb(1 2 3) /* ) */, {surface}) {surface}"),
+            // A token whose bytes are not its value is written as the build
+            // carried it in a mix, which reads its hue, and as the literal
+            // path writes it elsewhere.
+            "color-mix(in hsl, hsl(120 0% 100%), red) #ffffffff",
+            // So is a role's override, in any case.
+            "color-mix(in hsl, red, hsl(120 0% 100%)) #ffffffff",
+            "color-mix(in hsl, red, hsl(120 0% 100%))",
+            // A gradient's stop is the token's text, or a role's
+            // override's, as the kernel reads one, so its hue is
+            // interpolated.
+            "linear-gradient(in hsl, hsl(120 0% 100%), red) #ffffffff",
+            format!("Repeating-Radial-Gradient(hsl(120 0% 100%), {surface} 10px)"),
+            "linear-gradient(hsl(120 0% 100%), light-dark(pale, red))",
+        ])
+    );
+}
+
+/// A bound gradient's stops are written as the kernel reads them under the
+/// theme: the page's text, read with no theme, is the native gradient, a
+/// role's override in either case included.
+#[test]
+fn a_bound_gradients_stops_are_what_the_kernel_reads() {
+    let dir = crate::TestDir::new("exact-web-js-stops");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  surface = light-dark(#ffffff, #1c1c1e)\n  pale = hsl(120 0% 100%)\n  veil = rgb(0 136 255 / 0.12)\n  canvastext = hsl(120 0% 100%)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  state c: string = \"surface\"\n  view\n    column\n      text \"a\" color=c\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let values = [
+        "linear-gradient(in hsl, CanvasText, red)",
+        "linear-gradient(in hsl, canvastext, red)",
+        "linear-gradient(in hsl, pale, red)",
+        "Radial-Gradient(pale, surface 10px)",
+        "linear-gradient(90deg, veil, surface 40%, CanvasText)",
+    ];
+    let mapped: Vec<String> = serde_json::from_value(run(&color_map(&plan), &values)).unwrap();
+    let read = |css: &str| exact_kernel::gradient::BackgroundImage::check(css).map(|g| g.css());
+    for (value, web) in values.iter().zip(&mapped) {
+        let native = {
+            let _theme =
+                exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(&plan));
+            read(value)
+        };
+        assert!(native.is_ok(), "{value}: {native:?}");
+        assert_eq!(read(web), native, "{value} is written {web}");
+    }
+}
+
+/// A varying token whose bytes are not its value is its written text in
+/// each tuple's rule, so a mix the browser makes over its property reads
+/// what the build's fold reads (LLP 1095 D10).
+#[test]
+fn a_varying_written_token_is_its_text_in_each_rule() {
+    let dir = crate::TestDir::new("exact-web-js-written");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  palette = paper | night\n\ntheme\n  veil = rgb(0 136 255 / 0.12)\n    when palette=night: #000000\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    column background-color=\"veil\"\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let css = crate::emit::emit(&plan, false, false).unwrap().css;
+    assert!(css.contains("--x-veil:rgb(0 136 255 / 0.12);"), "{css}");
+    assert!(css.contains("--x-veil:#000000ff;"), "{css}");
+}
+
 #[test]
 fn a_bound_accent_role_leaves_the_inherited_accent_unset() {
     let writes = style_writes(StyleId::AccentColor as u16, false, true).unwrap();

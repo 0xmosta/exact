@@ -456,10 +456,22 @@ fn set_plan_style_inner(
             });
         }
     }
+    // @ref LLP 1095 D4 — bind the plan's theme before any `color_mix::resolve`
+    // check so a token operand beside `-exact-platform-color()` resolves too.
+    let _theme = (!plan.theme.is_empty() && matches!(value, exact_plan::str_value!()))
+        .then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
     if let v @ exact_plan::str_value!() = value {
         let text = v.text();
         if text.contains("-exact-platform-color(") && !plan.strings.iter().any(|s| s == text) {
             let style = StyleId::from_bit(id as u32).ok_or(BridgeError::UnknownStyle(id))?;
+            // A mix's operand: refused as a mix's platform colour is, whose
+            // journal line says why (LLP 1095 D10).
+            use exact_kernel::style::color_mix::{resolve, Resolved};
+            if resolve(text) == Resolved::Platform {
+                return Err(BridgeError::Style(StyleValueError::PlatformColorMix {
+                    style,
+                }));
+            }
             return Err(BridgeError::StyleKind {
                 style,
                 value: value.clone(),
@@ -504,21 +516,23 @@ fn set_plan_style_inner(
             plan.stacks.len(),
         );
     }
-    // @ref LLP 1095 D4 — the plan's theme, for a colour that names an entry.
-    let _theme = (!plan.theme.is_empty() && matches!(value, exact_plan::str_value!()))
-        .then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
     match set_style(patch, id, value, plan.stacks.len()) {
-        // @ref LLP 1095 D10 — no row's grammar reads `color-mix()`: retry a
-        // run-time string once with opaque `in srgb` mixes resolved.
-        Err(refused @ BridgeError::Style(_)) => value
-            .as_str()
-            .and_then(exact_kernel::style::color_mix::resolve_layers)
-            .and_then(|(mixed, layers)| {
-                exact_kernel::gradient::with_modern_schemes(layers, || {
-                    set_style(patch, id, &Value::str(&mixed), plan.stacks.len()).ok()
-                })
-            })
-            .ok_or(refused),
+        // @ref LLP 1095 D10 — no row's grammar reads `color-mix()`: a value
+        // built at run time is read once more with each mix made, in the
+        // theme bound above, as the build makes one.
+        Err(refused @ BridgeError::Style(_)) => {
+            use exact_kernel::style::color_mix::{resolve, Resolved};
+            match value.as_str().map_or(Resolved::Unmade, resolve) {
+                Resolved::Made(mixed) => {
+                    set_style(patch, id, &Value::str(&mixed), plan.stacks.len())
+                        .map_err(|_| refused)
+                }
+                Resolved::Platform => Err(BridgeError::Style(StyleValueError::PlatformColorMix {
+                    style: StyleId::from_bit(id as u32).ok_or(BridgeError::UnknownStyle(id))?,
+                })),
+                Resolved::Unmade => Err(refused),
+            }
+        }
         styled => styled,
     }
 }

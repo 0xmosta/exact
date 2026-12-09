@@ -100,10 +100,11 @@ pub(crate) fn newly_refused(now: &[String], set: &[String]) -> Vec<String> {
     now.iter().filter(|t| !set.contains(t)).cloned().collect()
 }
 
-/// Every row that read a token, by view and row (D7's index): what a
-/// token's new value sets again, with no tree visited and no binding
-/// evaluated. The row and look maps allocate on first insertion. Checkpoints
-/// share them until they change.
+/// Every row that read a token and took its text, by view and row (D7's
+/// index): what a token's new value sets again, with no tree visited and no
+/// binding evaluated, unless a row refuses it (`Runner::set_tokens`). The
+/// row and look maps allocate on first insertion. Checkpoints share them
+/// until they change.
 #[derive(Debug, Default, Clone)]
 pub struct ThemeIndex {
     rows: Option<Rc<HashMap<(ViewId, u16), ThemedRow>>>,
@@ -114,6 +115,11 @@ pub struct ThemeIndex {
     faces: std::collections::HashMap<ViewId, ThemedFaces>,
     /// Each field's decoration declarations that read a token, likewise.
     pub(crate) decorations: std::collections::HashMap<ViewId, ThemedDecorations>,
+    /// Each row whose text read a token and was refused, by view, row and
+    /// whether a boundary implied it: the tokens it read. An edit of one
+    /// may make the row take its text, which changes what its node passes
+    /// on, so it visits the tree (`Runner::set_tokens`).
+    refused: std::collections::HashMap<(ViewId, u16, bool), u64>,
     /// The window's app tuple (`setMode`), which a visit starts in.
     pub window: u32,
     /// The window's tuple moved since a visit last started: the next one
@@ -205,6 +211,24 @@ impl ThemeIndex {
             .map(|table| &table.resolved)
     }
 
+    /// `view`'s `style`, from its binding or a boundary (`implied`), was
+    /// refused a text that read `tokens`; none when it took it, or read none.
+    pub(super) fn refused(&mut self, view: ViewId, style: StyleId, implied: bool, tokens: u64) {
+        let key = (view, style as u16, implied);
+        match tokens {
+            0 => self.refused.remove(&key),
+            _ => self.refused.insert(key, tokens),
+        };
+    }
+
+    /// How many rows `live` says are shown were refused a text that read
+    /// one of `tokens`.
+    pub(crate) fn refuses(&self, tokens: u64, live: impl Fn(ViewId) -> bool) -> usize {
+        (self.refused.iter())
+            .filter(|((view, ..), read)| *read & tokens != 0 && live(*view))
+            .count()
+    }
+
     /// `view`'s `style` reads no token now.
     pub(super) fn drop_row(&mut self, view: ViewId, style: StyleId) {
         let key = (view, style as u16);
@@ -235,6 +259,7 @@ impl ThemeIndex {
         }
         self.faces.retain(|view, _| live(*view));
         self.decorations.retain(|view, _| live(*view));
+        self.refused.retain(|(view, ..), _| live(*view));
     }
 
     /// Each node's state looks that read a token, by view.
@@ -510,8 +535,12 @@ impl super::NodeInst {
         u.ids.theme.faces.remove(&self.view);
     }
 
-    /// Binding `i` set `style`'s row from `text`: kept beside its token when
-    /// the parse read one (`ok`, the row took it), else forgotten.
+    /// Binding `i` set `style`'s row from `text` (`ok`): kept beside the
+    /// tokens the parse read, else forgotten. A text the row refused that
+    /// read one is read again when the tuple moves, and its tokens kept, as
+    /// the token's value in another tuple, or after an edit, may be one the
+    /// row takes (a mix over a token that is a platform colour in one mode,
+    /// LLP 1095 D10).
     pub(super) fn index(
         &mut self,
         u: &mut super::Update<'_>,
@@ -521,16 +550,18 @@ impl super::NodeInst {
         ok: bool,
     ) {
         let tokens = exact_kernel::style::theme::take_named();
-        let named = tokens != 0 && ok;
         let Some(style) = StyleId::from_bit(binding.id as u32) else {
             return;
         };
         self.colour_moved |= INHERITED.contains(&style);
-        self.themed.set(i, named, ok);
+        self.themed.set(i, tokens != 0, ok);
         if !ok {
             self.unimply(style);
         }
-        match named {
+        u.ids
+            .theme
+            .refused(self.view, style, false, if ok { 0 } else { tokens });
+        match ok && tokens != 0 {
             true => u.ids.theme.put(
                 self.view,
                 ThemedRow {
@@ -551,6 +582,7 @@ impl super::NodeInst {
         self.colour_moved |= INHERITED.contains(&style);
         self.themed.set(i, false, false);
         u.ids.theme.drop_row(self.view, style);
+        u.ids.theme.refused(self.view, style, false, 0);
         self.unimply(style);
     }
 
@@ -582,6 +614,7 @@ impl super::NodeInst {
                 if let Some(implied) = self.rare.as_mut().and_then(|r| r.implied.as_mut()) {
                     implied[k] = None;
                 }
+                u.ids.theme.refused(view, style, true, 0);
                 continue;
             }
             let mut want = u.theme.inherited[k].clone();
@@ -594,6 +627,8 @@ impl super::NodeInst {
                 exact_kernel::style::theme::take_named();
                 let set = crate::bridge::set_plan_style(p, style as u16, text, plan);
                 let tokens = exact_kernel::style::theme::take_named();
+                let refused = if set.is_ok() { 0 } else { tokens };
+                u.ids.theme.refused(view, style, true, refused);
                 if set.is_ok() {
                     u.ids.theme.put(
                         view,
@@ -612,6 +647,8 @@ impl super::NodeInst {
                 // Refused in this tuple: the text is left unset, so the next
                 // visit parses it again, and a row it implied before goes.
                 want = None;
+            } else {
+                u.ids.theme.refused(view, style, true, 0);
             }
             if implied[k].is_some() {
                 let mut mask = exact_kernel::StyleMask::default();
