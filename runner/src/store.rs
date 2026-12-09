@@ -1145,9 +1145,10 @@ impl Store {
     }
 
     /// The host's id for the targeted call being made: the same number at its
-    /// `answer_for` and at each `parse_for` and `parse_fetch_for` of its
-    /// replies; `None` in an untargeted `answer` and in `dispatch` (a source
-    /// records it with the token). A source parks a call's state under it.
+    /// `answer_for`, its continuation `dispatch`, and each `parse_for` and
+    /// `parse_fetch_for` of its replies; `None` in an untargeted `answer`,
+    /// background work, or kept-reply delivery. A source parks a call's state
+    /// under it.
     pub fn call(&self) -> Option<u64> {
         self.call.get()
     }

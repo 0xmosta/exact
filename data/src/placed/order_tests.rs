@@ -407,7 +407,7 @@ fn an_abandoned_worker_turn_reports_in_flight_until_done_then_counts_draws_and_c
 }
 
 #[test]
-fn a_worker_s_independent_continuation_dispatches_with_no_call_id() {
+fn a_worker_s_independent_continuation_dispatches_with_its_call_id() {
     struct IndWork;
     impl exact_runner::HostWork for IndWork {}
 
@@ -495,7 +495,11 @@ fn a_worker_s_independent_continuation_dispatches_with_no_call_id() {
     );
     assert_eq!(
         *seen.lock().unwrap(),
-        [("ask", Some(42)), ("dispatch", None), ("parse", Some(42))]
+        [
+            ("ask", Some(42)),
+            ("dispatch", Some(42)),
+            ("parse", Some(42))
+        ]
     );
 }
 

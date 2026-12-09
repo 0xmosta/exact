@@ -352,11 +352,10 @@ impl<D: DataSource + 'static> Placed<D> {
                         Vec::new()
                     };
                     // The envelope carries tokens. Move their independent host work
-                    // out of the module while it is still on its owner thread;
-                    // `dispatch` always sees `store.call() == None`.
+                    // out of the module while it is still on its owner thread,
+                    // keeping the call id on `local` for `dispatch`.
                     if let (Ok(source), Ok(Some(Answer::Later(first)))) = (source.as_mut(), &result)
                     {
-                        local.set_call(None);
                         for request in std::iter::once(first).chain(&more) {
                             if let Some(token) = request.continuation.filter(|token| {
                                 request.is_independent_continuation()

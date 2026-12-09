@@ -74,8 +74,8 @@ fn runner_call_ids_survive_refused_refresh_kept_request_replacement_and_stream_t
         })
     };
     let [read, kept, stream, cont]: [_; 4] = r.take_requests().try_into().unwrap();
-    // Boot asked item=1, kept=2, f=3, c=4, g=5. `dispatch` runs with no call
-    // id, even while c's token is reused by parallel send call 6; c's reply
+    // Boot asked item=1, kept=2, f=3, c=4, g=5. `dispatch` receives each
+    // continuation's own call id (4 for c, 6 for the parallel send); c's reply
     // still carries call 4.
     let Dispatch::Run(Work::Now(first)) = r.dispatch_work(1) else {
         panic!("expected continuation");
@@ -93,7 +93,7 @@ fn runner_call_ids_survive_refused_refresh_kept_request_replacement_and_stream_t
     r.fulfill(write.ticket, io("null")).unwrap();
     assert_eq!(state(&r)["resources"]["item"], "Resource(0):1:first:a");
     // f's mapper yields a turn under call 3; ks keeps kept (8) and f (9); kr's keep (10, 11) is refused.
-    // The turn's dispatch sees None and its reply stays call 3's; f's next frame is call 9's.
+    // The turn's dispatch and reply stay call 3's; f's next frame is call 9's.
     let turn = next(&mut r, stream.ticket, msg("yield"));
     r.act("ks", vec![]).unwrap();
     assert_eq!(forgotten_log.lock().unwrap().last(), Some(&vec![3, 8, 9]));
@@ -101,7 +101,7 @@ fn runner_call_ids_survive_refused_refresh_kept_request_replacement_and_stream_t
     assert_eq!(forgotten_log.lock().unwrap().last(), Some(&vec![3, 8, 9]));
     run_cont(&mut r, &turn);
     r.fulfill(stream.ticket, msg("next")).unwrap();
-    let want = "ask:Some(3),dispatch:None,dispatch:None,frame1:Some(3),ask:Some(9),ask:Some(11),dispatch:None,turn:Some(3),frame2:Some(9)";
+    let want = "ask:Some(3),dispatch:Some(4),dispatch:Some(6),frame1:Some(3),ask:Some(9),ask:Some(11),dispatch:Some(3),turn:Some(3),frame2:Some(9)";
     assert_eq!(log.lock().unwrap().join(","), want);
     // (b) kept's reply meets the call that kept it (8), restored after refused call 10.
     let write = next(&mut r, kept.ticket, ok("b"));
@@ -181,4 +181,91 @@ component Child
     assert!(live[0] > 2, "expected newer call id, got {live:?}");
     r.act("inspect", vec![]).unwrap();
     assert_eq!(state(&r)["slots"]["snap"], format!("[{}]", live[0]));
+}
+
+#[test]
+fn panic_in_data_source_call_restores_store_call_id() {
+    use exact_runner::{Answer, DataError, HostWork, Request, Store, Target, Value};
+    use std::cell::Cell;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    struct LocalWork;
+    impl HostWork for LocalWork {}
+
+    struct Boom {
+        panic_ask: Cell<bool>,
+        panic_dispatch: Cell<bool>,
+    }
+    impl DataSource for Boom {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer_for(
+            &mut self,
+            _: Target,
+            store: &mut Store,
+            _: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            assert!(store.call().is_some());
+            if self.panic_ask.replace(false) {
+                panic!("ask boom");
+            }
+            Ok(Answer::Later(Request::continuation::<LocalWork>(9)))
+        }
+        fn dispatch(&mut self, _: u64, store: &Store) -> Dispatch {
+            assert!(store.call().is_some());
+            if self.panic_dispatch.replace(false) {
+                panic!("dispatch boom");
+            }
+            Dispatch::Run(Work::Now(Box::new(|| Outcome::Storage(Vec::new()))))
+        }
+        fn parse_for(
+            &mut self,
+            _: Target,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Answer, DataError> {
+            Ok(Answer::Now(Value::str("ok")))
+        }
+    }
+
+    let plan = contract::compile(
+        "component App
+  state n = 0
+  resource x = boom(n) as shape string
+  action bump
+    n = n + 1
+  view
+    text `${x}`
+",
+    )
+    .unwrap();
+    let src = Boom {
+        panic_ask: Cell::new(false),
+        panic_dispatch: Cell::new(true),
+    };
+    let mut r = Runner::boot(plan, src, Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let req = r.take_requests().remove(0);
+    // Panic during `dispatch` unwinds cleanly and clears `store.call()`.
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        let _ = r.dispatch_work(req.request.continuation.unwrap());
+    }))
+    .is_err());
+    assert_eq!(r.store().call(), None);
+    // A subsequent dispatch succeeds without tripping the `store.call() == None` assertion.
+    assert!(matches!(
+        r.dispatch_work(req.request.continuation.unwrap()),
+        Dispatch::Run(_)
+    ));
+
+    // Panic during `answer_for` also clears `store.call()`.
+    r.data().panic_ask.set(true);
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        let _ = r.act("bump", vec![]);
+    }))
+    .is_err());
+    assert_eq!(r.store().call(), None);
 }

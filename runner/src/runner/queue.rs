@@ -833,6 +833,29 @@ impl<D: DataSource> Runner<D> {
         requests
     }
 
+    /// The undispatched pending request or mapper turn owning continuation
+    /// `token` (`(is_mapper, key, call)`), so reused tokens after dispatch
+    /// match the new request instead of an already-dispatched earlier one.
+    fn pending_continuation(&self, token: u64) -> Option<(bool, u64, Option<u64>)> {
+        self.pending
+            .iter()
+            .find(|p| p.continuation == Some(token) && !p.continuation_dispatched)
+            .map(|p| (false, p.ticket, p.call))
+            .or_else(|| {
+                self.mapper_turns
+                    .pending_continuation(token)
+                    .map(|(stream, call)| (true, stream, call))
+            })
+    }
+
+    fn mark_continuation_dispatched(&mut self, (mapper, key, _): (bool, u64, Option<u64>)) {
+        if mapper {
+            self.mapper_turns.mark_dispatched(key);
+        } else if let Some(p) = self.pending.get_mut(key) {
+            p.continuation_dispatched = true;
+        }
+    }
+
     /// The work behind continuation `token` (LLP 1027.002 D3): a host asks
     /// on this thread, after the commit that handed the request out, so a
     /// worker's snapshot is the store as committed then.
@@ -842,8 +865,15 @@ impl<D: DataSource> Runner<D> {
         if let Some(dispatch) = self.module_dispatch(token).or(Self::held_dispatch(token)) {
             return dispatch;
         }
-        let dispatch = self.with_source_store(None, |r| r.data.dispatch(token, &r.store));
+        let owner = self.pending_continuation(token);
+        let call = owner.and_then(|(_, _, call)| call);
+        let dispatch = self.with_source_store(call, |r| r.data.dispatch(token, &r.store));
         self.worker_dispatched(token, &dispatch);
+        if matches!(dispatch, Dispatch::Run(_)) {
+            if let Some(owner) = owner {
+                self.mark_continuation_dispatched(owner);
+            }
+        }
         dispatch
     }
 
@@ -892,6 +922,11 @@ impl<D: DataSource> Runner<D> {
         let mut out = self.data.release(&self.store);
         for (token, dispatch) in &out {
             self.worker_dispatched(*token, dispatch);
+            if matches!(dispatch, Dispatch::Run(_)) {
+                if let Some(owner) = self.pending_continuation(*token) {
+                    self.mark_continuation_dispatched(owner);
+                }
+            }
         }
         out.extend(self.module_release());
         // A wait whose answer's timer came due (`data_timers.rs`).

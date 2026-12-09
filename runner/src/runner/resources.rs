@@ -423,18 +423,24 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Run one call into the data source with the store's clock and `call` set,
-    /// clearing `call` after it.
+    /// restoring the prior `call` on normal return or unwind.
     pub(super) fn with_source_store<T>(
         &mut self,
         call: Option<u64>,
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        struct Reset<'a, D: DataSource>(&'a mut Runner<D>, Option<u64>);
+        impl<D: DataSource> Drop for Reset<'_, D> {
+            fn drop(&mut self) {
+                self.0.store.set_call(self.1);
+            }
+        }
         debug_assert_eq!(self.store.call(), None);
         self.sync_store_clock();
+        let prior = self.store.call();
         self.store.set_call(call);
-        let out = run(self);
-        self.store.set_call(None);
-        out
+        let guard = Reset(self, prior);
+        run(guard.0)
     }
 
     /// [`Runner::with_source_store`] for a call that answers or parses for

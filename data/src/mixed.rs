@@ -21,7 +21,11 @@ type Retain<R> = fn(&R) -> Result<R, DataError>;
 /// A call an ordered member recorded, to run at dispatch.
 enum Recorded {
     /// The worker already recorded its resume while parsing a timer yield.
-    WorkerTurn { key: Key, child: u64 },
+    WorkerTurn {
+        key: Key,
+        child: u64,
+        call: Option<u64>,
+    },
     Answer {
         rust: bool,
         call: Option<u64>,
@@ -393,7 +397,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             return Dispatch::Missing;
         };
         let (rust, call) = match &recorded {
-            Recorded::WorkerTurn { key, .. } => (key.0, None),
+            Recorded::WorkerTurn { key, call, .. } => (key.0, *call),
             Recorded::Answer { rust, call, .. } | Recorded::Resume { rust, call, .. } => {
                 (*rust, *call)
             }
@@ -481,16 +485,13 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     if let Some(Running::Turn { child: c, .. }) = self.sets[set].running.as_mut() {
                         *c = Some(child);
                     }
-                    // `dispatch` always sees `store.call() == None`; a child's
-                    // recorded ask or resume already got `call` on `scratch`.
-                    let outer = store.call();
-                    store.set_call(None);
+                    let _reset = turns::ResetCall::set(store, call);
                     let dispatch = if rust {
                         self.rust.dispatch(child, store)
                     } else {
                         self.javascript.dispatch(child, store)
                     };
-                    store.set_call(outer);
+                    drop(_reset);
                     if matches!(dispatch, Dispatch::Missing | Dispatch::Held) {
                         self.sets[set].busy = false;
                         self.sets[set].running = None;

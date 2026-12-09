@@ -48,6 +48,7 @@ struct Behind {
     /// turn, though a newer call has since kept the stream.
     call: Option<u64>,
     continuation: Option<u64>,
+    dispatched: bool,
     held: VecDeque<Outcome>,
     /// The messages held, a batch counting each of its own, and their bytes.
     messages: usize,
@@ -55,6 +56,19 @@ struct Behind {
 }
 
 impl MapperTurns {
+    pub(super) fn pending_continuation(&self, token: u64) -> Option<(u64, Option<u64>)> {
+        self.by_stream
+            .iter()
+            .find(|(_, b)| b.continuation == Some(token) && !b.dispatched)
+            .map(|(stream, b)| (*stream, b.call))
+    }
+
+    pub(super) fn mark_dispatched(&mut self, stream: u64) {
+        if let Some(b) = self.by_stream.get_mut(&stream) {
+            b.dispatched = true;
+        }
+    }
+
     pub(super) fn completion(
         &mut self,
         ticket: u64,
@@ -203,6 +217,7 @@ impl<D: DataSource> Runner<D> {
         behind.fetch = request.fetch;
         behind.call = if held { None } else { request.call.0 };
         behind.continuation = if held { None } else { request.continuation };
+        behind.dispatched = false;
         self.requests.push(RequestOut {
             completion: None,
             class: crate::RequestClass::Ordered,

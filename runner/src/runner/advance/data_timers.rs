@@ -281,6 +281,7 @@ impl<D: DataSource> Runner<D> {
             .expect("checked pending ticket");
         p.completion = None;
         p.continuation = request.continuation;
+        p.continuation_dispatched = false;
         p.fetch = None;
         p.keepable = None;
         p.replay_unsafe = p.is_replay_unsafe();

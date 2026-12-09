@@ -406,7 +406,7 @@ impl DataSource for Timed {
 }
 
 #[test]
-fn a_held_worker_turn_asks_under_its_call_and_dispatches_with_none() {
+fn a_held_worker_turn_asks_and_dispatches_under_its_call() {
     use exact_runner::Target;
     let timed = Timed::default();
     let seen = timed.0.clone();
@@ -414,7 +414,7 @@ fn a_held_worker_turn_asks_under_its_call_and_dispatches_with_none() {
     let mut store = Store::new("secret.keep rust\nsecret.keep shared", []);
     let (worker, main) = (Target::Resource(0), Target::Resource(1));
     // The worker's turn `held`, of call 1, waits behind a main child's turn
-    // and is released, as the runner releases it, with no call set.
+    // and is released, as the runner releases it, with no outer call set.
     let behind_main = |mixed: &mut Mixed<Timed, Source>, store: &mut Store, held, shared| {
         store.set_call(Some(2));
         let first = token(mixed.answer_for(main, store, "rustsecret", &[]).unwrap());
@@ -439,14 +439,59 @@ fn a_held_worker_turn_asks_under_its_call_and_dispatches_with_none() {
         *seen.borrow(),
         [
             "ask:Some(1)",
-            "dispatch:None:v1",
+            "dispatch:Some(1):v1",
             "parse:Some(1)",
-            "dispatch:None:v2",
+            "dispatch:Some(1):v2",
             "parse:Some(1)",
         ]
     );
     // Each dispatch read the clock of the store it was handed, the committed one.
     assert_eq!(store.clock_reads(), 2);
+}
+
+#[test]
+fn panic_in_mixed_worker_dispatch_restores_outer_call_id() {
+    use exact_runner::Target;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    struct BoomWorker;
+    impl DataSource for BoomWorker {
+        fn placement(&self) -> Placement {
+            Placement::Worker
+        }
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            Ok(Answer::Later(Request::continuation::<TestWork>(1)))
+        }
+        fn dispatch(&mut self, _: u64, store: &Store) -> Dispatch {
+            assert_eq!(store.call(), Some(1));
+            panic!("worker dispatch boom");
+        }
+    }
+
+    let mut mixed =
+        Mixed::new(BoomWorker, Source::new("rust"), &["boom"], &["rustsecret"]).unwrap();
+    let mut store = Store::new("secret.keep rust\nsecret.keep shared", []);
+    store.set_call(Some(1));
+    let tok = token(
+        mixed
+            .answer_for(Target::Resource(0), &mut store, "boom", &[])
+            .unwrap(),
+    );
+    store.set_call(Some(99));
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        let _ = mixed.dispatch(tok, &store);
+    }))
+    .is_err());
+    assert_eq!(store.call(), Some(99));
 }
 
 #[test]

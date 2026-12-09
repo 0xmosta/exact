@@ -293,6 +293,7 @@ struct PendingReq {
     asked_args: Option<Vec<Value>>, // its source's, once an upload's context moved `args` (D10)
     /// The source's continuation token, when the request is one.
     continuation: Option<u64>,
+    continuation_dispatched: bool,
     source_turn: bool,
     /// Store revision supplied to a dispatched worker turn.
     worker_revision: Option<u64>,

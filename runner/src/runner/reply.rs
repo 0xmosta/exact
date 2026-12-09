@@ -391,7 +391,9 @@ impl<D: DataSource> Runner<D> {
             let ticket = self
                 .pending
                 .iter()
-                .find(|p| p.source_turn && p.continuation == Some(token))
+                .find(|p| {
+                    p.source_turn && p.continuation == Some(token) && !p.continuation_dispatched
+                })
                 .map(|p| p.ticket);
             if let Some(p) = ticket.and_then(|t| self.pending.get_mut(t)) {
                 debug_assert!(p.worker_revision.is_none());

@@ -766,9 +766,9 @@ data_source! {
     /// as committed then (LLP 1027.002 D3, change 1). A worker's proxy takes
     /// its scoped snapshot here. The default is `continuation`'s closure on
     /// the host's I/O worker, which is what every source did before
-    /// placement existed. `store.call()` is `None` in `dispatch`; save
-    /// `store.call()` beside the token in `answer_for` or `parse_for`, where
-    /// the token is handed out.
+    /// placement existed. `store.call()` carries the call id of the targeted
+    /// request that handed out `token` (and `None` for untargeted calls,
+    /// background work, or kept-reply deliveries).
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
         let _ = store;
         match self.continuation(token) {
@@ -1056,9 +1056,8 @@ data_source! {
     }
 
     /// [`answer`] for `target`, which is how the runner asks. Key a parked call
-    /// by `store.call()` (each targeted ask has its own host id; it is `None`
-    /// in `dispatch`, so save `store.call()` beside the token in `answer_for`
-    /// or `parse_for`, where the token is handed out). A source that forwards
+    /// by `store.call()` (each targeted ask has its own host id, carried to its
+    /// `dispatch`, `parse_for`, and `parse_fetch_for`). A source that forwards
     /// to another source forwards this and [`parse_for`] too. The default
     /// forgets the target.
     ///

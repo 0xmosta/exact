@@ -9,6 +9,22 @@ pub(super) fn key(rust: bool, target: Option<Target>, source: &str, args: &[Valu
     (rust, target, source.to_string(), bytes)
 }
 
+pub(super) struct ResetCall<'a>(&'a Store, Option<u64>);
+
+impl<'a> ResetCall<'a> {
+    pub(super) fn set(store: &'a Store, call: Option<u64>) -> Self {
+        let prior = store.call();
+        store.set_call(call);
+        Self(store, prior)
+    }
+}
+
+impl Drop for ResetCall<'_> {
+    fn drop(&mut self) {
+        self.0.set_call(self.1);
+    }
+}
+
 pub(super) fn recorded_key(recorded: &Recorded) -> Key {
     match recorded {
         Recorded::WorkerTurn { key, .. } => key.clone(),
@@ -504,6 +520,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                                         Recorded::WorkerTurn {
                                             key: call_key.clone(),
                                             child,
+                                            call: store.call(),
                                         },
                                     ),
                                 );
