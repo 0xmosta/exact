@@ -69,7 +69,10 @@ package final class MenuHost: NSObject {
         var platformDismisses: Bool { paintedMenu && kind == .manual && popover.platformMayDismiss }
         /// The authored Cancel button of a `manual` alert painted in place of its `NSAlert` (`paintAlert`).
         weak var paintedAlertCancel: NodeView?
+        /// Remembered `flip-block` side for a block-`anchor()` card (`nil` for other popovers).
+        var anchorFlip: Bool?
         var hasFallbacks: Bool
+        var hasAnchorCard: Bool
         var focusedItem: NSMenuItem?
         var tracking = false
         /// Painted in place of `NSMenu` (LLP 1021 D4): row clicks carry the native item's `(0, "")`.
@@ -92,6 +95,7 @@ package final class MenuHost: NSObject {
             index = held?.subviews.firstIndex(of: popover) ?? 0
             frame = popover.frame
             hasFallbacks = popover.style["position_try_fallbacks"] != nil
+            hasAnchorCard = popover.usesAnchorCard
             selection = ((previous as? NSTextField)?.currentEditor() as? NSTextView)?.selectedRange()
                 ?? (previous as? NSTextView)?.selectedRange()
         }
@@ -311,7 +315,7 @@ package final class MenuHost: NSObject {
     /// close runs handlers (a blur's) that can show or hide popovers, so the plan is made again until it closes
     /// nothing; nil, said, when it never settles. A hint's show then paints what AppKit presents over it
     /// (`paintNative`), which can run handlers too, and plans again.
-    func prepareShow(_ pop: NodeView, kind: PopoverKind, source: NodeView?) -> Settled? {
+    func prepareShow(_ pop: NodeView, kind: PopoverKind, source: NodeView?, allowHiddenSource: Bool = false) -> Settled? {
         var sourceClosed = false
         var expectedTail: [UInt32]?
         var extraRounds = 0
@@ -325,7 +329,7 @@ package final class MenuHost: NSObject {
             guard live(pop), source.map(live) ?? true, connected(pop), source.map(connected) ?? true,
                   !showsAsPopover(pop), !showsModally(pop), pop.popoverKind == kind,
                   !pop.inert, pop.style["display"]?.string != "none",
-                  kind == .manual || sourceClosed || source.map(sourceVisible) ?? true else { return nil }
+                  allowHiddenSource || kind == .manual || sourceClosed || source.map(sourceVisible) ?? true else { return nil }
             let open = stacked(aboveModalOnly: true)
             let direct = Set(directOpenAncestors(of: pop, source: source, in: open).map(\.node.id))
             let plan = PopoverStacks.showPlan(kind: kind, open: stackItems(open), isAncestor: { direct.contains($0) },
@@ -658,14 +662,14 @@ package final class MenuHost: NSObject {
             self.presenter?.session?.log("\(name) refused: no popover has that id"); return
         }
         let sourceId = args.count > 1 ? args[1] as? String : nil
-        let source = sourceId.flatMap(presenter.element(named:))
-        if sourceId != nil && source == nil { presenter.session?.log("\(name) refused: no source has that id"); return }
+        let resolved = sourceId.flatMap(presenter.popoverSource(named:))
+        if sourceId != nil && resolved == nil { presenter.session?.log("\(name) refused: no source has that id"); return }
         if showsModally(pop) { presenter.session?.log("\(name) ignored: \(id) is open as a modal dialog"); return }
         let open = showsAsPopover(pop)
         if name == "hidePopover" || name == "togglePopover" && open { close(pop) }
         else if !open {
-            let opener = source.flatMap { $0 === picked?.row ? picked?.opener : nil }
-            show(pop, from: source, pickedOpener: opener)
+            let opener = resolved.flatMap { $0.run == nil && $0.view === picked?.row ? picked?.opener : nil }
+            show(pop, from: resolved?.view, run: resolved?.run, pickedOpener: opener)
         }
     }
     /// A popover, a menu or an alert opens in its turn among AppKit's sheet calls, after the sheets that wait to
@@ -744,21 +748,25 @@ package final class MenuHost: NSObject {
               }), seen.insert(ObjectIdentifier(e)).inserted { source = e.source }
         if source === row, let picked { source = picked }
         let bubbled = bubbled && source.map { presenter?.dialogs.isBehindModal($0) == true } == true
+        var anchorRun = source === row ? run : nil
+        let anchorCard = isAnchorCard(pop, contextMenu: contextMenu)
+        let programmaticAnchor = anchorCard && !pressed
         guard let presenter, let kind, !showsAsPopover(pop), !showsModally(pop), live(pop), source.map(live) ?? true,
               connected(pop), source.map(connected) ?? true, !pop.inert,
-              source.map({ !(bubbled ? $0.authoredInert : $0.inert) && !(contextMenu ? $0.formDisabled : $0.disabled) }) ?? true,
               pop.style["display"]?.string != "none", let page = presenter.viewport.window,
-              source.map(sourceVisible) ?? true else { return }
+              programmaticAnchor
+                ? (source.map { anchorSourceLive($0, run: anchorRun) } ?? true)
+                : (source.map({ !(bubbled ? $0.authoredInert : $0.inert) && !(contextMenu ? $0.formDisabled : $0.disabled) && sourceVisible($0) }) ?? true) else { return }
         for old in leaving where old.node === pop { dismiss(old, immediately: true) }
-        guard let prepared = prepareShow(pop, kind: kind, source: source),
+        guard let prepared = prepareShow(pop, kind: kind, source: source, allowHiddenSource: programmaticAnchor),
               live(pop), source.map(live) ?? true, connected(pop), source.map(connected) ?? true,
+              !programmaticAnchor || (source.map { anchorSourceLive($0, run: anchorRun) } ?? true),
               pop.popoverKind == kind, !showsAsPopover(pop) else { return }
         // Its own show can hide its source (closing the popover that held it): as in HTML it stays open and
         // anchors to nothing then, and the source stays its invoker for the stacks. An unrelated blur hiding
         // the source spares nothing.
         let invoker = source
-        var anchorRun = run
-        if let s = source, !sourceVisible(s) {
+        if !programmaticAnchor, let s = source, !sourceVisible(s) {
             guard prepared.spared || prepared.stack == nil else { return }
             source = nil; anchorRun = nil
         }
@@ -776,6 +784,7 @@ package final class MenuHost: NSObject {
         }
         let entry = Entry(pop, kind: kind, stack: stack, source: source, invoker: invoker, previous: focusOwner(window),
                           run: anchorRun, bubbled: bubbled, spared: prepared.spared)
+        if anchorCard { entry.anchorFlip = false }
         recordPresentation(of: pop)
         if let source, !unrendered {
             if !paintsMenus {
@@ -1058,14 +1067,14 @@ package final class MenuHost: NSObject {
             // Beneath the modal it holds, the modal alone makes it inert, and it stays.
             let belowModal = entry.order < presenter.dialogs.modalOrder
             guard (!entry.sourced || source != nil), source.map(live) ?? true, live(entry.popover), source.map(connected) ?? true, connected(entry.popover),
-                  entry.sourced || !entry.invoked || entry.invoker.map({ invokerHolds($0, spared: &entry.spared, stack: entry.stack) }) == true,
+                  entry.anchorFlip != nil || entry.sourced || !entry.invoked || entry.invoker.map({ invokerHolds($0, spared: &entry.spared, stack: entry.stack) }) == true,
                   source.map({ presenter.hosts($0.window) }) ?? true, presenter.viewport.window != nil,
                   entry.kind == entry.popover.popoverKind, !(belowModal ? entry.popover.authoredInert : entry.popover.inert),
                   // A manual popover stays open when its parent or source hides, and a painted one in a stack
                   // while its parent hides (`rendersNothing`).
                   entry.menu == nil && entry.native == nil || !rendersNothing(entry.popover, in: entry.stack),
                   entry.popover.style["display"]?.string != "none",
-                  entry.stack == nil || source.map(sourceVisible) ?? true,
+                  entry.anchorFlip != nil ? anchorEntrySourceLive(entry) : (entry.stack == nil || source.map(sourceVisible) ?? true),
                   entry.menu == nil || (entry.confirmation.map(valid) ?? isMenuShaped(entry.popover))
             else { close(entry.popover); continue }
             if entry.menu != nil { rejectActiveMenuProperties(in: entry.popover) }

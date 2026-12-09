@@ -371,16 +371,14 @@ ship CSS anchor positioning, and the web host opts into the implicit source
 with `position-anchor: auto` as required by
 [Firefox 151](https://www.firefox.com/en-US/firefox/151.0/releasenotes/) and
 [Safari 27](https://webkit.org/blog/18325/webkit-features-for-safari-27-0/).
-Linux, Windows, and Android (for author-painted cards with `background-color`
-or `background-image`, LLP 1035.001 D11) place a non-menu card with literal
-block `anchor()` insets against a box or inline-run source (stretching an
-auto-width card between `left` and `right`, wrapping inside a single inline
-inset, and stretching between `top` and `bottom` when both block insets are
-authored); `contract vocab top` and `contract vocab bottom` record the
-remaining painted differences (`best-effort`). Apps shipping Apple targets
-receive an LLP 1159.000 `style-undrawn` build note until those hosts place
-block anchor insets; terminal entries refuse them with
-`terminal-anchor-inset`. See
+iOS, tvOS, macOS, Linux, Windows, and Android (for author-painted cards with
+`background-color` or `background-image`, LLP 1035.001 D11) place a non-menu
+card with literal block `anchor()` insets against a box or inline-run source
+(stretching an auto-width card between `left` and `right`, wrapping inside a
+single inline inset, and stretching between `top` and `bottom` when both block
+insets are authored); `contract vocab top` and `contract vocab bottom` record
+the remaining native differences (`best-effort`), and terminal entries refuse
+them with `terminal-anchor-inset`. See
 [the grammar](contract-grammar.md#literal-popover-anchor-insets) for the
 admitted forms.
 

@@ -210,8 +210,8 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
         assert_eq!(
             hosts,
             [
-                ("ios", "none"),
-                ("macos", "none"),
+                ("ios", "best-effort"),
+                ("macos", "best-effort"),
                 ("android", "best-effort"),
                 ("linux", "best-effort"),
                 ("windows", "best-effort"),
@@ -221,7 +221,7 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
         let text = stdout(&vocab(&[attr]));
         assert!(
             text.contains(anchor_row)
-                && text.contains("ios, macos: not drawn:")
+                && text.contains("ios, macos: differs:")
                 && text.contains("android: differs:")
                 && text.contains("linux, windows: differs:")
                 && text.contains("no gap is recorded for the other hosts"),

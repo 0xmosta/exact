@@ -78,6 +78,10 @@ extension ExactSession {
     /// The machine's date. A test sets it ahead to stand for a sleep, through
     /// which the session's clock (`CACurrentMediaTime`) stops and the date runs.
     nonisolated(unsafe) static var machineDate: () -> Date = Date.init
+    #if os(macOS)
+    /// Test hook for `NSApp.userInterfaceLayoutDirection` at boot (`nil` uses AppKit's).
+    nonisolated(unsafe) static var launchDirectionRTL: (() -> Bool?)?
+    #endif
     /// The date at the clock's zero and the zone's offset now: the drive's
     /// under the agent (at the virtual instant), the machine's otherwise.
     func dateNow() -> (epoch: Double, offset: Double) {
@@ -111,7 +115,7 @@ extension ExactSession {
         runtime.setLaunchTime(epochAtZero: date.epoch, utcOffset: date.offset)
         runtime.setLaunchPlace(locale: launchPlace.locale, timeZone: launchPlace.timeZone, seed: launchPlace.seed, formatLocale: launchPlace.formatLocale)
         #if os(macOS)
-        runtime.launchDirection(rtl: NSApp.map { $0.userInterfaceLayoutDirection == .rightToLeft })
+        runtime.launchDirection(rtl: Self.launchDirectionRTL?() ?? NSApp.map { $0.userInterfaceLayoutDirection == .rightToLeft })
         runtime.naturalText(true) // AppKit's text resolves an unsaid base per paragraph (LLP 1060.000 D3)
         #endif
         runtime.liveClock(clock == nil)

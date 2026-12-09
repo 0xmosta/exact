@@ -1146,10 +1146,9 @@ component App
 - A viewport-fixed popover's literal `top` or `bottom` can use `anchor(top)`, `anchor(bottom)`, or
   `anchor(center)` with `position-area` unset. Open it with `showPopover(id, source=…)`, use
   `position-try-fallbacks="flip-block"` to flip to the opposite edge, and use `margin-top` or
-  `margin-bottom` for a gap. Both web targets place it natively, and painted hosts (Linux,
-  Windows, and author-painted cards on Android) place a non-menu card against a box or inline-run
-  source; Apple builds emit `style-undrawn` (LLP 1159.000) and terminal entries refuse it (LLP
-  1021 D2).
+  `margin-bottom` for a gap. Both web targets place it natively, every graphical native host (iOS,
+  tvOS, macOS, Linux, Windows, and author-painted cards on Android) places a non-menu card against
+  a box or inline-run source, and terminal entries refuse it (LLP 1021 D2).
 
 A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextmenu`, then
 taps the item. A row whose `popovertarget` names another menu is its submenu.

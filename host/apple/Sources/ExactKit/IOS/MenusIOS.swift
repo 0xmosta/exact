@@ -115,11 +115,15 @@ package final class MenuHost {
         var placement = PositionArea.History()
         /// The region its option sized it in, as the kernel was told it (`PositionArea.place`).
         var block: HostBlock?
+        /// Remembered `flip-block` side for a block-`anchor()` card (`nil` for other popovers).
+        var anchorFlip: Bool?
         /// Where its opener last showed in its layer and its scroll, once anchored to it: an opener out of the window keeps it.
         var anchor: (rect: CGRect, scroll: CGPoint)?
         var checkHidden = false
         var incarnation: UInt64 { _popover.incarnation }
         let source: UInt32?
+        let sourceIncarnation: UInt64?
+        let run: UInt32?
         @NodeRef var popover: NodeView? = nil
         weak var parent: UIView?
         var index: Int
@@ -142,12 +146,13 @@ package final class MenuHost {
         #if os(iOS)
         var relay: MountRelay?
         #endif
-        init(source: UInt32?, popover: NodeView, name: String, kind: PopoverKind? = nil, stack: PopoverStack? = nil, order: Int, ancestor: UInt32?, context: Bool, substitutesMenu: Bool, presenter: Presenter) {
+        init(source: UInt32?, run: UInt32? = nil, anchorFlip: Bool? = nil, popover: NodeView, name: String, kind: PopoverKind? = nil, stack: PopoverStack? = nil, order: Int, ancestor: UInt32?, context: Bool, substitutesMenu: Bool, presenter: Presenter) {
             let resolvedKind = kind ?? popover.popoverKind ?? .manual
             let resolvedStack: PopoverStack? = stack ?? (resolvedKind == .manual ? nil : (resolvedKind == .hint ? .hint : .auto))
             assert(resolvedKind == .manual ? resolvedStack == nil : resolvedStack != nil, "an auto or hint popover joins a stack, a manual one joins none")
             assert(resolvedKind != .hint || resolvedStack == .hint, "a hint always joins the hint stack")
-            self.source = source; self.popover = popover; self.name = name; self.kind = resolvedKind; self.stack = resolvedStack
+            self.source = source; self.sourceIncarnation = source.flatMap { presenter.views[$0]?.incarnation }; self.run = run; self.anchorFlip = anchorFlip
+            self.popover = popover; self.name = name; self.kind = resolvedKind; self.stack = resolvedStack
             self.order = order; self.ancestor = ancestor; self.context = context
             self.substitutesMenu = substitutesMenu
             layer = PopoverLayer(presenter: presenter, order: order, popover: popover)
@@ -213,6 +218,7 @@ package final class MenuHost {
             guard let pop = entry.popover, presenter.views[pop.id] === pop,
                   pop.props["id"] == entry.name, pop.popoverKind == entry.kind else { drop(id); continue }
         }
+        syncAnchorCards()
         var lifting: [Lifted] = []
         for v in presenter.carrying("popover") + presenter.carrying("tag:dialog").filter({ $0.props["popover"] == nil }) {
             // The agent's painted presentation: in the top layer while open,
@@ -413,8 +419,8 @@ package final class MenuHost {
         }
         if openModally(pop) == true { presenter.session?.log("\(command) ignored: \(name) is open as a modal dialog"); return }
         let sourceId = args.count > 1 ? args[1] as? String : nil
-        let source = sourceId.flatMap(presenter.element(named:))
-        if sourceId != nil && source == nil { presenter.session?.log("\(command) refused: no source has that id"); return }
+        let resolved = sourceId.flatMap(presenter.popoverSource(named:))
+        if sourceId != nil && resolved == nil { presenter.session?.log("\(command) refused: no source has that id"); return }
         if command == "hidePopover" || command == "togglePopover" && isOpen(pop) {
             discardPendingConfirmations { $0.matches(pop) }
             if let owner = confirmation, owner.popover === pop { finish(owner, chosen: nil) }
@@ -425,9 +431,12 @@ package final class MenuHost {
             for button in nativeMenus.values where button.popover === pop { button.dismissMenu() }
             context.close(pop)
             #endif
-        } else if !isOpen(pop), !pop.inert, pop.window != nil, source.map({ eligible($0) }) ?? true {
-            if isConfirmation(pop) { _ = openConfirmation(from: source, popover: pop, modal: false, dispatchPress: false) }
-            else { agentShow(pop, named: name, from: source?.id) }
+        } else if !isOpen(pop), !pop.inert, pop.window != nil, pop.style["display"]?.string != "none",
+                  isAnchorCard(pop)
+                    ? (resolved.map { anchorSourceLive($0.view, run: $0.run) } ?? true)
+                    : (resolved.map { eligible($0.view) } ?? true) {
+            if isConfirmation(pop) { _ = openConfirmation(from: resolved?.view, popover: pop, modal: false, dispatchPress: false) }
+            else { agentShow(pop, named: name, from: resolved?.view.id, run: resolved?.run) }
         }
     }
     /// The popover or dialog an `id` names (`Presenter.element(named:)`).
@@ -834,40 +843,7 @@ package final class MenuHost {
         #endif
         if pop.isHidden != entry.checkHidden { pop.isHidden = entry.checkHidden }
         // Over the keys when the opening may lie there, else above them (KeysCoverIOS.swift)
-        placeOverOrAboveKeys(entry, pop) { place(entry, pop, in: $0) }
-    }
-
-    private func place(_ entry: Lifted, _ pop: NodeView, in placement: CGRect) {
-        guard let presenter else { return }
-        let opener = entry.source.flatMap { presenter.views[$0] }
-        // An opener out of the window for now (its sheet leaving) keeps the place it gave while the card fits the
-        // region; one that no longer fits it (the keys back) is measured again from that place
-        let keeps = opener?.window == nil && entry.anchor != nil && placement.insetBy(dx: -0.5, dy: -0.5).contains(pop.frame)
-        guard let source = opener, source.window != nil || entry.anchor != nil, !keeps else {
-            // An opener gone recentres it, or one placed by its insets goes there.
-            if opener == nil || entry.anchor == nil {
-                if let at = presenter.placeAtInset(pop, laid: pop.bounds.size, told: &entry.block, in: entry.layer, bounds: placement) {
-                    pop.center = CGPoint(x: at.origin.x + at.size.width / 2, y: at.origin.y + at.size.height / 2)
-                } else { pop.center = CGPoint(x: placement.midX, y: placement.midY) }
-            }
-            return
-        }
-        var (anchor, scroll) = entry.anchor ?? (.zero, .zero)
-        if source.window != nil {
-            let anchorView: UIView = source.isNativeButton ? presenter.controls.controls[source.id] ?? source : source
-            (anchor, scroll) = (anchorView.convert(anchorView.bounds, to: entry.layer), presenter.anchorScroll(anchorView, outside: entry.layer))
-            // A popover opens from what the bar draws for its source (`barAnchor`), not the hidden node (`agentOpen(barItem:)`).
-            if let drawn = presenter.barAnchor(of: source, in: entry.layer) { (anchor, scroll) = (drawn, .zero) }
-            entry.anchor = (anchor, scroll)
-        }
-        // Sized in its option's region, as the web's (PopoverRegion.swift). The overflow's page: the
-        // document less the bands past its area (status bar, home indicator).
-        let at = presenter.placePainted(pop, laid: pop.bounds.size, anchor: anchor, scroll: scroll, pageScroll: presenter.viewport.contentOffset, overflow: PositionArea.overflow(of: pop, page: presenter.viewport.convert(CGRect(origin: .zero, size: presenter.viewport.contentSize).inset(by: presenter.pageMargins), to: entry.layer)),
-                                        history: &entry.placement, told: &entry.block, in: entry.layer, bounds: placement)
-        let center = CGPoint(x: at.origin.x + at.size.width / 2, y: at.origin.y + at.size.height / 2)
-        // The size it was placed at, now: the region's frame comes with the layout its tell starts.
-        if pop.bounds.size != at.size { pop.bounds.size = at.size }
-        if pop.center != center { pop.center = center }
+        placeOverOrAboveKeys(entry, pop) { placeLifted(entry, pop, in: $0) }
     }
     /// Out of the top layer, hidden, back where it was; stack dependents and
     /// nested popovers first, as hiding a popover hides those above it in its stack.
@@ -934,7 +910,7 @@ package final class MenuHost {
         }
         #endif
     }
-    func agentShow(_ pop: NodeView, named name: String, from row: UInt32?, context: Bool = false, invoked: Bool = false) {
+    func agentShow(_ pop: NodeView, named name: String, from row: UInt32?, run: UInt32? = nil, context: Bool = false, invoked: Bool = false) {
         let popRef = NodeRef(wrappedValue: pop)
         #if os(iOS)
         for case let b as MenuButton in overlays.values where b.popover === pop { b.markTouched() }
@@ -951,6 +927,7 @@ package final class MenuHost {
             return id.flatMap { presenter.views[$0] }.map { $0.isDescendant(of: menu) } == true } }
         var source = row, seen = Set<ObjectIdentifier>() // past any submenu, to what opened the outermost menu
         while besideMenu, let m = holder(source), seen.insert(ObjectIdentifier(m)).inserted { source = m.source }
+        let anchorRun = source == row ? run : nil
         // Nested in the latest open popover holding its opener or itself.
         let opener = source.flatMap { presenter.views[$0] }
         #if os(iOS)
@@ -966,7 +943,8 @@ package final class MenuHost {
         guard let settled = prepareShow(pop, kind: kind, source: opener, name: name, allowInert: invoked) else { return }
         let liveAncestor = (settled.ancestor ?? enclosing).flatMap { agentOpen[$0] != nil ? $0 : nil }
         opened += 1
-        let entry = Lifted(source: source, popover: pop, name: name, kind: kind, stack: settled.stack, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)
+        let anchorFlip: Bool? = (!context && !substitutesMenu && pop.usesAnchorCard) ? false : nil
+        let entry = Lifted(source: source, run: anchorRun, anchorFlip: anchorFlip, popover: pop, name: name, kind: kind, stack: settled.stack, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)
         entry.layer.rehost = { [weak self] in self?.rehostPopovers() }
         agentOpen[pop.id] = entry
         presenter.popoverEvents.changed(pop, open: true)

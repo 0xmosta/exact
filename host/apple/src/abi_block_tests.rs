@@ -508,3 +508,133 @@ fn session_keyboard_resizes_an_open_top_layer_dialog_through_the_apple_bridge() 
     assert_eq!(frame_of(&hidden, sheet), Some((0.0, 844.0)));
     assert_eq!(frame_of(&hidden, card), Some((744.0, 100.0)));
 }
+
+#[test]
+fn anchor_popover_bridge_places_flips_and_retains_inset_block() {
+    let source = r#"
+component App
+  view
+    column width="100%" height="100%"
+      column id="card" testId="card" popover="auto" padding=0 border-width=0 left=14 right=14 top="anchor(bottom)" height=80 margin-top=6 position-try-fallbacks="flip-block"
+        box height=40
+      column id="dual" testId="dual" popover="auto" padding=0 border-width=0 left=14 right=14 top="anchor(bottom)" bottom=14 justify-content="flex-end"
+        box testId="foot" height=24 flex-shrink=0
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut bridge = Bridge::new();
+    let boot = bridge.boot(&plan, StorageModule::default(), Hooks::none(), 400.0, 600.0);
+    let boot_batch: serde_json::Value =
+        serde_json::from_slice(bridge.output_bytes(boot as usize)).unwrap();
+    assert!(boot_batch["error"].is_null(), "{boot_batch}");
+    let find = |b: &Bridge<StorageModule>, tid: &str| {
+        let k = b.host.as_ref().unwrap().runner().kernel();
+        k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
+    };
+    let card = find(&bridge, "card");
+    let dual = find(&bridge, "dual");
+    let foot = find(&bridge, "foot");
+
+    let place = |b: &mut Bridge<StorageModule>,
+                 view: u32,
+                 src: Option<(f32, f32, f32, f32)>,
+                 vp: (f32, f32),
+                 flipped: bool| {
+        let mut payload = Vec::with_capacity(32);
+        let (has, sx, sy, sw, sh) = src.map_or((0u32, 0.0, 0.0, 0.0, 0.0), |(x, y, w, h)| {
+            (1u32, x, y, w, h)
+        });
+        for w in [
+            has,
+            sx.to_bits(),
+            sy.to_bits(),
+            sw.to_bits(),
+            sh.to_bits(),
+            vp.0.to_bits(),
+            vp.1.to_bits(),
+            u32::from(flipped),
+        ] {
+            payload.extend_from_slice(&w.to_le_bytes());
+        }
+        b.input_write(&payload);
+        let n = b.measure_block(view, [0.0, 0.0], [8, payload.len() as u32], 0);
+        assert_eq!(n, 44);
+        let out = b.output_bytes(44);
+        let u = |i: usize| u32::from_le_bytes(out[4 * i..4 * i + 4].try_into().unwrap());
+        let f = |i: usize| f32::from_bits(u(i));
+        (
+            [f(0), f(1), f(2), f(3)],
+            (f(4), u(5)),
+            (f(6), f(7), u(8)),
+            u(9),
+            u(10) != 0,
+        )
+    };
+
+    // Single inset below source (y=260+20+6=286, w=372, h=80, Region height policy=3).
+    let (rect, bw, bh, tactic, flipped) = place(
+        &mut bridge,
+        card,
+        Some((100.0, 260.0, 40.0, 20.0)),
+        (400.0, 600.0),
+        false,
+    );
+    assert_eq!(rect, [14.0, 286.0, 372.0, 80.0]);
+    assert_eq!(bw, (400.0, 2));
+    assert_eq!(bh, (600.0, 0.0, 3));
+    assert_eq!(tactic, 228);
+    assert!(!flipped);
+
+    // Near bottom edge: flips above source (y=540-6-80=454) with flip-block tactic (230).
+    let (rect, _, _, tactic, flipped) = place(
+        &mut bridge,
+        card,
+        Some((100.0, 540.0, 40.0, 20.0)),
+        (400.0, 600.0),
+        false,
+    );
+    assert_eq!(rect, [14.0, 454.0, 372.0, 80.0]);
+    assert_eq!(tactic, 2 | (1 << 2) | (0 << 4) | (3 << 6));
+    assert!(flipped);
+
+    // Unanchored fallback: top becomes auto -> y=6 (margin-top), x=14, w=372, h=80.
+    let (rect, _, _, _, flipped) = place(&mut bridge, card, None, (400.0, 600.0), false);
+    assert_eq!(rect, [14.0, 6.0, 372.0, 80.0]);
+    assert!(!flipped);
+
+    // Dual block insets: room = 600 - 280 - 14 = 306, height policy = 7 (Inset).
+    let (rect, bw, bh, tactic, flipped) = place(
+        &mut bridge,
+        dual,
+        Some((100.0, 260.0, 40.0, 20.0)),
+        (400.0, 600.0),
+        false,
+    );
+    assert_eq!(rect, [14.0, 280.0, 372.0, 306.0]);
+    assert_eq!(bw, (400.0, 2));
+    assert_eq!(bh, (600.0, 306.0, 7));
+    assert!(!flipped);
+
+    // Retain BlockAxis::Inset via exact_host_covers record kind 35 and verify child lays out at bottom.
+    let mut rec = Vec::with_capacity(36);
+    for w in [
+        dual,
+        35u32,
+        bw.0.to_bits(),
+        bh.0.to_bits(),
+        bh.1.to_bits(),
+        (bw.1 as f32).to_bits(),
+        (bh.2 as f32).to_bits(),
+        tactic,
+        0u32,
+    ] {
+        rec.extend_from_slice(&w.to_le_bytes());
+    }
+    bridge.input_write(&rec);
+    let len = bridge.covers(rec.len());
+    let batch: serde_json::Value =
+        serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+    assert!(batch["error"].is_null(), "{batch}");
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    assert_eq!(k.node(dual).unwrap().frame.height, 306.0);
+    assert_eq!(k.node(foot).unwrap().frame.y, 282.0);
+}

@@ -87,7 +87,7 @@ final class InvocationTests: XCTestCase {
     func testACommandforNamingARunSuppressesTheFallback() {
         let a = node(10, "view", ["id": "a", "popover": "auto"])
         let source = node(1, "button", ["commandfor": "run", "command": "show-popover", "popovertarget": "a"])
-        XCTAssertNil(Invocation(of: source) { name in name == "run" ? .element : name == "a" ? .view(a) : nil })
+        XCTAssertNil(Invocation(of: source) { name in name == "run" ? .run(99) : name == "a" ? .view(a) : nil })
     }
 
     /// A row closes a dialog in the mode it shows in: `close` a modal one,

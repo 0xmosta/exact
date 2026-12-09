@@ -3667,10 +3667,10 @@ For a viewport-wide card that follows its source vertically, leave
 it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
 to flip above the source when it overflows below, and use `margin-top` or
 `margin-bottom` for a gap that follows the flip. Both web targets place these
-insets natively, and the painted hosts (Linux, Windows, and author-painted
-cards on Android) place a non-menu card with literal block `anchor()` insets
-against a box or inline-run source; Apple builds emit `style-undrawn` (LLP
-1159.000) and terminal entries refuse them. See
+insets natively, and every graphical native host (iOS, tvOS, macOS, Linux,
+Windows, and author-painted cards on Android) places a non-menu card with
+literal block `anchor()` insets against a box or inline-run source; terminal
+entries refuse them. See
 [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
 
 A route with `navigationPresentation="modal"` is the same sheet on the Mac

@@ -853,7 +853,7 @@ fn a_scrollers_d14_rows_cross_by_name_in_points_and_words() {
 }
 
 #[test]
-fn anchor_insets_are_recorded_as_skipped_on_apple_until_wired() {
+fn anchor_insets_cross_to_apple_as_canonical_css() {
     let mut style = StyleProps::default();
     style
         .set_dynamic(
@@ -869,11 +869,9 @@ fn anchor_insets_are_recorded_as_skipped_on_apple_until_wired() {
         .unwrap();
     let (json, skipped) = style_json(&style, &Env::default());
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert!(parsed.get("anchor_top").is_none(), "{json}");
-    assert!(parsed.get("anchor_bottom").is_none(), "{json}");
-    let rows: Vec<_> = skipped.iter().map(|s| s.row).collect();
-    assert_eq!(rows, [StyleId::AnchorTop, StyleId::AnchorBottom]);
-    assert!(skipped.iter().all(|s| !s.reason.is_empty()));
+    assert_eq!(parsed["anchor_top"], "anchor(bottom)", "{json}");
+    assert_eq!(parsed["anchor_bottom"], "anchor(top)", "{json}");
+    assert!(skipped.is_empty(), "{skipped:?}");
 }
 
 /// A cleared `outline` is no `outline_style`: the platform's focus ring stays,

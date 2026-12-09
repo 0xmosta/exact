@@ -228,12 +228,11 @@ fn style_json_rows_into(
             RowValue::ShapeOutside(_) => false, // LLP 1043.000 M3
             // The kernel's own (LLP 1123 D5): the lengths that read them are sent resolved
             RowValue::SafeAreaProperties(_) => false,
-            RowValue::AnchorInset(_) => {
-                skipped.push(Skipped {
-                    row: id,
-                    reason: "anchor insets are not wired on Apple hosts yet",
-                });
-                false
+            RowValue::AnchorInset(v) => {
+                out.push('"');
+                out.push_str(v.css());
+                out.push('"');
+                true
             }
             // Layout only (LLP 1053 G1): the kernel sizes the box, except
             // projected bar badge boxes whose host reads their aspect ratio.

@@ -112,7 +112,7 @@ final class NativePopover: NSObject, NSPopoverDelegate {
 
 extension MenuHost {
     func wantsWindow(_ pop: NodeView) -> Bool {
-        pop.popoverKind != .hint && pop.style["position_try_fallbacks"] == nil && !painted
+        pop.popoverKind != .hint && pop.style["position_try_fallbacks"] == nil && !pop.usesAnchorCard && !painted
             && !(paintsMenus && (isMenuShaped(pop) || isConfirmation(pop)))
     }
 
@@ -173,7 +173,9 @@ extension MenuHost {
             // The page scrolls under a layer in its own window; a sheet's layer is its own extent.
             let document = presenter.viewport.documentView.flatMap { $0.window != nil && $0.window === entry.layer.window ? $0 : nil }
             let page = document.map { $0.convert($0.bounds, to: entry.layer) } ?? entry.layer.bounds
-            if entry.sourced {
+            if entry.anchorFlip != nil {
+                if let placed = layoutAnchorCard(entry) { box = placed }
+            } else if entry.sourced {
                 // Sized in its option's region, as the web's (PopoverRegion.swift).
                 // A button in the window's bar scrolls with nothing.
                 let scroll = entry.source.flatMap { presenter.toolbar.anchor(of: $0, in: entry.layer) == nil && !presenter.statusItems.places($0) ? presenter.anchorScroll($0, outside: entry.layer) : nil } ?? .zero
@@ -207,8 +209,11 @@ extension MenuHost {
     /// A style change moves the same open subtree between presentations.
     func syncPresentation(_ entry: Entry) {
         let pop = entry.popover, hasFallbacks = pop.style["position_try_fallbacks"] != nil
-        guard entry.hasFallbacks != hasFallbacks else { return }
+        let hasAnchorCard = pop.usesAnchorCard
+        guard entry.hasFallbacks != hasFallbacks || entry.hasAnchorCard != hasAnchorCard else { return }
         entry.hasFallbacks = hasFallbacks
+        entry.hasAnchorCard = hasAnchorCard
+        if entry.menu == nil { entry.anchorFlip = hasAnchorCard ? (entry.anchorFlip ?? false) : nil }
         let wantNative = wantsWindow(pop) && !entry.keepsPainted && !rendersNothing(pop, in: entry.stack)
             && !aboveModal.contains { $0.kind == .hint && $0.order > entry.order }
             && entry.order >= (presenter?.dialogs.modalOrder ?? 0)

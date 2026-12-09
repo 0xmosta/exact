@@ -28,9 +28,9 @@ package struct Invocation {
         self.target === target && action == (modally && target.props["semanticTag"] == "dialog" ? .close : .hide)
     }
 
-    /// What an `id` names in the session: a view, or an element that has
-    /// none (a run of a paragraph), which no command acts on.
-    enum Named { case view(NodeView), element }
+    /// What an `id` names in the session: a view, or an inline run of a
+    /// paragraph (accepted as a popover `source`, refused as a command target).
+    enum Named { case view(NodeView), run(UInt32) }
 
     /// `nil` when `source` is not a button or invokes nothing. `element`
     /// finds what an `id` names, `nil` when nothing does.
@@ -85,9 +85,9 @@ extension Presenter {
         let viewIDs = chrome.named[name] ?? [], runIDs = chrome.inlineNamed[name] ?? []
         let view = { (id: UInt32) in self.views[id].map(Invocation.Named.view) }
         if runIDs.isSubset(of: viewIDs), viewIDs.count < 2 { return viewIDs.first.flatMap(view) }
-        if viewIDs.isEmpty, runIDs.count == 1 { return .element }
+        if viewIDs.isEmpty, runIDs.count == 1, let only = runIDs.first { return .run(only) }
         guard let first = carriers(name, all: false).first ?? viewIDs.union(runIDs).min() else { return nil }
-        return viewIDs.contains(first) ? view(first) : .element
+        return viewIDs.contains(first) ? view(first) : .run(first)
     }
 
     /// The views and paragraph runs under a root that carry `name` as their
@@ -110,6 +110,18 @@ extension Presenter {
     package func element(named name: String) -> NodeView? {
         guard case .view(let view)? = named(name) else { return nil }
         return view
+    }
+
+    /// The popover source an `id` names (`exact_kernel::invocation::source`):
+    /// a view, or an inline run together with its paragraph host.
+    package func popoverSource(named name: String) -> (view: NodeView, run: UInt32?)? {
+        switch named(name) {
+        case .view(let view): return (view, nil)
+        case .run(let id):
+            guard let host = textHost(id) else { return nil }
+            return (host, id)
+        case nil: return nil
+        }
     }
 
     /// The journal's line when an action's `command` names `name` and more

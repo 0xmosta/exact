@@ -462,6 +462,48 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // PositionAreaRegionIOSTests' pages: Chrome's position-area table, and mirrored.
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region.contract'), '-o', env[`${prefix}_POSITION_AREA_PLAN`] = resolve(dir, 'position-area-region.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region-rtl.contract'), '-o', env[`${prefix}_POSITION_AREA_RTL_PLAN`] = resolve(dir, 'position-area-region-rtl.plan')]);
+  // PopoverAnchorInset{Mac,IOS}Tests: Chromium 159's popover block anchor() table + lifecycle/inline/RTL pages.
+  const anchorJsonPath = resolve(root, 'host/web/tests/fixtures/popover-anchor-inset.json');
+  env[`${prefix}_ANCHOR_INSET_JSON`] = anchorJsonPath;
+  const anchorTable = JSON.parse(readFileSync(anchorJsonPath, 'utf8'));
+  const anchorTableSrc = [
+    'component App',
+    '  action open(n: string)',
+    '    showPopover(`card-${n}`, source=`source-${n}`)',
+    '  action close(n: string)',
+    '    hidePopover(`card-${n}`)',
+    '  view',
+    '    main height="100%"',
+    '      scroll testId="page" position="absolute" inset=0',
+    '        box height=1200',
+    ...anchorTable.cases.flatMap(([, y, card, source], n) => [
+      `        button testId="open-${n}" press=open("${n}") appearance="none" position="absolute" left=0 top=0 width=1 height=1 padding=0`,
+      `        button testId="close-${n}" press=close("${n}") appearance="none" position="absolute" left=0 top=0 width=1 height=1 padding=0`,
+      `        box position="absolute" left=100 top=${y} width=40 height=20 ${source}`,
+      `          box id="source-${n}" testId="source-${n}" width=40 height=20`,
+      `        column id="card-${n}" testId="card-${n}" popover="manual" padding=0 border-width=0 ${card}`,
+    ]),
+  ].join('\n') + '\n';
+  const anchorTableFile = resolve(dir, 'popover-anchor-inset-table.contract');
+  writeFileSync(anchorTableFile, anchorTableSrc);
+  contract([anchorTableFile, '-o', env[`${prefix}_ANCHOR_INSET_TABLE_PLAN`] = resolve(dir, 'popover-anchor-inset-table.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/popover-anchor-inset-extras.contract'), '-o', env[`${prefix}_ANCHOR_INSET_EXTRAS_PLAN`] = resolve(dir, 'popover-anchor-inset-extras.plan')]);
+  const anchorRtlDir = resolve(dir, 'entries/anchor-rtl');
+  mkdirSync(resolve(anchorRtlDir, 'strings'), { recursive: true });
+  writeFileSync(resolve(anchorRtlDir, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Anchor RTL' }, strings: { base: 'ar' } }));
+  writeFileSync(resolve(anchorRtlDir, 'strings/ar.json'), JSON.stringify({ card: 'RTL' }));
+  writeFileSync(resolve(anchorRtlDir, 'app.contract'), [
+    'component App',
+    '  action open',
+    '    showPopover("narrow", source="word")',
+    '  view',
+    '    main height="100%"',
+    '      button testId="open" press=open appearance="none" position="absolute" left=0 top=0 width=1 height=1 padding=0',
+    '      box id="word" position="absolute" left=100 top=80 width=40 height=20',
+    '      column id="narrow" testId="narrow" popover="manual" padding=0 border-width=0 top="anchor(bottom)" width=120 height=40',
+    '        text t("card")',
+  ].join('\n') + '\n');
+  contract([resolve(anchorRtlDir, 'app.contract'), '-o', env[`${prefix}_ANCHOR_INSET_RTL_PLAN`] = resolve(dir, 'popover-anchor-inset-rtl.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/event-records.contract'), '-o', env[`${prefix}_EVENT_RECORDS_PLAN`] = resolve(dir, 'event-records.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/event-records-bars.contract'), '-o', env[`${prefix}_EVENT_RECORDS_BARS_PLAN`] = resolve(dir, 'event-records-bars.plan')]);
   const question = 'host/apple/tests/ExactKitTests/SnapshotFixtures/open-question';

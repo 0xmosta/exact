@@ -19,6 +19,18 @@ use exact_kernel::{
 };
 use exact_runner::DataSource;
 
+/// Border-box placement, block and flip state for a block-`anchor()` popover
+/// (`Host::place_anchor_popover`, LLP 1021 D2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnchorPlacement {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub block: HostBlock,
+    pub flipped: bool,
+}
+
 /// A host's restyle of a box under the claims' layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Restyle {
@@ -93,6 +105,65 @@ impl<D: DataSource> Host<D> {
     pub fn measure_block(&mut self, view: ViewId, block: HostBlock) -> Option<BlockMeasure> {
         self.runner.count_kernel_layout();
         self.runner.kernel_mut().measure_block(view, block).ok()
+    }
+
+    /// Place a block-`anchor()` popover card (`anchor::place` +
+    /// `Kernel::viewport_origin_measured`, LLP 1021 D2) against `source` in
+    /// `viewport` without mutating the kernel's committed block state.
+    pub fn place_anchor_popover(
+        &mut self,
+        view: ViewId,
+        source: Option<(f32, f32, f32, f32)>,
+        viewport: (f32, f32),
+        flipped: bool,
+    ) -> Option<AnchorPlacement> {
+        let (style, env) = {
+            let k = self.runner.kernel();
+            if !k.is_top_layer(view) {
+                return None;
+            }
+            let node = k.node(view)?;
+            (node.style.clone(), k.env_of(view))
+        };
+        if !exact_kernel::position_try::anchor::card_form(&style, &env) {
+            return None;
+        }
+        let mut measured: Vec<(HostBlock, BlockMeasure)> = Vec::with_capacity(2);
+        let placed = exact_kernel::position_try::anchor::place(
+            &style,
+            &env,
+            source,
+            viewport,
+            flipped,
+            |block| {
+                let measure = self
+                    .runner
+                    .kernel()
+                    .laid_block_measure(view, block)
+                    .or_else(|| self.measure_block(view, block))
+                    .ok_or(())?;
+                measured.push((block, measure));
+                Ok::<_, ()>(measure)
+            },
+        )
+        .ok()??;
+        let m = measured
+            .iter()
+            .rev()
+            .find(|(b, _)| *b == placed.block)
+            .map(|(_, m)| *m)?;
+        let (x, _) = self
+            .runner
+            .kernel()
+            .viewport_origin_measured(view, viewport, m.border, m.margin)?;
+        Some(AnchorPlacement {
+            x,
+            y: placed.y,
+            width: m.border.0,
+            height: m.border.1,
+            block: placed.block,
+            flipped: placed.flipped,
+        })
     }
 
     /// One candidate step of a multi-sample fitted transaction (`Kernel::step_owner_fit`, LLP 1123 D7).
