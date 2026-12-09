@@ -567,9 +567,13 @@ export function appleCargo(command, arguments_, options = {}, platform = process
  * before r28 align to 4 KB. */
 export const ANDROID_PAGE_SIZE = '-Clink-arg=-Wl,-z,max-page-size=16384';
 
-/** Compact relative relocations into `.relr.dyn` (supported from API 28; Exact's minSdk is 29), shrinking `.rela.dyn`
- * and speeding up dynamic linking at launch. */
-export const ANDROID_RELR = '-Clink-arg=-Wl,--pack-dyn-relocs=android+relr';
+/** Compact relative relocations into `.relr.dyn`, shrinking `.rela.dyn` and speeding up dynamic linking at launch.
+ * Pass `--use-android-relr-tags` so LLD emits `DT_ANDROID_RELR` tags: Exact's minSdk is 29, API 28 and 29 read only
+ * those (ignoring the standard `DT_RELR` tags added in API 30 and running constructors unrelocated), and every later
+ * Android release keeps reading them
+ * (https://android.googlesource.com/platform/ndk/+/master/docs/BuildSystemMaintainers.md#relr-and-relocation-packing,
+ * https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#relative-relocations-relr). */
+export const ANDROID_RELR = '-Clink-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags';
 
 /** C++ exception support for C++ that a build script compiles (`CXXSTDLIB_aarch64_linux_android`, `androidToolchainEnv`):
  * the NDK's libc++_static.a leaves `__cxa_throw` and the `std` exceptions' typeinfo to libc++abi.a, and a shared library
