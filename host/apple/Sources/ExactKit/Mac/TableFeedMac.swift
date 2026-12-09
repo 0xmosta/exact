@@ -1144,7 +1144,7 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
         guard let pressing = self.row(at: row).flatMap(pressing), !pressing.disabled, !pressing.inert else { return false }
         // The list of a split (SplitMac.swift): a route this press brings is this row's detail.
         let held = KeyCodes.held(click?.modifierFlags ?? [])
-        presenter?.press(pressing.id, held: held, click: click, splitList: presenter?.navigation.stackSplit.table == id ? id : nil)
+        presenter?.press(pressing.id, held: held, click: click, splitList: presenter?.navigation.stackSplit.ownsSplitTable(id) == true ? id : nil)
         return true
     }
 

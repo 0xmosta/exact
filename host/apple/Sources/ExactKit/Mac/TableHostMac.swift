@@ -79,11 +79,14 @@ package final class TableHost {
     init(_ presenter: Presenter) { self.presenter = presenter }
 
     private var sectionTables: [UInt32: WindowedTableSections] = [:]
-    private var splitList: UInt32?
-    package func setSplitList(_ id: UInt32?) {
-        guard id != splitList else { return }
-        splitList = id
+    private var splitLists: Set<UInt32> = []
+    package func setSplitLists(_ ids: Set<UInt32>) {
+        guard ids != splitLists else { return }
+        splitLists = ids
         decide()
+    }
+    package func setSplitList(_ id: UInt32?) {
+        setSplitLists(id.map { [$0] } ?? [])
     }
 
     /// Why `list` is not a table; nil when it is one.
@@ -110,8 +113,9 @@ package final class TableHost {
         for (id, feed) in feeds where presenter.views[id] == nil || presenter.listViews[id] == nil { feeds[id] = nil; said[id] = nil; feed.remove() }
         for (id, list) in presenter.listViews {
             let windowed = presenter.collections.owns(id)
-            let projection = id == splitList && windowed ? sectionTables[id] : nil
-            let sections = projection != nil || (id == splitList && !windowed && (list.props["listStyle"] != nil ||
+            let isSplit = splitLists.contains(id)
+            let projection = isSplit && windowed ? sectionTables[id] : nil
+            let sections = projection != nil || (isSplit && !windowed && (list.props["listStyle"] != nil ||
                 rowChildren[id]?.contains { presenter.views[$0]?.props["semanticTag"] == "section" } == true))
             let why = painted ? "" : refusal(list, splitSections: sections)
             if let feed = feeds[id], feed.sections != sections {
@@ -152,7 +156,7 @@ package final class TableHost {
     }
     /// The list's logical children, including a windowed list's spacers.
     func children(_ list: UInt32, _ want: [NodeView]) {
-        if let splitList { feeds[splitList]?.updateSection(list, children: want) }
+        for splitList in splitLists { feeds[splitList]?.updateSection(list, children: want) }
         if presenter?.listViews[list] != nil {
             rowChildren[list] = want.map(\.id)
             var next: [UInt32: UInt32] = [:]
@@ -359,7 +363,7 @@ package final class TableHost {
         feeds.values.forEach { $0.remove() }
         feeds.removeAll()
         sectionTables.removeAll()
-        splitList = nil
+        splitLists.removeAll()
         said.removeAll()
         rowChildren.removeAll()
         nextRow.removeAll()

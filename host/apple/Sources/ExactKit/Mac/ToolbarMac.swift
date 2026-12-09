@@ -697,7 +697,8 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         // at the divider between them and begin again after it, so each
         // header's buttons stay over its own column as far as the bar has room.
         let split = presenter.navigation.stackSplit, columns = declared == nil && split.active && split.window === window
-        let listIsOwner = header == nil || header?.route === split.shownSplit?.list
+        let listRoute = split.shownSplit?.middle ?? split.shownSplit?.list
+        let listIsOwner = header == nil || header?.route === listRoute
         let (over, after): (WindowHeader?, WindowHeader?) = !columns ? (header, nil) : listIsOwner ? (header, beside) : (beside, header)
         let installing = toolbar == nil
         if installing {
@@ -1035,6 +1036,12 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             let start = ids.firstIndex(of: .sidebarTrackingSeparator).map { $0 + 1 } ?? 0
             guard let end = ids[start...].firstIndex(where: { $0 == Self.listSeparatorIdentifier || $0 == .space }) else { return nil }
             return start ..< end
+        }
+        if let divider = presenter.navigation.stackSplit.listDivider,
+           let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.listSeparatorIdentifier }),
+           let existing = toolbar.items[index] as? NSTrackingSeparatorToolbarItem,
+           existing.splitView !== divider.view || existing.dividerIndex != divider.index {
+            toolbar.removeItem(at: index)
         }
         let shown = toolbar.items.map(\.itemIdentifier)
         if listSeparator != nil, window?.windowTitlebarLayoutDirection == .rightToLeft, let old = listSection(shown), let new = listSection(order),

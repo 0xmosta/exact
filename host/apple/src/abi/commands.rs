@@ -624,48 +624,68 @@ impl<D: DataSource> Bridge<D> {
     /// Whether the stack whose root route is `view` splits (`exact_stack_split`;
     /// `Runner::stack_split`, LLP 1115.002 D4), as JSON in the output buffer:
     /// `{"asked":bool,"placeholder":view|null,"list":view|null,"grid":bool,"width":number|null,
-    /// "rows":[[route,row]...],"locations":[[route,url]...],"current":view|null}`, the root route's
+    /// "rows":[[route,row]...],"locations":[[route,url]...],"current":view|null,
+    /// "triple":bool,"middle":bool,"middleSplit":{"route":view,...}|null}`, the root route's
     /// own placeholder box (`StackSplit::placeholder`), the list whose
     /// row pushes, whether that list is written as a grid of columns
     /// (`StackSplit::grid`), the list column's width where `navigationSplit` names one,
     /// each route above the root that is a row's detail with that row, each
-    /// route above the root with its location, and the current row, after whether
-    /// the root route asks for the split (LLP 1127 D1). `null` where
+    /// route above the root with its location, the current row, whether the stack
+    /// qualifies for three columns (`Runner::stack_split_triple`), whether `view`
+    /// itself is a middle column (`Runner::stack_split_middle`), and the mounted
+    /// middle route's split rule when present (LLP 1127 D1). `null` where
     /// `Runner::stack_split` answers `None`; each host admits a split from the
     /// answer by its own rule (LLP 1127 D22). Not a batch: nothing changes.
     pub fn stack_split(&mut self, view: u32, retained: u32, results: u32) -> u32 {
-        let json = self
-            .host
-            .as_ref()
-            .and_then(|h| {
-                h.runner()
-                    .stack_split_excluding(view, (retained != 0).then_some(retained), (results != 0).then_some(results))
-            })
-            .map(|split| {
-                let rows: Vec<String> = split
-                    .rows
-                    .iter()
-                    .map(|(route, row)| format!("[{route},{row}]"))
-                    .collect();
-                let locations: Vec<String> = split
-                    .locations
-                    .iter()
-                    .map(|(route, url)| {
-                        format!("[{route},{}]", serde_json::Value::from(url.as_str()))
-                    })
-                    .collect();
-                format!(
-                    "{{\"asked\":{},\"placeholder\":{},\"list\":{},\"grid\":{},\"width\":{},\"rows\":[{}],\"locations\":[{}],\"current\":{}}}",
-                    split.asked,
-                    split.placeholder.map_or("null".into(), |v| v.to_string()),
-                    split.list.map_or("null".into(), |v| v.to_string()),
-                    split.grid,
-                    split.width.map_or("null".into(), |w| w.to_string()),
-                    rows.join(","),
-                    locations.join(","),
-                    split.current.map_or("null".into(), |v| v.to_string())
-                )
-            });
+        fn format_split(split: &exact_runner::StackSplit, extra: &str) -> String {
+            let rows: Vec<String> = split
+                .rows
+                .iter()
+                .map(|(route, row)| format!("[{route},{row}]"))
+                .collect();
+            let locations: Vec<String> = split
+                .locations
+                .iter()
+                .map(|(route, url)| format!("[{route},{}]", serde_json::Value::from(url.as_str())))
+                .collect();
+            format!(
+                "{{\"asked\":{},\"placeholder\":{},\"list\":{},\"grid\":{},\"width\":{},\"rows\":[{}],\"locations\":[{}],\"current\":{}{}}}",
+                split.asked,
+                split.placeholder.map_or("null".into(), |v| v.to_string()),
+                split.list.map_or("null".into(), |v| v.to_string()),
+                split.grid,
+                split.width.map_or("null".into(), |w| w.to_string()),
+                rows.join(","),
+                locations.join(","),
+                split.current.map_or("null".into(), |v| v.to_string()),
+                extra
+            )
+        }
+        let json = self.host.as_ref().and_then(|h| {
+            let runner = h.runner();
+            let split = runner.stack_split_excluding(
+                view,
+                (retained != 0).then_some(retained),
+                (results != 0).then_some(results),
+            )?;
+            let triple = runner.stack_split_triple(view);
+            let middle = runner.stack_split_middle(view);
+            let middle_json = triple
+                .then(|| {
+                    let route = split.locations.first().map(|(r, _)| *r)?;
+                    if !runner.stack_split_middle(route) {
+                        return None;
+                    }
+                    let mid = runner.stack_split_excluding(route, None, None)?;
+                    Some(format_split(&mid, &format!(",\"route\":{route}")))
+                })
+                .flatten()
+                .unwrap_or_else(|| "null".into());
+            Some(format_split(
+                &split,
+                &format!(",\"triple\":{triple},\"middle\":{middle},\"middleSplit\":{middle_json}"),
+            ))
+        });
         self.output = json.unwrap_or_else(|| "null".into()).into_bytes();
         self.output.len() as u32
     }

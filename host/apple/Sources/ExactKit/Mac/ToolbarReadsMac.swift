@@ -153,7 +153,9 @@ extension WindowToolbarHost {
         inputs.backInToolbar = navigation.backInToolbar
         inputs.back = navigation.backFacts
         let split = navigation.stackSplit
-        if split.active, let shown = split.shownSplit { inputs.split = [shown.root.id, shown.list.id, shown.detail?.id ?? 0] }
+        if split.active, let shown = split.shownSplit {
+            inputs.split = [shown.root.id, shown.list.id, shown.middle?.id ?? 0, shown.detail?.id ?? 0, UInt32(split.listDivider?.index ?? 0)]
+        }
         inputs.listOwnsWindow = split.listOwns
         inputs.inspector = showsInspector
         inputs.modal = presenter.dialogs.active?.id
@@ -232,8 +234,11 @@ extension WindowToolbarHost {
             routes.append((s.root, s.owner, true))
             if let beside = s.beside { routes.append((s.root, beside, true)) }
         }
-        // Every route in the split's pane: a block's answer for the one under the detail shows the detail.
-        if navigation.stackSplit.active, let shown = navigation.stackSplit.shownSplit { shown.routes.forEach(note) }
+        // Every route in the split's panes: a block's answer for the one under the detail shows the detail.
+        if navigation.stackSplit.active, let shown = navigation.stackSplit.shownSplit {
+            if let middle = shown.middle { note(middle) }
+            shown.routes.forEach(note)
+        }
         for (root, route, _) in routes {
             note(root); note(route)
             // The route's own children: which one is its header (`HeaderRule`). A first child that is a

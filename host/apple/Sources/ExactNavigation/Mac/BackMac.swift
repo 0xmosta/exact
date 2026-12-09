@@ -265,11 +265,17 @@ extension NavigationHost {
     func agentBack() -> (way: String, refused: String)? {
         if let route = backFromRoute() { return route }
         if routerRoot != nil, back != nil { return ("route", goBack() ? "" : backWithheld) }
-        // A split's detail has no Back (LLP 1115.002 D4). A person leaves
-        // it by taking the selection off its row, and the pane's routes go
-        // as their stack goes back: that is the way back from it.
-        guard split.active, split.shown?.detail != nil else { return nil }
-        return ("route", split.closeDetail() ? "" : "the detail's stack did not go back: its navigationBack control is disabled or has no press handler")
+        // A split's detail and middle columns have no Back (LLP 1115.002 D4).
+        // A person leaves each by taking the selection off its row, and the pane's
+        // routes go as their stack goes back: that is the way back from them.
+        guard split.active else { return nil }
+        if split.shown?.detail != nil {
+            return ("route", split.closeDetail() ? "" : "the detail's stack did not go back: its navigationBack control is disabled or has no press handler")
+        }
+        if split.shown?.middle != nil {
+            return ("route", split.closeMiddle() ? "" : "the middle column's stack did not go back: its navigationBack control is disabled or has no press handler")
+        }
+        return nil
     }
 
     private func refuseDismissal(_ route: NodeView, _ reason: String) -> String {

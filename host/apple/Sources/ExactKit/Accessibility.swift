@@ -66,18 +66,14 @@ extension NodeView {
     /// role (LLP 1069.011.000 D1).
     package var isButton: Bool { kind == "button" || isNativeButton }
     /// Its face, as the kernel reads it (LLP 1069.011.000 D1); nil when the
-    /// presenter cannot read one. UIKit's presenter keeps a native button's
+    /// presenter cannot read one. The presenter keeps a native button's face
     /// until a batch changes it (`ControlHost.face`); a custom button's face
     /// is read from its child views, whose ops do not name the button, so
     /// it is read each time.
-    #if os(macOS)
-    package var face: ButtonFace? { presenter?.buttonFace?(id) }
-    #else
     package var face: ButtonFace? {
         guard let presenter, presenter.buttonFace != nil else { return nil }
         return isNativeButton ? presenter.controls.face(id) : presenter.buttonFace?(id)
     }
-    #endif
 
     #if !os(macOS)
     /// Referenced labels can arrive or disappear without an image props update.

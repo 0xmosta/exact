@@ -60,6 +60,8 @@ final class NavigationHost {
     private(set) lazy var split = SplitHost(presenter)
     /// @ref LLP 1115.002 D7.6 — the selected stack's full-screen routes, over the window's panes (RouteCoverMac.swift).
     private(set) lazy var cover = RouteCover(presenter)
+    /// Whether the selected stack currently has a full-screen route covering the panes.
+    private(set) var hasFullscreen = false
     /// What held the window's focus when the selected stack first had a full-screen route, with a field's
     /// selection. It takes the focus back when the stack has none, in a window with panes or without.
     private var coverFocus: RouteFocus?
@@ -97,7 +99,7 @@ final class NavigationHost {
     }
     func reset() {
         refused.removeAll(); panels.removeAll(); shown.removeAll(); declinedPopovers.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
-        oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false
+        oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false; hasFullscreen = false
         split.reset(); cover.reset(); transitions.reset()
         clearCoverFocus()
         poppedRoute = nil
@@ -317,26 +319,27 @@ final class NavigationHost {
                 let focusedBelow = waitingTop ? lowest.map { low in
                     routes.lastIndex { route in sheets.contains { $0.route === route } && !waits(route) } ?? low - 1
                 } : nil
-                // A stack that splits (D4) shows its list and the route its pane shows, and the list stays live beside its detail.
-                // A modal route marked `navigationInspector` projects into AppKit's trailing inspector column (LLP 1127 D14),
-                // leaving the list and detail (or single page) visible and live beside it.
+                // A stack that splits (D4) shows its list (and middle column in three-column splits) beside the route its
+                // detail pane shows, keeping those columns live. A modal route marked `navigationInspector` projects into
+                // AppKit's trailing inspector column (LLP 1127 D14), leaving the active split columns visible and live beside it.
                 let splits = stack == at && nav === roots.first && split.active, beside = splits ? split.shown?.detail : nil
+                let middle = splits ? split.shown?.middle : nil
                 let inspRoute = stack == at && nav === roots.first ? split.activeInspectorRoute : nil
                 let covered = routes.indices.contains(selected) && NavigationRules.presents(routes[selected].props["navigationPresentation"]) && inspRoute == nil && !waitingTop
                 for (index, route) in routes.enumerated() {
                     let waiting = waits(route)
                     // A route still in its sheet is shown until the sheet has gone (`DialogHost.syncRoutes`).
                     let leaving = presenter.dialogs.owns(route) && !sheeted.contains { $0.route === route }
-                    let column = splits && (index == 0 || route === beside)
-                    let liveBeside = inspRoute != nil && (splits ? (index == 0 || route === beside) : index == selected - 1)
-                    // In the detail's pane, out of its hidden panel's views: hidden and inert by name.
+                    let column = splits && (index == 0 || route === middle || route === beside)
+                    let liveBeside = inspRoute != nil && (splits ? (index == 0 || route === middle || route === beside) : index == selected - 1)
+                    // In a split pane, out of its hidden panel's views: hidden and inert by name.
                     let away = stack != at && split.holds(route)
                     // A route a push holds beneath its entrance stays shown, as does a route playing its
                     // exit, and they stay inert until the part ends.
                     let beneath = transitions.held?.beneath == route.id || transitions.exiting == route.id
                     let held = beneath || transitions.held?.arriving == route.id
                     gate(route, hidden: leaving ? route.isHidden : waiting || !beneath && (away || !(visible.contains(route.id) || column || liveBeside)),
-                         inert: held || away || (index != selected && index != focusedBelow && !(splits && index == 0 && !covered) && !liveBeside))
+                         inert: held || away || (index != selected && index != focusedBelow && !(splits && (index == 0 || route === middle) && !covered) && !liveBeside))
                 }
             }
         }
@@ -348,6 +351,7 @@ final class NavigationHost {
         for id in Array(grounds.keys) where !grounded.contains(id) { grounds.removeValue(forKey: id)?.removeFromSuperview() }
         presenter.inputGates.settle(touched: gating.touched, subtrees: subtrees,
                                     liftedRoots: split.liftedPanes.flatMap { NodeView.committed($0.subviews) })
+        hasFullscreen = fullscreen != nil
         cover.project(coveredRoutes)
         if fullscreen == nil, coverFocus != nil {
             coverFocusWaiting = true
