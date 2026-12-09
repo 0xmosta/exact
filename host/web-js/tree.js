@@ -9,7 +9,7 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks, TASK_REGIONS } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
-const LINK_HREFS = true, DOCUMENTS = true, LISTS = true;
+const LINK_HREFS = true, DOCUMENTS = true, LISTS = true, STATIC_STYLE = true;
 const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
@@ -247,7 +247,15 @@ function adopt(p, tag, cls, attrs, ns) {
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
       else if (LINK_HREFS && k === 'href' && htmlAnchor(e)) writeLinkHref(e, attrs[k], v);
-      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src') && !(k === 'data-exact-said' && Hooks.said?.(e, v))) e.setAttribute(k, v);
+      else if (STATIC_STYLE && k === 'style') {
+        const s = (Scratch ??= document.createElement('i').style);
+        s.cssText = v;
+        for (let i = 0; i < s.length; i++) {
+          const p = s[i], val = s.getPropertyValue(p);
+          if (same(e.style.getPropertyValue(p)) !== same(val)) e.style.setProperty(p, val);
+        }
+        s.cssText = '';
+      } else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src') && !(k === 'data-exact-said' && Hooks.said?.(e, v))) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
     if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
@@ -1198,17 +1206,22 @@ function moved(e, prop) {
  * names the node the kernel's `resolve_id` would, the nearest in the tree
  * (the deepest common ancestor's first, LLP 1055.000 D3), by its DOM id; a
  * name not yet in the tree is resolved again after the commit builds it. */
-let Refs = null;
+let Refs = null,
+  SvgId = 0;
 function findRef(e, target) {
   const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function';
   for (let a = e.parentElement; a; a = a.parentElement) {
+    let c = null;
     if (esc) {
-      const c = a.querySelector(`[data-exact-id="${CSS.escape(target)}"]`);
-      if (c) return c;
+      c = a.querySelector(`[data-exact-id="${CSS.escape(target)}"]`);
     } else {
       for (const el of a.getElementsByTagName('*'))
-        if (el.getAttribute('data-exact-id') === target) return el;
+        if (el.getAttribute('data-exact-id') === target) {
+          c = el;
+          break;
+        }
     }
+    if (c) return c.id || null;
   }
   return null;
 }
@@ -1221,6 +1234,31 @@ function retryRef(write) {
   }
   Refs.push(write);
 }
+/** Mint a unique DOM `id` for an SVG element repeated under a `for`, keeping a served `id` on adoption. */
+export function Sid(e) {
+  if (DOCUMENTS && Adopt) {
+    const m = /^xr(\d+)$/.exec(e.id);
+    if (m && +m[1] > SvgId) SvgId = +m[1];
+    if (e.id) return;
+  }
+  let id;
+  do id = 'xr' + ++SvgId;
+  while (document.getElementById?.(id));
+  e.setAttribute('id', id);
+}
+/** Resolve a literal SVG `href="#…"` to a repeated SVG element's DOM `id`, keeping a matching served `href`. */
+export function Hr(e, ref) {
+  if (DOCUMENTS && Unmarked) (e.$adoptProps ??= new Set()).add('href');
+  const trimmed = ref.trim(),
+    name = trimmed.slice(1),
+    write = () => {
+      const id = findRef(e, name),
+        next = id ? '#' + id : trimmed;
+      if (e.getAttribute('href') !== next) e.setAttribute('href', next);
+      return !id;
+    };
+  if (write()) retryRef(write);
+}
 export function Sr(e, prop, unit, f) {
   Probes?.bind(e, prop, unit, f);
   let rendered = DOCUMENTS && Adopt;
@@ -1232,9 +1270,9 @@ export function Sr(e, prop, unit, f) {
         const r =
           v == null
             ? v
-            : String(v).replace(/url\(\s*["']?#([^"')\s]+)["']?\s*\)/g, (m, name) => {
-                const c = findRef(e, name);
-                if (c) return `url(#${c.id})`;
+            : String(v).replace(/url\(\s*["']?#([^"')\s]+)["']?\s*\)/gi, (m, name) => {
+                const id = findRef(e, name);
+                if (id) return `url(#${id})`;
                 missing = true;
                 return m;
               });
@@ -1258,8 +1296,8 @@ export function Pr(e, name, f) {
       let r = v,
         missing = false;
       if (r != null && r.startsWith('#') && r.length > 1) {
-        const c = findRef(e, r.slice(1));
-        if (c) r = `#${c.id}`;
+        const id = findRef(e, r.slice(1));
+        if (id) r = `#${id}`;
         else missing = true;
       }
       if (r == null) {

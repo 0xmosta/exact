@@ -161,14 +161,21 @@ pub fn project(
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Option<Parts>>, String> {
-    project_with_media(plan, sites, warnings).map(|(parts, _)| parts)
+    project_with_media(plan, sites, warnings).map(|(parts, _, _)| parts)
 }
 
 pub(crate) fn project_with_media(
     plan: &Plan,
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
-) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
+) -> Result<
+    (
+        Vec<Option<Parts>>,
+        crate::paint::MediaPaintMap,
+        crate::emit::svg_refs::RepeatedSvg,
+    ),
+    String,
+> {
     let built = cache::build_static_tree(plan, sites)?;
     let (kernel, tree, style_ids, looks_ids, dyn_style, dyn_non_text, bound_press_all) = (
         built.kernel,
@@ -348,7 +355,9 @@ pub(crate) fn project_with_media(
             crate::sized::own_css(&node, canvas[i], reads_alt, &mut parts.css);
         }
     }
-    Ok((out, media_paint))
+    let repeated_svg =
+        crate::emit::svg_refs::RepeatedSvg::detect_and_strip(plan, &kernel, &mut out);
+    Ok((out, media_paint, repeated_svg))
 }
 
 /// Every `for` row's roots, through any region at its top.

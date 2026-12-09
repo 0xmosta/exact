@@ -549,6 +549,148 @@ for (const how of ['js', 'rust']) chromeTest(`literal SVG ids after a keyed list
   }, {}, {}, how);
 }, 240000);
 
+// Repeated literal SVG `id`s inside a `for` get distinct per-instance DOM ids on client builds, Bun's renderer, and
+// the Rust render host (expo/exact#3283, LLP 1055.000 D3): each row paints its own gradient, `href`, clipPath, mask,
+// filter, marker, and `<use>` target with zero adoption writes, and adding a row after adoption collides with none.
+const FOR_SVG_IDS = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state rows = ["red", "green", "blue"]
+  action addRow
+    rows = rows.concat(["yellow"])
+  view
+    column
+      for name in rows key=name
+        Swatch(name=name)
+      button "add" press=addRow testId="add"
+
+component Swatch
+  props
+    name: string
+  derive color = name == "red" ? "#ff0000" : name == "green" ? "#00ff00" : name == "blue" ? "#0000ff" : "#ffff00"
+  view
+    svg viewBox="0 0 120 40" width=120 height=40 testId=name
+      defs
+        linearGradient id="fade"
+          stop offset=0 stop-color=color
+        linearGradient id="again" href="#fade" testId=\`\${name}-again\`
+        clipPath id="plot"
+          rect width=120 height=40
+        mask id="hole"
+          rect width=120 height=40 fill="#ffffff"
+        filter id="soft"
+          feGaussianBlur stdDeviation=0
+        marker id="dot" markerWidth=4 markerHeight=4 refX=2 refY=2
+          circle cx=2 cy=2 r=2 fill="#000000"
+        symbol id="badge" viewBox="0 0 40 40"
+          rect width=40 height=40 fill="url(#fade)"
+      rect x=0 y=0 width=40 height=40 fill="url(#fade)" clip-path="url(#plot)" mask="url(#hole)" filter="url(#soft)" testId=\`\${name}-fill\`
+      rect x=40 y=0 width=40 height=40 fill="url(#again)" testId=\`\${name}-ref\`
+      use x=80 y=0 width=40 height=40 href="#badge" testId=\`\${name}-use\`
+      polyline points="2,38 38,38" fill="none" stroke="url(#fade)" stroke-width=1 marker-end="url(#dot)" testId=\`\${name}-line\`
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`for-row SVG literal ids paint distinct gradients across client, Bun SSR, and Rust SSR with zero adoption writes (${engine})`, async () => {
+  const sample = async (page, names) => {
+    const info = await page.evaluate(rowNames => {
+      const fadeIds = [...document.querySelectorAll('[data-exact-id="fade"]')].map(el => el.id);
+      const uniqueIds = new Set(fadeIds).size;
+      const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.exactId ?? null;
+      const rows = rowNames.map(name => {
+        const at = id => document.querySelector(`[data-testid="${id}"]`);
+        const fillEl = at(`${name}-fill`), refEl = at(`${name}-ref`), againEl = at(`${name}-again`),
+          useEl = at(`${name}-use`), lineEl = at(`${name}-line`), svgEl = at(name);
+        const fs = getComputedStyle(fillEl), rs = getComputedStyle(refEl), ls = getComputedStyle(lineEl);
+        const { x, y, width, height } = svgEl.getBoundingClientRect();
+        return {
+          refs: [to(fs.fill), to(rs.fill), to(againEl.getAttribute('href')), to(useEl.getAttribute('href')),
+            to(fs.clipPath), to(fs.maskImage || fs.webkitMaskImage), to(fs.filter), to(ls.stroke), to(ls.markerEnd)],
+          box: [x, y, width, height],
+        };
+      });
+      return { count: fadeIds.length, uniqueIds, allNonEmpty: fadeIds.every(Boolean), rows };
+    }, names);
+    const png = decodePng(await page.screenshot());
+    const px = ([left, top, width, height], fx, fy) => {
+      const from = (Math.floor(top + height * fy) * png.width + Math.floor(left + width * fx)) * 4;
+      return [...png.data.slice(from, from + 3)].join(' ');
+    };
+    return {
+      count: info.count,
+      uniqueIds: info.uniqueIds,
+      allNonEmpty: info.allNonEmpty,
+      refs: info.rows.map(r => r.refs),
+      // Sample center of each 40x40 band: direct fill, href-chained gradient, and <use href="#badge">.
+      pixels: info.rows.map(r => [px(r.box, 1 / 6, 0.4), px(r.box, 0.5, 0.4), px(r.box, 5 / 6, 0.4)]),
+    };
+  };
+  const expectedRefs = ['fade', 'again', 'fade', 'badge', 'plot', 'hole', 'soft', 'fade', 'dot'];
+  const rgb3 = [Array(3).fill('255 0 0'), Array(3).fill('0 255 0'), Array(3).fill('0 0 255')];
+  const rgb4 = [...rgb3, Array(3).fill('255 255 0')];
+
+  for (const how of ['js', 'rust']) {
+    await renderedPages(FOR_SVG_IDS, async (_, html, dist) => {
+      let clientOnly = false;
+      const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === '/' && clientOnly) {
+          const blank = html('').replace(/<div id="exact-root">[\s\S]*?<\/div>(?=\s*<script|\s*<\/body>)/, '<div id="exact-root"></div>');
+          return new Response(blank, { headers: { 'content-type': 'text/html' } });
+        }
+        return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+      } });
+      const browser = await suiteBrowser(engine);
+      try {
+        // 1. Served HTML (JS disabled): each row already paints its own RGB gradient.
+        const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
+        await still.goto(server.url.href);
+        const served = await sample(still, ['red', 'green', 'blue']);
+        await still.close();
+        expect([engine, how, 'served', served]).toEqual([engine, how, 'served', {
+          count: 3, uniqueIds: 3, allNonEmpty: true, refs: Array(3).fill(expectedRefs), pixels: rgb3,
+        }]);
+
+        // 2. Adopted page (JS enabled): zero DOM writes, identical pixels, then append a 4th row (#ffff00).
+        const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+        await page.addInitScript(watch);
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const adopted = await sample(page, ['red', 'green', 'blue']);
+        expect([engine, how, 'adopted', await page.evaluate(() => __writes), adopted]).toEqual([engine, how, 'adopted', {}, served]);
+        await page.getByTestId('add').click();
+        await page.waitForFunction(() => !!document.querySelector('[data-testid="yellow"]'), null, { timeout: 10000 });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        expect([engine, how, 'appended', await sample(page, ['red', 'green', 'blue', 'yellow'])]).toEqual([engine, how, 'appended', {
+          count: 4, uniqueIds: 4, allNonEmpty: true, refs: Array(4).fill(expectedRefs), pixels: rgb4,
+        }]);
+        await page.close();
+
+        // 3. Client-built page (empty #exact-root): once per engine (using the `js` build's bundle).
+        if (how === 'js') {
+          clientOnly = true;
+          const client = await browser.newPage({ viewport: { width: 390, height: 600 } });
+          await client.goto(server.url.href);
+          await client.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+          await client.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          expect([engine, 'client-built', await client.evaluate(() => exact.journal.some(l => l.endsWith('adopted the document'))),
+            await sample(client, ['red', 'green', 'blue'])]).toEqual([engine, 'client-built', false, {
+            count: 3, uniqueIds: 3, allNonEmpty: true, refs: Array(3).fill(expectedRefs), pixels: rgb3,
+          }]);
+          await client.getByTestId('add').click();
+          await client.waitForFunction(() => !!document.querySelector('[data-testid="yellow"]'), null, { timeout: 10000 });
+          await client.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          expect([engine, 'client-appended', await sample(client, ['red', 'green', 'blue', 'yellow'])]).toEqual([engine, 'client-appended', {
+            count: 4, uniqueIds: 4, allNonEmpty: true, refs: Array(4).fill(expectedRefs), pixels: rgb4,
+          }]);
+          await client.close();
+        }
+      } finally { await browser.close(); server.stop(true); }
+    }, {}, {}, how);
+  }
+}, 240000);
+
 // Rows that wait for a later slice of adoption are decided by their served paint summaries (paint.js `paintWait`). A
 // filled button that a bound `disabled` dims stacks by the host's policy, which its summary says: the passes before it
 // adopts leave its served `data-exact-policy` and `isolation` alone. A row that a bound `opacity` stacks says so

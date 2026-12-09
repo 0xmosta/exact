@@ -8,10 +8,10 @@ import { parseSync, Visitor } from 'rolldown/utils';
 import { walkRuntime } from '../../js/bake/src/__exact_portable.mjs';
 
 // The plan's helpers (tree.js, dataset.js, pieces.js): the compiled plan makes its elements through `h` and `hs`, and
-// writes their attributes through them, `P` (a bound one), `ds` (a bound `dataset`'s words) and `cb` (a canvas's
-// computed setting). What their parameters carry is the plan's, which `planTokens` reads at each call.
+// writes their attributes through them, `P` / `Pr` (a bound one), `ds` (a bound `dataset`'s words) and `cb` (a
+// canvas's computed setting). What their parameters carry is the plan's, which `planTokens` reads at each call.
 const PLAN_HELPERS = {
-  'tree.js': new Set(['h', 'hs', 'P']),
+  'tree.js': new Set(['h', 'hs', 'P', 'Pr']),
   'dataset.js': new Set(['ds']),
   'pieces.js': new Set(['cb']),
 };

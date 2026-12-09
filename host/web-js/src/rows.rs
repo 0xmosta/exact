@@ -459,17 +459,21 @@ impl Em<'_> {
         // may name one inside it. The plan's colour map: one module constant
         // every such site shares.
         use exact_kernel::StyleCodec as C;
-        let cm = matches!(
-            id.codec(),
-            C::ColorValue
-                | C::KeywordColor
-                | C::Paint
-                | C::BackgroundImage
-                | C::MaskImage
-                | C::BoxShadow
-                | C::TextShadow
-                | C::Filter
-        )
+        let literal_url = style::binding_literal(plan, b)
+            .and_then(|v| v.as_str().map(super::svg_refs::is_plain_url_ref))
+            .unwrap_or(false);
+        let cm = (!literal_url
+            && matches!(
+                id.codec(),
+                C::ColorValue
+                    | C::KeywordColor
+                    | C::Paint
+                    | C::BackgroundImage
+                    | C::MaskImage
+                    | C::BoxShadow
+                    | C::TextShadow
+                    | C::Filter
+            ))
         .then(|| self.uses.constant("$cm", || style::color_map(plan)));
         // (name, unit, map): a map is JavaScript of the value (`null` writes none).
         let one = |name: &str, map: Option<String>| vec![(name.to_string(), String::new(), map)];
@@ -680,9 +684,11 @@ impl Em<'_> {
                 let t = self.uses.rt("svgTransform");
                 one("transform", Some(format!("v=>{t}(v)")))
             }
-            StyleId::MarkerStart | StyleId::MarkerMid | StyleId::MarkerEnd => {
+            StyleId::ClipPath if literal_url => one("clip-path", None),
+            StyleId::SvgMask | StyleId::MarkerStart | StyleId::MarkerMid | StyleId::MarkerEnd => {
                 let (name, _) = style::style_marker(id);
-                one(&name, Some("v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into()))
+                let map = (!literal_url).then(|| "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into());
+                one(&name, map)
             }
             // Animate the authored transform bases under the press factors
             StyleId::Translate if shift => {

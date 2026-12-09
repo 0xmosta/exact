@@ -22,6 +22,8 @@ pub struct NodeMarks {
     pub bound: Vec<(u16, String, bool)>,
     /// Whether the runtime writes the element's `id` from a binding.
     pub id: bool,
+    /// Whether the element's literal SVG `id` repeats under a `for` and takes a per-view DOM id.
+    pub each_id: bool,
     /// The texts a bound style row's binding can give it that the runtime writes as given and the kernel holds
     /// in another form ([`kept_as`]), by the row: listed where the binding gives nothing but literals.
     pub texts: Vec<(u16, String)>,
@@ -195,6 +197,7 @@ impl NodeTables {
                     attrs,
                     bound,
                     id: marks.get("id").and_then(|id| id.as_bool()) == Some(true),
+                    each_id: marks.get("eachId").and_then(|id| id.as_bool()) == Some(true),
                     texts,
                     refs,
                 };
@@ -261,6 +264,12 @@ impl NodeTables {
         self.nodes.get(&site.0).is_some_and(|marks| marks.id)
     }
 
+    /// Whether the element of plan node `site` has a literal SVG `id` under a `for`, so the runtime mints a
+    /// distinct DOM id per instance and the render host names each copy for its own kernel view.
+    pub fn per_view_id(&self, site: exact_plan::NodesId) -> bool {
+        self.nodes.get(&site.0).is_some_and(|marks| marks.each_id)
+    }
+
     /// Template-resolved target view for a literal SVG reference (`row == 0` for `href`,
     /// `row == style_id as u16 + 1` for a CSS URL row) when the target lives in an unmounted arm.
     pub fn static_ref(
@@ -276,11 +285,10 @@ impl NodeTables {
             .find_map(|(r, name, to)| (*r == row && name == id).then_some(*to))
     }
 
-    /// The view a document for the JavaScript runtime names the DOM id of plan node `site`'s element for: the one
-    /// the runtime's template holds for that node (host/web-js `style.rs` `static_tree`). The element's literal
-    /// `id` and each reference to it are then what the runtime's `h` attributes and static class say, and
-    /// adopting them writes neither. The elements a `for` makes of one node share that DOM id, as they do in the
-    /// runtime, and a reference in any of them reaches the first in the document.
+    /// The view a document for the JavaScript runtime names the DOM id of plan node `site`'s element for when
+    /// it does not repeat under a `for`: the one the runtime's template holds for that node (host/web-js
+    /// `style.rs` `static_tree`). The element's literal `id` and each reference to it are then what the
+    /// runtime's `h` attributes and static class say, and adopting them writes neither.
     pub fn view(site: exact_plan::NodesId) -> exact_kernel::ViewId {
         site.0 + 1
     }

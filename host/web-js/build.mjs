@@ -362,7 +362,7 @@ const otherWriter = pageModules ? 'its page module (modules/web/index.js), which
 // A plan with no route rendered at build, per request or cached, nor a not-found one, is only served its shell (serve.rs).
 const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRouteTable(readFileSync(planFile)), documents = planRoutes.some(r => r.notfound || r.render !== 'client');
 const hasLists = !!(otherWriter || plan.includes('import"./list-items.js";') || plan.includes('./list.js')), hasTaskRegions = !!(otherWriter || plan.includes('ownedTasks'));
-const treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : [], ...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : []];
+const treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : [], ...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : [], ...!plan.includes('"style":') ? ['STATIC_STYLE'] : []];
 if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
 const mountFlags = [...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : [], ...!hasTaskRegions ? ['TASK_REGIONS'] : []];
 if (mountFlags.length) vgen.write('mount.js', writeFalse(vgen.read('mount.js'), 'host/web-js/mount.js', mountFlags));

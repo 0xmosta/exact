@@ -210,9 +210,17 @@ impl Modes {
         plan: &Plan,
         sites: &crate::emit::Sites,
         warnings: &mut Vec<String>,
-    ) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
+    ) -> Result<
+        (
+            Vec<Option<Parts>>,
+            crate::paint::MediaPaintMap,
+            crate::emit::svg_refs::RepeatedSvg,
+        ),
+        String,
+    > {
         crate::measures::refuse_inline(plan)?;
-        let (mut parts, mut media_paint) = crate::style::project_with_media(plan, sites, warnings)?;
+        let (mut parts, mut media_paint, mut repeated_svg) =
+            crate::style::project_with_media(plan, sites, warnings)?;
         if !self.tokens.is_empty() {
             let plain = written(&parts);
             let kinds: Vec<Kind> = self
@@ -261,9 +269,10 @@ impl Modes {
             );
             // The plan's own tokens again (an edit is the runner's, D13).
             let _ = bridge::role_overrides(plan);
-            let (p, mp) = projected?;
+            let (p, mp, rsvg) = projected?;
             parts = p;
             media_paint = mp;
+            repeated_svg = rsvg;
             for p in parts.iter_mut().flatten() {
                 p.css = self.substitute(&p.css);
                 for (_, look) in &mut p.looks {
@@ -309,7 +318,7 @@ impl Modes {
                 }
             }
         }
-        Ok((parts, media_paint))
+        Ok((parts, media_paint, repeated_svg))
     }
 
     /// A node's static rows that name a type or family token the page

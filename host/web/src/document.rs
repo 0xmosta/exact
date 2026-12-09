@@ -803,10 +803,19 @@ impl<S: Source> Walk<'_, '_, S> {
             _ => {}
         }
         // The runtime's template names a reference's target among the literal ids, each for its plan node
-        // (`NodeTables::binds_id`, `NodeTables::view`).
+        // unless its site repeats under a `for`, where each instance keeps its own view id
+        // (`NodeTables::binds_id`, `NodeTables::per_view_id`, `NodeTables::view`).
         let site = |v| self.tables.zip((self.site_of)(v));
         let own = |v| site(v).is_some_and(|(t, site)| t.binds_id(site));
-        let named = |v| site(v).map_or(v, |(_, site)| NodeTables::view(site));
+        let named = |v| {
+            site(v).map_or(v, |(t, site)| {
+                if t.per_view_id(site) {
+                    v
+                } else {
+                    NodeTables::view(site)
+                }
+            })
+        };
         let resolve = |from: ViewId, row: u16, target: &str| {
             let live = match src.resolve(from, target) {
                 Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),

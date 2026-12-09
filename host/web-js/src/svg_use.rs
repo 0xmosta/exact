@@ -36,6 +36,12 @@ pub(crate) enum Scope {
 /// per CSS Selectors Level 4.
 pub(crate) const SELECTOR: &str = ":where([data-exact-use]):not(#_#a)";
 
+fn has_url_call(v: &str) -> bool {
+    v.as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"url("))
+}
+
 /// Style rows that accept an SVG `url(#…)` reference (host/web `element_svg.rs`).
 pub(crate) fn can_url_ref(id: StyleId) -> bool {
     matches!(
@@ -74,8 +80,9 @@ impl UseTargets {
                 && row.bindings.iter().map(|b| plan.binding(b)).any(|b| {
                     b.kind == BindingKind::Prop
                         && b.id == PropId::Id as u16
-                        && style::literal(plan, plan.code(b.expr))
-                            .is_some_and(|v| v.as_str().is_some())
+                        && style::binding_literal(plan, &b)
+                            .and_then(|v| v.as_str().map(str::to_string))
+                            .is_some_and(|s| !s.is_empty())
                 })
             {
                 has_literal_id = true;
@@ -109,8 +116,7 @@ impl UseTargets {
     }
 
     pub(crate) fn style_uses_sr(&self, plan: &Plan, id: StyleId, code: &[u8]) -> bool {
-        style::can_be(plan, code, &|v| v.contains("url("))
-            || (self.has_literal_id && can_url_ref(id))
+        style::can_be(plan, code, &has_url_call) || (self.has_literal_id && can_url_ref(id))
     }
 
     pub(crate) fn prop_helper(
@@ -136,7 +142,7 @@ impl UseTargets {
                 .any(|b| match b.kind {
                     BindingKind::Style => {
                         style::literal(plan, plan.code(b.expr)).is_none()
-                            && (style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("))
+                            && (style::can_be(plan, plan.code(b.expr), &has_url_call)
                                 || (self.has_literal_id
                                     && StyleId::from_bit(u32::from(b.id)).is_some_and(can_url_ref)))
                     }

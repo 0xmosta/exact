@@ -44,6 +44,8 @@ mod mutations;
 mod named_records;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "svg_refs.rs"]
+pub(crate) mod svg_refs;
 #[path = "templates.rs"]
 mod templates;
 #[cfg(test)]
@@ -176,6 +178,7 @@ struct Em<'a> {
     press_keyframes: Vec<String>,
     /// Whether a dynamic row or SVG href can reference a rewritten id (`data-exact-id`, `Sr`/`Pr`).
     refs: bool,
+    repeated_svg: svg_refs::RepeatedSvg,
     use_targets: crate::svg_use::UseTargets,
     /// A development build's `data-site`, each element's plan node (LLP 1012.001.000 D6).
     site_attrs: bool,
@@ -213,7 +216,7 @@ pub fn emit_with_answers(
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
     let mut modes = crate::modes::Modes::new(plan);
-    let (mut parts, media_paint) = match modes.as_mut() {
+    let (mut parts, media_paint, repeated_svg) = match modes.as_mut() {
         Some(m) => m.project(plan, &sites, &mut warnings)?,
         None => style::project_with_media(plan, &sites, &mut warnings)?,
     };
@@ -291,6 +294,7 @@ pub fn emit_with_answers(
         drag_timelines: crate::timelines::drag_timelines(plan),
         press_keyframes: rows::press_keyframes(plan),
         refs: use_targets.can_refer(plan),
+        repeated_svg,
         use_targets,
         site_attrs,
         dev_reload,
@@ -1073,6 +1077,7 @@ impl Em<'_> {
                 "const {e}={h}({parent},\"{element}\",{style_class},{attrs_js},{text});"
             );
         }
+        self.emit_repeated_svg_id(i, &e);
         self.control_site(scope, i, &e);
         self.mark_split(i, &e, scope);
         // Its children go in the zoom's layer.
@@ -1163,24 +1168,10 @@ impl Em<'_> {
                 continue;
             }
             let admitted = b.kind == BindingKind::Prop && admitted_on_the_page(b.id);
+            let repeated_style =
+                b.kind == BindingKind::Style && self.repeated_svg.has_style_ref(i, b.id);
             if let Some(v) = style::binding_literal(plan, &b).filter(|_| !admitted) {
-                let defer_img_src =
-                    defer_src && b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
-                if markdown && b.kind == BindingKind::Prop && b.id == PropId::Text as u16 {
-                    let source = serde_json::to_string(v.as_str().unwrap_or_default()).unwrap();
-                    self.markdown(i, &e, &format!("()=>{source}"), plan.code(b.expr));
-                }
-                // Refused SVG literals still run their binding to journal the refusal.
-                let svg_animation = self.needs_svg_animation_guard(node_type, b.kind, b.id);
-                if !defer_img_src
-                    && !svg_animation
-                    && !(b.kind == BindingKind::Prop
-                        && b.id == PropId::AccessibilityKeyShortcuts as u16
-                        && v.as_str().is_some_and(exact_plan::shortcut::portable))
-                    && (b.kind != BindingKind::Prop
-                        || !exact_runner::bridge::prop_value(node_type, b.id, &v)
-                            .is_err_and(|e| said::deferred_prop_refusal(&e)))
-                {
+                if self.skip_literal_binding(i, &b, &v, &e, markdown, defer_src) {
                     continue;
                 }
             }
@@ -1194,7 +1185,9 @@ impl Em<'_> {
                     .map_err(|x| format!("node {i}: {x}"))?;
                 self.counted(i, &e, k, scope, f)
             };
-            self.paint_binding(i, node_type, &b, &e, &f);
+            if !repeated_style {
+                self.paint_binding(i, node_type, &b, &e, &f);
+            }
             match b.kind {
                 BindingKind::Prop if markdown && b.id == PropId::Text as u16 => {
                     self.markdown(i, &e, &f, plan.code(b.expr))

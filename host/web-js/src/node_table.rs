@@ -19,6 +19,7 @@ pub(crate) struct Table(
     BTreeMap<u32, Vec<(u16, String, bool)>>,
     BTreeSet<u32>,
     BTreeMap<u32, Vec<(u16, String)>>,
+    BTreeSet<u32>,
 );
 
 fn push_json_str(out: &mut String, s: &str) {
@@ -109,6 +110,11 @@ impl Table {
         }
     }
 
+    /// Node `node`'s literal SVG `id` repeats under a `for`, so each instance has its own DOM id.
+    pub(crate) fn each_id(&mut self, node: u32) {
+        self.4.insert(node);
+    }
+
     /// Node `node`'s static class (`"0"` for none), `data-` attributes, and literal SVG references.
     pub(crate) fn record(
         &mut self,
@@ -143,6 +149,7 @@ impl Table {
         all_ids.extend(self.1.keys().copied());
         all_ids.extend(self.2.iter().copied());
         all_ids.extend(self.3.keys().copied());
+        all_ids.extend(self.4.iter().copied());
         // Keys match `serde_json::json!` alphabetical order: media, nodes, plan, sites, unnamed.
         let mut out = String::with_capacity(all_ids.len() * 64 + 128);
         out.push_str("{\"media\":{");
@@ -188,6 +195,9 @@ impl Table {
             let _ = write!(out, ",\"class\":{class}");
             if self.2.contains(&node) {
                 out.push_str(",\"id\":true");
+            }
+            if self.4.contains(&node) {
+                out.push_str(",\"eachId\":true");
             }
             if let Some(entry) = entry.filter(|e| !e.refs.is_empty()) {
                 out.push_str(",\"refs\":[");
@@ -725,15 +735,14 @@ mod tests {
         );
     }
 
-    /// A literal SVG `id` is served under the DOM id the runtime's template names its plan node by, which the
-    /// node's static class and `href` name too, however many views come before the element: a keyed list's rows,
-    /// and the earlier copies of what a list repeats. The wasm runtime's document names each element for its view.
+    /// A literal SVG `id` outside a `for` is served under the DOM id the runtime's template names its plan node
+    /// by, which its static class and `href` name too, even after a keyed list's rows shift later view ids. A
+    /// literal SVG `id` repeated inside a `for` is marked `eachId`, so the render host names each copy for its
+    /// own kernel view and the static class omits literal references to it (resolved per instance by `Sr`/`Hr`).
     #[test]
-    fn a_served_literal_svg_id_is_the_templates() {
-        let source = "component App\n  state items = [\"a\", \"b\"]\n  view\n    column\n      for t in items key=t\n        text t\n      for t in items key=t\n        svg viewBox=\"0 0 24 24\"\n          defs\n            linearGradient id=\"fade\"\n              stop offset=0 stop-color=\"#000000\"\n            linearGradient id=\"again\" href=\"#fade\"\n          path d=\"M0 0H24V24H0Z\" fill=\"url(#fade)\" stroke=\"url(#again)\"\n";
-        let css = crate::emit::emit(&contract::compile(source).unwrap(), false, false)
-            .unwrap()
-            .css;
+    fn a_served_literal_svg_id_is_the_templates_outside_for_and_per_view_inside_for() {
+        let source = "component App\n  state items = [\"a\", \"b\"]\n  view\n    column\n      for t in items key=t\n        text t\n      svg viewBox=\"0 0 24 24\"\n        defs\n          linearGradient id=\"solo\"\n            stop offset=0 stop-color=\"#000000\"\n          linearGradient id=\"solo-ref\" href=\"#solo\"\n        path d=\"M0 0H24V24H0Z\" fill=\"url(#solo)\" stroke=\"url(#solo-ref)\"\n      for t in items key=t\n        svg viewBox=\"0 0 24 24\"\n          defs\n            linearGradient id=\"fade\"\n              stop offset=0 stop-color=\"#000000\"\n            linearGradient id=\"again\" href=\"#fade\"\n            clipPath id=\"plot\"\n              rect width=20 height=20\n            mask id=\"hole\"\n              rect width=20 height=20 fill=\"#ffffff\"\n            filter id=\"soft\"\n              feGaussianBlur stdDeviation=0\n            marker id=\"dot\" markerWidth=4 markerHeight=4 refX=2 refY=2\n              circle cx=2 cy=2 r=2 fill=\"#000000\"\n          path d=\"M0 0H24V24H0Z\" fill=\"url(#fade)\" stroke=\"url(#again)\" clip-path=\"url(#plot)\" mask=\"url(#hole)\" filter=\"url(#soft)\" marker-end=\"url(#dot)\"\n";
+        let out = crate::emit::emit(&contract::compile(source).unwrap(), false, false).unwrap();
         let (root, bare) = served(source);
         let ids = |html: &str, name: &str| -> Vec<String> {
             html.split(&format!(" data-exact-id=\"{name}\""))
@@ -744,27 +753,71 @@ mod tests {
                 })
                 .collect()
         };
-        let (fade, again) = (ids(&root, "fade"), ids(&root, "again"));
-        assert_eq!((fade.len(), again.len()), (2, 2), "{root}");
-        assert!(fade[0] == fade[1] && again[0] == again[1], "{root}");
-        for class in [
-            format!("fill:url(#{});", fade[0]),
-            format!("stroke:url(#{});", again[0]),
+        // Outside `for` (after a keyed list): keeps the template's single DOM id and static class.
+        let (solo, solo_ref) = (ids(&root, "solo"), ids(&root, "solo-ref"));
+        assert_eq!((solo.len(), solo_ref.len()), (1, 1), "{root}");
+        for decl in [
+            format!("fill:url(#{});", solo[0]),
+            format!("stroke:url(#{});", solo_ref[0]),
         ] {
-            assert!(css.contains(&class), "{class}: {css}");
-            assert_eq!(root.matches(&class).count(), 2, "{class}: {root}");
+            assert!(out.css.contains(&decl), "{decl}: {}", out.css);
+            assert_eq!(root.matches(&decl).count(), 1, "{decl}: {root}");
         }
         assert_eq!(
-            root.matches(&format!(" href=\"#{}\"", fade[0])).count(),
-            2,
+            root.matches(&format!(" href=\"#{}\"", solo[0])).count(),
+            1,
             "{root}"
         );
+        // Inside `for`: each row keeps its own per-view DOM id, and its refs stay off the static class.
+        let (fade, again, plot, hole, soft, dot) = (
+            ids(&root, "fade"),
+            ids(&root, "again"),
+            ids(&root, "plot"),
+            ids(&root, "hole"),
+            ids(&root, "soft"),
+            ids(&root, "dot"),
+        );
+        for (name, list) in [
+            ("fade", &fade),
+            ("again", &again),
+            ("plot", &plot),
+            ("hole", &hole),
+            ("soft", &soft),
+            ("dot", &dot),
+        ] {
+            assert_eq!(list.len(), 2, "{name}: {root}");
+            assert_ne!(list[0], list[1], "{name} must differ per row: {root}");
+        }
+        for k in 0..2 {
+            for expected in [
+                format!(" href=\"#{}\"", fade[k]),
+                format!("fill:url(#{});", fade[k]),
+                format!("stroke:url(#{});", again[k]),
+                format!("clip-path:url(#{});", plot[k]),
+                format!("mask:url(#{});", hole[k]),
+                format!("filter:url(#{});", soft[k]),
+                format!("marker-end:url(#{});", dot[k]),
+            ] {
+                assert_eq!(root.matches(&expected).count(), 1, "{expected}: {root}");
+            }
+            assert!(
+                !out.css.contains(&format!("url(#{})", fade[k])),
+                "repeated ref leaked into static css: {}",
+                out.css
+            );
+        }
+        // Emitted JS mints per-row ids (`Sid`), resolves literal `href` (`Hr`) and style refs (`Sr`).
+        assert!(out.js.contains("Sid("), "{}", out.js);
+        assert!(out.js.contains("Hr("), "{}", out.js);
+        assert!(out.js.contains("Sr("), "{}", out.js);
+        assert!(out.nodes.contains("\"eachId\":true"), "{}", out.nodes);
+        // The wasm runtime's document still gives every element its own DOM id.
         let views: BTreeSet<&str> = bare
             .split(" id=\"x")
             .skip(1)
             .filter_map(|id| id.split('"').next())
             .collect();
-        assert_eq!(views.len(), 4, "{bare}");
+        assert_eq!(views.len(), 14, "{bare}");
     }
 
     /// Literal SVG references whose target lives in a closed `if` arm resolve to the template's
@@ -789,6 +842,52 @@ mod tests {
             "{closed_use}"
         );
         // Bound `fill` (without a `url(` literal) emits `Sr`, and bound `use href` emits `Pr`.
+        assert!(emitted.js.contains("Sr("), "{}", emitted.js);
+        assert!(emitted.js.contains("Pr("), "{}", emitted.js);
+    }
+
+    /// A repeated literal SVG `id` inside a closed `if` arm under a `for` keeps no static `refs`
+    /// entry (so SSR does not bake a shared `x<node>` id), while live dynamic `href`/`fill`
+    /// bindings in each `for` row resolve to that row's distinct per-view DOM id via `Pr`/`Sr`.
+    #[test]
+    fn repeated_closed_arm_omits_static_refs_and_bound_for_row_refs_resolve_per_view() {
+        let source = "component App\n  state items = [\"a\", \"b\"]\n  state show = false\n  state target = \"#liveIcon\"\n  state paint = \"url(#liveGrad)\"\n  view\n    column\n      for t in items key=t\n        svg viewBox=\"0 0 24 24\"\n          if show\n            defs\n              linearGradient id=\"closedGrad\"\n                stop offset=0 stop-color=\"#ff0000\"\n              rect id=\"closedIcon\" width=10 height=10\n          defs\n            linearGradient id=\"liveGrad\"\n              stop offset=0 stop-color=\"#0000ff\"\n            rect id=\"liveIcon\" width=10 height=10\n          rect width=10 height=10 fill=\"url(#closedGrad)\" testId=\"rowClosedFill\"\n          use href=\"#closedIcon\" testId=\"rowClosedUse\"\n          rect width=10 height=10 fill=paint testId=\"rowBoundFill\"\n          use href=target testId=\"rowBoundUse\"\n";
+        let emitted = crate::emit::emit(&contract::compile(source).unwrap(), false, false).unwrap();
+        let (root, _) = served(source);
+        // Repeated closed-arm targets must not emit static `refs` or rewrite to a shared `x<node>`.
+        assert!(!emitted.nodes.contains("\"refs\":"), "{}", emitted.nodes);
+        assert_eq!(root.matches("fill:url(#closedGrad);").count(), 2, "{root}");
+        assert_eq!(root.matches("href=\"#closedIcon\"").count(), 2, "{root}");
+        // Live repeated targets give each row distinct DOM ids referenced by its bound `fill`/`href`.
+        let ids = |name: &str| -> Vec<String> {
+            let parts: Vec<&str> = root.split(&format!(" data-exact-id=\"{name}\"")).collect();
+            parts[..parts.len().saturating_sub(1)]
+                .iter()
+                .filter_map(|before| {
+                    let t = &before[before.rfind('<')?..];
+                    let id = &t[t.find(" id=\"")? + 5..];
+                    Some(id[..id.find('"')?].to_string())
+                })
+                .collect()
+        };
+        let (grads, icons) = (ids("liveGrad"), ids("liveIcon"));
+        assert_eq!((grads.len(), icons.len()), (2, 2), "{root}");
+        assert_ne!(grads[0], grads[1], "{root}");
+        assert_ne!(icons[0], icons[1], "{root}");
+        for k in 0..2 {
+            assert_eq!(
+                root.matches(&format!("fill:url(#{});", grads[k])).count(),
+                1,
+                "{root}"
+            );
+            assert_eq!(
+                root.matches(&format!("href=\"#{}\"", icons[k])).count(),
+                1,
+                "{root}"
+            );
+        }
+        assert!(emitted.js.contains("Sid("), "{}", emitted.js);
+        assert!(emitted.js.contains("Hr("), "{}", emitted.js);
         assert!(emitted.js.contains("Sr("), "{}", emitted.js);
         assert!(emitted.js.contains("Pr("), "{}", emitted.js);
     }
