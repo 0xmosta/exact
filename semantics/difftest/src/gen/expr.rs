@@ -651,10 +651,17 @@ impl Gen<'_> {
             }
             1 => {
                 let (at, off) = (num(self), number(*self.rng.pick(OFFSETS)));
-                let style =
-                    *self
-                        .rng
-                        .pick(&["\"medium\"", "\"month-year\"", "\"month-day\"", "\"iso\""]);
+                let style = *self.rng.pick(&[
+                    "\"medium\"",
+                    "\"month-year\"",
+                    "\"month-day\"",
+                    "\"weekday\"",
+                    "\"weekday-short\"",
+                    "\"weekday-narrow\"",
+                    "\"month\"",
+                    "\"month-short\"",
+                    "\"iso\"",
+                ]);
                 format!("formatDate({at}, {off}, {style})")
             }
             // LLP 1116 D8: `decimal`, `percent` and `currency` beside

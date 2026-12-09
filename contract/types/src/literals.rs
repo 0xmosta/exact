@@ -629,14 +629,20 @@ component Show
             (
                 "formatDate(0, 0, 1)",
                 "type-format-style",
-                r#"argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`"#,
+                r#"argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"weekday"`, `"weekday-short"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"iso"`"#,
                 "given `1`",
             ),
             (
                 r#"formatDate(0, 0, "a\n\"b\"")"#,
                 "type-format-style",
-                r#"argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`"#,
+                r#"argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"weekday"`, `"weekday-short"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"iso"`"#,
                 r#"given `"a\n\"b\""`"#,
+            ),
+            (
+                r#"formatDate(0, 0, "month-narrow")"#,
+                "type-format-style",
+                r#"argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"weekday"`, `"weekday-short"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"iso"`"#,
+                r#"given `"month-narrow"`"#,
             ),
             (
                 "formatTime(0, 0, true)",

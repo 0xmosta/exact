@@ -585,6 +585,8 @@ component Cart
   `option<number>`, counted as an age is (a Feb 29 birthday has its year on Mar 1).
   `formatDate(due, 0, "medium")` labels a picked `YYYY-MM-DD` day directly;
   a key keeps its calendar day at every valid offset ([dates recipe](recipes/dates-and-days.md)).
+  `"weekday"`, `"weekday-short"`, `"weekday-narrow"`, `"month"`, and `"month-short"` print
+  one standalone field in the table's locale (e.g. calendar headers).
   `formatDay(then, now, offset, "day")` names a day from `now` (`Today`, `Yesterday`, else
   the date; `"day-time"` adds the time, `"list"` is a list row's, as Mail's, and
   `"section"` a chat's day separator: a weekday within the week, else `Thu, Oct 15`).

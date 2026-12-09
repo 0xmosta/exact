@@ -88,10 +88,14 @@ use crate::FORMAT_DIGEST;
 /// `FocusEvent` gains a third field, `within` (LLP 1005, expo/exact#2782),
 /// which a runner before it does not supply: every plan-reading host
 /// rebuilds for it.
+/// `formatDate` takes `"weekday"`, `"weekday-short"`, `"weekday-narrow"`,
+/// `"month"` and `"month-short"` (LLP 1054.000.003 D2/D6.1, expo/exact#2786),
+/// and a table's format data gains four fields: every plan-reading host
+/// rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0x98cd_bc5c_95ea_b3d8;
+    const PINNED: u64 = 0xba2e_d2dd_547c_88a0;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \
