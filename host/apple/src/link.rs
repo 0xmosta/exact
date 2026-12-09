@@ -718,11 +718,12 @@ impl<D: DataSource> Links<D> {
 }
 
 /// Refuses, each by name, what this Apple host does not run or present: the
-/// document form `scrollBy(x, y)` and `compositionstart`/`compositionend` on
-/// watchOS (LLP 1010 §6.5, #2787), written ARIA positions and row numbers
-/// (LLP 1166.001 D3), and `-exact-control-size` on `input type="file"` or
-/// `input type="color"` (LLP 1069.011.001 D8), which a development loop's
-/// generation brings without the bake that refuses them.
+/// document form `scrollBy(x, y)`, `compositionstart`/`compositionend`, and
+/// written ARIA positions or table row numbers on watchOS (LLP 1010 §6.5,
+/// #2787, LLP 1166.001 D3), box-built grid row numbers on every Apple host,
+/// and `-exact-control-size` on `input type="file"` or `input type="color"`
+/// (LLP 1069.011.001 D8), which a development loop's generation brings
+/// without the bake that refuses them.
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
     let scroll = (cfg!(target_os = "watchos") && exact_runner::uses::runs_document_scroll_by(plan))
         .then(|| "`scrollBy(x, y)` is unavailable on watchOS".to_string());
@@ -746,6 +747,17 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
         })
         .flatten();
     let numbers = exact_runner::uses::refuse_aria_numbers(plan, "Apple hosts").err();
+    let watch_numbers = cfg!(target_os = "watchos")
+        .then(|| exact_runner::uses::native_aria_numbers(plan))
+        .filter(|names| !names.is_empty())
+        .map(|names| {
+            let list: Vec<_> = names.into_iter().map(|n| format!("`{n}`")).collect();
+            let verb = ["are", "is"][usize::from(list.len() == 1)];
+            format!(
+                "{} {verb} unavailable on watchOS: the watch driver does not report written ARIA positions or row counts; put it in the label text",
+                list.join(", ")
+            )
+        });
     let file_size = exact_runner::uses::file_input_uses_control_size(plan).then(|| {
         "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts".to_string()
     });
@@ -756,6 +768,7 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
         .into_iter()
         .chain(composition)
         .chain(numbers)
+        .chain(watch_numbers)
         .chain(file_size)
         .chain(color_size)
         .collect();
@@ -1123,12 +1136,26 @@ mod tests {
         .is_ok());
     }
 
-    /// A development loop's generation reaches the host without a bake, so
-    /// boot refuses a written ARIA number by name, as the bake would.
+    /// Set positions and real-table row numbers boot on Apple hosts; box-built
+    /// grid row numbers are still refused by name, as the bake refuses them.
     #[test]
     fn a_written_aria_number_is_refused_at_apple_boot() {
+        let native = contract::compile(
+            "component A\n  view\n    column\n      table aria-rowcount=100\n        tr aria-rowindex=40\n          td\n            text \"Row 40\"\n      column role=\"listbox\" aria-label=\"Fruits\"\n        text \"Apple\" role=\"option\" aria-posinset=5 aria-setsize=100\n",
+        )
+        .unwrap()
+        .encode();
+        assert!(crate::Host::boot(
+            &native,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .is_ok());
+
         let grid = contract::compile(
-            "component A\n  action down\n    scrollBy(0, 200)\n  view\n    column role=\"grid\" aria-rowcount=100\n      button \"Down\" press=down\n",
+            "component A\n  action down\n    scrollBy(0, 200)\n  view\n    column role=\"grid\" aria-rowcount=100\n      row role=\"row\" aria-rowindex=12\n        text \"B\" role=\"gridcell\"\n      button \"Down\" press=down\n",
         )
         .unwrap()
         .encode();
@@ -1141,7 +1168,7 @@ mod tests {
         )
         .map(|_| ());
         assert!(
-            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.starts_with("`aria-rowcount` is unavailable on Apple hosts: a native host presents only a real `table`") && !why.contains("scrollBy(x, y)")),
+            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.starts_with("`aria-rowcount`, `aria-rowindex` are unavailable on Apple hosts: a native host presents only a real `table`") && !why.contains("scrollBy(x, y)")),
             "{refused:?}"
         );
     }

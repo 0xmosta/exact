@@ -138,10 +138,34 @@ pub fn map_node(
         node.set_live(Live::Off);
     }
     if source.set.0 > 0 {
-        node.set_position_in_set(source.set.0 as usize);
+        node.set_position_in_set((source.set.0 - 1) as usize);
     }
     if source.set.1 > 0 {
         node.set_size_of_set(source.set.1 as usize);
+    }
+    match source.role {
+        role::TABLE if source.grid[1] > 0 || source.grid[3] > 0 => {
+            node.set_row_count(source.grid[1].max(0) as usize);
+            if source.grid[3] > 0 {
+                node.set_column_count(source.grid[3] as usize);
+            }
+        }
+        role::ROW if source.grid[0] > 0 => {
+            node.set_row_index((source.grid[0] - 1) as usize);
+        }
+        role::CELL | role::COLUMN_HEADER | role::ROW_HEADER
+            if source.grid[0] > 0 && source.grid[2] > 0 =>
+        {
+            node.set_row_index((source.grid[0] - 1) as usize);
+            if source.grid[1] > 0 {
+                node.set_row_span(source.grid[1] as usize);
+            }
+            node.set_column_index((source.grid[2] - 1) as usize);
+            if source.grid[3] > 0 {
+                node.set_column_span(source.grid[3] as usize);
+            }
+        }
+        _ => {}
     }
     if flags & flag::CLICK != 0 {
         node.add_action(Action::Click);
@@ -429,5 +453,39 @@ mod tests {
         assert!(mapped_lb.is_multiselectable());
         assert!(!mapped_lb.is_read_only());
         assert_eq!(mapped_lb.role_description(), None);
+    }
+
+    #[test]
+    fn accessibility_set_positions_and_table_grid_map_to_zero_based_accesskit() {
+        let mut item = source(role::OPTION);
+        item.set = (5, 100);
+        let mapped_item = map_node(&item, (0., 0.), false, false, false);
+        assert_eq!(mapped_item.position_in_set(), Some(4));
+        assert_eq!(mapped_item.size_of_set(), Some(100));
+
+        let mut unknown = source(role::OPTION);
+        unknown.set = (3, -1);
+        let mapped_unknown = map_node(&unknown, (0., 0.), false, false, false);
+        assert_eq!(mapped_unknown.position_in_set(), Some(2));
+        assert_eq!(mapped_unknown.size_of_set(), None);
+
+        let mut table = source(role::TABLE);
+        table.grid = [0, 1000, 0, 3];
+        let mapped_table = map_node(&table, (0., 0.), false, false, false);
+        assert_eq!(mapped_table.row_count(), Some(1000));
+        assert_eq!(mapped_table.column_count(), Some(3));
+
+        let mut row = source(role::ROW);
+        row.grid = [40, 1, 1, 3];
+        let mapped_row = map_node(&row, (0., 0.), false, false, false);
+        assert_eq!(mapped_row.row_index(), Some(39));
+
+        let mut cell = source(role::ROW_HEADER);
+        cell.grid = [40, 2, 1, 1];
+        let mapped_cell = map_node(&cell, (0., 0.), false, false, false);
+        assert_eq!(mapped_cell.row_index(), Some(39));
+        assert_eq!(mapped_cell.row_span(), Some(2));
+        assert_eq!(mapped_cell.column_index(), Some(0));
+        assert_eq!(mapped_cell.column_span(), Some(1));
     }
 }

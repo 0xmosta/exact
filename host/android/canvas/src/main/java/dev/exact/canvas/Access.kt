@@ -396,39 +396,50 @@ internal class Access(private val host: View) {
         if (n.role != EDIT && state.isNotEmpty()) { if (Build.VERSION.SDK_INT >= 30) info.stateDescription = state else Legacy.state(info, state) }
         if (n.hint.isNotEmpty()) info.tooltipText = n.hint
         val selectionMode = if (n.has(MULTISELECTABLE)) AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE else AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE
+        fun childCount(n: Node): Int {
+            if (n.of != 0) return n.of
+            var sawUnknown = false
+            var max = 0
+            for (child in n.children) {
+                val of = nodes[child]?.of ?: 0
+                if (of > max) max = of else if (of < 0) sawUnknown = true
+            }
+            return if (max > 0) max else if (sawUnknown) -1 else 0
+        }
         when (n.role) {
             HEADING -> info.isHeading = true
             LINK -> info.extras.putCharSequence(ROLE, "link")
             TAB -> {
                 // As Material's own tabs and navigation bar items say it: a tab, its place, and whether it is selected.
                 info.extras.putCharSequence(ROLE, "Tab")
-                if (n.of > 0) info.collectionItemInfo = item(0, n.at - 1, n.has(SELECTED))
+                if (n.at > 0) info.collectionItemInfo = item(0, n.at - 1, n.has(SELECTED))
             }
-            TABLIST -> if (n.of > 0) info.collectionInfo = collection(1, n.of, selectionMode)
+            TABLIST -> if (n.of > 0 || n.of == -1) info.collectionInfo = collection(1, n.of, selectionMode)
             SLIDER, SPIN_BUTTON, PROGRESS -> if (n.has(RANGE)) info.rangeInfo = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, n.min, n.max, n.now) else Legacy.range(n.min, n.max, n.now)
-            // An open select's menu, as a Spinner's popup list has it: all its options counted, one of them selected.
+            // An open select's menu or listbox: all its options counted (or -1 when unknown), one or more selectable.
             LIST_BOX -> {
                 info.isScrollable = n.has(FORWARD) || n.has(BACKWARD)
-                info.collectionInfo = collection(n.children.maxOfOrNull { nodes[it]?.of ?: 0 } ?: 0, 1, selectionMode)
+                info.collectionInfo = collection(childCount(n), 1, selectionMode)
             }
             SCROLLER -> {
                 info.isScrollable = n.has(FORWARD) || n.has(BACKWARD)
                 // A list's rows say their place and how many they are: the scroller is that list.
-                val rows = n.children.maxOfOrNull { nodes[it]?.of ?: 0 } ?: 0
-                if (rows > 0) info.collectionInfo = collection(if (n.has(SIDEWAYS)) 1 else rows, if (n.has(SIDEWAYS)) rows else 1, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
+                val rows = childCount(n)
+                if (rows > 0 || rows == -1) info.collectionInfo = collection(if (n.has(SIDEWAYS)) 1 else rows, if (n.has(SIDEWAYS)) rows else 1, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
             }
             // A table, as Chrome tells TalkBack an HTML table: its rows and columns, each cell its place and spans,
             // a header cell a heading (LLP 1153 D7.3). A row is no item; its cells are.
-            TABLE -> if (n.rows > 0 && n.columns > 0) info.collectionInfo = collection(n.rows, n.columns, if (n.has(MULTISELECTABLE)) AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE else AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
+            TABLE -> if (n.rows > 0 || n.columns > 0) info.collectionInfo = collection(n.rows, n.columns, if (n.has(MULTISELECTABLE)) AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE else AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
             CELL, COLUMN_HEADER, ROW_HEADER -> {
                 info.isHeading = n.role != CELL
                 if (n.row > 0 && n.column > 0) info.collectionItemInfo = item(n.row - 1, n.column - 1, false, n.rows, n.columns, n.role != CELL)
             }
             // A description list or static list counts its items below.
-            DESCRIPTION_LIST, LIST -> if (n.of > 0) info.collectionInfo = collection(n.of, 1, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
+            DESCRIPTION_LIST, LIST -> if (n.of > 0 || n.of == -1) info.collectionInfo = collection(n.of, 1, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
+            GROUP -> if (n.of > 0 || n.of == -1) info.collectionInfo = collection(n.of, 1, if (n.has(MULTISELECTABLE)) AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE else AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
         }
         if (n.roleDescription.isNotEmpty()) info.extras.putCharSequence(ROLE, n.roleDescription)
-        if (n.role != TAB && n.role != CELL && n.role != COLUMN_HEADER && n.role != ROW_HEADER && n.of > 0 && n.at > 0) {
+        if (n.role != TAB && n.role != CELL && n.role != COLUMN_HEADER && n.role != ROW_HEADER && n.at > 0) {
             val sideways = nodes[n.parent]?.has(SIDEWAYS) == true
             info.collectionItemInfo = item(if (sideways) 0 else n.at - 1, if (sideways) n.at - 1 else 0, n.role == OPTION && n.has(SELECTED))
         }

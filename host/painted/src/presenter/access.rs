@@ -409,6 +409,7 @@ struct Build {
 struct BarNodeInfo {
     id: i32,
     disabled: bool,
+    set: (i32, i32),
     hint: String,
     test_id: String,
     role_description: String,
@@ -616,6 +617,10 @@ impl<D: DataSource> Presenter<D> {
                 identity(kernel, view)
             },
             disabled,
+            set: node
+                .as_ref()
+                .and_then(walk::access_authored_set)
+                .unwrap_or((0, 0)),
             test_id: node.as_ref().map(access_test_id).unwrap_or_default(),
             role_description: node
                 .as_ref()
@@ -803,65 +808,6 @@ impl<D: DataSource> Presenter<D> {
                 flags |= flag::SELECTED;
             }
             self.access_bar_node(b, tab.node, list, role::TAB, flags, name, (t.rect, frame));
-        }
-    }
-
-    /// Each `tablist`'s tabs and each description list's terms are counted
-    /// and placed among themselves; each table's rows and cells are placed
-    /// where the kernel's table placed them, when that table is the one
-    /// above them here.
-    fn access_sets(&self, nodes: &mut [Node]) {
-        let lists: Vec<(i32, i32)> = (nodes.iter())
-            .filter_map(|n| match n.role {
-                role::TABLIST => Some((n.id, role::TAB)),
-                role::DESCRIPTION_LIST => Some((n.id, role::TERM)),
-                role::LIST => Some((n.id, role::LIST_ITEM)),
-                _ => None,
-            })
-            .collect();
-        for (list, item) in lists {
-            let count = (nodes.iter())
-                .filter(|n| n.parent == list && n.role == item)
-                .count() as i32;
-            let mut at = 0;
-            for node in nodes.iter_mut() {
-                if node.id == list {
-                    node.set = (0, count);
-                } else if node.parent == list && node.role == item {
-                    at += 1;
-                    node.set = (at, count);
-                }
-            }
-        }
-        self.access_tables(nodes);
-    }
-
-    /// Each table's size, and each of its rows' and cells' place.
-    fn access_tables(&self, nodes: &mut [Node]) {
-        let kernel = self.host.kernel();
-        let index: BTreeMap<i32, usize> =
-            (nodes.iter().enumerate()).map(|(i, n)| (n.id, i)).collect();
-        for i in 0..nodes.len() {
-            let n = &nodes[i];
-            let grid = match n.role {
-                role::TABLE => kernel
-                    .table_size(n.view)
-                    .map(|(rows, columns)| [0, rows as i32, 0, columns as i32]),
-                role::ROW | role::CELL | role::COLUMN_HEADER | role::ROW_HEADER => {
-                    let mut above = index.get(&n.parent).map(|i| &nodes[*i]);
-                    while let Some(a) = above.filter(|a| a.role != role::TABLE) {
-                        above = index.get(&a.parent).map(|i| &nodes[*i]);
-                    }
-                    kernel
-                        .table_place(n.view)
-                        .filter(|p| above.is_some_and(|t| t.view == p.table))
-                        .map(|p| [p.row + 1, p.rows, p.column + 1, p.columns].map(|v| v as i32))
-                }
-                _ => None,
-            };
-            if let Some(grid) = grid {
-                nodes[i].grid = grid;
-            }
         }
     }
 

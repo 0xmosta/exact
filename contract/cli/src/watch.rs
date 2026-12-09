@@ -563,26 +563,21 @@ mod tests {
         let src = "component Root\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5 aria-setsize=100\n    column role=\"grid\" aria-rowcount=10\n      row role=\"row\" aria-rowindex=2\n        text \"A\" role=\"gridcell\"\n    table aria-rowcount=10\n      tr aria-rowindex=2\n        td\n          text \"A\"\n";
         let errs = check(&contract_syntax::parse(src).unwrap()).unwrap_err();
         let props: Vec<_> = errs.iter().filter(|e| e.id == "watch-prop").collect();
-        let (owed, boxes) = (
-            "expo/exact#2779",
+        let (watch, boxes) = (
+            "the watch driver does not draw this prop",
             "a grid built from boxes has no row numbers",
         );
         let expected = [
-            ("aria-posinset", owed),
-            ("aria-setsize", owed),
+            ("aria-posinset", watch),
+            ("aria-setsize", watch),
             ("aria-rowcount", boxes),
             ("aria-rowindex", boxes),
-            ("aria-rowcount", owed),
-            ("aria-rowindex", owed),
+            ("aria-rowcount", watch),
+            ("aria-rowindex", watch),
         ];
         assert_eq!(props.len(), expected.len(), "{errs:?}");
         for (e, (name, why)) in props.iter().zip(expected) {
-            assert!(
-                e.message.contains(name)
-                    && e.message.contains(why)
-                    && e.message.contains("label text"),
-                "{e}"
-            );
+            assert!(e.message.contains(name) && e.message.contains(why), "{e}");
         }
     }
 

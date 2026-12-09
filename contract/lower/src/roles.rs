@@ -793,12 +793,18 @@ pub(crate) fn number_refusal(
         _ => (&SET_ITEM_ROLES, None),
     };
     let host = match l.profile {
-        Profile::Terminal => Some("terminal"),
-        Profile::Watch => Some("watchOS"),
+        Profile::Terminal => Some((
+            "terminal",
+            "the terminal has no accessibility tree to report a written position or count; put it in the text",
+        )),
+        Profile::Watch => Some((
+            "watchOS",
+            "the watch driver does not report written ARIA positions or row counts; put it in the label text",
+        )),
         Profile::Web => None,
     };
-    if let Some(host) = host {
-        let why = p.aria_number_refusal(Some(tag))?;
+    if let Some((host, fallback)) = host {
+        let why = p.aria_number_refusal(Some(tag)).unwrap_or(fallback);
         let id = ["lower-set-position-host", "lower-row-number-host"][usize::from(table.is_some())];
         return refuse(id, format!("`{name}` is refused on {host}: {why}"));
     }

@@ -300,3 +300,89 @@ fn aria_mixed_multiselectable_readonly_and_roledescription_reach_accesskit() {
     let sec = find("Intro");
     assert_eq!(sec.role_description(), Some("slide"));
 }
+
+#[test]
+fn authored_set_positions_and_table_row_numbers_reach_accesskit() {
+    let mut p = window(
+        r#"component App
+  view
+    column padding="8px" gap="8px"
+      table aria-label="Ledger" aria-rowcount=1000
+        thead
+          tr
+            th
+              text "Item"
+            th
+              text "Price"
+        tbody
+          tr aria-rowindex=40
+            th scope="row" rowspan=2
+              text "Ember"
+            td
+              text "50"
+          tr aria-rowindex=41
+            td
+              text "60"
+      table aria-label="Empty" aria-rowcount=0
+      row role="tablist" aria-label="Pages"
+        button "Page 4" role="tab" aria-posinset=4 aria-setsize=10
+        button "Page 5" role="tab" aria-posinset=5 aria-setsize=10
+      column role="listbox" aria-label="Stream"
+        text "Item 7" role="option" aria-posinset=7 aria-setsize=-1
+"#,
+    );
+    p.frame();
+    let mut tree = WindowTree::default();
+    let first = update(&mut tree, &mut p).unwrap();
+    let find = |label: &str| {
+        first
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .map(|(id, n)| (*id, n))
+            .unwrap_or_else(|| panic!("missing `{label}` in {:?}", first.nodes))
+    };
+    let parent_of = |child_id: NodeId| {
+        first
+            .nodes
+            .iter()
+            .find(|(_, n)| n.children().contains(&child_id))
+            .map(|(id, n)| (*id, n))
+            .expect("parent")
+    };
+
+    let (_, ledger) = find("Ledger");
+    assert_eq!(ledger.role(), Role::Table);
+    assert_eq!(ledger.row_count(), Some(1000));
+    assert_eq!(ledger.column_count(), Some(2));
+
+    let (ember_text, _) = find("Ember");
+    let (_, ember_cell) = parent_of(ember_text);
+    assert_eq!(ember_cell.role(), Role::RowHeader);
+    assert_eq!(ember_cell.row_index(), Some(39));
+    assert_eq!(ember_cell.row_span(), Some(2));
+    assert_eq!(ember_cell.column_index(), Some(0));
+
+    let (sixty_text, _) = find("60");
+    let (sixty_cell_id, sixty_cell) = parent_of(sixty_text);
+    assert_eq!(sixty_cell.row_index(), Some(40));
+    assert_eq!(sixty_cell.column_index(), Some(1));
+    let (_, sixty_row) = parent_of(sixty_cell_id);
+    assert_eq!(sixty_row.role(), Role::Row);
+    assert_eq!(sixty_row.row_index(), Some(40));
+
+    let (_, empty) = find("Empty");
+    assert_eq!(empty.row_count(), Some(0));
+
+    let (_, pages) = find("Pages");
+    assert_eq!(pages.size_of_set(), Some(10));
+    let (_, page4) = find("Page 4");
+    assert_eq!(page4.position_in_set(), Some(3));
+    assert_eq!(page4.size_of_set(), Some(10));
+
+    let (_, stream) = find("Stream");
+    assert_eq!(stream.size_of_set(), None);
+    let (_, item7) = find("Item 7");
+    assert_eq!(item7.position_in_set(), Some(6));
+    assert_eq!(item7.size_of_set(), None);
+}

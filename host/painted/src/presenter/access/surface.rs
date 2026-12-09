@@ -26,7 +26,7 @@ impl Build {
             flags: flags | if info.disabled { flag::DISABLED } else { 0 },
             rect,
             range: [0.0; 3].into(),
-            set: (0, 0),
+            set: info.set,
             grid: [0; 4],
             name,
             value: String::new(),
@@ -468,10 +468,26 @@ fn build_surface(
             info(row.node),
         );
         if select {
-            let count = shown.targets.len() as i32;
-            b.out.last_mut().unwrap().set = (index as i32 + 1, count);
+            let emitted = b.out.last_mut().unwrap();
+            if emitted.set == (0, 0) {
+                let count = shown.targets.len() as i32;
+                emitted.set = (index as i32 + 1, count);
+            }
         }
     });
+    if select {
+        let shared = walk::uniform_set_size(
+            b.out
+                .iter()
+                .filter(|n| n.parent == parent && n.role == role::OPTION)
+                .map(|n| n.set.1),
+        );
+        if shared != 0 {
+            if let Some(list) = b.out.iter_mut().find(|n| n.id == parent) {
+                list.set = (0, shared);
+            }
+        }
+    }
     shown.serial
 }
 

@@ -189,14 +189,17 @@ not the root's).
 `aria-rowcount` (from 0 through 2147483647) goes on a `table` or a literal
 `role` of `table`, `grid` or `treegrid`, and `aria-rowindex` (from 1 through
 2147483647) on a `tr` or a literal `role="row"`. A computed value outside its
-range is unset and journaled. The web targets write all four; native builds, the
-terminal and watchOS refuse them by name, and an installed native app refuses a
-development loop's plan that writes one. Reporting them natively for set items
-and a real `table` is owed, not ruled out; a row number on a grid built from
-boxes stays web only, since a native host presents only a real `table` as a
-table. `aria-owns` and `aria-autocomplete` (2026-12-03), and the column numbers
-and index texts (`aria-colcount`, `aria-colindex`, `aria-colindextext`,
-`aria-rowindextext`; LLP 1166.001 D3), stay out, each refused with its reason.
+range is unset and journaled. The web targets write all four; Linux, Windows
+and Android report authored `aria-posinset` and `aria-setsize` (AppKit and
+UIKit expose no public counterpart on Apple hosts), and all six graphical
+native hosts report authored `aria-rowcount` on a real `table` and
+`aria-rowindex` on a real `tr`. A row number on a grid built from boxes stays
+web only and is refused by name on native builds and at native boot, since a
+native host presents only a real `table` as a table; terminal, watchOS and snapshot builds refuse all four
+by name. `aria-owns` and `aria-autocomplete`
+(2026-12-03), and the column numbers and index texts (`aria-colcount`,
+`aria-colindex`, `aria-colindextext`, `aria-rowindextext`; LLP 1166.001 D3),
+stay out, each refused with its reason.
 
 **Expanded (Charlie, 2026-12-05, #2782):** `focus(id, preventScroll=bool)`
 admits HTML's `FocusOptions.preventScroll` as a literal or computed boolean on

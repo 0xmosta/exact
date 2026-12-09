@@ -353,26 +353,21 @@ mod aria_number_tests {
         );
         let errs = compile(&src, &tests::widget()).unwrap_err();
         let props: Vec<_> = errs.iter().filter(|e| e.id == "snapshot-prop").collect();
-        let (owed, boxes) = (
-            "expo/exact#2779",
+        let (snapshot, boxes) = (
+            "requires a running host",
             "a grid built from boxes has no row numbers",
         );
         let expected = [
             ("aria-rowcount", boxes),
-            ("aria-posinset", owed),
-            ("aria-setsize", owed),
+            ("aria-posinset", snapshot),
+            ("aria-setsize", snapshot),
             ("aria-rowindex", boxes),
-            ("aria-rowcount", owed),
-            ("aria-rowindex", owed),
+            ("aria-rowcount", snapshot),
+            ("aria-rowindex", snapshot),
         ];
         assert_eq!(props.len(), expected.len(), "{errs:?}");
         for (e, (name, why)) in props.iter().zip(expected) {
-            assert!(
-                e.message.contains(name)
-                    && e.message.contains(why)
-                    && e.message.contains("label text"),
-                "{e}"
-            );
+            assert!(e.message.contains(name) && e.message.contains(why), "{e}");
         }
     }
 }

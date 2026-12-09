@@ -1,5 +1,31 @@
 use super::*;
 
+pub(super) fn access_authored_set(n: &NodeRef<'_>) -> Option<(i32, i32)> {
+    let int = |prop| n.props.get(prop).and_then(|v| v.as_int());
+    let (pos, size) = (
+        int(PropId::AccessibilityPosInSet),
+        int(PropId::AccessibilitySetSize),
+    );
+    (pos.is_some() || size.is_some()).then(|| (pos.unwrap_or(0) as i32, size.unwrap_or(0) as i32))
+}
+
+/// The single non-zero set size shared by items that report one, or `0` when
+/// none reports a size or items disagree.
+pub(super) fn uniform_set_size(sizes: impl Iterator<Item = i32>) -> i32 {
+    let mut shared = 0;
+    for size in sizes {
+        if size == 0 {
+            continue;
+        }
+        if shared == 0 {
+            shared = size;
+        } else if shared != size {
+            return 0;
+        }
+    }
+    shared
+}
+
 pub(super) fn access_role_description(n: &NodeRef<'_>) -> String {
     n.props
         .str(PropId::AccessibilityRoleDescription)
@@ -150,11 +176,7 @@ impl<D: DataSource> Presenter<D> {
                 scope.clip = clip;
             }
         }
-        let position = |prop| node.props.get(prop).and_then(|v| v.as_int());
-        let previous = position(PropId::AccessibilityPosInSet).map(|at| {
-            let size = position(PropId::AccessibilitySetSize).unwrap_or(0);
-            std::mem::replace(&mut b.item, (at as i32, size as i32))
-        });
+        let previous = access_authored_set(&node).map(|set| std::mem::replace(&mut b.item, set));
         self.access_walk_contents(b, node, scope);
         // A place no emitted node took must not reach the next subtree.
         if let Some(previous) = previous {
@@ -881,6 +903,155 @@ impl<D: DataSource> Presenter<D> {
         match node.props.str(PropId::Title) {
             Some(title) if words.trim().is_empty() && !title.is_empty() => title.to_string(),
             _ => words,
+        }
+    }
+
+    /// Each `tablist`'s tabs, `list`'s items and description list's terms are
+    /// counted when the author left them unsaid; authored `aria-posinset` and
+    /// `aria-setsize` win over mounted counts and propagate a shared size to
+    /// the container for AccessKit and Android. Each table's size and each
+    /// row's and cell's place follow authored `aria-rowcount` / `aria-rowindex`
+    /// ahead of the kernel's mounted counts (LLP 1166.001 D3).
+    pub(super) fn access_sets(&self, nodes: &mut [Node]) {
+        let kernel = self.host.kernel();
+        let has_authored = |n: &Node| {
+            n.set != (0, 0)
+                || kernel
+                    .node(n.view)
+                    .is_some_and(|kn| access_authored_set(&kn).is_some())
+        };
+        let lists: Vec<(i32, i32)> = (nodes.iter())
+            .filter_map(|n| match n.role {
+                role::TABLIST => Some((n.id, role::TAB)),
+                role::DESCRIPTION_LIST => Some((n.id, role::TERM)),
+                role::LIST => Some((n.id, role::LIST_ITEM)),
+                _ => None,
+            })
+            .collect();
+        for (list, item) in lists {
+            let mut count = 0;
+            let mut any_authored = false;
+            for n in nodes.iter().filter(|n| n.parent == list && n.role == item) {
+                count += 1;
+                any_authored |= has_authored(n);
+            }
+            let shared = if any_authored {
+                uniform_set_size(
+                    nodes
+                        .iter()
+                        .filter(|n| n.parent == list && n.role == item && has_authored(n))
+                        .map(|n| n.set.1),
+                )
+            } else {
+                count
+            };
+            let mut at = 0;
+            for node in nodes.iter_mut() {
+                if node.id == list {
+                    node.set = (0, shared);
+                } else if node.parent == list && node.role == item {
+                    at += 1;
+                    if !has_authored(node) {
+                        node.set = (at, count);
+                    }
+                }
+            }
+        }
+        let containers: Vec<i32> = nodes
+            .iter()
+            .filter(|n| {
+                n.set == (0, 0)
+                    && matches!(
+                        n.role,
+                        role::LIST_BOX | role::SCROLLER | role::GROUP | role::TABLE
+                    )
+            })
+            .map(|n| n.id)
+            .collect();
+        for container in containers {
+            let shared = uniform_set_size(
+                nodes
+                    .iter()
+                    .filter(|n| n.parent == container && n.set != (0, 0))
+                    .map(|n| n.set.1),
+            );
+            if shared != 0 {
+                if let Some(node) = nodes.iter_mut().find(|n| n.id == container) {
+                    node.set = (0, shared);
+                }
+            }
+        }
+        self.access_tables(nodes);
+    }
+
+    /// Each table's size, and each of its rows' and cells' place.
+    fn access_tables(&self, nodes: &mut [Node]) {
+        let kernel = self.host.kernel();
+        let index: BTreeMap<i32, usize> =
+            (nodes.iter().enumerate()).map(|(i, n)| (n.id, i)).collect();
+        for i in 0..nodes.len() {
+            let n = &nodes[i];
+            let grid = match n.role {
+                role::TABLE => kernel.table_size(n.view).map(|(rows, columns)| {
+                    let rows = kernel
+                        .node(n.view)
+                        .and_then(|node| node.props.get(PropId::AccessibilityRowCount)?.as_int())
+                        .map_or(rows as i32, |v| v as i32);
+                    [0, rows, 0, columns as i32]
+                }),
+                role::ROW | role::CELL | role::COLUMN_HEADER | role::ROW_HEADER => {
+                    let mut table = None;
+                    let mut row_view = (n.role == role::ROW).then_some(n.view);
+                    let mut above = index.get(&n.parent).map(|i| &nodes[*i]);
+                    while let Some(a) = above {
+                        if row_view.is_none() && a.role == role::ROW {
+                            row_view = Some(a.view);
+                        }
+                        if a.role == role::TABLE {
+                            table = Some(a);
+                            break;
+                        }
+                        above = index.get(&a.parent).map(|i| &nodes[*i]);
+                    }
+                    if row_view.is_none() {
+                        let mut cur = kernel.node(n.view).and_then(|node| node.parent);
+                        while let Some(id) = cur {
+                            let Some(node) = kernel.node(id) else {
+                                break;
+                            };
+                            match node.props.str(PropId::SemanticTag) {
+                                Some("tr") => {
+                                    row_view = Some(id);
+                                    break;
+                                }
+                                Some("table") => break,
+                                _ => cur = node.parent,
+                            }
+                        }
+                    }
+                    kernel
+                        .table_place(n.view)
+                        .filter(|p| table.is_some_and(|t| t.view == p.table))
+                        .map(|p| {
+                            let authored_row = row_view
+                                .and_then(|v| kernel.node(v))
+                                .and_then(|node| {
+                                    node.props.get(PropId::AccessibilityRowIndex)?.as_int()
+                                })
+                                .map(|v| v as i32);
+                            [
+                                authored_row.unwrap_or(p.row as i32 + 1),
+                                p.rows as i32,
+                                p.column as i32 + 1,
+                                p.columns as i32,
+                            ]
+                        })
+                }
+                _ => None,
+            };
+            if let Some(grid) = grid {
+                nodes[i].grid = grid;
+            }
         }
     }
 }

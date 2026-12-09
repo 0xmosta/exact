@@ -33,7 +33,11 @@ private struct DataGrid {
             let cells = row.childNodes.filter { places[$0.id]?.table == node.id }
             return (place.row, DataRow(node: row, cells: cells))
         }.sorted { $0.0 < $1.0 }.map(\.1)
-        guard let first = rows.first, first.node.nodeSuperview?.semanticTag == "thead",
+        // Authored row counts or indices belong to a windowed table whose logical
+        // row indices need not match mounted row positions in `NSTableView`.
+        guard node.props["accessibilityRowCount"] == nil,
+              rows.allSatisfy({ $0.node.props["accessibilityRowIndex"] == nil }),
+              let first = rows.first, first.node.nodeSuperview?.semanticTag == "thead",
               first.cells.count == size.columns,
               first.cells.allSatisfy({ head in head.headsColumn && Self.plain(head) &&
                   head.childNodes.allSatisfy { $0.isParagraph && Self.plain($0) && $0.childNodes.isEmpty } }),

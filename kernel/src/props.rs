@@ -9,13 +9,8 @@ use crate::generated::{PropId, PropKind};
 use crate::NodeType;
 use smol_str::SmolStr;
 
-/// Why a native, terminal or watchOS build refuses a written position or
-/// count (LLP 1166.001 D3).
-const ARIA_NUMBER_NATIVE_REFUSAL: &str = "native reporting of a written position or count is not built yet (expo/exact#2779); until then, put it in the label text";
-
 /// Why every build but the web refuses a row number on a grid built from
-/// boxes, which stays refused once native hosts report the rest (LLP
-/// 1166.001 D3).
+/// boxes (LLP 1166.001 D3).
 const ARIA_GRID_NATIVE_REFUSAL: &str = "a native host presents only a real `table` as a table, so a grid built from boxes has no row numbers there (LLP 1166.001 D3); remove it and put the row's place, or the row count, in the label text";
 
 impl PropId {
@@ -96,21 +91,18 @@ impl PropId {
         }
     }
 
-    /// Why every build but the web refuses this written position or count
-    /// on an element whose HTML tag is `tag` (LLP 1166.001 D3): a row number
-    /// on anything but a `table` or a `tr` is a grid built from boxes. `None`
-    /// for any other prop.
+    /// Why a native build refuses a written row number on an element whose
+    /// HTML tag is `tag` (LLP 1166.001 D3): `Some` only for `aria-rowcount`
+    /// on anything but a `table` and `aria-rowindex` on anything but a `tr`,
+    /// since a native host presents only a real `table` as a table. `None`
+    /// for real tables, set positions, and every other prop.
     pub fn aria_number_refusal(self, tag: Option<&str>) -> Option<&'static str> {
         let table = match self {
             Self::AccessibilityRowCount => "table",
             Self::AccessibilityRowIndex => "tr",
-            _ => return self.aria_number().map(|_| ARIA_NUMBER_NATIVE_REFUSAL),
+            _ => return None,
         };
-        Some(if tag == Some(table) {
-            ARIA_NUMBER_NATIVE_REFUSAL
-        } else {
-            ARIA_GRID_NATIVE_REFUSAL
-        })
+        (tag != Some(table)).then_some(ARIA_GRID_NATIVE_REFUSAL)
     }
 }
 

@@ -113,7 +113,10 @@ extension NodeView {
     /// another item writes these on its wrapper and row (its key, its place
     /// in the set, a test id): redrawing those boxes for them was AppKit's
     /// display of two layers a row that showed what they showed before.
-    static let unpaintedProps: Set<String> = ["testId", "listItemKey", "accessibilityPosInSet", "accessibilitySetSize"]
+    static let unpaintedProps: Set<String> = [
+        "testId", "listItemKey", "accessibilityPosInSet", "accessibilitySetSize",
+        "accessibilityRowCount", "accessibilityRowIndex",
+    ]
     /// Whether a props op may change what the view paints: a prop that goes
     /// is taken for one that may have.
     static func paints(set: [String: String], clear: [String]) -> Bool {

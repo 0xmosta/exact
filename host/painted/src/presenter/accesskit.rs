@@ -122,6 +122,12 @@ impl WindowTree {
             if source.role == role::HEADING {
                 set_heading_level(&mut node, props.and_then(|props| props.heading()));
             }
+            if source.role == role::TABLE
+                && props.and_then(|props| props.get(PropId::AccessibilityRowCount)?.as_int())
+                    == Some(0)
+            {
+                node.set_row_count(0);
+            }
             let native = embedded(source.view);
             if native {
                 node.set_role(Role::Group);

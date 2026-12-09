@@ -827,12 +827,14 @@
     {
       "id": 81,
       "name": "accessibilityPosInSet",
-      "kind": "int"
+      "kind": "int",
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-posinset` (1..=2147483647) on a set-item role (outside a virtualized list's numbered row). Web (`aria-posinset`), Linux (AccessKit AT-SPI `posinset`), Windows (AccessKit UIA `PositionInSet`), Android (`CollectionItemInfo`); macOS/iOS/tvOS have no public AppKit/UIKit counterpart and expose none; terminal, watchOS and snapshot entries refuse it."
     },
     {
       "id": 82,
       "name": "accessibilitySetSize",
-      "kind": "int"
+      "kind": "int",
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-setsize` (0..=2147483647, or -1 for unknown size) on a set-item role (outside a virtualized list's numbered row). Web (`aria-setsize`), Linux (AccessKit AT-SPI `setsize` via container), Windows (AccessKit UIA `SizeOfSet`), Android (`CollectionInfo`); macOS/iOS/tvOS have no public AppKit/UIKit counterpart and expose none; terminal, watchOS and snapshot entries refuse it."
     },
     {
       "id": 83,
@@ -2468,13 +2470,13 @@
       "id": 388,
       "name": "accessibilityRowCount",
       "kind": "int",
-      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-rowcount` (0..=2147483647), the whole table's row count on a `table` or a literal `role` of `table`, `grid` or `treegrid`. The web writes it; every other build refuses it by name."
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-rowcount` (0..=2147483647), the whole table's row count on a `table` or a literal `role` of `table`, `grid` or `treegrid`. On a real `table`: web (`aria-rowcount`), Linux/Windows (AccessKit `row_count`, Windows UIA `AriaProperties`), Android (`CollectionInfo`), macOS (`NSAccessibilityTable.accessibilityRowCount`), iOS/tvOS (`UIAccessibilityContainerDataTable.accessibilityRowCount`). On a grid built from boxes: web only, refused by name on native builds; terminal, watchOS and snapshot entries refuse it."
     },
     {
       "id": 389,
       "name": "accessibilityRowIndex",
       "kind": "int",
-      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-rowindex` (1..=2147483647), a row's one-based place in the whole table, on a `tr` or a literal `role=\"row\"`. The web writes it; every other build refuses it by name."
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-rowindex` (1..=2147483647), a row's one-based place in the whole table, on a `tr` or a literal `role=\"row\"`. On a real `tr`: web (`aria-rowindex`), Linux/Windows (AccessKit `row_index`, Windows UIA `AriaProperties`), Android (`CollectionItemInfo` on cells), macOS (`AXIndex` on rows, `AXRowIndexRange` and row lookup on cells), iOS/tvOS (`UIAccessibilityContainerDataTableCell.accessibilityRowRange` and row lookup). On a box-built `role=\"row\"`: web only, refused by name on native builds; terminal, watchOS and snapshot entries refuse it."
     },
     {
       "id": 390,

@@ -401,6 +401,15 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["documentScrollBy"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    // A native binary from before native ARIA positions and table row numbers
+    // refuses them at boot (LLP 1166.001 D3).
+    if platform != "web"
+        && !target.contains("watchos")
+        && shipped().any(|p| !exact_runner::uses::native_aria_numbers(p).is_empty())
+    {
+        compat.inputs["nativeAriaNumbers"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);
