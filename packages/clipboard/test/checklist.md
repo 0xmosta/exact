@@ -267,12 +267,11 @@ Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
    past it is refused and the at-bound write's text and HTML stay, PNG, PNG bytes,
    APNG (frame 0 green) and mixed PNG + text land through the `Files` provider and
    read back cleanly, invalid/oversized PNG refusals leave the prior clip intact,
-   a promised write is refused at the call, `changeCount()` moves after a write,
-   and a write made while the app is at Home lands.
+   promised text/HTML/PNG writes land in call order, a never-settling promised
+   write is immediately superseded by `copyText` (and left untouched by refused
+   tool writes), `changeCount()` moves after a write, and a write made while
+   the app is at Home lands.
 3. Paste into another app: open a page with a `contenteditable` in Chrome and
    paste. The text a write left must appear, after **html** its formatting, and
    after **png** or **both** the 8×8 image.
 4. On API 33 and later the system's copy preview shows the written text or image.
-
-Android does not write data given as a promise yet (expo/exact#1588 part 2): a
-write passing a promise is refused when it is called.

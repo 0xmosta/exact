@@ -255,6 +255,18 @@ impl<D: DataSource> Runner<D> {
     /// native slot.
     pub(in crate::runner) fn publish_sync(&self) {
         let mut table = std::collections::BTreeMap::new();
+        if self.host_target() == "android"
+            && self.plan.modules.iter().any(|row| {
+                row.send
+                    && self.key(row) == "clipboard.write"
+                    && self.route(row) != Route::Substitute
+            })
+        {
+            // Reserve a write before promised data resolves. Synchronous admission in exact-js
+            // checks origin and resolved path grants before reaching Android's clipboard reader
+            // (LLP 1133.006 D2).
+            table.insert("clipboard.writeOrder".into(), None);
+        }
         for row in self
             .plan
             .modules

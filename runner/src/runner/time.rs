@@ -874,6 +874,7 @@ impl<D: DataSource> Runner<D> {
             super::modules::HYDRATED,
             super::modules::STATED,
             super::modules::CLAIMED,
+            super::modules::SEQUENCE,
         ];
         let mut changed = Vec::new();
         while let Some(item) = items.pop_front() {
@@ -955,8 +956,20 @@ impl<D: DataSource> Runner<D> {
         } else if let Some(claim) = topic.strip_prefix(super::modules::CLAIMED) {
             // A foreground-service claim under the agent (LLP 1133.033 D21).
             self.foreground_service_told(claim);
+        } else if let Some(seq) = topic.strip_prefix(super::modules::SEQUENCE) {
+            // A host-ordered sequence advanced outside data code (LLP 1133.006 D2):
+            // wake any awaiting promised call so it rejects AbortError without hanging.
+            if let Some((key, order)) = seq.rsplit_once(':') {
+                self.data.sequence_advanced(key, order);
+            }
         }
         Ok(())
+    }
+
+    /// Notify the data source that host-ordered sequence `key` advanced to `order`
+    /// (LLP 1133.006 D2), returning whether an awaiting call was superseded.
+    pub fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.data.sequence_advanced(key, order)
     }
 
     /// Refresh the watchers of `topics`, announced together, in one commit,

@@ -35,6 +35,7 @@ pub type Obtain<D> = Box<dyn FnOnce() -> Result<D, DataError> + Send + 'static>;
 enum Job {
     SendReplacers(Vec<String>, Arc<OnceLock<SendReplacers>>),
     Changes(exact_runner::Changed),
+    SequenceAdvanced(String, String),
     Answer {
         instance: Option<exact_runner::ModuleInstance>,
         target: Option<Target>,
@@ -601,6 +602,21 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             let _ = owner.lock().unwrap().sender.send(Job::Changes(changed));
         } else if let Some(source) = &mut self.inner {
             DataSource::changes(source, changed);
+        }
+    }
+
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        if let Some(owner) = &self.owner {
+            let _ = owner
+                .lock()
+                .unwrap()
+                .sender
+                .send(Job::SequenceAdvanced(key.to_owned(), order.to_owned()));
+            false
+        } else {
+            self.inner
+                .as_mut()
+                .is_some_and(|s| s.sequence_advanced(key, order))
         }
     }
 

@@ -423,6 +423,12 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
         }
     }
 
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.embedded
+            .as_mut()
+            .is_some_and(|e| e.sequence_advanced(key, order))
+    }
+
     fn set_document_owner(&mut self, owner: u64) {
         if let Some(embedded) = &mut self.embedded {
             embedded.set_document_owner(owner);

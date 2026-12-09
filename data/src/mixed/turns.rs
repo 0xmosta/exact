@@ -595,6 +595,7 @@ mod tests {
             epoch_at_zero: 7.,
             call: Some(1),
             web_callback: Some("https://app.example/oauth/callback".into()),
+            app_origin: true,
         });
         let child = child_store("", &store, Some(2));
         assert_eq!(

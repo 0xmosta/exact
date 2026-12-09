@@ -586,6 +586,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         self.rust.note_storage_changed();
     }
 
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.javascript.sequence_advanced(key, order) | self.rust.sequence_advanced(key, order)
+    }
+
     fn set_document_owner(&mut self, owner: u64) {
         self.javascript.set_document_owner(owner);
         self.rust.set_document_owner(owner);

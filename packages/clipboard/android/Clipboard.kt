@@ -175,13 +175,28 @@ private class ClipStamp(val empty: Boolean, val digest: ByteArray, val status: I
 
 class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
     companion object {
-        /** What a write takes on Android (expo/exact#1588): text, HTML, and PNG whose data is given at the call.
+        /** What a write takes on Android (expo/exact#1588): text, HTML, PNG, and promised data.
          * A bake serving several hosts asks it when `write` is called (the `writeSupport` precondition). */
-        internal fun writeSupport(): JSONObject = JSONObject().put("types", JSONArray(WRITE_TYPES)).put("promised", false)
+        internal fun writeSupport(): JSONObject = JSONObject().put("types", JSONArray(WRITE_TYPES)).put("promised", true)
 
-        /** The synchronous form, answered on the calling thread without the module ([dev.exact.canvas.SynchronousExtension]). */
-        fun read(app: Context, request: JSONObject): JSONObject? =
-            if (request.isNull("owner") && request.opt("sync") == "writeSupportSync") writeSupport() else null
+        /** The synchronous forms, answered on the calling thread without the module ([dev.exact.canvas.SynchronousExtension]). */
+        fun read(app: Context, request: JSONObject): JSONObject? {
+            if (!request.isNull("owner")) return null
+            return when (request.opt("sync") as? String) {
+                "writeSupportSync" -> writeSupport()
+                "writeOrder" -> {
+                    val args = request.optJSONObject("args")
+                    val check = args?.optString("order", "")?.toLongOrNull()
+                    if (check != null) {
+                        JSONObject().put("current", AgentClipboard.isCurrentWrite(check))
+                    } else {
+                        val waiting = args?.optBoolean("waiting", false) == true
+                        JSONObject().put("order", AgentClipboard.beginWrite(waiting = waiting, notify = false).toString())
+                    }
+                }
+                else -> null
+            }
+        }
     }
 
     private class HeldProbe(val key: Any, val name: String, val args: JSONObject, val request: Int?, val reply: (JSONObject) -> Unit)

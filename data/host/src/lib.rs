@@ -567,6 +567,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         }
     }
 
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.source.sequence_advanced(key, order)
+    }
+
     fn background(&mut self, store: &Store) -> Option<exact_runner::Request> {
         self.source.background(store)
     }

@@ -186,6 +186,12 @@ impl<D: DataSource + 'static> Placed<D> {
                                 }
                                 continue;
                             }
+                            Job::SequenceAdvanced(key, order) => {
+                                if let Ok(source) = &mut source {
+                                    source.sequence_advanced(&key, &order);
+                                }
+                                continue;
+                            }
                             Job::Keep {
                                 calls,
                                 snapshot,

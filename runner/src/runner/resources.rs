@@ -414,11 +414,12 @@ impl<D: DataSource> Runner<D> {
             })
     }
 
-    /// Push both elapsed `clock_ms` and launch `epoch_at_zero` onto the store
-    /// before calling into a data source (LLP 1195.000 D2.1).
+    /// Push elapsed `clock_ms`, launch `epoch_at_zero`, and current `app_origin`
+    /// onto the store before calling into a data source (LLP 1195.000 D2.1, LLP 1133.006 D2).
     pub(super) fn sync_store_clock(&mut self) {
         self.store.set_clock_ms(self.now_ms);
         self.store.set_epoch_at_zero(self.time.epoch_at_zero);
+        self.store.set_app_origin(self.persons(self.cause()));
     }
 
     /// Run one call into the data source with the store's clock and `call` set,

@@ -98,17 +98,37 @@ private class Prepared(val text: String?, val html: String?, val image: Sanitize
 internal class Writer(private val context: ExtensionContext) {
     private val app = context.application
     private var writes = 0
-    /** The number of the latest write: one still at work whose number is older lands nothing. */
-    private var latest = 0
-    /** The write the app still awaits. */
+    /** The write the app still awaits (main-thread owned). */
     private var inFlight: Write? = null
+    /** Volatile mirror of [inFlight] so an off-thread write-order advance can cancel its signal at once. */
+    @Volatile private var currentWrite: Write? = null
     /** The latest write that waits for the worker; the one it replaced was answered when it was superseded. */
     private val waiting = AtomicReference<Write?>()
 
-    private inner class Write(val number: Int, val request: Int?, val item: Item, val reply: (JSONObject) -> Unit) {
-        /** `copyText` calls before this one: a copy made while it waited lands last, as it was made last. */
-        val copies = AgentClipboard.copies
+    private class Write(val ticket: Long, val request: Int?, val item: Item, val reply: (JSONObject) -> Unit) {
         val signal = CancellationSignal()
+    }
+
+    private val orderListener: (Long) -> Unit = { latest ->
+        val current = currentWrite
+        if (current != null && current.ticket < latest) {
+            current.signal.cancel()
+            ui.post { supersedeOlder(latest) }
+        }
+    }
+
+    init {
+        AgentClipboard.addOrderListener(orderListener)
+    }
+
+    private fun supersedeOlder(latest: Long) {
+        val w = inFlight ?: return
+        if (w.ticket >= latest) return
+        inFlight = null
+        currentWrite = null
+        waiting.compareAndSet(w, null)
+        w.signal.cancel()
+        w.reply(refusal("AbortError", "a later write superseded it"))
     }
 
     private fun say(line: String) = context.log("clipboard: $line")
@@ -121,11 +141,12 @@ internal class Writer(private val context: ExtensionContext) {
 
     fun later(name: String, args: JSONObject, request: Int?, reply: (JSONObject) -> Unit) {
         val data = args.opt("data")
+        val reserved = args.optString("exact:clipboardOrder", "").toLongOrNull()
         when (name) {
-            "write" -> write(data as? JSONArray ?: return reply(refusal("TypeError", "write takes a list of ClipboardItem")), request, reply)
+            "write" -> write(data as? JSONArray ?: return reply(refusal("TypeError", "write takes a list of ClipboardItem")), reserved, request, reply)
             "writeText" -> {
                 val text = data as? String ?: return reply(refusal("TypeError", "writeText takes a string"))
-                write(JSONArray().put(JSONObject().put("text/plain", text)), request, reply)
+                write(JSONArray().put(JSONObject().put("text/plain", text)), reserved, request, reply)
             }
         }
     }
@@ -134,23 +155,25 @@ internal class Writer(private val context: ExtensionContext) {
     fun cancel(request: Int) {
         val w = inFlight ?: return
         if (w.request != request) return
-        latest++
         inFlight = null
+        currentWrite = null
+        waiting.compareAndSet(w, null)
         w.signal.cancel()
         w.reply(refusal("AbortError", "the call was let go"))
     }
 
     /** Session teardown: cancel any write still in flight so no stale clip lands after destroy. */
     fun destroy() {
+        AgentClipboard.removeOrderListener(orderListener)
         val w = inFlight ?: return
-        latest++
         inFlight = null
+        currentWrite = null
         waiting.set(null)
         w.signal.cancel()
         w.reply(refusal("AbortError", "the session ended"))
     }
 
-    private fun write(items: JSONArray, request: Int?, reply: (JSONObject) -> Unit) {
+    private fun write(items: JSONArray, reserved: Long?, request: Int?, reply: (JSONObject) -> Unit) {
         // Chrome resolves an empty write and leaves the clipboard as it was.
         if (items.length() == 0) return reply(JSONObject())
         if (items.length() > 1) return reply(refusal("NotAllowedError", "Support for multiple ClipboardItems is not implemented."))
@@ -196,13 +219,24 @@ internal class Writer(private val context: ExtensionContext) {
         if (html == null && image == null && parcelWeight(label()) + parcelWeight(text) > MOST_PARCEL) {
             return reply(refusal("DataError", OVER_PARCEL))
         }
-        // This write supersedes any not yet landed (D2).
-        val w = Write(++latest, request, Item(text, html, image), reply)
-        inFlight?.let {
-            it.signal.cancel()
-            it.reply(refusal("AbortError", "a later write superseded it"))
+        // This write supersedes any older pending write across package writes and native copies (D2).
+        val ticket = if (reserved != null) {
+            if (!AgentClipboard.isCurrentWrite(reserved)) {
+                return reply(refusal("AbortError", "a later write superseded it"))
+            }
+            reserved
+        } else {
+            AgentClipboard.beginWrite(waiting = false, notify = false)
         }
+        val w = Write(ticket, request, Item(text, html, image), reply)
+        val previous = inFlight
         inFlight = w
+        currentWrite = w
+        if (previous != null) {
+            previous.signal.cancel()
+            waiting.compareAndSet(previous, null)
+            previous.reply(refusal("AbortError", "a later write superseded it"))
+        }
         if (html == null && image == null) return finish(w, Result.success(Prepared(text!!, null, null)))
         waiting.set(w)
         writeWorker.execute(::work)
@@ -303,17 +337,18 @@ internal class Writer(private val context: ExtensionContext) {
     private class Refusal(val code: String, override val message: String) : Exception(message)
 
     private fun finish(w: Write, result: Result<Prepared>) {
-        if (inFlight !== w || latest != w.number) {
+        if (inFlight !== w) {
             result.getOrNull()?.discard()
             return
         }
         inFlight = null
+        currentWrite = null
         val answer = result.fold({ ready ->
-            if (AgentClipboard.copies != w.copies) {
+            if (!AgentClipboard.isCurrentWrite(w.ticket)) {
                 ready.discard()
                 refusal("AbortError", "a later write superseded it")
             } else {
-                land(w.item, ready)
+                land(w.ticket, w.item, ready)
             }
         }, { e ->
             when (e) {
@@ -329,7 +364,7 @@ internal class Writer(private val context: ExtensionContext) {
     private fun label(): CharSequence = app.applicationInfo.loadLabel(app.packageManager)
 
     /** The clipboard written now, and what state discloses of the write. */
-    private fun land(item: Item, ready: Prepared): JSONObject {
+    private fun land(ticket: Long, item: Item, ready: Prepared): JSONObject {
         val label = label()
         val text = ready.text
         val html = ready.html
@@ -347,7 +382,14 @@ internal class Writer(private val context: ExtensionContext) {
                         ?: return refusal("UnknownError", "could not store clipboard image")
                 }
                 consumed = true
-                AgentClipboard.put(text, html, sessionFile)
+                val published = AgentClipboard.publish(ticket) {
+                    AgentClipboard.put(text, html, sessionFile)
+                    true
+                }
+                if (!published) {
+                    sessionFile?.delete()
+                    return refusal("AbortError", "a later write superseded it")
+                }
                 platformTypes = buildPlatformTypes(item, html, image != null)
             } else {
                 val staged = image?.let {
@@ -367,17 +409,25 @@ internal class Writer(private val context: ExtensionContext) {
                     html != null -> ClipData.newHtmlText(label, text!!, html)
                     else -> ClipData.newPlainText(label, text!!)
                 }
-                try {
-                    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                } catch (_: SecurityException) {
+                var writeError: JSONObject? = null
+                val published = AgentClipboard.publish(ticket) {
+                    try {
+                        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                        true
+                    } catch (_: SecurityException) {
+                        writeError = refusal("NotAllowedError", "clipboard access was denied")
+                        false
+                    } catch (e: RuntimeException) {
+                        // ClipboardManager rethrows Binder's RemoteException as the cause of a RuntimeException.
+                        writeError = if (generateSequence(e as Throwable) { it.cause }.any { it is TransactionTooLargeException })
+                            refusal("DataError", "the clipboard item is too large for Binder")
+                        else refusal("UnknownError", "could not write the clipboard item")
+                        false
+                    }
+                }
+                if (!published) {
                     staged?.discard()
-                    return refusal("NotAllowedError", "clipboard access was denied")
-                } catch (e: RuntimeException) {
-                    staged?.discard()
-                    // ClipboardManager rethrows Binder's RemoteException as the cause of a RuntimeException.
-                    return if (generateSequence(e as Throwable) { it.cause }.any { it is TransactionTooLargeException })
-                        refusal("DataError", "the clipboard item is too large for Binder")
-                    else refusal("UnknownError", "could not write the clipboard item")
+                    return writeError ?: refusal("AbortError", "a later write superseded it")
                 }
                 if (staged != null) Files.commitClipboardPng(app, staged)
                 val description = clip.description

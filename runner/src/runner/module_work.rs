@@ -433,6 +433,7 @@ impl<D: DataSource> Runner<D> {
         };
         self.module_work.fetches.retain(|_, t| *t != ticket);
         self.as_cause(authority.cause, |r| {
+            r.sync_store_clock();
             let (revision, writes) = (r.store.revision(), r.store.writes().len());
             r.log(format!("{NAME} {ticket}: {}", outcome.summary()));
             match r.data.module_delivery(&mut r.store, token, outcome) {

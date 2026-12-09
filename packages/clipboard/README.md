@@ -57,11 +57,12 @@ Android sanitizes HTML with a strict tokenizer that rejects, with
 the text of its sanitized HTML. Android writes `image/png` (by `app:/` path up to
 64 MiB or inline bytes up to 2 MiB, within 64,000,000 pixels, frame 0 of an APNG)
 as a sanitized PNG served read-only through the host's unexported `Files` provider
-(`clipboard/<name>.png`, bounded to 8 files and 128 MiB, oldest evicted).
-Android does not write data given as a promise yet (expo/exact#1588 part 2): such a
-write is refused when it is called, before it supersedes an earlier write.
+(`clipboard/<name>.png`, bounded to 8 files and 128 MiB, oldest evicted), and writes
+promised `ClipboardItem` data in call order across package writes, Contract `copyText`,
+hosted `EditText` Copy/Cut, and canvas text-selection Copy.
 `writeSupport()` and `writeSupportSync()` answer what a write may hold (`{ types, promised }`).
-A later write supersedes one still waiting, which rejects with `AbortError`.
+A later admitted write supersedes one still waiting, which rejects with `AbortError`
+even when its data promise never settles.
 
 An agent drive reads and writes the clipboard of its own session by default.
 

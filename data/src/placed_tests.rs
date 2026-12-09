@@ -678,7 +678,8 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                 Job::Keep { .. }
                 | Job::KeptReply { .. }
                 | Job::SendReplacers(..)
-                | Job::Changes(_) => {
+                | Job::Changes(_)
+                | Job::SequenceAdvanced(..) => {
                     unreachable!("this fixture queues only ordinary turns")
                 }
             }

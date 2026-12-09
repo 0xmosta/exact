@@ -84,6 +84,10 @@ pub(super) use declared::{Numbers, CHOSEN, HYDRATED};
 pub(super) use disclosed::STATED;
 pub(super) use events::EMITTED;
 pub(super) use services::CLAIMED;
+
+/// A host-ordered sequence advanced outside data code (e.g. a native Copy/Cut or `copyText`
+/// advancing Android's clipboard write order, LLP 1133.006 D2): `exact-sequence:<key>:<order>`.
+pub(super) const SEQUENCE: &str = "exact-sequence:";
 use std::sync::{Arc, Mutex};
 use values::{error_code, fill, set_path};
 

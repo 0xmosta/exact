@@ -1178,7 +1178,7 @@ fn a_background_readers_waits_ignore_paint_but_respect_main_work_and_clock_takeo
             assert_eq!(ticks(&p), 0., "main-thread work has not completed");
             p.timer_observation(true, true, false);
             p.serve_requests();
-            p.request(super::super::Request::Copy("pending".into()));
+            p.request(super::super::Request::Copy("pending".into(), 0));
             assert!(p.admit_idle_timer(1000.).is_none());
             assert_eq!(ticks(&p), 0., "a reader command has not been delivered");
             assert!(p.take_requests().is_some());

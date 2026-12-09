@@ -7940,34 +7940,37 @@ Windows and a development bake with no target report
 on every target that writes (`macos`, `ios`, `web`, `android`, `windows`) and in
 a targetless development bake.
 
-Android writes `text/plain`, sanitized `text/html`, and sanitized `image/png`
+Android writes `text/plain`, sanitized `text/html`, sanitized `image/png`
 (served read-only through the host's unexported `Files` provider from a bounded
 8-file / 128 MiB cache in `cacheDir/exact.clipboard`, evicted oldest-first after
 a new image write succeeds; agent sessions keep private images in
-`cacheDir/exact.clipboard.session`). Android does not write data given as a
-promise yet (expo/exact#1588 part 2). A `write` that gives a promise rejects with
-`NotSupportedError` when `write` is called, before it takes its place, so an
-earlier write still waiting is not superseded, and nothing is awaited. Types are
-checked across the whole call first, then promises, then sizes. `@exact/clipboard`
-exports `writeSupport()` and its synchronous form `writeSupportSync()`, which
-answer what a write may hold: `{ types, promised }`. The synchronous form answers
-only inside a data answer, on a native host that installs a synchronous call
-(Android, and Apple with an app module); elsewhere it throws. A build for one
-target answers the question when it is built. A development build that serves
-several hosts asks `writeSupportSync()` when `write` is called. In a browser, or
-where the host installs no synchronous call (Windows, Linux: the call fails with
+`cacheDir/exact.clipboard.session`), and promised `ClipboardItem` data
+(expo/exact#1588). Admitted package writes, Contract `copyText`, hosted
+`EditText` Copy/Cut, and canvas text-selection Copy share one monotonic write
+sequence: a later admitted write supersedes any earlier pending write with
+`AbortError` (even if its data promise never settles), while a refused call
+(such as a tool/wake origin, an ungranted `app:/` path, an unsupported type, an
+oversized payload, or a read-only/password/empty-selection field copy/cut) takes
+no place and supersedes nothing. `@exact/clipboard` exports `writeSupport()` and
+its synchronous form `writeSupportSync()`, which answer what a write may hold:
+`{ types, promised }`. The synchronous form answers only inside a data answer,
+on a native host that installs a synchronous call (Android, and Apple with an
+app module); elsewhere it throws. A build for one target answers the question
+when it is built. A development build that serves several hosts asks
+`writeSupportSync()` when `write` is called. In a browser, or where the host
+installs no synchronous call (Windows, Linux: the call fails with
 "NotSupportedError: no app native module is installed for native.call"), it
 refuses nothing. Where it cannot ask for any other reason (outside an answer, in
-background work) or the answer is an error, it refuses what Android refuses:
-promised data. On Windows a build for Windows refuses `text/html` by type, before
-its size is checked; a development build serving several hosts lets the binding
-check the size first, and the Windows host then refuses the type. In a build for
-tvOS or Linux, where the package writes nothing, the binding checks no types or
-promises: a `write` within the size bounds rejects `NotSupportedError`, as before,
-and one over them still rejects `DataError` before it is sent. A web page whose Trusted
-Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
-to write HTML. Rust struct literals can omit unused clipboard item fields
-with `..Default::default()`.
+background work) or the answer is an error, it falls back to the intersection
+admitted by the source's implementation targets. On Windows a build for Windows
+refuses `text/html` by type, before its size is checked; a development build
+serving several hosts lets the binding check the size first, and the Windows
+host then refuses the type. In a build for tvOS or Linux, where the package
+writes nothing, the binding checks no types or promises: a `write` within the
+size bounds rejects `NotSupportedError`, as before, and one over them still
+rejects `DataError` before it is sent. A web page whose Trusted Types policy
+blocks HTML parsing needs a browser with `Document.parseHTML` to write HTML.
+Rust struct literals can omit unused clipboard item fields with `..Default::default()`.
 
 On iOS, pass UIKit's write options in an optional second argument. Each
 applies to the entire item, including its plain-text fallback.

@@ -3868,7 +3868,8 @@ and `writeText(text)`. The host writes a new PNG of the image's pixels, frame
 `storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS, iOS and Android
 (Android holds an item's strings, including any image URI, to 256 KiB, serves
 sanitized PNGs read-only through its unexported `Files` provider in a bounded
-8-file / 128 MiB cache, and refuses promised data until expo/exact#1588's part 2);
+8-file / 128 MiB cache, and writes promised `ClipboardItem` data in per-call
+order across native Copy/Cut and `copyText`);
 Windows accepts the `app:/` path form and `writeText`, but refuses in-memory
 image bytes with `NotSupportedError`. A path's file is at most 64 MiB and
 its image at most 64,000,000 pixels. Windows offers registered `PNG` first,

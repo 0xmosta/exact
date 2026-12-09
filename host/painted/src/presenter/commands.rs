@@ -563,6 +563,37 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
     }
+
+    /// `copyText(text)` on a host whose shell has a clipboard. On Android,
+    /// reserves the clipboard write sequence synchronously at command time and
+    /// supersedes any awaiting promised package write before queueing the shell
+    /// request (LLP 1133.006 D2).
+    pub(super) fn copy_text(&mut self, args: &[exact_plan::Value]) {
+        match args {
+            [text] if text.is_str() => {
+                if let Some(clipboard) = &mut self.clipboard {
+                    if let Err(error) = clipboard.write_text(text.text()) {
+                        self.host.log(error);
+                    }
+                } else {
+                    #[cfg(target_os = "android")]
+                    let order = super::requests::android::begin_clipboard_write();
+                    #[cfg(not(target_os = "android"))]
+                    let order = 0u64;
+                    if order != 0
+                        && self
+                            .host
+                            .runner_mut()
+                            .sequence_advanced("clipboard:write", &order.to_string())
+                    {
+                        self.release_held_work();
+                    }
+                    self.request(Request::Copy(text.text().to_string(), order));
+                }
+            }
+            _ => self.host.log("copyText requires one string"),
+        }
+    }
 }
 
 #[cfg(test)]

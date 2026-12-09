@@ -138,6 +138,9 @@ pub struct Store {
     /// Unix milliseconds at which `clock_ms` read zero (LLP 1027.000.000 /
     /// LLP 1195.000 D2.1); zero at bake or until the host reports `set_time`.
     epoch_at_zero: f64,
+    /// Whether the runner's current call lacks app origin (LLP 1133.002 D12, LLP 1133.006 D2),
+    /// stored negated so `Default::default()` defaults to app origin for direct unit callers.
+    non_app_origin: std::cell::Cell<bool>,
     /// The host's id for the targeted call being made ([`Store::call`]): a
     /// cell, so a wrapper dispatching a recorded turn scopes its call on the
     /// store it was handed.
@@ -435,6 +438,7 @@ impl Store {
             socket_call: SocketCall::None,
             clock_ms: 0.0,
             epoch_at_zero: 0.0,
+            non_app_origin: std::cell::Cell::new(false),
             call: std::cell::Cell::new(None),
             turn: standing::Turn::default(),
             undo: Vec::new(),
@@ -1123,6 +1127,16 @@ impl Store {
     /// Unix ms at `clock_ms == 0`; zero at bake or until told by `set_time`.
     pub fn epoch_at_zero(&self) -> f64 {
         self.epoch_at_zero
+    }
+
+    /// Set whether the runner's current call has app origin ([`Store::app_origin`]).
+    pub fn set_app_origin(&self, app: bool) {
+        self.non_app_origin.set(!app);
+    }
+
+    /// Whether the runner's current call has app origin (person-initiated or live action).
+    pub fn app_origin(&self) -> bool {
+        !self.non_app_origin.get()
     }
 
     /// Set the host's id for the call about to be made ([`Store::call`]).
