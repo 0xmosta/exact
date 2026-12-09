@@ -1008,6 +1008,14 @@ extension UIScrollView {
         if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
         return false
     }
+
+    /// Scroll or zoom motion excluding passive touch tracking (`isTracking`): a finger resting on a
+    /// scroller is not motion (LLP 1068 §5.1).
+    package var isScrollingMotion: Bool {
+        if isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
+        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
+        return false
+    }
 }
 
 extension UINavigationItem {

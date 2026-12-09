@@ -169,6 +169,7 @@ extension NodeView {
         // commits may give this view to another node.
         let node = id, token = incarnation
         presenter?.collections.rested(node)
+        presenter?.leaves?.scrollEnded()
         sendScrollEvent()
         guard id == node, incarnation == token, presenter?.views[node] === self else { return }
         if handlers.contains("scrollend") { presenter?.scrollend(node) }
