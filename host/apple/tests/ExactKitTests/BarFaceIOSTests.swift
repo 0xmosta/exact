@@ -484,5 +484,41 @@ final class BarFaceIOSTests: XCTestCase {
             }
         }
     }
+
+    /// A bar face fills the content box its button leaves, unless its own box authored a size:
+    /// a fixed size is kept, and a percentage resolves against the content box (LLP 1115).
+    func testABarFaceKeepsTheSizeItsBoxAuthored() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [255, 0, 0, 255],
+             "width": 20, "height": 12, "written": ["width", "height"]]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "A"]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let box = try XCTUnwrap(p.views[1]), container = CGSize(width: 42, height: 40)
+        XCTAssertEqual(try XCTUnwrap(BadgeFace(box: box, container: container)).size, CGSize(width: 20, height: 12),
+                       "a fixed size is kept, not the container")
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["background_color": [255, 0, 0, 255],
+            "width": ["pct": 50], "height": ["pct": 25], "written": ["width", "height"]]]]))
+        XCTAssertEqual(try XCTUnwrap(BadgeFace(box: box, container: container)).size, CGSize(width: 21, height: 10),
+                       "a percentage is of the content box")
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["background_color": [255, 0, 0, 255]]]]))
+        XCTAssertEqual(try XCTUnwrap(BadgeFace(box: box, container: container)).size, container,
+                       "a box that authored no size fills the content box")
+    }
+
+    /// A runaway author size is clamped, so the bar draws a bounded bitmap (LLP 1115).
+    func testABarFaceClampsARunawayAuthoredSize() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [255, 0, 0, 255],
+             "width": 10_000, "height": 10_000, "written": ["width", "height"]]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "A"]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let face = try XCTUnwrap(BadgeFace(box: try XCTUnwrap(p.views[1]), container: CGSize(width: 10_000, height: 10_000)))
+        XCTAssertEqual(face.size, CGSize(width: 2048, height: 96), "bounded by the widest and tallest bar")
+        XCTAssertEqual(face.image.size, face.size, "the drawn bitmap is bounded too")
+    }
 }
 #endif

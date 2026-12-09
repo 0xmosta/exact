@@ -50,7 +50,8 @@ impl Shown {
 /// preferred size (`PopoverRoute.size(of:)`); a bar item's drawn face's
 /// (BarFaceIOS.swift), the authored size in points of a filled childless
 /// box (a status dot) and an authored `column-gap`, since a header the bar
-/// replaces is laid out as `display: none` and gives them no frame; and an
+/// replaces is laid out as `display: none` and gives them no frame; a bar
+/// button's authored box, which its face fills, and that face's own; and an
 /// authored `min-height`, which a list row that UIKit's cell configuration
 /// sizes keeps. Read off the node alone, as `faceBoxSize` is, so a box moved
 /// into a header needs nothing recomputed. Authored rows only: few nodes
@@ -80,6 +81,11 @@ pub(super) fn kept_geometry(node: &NodeRef<'_>) -> StyleMask {
                 .intersect(StyleMask::of(StyleId::MaxHeight)),
         );
     }
+    // A bar button's own authored box: the bar draws its face where the hidden
+    // header has no frame to give its size (LLP 1115).
+    if node.is_bar_face_button() {
+        return authored.union(node.style.written.intersect(size));
+    }
     if node.is_bar_badge_box() {
         let constraints = [
             StyleId::MinWidth,
@@ -91,6 +97,11 @@ pub(super) fn kept_geometry(node: &NodeRef<'_>) -> StyleMask {
         .into_iter()
         .fold(size, |rows, id| rows.union(StyleMask::of(id)));
         return authored.union(node.style.written.intersect(constraints));
+    }
+    // The face a bar button draws in its authored box, whose own authored size
+    // the hidden header gives it no frame for (LLP 1115).
+    if node.is_bar_face_button_child() {
+        return authored.union(node.style.written.intersect(size));
     }
     // A drawn box: filled, its size literal points, nothing in it. A size
     // that changes with the layout (a percentage, an env length) is no dot's.

@@ -34,6 +34,8 @@ mod crossing_tests;
 mod flow_tests;
 mod kept;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod negative_rows;
 pub use kept::Shown;
 use kept::{clip_json, kept_geometry};

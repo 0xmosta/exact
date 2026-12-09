@@ -234,7 +234,7 @@ extension NavigationBasicsIOSTests {
         titleView.update(group, title: "")
         titleView.layoutIfNeeded()
         XCTAssertEqual(titleView.accessibilityLabel, "Plugin Name", "empty heading falls back to aria-label for VoiceOver")
-        let avatarSize = try XCTUnwrap(group.avatar?.size)
+        let avatarSize = try XCTUnwrap(group.avatar?.size.width)
         XCTAssertEqual(titleView.intrinsicContentSize.width, avatarSize, accuracy: 0.5, "no 8 pt gap when the text stack is hidden")
         // Adding visible title text shows the text stack and widens the title view past the avatar alone.
         titleView.update(group, title: "Plugin Name")

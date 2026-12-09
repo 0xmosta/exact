@@ -556,8 +556,8 @@ final class HeaderTitleView: UIControl {
         #endif
         drawAvatar()
         avatar.isHidden = group.avatar == nil
-        avatarWidth.constant = group.avatar?.size ?? 0
-        avatarHeight.constant = group.avatar?.size ?? 0
+        avatarWidth.constant = group.avatar?.size.width ?? 0
+        avatarHeight.constant = group.avatar?.size.height ?? 0
         let base = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traitCollection)
         title.font = group.heading.authoredTitleFont(over: base) ?? base
         #if os(iOS)

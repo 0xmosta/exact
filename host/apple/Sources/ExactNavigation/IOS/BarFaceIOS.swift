@@ -583,7 +583,9 @@ extension NavigationHost {
         let dimmed = nav.navigationBar.tintAdjustmentMode == .dimmed
         for route in nav.viewControllers.compactMap({ $0 as? RouteController }) {
             for made in route.barItemsMade.values {
-                if let image = made.item.badge?.redrawn(dimmed: dimmed) { made.bar.image = image }
+                // The item's whole image: its authored box too, not the face alone (`Item.image`).
+                // `image` draws the face again, so only a face with tint ink redraws here.
+                if made.item.badge?.hasTintShare == true { made.bar.image = made.item.image(dimmed: dimmed) }
                 #if os(tvOS)
                 if let dot = made.item.dot, dot.tintShare != nil { made.bar.image = dot.image(dimmed: dimmed) }
                 #endif

@@ -599,7 +599,7 @@ extension NavigationHost: NavigationHosting {
     func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] {
         var titles: [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] = []
         guard !ExactEnv.authoredChrome else { return titles }
-        shownHeaders { source, _, _, controller, bar in
+        shownHeaders { source, _, _, _, controller, bar in
             guard RouteGeometry.shownBar(bar) != nil, let heading = source.heading,
                   let found = drawnTitle(source, of: controller, in: bar) else { return }
             switch found {
@@ -643,14 +643,34 @@ extension NavigationHost: NavigationHosting {
                 if let node = presenter.views[id] { boxes[id] = itemBox(node) }
             }
         }
-        shownHeaders { source, header, items, controller, bar in
+        shownHeaders { source, header, items, store, controller, bar in
             if controller is RouteController, let back = backButtonID(source),
                let control = bar.drawnBackControl() {
                 boxes[back] = BarLayoutBox(control, nil, "UINavigationBar back button")
             }
+            // Only an item the bar draws itself: one in the overflow menu reports the More
+            // button's frame, which is no place for its face.
+            func drawnInBar(_ item: UIBarButtonItem) -> Bool {
+                guard !item.isHidden, let frame = item.frame(in: bar), !frame.isEmpty else { return false }
+                guard let more = controller.navigationItem.overflowPresentationSource?.frame(in: bar), !more.isEmpty else { return true }
+                return !more.contains(CGPoint(x: frame.midX, y: frame.midY))
+            }
             for id in items where boxes[id] == nil {
                 guard let node = presenter.views[id] else { continue }
                 boxes[id] = itemBox(node)
+                if let made = store.barItemsMade[id], let place = boxes[id], drawnInBar(made.bar) {
+                    // The button author sized: its authored box, centred on the item, which UIKit
+                    // gives no frame of that size. A replaced header has none either (LLP 1115).
+                    let box = made.item.faceBox
+                    if let box { boxes[id] = BarLayoutBox(place.view, box.frame(in: place.region), "UIBarButtonItem") }
+                    // A face's picture fills the face, which sits in the box's content.
+                    if let face = made.item.badge, let picture = face.pictureNode {
+                        let region = box?.faceFrame(face.size, in: place.region)
+                            ?? CGRect(x: place.region.midX - face.size.width / 2, y: place.region.midY - face.size.height / 2,
+                                      width: face.size.width, height: face.size.height)
+                        boxes[picture] = BarLayoutBox(place.view, region, "UIBarButtonItem")
+                    }
+                }
             }
             guard RouteGeometry.shownBar(bar) != nil else { return }
             if let route = controller as? RouteController, let node = route.search?.field,
@@ -672,22 +692,22 @@ extension NavigationHost: NavigationHosting {
     #if os(iOS)
     /// Each header a navigation bar shows, with the bar UIKit draws it in: a route's on top of its stack, and each
     /// shown dialog bar's. None where the bar's navigation controller hides it.
-    private func shownHeaders(_ read: (_ source: BarSource, _ header: UInt32, _ items: [UInt32], _ controller: UIViewController, _ bar: UINavigationBar) -> Void) {
-        func shown(_ source: BarSource?, items: [UInt32], controller: UIViewController, nav: UINavigationController) {
+    private func shownHeaders(_ read: (_ source: BarSource, _ header: UInt32, _ items: [UInt32], _ store: any BarItemStore, _ controller: UIViewController, _ bar: UINavigationBar) -> Void) {
+        func shown(_ source: BarSource?, items: [UInt32], store: any BarItemStore, controller: UIViewController, nav: UINavigationController) {
             guard let source, source.bar == .header, let header = source.header, nav.topViewController === controller,
                   controller.viewIfLoaded?.window != nil else { return }
             let bar = shownBar(of: nav)
             guard !(bar.delegate as? UINavigationController ?? nav).isNavigationBarHidden else { return }
-            read(source, header, items, controller, bar)
+            read(source, header, items, store, controller, bar)
         }
         for route in controllers.values {
             if let nav = route.navigationController, barShows(nav) {
-                shown(route.projectedSource, items: Array(route.barItemsMade.keys), controller: route, nav: nav)
+                shown(route.projectedSource, items: Array(route.barItemsMade.keys), store: route, controller: route, nav: nav)
             }
         }
         for dialog in shownDialogBars {
             if let controller = dialog.controller, let nav = dialog.navigationController {
-                shown(dialog.source, items: Array(dialog.barItemsMade.keys), controller: controller, nav: nav)
+                shown(dialog.source, items: Array(dialog.barItemsMade.keys), store: dialog, controller: controller, nav: nav)
             }
         }
     }
