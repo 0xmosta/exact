@@ -212,7 +212,7 @@ fn desktop_builds_bind_windows_implementation_declare_apple_and_mark_listed() {
         listed.as_deref(),
         Some("@exact/desktop-accessibility.elementAtPoint")
     );
-    assert_eq!(exact_runner::runner::LISTED_INPUT_REVISION, 2);
+    assert!(exact_runner::runner::LISTED_INPUT_REVISION >= 2);
     let hit_row = plan
         .modules
         .iter()

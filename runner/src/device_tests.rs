@@ -397,23 +397,24 @@ fn input_kinds_map_manifest_words_to_distinct_bits() {
     );
 }
 
-/// LLP 1133.023 D7a: a registered global shortcut's press is the one
-/// input a registration's grant row names today; no row names `pointer`
-/// until a grant for the pointer monitor exists.
+/// LLP 1133.023 D7a and LLP 1133.025 D3a: registered global shortcuts name
+/// `shortcut` and outside pointer button subscriptions name `pointer`.
 #[test]
-fn only_the_global_shortcuts_line_names_heard_input() {
+fn only_the_global_shortcuts_and_pointer_lines_name_heard_input() {
     assert_eq!(
         heard_input("device.global-shortcuts"),
         Some(Input::Shortcut)
     );
+    assert_eq!(heard_input("device.global-pointer"), Some(Input::Pointer));
     let named: Vec<_> = (DEVICES.iter())
         .filter(|d| d.input.is_some())
         .map(|d| d.name)
         .collect();
-    assert_eq!(named, ["global-shortcuts"]);
+    assert_eq!(named, ["global-shortcuts", "global-pointer"]);
     for line in [
         "",
         "global-shortcuts",
+        "global-pointer",
         "device.global-shortcut",
         "device.login-item",
         "fs.read app:/",

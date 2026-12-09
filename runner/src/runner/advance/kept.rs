@@ -277,6 +277,7 @@ impl<D: DataSource> Drop for Runner<D> {
         if !std::thread::panicking() {
             self.pending.clear();
             self.dispose_let_go_handles();
+            self.release_dropped_registrations();
         }
     }
 }

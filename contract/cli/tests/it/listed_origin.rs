@@ -440,6 +440,26 @@ fn compiler_refuses_invalid_listed_spellings_and_disallowed_settings_via_single_
             r#"{"kind":"interface","name":"@scratch/listed","substitute":"implementation","names":[{"source":"peek","answers":"string","origin":{"input":["window"]}}]}"#,
             "cannot carry setting `implementation`",
         ),
+        (
+            "raises inside substitute",
+            r#"{"kind":"interface","name":"@scratch/listed","shapes":{"S":{"ok":"bool"}},"names":[{"source":"peek","live":true,"answers":"S","origin":{"input":["window"]},"substitute":{"raises":{"events":["ev"],"installed":"ok"}}},{"event":"ev","raised":"emit","on":"root","hold":4,"args":[]}]}"#,
+            "not inside `substitute`",
+        ),
+        (
+            "raises on non-live source",
+            r#"{"kind":"interface","name":"@scratch/listed","shapes":{"S":{"ok":"bool"}},"names":[{"source":"peek","answers":"S","origin":{"input":["window"]},"raises":{"events":["ev"],"installed":"ok"}},{"event":"ev","raised":"emit","on":"root","hold":4,"args":[]}]}"#,
+            "valid only on a live source",
+        ),
+        (
+            "raises undeclared event",
+            r#"{"kind":"interface","name":"@scratch/listed","shapes":{"S":{"ok":"bool"}},"names":[{"source":"peek","live":true,"answers":"S","origin":{"input":["window"]},"raises":{"events":["missing"],"installed":"ok"}}]}"#,
+            "undeclared event `missing`",
+        ),
+        (
+            "raises non-bool installed field",
+            r#"{"kind":"interface","name":"@scratch/listed","shapes":{"S":{"ok":"string"}},"names":[{"source":"peek","live":true,"answers":"S","origin":{"input":["window"]},"raises":{"events":["ev"],"installed":"ok"}},{"event":"ev","raised":"emit","on":"root","hold":4,"args":[]}]}"#,
+            "not a `bool` field",
+        ),
     ];
 
     for (label, manifest, expected) in cases {

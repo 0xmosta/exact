@@ -153,7 +153,7 @@ On the web, an `exact-map` with `position="static"` places its surface against t
 | --- | --- |
 | `@exact/dock` | Ask for the person's attention from the Dock or the taskbar. On Windows the taskbar button flashes until the window comes forward for a `critical` request, three times otherwise, or `windows.count` times when the author passes it (a whole number of at least 1, else a `TypeError`). |
 | `@exact/login-item` | Open the app when the person logs in. |
-| `@exact/global-shortcuts` | A key combination that reaches the app while another app is in front. |
+| `@exact/global-shortcuts` | Global keyboard shortcuts and listen-only outside pointer button edges while another app is in front (macOS and Windows). |
 | [`@exact/desktop-accessibility`](../packages/desktop-accessibility/README.md) | The ARIA role, accessible name, frame, and owning app of the control at a desktop screen point. |
 | [`@exact/window-management`](recipes/displays.md) | The displays, where the pointer is, and the window's own outer frame (`getWindowBounds`, desktop hosts and the web). |
 | [`@exact/screen-capture`](recipes/screen-capture.md) | Still images of a display, a region, or a window. |

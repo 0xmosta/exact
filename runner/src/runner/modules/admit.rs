@@ -255,7 +255,34 @@ impl<D: DataSource> Runner<D> {
         send: bool,
         timeout: Option<f64>,
     ) -> Decision {
-        let decision = self.decided(row, args, cause, send, timeout);
+        self.admitted_with(row, args, cause, send, timeout, false)
+    }
+
+    /// [`Self::admitted`] for `module_call_linked`, where `admitted_dispatch`
+    /// is true when the call is the runner's own already-admitted Contract
+    /// forward (LLP 1133.002 D14).
+    pub(super) fn admitted_dispatch(
+        &mut self,
+        row: &ModulesRow,
+        args: &Json,
+        cause: Cause,
+        send: bool,
+        timeout: Option<f64>,
+        admitted_dispatch: bool,
+    ) -> Decision {
+        self.admitted_with(row, args, cause, send, timeout, admitted_dispatch)
+    }
+
+    fn admitted_with(
+        &mut self,
+        row: &ModulesRow,
+        args: &Json,
+        cause: Cause,
+        send: bool,
+        timeout: Option<f64>,
+        admitted_dispatch: bool,
+    ) -> Decision {
+        let decision = self.decided(row, args, cause, send, timeout, admitted_dispatch);
         if self.registers(row) {
             self.registration_decided(row, args, cause, &decision);
         }
@@ -270,6 +297,7 @@ impl<D: DataSource> Runner<D> {
         cause: Cause,
         send: bool,
         timeout: Option<f64>,
+        admitted_dispatch: bool,
     ) -> Decision {
         let origin = cause.origin();
         // A member is an option of its owner's call, never a call of its own.
@@ -311,7 +339,7 @@ impl<D: DataSource> Runner<D> {
             return Decision::Now(err);
         }
         if let Some(kinds) = self.listed_kinds(row) {
-            return self.decide_listed(row, cause, kinds);
+            return self.decide_listed(row, args, cause, kinds, admitted_dispatch);
         }
         if self.registers(row) && !self.registration_room(row, args) {
             self.log(format!(

@@ -118,9 +118,14 @@ impl<D: DataSource> Runner<D> {
         // registration: a join keeps evidence only where every contributor
         // has it (LLP 1133.023 D7a).
         let heard = registered.filter(|r| {
+            let allowed = if r.listed {
+                r.cause.only_app_or_device()
+            } else {
+                r.cause.only(CallOrigin::App)
+            };
             r.kinds != 0
                 && matches!(origin, CallOrigin::App | CallOrigin::Device)
-                && r.cause.only(CallOrigin::App)
+                && allowed
                 && !r.cause.is_data()
         });
         if let Some(registrar) = heard {

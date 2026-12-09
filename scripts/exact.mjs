@@ -52,12 +52,12 @@ import { stableLlvmToolsFault } from './cargo-check.mjs';
 import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
-import { grantAdvice } from './grant-advice.mjs';
+import { packageGrantAdvice } from './grant-advice.mjs';
 import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, physicalPath, writeStream } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, oneModulePerCall, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
-export { grantAdvice, grantLines } from './grant-advice.mjs';
+export { grantAdvice, grantLines, packageGrantAdvice } from './grant-advice.mjs';
 const { cargoEnvironment, appleExecutableName, HERMES_INSTALLER, hermesBundle, hermesTarget, pathFrom, readManifest, resolveApp, WEB_TOOLCHAIN, webToolchainEnv } = await import('./app.mjs');
 const { applyPattern, createApp, createGame, patternList, rustApp, UNCACHED_CRATES, wireSnapback } = await import('../game/new.mjs');
 const { contractBuildInput, gameDefaults, prepareContractGame, sdkFetch } = await import('../game/app/shells.mjs');
@@ -906,8 +906,8 @@ export function add(args, say = console.log) {
   if (manifest.dependencies?.[key] !== spec) writeFileSync(at, JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, [key]: spec } }, null, 2) + '\n');
   const { manager, installed } = installIn(app.dir, `add: ${key} is in its package.json`, !args.includes('--no-install'));
   if (retargeted && installed) installedFileDependencies(app.dir);
-  const grants = readJsonFile(resolve(ROOT, 'packages', short, 'exact.json'))?.grants ?? [];
-  say(`add: ${key} is ${spec}${installed ? '' : `, not installed: run ${manager} install`}. Name what you use: use … from "${key}" in app.contract, or import from it in app.ts${grants.length ? `; and in app.ts grant ${grantAdvice(grants)} (bun exact.mjs docs a capability that asks permission)` : ''}.`);
+  const advice = packageGrantAdvice(readJsonFile(resolve(ROOT, 'packages', short, 'exact.json')));
+  say(`add: ${key} is ${spec}${installed ? '' : `, not installed: run ${manager} install`}. Name what you use: use … from "${key}" in app.contract, or import from it in app.ts${advice ? `; and in app.ts ${advice}` : ''}.`);
   const maven = readJsonFile(resolve(ROOT, 'packages', short, 'android/exact.json'))?.maven ?? [];
   if (maven.length) say(`For Android, after importing the package, run: ${androidLockCommand(app)}`);
 }

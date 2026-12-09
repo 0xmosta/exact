@@ -403,7 +403,7 @@ impl<D: DataSource> Runner<D> {
             timeout,
         };
         let out = self
-            .listed_scripted(&row, &decision, target, source, raw, ty)
+            .listed_scripted(&row, &decision, target, source, &args, raw, ty)
             .unwrap_or_else(|| self.module_decided(called, &row, args, decision));
         self.extensions.samples.asking = None;
         out
@@ -1114,7 +1114,7 @@ impl<D: DataSource> Runner<D> {
         let (exact, mut args) = self.exact_args(&row, body, &v);
         self.clamp_bounds(&row, &mut args);
         self.resolve_of(&row, &mut args);
-        let cause = self.module_call_cause(&row, native);
+        let (cause, from_runner) = self.module_call_cause(&row, native);
         self.with_module_grants(native.grants.as_deref(), |this| {
             // A send that answers nothing (LLP 1133.004 D5) settles once done,
             // as does one that lists what it answers (`region_list.rs`).
@@ -1129,7 +1129,7 @@ impl<D: DataSource> Runner<D> {
             this.sampled_ask(&row, &args);
             // The call's request, when its reply carries handles (`handles.rs`).
             let request = this.claim_request(body);
-            let decision = this.admitted(&row, &args, cause, send, timeout);
+            let decision = this.admitted_dispatch(&row, &args, cause, send, timeout, from_runner);
             let out = match decision {
                 Decision::Forward => {
                     if !send {

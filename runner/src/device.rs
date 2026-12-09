@@ -626,6 +626,16 @@ pub const DEVICES: &[Device] = &[
         input: Some(Input::Shortcut),
         ..ROW
     },
+    // Listen-only outside pointer button edges (LLP 1133.025 D3a): macOS and
+    // Windows ask no consent prompt, so the line names no purpose. Desktop only.
+    Device {
+        name: "global-pointer",
+        sandbox: Some(sandbox::NONE),
+        purpose: false,
+        tvos: false,
+        input: Some(Input::Pointer),
+        ..ROW
+    },
     // @ref LLP 1178 D4 — the displays and the pointer. Only the web asks:
     // the browser's own prompt, which shows no purpose, behind the
     // `window-management` policy feature. Natively nothing asks, and the line

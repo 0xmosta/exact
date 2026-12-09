@@ -817,6 +817,12 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.registrations_live(self)
     }
 
+    /// Release open `"raises"` registrations on bound routes as this runner ends.
+    pub(in crate::runner) fn release_dropped_registrations(&mut self) {
+        let m = self.seams.modules;
+        m.release_dropped_registrations(self)
+    }
+
     /// A refused commit's: the module readers as it found them.
     pub(in crate::runner) fn readers_restore(&mut self, saved: Readers) {
         let m = self.seams.modules;

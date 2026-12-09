@@ -588,6 +588,10 @@ impl<D: DataSource> Modules<D> for LinkedModules {
         r.registrations_live_linked()
     }
 
+    fn release_dropped_registrations(&self, r: &mut Runner<D>) {
+        r.release_dropped_registrations_linked()
+    }
+
     fn readers_restore(&self, r: &mut Runner<D>, saved: Readers) {
         r.extensions.readers = saved.asking;
         r.registrations_restore(saved.registrations);

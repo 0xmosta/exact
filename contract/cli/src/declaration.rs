@@ -577,6 +577,7 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
         other => return Err(format!("a `substitute` is an object, not `{other}`")),
     };
     origin::checked(name, out.get("origin"), object(&entry["options"]), false)?;
+    origin::raises_checked(name, entry, interface, &out)?;
     // An interface's `authenticator` is the entry a data capability calls in
     // process, with the store's operations' substitute (LLP 1133.010 D13, §7):
     // the runner reads it from any name of the interface. Its `agent` names
@@ -887,7 +888,7 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
             // `{"none": ["tool", "wake"]}`: refused while any of those is
             // among the call's possible causes (LLP 1133.035 D16 item 6);
             // `action` too, a background action's or a control press's.
-            "origin" => {}
+            "origin" | "raises" => {}
             "foreground" => check(value.is_boolean(), "`foreground` is true or false")?,
             // A `foreground` name admitted while hidden when the app holds a
             // call, on iOS and Android (LLP 1133.033 D10).

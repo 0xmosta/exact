@@ -690,13 +690,12 @@ impl<D: DataSource> Runner<D> {
                 let args: Json = serde_json::from_str(&group).unwrap_or_default();
                 let mut body = json!({ "extension": extension, "release": name, "args": args });
                 if let Some(row) = registration {
-                    // A group is its registration's `id` and `keys`, which
-                    // another group may read still.
-                    let chord = |g: &String| {
+                    // Another reader group may still hold the same registration.
+                    let same = |g: &String| {
                         let g: Json = serde_json::from_str(g).unwrap_or_default();
-                        g["id"] == args["id"] && g["keys"] == args["keys"]
+                        self.same_registration(row, &g, &args)
                     };
-                    if current.iter().any(chord) {
+                    if current.iter().any(same) {
                         continue;
                     }
                     if bound {

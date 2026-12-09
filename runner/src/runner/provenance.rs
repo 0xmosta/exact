@@ -433,6 +433,12 @@ impl Cause {
         self.causes == Causes(Causes::bit(origin))
     }
 
+    /// Whether every contributor is the app's or the device's (LLP 1133.023 D7a).
+    pub(in crate::runner) fn only_app_or_device(self) -> bool {
+        let allowed = Causes::bit(CallOrigin::App) | Causes::bit(CallOrigin::Device);
+        self.causes.0 != 0 && self.causes.0 & !allowed == 0
+    }
+
     /// Whether every contributor traces to the boot, a named action or a
     /// person's marked act (LLP 1123 D6).
     pub(in crate::runner) fn independent(self) -> bool {
@@ -917,7 +923,14 @@ impl<D: DataSource> Runner<D> {
                     cause.independent = traced && !peer;
                 }
             }
-            cause.input = None;
+            let keep_input = !o.reasking
+                && o.current.is_some()
+                && self.has_listed_registrations()
+                && i < self.resources.len()
+                && self.is_listed_registration_source(self.plan.str(self.resource_row(i).source));
+            if !keep_input {
+                cause.input = None;
+            }
             // A commit with no cause of its own (a report's, a delivery's, a
             // topic's announcement) clears the lineage of what it asks
             // (LLP 1133.023 D7a).
@@ -1224,18 +1237,25 @@ impl<D: DataSource> Runner<D> {
     /// resource's ask is its readers' cause for the device's re-asks.
     pub(in crate::runner) fn note_asked(&mut self, target: Target, ticket: u64) {
         let cause = self.cause_for(target);
+        let stored = match target {
+            Target::Resource(_) => cause.without_input(),
+            Target::Mutation(_) | Target::Sent(..) => cause,
+        };
         let o = &mut self.origins.tables;
-        o.insert_ticket(ticket, cause);
+        o.insert_ticket(ticket, stored);
         if let Target::Resource(i) = target {
             o.remove_deferred(i);
-            o.insert_asked(i, cause.unowned());
+            o.insert_asked(i, stored.unowned());
             self.asked_now(i);
         }
     }
 
     /// Kept ask `ticket` for an at-once answer keeps the ask's unowned cause (LLP 1103 D5a).
     pub(in crate::runner) fn note_kept_asked(&mut self, i: usize, ticket: u64) {
-        let cause = self.cause_for(Target::Resource(i)).unowned();
+        let cause = self
+            .cause_for(Target::Resource(i))
+            .unowned()
+            .without_input();
         let o = &mut self.origins.tables;
         o.insert_ticket(ticket, cause);
         o.remove_deferred(i);

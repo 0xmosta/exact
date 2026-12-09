@@ -720,6 +720,16 @@ clone's Carbon registration. Still refused: helper daemons, jump lists
 can fade its window on a chord and restore it on `globalshortcutup`.
 The ruling admits release from Carbon and the desktop Linux GlobalShortcuts portal.
 Windows registers presses only.
+**Expanded (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel";
+panel 4–0 on the second pass; LLP 1133.025 D3a; built 2026-12-09, #1583).** The separate
+`device.global-pointer` grant admits listen-only outside pointer button presses and
+releases (`globalPointer`, `globalpointerdown`, `globalpointerup`) on macOS (AppKit
+global mouse monitor) and Windows (`WH_MOUSE_LL` on a dedicated thread, never swallowing).
+A press in the app's shown window or a registered `globalShortcut` press opens the
+registration (`origin: { input: ["window", "shortcut"] }`); each delivered edge carries
+`"pointer"` input evidence for 5,000 ms; leaving the last reader or resetting the runtime
+stops observation and drops unheard edges. Moves, wheel events and system-wide key
+observation remain out.
 **Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP 1133.025 D4, D6, D7, D14; #2660).**
 The *"Linux cells until a desktop host"* condition is met by the Wayland host (`host/linux/src/window.rs`).
 Admits Wayland status items (`-exact-menu="status"` via `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`

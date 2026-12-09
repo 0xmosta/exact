@@ -906,6 +906,9 @@ pub trait Modules<D: DataSource> {
         Vec::new()
     }
 
+    /// Release open `"raises"` registrations on bound routes as this runner ends.
+    fn release_dropped_registrations(&self, r: &mut Runner<D>) {}
+
     /// A refused commit's: the module readers as it found them.
     fn readers_restore(&self, r: &mut Runner<D>, saved: Readers) {}
 
