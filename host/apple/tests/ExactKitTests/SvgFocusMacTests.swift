@@ -157,7 +157,7 @@ final class SvgFocusMacTests: XCTestCase {
         p.onFocus = { events.append("F:\($0)") }
         p.onBlur = { events.append("B:\($0)") }
         p.onPress = { events.append("P:\($0)") }
-        p.onFocusEvent = { _, kind, name, _ in events.append("\(kind):\(name)") }
+        p.onFocusEvent = { _, kind, name, _, _ in events.append("\(kind):\(name)") }
 
         // Tab loop visits positive tabindex (104) first, then tree-order stops: before (2), tri-a (101), dyn (103), lbl (105), after (4).
         // tri-b (102, tabindex=-1) is skipped by Tab.

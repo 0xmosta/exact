@@ -142,7 +142,7 @@ final class SvgFocusIOSTests: XCTestCase {
         var events: [String] = []
         p.onFocus = { events.append("F:\($0)") }
         p.onBlur = { events.append("B:\($0)") }
-        p.onFocusEvent = { _, kind, name, _ in events.append("\(kind):\(name)") }
+        p.onFocusEvent = { _, kind, name, _, _ in events.append("\(kind):\(name)") }
 
         // Forward Tab visits: first-pos (104, tabindex=2), before (2), tri-a (101), dyn (103), lbl (105), after (4).
         // tri-b (102, tabindex=-1) is skipped.
