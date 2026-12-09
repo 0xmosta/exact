@@ -48,8 +48,9 @@ impl EditMenu {
 impl<D: DataSource> Presenter<D> {
     /// A secondary click's context menu on hosts without a native text-editing
     /// menu (Linux). Authored `contextmenu` handlers bubble with cancellation
-    /// and `stopPropagation`; if uncanceled, the nearest `contextPopover` opens
-    /// at `point`.
+    /// and `stopPropagation`; the nearest `contextPopover` opens at `point`
+    /// unless the node is inert, while `preventDefault()` suppresses only the
+    /// host's default menu.
     pub fn context_menu_at_point(&mut self, point: (f32, f32)) {
         if self.shape_surface_open() {
             return;
@@ -260,20 +261,25 @@ impl<D: DataSource> Presenter<D> {
                 break;
             }
         }
-        if prevented || self.top_inert(id) {
+        if self.top_inert(id) || self.host.route_visibility(id).1 {
             return false;
         }
         if let Some((invoker_key, name)) = popover {
             if let Some(invoker) = self.host.kernel().node_by_key(invoker_key) {
-                self.present(
-                    self.element(&name),
-                    &name,
-                    Some(invoker.id),
-                    Some(point),
-                    top::SurfaceOpen::Popover,
-                    now,
-                );
+                if !self.top_inert(invoker.id) && !self.host.route_visibility(invoker.id).1 {
+                    self.present(
+                        self.element(&name),
+                        &name,
+                        Some(invoker.id),
+                        Some(point),
+                        top::SurfaceOpen::Popover,
+                        now,
+                    );
+                }
             }
+            return false;
+        }
+        if prevented {
             return false;
         }
         self.input_live(key) && self.menu_field(id)
@@ -700,16 +706,75 @@ mod tests {
         assert!(p.surface().is_some());
         p.dismiss_surface(2.);
 
-        // preventDefault suppresses contextPopover.
+        // preventDefault hides only the host's default menu, so contextPopover still opens.
         let at = center(&mut p, "canceler");
         p.context_menu_at_point(at);
         assert_eq!(log_val(&p), "CPSXP");
+        assert!(p.surface().is_some());
+        p.dismiss_surface(3.);
         assert!(p.surface().is_none());
 
         // Disabled node stops the context-menu walk.
         let at = center(&mut p, "disabled");
         p.context_menu_at_point(at);
         assert_eq!(log_val(&p), "CPSXP");
+        assert!(p.surface().is_none());
+    }
+
+    #[test]
+    fn preventing_contextmenu_keeps_context_popover_unless_inert_and_hides_edit_menu() {
+        let source = r#"component App
+  state makeInert = false
+  state seen = 0
+  action prevent
+    seen = seen + 1
+    preventDefault()
+  action preventAndInert
+    seen = seen + 1
+    makeInert = true
+    preventDefault()
+  view
+    column width=300 height=240
+      box testId="live" width=120 height=40 contextmenu=prevent contextPopover="menu"
+      box testId="inert-box" inert=makeInert width=120 height=40 contextmenu=preventAndInert contextPopover="menu"
+      input testId="field" value="hello" width=120 height=40 contextmenu=prevent
+      column id="menu" popover="auto" role="menu"
+        button "Item" press=prevent
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (300., 240.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.serve_overlays();
+        p.frame();
+        let center = |p: &mut Presenter<()>, name: &str| {
+            let k = p.host.kernel();
+            let id = k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id;
+            let (x, y, w, h) = p.rect_of(id).unwrap();
+            (x + w / 2., y + h / 2.)
+        };
+
+        // Preventing contextmenu on a live node still opens its contextPopover.
+        let at = center(&mut p, "live");
+        assert!(p.edit_menu_at(at).is_none());
+        assert!(p.surface().is_some());
+        p.dismiss_surface(1.);
+        assert!(p.surface().is_none());
+
+        // Preventing contextmenu on a field with no contextPopover suppresses the host edit menu.
+        let at = center(&mut p, "field");
+        assert!(p.edit_menu_at(at).is_none());
+        assert!(p.surface().is_none());
+
+        // Making the node inert in contextmenu keeps its contextPopover shut.
+        let at = center(&mut p, "inert-box");
+        assert!(p.edit_menu_at(at).is_none());
         assert!(p.surface().is_none());
     }
 

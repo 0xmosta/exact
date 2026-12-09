@@ -117,7 +117,6 @@ impl<D: DataSource> Presenter<D> {
                 (toggled, replaced),
             );
         }
-        let point = point.or_else(|| self.popover_inset_point(target, modal));
         let shows =
             |parent: Option<ViewId>| !parent.is_some_and(|p| self.host.route_visibility(p).1);
         let refusal = match (pop, &plan) {

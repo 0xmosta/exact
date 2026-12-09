@@ -26,6 +26,7 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         painted: BTreeMap<ViewId, ModelScroll>,
     ) {
+        let mut any_moved = false;
         for (view, accepted) in painted {
             let Some(current) = self.pending_model_scroll(view) else {
                 continue;
@@ -71,6 +72,7 @@ impl<D: DataSource> Presenter<D> {
                 self.advance_pending_base(view, (after.0 - before.0, after.1 - before.1));
             }
             if moved {
+                any_moved = true;
                 self.publish_scroll_offset(view);
                 if view != PAGE {
                     self.collection.scroll_event(view, accepted.key, false);
@@ -80,6 +82,9 @@ impl<D: DataSource> Presenter<D> {
             if retire {
                 self.collection.cursors.remove(&view);
             }
+        }
+        if any_moved {
+            self.dirty |= self.scroll_timelines();
         }
         self.release_owed_scrolls();
         self.finish_collection_scroll_ends();
@@ -249,6 +254,33 @@ impl<D: DataSource> Presenter<D> {
             });
         cursor.bind(key, cursor.sequence);
         cursor.model_offset(key, to, true, Origin::Clamp, &mut input.clone());
+        self.dirty = true;
+    }
+
+    /// Stage an authored `scrollBy` destination against committed layout when a
+    /// display is attached so the next frame paints it and its acknowledgement
+    /// reconciles `self.page` / `self.scroll` without exceeding the displayed
+    /// picture's bounds.
+    pub(in crate::presenter) fn stage_scroll_by(
+        &mut self,
+        view: ViewId,
+        key: NodeKey,
+        from: (f32, f32),
+        target: (f32, f32),
+    ) {
+        let cursor = self
+            .collection
+            .cursors
+            .entry(view)
+            .or_insert_with(|| Cursor {
+                ordinary: true,
+                staging: true,
+                ..Cursor::default()
+            });
+        cursor.bind(key, cursor.sequence);
+        let mut acknowledged = from;
+        cursor.model_offset(key, target, true, Origin::App, &mut acknowledged);
+        self.scroll_end_requested(view, from, Completion::Instant);
         self.dirty = true;
     }
 

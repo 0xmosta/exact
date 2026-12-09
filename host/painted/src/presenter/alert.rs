@@ -300,7 +300,6 @@ impl<D: DataSource> Presenter<D> {
         }
         let anchor = invoker.and_then(|id| self.anchor_rect(id));
         let pointer = point;
-        let point = point.or_else(|| self.popover_inset_point(Some(key), modal));
         let pop_kind = (!modal).then(|| self.popover_kind(key)).flatten();
         debug_assert!(modal || pop_kind.is_some());
         let hint_anc = matches!(pop_kind, Some(PopoverKind::Hint | PopoverKind::Auto))
@@ -394,7 +393,7 @@ impl<D: DataSource> Presenter<D> {
             invoker: invoker_key,
             anchor,
             reading_anchor: false,
-            point: if form { None } else { point },
+            point: if form { None } else { pointer },
             serial,
             key,
             restore,
@@ -640,7 +639,7 @@ impl<D: DataSource> Presenter<D> {
             .iter()
             .enumerate()
             .map(|(u, a)| {
-                let tracks = !a.modal && (a.anchor_flip.is_some() || a.point.is_none());
+                let tracks = !a.modal && (a.anchor_flip.is_some() || self.alert_point(a).is_none());
                 let blocked = self
                     .invoker_id(a)
                     .filter(|_| tracks)
@@ -654,6 +653,15 @@ impl<D: DataSource> Presenter<D> {
                 self.host.log(e);
                 self.alert_close_key(key, self.host.now());
             }
+        }
+    }
+    /// Context-click point for `open`, or its current computed `left`/`top` inset point.
+    fn alert_point(&self, open: &Open) -> Option<(f32, f32)> {
+        if open.anchor_flip.is_some() {
+            None
+        } else {
+            open.point
+                .or_else(|| self.popover_inset_point(Some(open.key), open.modal))
         }
     }
     /// Whether an anchored card's source, if it named one, is still on the
@@ -684,6 +692,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let fresh = !self.display.attached() || self.display.submitting();
         let invoker = self.invoker_id(&self.alerts[idx]);
+        let current_point = self.alert_point(&self.alerts[idx]);
         let open = &mut self.alerts[idx];
         let follows = open.anchor_flip.is_some();
         if follows && !fresh && open.placed.is_some() {
@@ -691,7 +700,7 @@ impl<D: DataSource> Presenter<D> {
             return Ok(());
         }
         let mut source = initial_source;
-        let wants_anchor = !follows && open.point.is_none();
+        let wants_anchor = !follows && current_point.is_none();
         if let Some(invoker) =
             invoker.filter(|_| !blocked && !open.modal && (follows && fresh || wants_anchor))
         {
@@ -762,7 +771,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let anchor = self.alerts.iter().find(|a| a.key == key).and_then(|open| {
             open.anchor
-                .filter(|_| !modal && !follows && open.point.is_none())
+                .filter(|_| !modal && !follows && self.alert_point(open).is_none())
         });
         if !modal && !follows && (anchor.is_none() || !self.host.kernel().is_top_layer(id)) {
             self.host
@@ -888,7 +897,7 @@ impl<D: DataSource> Presenter<D> {
         let (serial, above_surface, open_point) = (
             open.serial,
             self.alert_stack(open) == Some(PopoverKind::Hint),
-            open.point,
+            self.alert_point(open),
         );
         let origin = if let Some(placed) = anchor_placed {
             let x = self

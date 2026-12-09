@@ -174,7 +174,7 @@ fn placement_table_matches_chromium() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    inset_point_is_read_before_pointer_cancel();
+    inset_point_recomputes_after_pointer_cancel();
     source_without_a_box_leaves_the_inset_auto();
 }
 
@@ -312,14 +312,15 @@ component App
     assert!(android.alerts.is_empty() && !android.surface_open());
 }
 
-/// The authored inset point and the source's box are read before a
-/// synchronous `pointercancel` handler runs, as `origin/main` reads them for
-/// a card's ordinary placement. An anchored card reads its source again at
-/// each layout, so a source that handler shows anchors it, on an attached
-/// display too. An open card lays out nothing on a frame where nothing changed.
+/// The source's box for an ordinary popover is read before a synchronous
+/// `pointercancel` handler runs, while authored `left`/`top` insets recompute
+/// from computed style while open (matching CSS and Chromium). An anchored card
+/// reads its source again at each layout, so a source that handler shows
+/// anchors it, on an attached display too. An open card lays out nothing on a
+/// frame where nothing changed.
 #[test]
 fn pointer_cancel_runs_before_an_anchored_card_reads_its_source() {
-    inset_point_is_read_before_pointer_cancel();
+    inset_point_recomputes_after_pointer_cancel();
     let source = |shown: bool, card: &str| {
         format!(
             r#"
@@ -374,7 +375,7 @@ component App
     }
 }
 
-fn inset_point_is_read_before_pointer_cancel() {
+fn inset_point_recomputes_after_pointer_cancel() {
     let source = r#"
 component App
   state x = 14
@@ -393,7 +394,7 @@ component App
     p.run_commands(|| ());
     p.frame();
     let got = p.rect_of(id(&p, "card"));
-    assert!(got.is_some_and(|r| r.0 == 14.), "{got:?}");
+    assert!(got.is_some_and(|r| r.0 == 90.), "{got:?}");
 }
 
 /// Under `flip-block` a card flips only where its margin box fits between

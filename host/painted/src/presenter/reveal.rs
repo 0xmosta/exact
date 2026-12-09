@@ -515,17 +515,51 @@ impl<D: DataSource> Presenter<D> {
         };
         if document {
             self.stop_glide(PAGE);
+            let (dx, dy) = (by(0), by(1));
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
             let (vw, vh) = self.display.viewport().unwrap_or(self.viewport);
             let doc = self.document();
-            let max = ((doc.0 - vw).max(0.0), (doc.1 - vh).max(0.0));
-            let (dx, dy) = (by(0), by(1));
-            let next = (
-                (self.page.0 + dx).clamp(0.0, max.0),
-                (self.page.1 + dy).clamp(0.0, max.1),
+            let shown_max = ((doc.0 - vw).max(0.0), (doc.1 - vh).max(0.0));
+            let live_doc = self.live_document();
+            let live_max = (
+                (live_doc.0 - self.viewport.0).max(0.0),
+                (live_doc.1 - self.viewport.1).max(0.0),
             );
-            let moved = self.anchor_input(PAGE, self.page, dy, next);
-            if next != self.page || moved.is_some_and(|dy| dy != 0.) {
-                self.set_scroll_offset(PAGE, self.page, next, Completion::Instant);
+            let pending_app = self
+                .pending_model_scroll(PAGE)
+                .filter(collection::ModelScroll::is_app);
+            let base = pending_app.map_or(self.page, |p| (p.left.unwrap_or(self.page.0), p.top));
+            let shown_next = (
+                (self.page.0 + dx).clamp(0.0, shown_max.0),
+                (self.page.1 + dy).clamp(0.0, shown_max.1),
+            );
+            let live_next = (
+                (base.0 + dx).clamp(0.0, live_max.0),
+                (base.1 + dy).clamp(0.0, live_max.1),
+            );
+            if self.display.attached()
+                && (pending_app.is_some()
+                    || (self.anchor_input_position(PAGE, self.page.1).is_none()
+                        && live_next != shown_next))
+            {
+                if live_next != base {
+                    self.stage_scroll_by(
+                        PAGE,
+                        exact_kernel::NodeKey {
+                            index: u32::MAX,
+                            generation: 0,
+                        },
+                        self.page,
+                        live_next,
+                    );
+                }
+                return;
+            }
+            let moved = self.anchor_input(PAGE, self.page, dy, shown_next);
+            if shown_next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                self.set_scroll_offset(PAGE, self.page, shown_next, Completion::Instant);
             }
             return;
         }
@@ -545,19 +579,17 @@ impl<D: DataSource> Presenter<D> {
             ));
             return;
         };
-        let id = node.id;
-        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
-            self.brush.scroll_bounds(
-                kernel,
-                self.host.content_region(),
-                &node,
-                collection_limits.get(&id).copied(),
-                &|id| self.host.presented(id),
-                self.host.transformed_presented(),
-            )
-        });
+        let (id, key) = (node.id, node.key);
+        let live_bounds = self.brush.scroll_bounds(
+            kernel,
+            self.host.content_region(),
+            &node,
+            collection_limits.get(&id).copied(),
+            &|id| self.host.presented(id),
+            self.host.transformed_presented(),
+        );
+        let shown_bounds = self.display.bounds(kernel, id).unwrap_or(live_bounds);
         let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
-        let (ox, oy) = bounds.axes;
         let dx = if self
             .brush
             .field_text
@@ -568,22 +600,55 @@ impl<D: DataSource> Presenter<D> {
         } else {
             by(1)
         };
+        let dy = by(2);
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let next = (
-            if scrolls(ox) {
-                (off.0 + dx).clamp(bounds.min.0, bounds.max.0)
+        let (sox, soy) = shown_bounds.axes;
+        let shown_next = (
+            if scrolls(sox) {
+                (off.0 + dx).clamp(shown_bounds.min.0, shown_bounds.max.0)
             } else {
                 off.0
             },
-            if scrolls(oy) {
-                (off.1 + by(2)).clamp(bounds.min.1, bounds.max.1)
+            if scrolls(soy) {
+                (off.1 + dy).clamp(shown_bounds.min.1, shown_bounds.max.1)
             } else {
                 off.1
             },
         );
-        let moved = self.anchor_input(id, off, if scrolls(oy) { by(2) } else { 0. }, next);
-        if next != off || moved.is_some_and(|dy| dy != 0.) {
-            self.set_scroll_offset(id, off, next, Completion::Instant);
+        let pending_app = self
+            .pending_model_scroll(id)
+            .filter(collection::ModelScroll::is_app);
+        let base = pending_app.map_or(off, |p| (p.left.unwrap_or(off.0), p.top));
+        let (lox, loy) = live_bounds.axes;
+        let live_next = (
+            if scrolls(lox) {
+                (base.0 + dx).clamp(live_bounds.min.0, live_bounds.max.0)
+            } else {
+                base.0
+            },
+            if scrolls(loy) {
+                (base.1 + dy).clamp(live_bounds.min.1, live_bounds.max.1)
+            } else {
+                base.1
+            },
+        );
+        if self.display.attached()
+            && (pending_app.is_some()
+                || (self.anchor_input_position(id, off.1).is_none() && live_next != shown_next))
+        {
+            if live_next != base {
+                self.stop_glide(id);
+                self.stage_scroll_by(id, key, off, live_next);
+            }
+            return;
+        }
+        let moved = self.anchor_input(id, off, if scrolls(soy) { dy } else { 0. }, shown_next);
+        if shown_next != off || moved.is_some_and(|dy| dy != 0.) {
+            self.stop_glide(id);
+            self.set_scroll_offset(id, off, shown_next, Completion::Instant);
         }
     }
 
@@ -678,7 +743,26 @@ impl<D: DataSource> Presenter<D> {
                 .map(|d| d.at_basis(&kernel.env_of(n.id), 0.0))
             })
             .unwrap_or([0.0; 4]);
-        let mut at = self.reveal_parent(id, geometry);
+        // Follow fixed containing blocks so viewport-fixed targets do not scroll
+        // ancestor scrollers or the document viewport (matching Chromium).
+        let next_containing =
+            |n: ViewId, node: &exact_kernel::NodeRef<'_>| match node.fixed_containing_block() {
+                Some(exact_kernel::FixedContainingBlock::Viewport) => (None, false),
+                Some(
+                    exact_kernel::FixedContainingBlock::Ancestor(cb)
+                    | exact_kernel::FixedContainingBlock::Block(cb),
+                ) => (Some(cb), true),
+                None => (self.reveal_parent(n, geometry), true),
+            };
+        let mut moves_with_page = true;
+        let mut at = match kernel.node(id) {
+            Some(node) => {
+                let (next, page_moves) = next_containing(id, &node);
+                moves_with_page = page_moves;
+                next
+            }
+            None => None,
+        };
         while let Some(a) = at {
             let Some(node) = kernel.node(a) else { break };
             let bounds = (geometry == Geometry::Presented)
@@ -718,7 +802,12 @@ impl<D: DataSource> Presenter<D> {
             if self.is_alert_root(a) {
                 break;
             }
-            at = self.reveal_parent(a, geometry);
+            let (next, page_moves) = next_containing(a, &node);
+            if !page_moves {
+                moves_with_page = false;
+                break;
+            }
+            at = next;
         }
         for (a, sx, sy, min, max, padding, borders) in scrollers {
             let (Some((target_map, target)), Some((port_map, port))) = (
@@ -799,9 +888,9 @@ impl<D: DataSource> Presenter<D> {
                 self.collection_scroll_input(a, off);
             }
         }
-        // The page under an open box does not move; the scrollers above
-        // still glide (below).
-        let page = (!self.alert_inert())
+        // The page under an open box or for a viewport-fixed target does not move;
+        // the scrollers above still glide (below).
+        let page = (!self.alert_inert() && moves_with_page)
             .then(|| self.reveal_rect(id, geometry))
             .flatten();
         if let Some(target) = page {
@@ -824,12 +913,14 @@ impl<D: DataSource> Presenter<D> {
             self.stop_glide(PAGE);
             if glide {
                 if next != self.page {
+                    self.retire_for_wheel(PAGE);
                     scrolled = true;
                     glides.push((PAGE, self.page, next));
                 }
             } else {
                 let moved = self.anchor_input(PAGE, self.page, dy, next);
                 if next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                    self.retire_for_wheel(PAGE);
                     scrolled = true;
                     self.page = next;
                     self.dirty = true;

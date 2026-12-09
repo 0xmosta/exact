@@ -1258,3 +1258,79 @@ component App
         assert_eq!((sample(x, 0.5), sample(y, 0.5)), (2., 0.25));
     }
 }
+
+#[test]
+fn resize_restates_viewport_translate_before_retiring_transform_drag() {
+    let source = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  action geometry(w: number, h: number, pw: number, ph: number)
+    let _ = w
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    let _ = x
+  view
+    box width="100%" height="100%"
+      box width=200 height=150 overflow="hidden"
+        box id="target" testId="target" width="100%" height="100%" box-sizing="border-box" translate="0 50vh" scale=1 transition="translate 1s linear"
+          if v.height < 600
+            box testId="handle" height=30 transformDragFor="target" transformgeometry=geometry transformrelease=release
+"#;
+    let boot = || {
+        let (h, error) = Host::boot(
+            &contract::compile(source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            400.,
+            200.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let handle = h.kernel().find_by_test_id("handle")[0];
+        let binding = h.transform_drag_binding(handle).unwrap();
+        let target = h.kernel().node_by_key(binding.target).unwrap().id;
+        assert_eq!(h.presented(target).translate, (0., 100.));
+        (h, binding, target)
+    };
+
+    // Held at (0, 300) — the exact new 50vh after resizing to 600 — cancelling
+    // must observe the restated target and leave no active transition.
+    let (mut h, binding, target) = boot();
+    let held = h.transform_drag_begin(binding, 0.).unwrap().unwrap();
+    assert!(h
+        .transform_drag_update(
+            held,
+            binding,
+            [Value::new(0., 300.), Value::new(1., 1.)],
+            0.
+        )
+        .unwrap());
+    assert_eq!(h.resize(400., 600.), None);
+    assert!(h.kernel().restated_is_empty());
+    assert!(!h.transform_hold_live(held, binding));
+    assert_eq!(h.presented(target).translate, (0., 300.));
+    assert!(
+        !h.engine
+            .is_active(motion_node(binding.target), Property::Translate),
+        "hold cancelled at restated target must not start a stale transition"
+    );
+
+    // Held at (0, 200), cancelling after resize must transition directly toward 300.
+    let (mut h, binding, target) = boot();
+    let held = h.transform_drag_begin(binding, 0.).unwrap().unwrap();
+    assert!(h
+        .transform_drag_update(
+            held,
+            binding,
+            [Value::new(0., 200.), Value::new(1., 1.)],
+            0.
+        )
+        .unwrap());
+    assert_eq!(h.resize(400., 600.), None);
+    assert!(!h.transform_hold_live(held, binding));
+    let _ = h.advance(500.);
+    assert!((h.presented(target).translate.1 - 250.).abs() < 1e-2);
+    let _ = h.advance(1000.);
+    assert_eq!(h.presented(target).translate, (0., 300.));
+}

@@ -543,10 +543,21 @@ impl<D: DataSource> Presenter<D> {
         layout
     }
 
+    /// Context-click point for `open`, or its current computed `left`/`top` inset point.
+    fn surface_point(&self, open: &Open) -> Option<(f32, f32)> {
+        open.point
+            .or_else(|| self.popover_inset_point(Some(open.key), open.modal))
+    }
+
     /// Where the open menu hangs, in the window's points: the point a
-    /// context menu was asked at, else its invoker's box as last painted.
+    /// context menu was asked at (or its current inset point), else its invoker's box as last painted.
     fn surface_anchor(&mut self) -> Rect4 {
-        let Some((invoker, point)) = self.top.open.as_ref().map(|o| (o.invoker, o.point)) else {
+        let Some((invoker, point)) = self
+            .top
+            .open
+            .as_ref()
+            .map(|o| (o.invoker, self.surface_point(o)))
+        else {
             return (0.0, 0.0, 0.0, 0.0);
         };
         let [px, py, ..] = self.chrome().frame;
@@ -785,7 +796,12 @@ impl<D: DataSource> Presenter<D> {
         let Some(row) = open.plan.rows().nth(index).filter(|r| r.enabled).cloned() else {
             return;
         };
-        let (invoker, point, menu, serial) = (open.invoker, open.point, open.key, open.serial);
+        let (invoker, point, menu, serial) = (
+            open.invoker,
+            self.surface_point(open),
+            open.key,
+            open.serial,
+        );
         let status = self.top.status.clone().filter(|_| open.detached);
         self.top.exited |= status.is_some() && row.node == EXIT;
         let key = self.host.kernel().node(row.node).map(|node| node.key);

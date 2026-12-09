@@ -506,6 +506,7 @@ impl<D: DataSource> Presenter<D> {
         self.restore_scroll_anchors();
         // An absolute destination supersedes the previous position's correction.
         self.cancel_anchor_correction(id);
+        self.retire_for_wheel(id);
         let result = self.scroll_to_completion(id, to, Completion::Instant, None);
         self.arm_scroll_anchors();
         result.map(|_| {
@@ -636,6 +637,7 @@ impl<D: DataSource> Presenter<D> {
         completion: Completion,
     ) {
         if id == PAGE {
+            self.retire_for_wheel(PAGE);
             self.page = next;
             self.publish_scroll_offset(PAGE);
         } else {

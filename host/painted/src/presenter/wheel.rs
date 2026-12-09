@@ -399,6 +399,7 @@ impl<D: DataSource> Presenter<D> {
         );
         let moved = self.anchor_input(PAGE, self.page, dy, next);
         if next != self.page || moved.is_some_and(|dy| dy != 0.) {
+            self.retire_for_wheel(PAGE);
             self.page = next;
             self.dirty = true;
             if let Some(error) = self.refresh_transform_geometry() {

@@ -1355,6 +1355,9 @@ impl<D: DataSource> Host<D> {
                 paint = true;
             }
         }
+        // Restate viewport-relative translations before retiring holds so a
+        // cancelled transform drag targets the new viewport basis, not the stale one.
+        self.restate_translation();
         self.retire_height_binding();
         self.retire_transform_binding();
         let seek = self.engine.advance(self.now_ms / 1000.0);

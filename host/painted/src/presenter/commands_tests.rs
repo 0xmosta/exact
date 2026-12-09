@@ -503,3 +503,138 @@ fn set_bounds_and_aspect_ratio_dispatch_validate_and_update_headless_viewport() 
     assert_eq!(hp.headless_aspect_ratio(), None);
     crate::desktop::clear_displays();
 }
+
+#[test]
+fn scroll_into_view_skips_page_alignment_for_viewport_fixed_targets() {
+    let app = r#"component App
+  action revealFixed
+    scrollIntoView("bar", block="start", behavior="instant")
+  action revealFixedChild
+    scrollIntoView("inner-item", block="start", behavior="instant")
+  action revealCbFixed
+    scrollIntoView("cb-fixed", block="start", behavior="instant")
+  view
+    column width=400
+      button "Fixed" press=revealFixed testId="go-fixed" height=30
+      button "Inner" press=revealFixedChild testId="go-inner" height=30
+      button "CB Fixed" press=revealCbFixed testId="go-cb" height=30
+      box id="bar" position="fixed" top=200 left=0 width=200 height=80 overflow-y="auto" testId="bar"
+        box height=150
+        box id="inner-item" height=40
+        box height=150
+      box height=700
+      box width=200 height=120 transform="translateX(0px)"
+        box id="cb-fixed" position="fixed" top=20 left=0 width=100 height=40
+      box height=800
+"#;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(app),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let _ = p.frame();
+    let bar = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("bar")[0]).unwrap().id
+    };
+
+    // Viewport-fixed target leaves self.page unchanged.
+    tap(&mut p, "go-fixed");
+    assert_eq!(p.page, (0., 0.));
+
+    // Descendant inside a scrollable viewport-fixed box scrolls that box only, not self.page.
+    tap(&mut p, "go-inner");
+    assert_eq!(p.page, (0., 0.));
+    assert_eq!(p.scroll_of(bar).1, 150.);
+
+    // Fixed element inside a transformed containing block still moves with the document.
+    tap(&mut p, "go-cb");
+    assert!(
+        p.page.1 > 0.,
+        "fixed box with transformed containing block must align the page"
+    );
+}
+
+#[test]
+fn scroll_by_stages_against_committed_layout_when_content_grows_on_attached_display() {
+    let app = r#"component App
+  state tall = false
+  state wide = false
+  action growPageAndScroll
+    tall = true
+    wide = true
+    scrollBy(120, 220)
+    scrollBy(30, 80)
+  action growBoxAndScroll
+    tall = true
+    wide = true
+    scrollBy("port", 90, 260)
+    scrollBy("port", 10, 40)
+  view
+    column width=(wide ? 800 : 400)
+      button "Page" press=growPageAndScroll testId="grow-page" height=30
+      button "Box" press=growBoxAndScroll testId="grow-box" height=30
+      scroll id="port" testId="port" width=200 height=100 overflow-x="auto" overflow-y="auto"
+        box width=(wide ? 500 : 180) height=(tall ? 700 : 80)
+      box height=(tall ? 1400 : 200)
+"#;
+    // Document form: short page grows and calls scrollBy twice in the same commit.
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(app),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let first = p.display_frame().unwrap();
+    assert!(p.display_complete(&first));
+    assert_eq!(p.page, (0., 0.));
+    tap(&mut p, "grow-page");
+    assert_eq!(
+        p.page,
+        (0., 0.),
+        "displayed picture keeps its own page offset until ACK"
+    );
+    assert_eq!(p.model_page(), (150., 300.));
+    let next = p.display_frame().unwrap();
+    assert!(p.display_complete(&next));
+    assert_eq!(p.page, (150., 300.));
+    assert_eq!(p.boxes_page, (150., 300.));
+
+    // Element form: short scroller grows and calls scrollBy twice in the same commit.
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(app),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let port = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("port")[0]).unwrap().id
+    };
+    let first = p.display_frame().unwrap();
+    assert!(p.display_complete(&first));
+    assert_eq!(p.scroll_of(port), (0., 0.));
+    tap(&mut p, "grow-box");
+    assert_eq!(
+        p.scroll_of(port),
+        (0., 0.),
+        "displayed picture keeps its own scroller offset until ACK"
+    );
+    assert_eq!(p.collection_paint_scroll().unwrap()[&port], (100., 300.));
+    let next = p.display_frame().unwrap();
+    assert!(p.display_complete(&next));
+    assert_eq!(p.scroll_of(port), (100., 300.));
+}

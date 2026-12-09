@@ -3,7 +3,7 @@ use super::*;
 impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn model_page(&self) -> (f32, f32) {
         self.pending_model_scroll(PAGE)
-            .map_or(self.page, |p| (self.page.0, p.top))
+            .map_or(self.page, |p| (p.left.unwrap_or(self.page.0), p.top))
     }
 
     pub(in crate::presenter) fn arm_scroll_anchors(&mut self) {

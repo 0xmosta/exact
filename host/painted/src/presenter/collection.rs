@@ -48,6 +48,10 @@ impl ModelScroll {
         (self.key, self.sequence, self.top, self.left)
             == (other.key, other.sequence, other.top, other.left)
     }
+
+    pub(in crate::presenter) fn is_app(&self) -> bool {
+        self.origin == Origin::App
+    }
 }
 
 #[derive(Default)]
@@ -728,7 +732,13 @@ impl<D: DataSource> Presenter<D> {
         self.collection.cursors.retain(|view, cursor| {
             !cursor.ordinary
                 || live.contains(view)
-                || (cursor.anchored && (*view == PAGE || self.host.kernel().node(*view).is_some()))
+                || ((cursor.anchored || cursor.staging)
+                    && (*view == PAGE
+                        || self
+                            .host
+                            .kernel()
+                            .node(*view)
+                            .is_some_and(|n| cursor.key == Some(n.key))))
         });
     }
 
@@ -758,6 +768,9 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn collection_paint_scroll(&self) -> Option<BTreeMap<ViewId, (f32, f32)>> {
         let mut next = None;
         for &view in self.collection.cursors.keys() {
+            if view == PAGE {
+                continue;
+            }
             if let Some(pending) = self.pending_model_scroll(view) {
                 let offset = next
                     .get_or_insert_with(|| self.scroll.clone())
