@@ -1392,7 +1392,7 @@ export function applyBatch(batch) {
     clocks.before?.();
     const timers = link ? navigation.withLink(link, () => apply(batch)) : apply(batch);
     letGo();
-    refitTexts();
+    refitTexts(true);
     playSymbolEffects();
     if (host.wakeLock) {
       holdWake();

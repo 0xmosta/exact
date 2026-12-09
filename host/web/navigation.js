@@ -17,7 +17,7 @@ export { environment, resolveShortcuts, shortcutKeyboard, formatShortcut, launch
 export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers, moveDialogExitLast } from "./navigation/popover.js";
 export { appendExit, dismissalLeaves } from "./navigation/dismissal.js";
 export { containsFixed, drawnBox, knowsPopoverOpen, openPopover, topLayer, withOpenPopovers } from "./navigation/facts.js";
-export { appRootFontSize, readRootFontSize, fitText, noteFit, refitTexts, installFits } from "./navigation/type.js";
+export { appRootFontSize, readRootFontSize, fitText, noteFit, refitTexts, flushFits, installFits } from "./navigation/type.js";
 export { noteSymbolEffect, playSymbolEffects, installSymbolEffects } from "./navigation/symbol.js";
 export { storeInPage, pageStore } from "./navigation/store.js";
 export { suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, valuedControl, settleValue, typedControl, textField, sourceField, editMenu, fieldSelection, settleRadios, fieldText, replaceFieldText, setFieldSelection, setFieldRangeText, controlEvent, compositionSession } from "./navigation/controls.js";

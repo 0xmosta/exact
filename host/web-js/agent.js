@@ -469,6 +469,7 @@ export function install(exact, { passive = false } = {}) {
         return { nodes, roots, ...tags(), ...(req.plan && exact.plan ? { planDigest: exact.plan } : {}) };
       }
       case 'layout': {
+        globalThis.exact?.flushFits?.();
         // `picture`: the boxes where a screenshot shows them, a transition under way held at its end (`compare`).
         if (req.picture) { seek(false); anim.hold(); }
         if (req.targets !== undefined) {

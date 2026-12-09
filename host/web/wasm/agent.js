@@ -489,6 +489,7 @@ function agentReply(request) {
         return st;
       }
       case "layout": {
+        globalThis.exact?.flushFits?.();
         if (request.targets !== undefined) {
           const treeReply = tree({ op: "tree" });
           if (treeReply.error) {
