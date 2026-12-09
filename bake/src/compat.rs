@@ -1360,7 +1360,7 @@ fn toolchain() -> Option<String> {
 
 /// Every file under `root` as `(relative, path)` pairs with `/`-joined
 /// relative names, skipping a `target` directory (a crate built in place), dot
-/// files and `lock`.
+/// files, nested packages (`Cargo.toml`, matching `cargo package`), and `lock`.
 fn walk(
     root: &Path,
     dir: &Path,
@@ -1378,7 +1378,9 @@ fn walk(
         let skipped = name == "Cargo.lock"
             && lock.is_some_and(|lock| path.canonicalize().is_ok_and(|at| at == lock));
         if path.is_dir() {
-            walk(root, &path, lock, out)?;
+            if !path.join("Cargo.toml").is_file() {
+                walk(root, &path, lock, out)?;
+            }
         } else if !skipped {
             out.push((canonical_relative(root, &path)?, path));
         }

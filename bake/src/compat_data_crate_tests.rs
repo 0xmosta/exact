@@ -223,3 +223,72 @@ fn tree_identity_uses_slash_joined_utf8_byte_order() {
     assert_eq!(compat_tree, expected);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Nested Cargo packages inside a path crate's directory (such as sibling
+/// workspace members under a root package) are omitted from that crate's own
+/// `tree_identity`, matching `cargo package`: editing an unrelated nested
+/// member leaves the id unchanged, while editing a nested member that is a
+/// declared path dependency moves the id through `dataCrate.crates`.
+#[test]
+fn nested_packages_are_excluded_from_path_crate_digest() {
+    let dir = app("nested-packages");
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"data\", \"root\", \"root/unrelated\", \"root/used\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    krate(
+        &dir.join("data"),
+        "app-data",
+        "[dependencies]\nroot-pkg = { path = \"../root\" }\n",
+    );
+    krate(
+        &dir.join("root"),
+        "root-pkg",
+        "[dependencies]\nused = { path = \"used\" }\n",
+    );
+    std::fs::create_dir_all(dir.join("root/src/extra")).unwrap();
+    std::fs::write(dir.join("root/src/extra/mod.rs"), "pub const E: u8 = 1;\n").unwrap();
+    krate(&dir.join("root/unrelated"), "unrelated", "");
+    krate(&dir.join("root/used"), "used", "");
+
+    let (_, files) = super::super::tree_identity(&dir.join("root"), None).unwrap();
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Cargo.toml", "src/extra/mod.rs", "src/lib.rs"]);
+
+    let first = id(&dir, "ios");
+    let first_crates = inputs(&dir)["dataCrate"]["crates"].clone();
+    assert!(first_crates.get("unrelated").is_none());
+    assert!(first_crates.get("used").is_some());
+
+    std::fs::write(
+        dir.join("root/unrelated/src/lib.rs"),
+        "pub const A: u8 = 2;\n",
+    )
+    .unwrap();
+    assert_eq!(
+        first,
+        id(&dir, "ios"),
+        "editing an unrelated nested package must not move the id"
+    );
+
+    std::fs::write(dir.join("root/used/src/lib.rs"), "pub const A: u8 = 2;\n").unwrap();
+    let after_used = id(&dir, "ios");
+    assert_ne!(
+        first, after_used,
+        "editing a nested package that is a path dependency moves the id"
+    );
+    assert_eq!(
+        first_crates["root-pkg"],
+        inputs(&dir)["dataCrate"]["crates"]["root-pkg"],
+        "the parent crate's own tree digest stays unchanged"
+    );
+
+    std::fs::write(dir.join("root/src/extra/mod.rs"), "pub const E: u8 = 2;\n").unwrap();
+    assert_ne!(
+        after_used,
+        id(&dir, "ios"),
+        "editing a regular subdirectory of the crate moves the id"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
