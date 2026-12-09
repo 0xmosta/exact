@@ -1134,3 +1134,103 @@ fn letter_spacing_takes_normal_as_no_added_space() {
             .is_err());
     }
 }
+
+#[test]
+fn uses_env_and_reads_viewport_change_cover_relative_viewport_rows() {
+    for (row, text) in [
+        (StyleId::FontSize, "5vh"),
+        (StyleId::LineHeight, "5vh"),
+        (StyleId::BorderWidthTop, "1vw"),
+        (StyleId::OutlineWidth, "2vmin"),
+        (StyleId::FontSize, "calc(10px + 2vh)"),
+    ] {
+        let mut s = StyleProps::default();
+        s.set_dynamic(row, &StyleValue::Text(text.into())).unwrap();
+        assert!(uses_env(&s), "{row:?}={text} should report uses_env");
+    }
+    for (row, text) in [
+        (StyleId::FontSize, "1.5rem"),
+        (StyleId::FontSize, "2em"),
+        (StyleId::FontSize, "5cqw"),
+        (StyleId::FontSize, "calc(10px + 1rem)"),
+    ] {
+        let mut s = StyleProps::default();
+        s.set_dynamic(row, &StyleValue::Text(text.into())).unwrap();
+        assert!(!uses_env(&s), "{row:?}={text} should not report uses_env");
+    }
+    let mut tr = StyleProps::default();
+    tr.set_viewport_translate(
+        StyleId::Translate,
+        [
+            crate::style::relative::TranslateLength::Points(0.0),
+            crate::style::relative::TranslateLength::Viewport(crate::ViewportUnit::Vh, 50.0),
+        ],
+    )
+    .unwrap();
+    assert!(!uses_env(&tr), "translate is tracked separately from env");
+
+    let mut k = crate::Kernel::with_monospace();
+    let mut font_vh = StyleProps::default();
+    font_vh
+        .set_dynamic(StyleId::FontSize, &StyleValue::Text("5vh".into()))
+        .unwrap();
+    let mut width_vw = StyleProps::default();
+    width_vw
+        .set_dynamic(StyleId::Width, &StyleValue::Text("50vw".into()))
+        .unwrap();
+    let ops = [
+        crate::Op::CreateView {
+            id: 1,
+            node_type: crate::NodeType::View,
+        },
+        crate::Op::CreateView {
+            id: 2,
+            node_type: crate::NodeType::Text,
+        },
+        crate::Op::SetStyle {
+            id: 2,
+            patch: Box::new(font_vh),
+        },
+        crate::Op::CreateView {
+            id: 3,
+            node_type: crate::NodeType::View,
+        },
+        crate::Op::SetStyle {
+            id: 3,
+            patch: Box::new(width_vw),
+        },
+        crate::Op::SetChildren {
+            id: 1,
+            children: vec![2, 3],
+        },
+        crate::Op::AttachRoot { id: 1 },
+    ];
+    k.apply(0, 1, &ops).unwrap();
+    let _ = k
+        .compute_layout(1, crate::Offer::definite(400.0, 200.0))
+        .unwrap();
+    assert_eq!(k.node(2).unwrap().style.font_size, 10.0);
+
+    let taller = k.env().with_screen(Some((400.0, 600.0)));
+    assert!(k.reads_viewport_change(&taller));
+    assert!(k.set_env(taller).unwrap());
+    assert_eq!(k.node(2).unwrap().style.font_size, 30.0);
+
+    // Removing the `5vh` node leaves only `50vw`: height-only changes do not move it.
+    k.apply(
+        1,
+        2,
+        &[
+            crate::Op::SetChildren {
+                id: 1,
+                children: vec![3],
+            },
+            crate::Op::DestroyView { id: 2 },
+        ],
+    )
+    .unwrap();
+    let taller_only = k.env().with_screen(Some((400.0, 800.0)));
+    assert!(!k.reads_viewport_change(&taller_only));
+    let wider = k.env().with_screen(Some((500.0, 600.0)));
+    assert!(k.reads_viewport_change(&wider));
+}

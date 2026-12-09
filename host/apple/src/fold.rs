@@ -107,6 +107,7 @@ impl<D: DataSource> Host<D> {
     }
 
     pub(super) fn set_environment(&mut self, env: Env) -> String {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         let previous = self.runner.kernel().env();
         let mut batch = Batch::new();
         let changed = self.environment_into(env, None, &[], &mut batch);
@@ -134,13 +135,40 @@ impl<D: DataSource> Host<D> {
                 }
                 Ok(None) => {}
             }
-            if changed == Ok(true) {
+            if changed == Ok(true) || self.env_invalidated_pending_region(&previous) {
                 error = self.layout(&mut batch).err();
             }
         } else {
             batch.refused = true;
         }
         self.finish(batch, error)
+    }
+
+    /// Whether an environment or segment change invalidated a pending content
+    /// region so layout must re-enter to issue a replacement request.
+    fn env_invalidated_pending_region(&self, previous: &Env) -> bool {
+        self.runner.kernel().env() != *previous
+            && (self.pending_region_request().is_some()
+                || (self.native_mode() && !self.native_current()))
+    }
+
+    /// Mark a native content region dirty when an environment or segment change
+    /// restyled a captured node whose update was suppressed while protected.
+    fn mark_native_env_dirty(&mut self) {
+        if !self.native_mode() {
+            return;
+        }
+        let dirty = self.preorder().into_iter().any(|id| {
+            self.native_captured_id(id)
+                && self
+                    .runner
+                    .kernel()
+                    .node(id)
+                    .is_some_and(|n| exact_kernel::uses_env(n.style))
+        });
+        if dirty {
+            self.native_moved();
+        }
     }
 
     /// Restore a refused environment while keeping any operations already
@@ -151,6 +179,7 @@ impl<D: DataSource> Host<D> {
         mut error: String,
         previous: Option<Env>,
     ) -> String {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         if let Some(env) = previous {
             let kernel = self.runner.kernel_mut();
             let _ = kernel.set_env(env.clone());
@@ -276,6 +305,7 @@ impl<D: DataSource> Host<D> {
             self.presence.unauthored = true;
             self.height_targets_dirty = true;
             let _ = self.runner.kernel_mut().take_restated_styles();
+            self.mark_native_env_dirty();
             let held: super::IdMap<_, _> = held_press.iter().copied().collect();
             for id in self.preorder() {
                 if let Some(&prev) = held.get(&id) {
@@ -417,6 +447,9 @@ impl<D: DataSource> Host<D> {
         if !env.is_finite() {
             return (self.refuse_call("view: invalid environment".into()), false);
         }
+        if now_ms.is_some_and(|now| !now.is_finite()) {
+            return (self.refuse_call("NonFiniteClock".into()), false);
+        }
         if size.is_some() || keyboard.is_some() {
             let now = self.runner.viewport();
             let (width, height) =
@@ -460,13 +493,15 @@ impl<D: DataSource> Host<D> {
         };
         // A window that widens beside a page that keeps its width is a resize to
         // what reads the width: due timers see the old one, and motion snaps. A
-        // new screen that moves a retained viewport-relative translate's basis
-        // restates it from the call's sample (LLP 1008 §1): due timers run before it too
+        // new screen that moves a viewport length's basis (including a retained
+        // viewport-relative translate) runs from the call's sample (LLP 1008 §1):
+        // due timers run before it too.
         let told = screen.map(|s| f64::from(s.map_or(self.viewport.0, |(w, _)| w)));
         let widens = size.is_none() && told.is_some_and(|w| w != self.runner.viewport().width);
         let restates = self.runner.kernel().restates_viewport_translate(&env);
+        let moves_viewport = size.is_none() && self.runner.kernel().reads_viewport_change(&env);
         self.presence.snap |= widens;
-        let (mut batch, error) = if size.is_some() || widens || restates {
+        let (mut batch, error) = if size.is_some() || widens || restates || moves_viewport {
             if let Some(now) = now_ms {
                 self.now_ms = now.max(self.now_ms);
             }
@@ -502,6 +537,10 @@ impl<D: DataSource> Host<D> {
                 self.geometry_refused(batch, join_error(error, env_error), Some(previous)),
                 false,
             );
+        }
+        let region_owed = self.env_invalidated_pending_region(&previous);
+        if region_owed {
+            self.layout_owed = true;
         }
         match size {
             Some(size) => self.resize_inner(
@@ -555,8 +594,12 @@ impl<D: DataSource> Host<D> {
                     }
                     Ok(None) => {}
                 }
-                if changed != Ok(true) && blocks.is_empty() && !owed && !fitted {
+                if changed != Ok(true) && blocks.is_empty() && !owed && !fitted && !region_owed {
                     return (self.finish(batch, error), true);
+                }
+                if widens || moves_viewport {
+                    let seek = self.engine.advance(self.engine_time(self.now_ms));
+                    debug_assert!(seek.is_ok(), "the clock never runs backwards here");
                 }
                 let laid_out = self.layout(&mut batch).err();
                 if let Some(canvas) = self.turn.canvas {
@@ -588,6 +631,7 @@ impl<D: DataSource> Host<D> {
                 Some(format!("segments: {cols}x{rows} is past the kernel's grid")),
             );
         };
+        let previous = self.runner.kernel().env();
         let mut batch = Batch::new();
         let restyled = match self.runner.kernel_mut().set_segments(c, r, rects) {
             Ok(changed) => changed,
@@ -596,11 +640,13 @@ impl<D: DataSource> Host<D> {
         if restyled {
             self.presence.unauthored = true;
             self.height_targets_dirty = true;
+            self.mark_native_env_dirty();
             for id in self.preorder() {
                 self.update(id, &mut batch);
             }
             self.emit_paragraphs(&mut batch);
         }
+        let region_owed = self.env_invalidated_pending_region(&previous);
         let fold = exact_runner::Fold {
             posture: exact_runner::Posture::from_bits(posture),
             cols,
@@ -615,7 +661,7 @@ impl<D: DataSource> Host<D> {
                 None,
                 batch,
             ),
-            Ok(None) if restyled => {
+            Ok(None) if restyled || region_owed => {
                 let error = self.layout(&mut batch).err();
                 self.finish(batch, error)
             }

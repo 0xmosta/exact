@@ -916,16 +916,13 @@ impl<D: DataSource> Host<D> {
                     .engine
                     .value(motion_node(node.header.key), property)
                     .unwrap_or(target);
-                staged.present(
-                    node.header.id,
-                    property.name(),
-                    value.x,
-                    if property == Property::Translate {
-                        value.y
-                    } else {
-                        0.0
-                    },
-                );
+                let values = match property {
+                    Property::Translate | Property::Rotate | Property::Scale => {
+                        [value.x, value.y, value.z, value.w]
+                    }
+                    _ => [value.x, 0.0, 0.0, 0.0],
+                };
+                super::presence::emit_present_op(&mut staged, node.header.id, property, values);
             }
         }
         // The global collection op contains outside live rows plus this exact B.

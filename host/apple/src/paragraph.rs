@@ -911,6 +911,9 @@ impl<D: DataSource> Host<D> {
     /// mirror's, and still paints its exit's colours (LLP 1063). When the
     /// motion ends the rows show again, re-sent the same way.
     pub(super) fn present_colors(&mut self, view: ViewId, batch: &mut Batch, inherits: bool) {
+        if self.native_protected_id(view) && !self.native_current() {
+            return;
+        }
         let kernel = self.runner.kernel();
         let Some(node) = kernel.node(view) else {
             return self.restyle_leaving(view, batch);
@@ -944,6 +947,9 @@ impl<D: DataSource> Host<D> {
             }
         }
         for (run, owner) in runs {
+            if self.native_protected_id(owner) && !self.native_current() {
+                continue;
+            }
             let before = match color {
                 Some(c) => self.paint.runs.insert(run, c),
                 None => self.paint.runs.remove(&run),
@@ -963,6 +969,9 @@ impl<D: DataSource> Host<D> {
     /// A box whose presented `visibility` moved (or settled back to its row):
     /// restyle the box and every descendant inheriting its `visibility`.
     pub(super) fn present_visibility(&mut self, view: ViewId, batch: &mut Batch) {
+        if self.native_protected_id(view) && !self.native_current() {
+            return;
+        }
         let kernel = self.runner.kernel();
         let Some(node) = kernel.node(view) else {
             return self.restyle_leaving(view, batch);
@@ -1002,6 +1011,9 @@ impl<D: DataSource> Host<D> {
             stack.extend(c.children());
         }
         for (run, owner, next) in dirty_runs {
+            if self.native_protected_id(owner) && !self.native_current() {
+                continue;
+            }
             let before = match next {
                 Some(v) => self.paint.run_visibilities.insert(run, v),
                 None => self.paint.run_visibilities.remove(&run),
@@ -1011,7 +1023,9 @@ impl<D: DataSource> Host<D> {
             }
         }
         for owner in dirty_owners {
-            self.dirty_paragraphs.insert(owner);
+            if !self.native_protected_id(owner) || self.native_current() {
+                self.dirty_paragraphs.insert(owner);
+            }
         }
         for (id, style) in restyled {
             self.restyle_painted(id, style, batch);
@@ -1043,6 +1057,9 @@ impl<D: DataSource> Host<D> {
     /// `style` to a view's presenter where it differs from what it shows; an
     /// `svg` scene paints its own.
     pub(super) fn restyle_painted(&mut self, id: ViewId, style: String, batch: &mut Batch) {
+        if self.native_protected_id(id) && !self.native_current() {
+            return;
+        }
         if self.svg.touch(self.runner.kernel(), id) {
             return;
         }

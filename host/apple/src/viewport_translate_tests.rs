@@ -101,7 +101,15 @@ fn looks(h: &Host<NoData>, b: &str, n: &str) -> (Vec<String>, Json) {
     let f = |o: &Json| o["id"] == v && ks.iter().any(|k| o["op"] == *k);
     let mut seen = Vec::from_iter(ops(b).into_iter().filter(f).map(|o| o.to_string()));
     seen.sort();
-    (seen, parse(&h.mirror[&v].style))
+    let mirror = h.mirror.get(&v).map(|m| m.style.as_ref()).unwrap_or("");
+    (
+        seen,
+        if mirror.is_empty() {
+            Json::Null
+        } else {
+            parse(mirror)
+        },
+    )
 }
 fn tr_y(h: &Host<NoData>, v: u32, tgt: bool) -> f64 {
     let k = motion_node(h.runner.kernel().node(v).unwrap().key);

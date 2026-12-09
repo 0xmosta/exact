@@ -233,6 +233,7 @@ impl<D: DataSource> Host<D> {
     /// Observe the viewport at the host's time, laying out due timer commits
     /// before resize notifications choose their depth threshold.
     pub fn resize_at(&mut self, width: f32, height: f32, now_ms: f64) -> String {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         let candidate = exact_runner::Viewport {
             width: f64::from(width),
             height: f64::from(height),
@@ -241,7 +242,9 @@ impl<D: DataSource> Host<D> {
         if let Err(e) = candidate.validate() {
             return self.refuse_call(format!("viewport: {e:?}"));
         }
-        self.now_ms = now_ms.max(self.now_ms);
+        if let Err(batch) = self.advance_clock(now_ms) {
+            return batch;
+        }
         let (batch, error) = self.settle_resize_clock(Batch::new(), None);
         self.resize_inner((width, height), None, None, true, batch, error, None)
             .0

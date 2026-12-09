@@ -444,6 +444,7 @@ impl<D: DataSource> Host<D> {
 
     /// Persist, then the presentation after every commit in the batch.
     pub(super) fn commit_finish(&mut self, mut batch: Batch, error: Option<String>) -> String {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         self.persist();
         self.emit_language(&mut batch);
         if let Some(drag) = self.turn.drag {
@@ -462,6 +463,7 @@ impl<D: DataSource> Host<D> {
         error: Option<String>,
         error_prefix: Option<&str>,
     ) -> (String, bool) {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         self.persist();
         self.emit_language(&mut batch);
         if let Some(drag) = self.turn.drag {

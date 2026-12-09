@@ -427,6 +427,7 @@ impl<D: DataSource> Host<D> {
     /// motion rows are never in the style dictionary. A list row's views were
     /// four identity ops each, about half of what a fill batch carried.
     pub(super) fn present(&mut self, batch: &mut Batch, boot: bool) {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         debug_assert!(self.runner.kernel().restated_is_empty());
         debug_assert_eq!(boot, !self.presence.boot_presented);
         self.presence.boot_presented = true;
@@ -572,15 +573,26 @@ impl<D: DataSource> Host<D> {
         if self.native_protected_id(view) && !self.native_current() {
             return;
         }
-        if matches!(property, Property::Layout | Property::Rotate) {
-            batch.present4(view, property.name(), values);
-        } else if property == Property::Translate && (values[2] != 0.0 || values[3] != 0.0) {
-            // Its percentages ride as `w` and `h`; the presenter
-            // resolves them against the box (chess diary #4).
-            batch.present4(view, "translate", values);
-        } else {
-            batch.present(view, property.name(), values[0], values[1]);
-        }
+        emit_present_op(batch, view, property, values);
+    }
+}
+
+/// Emit one motion `present` op, keeping four-component `layout`, `rotate`, and
+/// percentage-bearing `translate` values.
+pub(super) fn emit_present_op(
+    batch: &mut Batch,
+    view: ViewId,
+    property: Property,
+    values: [f64; 4],
+) {
+    if matches!(property, Property::Layout | Property::Rotate) {
+        batch.present4(view, property.name(), values);
+    } else if property == Property::Translate && (values[2] != 0.0 || values[3] != 0.0) {
+        // Its percentages ride as `w` and `h`; the presenter
+        // resolves them against the box (chess diary #4).
+        batch.present4(view, "translate", values);
+    } else {
+        batch.present(view, property.name(), values[0], values[1]);
     }
 }
 

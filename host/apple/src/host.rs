@@ -52,6 +52,9 @@ pub use content_region_host::LinkedRegions;
 mod control_text_tests;
 #[path = "covers.rs"]
 mod covers;
+#[cfg(test)]
+#[path = "env_roles_tests.rs"]
+mod env_roles_tests;
 #[path = "first_frame.rs"]
 mod first_frame;
 #[cfg(test)]
@@ -1180,9 +1183,12 @@ impl<D: DataSource> Host<D> {
         {
             self.last_event = Some(event.clone());
         }
-        self.now_ms = now_ms.max(self.now_ms);
+        let now = match self.advance_clock(now_ms) {
+            Ok(now) => now,
+            Err(batch) => return batch,
+        };
         let is_cancel = matches!(event.bare(), Event::Cancel);
-        let a = self.runner.dispatch_at(view, event, self.now_ms);
+        let a = self.runner.dispatch_at(view, event, now);
         let strip_prevent = is_cancel && self.runner.take_arrival_prevented() != Some(true);
         let error = a.error.map(|e| format!("{e:?}"));
         let mut out = self.in_inert_entry(|h| h.commit_event(&a.receipts, error, strip_prevent));
@@ -1190,57 +1196,6 @@ impl<D: DataSource> Host<D> {
             crate::batch::mark_needs_apply(&mut out);
         }
         out
-    }
-
-    /// The platform's own Back from visit `id` (LLP 1115 D5), at `now_ms`.
-    pub fn host_back(&mut self, id: u64, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_back(id))
-    }
-
-    /// Return to the visit selected in the platform's Back-history menu.
-    pub fn host_back_to(&mut self, source: u64, destination: u64, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_back_to(source, destination))
-    }
-
-    /// Make `location` a rooted window's only visit (LLP 1030.004 D2).
-    pub fn host_root(&mut self, location: &str, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_root(location))
-    }
-
-    /// Follow a declared route without an authored navigate handler.
-    pub fn host_go(&mut self, location: &str, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_go(location, None))
-    }
-
-    /// Native Forward through the root's handler or the runner's own `go`.
-    pub fn host_forward(&mut self, root: ViewId, now_ms: f64) -> String {
-        self.now_ms = now_ms.max(self.now_ms);
-        let a = self.runner.host_navigation_at(
-            exact_runner::runner::NativeNavigation::Forward(root),
-            self.now_ms,
-        );
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
-    }
-
-    /// Advance the clock to `now_ms` and run `navigate` on the runner, as one
-    /// batch.
-    pub(crate) fn own_navigation(
-        &mut self,
-        now_ms: f64,
-        navigate: impl FnOnce(&mut Runner<D>) -> Result<Option<CommitReceipt>, RunnerError>,
-    ) -> String {
-        let mut a = self.runner.advance_timed(now_ms.max(self.now_ms));
-        self.now_ms = a.now_ms.max(self.now_ms);
-        if a.error.is_none() {
-            match navigate(&mut self.runner) {
-                Ok(receipt) => a.receipts.extend(receipt.map(|receipt| Timed {
-                    at_ms: self.now_ms,
-                    receipt,
-                })),
-                Err(e) => a.error = Some(e),
-            }
-        }
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
     }
 
     /// [`Host::dispatch_at`] at the clock's last value.
@@ -1253,7 +1208,7 @@ impl<D: DataSource> Host<D> {
     /// A timer's refusal stops the clock there: the commits before it are in
     /// the batch, the refusal in `error`, and `clock` says where the runner stands.
     pub fn advance(&mut self, now_ms: f64) -> String {
-        if self.engine.starts_on_frame() {
+        if self.engine.starts_on_frame() && now_ms.is_finite() {
             self.now_ms = now_ms.max(self.now_ms);
         }
         let a = self.runner.advance_timed(now_ms);
