@@ -216,7 +216,7 @@ a navigation root's `navigationKey` that never meets its routes' (`lower-navigat
 a literal `navigationSplit` no host reads, such as `"none"` on a box that is no route (`lower-navigation-split`; under
 the same id the build fails for a computed one on such a box, which could be a placeholder the compiler cannot place,
 and for a `"placeholder"` that is no plain box, outside every route, not its route's own child, repeated by a `for`
-inside the route, a popover or with a `portal` other than the literal `portal=""`; which route is a stack's first, whose placeholder shows, is known
+inside the route, a popover or with a `portal` other than the literal `portal=""`; which route is a stack's first or a three-column middle, whose placeholder shows, is known
 at run time), an `image` source
 that is a bare word, neither a symbol nor a file (`lower-image-source`), an `image`, `video` or `audio`
 file outside `assets/`, which the app would ship without (`lower-asset-path`), and a literal `RoundButton`
@@ -4778,6 +4778,9 @@ chip must read left to right in right-to-left text, `direction="ltr"`, and its
 accessible name when the drawn label is not what a screen reader should say,
 `ariaLabel=`) and hear `atompress=`
 ([inline atoms](contract-grammar.md#inline-atoms-atom-atoms-atomfaces-atompress)).
+On the web a `text` or `textarea` without `markup="markdown"` (or with `markup="none"`)
+draws the same pills in literal text. Apple hosts, Linux, Windows, Android and the
+terminal refuse `atoms` without `markup="markdown"` at build or boot.
 Unsaid, a pill is the platform's token; when the design draws its chips another
 way, write that on the `atom` as CSS (`padding-inline`, `border`,
 `border-radius`, an icon's size and the gap after it with `-exact-icon-size` and
@@ -5946,17 +5949,36 @@ Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](
 
 While nothing is selected, a split's detail pane shows the platform's empty state.
 To show your own, write `navigationSplit="placeholder"` on a plain box (`box`,
-`view`, `column` or `row`) that is the root route's own child, not repeated by a
-`for` inside the route, not a popover and with no `portal`. It shows only in that
-empty detail pane and is laid out nowhere else. It also asks for the split as
-`"split"` does, except in an iOS tab, which splits only by `"split"` or a width on
-its first route. On a route the value is refused.
+`view`, `column` or `row`) that is the root route's own child (or a three-column
+middle route's), not repeated by a `for` inside the route, not a popover and with
+no `portal` other than `portal=""`. It shows only in that empty detail pane and
+is laid out nowhere else. On the root route, it also asks for a two-column split
+as `"split"` does, except in an iOS tab, which splits only by `"split"` or a
+width on its first route. On a route the value is refused.
 
 ```text
 column navigationSplit="placeholder" align-items="center" justify-content="center" gap=8 padding=32
   text "No Book Selected" role="heading" aria-level=2
   text "Add or choose a book" color="-exact-secondary-label"
 ```
+
+For a third column, as in Mail, nest a route under an untabbed first route in
+`routes` and write a literal `navigationSplit="split"` or a column width on both
+routes. The first route may not bind `navigationPresentation` dynamically or to
+`modal`, `popover` or `fullscreen`, and the nested route takes no
+`navigationPresentation`. A wide window then shows the first route, the nested
+route and its detail side by side on the Mac, the web, and iOS and iPadOS (UIKit's
+`.tripleColumn`, which chooses which columns show and collapses them to one stack
+at compact width). tvOS keeps the stack. On the Mac and the web, a route opened
+over the first route without its own middle-column split shows beside the first
+route alone; on iOS it fills the detail column and the middle column stays empty.
+The nested route's `navigationSplit="placeholder"` box fills the empty detail. On
+the web, three columns need a window 840 px or wider, not across a fold, and a
+stack at least both leading widths (`320` px each for `"split"`) plus 320 px wide.
+Otherwise an open detail shows beside the nested route across a fold, or at 840 px
+or wider when the nested route's width plus 320 px fits, and one stack shows
+otherwise; with no detail open, the first route shows beside the nested route
+across a fold or at 840 px or wider, and one stack shows otherwise.
 
 On the web, across two viewport segments side by side, a stack that splits shows its list
 in the segment at the route's inline start and its detail in the other, whatever the
@@ -6302,7 +6324,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   In an app whose route table declares one location besides `notfound`, the toolbar
   shows no Back until a route is pushed (the app's one location with another query,
   or a location nothing matches), and a route with no header has no toolbar until
-  then. An app with more routes keeps Back at its root, disabled.
+  then. An app with more routes keeps Back at its root, disabled. When the root's
+  `navigationHistory` withholds Back and offers no Forward with a location ahead, the
+  stack installs no toolbar of its own and a header's toolbar has no Back. A toolbar the
+  stack already holds stays in the window without Back, except that under a presented
+  route (`modal`, `popover` or `fullscreen`), an existing Back slot stays while Forward
+  is offered.
   A header holding anything else (a picture, a text before the heading or a second one
   after the subtitle, a pressable title, a button holding a spinner or a second picture) stays in the page as
   written, whole, and `logs` says what it was. Under the agent

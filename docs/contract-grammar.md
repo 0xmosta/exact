@@ -1241,6 +1241,12 @@ the ask it ended: `fail source` failed the ask, or a `fail fetch`, a failing `an
 does not count. Without it, a test still prints those as `unarranged:` notes, and verify counts
 them as findings.
 
+A step that can run an action, a timer, a `then` or a navigation (`tap`, `type`, including
+`type "<id>" key "<name>"`, `clock`, `back`, `reload` and the like) fails the test there when
+the journal shows a refused commit or a poisoned runner that no earlier check reported; a
+refusal while the app loads fails it before the first step. Once the window has closed, no
+step checks. An event with no handler or an unknown view does not count.
+
 Properties live beside the scripts in a test file; a file declaring a component
 cannot declare a property. They compile to nothing an app runs. `contract verify`
 checks them against each script's observations on the runner and Lean.
@@ -2826,8 +2832,8 @@ component Composer
   `MarkdownSelection`, whose `atom` is the source of the selected pill and
   whose `unavailable` lists all format commands. Selection offsets in a
   plain reader count the pill's source in UTF-16 units. A plain textarea
-  takes either `atoms` or `decorations`. Native hosts require
-  `markup="markdown"` with `atoms`.
+  takes either `atoms` or `decorations`. Apple hosts, Linux, Windows,
+  Android and the terminal require `markup="markdown"` with `atoms`.
 - `atomFaces` takes `AtomFace(source, label, icon, title, color,
   backgroundColor, direction, ariaLabel)` records, keyed by an atom's whole source: equal
   source is one atom, and new text is a new key. An empty label is a link's text

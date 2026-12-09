@@ -619,8 +619,18 @@ On the JS target, a commit's trap refusal or trap poisoning lists up to four
 distinct declared action names in entry order, followed by `…` if more entered.
 A development build also prints the journal line to the browser console for a
 trap refusal, the first poisoning, or a binding that starts trapping; release
-builds keep these lines in the journal only. Copying an unmounted virtual row unsets a trapped binding's projected value
-(journaling it without a console alert) and skips a row whose structure traps.
+builds keep these lines in the journal only. Copying an unmounted virtual row
+unsets a trapped binding's projected value (journaling it without a console
+alert) and skips a row whose structure traps.
+
+The wasm target and the macOS, iOS, tvOS, Linux, Windows and Android hosts also
+write a refused commit, the first poisoning and a binding that starts trapping
+to the browser console, the unified log, stderr or logcat, in every build whose
+bake is not production trust; an Apple release build outside the agent's clock
+starts at its first `perf` ask. watchOS and the terminal host do not. A refusal
+for an event with no handler, an unknown view or an already-poisoned runner
+stays in the journal, and a data or shape reply's refusal is not alerted again
+after its admission alert.
 
 ## Run a terminal app
 
