@@ -222,11 +222,15 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("intersectionRatio".into(), Ty::Number),
         ],
     );
+    // The runner's order (`Event::value`). `within` is whether `relatedTarget`
+    // is the listening node or inside it, which tells a move inside a widget
+    // from one out of it when neither node has an `id` (#2782).
     shapes.map.insert(
         "FocusEvent".into(),
         vec![
             ("target".into(), Ty::String),
             ("relatedTarget".into(), Ty::Option(Box::new(Ty::String))),
+            ("within".into(), Ty::Bool),
         ],
     );
     shapes.map.insert(

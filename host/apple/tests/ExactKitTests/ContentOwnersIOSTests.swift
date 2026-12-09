@@ -727,7 +727,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let root = try XCTUnwrap(p.navigationHost.container)
         root.handlers.formUnion(["focusin", "focusout"])
         var heard: [String] = []
-        p.onFocusEvent = { at, kind, target, related in
+        p.onFocusEvent = { at, kind, target, related, _ in
             if at == root.id { heard.append("\(kind):\(target):\(related ?? "-")") }
         }
         let a = try XCTUnwrap(try node(session, "sheet-field-a").field)
@@ -889,7 +889,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         // timer's would be: the editor resigns and focus leaves it
         root.handlers.insert("focusout")
         var heard: [String] = []
-        p.onFocusEvent = { at, kind, target, _ in
+        p.onFocusEvent = { at, kind, target, _, _ in
             if at == root.id { heard.append("\(kind):\(target)") }
         }
         let editor = try XCTUnwrap(field.field)

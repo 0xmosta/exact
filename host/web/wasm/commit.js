@@ -2,7 +2,7 @@ import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, m
 import { prepareContexts, positionContexts } from "./context.js";
 import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
-import { attach, rootStop } from "./input.js";
+import { attach, declare, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
 import { adoptVirtualRowPosition, syncVirtualRow, virtualRowFor, virtualRowRoleAttr } from "../navigation.js";
@@ -718,7 +718,7 @@ function apply(batch) {
     // A new mover and its declaration can both be created in this batch; skip movers destroyed in the same batch.
     for (const [id, declared] of declarations) {
       const el = views.get(id);
-      if (el) el.exactPortalParent = declared == null ? null : (views.get(declared) ?? null);
+      if (el) declare(el, declared == null ? null : (views.get(declared) ?? null));
     }
   }
   navigation.project(root, log);

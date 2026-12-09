@@ -808,8 +808,8 @@ public final class ExactSession {
         presenter.onHover = { [unowned self] id, over in applyInput(runtime.hover(id, over: over, now: now()), at: id) }
         presenter.onFocus = { [unowned self] id in admit(id) { withRevealSource(.focus) { apply(runtime.focus(id, now: now())) } } }
         presenter.onBlur = { [unowned self] id in admit(id) { withRevealSource(.focus) { apply(runtime.blur(id, now: now())) } } }
-        presenter.onFocusEvent = { [unowned self] id, kind, target, related in admit(id) {
-            withRevealSource(.focus) { apply(runtime.focusEvent(id, entering: kind == "focusin", target: target, related: related, now: now())) }
+        presenter.onFocusEvent = { [unowned self] id, kind, target, related, within in admit(id) {
+            withRevealSource(.focus) { apply(runtime.focusEvent(id, entering: kind == "focusin", target: target, related: related, within: within, now: now())) }
         } }
         presenter.onContextmenu = { [unowned self] id in applyInput(runtime.contextmenu(id, now: now()), at: id) }
         presenter.onSwiperight = { [unowned self] id in applyInput(runtime.swipe(id, .right, now: now()), at: id) }

@@ -508,7 +508,8 @@ impl<D: DataSource> Bridge<D> {
     /// input buffer's first `len` bytes, UTF-8).
     /// Kind 43 is `keyup`; 44 is `keycapture`, with the keydown payload.
     /// Kind 45 is `intersect`, `0|1,ratio` (LLP 1005).
-    /// Kinds 46/47 are `focusin`/`focusout`, with target and relatedTarget.
+    /// Kinds 46/47 are `focusin`/`focusout`, with target, relatedTarget and
+    /// whether that is inside the listener (`Event::focus_payload`).
     /// Kind 14 is navigate: one UTF-8 location at the navigation root (LLP 1038 D8).
     /// Kind 20 is pan (`dx,dy`); 28 panrelease (`vx,vy`, px/s; LLP 1057 §10.6).
     /// Kind 23 is a text field's `input`; 24 and 25 a checkbox's `change`

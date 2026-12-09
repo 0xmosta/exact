@@ -29,7 +29,7 @@ import {
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, Reporting, say, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput, advancing, FIRE_LIMIT, useAdvanceFocus } from './clock.js';
 import { Mutations } from './resources.js';
-import { start, adoptDropTarget, adopting } from './mount.js';
+import { start, adoptDropTarget, adopting, Portals } from './mount.js';
 import { Ids, Hooks, releaseHeld } from './tree.js';
 import { input, Sh } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
@@ -211,6 +211,7 @@ export function on(e, kind, f, bind, recordPrefix) {
     };
     e.addEventListener(t, listener, capture);
     if (ends) onEnd(() => e.removeEventListener(t, listener, capture));
+    return listener;
   };
   if (OnHooks.file && e.localName === 'input' && e.type === 'file' && OnHooks.file(e, kind, clearEvent(f))) return;
   // media.js: the glue's reports
@@ -419,12 +420,30 @@ export const onHover = (e, kind, f, l) => {
   }
   return out;
 };
+// A walk may start at any element of the page (a focus event's `relatedTarget`), where a `<form>`'s controls shadow its
+// `parentNode` and `hasAttribute` by name, so it reads the DOM's own (a unit test's stand-ins have no DOM).
+const NodeParent = globalThis.Node ? Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get : function () { return this.parentNode; };
+const exitingNode = n => !!globalThis.Element && n instanceof Element && Element.prototype.hasAttribute.call(n, 'data-exiting');
+// DOM's `e.contains(n)` on Exact's tree as it stands: through a moved element's declaration where a plan has `portal`
+// (LLP 1013.002 D1), and with a node an exit keeps on the page inside nothing, as one removed is.
+const within = (e, n) => {
+  for (; n; n = Portals ? Portals.up(n) : NodeParent.call(n)) {
+    if (exitingNode(n)) return false;
+    if (n === e) return true;
+  }
+  return false;
+};
+// The FocusEvent record, in contract/types selection.rs's order, its `within` read as the handler runs, so it needs no
+// `id` on either element. With `portal` the handlers on the event's declaration path hear it in that order
+// (portal.js `focus`, through `$focus`), and a box that only shows a moved element hears none of its focus.
 export const onFocusWithin = (e, kind, f, l) => {
   queueFocus(f);
-  return l(kind, ev => {
-    const value = [ev.target?.exactExitId ?? ev.target?.id ?? '', ev.relatedTarget?.exactExitId ?? ev.relatedTarget?.id ?? null];
+  (e.$focus ??= {})[kind] = l(kind, ev => {
+    if (Portals && ev.$focusAt !== e) return Portals.focus(ev, kind);
+    const related = ev.relatedTarget,
+      names = [ev.target?.exactExitId ?? ev.target?.id ?? '', related?.exactExitId ?? related?.id ?? null];
     const run = () => {
-      if (!ev.$stopped) withEvent(ev, null, () => f(value));
+      if (!ev.$stopped) withEvent(ev, null, () => f([...names, within(e, related)]));
     };
     // Removing the focused subtree fires inside reconciliation. Its replacement must be attached before an
     // ancestor's focus action commits and publishes the tree, as for ordinary focus and blur below.

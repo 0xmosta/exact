@@ -636,8 +636,11 @@ package final class Runtime {
     package func lookMotion(_ view: UInt32, states: UInt8, now: Double) -> Batch { on { read(exact_dispatch(rt, view, 64 | actMark, write(String(states)), now)) } }
     package func focus(_ view: UInt32, now: Double) -> Batch { on { read(exact_dispatch(rt, view, 4 | actMark, 0, now)) } }
     package func blur(_ view: UInt32, now: Double) -> Batch { on { read(exact_dispatch(rt, view, 5 | actMark, 0, now)) } }
-    package func focusEvent(_ view: UInt32, entering: Bool, target: String, related: String?, now: Double) -> Batch {
-        let payload = "\(target.utf8.count):\(target)" + (related.map { "1\($0)" } ?? "0")
+    /// `Event::focus_payload`'s wire: the related node's mark is 2 when it is
+    /// the listener or inside it, 1 when it is elsewhere and 0 with none.
+    package func focusEvent(_ view: UInt32, entering: Bool, target: String, related: String?, within: Bool, now: Double) -> Batch {
+        precondition(!within || related != nil, "within names a related node")
+        let payload = "\(target.utf8.count):\(target)" + (related.map { "\(within ? 2 : 1)\($0)" } ?? "0")
         return on { read(exact_dispatch(rt, view, (entering ? 46 : 47) | actMark, write(payload), now)) }
     }
     package func contextmenu(_ view: UInt32, now: Double) -> Batch { on { read(exact_dispatch(rt, view, 10 | actMark, 0, now)) } }

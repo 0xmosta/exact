@@ -1200,6 +1200,13 @@ wrappers in `issues/20261009-bubbling-focus-events.md` are the consumers.
 Moves between descendants and removal also dispatch. The approved ruling
 names no take; `:focus-within` remains out.
 
+**Expanded (Charlie, 2026-12-05, #2782):** `FocusEvent.within` is DOM's
+`currentTarget.contains(relatedTarget)`, answered for each handler: true when
+the element gaining focus (`focusout`) or losing it (`focusin`) is the
+listening node or inside it on the declaration path (LLP 1013.002 D1), false
+when there is none. It answers for elements with no `id`. `:focus-within`
+remains out.
+
 - GPU / WebGPU substrate. The old repo carries ~139,000 lines of Rust adapter code
   across two files, neither marked generated. The door stays open the way React's
   does — we design nothing that closes it: an owned-pixel surface is a leaf node

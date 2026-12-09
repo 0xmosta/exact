@@ -750,6 +750,7 @@ engineTest.chromium('wasm batches with multiple hold ops keep declaration parent
         }
       };
       const attach = (el, id) => { el.dataset.view = String(id); };
+      const declare = (el, parent) => { el.exactPortalParent = parent; };
       const errors = [];
       console.error = (...args) => errors.push(args.join(' '));
       ${applySource}

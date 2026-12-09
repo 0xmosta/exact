@@ -288,10 +288,10 @@ forwarding from UIKit’s visible cells, header and footer is not implemented ye
 
 `portal="<id>"` shows an element written once inside the plain box with that `id`
 (`contract vocab portal`; [the recipe](recipes/keep-a-playing-video.md); LLP 1013.002).
-Every host keeps the element's state, and its press, pointer-button and key events
-bubble through where it is written; hover, focus on the web and the painted hosts'
-pan, swipe and long press still follow where it is shown. What each does with the
-element itself:
+Every host keeps the element's state, and its press, pointer-button, key and focus
+events bubble through where it is written; hover and the painted hosts' pan, swipe
+and long press still follow where it is shown. What each does with the element
+itself:
 
 | Host | The element as it moves | A video through the move | Shown nowhere |
 |---|---|---|---|

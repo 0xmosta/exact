@@ -1120,9 +1120,9 @@ component App
   hidden content) it is alive but not shown: no space, no input, not in
   `tree`, journaled once. A muted autoplay video there pauses at its position
   and plays on from it when shown (Firefox keeps it playing).
-- Its press, pointer-button and key events bubble through where it is written,
-  not where it is shown; hover, focus on the web and the painted hosts' pan,
-  swipe and long press still follow where it is shown.
+- Its press, pointer-button, key and focus events bubble through where it is
+  written, not where it is shown; hover and the painted hosts' pan, swipe and
+  long press still follow where it is shown.
   Colours, `color-scheme` and modes come from where it is shown (on the web;
   native hosts still resolve design-token modes at the declaration).
 - Removing the declaration removes it; a new one starts fresh.
@@ -10453,10 +10453,12 @@ box), as CSS's does; tvOS keeps its focus effect, which is how a remote
 moves. The card's `focusin` and `focusout`
 handlers hear the field's focus on every host without making the card a Tab
 stop. `focusout` also fires when focus moves between descendants and when the
-focused node is removed; use its `FocusEvent.relatedTarget` to identify a
-subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
-further ancestor handlers (on the web, the browser goes on delivering the DOM
-event); autofocus delivers these events too, with IDs read when focus moves.
+focused node is removed; its `FocusEvent.within` is false only when focus left
+the card, whether or not the next element has an `id` (a menu that closes as
+focus leaves it tests `!e.within`). `stopPropagation()` ends Exact's dispatch
+of that focus event to further ancestor handlers (on the web, the browser goes
+on delivering the DOM event); autofocus delivers these events too, with IDs
+read when focus moves.
 An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its
 accessibility is unchanged. On an element itself, only `none` is admitted; inside
 `:focus-visible`, `outline` also accepts `<width> solid <color>` beside optional

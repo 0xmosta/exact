@@ -58,7 +58,7 @@ function preloadRuntime(checkpoint) {
 
 function documentBoot(options) {
   const root = options.root;
-  let { views, dispatch, log = console.warn } = options;
+  let { views, dispatch, within, log = console.warn } = options;
   let holding = true, adopted, adopting = null, releaseAfterComposition = null, restoringFocus = false;
   const held = [], events = [], composing = new Set(), wakeOff = [];
   // A field's ended composition, recorded once its committing `input`s are (Firefox and WebKit send them after
@@ -84,9 +84,16 @@ function documentBoot(options) {
   const identity = el => ({ id: Number(el.dataset.view), tag: el.localName,
     name: el.getAttribute("name"), test: el.getAttribute("data-testid"), type: el.getAttribute("type"),
     text: /^(input|textarea)$/.test(el.localName) ? null : el.textContent });
-  const chain = target => {
+  // The views an event at `target` goes up through. A focus event's leave a moved view by its declaration (LLP 1013.002
+  // D1), as the runtime's do once it holds the mover (wasm/input.js `declare`): the renderer writes that declaration
+  // parent's view as `data-exact-declared`.
+  const chain = (target, declared = false) => {
     const out = [];
-    for (let el = target.closest("[data-view]"); el && root.contains(el); el = el.parentElement?.closest("[data-view]")) out.push(el);
+    for (let el = target.closest("[data-view]"); el && root.contains(el); ) {
+      out.push(el);
+      const parent = declared && el.dataset.exactDeclared;
+      el = parent ? root.querySelector(`[data-view="${parent}"]`) : el.parentElement?.closest("[data-view]");
+    }
     return out;
   };
   const matches = (el, at, sameDispatch = false) => el && el.localName === at.tag && el.getAttribute("name") === at.name
@@ -130,11 +137,13 @@ function documentBoot(options) {
     } else if (event.type === "focusin" || event.type === "focusout") {
       const kind = event.type === "focusin" ? "focus" : "blur";
       if (hears(event.target, kind)) enqueue(event.target, kind);
-      const target = event.target?.id ?? "";
-      const related = event.relatedTarget?.id;
-      const payload = `${new TextEncoder().encode(target).length}:${target}${related === undefined ? "0" : `1${related}`}`;
+      // `Event::focus_payload`'s parts. Its `within` is the runtime's, read for each listener as the event replays,
+      // after the handlers before it: the related element is named by its view.
+      const related = event.relatedTarget;
+      const focus = { target: event.target?.id ?? "", related: related?.id,
+        view: related instanceof Element && root.contains(related) ? related.closest("[data-view]")?.dataset.view : undefined };
       const scope = { exactStopped: false, preventDefault() {} };
-      for (const el of els) if (hears(el, event.type)) enqueue(el, event.type, payload, scope);
+      for (const el of chain(event.target, true)) if (hears(el, event.type)) enqueue(el, event.type, focus, scope);
     } else if (event.type === "keydown") {
       // One keydown's phases share cancellation; its default replays last.
       const keyEvent = { type: "keydown", exactStopped: false, defaultPrevented: false,
@@ -293,6 +302,9 @@ function documentBoot(options) {
   // While events replay: the focus moves that the handler of the event replaying commands (`page.aim`), and each field
   // a handler has written a value to (`page.wrote`).
   let aims = null, written = null;
+  // `Event::focus_payload` for the listener `el`: the related element's mark is 2 when it is `el` or inside it.
+  const focusPayload = (el, { target, related, view }) => `${new TextEncoder().encode(target).length}:${target}${
+    related === undefined ? "0" : `${view !== undefined && within(el, views.get(Number(view))) ? 2 : 1}${related}`}`;
   const replay = event => {
     if (event.scope?.exactStopped && event.kind !== "submit") return;
     if (event.scope?.defaultPrevented && event.kind === "submit") return;
@@ -333,7 +345,8 @@ function documentBoot(options) {
     aims = [];
     if (handles(event.kind)) {
       const box = at.type === "checkbox";
-      dispatch(at.id, { press: 0, change: box ? 24 : 1, input: box ? 25 : 23, focus: 4, blur: 5, focusin: 46, focusout: 47, key: 6, keycapture: 44, keyup: 43, submit: 7, compositionstart: 74, compositionend: 75 }[event.kind], event.value ?? "", event.scope);
+      const value = event.kind === "focusin" || event.kind === "focusout" ? focusPayload(el, event.value) : event.value;
+      dispatch(at.id, { press: 0, change: box ? 24 : 1, input: box ? 25 : 23, focus: 4, blur: 5, focusin: 46, focusout: 47, key: 6, keycapture: 44, keyup: 43, submit: 7, compositionstart: 74, compositionend: 75 }[event.kind], value ?? "", event.scope);
     }
     const moves = aims;
     aims = null;
@@ -353,7 +366,7 @@ function documentBoot(options) {
   };
   const page = {
     started,
-    connect(next) { ({ views, dispatch, log } = next); return page; },
+    connect(next) { ({ views, dispatch, within, log } = next); return page; },
     answers,
     get checkpoint() { return script?.textContent ? `${script.dataset.digest ?? ""}\n${script.textContent}` : ""; },
     get holding() { return holding; },

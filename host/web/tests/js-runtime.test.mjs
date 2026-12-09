@@ -1468,14 +1468,14 @@ test('focus handlers stop bubbling while a view transition holds their commit', 
     useShared(); pr({}); await pieces();
     for (const kind of ['focusin', 'focusout']) {
       const listeners = [], heard = [];
-      const inner = { addEventListener: (_, f) => listeners.push(f) };
-      const outer = { addEventListener: (_, f) => listeners.push(f) };
+      const inner = { addEventListener: (_, f) => listeners.push(f), contains: () => false };
+      const outer = { addEventListener: (_, f) => listeners.push(f), contains: () => false };
       on(inner, kind, act(e => { heard.push(e); C('stopPropagation', []); }), onFocusWithin);
       on(outer, kind, act(() => heard.push('outer')), onFocusWithin);
       const ev = { type: kind, target: { id: 'a' }, relatedTarget: { id: 'b' } };
       for (const f of listeners) f(ev);
       expect(typeof globalThis.heldTail).toBe('function');
-      expect(heard).toEqual([['a', 'b']]);
+      expect(heard).toEqual([['a', 'b', false]]);
       expect(ev.$stopped).toBe(true);
       globalThis.heldTail();
     }

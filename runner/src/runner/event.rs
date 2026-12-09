@@ -158,6 +158,9 @@ pub enum Event {
         target: String,
         /// The previously focused element's id, if any.
         related_target: Option<String>,
+        /// Whether the previously focused element is the listening node or
+        /// inside it on the event path (LLP 1013.002 D1); false without one.
+        within: bool,
     },
     /// A focus transition heard at the target or an ancestor.
     Focusout {
@@ -165,6 +168,9 @@ pub enum Event {
         target: String,
         /// The newly focused element's id, if any.
         related_target: Option<String>,
+        /// Whether the newly focused element is the listening node or inside
+        /// it on the event path (LLP 1013.002 D1); false without one.
+        within: bool,
     },
     /// A key went down while the view had the focus (DOM's `keydown`): the
     /// key's name as the web spells it (`"Enter"`, `"ArrowDown"`, `"a"`),
@@ -472,29 +478,6 @@ impl Event {
         }
     }
 
-    /// Decode a DOM focus event's target id and optional related id. The
-    /// byte length keeps arbitrary UTF-8 ids, including newlines, unambiguous.
-    pub fn focus_payload(entering: bool, payload: &str) -> Option<Self> {
-        let (len, rest) = payload.split_once(':')?;
-        let len = len.parse::<usize>().ok()?;
-        let target = rest.get(..len)?.to_owned();
-        let related_target = match rest.get(len..)? {
-            "0" => None,
-            rest => Some(rest.strip_prefix('1')?.to_owned()),
-        };
-        Some(if entering {
-            Self::Focusin {
-                target,
-                related_target,
-            }
-        } else {
-            Self::Focusout {
-                target,
-                related_target,
-            }
-        })
-    }
-
     /// A press as a host writes it ([`super::MouseEvent::parse`]): the
     /// modifiers held, after the pointer's point where there was one;
     /// `Press` for neither; `None` for a malformed line.
@@ -600,16 +583,25 @@ impl Event {
             Event::Focusin {
                 target,
                 related_target,
+                within,
             }
             | Event::Focusout {
                 target,
                 related_target,
-            } => Some(Value::record(vec![
-                Value::str(target),
-                related_target
-                    .as_ref()
-                    .map_or(Value::NONE, |id| Value::some(Value::str(id))),
-            ])),
+                within,
+            } => {
+                debug_assert!(
+                    !*within || related_target.is_some(),
+                    "within names a related element"
+                );
+                Some(Value::record(vec![
+                    Value::str(target),
+                    related_target
+                        .as_ref()
+                        .map_or(Value::NONE, |id| Value::some(Value::str(id))),
+                    Value::Bool(*within),
+                ]))
+            }
             _ => None,
         }
     }

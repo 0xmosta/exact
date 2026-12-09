@@ -418,7 +418,7 @@ final class NativeFieldsMacTests: XCTestCase {
         p.onChange = { _, _ in events.append("change") }
         p.onFocus = { _ in events.append("focus") }
         p.onBlur = { _ in events.append("blur") }
-        p.onFocusEvent = { _, kind, _, _ in events.append(kind) }
+        p.onFocusEvent = { _, kind, _, _, _ in events.append(kind) }
         p.fieldSelections.onSelect = { _, _, _ in events.append("select") }
         XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(node.field)))
         let editor = try XCTUnwrap(node.editingEditor)

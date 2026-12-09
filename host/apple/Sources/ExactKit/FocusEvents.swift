@@ -18,8 +18,10 @@ private struct FocusSnapshot {
 }
 
 extension Presenter {
-    /// A bubbling `focusin` or `focusout` at a listening ancestor.
-    var onFocusEvent: ((UInt32, String, String, String?) -> Void)? {
+    /// A bubbling `focusin` or `focusout` at a listening ancestor: the
+    /// listener, the kind, the target's `id`, the related node's, and whether
+    /// the related node is the listener or inside it.
+    var onFocusEvent: ((UInt32, String, String, String?, Bool) -> Void)? {
         get { focusEvents.onEvent }
         set { focusEvents.onEvent = newValue }
     }
@@ -66,7 +68,7 @@ extension Presenter {
 
 final class FocusEvents {
     private weak var presenter: Presenter?
-    var onEvent: ((UInt32, String, String, String?) -> Void)?
+    var onEvent: ((UInt32, String, String, String?, Bool) -> Void)?
     private var current: FocusSnapshot?
     private var pending: FocusSnapshot?
 
@@ -108,11 +110,16 @@ final class FocusEvents {
                              inbound: state.inbound, outbound: state.outbound)
     }
 
-    private func emit(_ state: FocusSnapshot, entering: Bool, related: String?, afterBlur: Bool = false) {
+    /// `related` is the node focus moves to (`focusout`) or from (`focusin`).
+    /// Each listener's `within` is whether its declaration path (LLP 1013.002
+    /// D1) holds that node as the event reaches it, after the handlers before
+    /// it: a `blur` that removed it leaves it inside nothing, as the DOM's
+    /// `contains` reads it.
+    private func emit(_ state: FocusSnapshot, entering: Bool, related: FocusSnapshot?, afterBlur: Bool = false) {
         guard let presenter else { return }
         let kind = entering ? "focusin" : "focusout"
         let path = entering ? state.inbound : state.outbound
-        presenter.afterBatch { [weak presenter] in
+        presenter.afterBatch { [weak self, weak presenter] in
             // (A focus a reset moves, a sheet it dismisses giving it back, is the old tree's: never the runtime replacing it.)
             guard let presenter, !presenter.resetting else { return }
             let enclosingStopped = presenter.propagationStopped
@@ -123,7 +130,8 @@ final class FocusEvents {
             let detached = afterBlur && presenter.textHost(state.node) == nil
             let detachedPath = detached ? Set(state.path.prefix { presenter.textHost($0) == nil }) : []
             for id in path where detached ? detachedPath.contains(id) : presenter.textHost(id) != nil {
-                Self.allowingFocusScroll { presenter.onFocusEvent?(id, kind, state.name, related) }
+                let within = related.flatMap { self?.snapshot($0.node) }?.path.contains(id) ?? false
+                Self.allowingFocusScroll { presenter.onFocusEvent?(id, kind, state.name, related?.name, within) }
                 if presenter.propagationStopped { break }
             }
         }
@@ -160,9 +168,9 @@ final class FocusEvents {
         current = next
         // A node blurred and focused again had no other element on either side.
         let other = old?.node == id ? nil : old
-        if let old { emit(old, entering: false, related: other == nil ? nil : next.name, afterBlur: true) }
+        if let old { emit(old, entering: false, related: other == nil ? nil : next, afterBlur: true) }
         direct(id, entering: true)
-        emit(next, entering: true, related: other?.name)
+        emit(next, entering: true, related: other)
     }
 
     func blur(_ id: UInt32) {

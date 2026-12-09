@@ -842,6 +842,8 @@ impl<D: DataSource> Presenter<D> {
                     live
                 };
                 if eligible {
+                    let related = if stage == 1 { next } else { previous };
+                    let event = p.host.runner().focus_heard(id, event, related);
                     error = error.or(p.host.dispatch_at(id, event, now_ms));
                     if stage == 0 && previous.is_some_and(|id| p.host.kernel().node(id).is_none()) {
                         detached = Some(

@@ -129,3 +129,44 @@ pub(super) fn write_anchor(out: &mut String, anchor: &exact_runner::Anchor) {
         exact_runner::Anchor::RowClose => out.push_str("<!--/r-->"),
     }
 }
+
+/// Append ` name`, or ` name="value"` escaped. An empty value is written
+/// bare: the HTML parser reads `name` as `name=""`, and the JS render's DOM
+/// (`dom.js` `attr`), which keeps no difference between a boolean attribute
+/// and an empty one, writes it so.
+pub(crate) fn attribute(out: &mut String, name: &str, value: &str) -> Result<(), &'static str> {
+    out.push(' ');
+    out.push_str(name);
+    if !value.is_empty() {
+        out.push_str("=\"");
+        escape(out, value, true)?;
+        out.push('"');
+    }
+    Ok(())
+}
+
+/// Append `text` escaped for HTML text (`attribute` false) or a
+/// double-quoted attribute value. A carriage return is a reference (the
+/// parser folds a literal one into a newline); a NUL has no spelling the
+/// parser keeps.
+pub(crate) fn escape(out: &mut String, text: &str, attribute: bool) -> Result<(), &'static str> {
+    // Every byte that needs a reference is ASCII, so the runs between them
+    // end on character boundaries and are copied whole.
+    let mut run = 0;
+    for (at, b) in text.bytes().enumerate() {
+        let reference = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' if attribute => "&quot;",
+            b'\r' => "&#13;",
+            0 => return Err("a NUL character, which the HTML parser does not keep"),
+            _ => continue,
+        };
+        out.push_str(&text[run..at]);
+        out.push_str(reference);
+        run = at + 1;
+    }
+    out.push_str(&text[run..]);
+    Ok(())
+}

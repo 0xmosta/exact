@@ -85,10 +85,13 @@ use crate::FORMAT_DIGEST;
 /// An `image`'s `load` hands its action an `ImageLoadEvent` (`handlers`; LLP
 /// 1011 §2, expo/exact#2790), with which a runner before it calls the action
 /// one argument short: every plan-reading host rebuilds for it.
+/// `FocusEvent` gains a third field, `within` (LLP 1005, expo/exact#2782),
+/// which a runner before it does not supply: every plan-reading host
+/// rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0x59fe_b7ba_5296_6b86;
+    const PINNED: u64 = 0x98cd_bc5c_95ea_b3d8;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

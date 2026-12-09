@@ -58,8 +58,15 @@ const movable = m =>
   !m.e.hasAttribute('popover') &&
   !m.e.hasAttribute('navigationKey');
 
+// A walk may start at any element of the page (a focus event's `relatedTarget`), where a `<form>`'s controls shadow its
+// `parentNode` and any expando by name, so `up` reads the DOM's own getter and takes a mover only from `Movers`.
+let parentNode;
 /** The declaration parent: a mover's is its anchor's. */
-const up = n => (n.$portal ? n.$portal.anchor.parentNode : n.parentNode);
+const up = n => {
+  const m = n.$portal;
+  parentNode ??= Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get;
+  return parentNode.call(m && Movers.has(m) ? m.anchor : n);
+};
 const root = () => document.getElementById('exact-root');
 function chain(n, top) {
   const c = [];
@@ -239,22 +246,34 @@ export function portal(e, value, site) {
   e.$portal = anchor.$portal = m;
   Movers.add(m);
   // Its declaration ended: the element goes from wherever it is shown, after any other mover shown inside it is
-  // rescued. One shown at its declaration leaves with the region around it (an exit animation included).
+  // rescued. One shown at its declaration leaves with the region around it (an exit animation included). It is a mover
+  // until it has gone, so the focus its removal takes leaves through its declaration.
   onEnd(() => {
-    Movers.delete(m);
-    if (e.previousSibling !== anchor) {
-      const from = e.parentNode?.nodeType === 1 ? virtualRowFor(e.parentNode) : null;
-      rescue(e);
-      e.remove();
+    const shown = m.e;
+    if (shown.previousSibling !== anchor) {
+      const from = shown.parentNode?.nodeType === 1 ? virtualRowFor(shown.parentNode) : null;
+      rescue(shown);
+      shown.remove();
       if (from) syncVirtualRow(from);
     }
+    Movers.delete(m);
   });
+}
+
+/** A Markdown field's editor took the place of `from`, or gave it back (pieces.js `mde`): the new element is the one
+ * moved, and its events go through the declaration. Called after its own listeners are added. */
+function replace(from, to) {
+  const m = from.$portal;
+  if (!m || m.e !== from || !Movers.has(m)) return;
+  delete from.$portal;
+  m.e = to;
+  to.$portal = m;
+  if (m.heard) redirect(m);
 }
 
 // D1: an event in a moved element bubbles through its declaration. Where a handler waits on either path, the event
 // stops at the element and a copy goes on from its declaration parent; the browser's default action is the original's.
-// A pointer's down walks `path` instead (pointer.js).
-// Focus events are not copied: focus stays a fact of the shown element.
+// A pointer's down walks `path` instead (pointer.js), and a focus event `focus`.
 const BUBBLING = ['click', 'dblclick', 'contextmenu', 'keydown', 'keyup', 'beforeinput', 'input', 'change', 'wheel', 'copy',
   'cut', 'paste'];
 /** An event's path from its target through declarations. */
@@ -268,14 +287,16 @@ const heard = (n, top) => {
   return false;
 };
 // Listened for after the element's own handlers (the first placement pass), so one that stops the event ends it here.
+// An element an editor replaced keeps its listeners, which then pass its events by.
 function redirect(m) {
   m.heard = true;
+  const e = m.e;
   for (const type of BUBBLING)
-    m.e.addEventListener(type, ev => {
+    e.addEventListener(type, ev => {
       const from = m.anchor.parentNode, top = root();
-      if (ev.cancelBubble || ev.$stopped || !from || m.e.parentNode === from) return;
+      if (m.e !== e || ev.cancelBubble || ev.$stopped || !from || e.parentNode === from) return;
       let shown = false;
-      for (let n = m.e.parentNode; n && n !== top; n = n.parentNode)
+      for (let n = e.parentNode; n && n !== top; n = n.parentNode)
         if (n.nodeType === 1 && n.hasAttribute('data-exact-on')) shown = true;
       if (!shown && !heard(from, top)) return;
       ev.stopPropagation();
@@ -283,6 +304,34 @@ function redirect(m) {
       if (ev.defaultPrevented) copy.preventDefault();
       if (!from.dispatchEvent(copy)) ev.preventDefault();
     });
+  // A box that shows it hears none of its focus, and each declaration ancestor hears it in turn (`focus`).
+  for (const type of ['focusin', 'focusout']) e.addEventListener(type, ev => m.e === e && focus(ev, type));
+}
+
+// Focus events are not copied, since a copy would tell the page's own focus listeners that focus moved to the
+// declaration parent. The handlers on the declaration path from the target (each `$focus`, events.js `onFocusWithin`)
+// are read as the event is first heard, before one can change the tree, and each runs once, in that order. One runs
+// where the dispatch reaches it if that is its turn, so a listener on the way that stops the event (an exit's,
+// presence-glue.js) stops it there; one the dispatch has passed or never reaches runs at the next listener after.
+function focus(ev, type) {
+  const top = root();
+  if (!ev.$focusPath) {
+    const heard = [];
+    for (let n = ev.target; n && n !== top; n = up(n)) if (n.$focus?.[type]) heard.push(n);
+    ev.$focusPath = { heard, dispatch: ev.composedPath(), next: 0 };
+  }
+  const path = ev.$focusPath, at = path.dispatch.indexOf(ev.currentTarget);
+  while (path.next < path.heard.length && !ev.$stopped) {
+    const n = path.heard[path.next];
+    if (path.dispatch.indexOf(n) > at) return;
+    path.next++;
+    ev.$focusAt = n;
+    try {
+      n.$focus[type](ev);
+    } finally {
+      ev.$focusAt = null;
+    }
+  }
 }
 
 /** Whether a press in mover `m` is heard on its declaration path (D1), which its shown ancestors need not share. */
@@ -464,5 +513,5 @@ function placeAll(top) {
   }
 }
 
-usePortals({ place, rescue, moveRange, path, captured, replaysAt, index, claimed, abandon });
+usePortals({ place, rescue, moveRange, path, captured, replaysAt, index, claimed, abandon, up, focus, replace });
 Link.portalMovers = () => Movers;

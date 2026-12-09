@@ -28,6 +28,7 @@ use super::element::{
 use super::fonts::font_names_for_runner;
 use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
 use super::{layers, Host};
+use crate::document_keys::{attribute, escape};
 
 #[path = "document_assets.rs"]
 mod assets;
@@ -380,6 +381,7 @@ pub fn project_tree<D: DataSource>(
         runner.plan(),
         &site_of,
         runner.waiting_routes(),
+        &runner.declared_parents(),
         font_names_for_runner(runner),
         SymbolStyle::new(runner.direction()),
         None,
@@ -476,6 +478,7 @@ fn walk<D: DataSource>(
         runner.plan(),
         &site_of,
         runner.waiting_routes(),
+        &runner.declared_parents(),
         font_names_for_runner(runner),
         SymbolStyle::new(runner.direction()),
         computed,
@@ -517,6 +520,7 @@ fn write<S: Source>(
     plan: &exact_plan::Plan,
     site_of: &dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     unbuilt: &[ViewId],
+    declared: &[(ViewId, ViewId)],
     fonts: Vec<String>,
     symbol_style: SymbolStyle,
     computed: Option<Computed>,
@@ -534,6 +538,7 @@ fn write<S: Source>(
     ),
     DocumentError,
 > {
+    debug_assert!(declared.is_sorted_by_key(|&(mover, _)| mover));
     let lazy = |id: ViewId| site_of(id).is_some_and(|s| exact_runner::rows::repeated(plan, s));
     let before = Before::new(
         src,
@@ -557,6 +562,7 @@ fn write<S: Source>(
         site_of,
         js_target: writing.js_target,
         unbuilt,
+        declared,
         routes: before.routes,
         bars: before.bars,
         sites: SortedSet::new(),
@@ -711,6 +717,9 @@ struct Walk<'r, 'w, S: Source> {
     site_of: &'r dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     js_target: bool,
     unbuilt: &'r [ViewId],
+    /// Each `portal` mover shown away from its declaration, with its
+    /// declaration parent, in id order (`Runner::declared_parents`).
+    declared: &'r [(ViewId, ViewId)],
     routes: SortedMap<ViewId, Route>,
     /// The headers marked as their route's bar ([`bar_header`]).
     bars: SortedSet<ViewId>,
@@ -1083,6 +1092,14 @@ impl<S: Source> Walk<'_, '_, S> {
         if let Some(Some(key)) = portal {
             own("data-exact-portal", key);
         }
+        // A moved element's events go up through its declaration (LLP
+        // 1013.002 D1), which the page's glue reads before the runtime
+        // holds the mover (document-glue.js `chain`).
+        if !self.js_target {
+            if let Ok(at) = self.declared.binary_search_by_key(&id, |&(mover, _)| mover) {
+                own("data-exact-declared", self.declared[at].1.to_string());
+            }
+        }
         if let Some(kinds) = self.handlers.get(&id).filter(|kinds| !kinds.is_empty()) {
             self.controls.push(id);
             let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
@@ -1448,47 +1465,6 @@ fn option_label(src: &impl Source, id: ViewId) -> String {
         }
     }
     exact_kernel::control::option_label(&text)
-}
-
-/// Append ` name`, or ` name="value"` escaped. An empty value is written
-/// bare: the HTML parser reads `name` as `name=""`, and the JS render's DOM
-/// (`dom.js` `attr`), which keeps no difference between a boolean attribute
-/// and an empty one, writes it so.
-fn attribute(out: &mut String, name: &str, value: &str) -> Result<(), &'static str> {
-    out.push(' ');
-    out.push_str(name);
-    if !value.is_empty() {
-        out.push_str("=\"");
-        escape(out, value, true)?;
-        out.push('"');
-    }
-    Ok(())
-}
-
-/// Append `text` escaped for HTML text (`attribute` false) or a
-/// double-quoted attribute value. A carriage return is a reference (the
-/// parser folds a literal one into a newline); a NUL has no spelling the
-/// parser keeps.
-fn escape(out: &mut String, text: &str, attribute: bool) -> Result<(), &'static str> {
-    // Every byte that needs a reference is ASCII, so the runs between them
-    // end on character boundaries and are copied whole.
-    let mut run = 0;
-    for (at, b) in text.bytes().enumerate() {
-        let reference = match b {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' if attribute => "&quot;",
-            b'\r' => "&#13;",
-            0 => return Err("a NUL character, which the HTML parser does not keep"),
-            _ => continue,
-        };
-        out.push_str(&text[run..at]);
-        out.push_str(reference);
-        run = at + 1;
-    }
-    out.push_str(&text[run..]);
-    Ok(())
 }
 
 #[cfg(test)]

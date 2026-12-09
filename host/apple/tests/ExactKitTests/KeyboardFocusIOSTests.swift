@@ -79,7 +79,7 @@ final class KeyboardFocusIOSTests: XCTestCase {
         p.views[11] = a; p.views[12] = b
         window.makeKeyAndVisible()
         var heard: [String] = []
-        p.onFocusEvent = { at, kind, target, related in heard.append("\(at):\(kind):\(target):\(related ?? "-")") }
+        p.onFocusEvent = { at, kind, target, related, _ in heard.append("\(at):\(kind):\(target):\(related ?? "-")") }
         XCTAssertFalse(wrapper.canBecomeFirstResponder)
         XCTAssertTrue(a.becomeFirstResponder())
         tab(a)
@@ -134,7 +134,7 @@ final class KeyboardFocusIOSTests: XCTestCase {
         var heard: [String] = []
         p.onFocus = { heard.append("focus:\($0)") }
         p.onBlur = { heard.append("blur:\($0)") }
-        p.onFocusEvent = { _, kind, target, related in heard.append("\(kind):\(target):\(related ?? "-")") }
+        p.onFocusEvent = { _, kind, target, related, _ in heard.append("\(kind):\(target):\(related ?? "-")") }
         XCTAssertFalse(area.isEditable)
         XCTAssertTrue(area.becomeFirstResponder())
         area.selectedRange = NSRange(location: 0, length: 3)
@@ -160,7 +160,7 @@ final class KeyboardFocusIOSTests: XCTestCase {
                 heard.append("blur")
                 p.apply(wireBatch([["op": "destroy", "id": 20], ["op": "destroy", "id": 11]]))
             }
-            p.onFocusEvent = { at, kind, target, related in
+            p.onFocusEvent = { at, kind, target, related, _ in
                 heard.append("\(at):\(kind):\(target):\(related ?? "-")")
                 if at == 20 { outgoing.fulfill() }
             }
@@ -177,7 +177,7 @@ final class KeyboardFocusIOSTests: XCTestCase {
         defer { window.endEditing(true); window.isHidden = true }
         let field = try XCTUnwrap(p.views[11]?.field)
         var heard: [String] = []
-        p.onFocusEvent = { _, kind, target, related in heard.append("\(kind):\(target):\(related ?? "-")") }
+        p.onFocusEvent = { _, kind, target, related, _ in heard.append("\(kind):\(target):\(related ?? "-")") }
         XCTAssertTrue(field.becomeFirstResponder())
         p.onInput = { _, _ in p.apply(wireBatch([["op": "props", "id": 11, "set": ["id": "renamed"]]])) }
         field.insertText("!")

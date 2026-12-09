@@ -2976,7 +2976,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one `ScrollDragEvent` (the action takes it or leaves it) | `scrolldragend`: the release velocity and where the scroll will stop (below) |
 | Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend`: `files` is `Picked[]` (empty outside `drop`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`) |
 | Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste`: `text` and `files` (`Picked[]`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`; empty outside `paste`) ([clipboard](#clipboard)) |
-| Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none` |
+| Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none`; `within` is whether the other element is the listening node or inside it |
 | Zero or one `Selection` (the action takes it or leaves it) | `selectionchange`, on a `text` ([text selection](#text-selection)) |
 | Zero or one `InputEvent` | `selectionchange` and `beforeinput`, on a plain text field |
 | Zero or one `MediaSessionActionDetails` (the action takes it or leaves it) | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop`, on an `audio` or `video` with `metadata=` ([media session](#media-session)) |
@@ -4114,9 +4114,14 @@ textarea id="editor" value=source input=edited select=selected
 each ancestor handler. A wrapper with either handler gains no Tab stop. Both
 offer an optional `FocusEvent`: `target` is the focused element's `id` (empty
 when it has none), and `relatedTarget` is `some(id)` for the other element or
-`none` when there is none. `focusout` fires even when focus moves to another
-descendant of the same wrapper; compare `relatedTarget` to decide whether
-focus left the subtree. `stopPropagation()` ends Exact's dispatch of that event
+`none` when there is none. `within` is DOM's `currentTarget.contains(relatedTarget)`,
+answered for each handler: true when the other element (the one gaining focus
+for `focusout`, the one losing it for `focusin`) is the listening node or inside
+it, and false when there is none. An element a `portal` places elsewhere counts
+as inside the node that declares it, not the one that shows it. `focusout`
+fires even when focus moves to another descendant of the same wrapper; `within`
+tells that move from one that leaves the subtree, also when neither element has
+an `id`. `stopPropagation()` ends Exact's dispatch of that event
 to further ancestor handlers without stopping the DOM event on the web
 ([Events](#events)). Autofocus also delivers focus transitions;
 IDs reflect their value when focus moves. On a web page drawn before its runtime

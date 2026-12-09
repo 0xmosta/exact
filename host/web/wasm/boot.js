@@ -1,7 +1,7 @@
 import { host, loadAfterPaint, localAssetURL, agentMode, launchURL, now, collections, followOffset, readOut, root, log, pageNative, loadPageNative, pieces, mutate, REPLACE_SETTLE_MS, replacementWaiting, encoder, writeIn, loadStage, focus, ask, presence, arrange, motion, views, retiredViews, followedScrolls, followScroll, pendingScrolls, lists, messageFrames, messageViews, controllers, forgettable, inflight, heldAsks, pageFacts, pageGeometry, loadGpuIfNeeded, moduleCall, rustImports, dataImports, t0, agentKeepsStore, pendingStore, decoder, assetNamespace, documentsGlue, AGENT_ADMITTED, httpHelpers, track } from "../glue.js";
 import { send, applyBatch, settleGeometry } from "./commit.js";
 import { navigation, shortcutKeyboard, launchLocation, launchVisits, reportTime, reportPlace, preferences, updateCode, orientationCode, anyInputCode, foldBits, appRootFontSize, releaseAssets, afterPaint, grantOrigins, modalLayers, inertAncestor, editMenu } from "../navigation.js";
-import { setInputReady } from "./input.js";
+import { setInputReady, within } from "./input.js";
 import { pageEntries, storeName, wellFormed } from "../navigation/store.js";
 import { startClock } from "./flow.js";
 import { forgetList } from "./views.js";
@@ -560,6 +560,7 @@ export async function main() {
       views,
       log,
       early: host.page.early,
+      within,
       dispatch: (id, kind = 0, value = "", event = null) => {
         const outer = host.keyEvent;
         host.keyEvent = event;

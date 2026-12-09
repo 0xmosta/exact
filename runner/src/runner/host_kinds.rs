@@ -360,7 +360,8 @@ impl Event {
                 Event::field_payload(kind, payload).ok_or("invalid field selection")
             }
             // DOM's bubbling focusin (46) and focusout (47, #283; 45 is `intersect`):
-            // the target's id and the relatedTarget's, if any.
+            // the target's id, the relatedTarget's, if any, and whether it is
+            // inside the listening node.
             46 | 47 => Event::focus_payload(kind == 46, payload).ok_or("invalid focus event"),
             53 | 54 => Event::edit_payload(kind, payload).ok_or("invalid input event"),
             50 => {
@@ -797,10 +798,11 @@ mod tests {
             );
         }
         assert_eq!(
-            Event::of_host_kind(47, "1:a1b"),
+            Event::of_host_kind(47, "1:a2b"),
             Ok(Event::Focusout {
                 target: "a".into(),
-                related_target: Some("b".into())
+                related_target: Some("b".into()),
+                within: true,
             })
         );
         assert_eq!(

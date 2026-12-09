@@ -80,7 +80,7 @@ enum ResetGate {
         "tableColumnWidths(_:)": "an old table's dragged column widths; the new tree's table restores the window's stored widths and reports them",
         "focus(_:now:)": "focus a teardown gives back (a dismissed sheet's) lands on the old tree",
         "blur(_:now:)": "the old tree's field losing focus as it goes",
-        "focusEvent(_:entering:target:related:now:)": "focusin and focusout across the old tree",
+        "focusEvent(_:entering:target:related:within:now:)": "focusin and focusout across the old tree",
         "selectionChange(_:_:start:end:rects:now:)": "a selection the teardown clears is the old paragraph's",
         "selection(_:json:now:)": "a Markdown editor refocused by a teardown reports the old editor's selection",
         "input(_:_:selection:now:)": "typing the teardown finishes (a composition ending) is the old field's",
