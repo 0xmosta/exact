@@ -426,8 +426,25 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         sync()
     }
 
+    /// Each declaration's chords, by its text: a key asks for every command's,
+    /// in the window and for each menu item in each of AppKit's key-equivalent
+    /// passes, and so does each sync.
+    private var parsed: [String: [Shortcut]] = [:]
+    #if DEBUG
+    /// The declarations parsed and the commands listed (`nodes()`), for tests that count the work.
+    var testParses = 0, testListings = 0
+    #endif
     private func declarations(_ view: NodeView) -> [Shortcut] {
-        (view.props["accessibilityKeyShortcuts"] ?? "").split(whereSeparator: \.isWhitespace).compactMap(Shortcut.init)
+        let text = view.props["accessibilityKeyShortcuts"] ?? ""
+        if let chords = parsed[text] { return chords }
+        #if DEBUG
+        testParses += 1
+        #endif
+        let chords = text.split(whereSeparator: \.isWhitespace).compactMap(Shortcut.init)
+        // A document that writes many distinct declarations keeps no more than these.
+        if parsed.count >= 256 { parsed.removeAll() }
+        parsed[text] = chords
+        return chords
     }
     /// The menu id `-exact-menu` names, `dock` beside it being the Dock menu's.
     private func placement(_ view: NodeView) -> String? {
@@ -443,15 +460,25 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         guard let placement = placement(view), placement != "none", placement != "status" else { return nil }
         return chords.first { $0.modifiers.contains(.control) }
     }
-    private func nodes() -> [NodeView] {
+    /// The commands `wanted` accepts, in id order. `wanted` is asked before
+    /// the rest, so a cheap test spares the others most of it.
+    private func nodes(where wanted: (NodeView) -> Bool = { _ in true }) -> [NodeView] {
         guard let presenter else { return [] }
-        // Buttons that declare a chord or menu, and the window toolbar's own.
+        #if DEBUG
+        testListings += 1
+        #endif
         let ids = presenter.chrome.ids("accessibilityKeyShortcuts").union(presenter.chrome.ids("menuPlacement")).union(presenter.toolbar.commands)
+        return ids.sorted().compactMap { presenter.views[$0] }.filter { wanted($0) && isCommand($0, presenter) }
+    }
+    /// Whether `view` is a command: a shown button that declares a chord or
+    /// menu, or one of the window toolbar's own.
+    private func isCommand(_ view: NodeView, _ presenter: Presenter) -> Bool {
+        let id = view.id
+        guard presenter.chrome.ids("accessibilityKeyShortcuts").contains(id) || presenter.chrome.ids("menuPlacement").contains(id)
+            || presenter.toolbar.hasCommand(id) else { return false }
         // A tab a segment shows is shown, though its view is hidden (astra's code review).
-        return ids.sorted().compactMap { presenter.views[$0] }.filter {
-            $0.isButton && ($0.pressable || $0.isSurfaceControl) && (presenter.segments.shown($0) ?? presenter.sidebar.shows($0) ?? presenter.toolbar.visible($0))
-                && ($0.props["accessibilityKeyShortcuts"] != nil || $0.props["menuPlacement"] != nil || presenter.toolbar.contains($0))
-        }
+        return view.isButton && (view.pressable || view.isSurfaceControl) && (presenter.segments.shown(view) ?? presenter.sidebar.shows(view) ?? presenter.toolbar.visible(view))
+            && (view.props["accessibilityKeyShortcuts"] != nil || view.props["menuPlacement"] != nil || presenter.toolbar.contains(view))
     }
     func perform(_ event: NSEvent) -> Bool {
         guard let presenter, presenter.session?.acceptsRouting != false else { return false }
@@ -473,9 +500,9 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         }
         var best: NodeView?
         var bestRank = -1
-        for node in nodes() {
+        let responder = event.window?.firstResponder
+        for node in nodes(where: { self.declarations($0).contains { $0.matches(event) && $0.permits(responder) } }) {
             guard !node.inert && sameSessionWindow(node.window) && node.window?.attachedSheet == nil
-                && declarations(node).contains(where: { $0.matches(event) && $0.permits(event.window?.firstResponder) })
                 && presenter.shortcutAdmits(node, key: keyName, held: held, focus: focus) else { continue }
             let rank = presenter.shortcutLayerRank(of: node)
             if autoFloor > 0 && rank < autoFloor { continue }
@@ -864,9 +891,11 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         return !view.inert && (!key || view.window === NSApp.keyWindow) && view.window?.attachedSheet == nil
     }
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard presenter?.session?.acceptsRouting != false,
+        // AppKit validates every item of a menu it updates, in each
+        // key-equivalent pass as well: look up this one command.
+        guard let presenter, presenter.session?.acceptsRouting != false,
               let id = (item.representedObject as? NSNumber)?.uint32Value,
-              let view = nodes().first(where: { $0.id == id }) else { return false }
+              let view = presenter.views[id], isCommand(view, presenter) else { return false }
         return enabled(view, key: true)
     }
     @objc private func activate(_ item: NSMenuItem) {

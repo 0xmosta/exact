@@ -520,6 +520,8 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     /// menu has one of these too (ShortcutsMac.swift). A button the bar
     /// shows as a menu item is not one: its menu is the item's to show.
     var commands: Set<UInt32> { Set(items.filter { !($0.value is NSMenuToolbarItem) }.keys) }
+    /// Whether `commands` holds `id`, without making the set.
+    func hasCommand(_ id: UInt32) -> Bool { items[id].map { !($0 is NSMenuToolbarItem) } ?? false }
 
     /// Where a popover opened from one of the bar's buttons is placed. Such
     /// a button has no box in the page and AppKit gives an item no frame,
