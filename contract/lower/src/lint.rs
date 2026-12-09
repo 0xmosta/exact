@@ -709,23 +709,30 @@ fn shorthand(
     }
     let first = shorthands::component(&checked.value, &checked.name, 0)?;
     if checked.name == "columns" {
+        let authored_map = crate::theme::authored_literals_in(&checked.value);
+        let authored_ok = a.written && !a.name.starts_with("::");
         let part = Attr {
             value: first,
             ..checked.clone()
         };
-        values::check_whole_style_value(
+        let mut errs = Vec::new();
+        values::check_style_all(
             &part,
             &[StyleId::ColumnWidth],
             &Ty::Unknown,
             &[],
             &Default::default(),
             &Default::default(),
-            |whole_expr, leaf_raw, _| {
-                whole_expr
-                    && matches!(&a.value, Expr::Str(raw, _) if raw.trim() == leaf_raw)
-                    && whole_literals.has_whole(a)
-            },
-        )?;
+            Some(&authored_map),
+            &|s, raw| authored_ok && whole_literals.contains_literal(s, raw),
+            &mut errs,
+        );
+        if let Some(e) = crate::theme::reconcile_split_errors(&checked, errs)
+            .into_iter()
+            .next()
+        {
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -1123,7 +1130,7 @@ fn lint_components(
                                     crate::nodes::custom_props::refusal(
                                         &a.name,
                                         &value,
-                                        ctx.2.has_whole(a),
+                                        ctx.2.contains_attr(a),
                                     )
                                     .map_or(Ok(()), Err)
                                 }
@@ -1136,21 +1143,27 @@ fn lint_components(
                                         matches!(fallback, std::borrow::Cow::Borrowed(_));
                                     let a = &*fallback;
                                     let grid = values::grid_tokens(a, rows);
+                                    let authored_map = grid
+                                        .as_ref()
+                                        .map(|_| crate::theme::authored_literals_in(&a.value));
+                                    let orig = a;
                                     let a = grid.as_ref().unwrap_or(a);
-                                    values::check_whole_style_value(
+                                    let authored_ok = unchanged_fallback
+                                        && orig.written
+                                        && !orig.name.starts_with("::");
+                                    let mut errs = Vec::new();
+                                    values::check_style_all(
                                         a,
                                         rows,
                                         &Ty::Unknown,
                                         &[],
                                         &Default::default(),
                                         &Default::default(),
-                                        |whole_expr, _, _| {
-                                            whole_expr
-                                                && unchanged_fallback
-                                                && grid.is_none()
-                                                && ctx.2.has_whole(a)
-                                        },
-                                    )
+                                        authored_map.as_ref(),
+                                        &|s, raw| authored_ok && ctx.2.contains_literal(s, raw),
+                                        &mut errs,
+                                    );
+                                    errs.into_iter().next().map_or(Ok(()), Err)
                                 }
                                 // The shorthand's parts, as lowering checks them: `flex="none"`
                                 // was refused here as a grow number beside another error

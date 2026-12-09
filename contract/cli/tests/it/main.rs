@@ -143,6 +143,7 @@ mod forma_serve_shadow_columns;
 mod forma_serve_slots;
 mod forma_set_param;
 mod forma_shadows;
+mod forma_shorthands;
 mod forma_type;
 mod forma_var;
 mod forma_walk_cache;

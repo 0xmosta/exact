@@ -735,7 +735,7 @@ impl Read {
                                 .get(&(node as *const Node as usize))
                                 .copied()
                                 .unwrap_or(0),
-                            authored_whole: whole_literals.has_whole(r),
+                            authored_whole: whole_literals.contains_attr(r),
                         });
                     }
                     // The element's rows as written, where lowering rewrites
@@ -903,7 +903,7 @@ impl Read {
                                 .get(&(node as *const Node as usize))
                                 .copied()
                                 .unwrap_or(0),
-                            authored_whole: whole_literals.has_whole(r),
+                            authored_whole: whole_literals.contains_attr(r),
                         });
                     }
                     style_judged.extend(pushed.iter().copied());

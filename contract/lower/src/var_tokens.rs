@@ -154,6 +154,10 @@ pub struct Rewritten {
     /// Each `var()` with a fallback of a name no token or node declares,
     /// and where.
     pub undeclared: Vec<(Span, Undeclared)>,
+    /// Literal spans whose text [`rewrite`] mutated (so missing-token
+    /// rewording never mistakes a `var()`-rewritten string for an authored
+    /// literal).
+    pub(crate) rewritten: Vec<Span>,
 }
 
 /// The runtime custom properties `file`'s nodes and styles declare (LLP
@@ -274,6 +278,7 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
         }
         nodes(&mut c.view, tokens, &mut out, rewritten);
     }
+    rewritten.extend(out.rewritten.iter().copied());
     out
 }
 
@@ -551,19 +556,13 @@ fn rows(
                 .push(refusal(a, why, "", a.span, tokens, hint_mode));
             return false;
         }
-        let had_var = match &a.value {
-            Expr::Str(s, _) => s
-                .as_bytes()
-                .windows(4)
-                .any(|w| w.eq_ignore_ascii_case(b"var(")),
-            _ => false,
-        };
+        let before_rewritten = out.rewritten.len();
         let mut refused = None;
         let mode = row_mode(a);
         value(&mut a.value, tokens, mode, out, &mut refused);
         match refused {
             None => {
-                if had_var {
+                if out.rewritten.len() > before_rewritten && matches!(a.value, Expr::Str(..)) {
                     rewritten.insert(a.span);
                 }
                 true
@@ -669,6 +668,9 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
                         .extend(fallbacks.into_iter().map(|f| (*span, f)));
                     out.undeclared
                         .extend(undeclared.into_iter().map(|f| (*span, f)));
+                    if next != *s {
+                        out.rewritten.push(*span);
+                    }
                     *s = next;
                 }
                 Ok(None) => {}

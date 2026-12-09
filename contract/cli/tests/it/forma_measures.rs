@@ -589,9 +589,8 @@ fn malformed_declared_and_non_whole_forms_keep_baseline_diagnostics() {
         "{errors:#?}"
     );
 
-    // Multi-value shorthands, calc, grid functions and conditional arms stay on
-    // `lower-attr-value`; state-part rows, custom properties and colour lists
-    // report `forma-unknown-token`.
+    // Shorthands, CSS math, grid track functions, conditional arms, state parts,
+    // custom properties and colour lists all report `forma-unknown-token`.
     let other_forms = r#"component App
   state on = true
   view
@@ -620,11 +619,12 @@ fn malformed_declared_and_non_whole_forms_keep_baseline_diagnostics() {
     assert_eq!(
         ids,
         [
-            "lower-attr-value",
-            "lower-attr-value",
-            "lower-attr-value",
-            "lower-attr-value",
-            "lower-attr-value",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
             "forma-unknown-token",
             "forma-unknown-token",
             "forma-unknown-token",
@@ -632,6 +632,11 @@ fn malformed_declared_and_non_whole_forms_keep_baseline_diagnostics() {
             "forma-unknown-token",
         ],
         "{errors:#?}"
+    );
+    assert!(
+        errors[10].message.contains("border-color=\"red brand\""),
+        "{}",
+        errors[10]
     );
 
     // Specific non-grammar refusals (`--exact-*`, hanging `text-indent`,
@@ -1036,10 +1041,9 @@ component App
         errors[0]
     );
 
-    // Substituted component arguments keep their baseline diagnostics (`width=size`
-    // stays `lower-attr-value` at `width`, and `color=tint` follows `token_error`),
-    // while literals authored directly inside the component or its slot fill still
-    // report `forma-unknown-token` at the literal.
+    // Substituted component arguments report `forma-unknown-token` at the
+    // caller's literal in both `no-design` and `with-design` modes, alongside
+    // literals authored inside the component or its slot fill.
     let prop_src = r#"component App
   view
     Holder(size="space.missing", tint="ink.missing")
@@ -1064,28 +1068,11 @@ component Holder
             .err()
             .expect("refused");
         assert_eq!(errors.len(), 4, "{mode}: {errors:#?}");
-        // `width=size` stays `lower-attr-value` at line 12 (`width`), never line 3.
-        assert_eq!(errors[0].id, "lower-attr-value", "{mode}: {}", errors[0]);
-        assert_eq!(
-            (errors[0].span.line, errors[0].span.col),
-            (12, 12),
-            "{mode}: {}",
-            errors[0]
-        );
-        // `color=tint` without design stays `lower-attr-value` at line 12 (`color`);
-        // with design it keeps `token_error`'s `forma-unknown-token` at caller arg line 3.
-        if with_design {
-            assert_eq!(errors[1].id, "forma-unknown-token", "{mode}: {}", errors[1]);
-            assert_eq!(errors[1].span.line, 3, "{mode}: {}", errors[1]);
-        } else {
-            assert_eq!(errors[1].id, "lower-attr-value", "{mode}: {}", errors[1]);
-            assert_eq!(
-                (errors[1].span.line, errors[1].span.col),
-                (12, 23),
-                "{mode}: {}",
-                errors[1]
-            );
-        }
+        // Both `width=size` and `color=tint` report `forma-unknown-token` at caller line 3.
+        assert_eq!(errors[0].id, "forma-unknown-token", "{mode}: {}", errors[0]);
+        assert_eq!(errors[0].span.line, 3, "{mode}: {}", errors[0]);
+        assert_eq!(errors[1].id, "forma-unknown-token", "{mode}: {}", errors[1]);
+        assert_eq!(errors[1].span.line, 3, "{mode}: {}", errors[1]);
         // Own literal inside `Holder` (`height="space.own"`) and slot fill (`width="space.slot"`).
         assert_eq!(errors[2].id, "forma-unknown-token", "{mode}: {}", errors[2]);
         assert_eq!(errors[2].span.line, 12, "{mode}: {}", errors[2]);
@@ -1232,7 +1219,7 @@ component App
         );
     }
 
-    // Non-whole / non-dotted state rows keep `lower-attr-value`.
+    // Conditional state rows report each missing arm; non-dotted state rows keep `lower-attr-value`.
     let state_non_whole = r#"component App
   state off = true
   state on = true
@@ -1249,9 +1236,13 @@ component App
     let errors = contract::compile_path_all(&path, false)
         .err()
         .expect("refused");
-    assert_eq!(errors.len(), 2, "{errors:#?}");
-    assert!(
-        errors.iter().all(|e| e.id == "lower-attr-value"),
+    assert_eq!(
+        errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        [
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "lower-attr-value"
+        ],
         "{errors:#?}"
     );
 
@@ -1281,7 +1272,8 @@ component App
         standalone.message.contains("No app design was loaded"),
         "{standalone}"
     );
-    // Declared colour token, literal colour, non-dotted, conditional, and prop-substituted custom props stay `lower-attr-value`.
+    // Declared colour token, literal colour, non-dotted, and conditional custom props stay `lower-attr-value`;
+    // a substituted prop literal reports `forma-unknown-token` at the caller's literal.
     let custom_keep = r##"component App
   state on = true
   view
@@ -1306,11 +1298,18 @@ component Card
     let errors = contract::compile_path_all(&path, false)
         .err()
         .expect("refused");
-    assert_eq!(errors.len(), 5, "{errors:#?}");
-    assert!(
-        errors.iter().all(|e| e.id == "lower-attr-value"),
+    assert_eq!(
+        errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        [
+            "lower-attr-value",
+            "lower-attr-value",
+            "lower-attr-value",
+            "lower-attr-value",
+            "forma-unknown-token",
+        ],
         "{errors:#?}"
     );
+    assert_eq!(errors[4].span.line, 9, "{errors:#?}");
 
     // 3. Number rows naming missing dotted tokens (`opacity="opacity.missing"`, etc.).
     let numbers_src = r#"component App
@@ -1382,8 +1381,8 @@ component Card
         assert_eq!((err.span.line, err.span.col), (1, 24), "{mode}: {err}");
     }
 
-    // 6. Single-value `columns="space.missing"` reports `forma-unknown-token` at the literal,
-    //    while multi-value `columns="2 space.missing"` stays `lower-attr-value`.
+    // 6. Single-value `columns="space.missing"` and multi-value `columns="2 space.missing"`
+    //    both report `forma-unknown-token` quoting the authored literal.
     let cols_src = "component App\n  view\n    column\n      view columns=\"space.missing\"\n      view columns=\"2 space.missing\"\n";
     let path = app(
         "columns-missing",
@@ -1399,5 +1398,9 @@ component Card
         (4, 20),
         "{errors:#?}"
     );
-    assert_eq!(errors[1].id, "lower-attr-value", "{errors:#?}");
+    assert_eq!(errors[1].id, "forma-unknown-token", "{errors:#?}");
+    assert!(
+        errors[1].message.contains("columns=\"2 space.missing\""),
+        "{errors:#?}"
+    );
 }

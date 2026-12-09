@@ -892,19 +892,15 @@ impl Lowerer<'_> {
             if crate::handlers::swipe::skipped(tag, a) {
                 continue;
             }
-            let whole_mode = match states.as_ref() {
-                None => theme::WholeMode::Direct,
-                Some(s) if index < s.base_len || index >= s.pressed => theme::WholeMode::Direct,
-                Some(_) => theme::WholeMode::StateFolded,
-            };
+            let whole = true;
             let payload_ctrl = contract_syntax::payload_control(tag, attrs);
             let cache_key = lower_cache::attr_key(
                 tag,
                 payload_ctrl,
                 a,
                 &font,
-                whole_mode != theme::WholeMode::None,
-                whole_mode == theme::WholeMode::Direct && self.is_authored_whole(a),
+                whole,
+                self.is_authored_whole(a),
                 self.svg_depth > 0,
             );
             if !cache_key
@@ -929,13 +925,19 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     &font,
-                    whole_mode,
+                    whole,
                 ) {
-                    let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
-                        *span == e.span && *id == e.id && e.message.contains(subject.as_str())
-                    });
-                    if !duplicate {
-                        self.errors.push(native::name_the_fix(n, e));
+                    self.errors.push(e);
+                }
+                if self.errors.len() > before.1 {
+                    let added: Vec<_> = self.errors.drain(before.1..).collect();
+                    for e in added {
+                        let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
+                            *span == e.span && *id == e.id && e.message.contains(subject.as_str())
+                        });
+                        if !duplicate {
+                            self.errors.push(native::name_the_fix(n, e));
+                        }
                     }
                 } else if let Some(key) = cache_key {
                     if self.errors.len() == before.1
@@ -1073,7 +1075,7 @@ impl Lowerer<'_> {
                 &mut handlers,
                 &mut surface,
                 font,
-                theme::WholeMode::None,
+                false,
             ) {
                 self.errors.push(native::name_the_fix(n, e));
             }
@@ -1309,7 +1311,12 @@ impl Lowerer<'_> {
                 "hover" => "hover",
                 _ => "focus-visible",
             };
+            let mut failed_span: Option<Span> = None;
             for a in attrs {
+                if failed_span == Some(a.span) {
+                    continue;
+                }
+                let before = self.errors.len();
                 let (mut handlers, mut surface) = (Vec::new(), None);
                 self.attr(
                     tag,
@@ -1321,8 +1328,20 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     &font,
-                    theme::WholeMode::Direct,
+                    true,
                 )?;
+                if self.errors.len() > before {
+                    let added: Vec<_> = self.errors.drain(before..).collect();
+                    for e in added {
+                        let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
+                            *span == e.span && *id == e.id && e.message.contains(subject.as_str())
+                        });
+                        if !duplicate {
+                            self.errors.push(e);
+                        }
+                    }
+                    failed_span = Some(a.span);
+                }
                 if self.sites.is_none() {
                     continue;
                 }

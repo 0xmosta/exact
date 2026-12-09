@@ -312,7 +312,7 @@ component Unused
             [
                 "forma-unknown-token",
                 "forma-unknown-token",
-                "lower-attr-value",
+                "forma-unknown-token",
                 "forma-unknown-token",
             ],
             "{mode}: {errors:#?}"
@@ -327,7 +327,11 @@ component Unused
             (9, 20),
             "{mode}: {errors:#?}"
         );
-        assert_eq!(errors[2].span.line, 10, "{mode}: {errors:#?}");
+        assert_eq!(
+            (errors[2].span.line, errors[2].span.col),
+            (10, 18),
+            "{mode}: {errors:#?}"
+        );
         assert_eq!(
             (errors[3].span.line, errors[3].span.col),
             (11, 21),
@@ -356,7 +360,7 @@ component Unused
             "type-operand",
             "forma-unknown-token",
             "forma-unknown-token",
-            "lower-attr-value",
+            "forma-unknown-token",
             "forma-unknown-token",
         ],
         "{errors:#?}"

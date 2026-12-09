@@ -173,9 +173,7 @@ impl Lowerer<'_> {
                 &[],
                 &Scope::default(),
                 &self.types.shapes,
-                |whole_expr, _, _| {
-                    whole && whole_expr && !self.file.names.var_rewritten.contains(&attr.span)
-                },
+                || whole && !self.file.names.var_rewritten.contains(&attr.span),
             )
         };
         let measured = |what: &str| -> Result<(), LowerError> {
