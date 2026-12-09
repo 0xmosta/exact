@@ -16,13 +16,13 @@
 // (document-glue.js). Where no head sets a title it is the selected route's
 // header's heading, else the app's name (navigation.js `pageTitle`, both web
 // targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, refreshPreparedLinkHrefs } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, refreshPreparedLinkHrefs, syncDialogFrame } from "./navigation.js";
 import { Hooks } from "./tree.js";
 import { rt as Link, probe } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { headTags } from "./head-tags.js";
 import { canonical } from "./route-pattern.js";
-import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation, say, After, useTraversal, pressFeedback, withTraversal } from "./rt.js";
+import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation, say, After, Paint, useTraversal, pressFeedback, withTraversal } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
  * reads (render.mjs), and the agent's `state.head`. */
@@ -95,6 +95,7 @@ export function head(t, fields, effect, after) {
 }
 /** Whether `e` lies under a route or a tabpanel its navigation root leaves unselected (runner/src/head.rs `inactive`). */
 export function inactive(e) { for (let p = e.parentNode; p; p = p.parentNode) if (p.hasAttribute?.("navigationBack") && unselected(p).some(off => off.contains(e))) return true; return false; }
+let ThemeColorSynced = false;
 function publish() {
   const root = document.getElementById("exact-root"), live = [], next = {}, depth = {};
   // Each active head with its place: its own and each ancestor's position
@@ -113,11 +114,16 @@ function publish() {
     depth[k] = at.length; next[k] = k === "headStatus" ? v : String(v);
   }
   if (JSON.stringify(next) === JSON.stringify(Head)) return;
+  const prevThemeColor = Head.headThemeColor ?? null;
   for (const k in Head) delete Head[k];
   Object.assign(Head, next);
   Title = undefined;
   pageTitle(Head.headTitle ?? null);
-  syncThemeColor(Head.headThemeColor ?? null);
+  const nextThemeColor = Head.headThemeColor ?? null;
+  if (!ThemeColorSynced || nextThemeColor !== prevThemeColor) {
+    ThemeColorSynced = true;
+    syncThemeColor(nextThemeColor);
+  }
 }
 // The manifest's origin, which the build writes (build.mjs), and a mounted build's `siteHref` (site.js).
 const ORIGIN = null;
@@ -214,7 +220,10 @@ export function markRoutes(root) {
       const shown = i === at ? routes.findIndex(r => r.getAttribute("navigationKey") === key) : routes.length - 1;
       const sheet = overPage(routes[shown]);
       const beneath = routes.findLastIndex((r, j) => j < shown && !overPage(r));
-      routes.forEach((r, j) => mark(r, j !== shown && !(sheet && j >= beneath && j < shown), j !== shown));
+      routes.forEach((r, j) => {
+        mark(r, j !== shown && !(sheet && j >= beneath && j < shown), j !== shown);
+        if (r.hasAttribute("navigationPresentation")) syncDialogFrame(r);
+      });
     });
   }
 }
@@ -309,6 +318,7 @@ function openDeferred() {
       if (waiting.prepared && !dead(waiting.prepared.s)) {
         refreshPreparedLinkHrefs(waiting.prepared.shell);
         e.append(...waiting.prepared.shell.childNodes);
+        Paint?.list(e);
         mounted(waiting.prepared.s);
       } else scope(() => waiting.build(e), waiting.up);
       continue;
@@ -323,6 +333,7 @@ function openDeferred() {
     if (waiting.prepared && !dead(waiting.prepared.s)) {
       refreshPreparedLinkHrefs(waiting.prepared.shell);
       e.append(...waiting.prepared.shell.childNodes);
+      Paint?.list(e);
       mounted(waiting.prepared.s);
     } else unadopted(() => scope(() => waiting.build(e), waiting.up));
   }

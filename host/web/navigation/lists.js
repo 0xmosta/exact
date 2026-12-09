@@ -1,39 +1,66 @@
 // Prototype accessors so `<form>` controls named after DOM properties cannot shadow them in browser walks.
-let parentElGet, parentNodeGet, nodeTypeGet, childrenGet;
-export const hasAttr = (el, name) => !!(el && (globalThis.Element?.prototype?.hasAttribute && el instanceof Element
-  ? Element.prototype.hasAttribute.call(el, name) : el.hasAttribute?.(name)));
-export const getAttr = (el, name) => !el ? null : (globalThis.Element?.prototype?.getAttribute && el instanceof Element
-  ? Element.prototype.getAttribute.call(el, name) : el.getAttribute?.(name) ?? null);
-const matchesEl = (el, sel) => !!(el && (globalThis.Element?.prototype?.matches && el instanceof Element
-  ? Element.prototype.matches.call(el, sel) : el.matches?.(sel)));
+let hasEl, hasFn, getEl, getFn, matchEl, matchFn, childEl, childrenGet;
+let parentElCtor, parentElGet, parentNodeCtor, parentNodeGet, nodeTypeCtor, nodeTypeGet;
+export const hasAttr = (el, name) => {
+  if (!el) return false;
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (hasEl !== E) { hasEl = E; hasFn = E.prototype?.hasAttribute ?? null; }
+    if (hasFn) return hasFn.call(el, name);
+  }
+  return !!el.hasAttribute?.(name);
+};
+export const getAttr = (el, name) => {
+  if (!el) return null;
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (getEl !== E) { getEl = E; getFn = E.prototype?.getAttribute ?? null; }
+    if (getFn) return getFn.call(el, name);
+  }
+  return el.getAttribute?.(name) ?? null;
+};
+const matchesEl = (el, sel) => {
+  if (!el) return false;
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (matchEl !== E) { matchEl = E; matchFn = E.prototype?.matches ?? null; }
+    if (matchFn) return matchFn.call(el, sel);
+  }
+  return !!el.matches?.(sel);
+};
 const parentEl = (el) => {
   if (!el) return null;
-  if (globalThis.Node?.prototype && el instanceof Node) {
-    parentElGet ??= Object.getOwnPropertyDescriptor(Node.prototype, "parentElement")?.get ?? false;
-    return parentElGet ? parentElGet.call(el) : el.parentElement ?? null;
+  const N = globalThis.Node;
+  if (N && el instanceof N) {
+    if (parentElCtor !== N) { parentElCtor = N; parentElGet = N.prototype ? (Object.getOwnPropertyDescriptor(N.prototype, "parentElement")?.get ?? null) : null; }
+    if (parentElGet) return parentElGet.call(el);
   }
   return el.parentElement ?? null;
 };
 export const childrenOf = (el) => {
-  if (globalThis.Element?.prototype && el instanceof Element) {
-    childrenGet ??= Object.getOwnPropertyDescriptor(Element.prototype, "children")?.get ?? false;
+  if (!el) return [];
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (childEl !== E) { childEl = E; childrenGet = E.prototype ? (Object.getOwnPropertyDescriptor(E.prototype, "children")?.get ?? null) : null; }
     if (childrenGet) return childrenGet.call(el);
   }
   return el.children ?? [];
 };
 const parentNodeOf = (el) => {
   if (!el) return null;
-  if (globalThis.Node?.prototype && el instanceof Node) {
-    parentNodeGet ??= Object.getOwnPropertyDescriptor(Node.prototype, "parentNode")?.get ?? false;
-    return parentNodeGet ? parentNodeGet.call(el) : el.parentNode ?? null;
+  const N = globalThis.Node;
+  if (N && el instanceof N) {
+    if (parentNodeCtor !== N) { parentNodeCtor = N; parentNodeGet = N.prototype ? (Object.getOwnPropertyDescriptor(N.prototype, "parentNode")?.get ?? null) : null; }
+    if (parentNodeGet) return parentNodeGet.call(el);
   }
   return el.parentNode ?? null;
 };
 const nodeTypeOf = (el) => {
   if (!el) return 0;
-  if (globalThis.Node?.prototype && el instanceof Node) {
-    nodeTypeGet ??= Object.getOwnPropertyDescriptor(Node.prototype, "nodeType")?.get ?? false;
-    return nodeTypeGet ? nodeTypeGet.call(el) : el.nodeType ?? 0;
+  const N = globalThis.Node;
+  if (N && el instanceof N) {
+    if (nodeTypeCtor !== N) { nodeTypeCtor = N; nodeTypeGet = N.prototype ? (Object.getOwnPropertyDescriptor(N.prototype, "nodeType")?.get ?? null) : null; }
+    if (nodeTypeGet) return nodeTypeGet.call(el);
   }
   return el.nodeType ?? 0;
 };

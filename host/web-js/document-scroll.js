@@ -245,9 +245,15 @@ export function markDocument() {
     addEventListener("resize", () => padViewport(), { passive: true });
     globalThis.visualViewport?.addEventListener("resize", () => padViewport(), { passive: true });
   }
-  // Read both places before either scroller changes how it scrolls: the page's as it is, an inner scroller's as it last
-  // scrolled (`placeOf`)
+  // Read both places and any needed scroll-padding before mutating attributes, avoiding post-mutation style/layout reads (#3648).
   const carried = offered !== Offered && scrolls ? { left: Offered, from: [scrollX, scrollY], to: offered && placeOf(offered) } : null;
+  const nextMarked = live.length > 0 || !!offered;
+  const nextPadded = nextMarked && page?.isConnected ? page : null;
+  const prefetchedPadding = nextPadded && nextPadded !== Padded && !globalThis.__exactRender
+    ? (offered && nextPadded === offered && offer.held?.scrollPadding
+      ? offer.held.scrollPadding
+      : readScrollPadding(nextPadded))
+    : null;
   if (offered !== Offered) { Offered?.removeAttribute(PAGE); offered?.setAttribute(PAGE, ""); }
   for (const e of live) {
     e.removeAttribute("data-exact-offpage");
@@ -268,10 +274,16 @@ export function markDocument() {
   holdPage(offered ? offer : null);
   // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes or shows another
   // route, and taken again once the page has its place
+  let winZero = carried && carried.from[0] === 0 && carried.from[1] === 0;
   const moveTo = (target, x, y) => {
+    if (target === globalThis && winZero && Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5) return;
+    if (target !== globalThis && target === carried?.left && Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5) return;
     const curX = target === globalThis ? (globalThis.scrollX || 0) : target.scrollLeft;
     const curY = target === globalThis ? (globalThis.scrollY || 0) : target.scrollTop;
-    if (Math.abs(curX - x) > 0.5 || Math.abs(curY - y) > 0.5) target.scrollTo(x, y);
+    if (Math.abs(curX - x) > 0.5 || Math.abs(curY - y) > 0.5) {
+      if (target === globalThis) winZero = false;
+      target.scrollTo(x, y);
+    }
   };
   const route = page && routeOf(page);
   // Brought back: by a Back or Forward under way that lands on its entry, or to the entry come back to, whose visit
@@ -326,7 +338,7 @@ export function markDocument() {
   if (moved && page) Moved.placed = page;
   Sampled = null;
   const padded = Marked && Page?.isConnected ? Page : null;
-  if (padded !== Padded) padViewport(padded);
+  if (padded !== Padded) padViewport(padded, padded === nextPadded ? prefetchedPadding : null);
   syncDocumentScrollLock(offered ? [offered] : live);
 }
 
@@ -362,16 +374,20 @@ export function putBack() {
 
 const PADDING = ["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"];
 let Padded = null;
+function readScrollPadding(page) {
+  const s = typeof getComputedStyle === "function" && page?.isConnected ? getComputedStyle(page) : null;
+  return s ? PADDING.map(name => s.getPropertyValue(name)) : null;
+}
 /** Copies the scroll padding of `page`, the scroller of the page the document scrolls, to `<html>`, or clears it. While
  * the document scrolls the page the viewport is the scroll container, and only a scroll container's padding applies
  * (CSS Scroll Snap 1), so a fragment, a `scrollIntoView` and the focus stop clear of a bar fixed over the page. Read
  * again on resize, where viewport units compute anew. */
-function padViewport(page = Padded) {
+function padViewport(page = Padded, values = null) {
   Padded = page;
   if (globalThis.__exactRender) return;
-  const html = document.documentElement, s = page?.isConnected ? getComputedStyle(page) : null;
-  for (const name of PADDING) {
-    const value = s?.getPropertyValue(name);
+  const html = document.documentElement, got = values ?? (page?.isConnected ? readScrollPadding(page) : null);
+  for (let i = 0; i < PADDING.length; i++) {
+    const name = PADDING[i], value = got?.[i];
     if (value && value !== "auto") {
       if (html?.style?.getPropertyValue?.(name) !== value) html?.style?.setProperty?.(name, value);
     } else if (html?.style?.getPropertyValue?.(name)) {

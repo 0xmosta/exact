@@ -273,6 +273,34 @@ function setScrim(parent, modal) {
 // The first vertical scroller on the last in-flow child's chain owns the bottom inset, as in
 // kernel/cover.rs (LLP 1116 D2). A form control scrolls its own value.
 const bottomScrollers = new WeakMap();
+let pendingBottomScrollers, pendingBarRtl, inputReadFrame = 0;
+function inTrustedInput() {
+  if (typeof requestAnimationFrame !== "function" || globalThis.exact?.clock?.agent || globalThis.document?.visibilityState !== "visible") return false;
+  const e = globalThis.event;
+  return typeof UIEvent === "function" && e instanceof UIEvent && !(typeof FocusEvent === "function" && e instanceof FocusEvent) && e.isTrusted;
+}
+function flushInputReads() {
+  inputReadFrame = 0;
+  if (SHEETS && pendingBottomScrollers?.size) {
+    const routes = [...pendingBottomScrollers];
+    pendingBottomScrollers.clear();
+    for (const route of routes) {
+      if (route.isConnected) applySheetScroller(route, true);
+    }
+  }
+  if (BARS && pendingBarRtl?.size) {
+    const pairs = [...pendingBarRtl.entries()];
+    pendingBarRtl.clear();
+    for (const [header, button] of pairs) {
+      if (header.isConnected && !button.hidden) {
+        button.toggleAttribute("data-rtl", getComputedStyle(header).direction === "rtl");
+      }
+    }
+  }
+}
+function scheduleInputRead() {
+  inputReadFrame ||= requestAnimationFrame(flushInputReads);
+}
 function bottomScroller(route) {
   let el = route.lastElementChild;
   while (el) {
@@ -287,7 +315,7 @@ function bottomScroller(route) {
   }
   return null;
 }
-function sheetScroller(route, inSheet) {
+function applySheetScroller(route, inSheet) {
   const previous = bottomScrollers.get(route), current = inSheet ? bottomScroller(route) : null;
   if (previous === current || (!previous && !current)) return;
   previous?.removeAttribute("data-exact-bottom-inset");
@@ -298,6 +326,15 @@ function sheetScroller(route, inSheet) {
     bottomScrollers.delete(route);
   }
   route.toggleAttribute("data-exact-bottom-scroller", !!current);
+}
+function sheetScroller(route, inSheet) {
+  if (inSheet && !bottomScrollers.has(route) && inTrustedInput()) {
+    (pendingBottomScrollers ??= new Set()).add(route);
+    scheduleInputRead();
+    return;
+  }
+  pendingBottomScrollers?.delete(route);
+  applySheetScroller(route, inSheet);
 }
 /** The frame of `routes[index]`: its own detent, or its sheet's when it was pushed inside one; written only where it
  * changed. `shownIn` is the sheet each route shows in (`sheetAt`), `inUse` the sheets something shown is in,
@@ -509,11 +546,82 @@ function barItems(route, header) {
   walk(header);
   return headings === 1 || headings === 0 && !unplaced && (items.length > 0 || placed > 0) ? items : null;
 }
+// Modal/popover dialog-frame classification (neutral.css): marks a modal/popover route (outside a split inspector)
+// whose first child is an unauthored heading+button `header` and at most one non-layer sibling beside it with
+// `data-exact-dialog-frame="route"`, or `"box"` on the route and `"inner"` on its first wrapper child when a component
+// wraps the dialog. Marked in O(1) per modal route instead of CSS `:has(> :first-child ~ :not(...) ~ :not(...))`, which
+// triggers O(N^2) WebKit `:has()` invalidation on large DOM insertions anywhere in the document (#3648).
+let dialogInners;
+const HEADING_TAGS = /^(?:h[1-6])$/;
+const isLayerSibling = (el) => el.localName === "dialog" || hasAttr(el, "popover") || getAttr(el, "data-exact-list-item") === "layer";
+function isDialogFrame(frame) {
+  const first = frame?.firstElementChild;
+  if (!first) return false;
+  let header = null;
+  if (first.localName === "header") {
+    header = first;
+  } else if (hasAttr(first, "data-exact-list-item")) {
+    for (const c of childrenOf(first)) {
+      if (c.localName === "header") { header = c; break; }
+    }
+  }
+  if (!header || hasAttr(header, "data-exact-site")) return false;
+  const said = getAttr(header, "data-exact-said");
+  if (said && said.split(/\s+/).includes("appearance")) return false;
+  let hasHeading = false, hasButton = false;
+  for (const c of childrenOf(header)) {
+    if (HEADING_TAGS.test(c.localName) || getAttr(c, "role") === "heading") hasHeading = true;
+    else if (c.localName === "button") hasButton = true;
+    else return false;
+  }
+  if (!hasHeading || !hasButton) return false;
+  let bodies = 0;
+  for (let s = first.nextElementSibling; s; s = s.nextElementSibling) {
+    if (isLayerSibling(s)) continue;
+    if (++bodies > 1) return false;
+  }
+  return true;
+}
+export function syncDialogFrame(route) {
+  if (!SHEETS) return;
+  dialogInners ??= new WeakMap();
+  const prevInner = dialogInners.get(route);
+  const pres = getAttr(route, "navigationPresentation");
+  const eligible = (pres === "modal" && getAttr(route, "data-exact-split") !== "inspector") || pres === "popover";
+  const first = route.firstElementChild;
+  const box = first ? (hasAttr(first, "data-exact-list-item") ? first.firstElementChild : first) : null;
+  let mode = null, inner = null;
+  if (eligible) {
+    if (isDialogFrame(route)) {
+      mode = "route";
+    } else if (box && isDialogFrame(box)) {
+      mode = "box";
+      inner = box;
+    }
+  }
+  const staleInner = prevInner && prevInner !== inner ? prevInner : (box && box !== inner && getAttr(box, "data-exact-dialog-frame") === "inner" ? box : null);
+  if (staleInner) {
+    if (getAttr(staleInner, "data-exact-dialog-frame") === "inner") staleInner.removeAttribute("data-exact-dialog-frame");
+    dialogInners.delete(route);
+  }
+  if (inner) {
+    if (getAttr(inner, "data-exact-dialog-frame") !== "inner") inner.setAttribute("data-exact-dialog-frame", "inner");
+    dialogInners.set(route, inner);
+  }
+  if (mode) {
+    if (getAttr(route, "data-exact-dialog-frame") !== mode) route.setAttribute("data-exact-dialog-frame", mode);
+  } else if (hasAttr(route, "data-exact-dialog-frame")) {
+    route.removeAttribute("data-exact-dialog-frame");
+  }
+}
 /** Mark every route's bar and site header on a page rendered ahead of time (host/web-js/render.mjs), which runs no projection, as document.rs marks them. */
 export function markBars(node) {
   for (const child of node.children) {
     if (child.hasAttribute("navigationKey")) {
       markSites(child);
+    }
+    if (SHEETS && child.hasAttribute("navigationPresentation")) {
+      syncDialogFrame(child);
     }
     const header = child.hasAttribute("navigationKey") && !child.hasAttribute("navigationBack") && headerOf(child);
     if (header) {
@@ -717,8 +825,13 @@ function readProjections(root, log) {
         live,
         over,
         headers: BARS ? routes.map((route) => {
-          const header = headerOf(route), style = header && getComputedStyle(header);
-          return style && style.display !== "none" ? { rtl: style.direction === "rtl" } : null;
+          const header = headerOf(route);
+          if (!header) return null;
+          if (header.$exactTree && !hasAttr(header, "data-exact-media")) {
+            return header.hidden || hasAttr(header, "data-exact-hidden") || header.style.display === "none" ? null : {};
+          }
+          const style = getComputedStyle(header);
+          return style.display !== "none" ? { rtl: style.direction === "rtl" } : null;
         }) : []
       };
     });
@@ -759,7 +872,18 @@ function appBarBack(nav, routes, index, shown, headerFact, bar) {
   if (!button || button.hidden) {
     return void header.removeAttribute("data-exact-back-word");
   }
-  button.toggleAttribute("data-rtl", headerFact ? headerFact.rtl : getComputedStyle(header).direction === "rtl");
+  if (headerFact?.rtl !== undefined) {
+    pendingBarRtl?.delete(header);
+    button.toggleAttribute("data-rtl", headerFact.rtl);
+  } else if (inTrustedInput()) {
+    const dir = header.closest?.("[dir]")?.getAttribute("dir") ?? document.documentElement?.dir ?? "";
+    button.toggleAttribute("data-rtl", dir.toLowerCase() === "rtl");
+    (pendingBarRtl ??= new Map()).set(header, button);
+    scheduleInputRead();
+  } else {
+    pendingBarRtl?.delete(header);
+    button.toggleAttribute("data-rtl", getComputedStyle(header).direction === "rtl");
+  }
   const words = control ? control.textContent.trim() : titleOf(routes[index - 1]), english = /^en\b/i.test(document.documentElement.lang || "en");
   const label = control ? words.length <= 14 ? words : english ? "Back" : "" : english ? "Back" : "", name = control ? control.getAttribute("aria-label") || words || "Back" : !english ? words || "Back" : words ? `Back to ${words}` : "Back";
   button.lastChild.hidden = !label;
@@ -1061,6 +1185,16 @@ export const navigation = {
         markSites(route);
       }
     }
+    if (SHEETS) {
+      for (const route of treeWatch(root).carrying("navigationPresentation")) {
+        syncDialogFrame(route);
+      }
+      for (const el of treeWatch(root).carrying("data-exact-dialog-frame")) {
+        if (!hasAttr(el, "navigationPresentation") && getAttr(el, "data-exact-dialog-frame") !== "inner") {
+          syncDialogFrame(el);
+        }
+      }
+    }
     // site headers, under a root with no `navigationBack` too
     if (NAV_ROOTS) {
     let projections = readProjections(root, log);
@@ -1173,6 +1307,7 @@ export const navigation = {
           route.style.setProperty("--exact-split-detail", column === "middle" ? `${found.middle}px` : column ? `${found.detail}px` : "");
           SPLITS && placeEdge(route, column === "list" || column === "middle" ? split : column === "detail" ? found.detail : null, routes[0]);
           route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
+          SHEETS && syncDialogFrame(route);
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
           const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;

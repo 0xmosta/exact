@@ -543,29 +543,39 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
       if (b) {
         const stay = inOrder(list);
         let anchor = b,
-          batch = null,
+          batchRows = null,
           first = null,
           batchScopes = null;
         const flush = () => {
-          if (batch) {
+          if (batchRows) {
+            let batch;
+            if (batchRows.length === 1) {
+              batch = batchRows[0].frag;
+              batchRows[0].frag = null;
+            } else {
+              batch = document.createDocumentFragment();
+              for (let j = batchRows.length - 1; j >= 0; j--) {
+                const row = batchRows[j];
+                batch.append(row.start === row.end ? row.start : row.frag);
+                row.frag = null;
+              }
+            }
             const resync = batchScopes ? Hooks.virtualListsIn?.(batch) : null;
             if (batchScopes) refreshPreparedLinkHrefs(batch);
             parent.insertBefore(batch, anchor);
             resync?.();
             if (batchScopes) for (let j = batchScopes.length - 1; j >= 0; j--) mounted(batchScopes[j]);
             anchor = first;
-            batch = null;
+            batchRows = null;
             batchScopes = null;
           }
         };
         for (let i = list.length - 1; i >= 0; i--) {
           const r = list[i];
           if (r.frag) {
-            if (batch) batch.prepend(r.frag);
-            else batch = r.frag;
+            (batchRows ??= []).push(r);
             if (r.s?.deferMount) (batchScopes ??= []).push(r.s);
             first = r.start;
-            r.frag = null;
             pending.delete(r.k);
             continue;
           }
@@ -834,6 +844,7 @@ function adoptLazy(x, defer = false) {
         frag.append(r.end);
       }
       old.replaceWith(frag);
+      Paint?.list(p);
     } else if (k === 1) {
       clear(x.a, x.b);
       x.b.before(frag);

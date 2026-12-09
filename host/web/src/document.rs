@@ -566,6 +566,7 @@ fn write<S: Source>(
         routes: before.routes,
         bars: before.bars,
         sites: SortedSet::new(),
+        dialog_frames: SortedMap::new(),
         keyframes: SortedMap::new(),
         out: String::new(),
         links: 0,
@@ -725,6 +726,8 @@ struct Walk<'r, 'w, S: Source> {
     bars: SortedSet<ViewId>,
     /// The routes' headers marked as a site's ([`bars::site_header`]).
     sites: SortedSet<ViewId>,
+    /// Modal/popover dialog frames marked as `route`, `box`, or `inner` ([`bars::mark_dialog_frame`]).
+    dialog_frames: SortedMap<ViewId, &'static str>,
     keyframes: SortedMap<String, String>,
     out: String,
     /// Open `a` and `button` elements: the parser closes an open one when a
@@ -881,6 +884,14 @@ impl<S: Source> Walk<'_, '_, S> {
         // `glue.js` create: a canvas is a `div` holding the surface element.
         let element = if tag == "canvas" { "div" } else { tag };
         bars::mark_sites(self.src, &node, &children, &mut self.sites);
+        bars::mark_dialog_frame(
+            self.src,
+            id,
+            &node,
+            &children,
+            &self.sites,
+            &mut self.dialog_frames,
+        );
         let chosen = (element == "select").then(|| props.get("value").cloned());
         // A waiting keyed row is opaque to adoption. Its complete paint
         // summary lets the JS target decide siblings without visiting it.
@@ -1062,6 +1073,9 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if self.sites.contains(&id) {
             attrs.push(("data-exact-site".into(), None));
+        }
+        if let Some(&mode) = self.dialog_frames.get(&id) {
+            attrs.push(("data-exact-dialog-frame".into(), Some(mode.into())));
         }
         if self.unbuilt.contains(&id) {
             attrs.push(("data-exact-unbuilt".into(), None));

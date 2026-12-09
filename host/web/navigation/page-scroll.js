@@ -6,7 +6,7 @@
 // offers that scroller here; the runtime's marker makes it the page's unless the app writes or follows its own offsets
 // (host/web-js/document-scroll.js `markDocument`).
 import { barUnderKeys } from "./tab-bar.js";
-import { descendantsWithId } from "./watch.js";
+import { descendantsWithId, treeWatch } from "./watch.js";
 
 /** Marks the scroller that is the page's in place of an authored `scroll document`. */
 export const PAGE = "data-exact-page-scroller";
@@ -38,7 +38,7 @@ const fit = () => holding?.route.toggleAttribute(FITS, holding.scroller.getBound
  * split lays the detail column out at the new width before the projection makes its scroller the page's, and the
  * browser moves the column's offset there (WebKit to its end), so the page takes the place the reader left instead. */
 const places = new WeakMap();
-let watching = false;
+let watching = false, noScroller = new WeakMap();
 
 /** The place `el` last scrolled to, or where it is. */
 export const placeOf = (el) => places.get(el) ?? [el.scrollLeft, el.scrollTop];
@@ -104,11 +104,21 @@ export function offerPage(nav, route, start = 0, clear = false, written = NaN) {
   if (!watching) {
     watching = true;
     addEventListener("scroll", (event) => event.target.nodeType === 1 && !event.target.hasAttribute(PAGE) && places.set(event.target, [event.target.scrollLeft, event.target.scrollTop]), { capture: true, passive: true });
-    addEventListener("resize", fit, { passive: true });
+    addEventListener("resize", () => { noScroller = new WeakMap(); fit(); }, { passive: true });
   }
+  const was = offers.get(nav);
   // The keys cover the root's bar where it stands in the window, under the route (tab-bar.js), so no route shows alone;
   // one that does fill the window is offered by the first projection after the keys go
-  const scroller = route && !barUnderKeys(nav) && routeScroller(route), was = offers.get(nav);
+  const root = route && !barUnderKeys(nav) ? document.getElementById("exact-root") : null;
+  const gen = root ? treeWatch(root).generation() : null;
+  let scroller = null;
+  if (route && !barUnderKeys(nav)) {
+    if (gen !== null && noScroller.get(route) === gen) scroller = null;
+    else {
+      scroller = routeScroller(route);
+      if (!scroller && gen !== null) noScroller.set(route, gen);
+    }
+  }
   // A scroller the author marked, `scroll document` or not, is the author's
   if (!scroller || scroller.hasAttribute("data-scrolldocument")) {
     changed ||= !!was;
@@ -187,7 +197,7 @@ function measure(route, scroller, start, clear, written) {
   const w = html.hasAttribute("data-scrolldocument") ? { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight } : root.getBoundingClientRect();
   const r = route.getBoundingClientRect(), s = scroller.getBoundingClientRect(), style = getComputedStyle(scroller);
   const header = [...route.children].find((child) => child.localName === "header");
-  const near = (a, b) => Math.abs(a - b) < 1, rtl = getComputedStyle(route).direction === "rtl";
+  const near = (a, b) => Math.abs(a - b) < 1, routeStyle = getComputedStyle(route), rtl = routeStyle.direction === "rtl";
   if (!(near(r.left, w.left + (rtl ? 0 : start)) && near(r.top, w.top) && near(r.right, w.right - (rtl ? start : 0)) && near(r.bottom, w.bottom)
     && near(s.left, r.left) && near(s.right, r.right) && near(s.bottom, r.bottom)
     && style.overflowX !== "scroll" && scroller.scrollWidth <= scroller.clientWidth + 1 && style.scrollSnapType === "none")) {
@@ -229,7 +239,14 @@ function measure(route, scroller, start, clear, written) {
   for (const box of boxes) {
     box.above = sizes(box.top);
   }
-  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, fits: scroller.scrollHeight <= scroller.clientHeight + 1, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin } : null };
+  const simpleFlow = scroller.parentElement === route
+    && boxes.every((b) => b.el.parentElement === route)
+    && (routeStyle.display === "block" || (routeStyle.display === "flex" && routeStyle.flexDirection === "column" && /^(normal|flex-start|start)$/.test(routeStyle.justifyContent)))
+    && (routeStyle.rowGap === "normal" || (parseFloat(routeStyle.rowGap) || 0) === 0)
+    && (parseFloat(style.marginTop) || 0) === 0;
+  const exactTop = simpleFlow ? (parseFloat(routeStyle.borderTopWidth) || 0) + (parseFloat(routeStyle.paddingTop) || 0) : null;
+  const scrollPadding = ["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"].map((n) => style.getPropertyValue(n));
+  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, fits: scroller.scrollHeight <= scroller.clientHeight + 1, exactTop, scrollPadding, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin, flow } : null };
 }
 
 /** Holds the boxes of `offer` (null for none) fixed to the window, each at its place under the bar (`--exact-page-top`),
@@ -276,7 +293,6 @@ function hold(offer) {
     el.style.setProperty("--exact-page-right", held.rtl ? `calc(${start} + ${right}px)` : `${right}px`);
   }
   route.setAttribute(HOLDS, "");
-  route.style.setProperty("--exact-page-room", "0px");
   place = (checkFit = false) => {
     // Batch all layout reads before mutating CSS custom properties or `FITS` so one pass avoids write-then-read thrash
     const grown = (above) => above.reduce((by, [el, height]) => by + el.offsetHeight - height, 0);
@@ -296,7 +312,17 @@ function hold(offer) {
     if (route.style.getPropertyValue("--exact-page-room") !== roomVal) route.style.setProperty("--exact-page-room", roomVal);
     if (checkFit) route.toggleAttribute(FITS, scrollerRect.bottom + delta - routeRect.top < minHeight + 1);
   };
-  place(false);
+  if (held.exactTop !== null) {
+    // Initial positions follow directly from `measure()`, avoiding a second synchronous layout inside the commit (#3648).
+    const { bar } = held, lift = !bar || offer.clear && bar.over ? 0 : bar.flow;
+    const at0 = ({ top, under }) => top + (under ? lift : 0);
+    room = Math.max(0, at0(held) - held.exactTop);
+    for (const box of held.boxes) box.el.style.setProperty("--exact-page-top", `${at0(box)}px`);
+    route.style.setProperty("--exact-page-room", `${room}px`);
+  } else {
+    route.style.setProperty("--exact-page-room", "0px");
+    place(false);
+  }
   for (const { el } of held.boxes) {
     resized?.observe(el);
   }

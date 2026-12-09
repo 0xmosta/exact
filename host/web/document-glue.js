@@ -557,9 +557,16 @@ function syncThemeColor(headColor) {
 // other tag is a server's or the app's (`host.web.head`), and stays. Each is found by its name, wherever a server that
 // rewrote the head left it, and a tag whose value alone differs is rewritten in place, so a head that still says what
 // the page was served with is not written at all.
-let headSaid = {};
+let headSaid = {}, headThemeSynced = false;
 function documentHead([title, name, address], op) {
-  if (op) { headSaid = op; syncThemeColor(op.themeColor ?? null); }
+  if (op) {
+    const prevTheme = headSaid.themeColor ?? null, nextTheme = op.themeColor ?? null;
+    headSaid = op;
+    if (!headThemeSynced || nextTheme !== prevTheme) {
+      headThemeSynced = true;
+      syncThemeColor(nextTheme);
+    }
+  }
   const tags = headTags(headSaid, title, name, address, ORIGIN), value = key => key === "rel" ? "href" : "content";
   const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")];
   const at = tags.map(([key, name]) => own.find(e => e.getAttribute(key) === name));
