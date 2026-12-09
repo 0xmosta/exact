@@ -36,7 +36,7 @@ android {
             "../../../packages/background-transfer/android", "../../../packages/background-transfer/test/android",
             "../../../packages/browser-automation/android", "../../../packages/browser-automation/test",
             "../../../packages/calendar/android", "../../../packages/calendar/test",
-            "../../../packages/calls/android", "../../../packages/calls/test",
+            "../../../packages/calls/android", "../../../packages/calls/android-push", "../../../packages/calls/test",
             "../../../packages/camera/android", "../../../packages/camera/test",
             "../../../packages/fixtures/camera-calibration/android", "../../../packages/fixtures/camera-calibration/test",
             "../../../packages/clipboard/android", "../../../packages/clipboard/test",

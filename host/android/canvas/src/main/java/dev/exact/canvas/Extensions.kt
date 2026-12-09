@@ -184,6 +184,10 @@ interface ExtensionRoster {
     val startAtLoad: List<String> get() = emptyList()
     /** Each extension's configuration as JSON, by extension ([ExtensionContext.config]). */
     val config: Map<String, String> get() = emptyMap()
+    /** Host-side calls carrier for cold FCM `exact-call` delivery before the session boots (LLP 1133.033 D12). */
+    val callsCarrier: CallsPushCarrier? get() = null
+    /** FCM token provider for `@exact/calls` `callsPushSubscription()` under `device.calls-push`. */
+    val callsPushToken: CallsPushTokenProvider? get() = null
 }
 
 /**
@@ -756,6 +760,8 @@ internal object Extensions {
         type.getDeclaredConstructor().newInstance() as ExtensionRoster
     }
     private val roster: Map<String, (ExtensionContext) -> ExactExtension> get() = written?.extensions ?: emptyMap()
+    fun callsCarrier(): CallsPushCarrier? = written?.callsCarrier
+    fun callsPushToken(): CallsPushTokenProvider? = written?.callsPushToken
     fun config(name: String): JSONObject = written?.config?.get(name)?.let { JSONObject(it) } ?: JSONObject()
     private val made = HashMap<String, ExactExtension>()
     /** Picture request ids retired by the owner thread before main-thread dispatch (LLP 1145 D5). */

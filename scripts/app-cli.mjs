@@ -942,7 +942,7 @@ export async function reportAndroidLock(dir) {
     mavenCoordinates, mavenGraph, runGradle } = await import('./agent-android.mjs');
   const { androidPackageId, resolveApp } = await import('./app.mjs');
   const { androidImplementations } = await import('../js/bake/src/typescript.mjs');
-  const { androidLibraryArgs } = await import('./android-manifest.mjs');
+  const { androidLibraryArgs, withCallsPush } = await import('./android-manifest.mjs');
   const { mavenRepositories } = await import('./android-maven.mjs');
   const { contractTool, ROOT } = await import('./tools.mjs');
   const app = resolveApp(dir, { useOutput: false }), command = androidLockCommand(app);
@@ -954,7 +954,7 @@ export async function reportAndroidLock(dir) {
   compiler.done();
   if (plan.status !== 0) throw new Error(`${lock}: could not read Android dependencies: ${plan.stderr || plan.error?.message}`);
   const { uses, extensions } = JSON.parse(plan.stdout);
-  const bound = androidImplementations(dir, extensions), maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
+  const bound = withCallsPush(androidImplementations(dir, extensions), uses.includes('callsPush')), maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!maven.length) return `${lock}: the app and its bound packages declare no Maven libraries`;
   if (!existsSync(resolve(dir, 'gradle-verification.xml'))) return `${lock}: gradle-verification.xml is missing. Run ${command}`;
   const env = androidJavaEnv(process.env);

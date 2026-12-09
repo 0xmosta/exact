@@ -75,6 +75,42 @@ export function extensionFactories(bound) {
   });
 }
 
+/** Firebase libraries added to `@exact/calls` under `device.calls-push` when `@exact/push` is absent (LLP 1133.033 D12). */
+export const CALLS_PUSH_MAVEN = [
+  'com.google.firebase:firebase-messaging:26.0.1',
+  'com.google.android.gms:play-services-base:18.9.0',
+];
+
+/** Augment `@exact/calls` when `device.calls-push` is active: adds `android-push/` Kotlin sources,
+ * `dev.exact.calls_push=true` meta-data, and—when `@exact/push` is not bound—standalone `CallsPushService` + FCM libs. */
+export function withCallsPush(bound, callsPush) {
+  if (!callsPush) return bound;
+  const hasPush = bound.some(b => b.extension === 'push');
+  return bound.map(b => {
+    if (b.extension !== 'calls') return b;
+    const pushDir = b.dirs?.[0] ? resolve(b.dirs[0], '../android-push') : null;
+    const dirs = pushDir && existsSync(pushDir) && !b.dirs.includes(pushDir) ? [...b.dirs, pushDir] : (b.dirs ?? []);
+    const maven = hasPush ? b.maven : [...new Set([...(b.maven ?? []), ...CALLS_PUSH_MAVEN])];
+    const base = b.manifest ?? {};
+    const metadata = [...(base.metadata ?? []), { name: 'dev.exact.calls_push', value: 'true' },
+      ...(hasPush ? [] : [{ name: 'firebase_messaging_auto_init_enabled', value: 'false' },
+        { name: 'firebase_messaging_installation_id_enabled', value: 'false' }])];
+    const services = hasPush ? base.services
+      : [...(base.services ?? []), { name: 'exact.calls.CallsPushService', actions: ['com.google.firebase.MESSAGING_EVENT'] }];
+    return { ...b, dirs, maven, callsPush: true, manifest: { ...base, ...(services ? { services } : {}), metadata } };
+  });
+}
+
+/** Optional `ExtensionRoster` overrides for host-side `@exact/calls` cold push and FCM token lookup. */
+export const callsRosterOverrides = bound => {
+  const calls = bound.find(b => b.extension === 'calls');
+  if (!calls) return [];
+  return [
+    '    override val callsCarrier: dev.exact.canvas.CallsPushCarrier = exact.calls.CallsCarrier',
+    ...(calls.callsPush ? ['    override val callsPushToken: dev.exact.canvas.CallsPushTokenProvider = exact.calls.CallsFcm'] : []),
+  ];
+};
+
 /** Emitted beside the roster of an APK that defers ML Kit. Google's manual initializer runs once per process. */
 export const mlKitInitializer = bound => defersMlKit(bound) ? ['', `object ExactMlKit {
     private var initialized = false
@@ -116,6 +152,7 @@ export const LIBRARY_SERVICES = new Map([['com.google.firebase.MESSAGING_EVENT',
  * app's default channel and its `exact_notification` drawable, `android-channels.mjs`'). */
 export const METADATA = new Map([
   ['com.google.android.gms.wallet.api.enabled', { value: 'true' }],
+  ['dev.exact.calls_push', { value: 'true' }],
   ['firebase_messaging_auto_init_enabled', { value: 'false' }],
   ['firebase_messaging_installation_id_enabled', { value: 'false' }],
   ['com.google.firebase.messaging.default_notification_channel_id', { value: 'default' }],

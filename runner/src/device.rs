@@ -264,10 +264,11 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
-    // @ref LLP 1133.033 D12 (amended 2026-12-01; expo/exact#2348) — VoIP push
-    // wakes for `@exact/calls`. Requires `device.calls` (not `device.notifications`
-    // or `device.push`), names no purpose, derives `aps-environment`, and
-    // registers `.voIP` `PKPushRegistry` at launch on iOS.
+    // @ref LLP 1133.033 D12 (amended 2026-12-01; expo/exact#2348) — Incoming-call
+    // push wakes for `@exact/calls`. Requires `device.calls` (not `device.notifications`
+    // or `device.push`), names no purpose, derives `aps-environment` + `.voIP`
+    // `PKPushRegistry` on iOS, and enables `exact-call` high-priority FCM wake
+    // delivery + `callsPushSubscription()` on Android.
     Device {
         name: "calls-push",
         sandbox: Some(sandbox::NONE),

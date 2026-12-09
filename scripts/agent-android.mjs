@@ -39,7 +39,7 @@ import { androidImplementations } from '../js/bake/src/typescript.mjs';
 import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs';
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
-import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withAssetStatements, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
+import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidgets, carAppService, callsRosterOverrides, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withAssetStatements, withCallsPush, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
 import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes, rawAndroidWebCredentials } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
@@ -1130,20 +1130,21 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   try { gpu = bake(abis[0]); }
   catch (error) { console.error(error.message); return null; }
   const extensions = JSON.parse(readFileSync(resolve(out, 'artifacts.json'), 'utf8')).extensions;
-  const bound = androidImplementations(app.dir, extensions);
+  const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
+  const callsPush = (compat.reach?.rows ?? []).some((r) => r.grant === 'device.calls-push');
+  const bound = withCallsPush(androidImplementations(app.dir, extensions), callsPush);
   const maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!writeLocks && !mavenLocksPresent(app, maven)) return null;
-  const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
   let config; const release = ANDROID_RELEASE_PROFILES.includes(profile) || !development;
   try { config = packageConfigs(app.dir, 'android', { extensions, release, development, env, warn: (m) => console.warn(`${app.name}: ${m}`) }); configMetaData(config); } catch (error) { console.error(`${app.name}: ${error.message}`); return null; }
-  // Firebase's options for an app that pushes (LLP 1133.004.000 D6). The file beside app.json needs no configuration
-  // line, so the refusal is the push implementation's own rather than a `required` key's.
+  // Firebase's options for an app that pushes or receives incoming-call FCM wakes (LLP 1133.004.000 D6, LLP 1133.033 D12).
   let firebase = null;
-  if (bound.some((b) => b.extension === 'push')) {
-    const id = androidPackageId(app.manifest);
-    firebase = googleServices(app.dir, id, config.find((c) => c.extension === 'push')?.values.googleServices);
-    const missing = `google-services.json from Firebase with a client whose package_name is ${id}, beside app.json or at the path app.json "packages": {"@exact/push": {"android": {"googleServices": "<path>"}}} names`;
-    if (!firebase && release) { console.error(`${app.name}: push-google-services-missing: a release build that pushes needs a ${missing}`); return null; }
+  const wantsPush = bound.some((b) => b.extension === 'push'), wantsCallsPush = bound.some((b) => b.callsPush);
+  if (wantsPush || wantsCallsPush) {
+    const id = androidPackageId(app.manifest), pkgName = wantsPush ? '@exact/push' : '@exact/calls';
+    firebase = googleServices(app.dir, id, config.find((c) => c.extension === 'push')?.values.googleServices ?? config.find((c) => c.extension === 'calls')?.values.googleServices);
+    const missing = `google-services.json from Firebase with a client whose package_name is ${id}, beside app.json or at the path app.json "packages": {"${pkgName}": {"android": {"googleServices": "<path>"}}} names`;
+    if (!firebase && release) { console.error(`${app.name}: ${wantsPush ? 'push' : 'calls-push'}-google-services-missing: a release build that pushes needs a ${missing}`); return null; }
     if (!firebase) console.warn(`${app.name}: push is unavailable in this development build, which finds no ${missing} (a release build refuses it)`);
   }
   try { for (const abi of abis.slice(1)) bake(abi); }
@@ -1320,6 +1321,7 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
       `    override val startAtLoad: List<String> = listOf(${bound.filter((b) => b.start).map((b) => JSON.stringify(b.extension)).join(', ')})`,
       // Each extension's configuration as JSON (LLP 1133.021 §9 item 7).
       `    override val config: Map<String, String> = mapOf(${config.filter((c) => bound.some((b) => b.extension === c.extension) && Object.keys(c.values).length).map((c) => `${JSON.stringify(c.extension)} to ${sourceString(JSON.stringify(c.values), 'kotlin')}`).join(', ')})`,
+      ...callsRosterOverrides(bound),
       '}', ...mlKitInitializer(bound), ''].join('\n'));
   }
   // The app’s and packages’ queries and the packages’ components, under the allow-list (LLP 1133.030 D9), with

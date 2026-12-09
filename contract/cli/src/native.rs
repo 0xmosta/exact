@@ -419,6 +419,13 @@ pub fn android_uses(plan: &exact_plan::Plan) -> Vec<&'static str> {
             uses.push("videoPictureInPicture");
         }
     }
+    if plan
+        .module_events
+        .iter()
+        .any(|e| plan.str(e.package) == "@exact/calls" && plan.str(e.declared) == "callincoming")
+    {
+        uses.push("callsPush");
+    }
     uses
 }
 

@@ -253,6 +253,7 @@ open class ExactActivity : Activity() {
             true
         }
         setContentView(root)
+        applyCallLockScreen(CallsPush.ringing)
         accessibility.addAccessibilityStateChangeListener(accessWatch)
         // A restored share keeps its route; an auth callback can recreate a destroyed activity with saved state.
         if (!launching && (arrived || intent.data?.let { Auth.claims(this, it) } == true)) received(intent)
@@ -261,8 +262,14 @@ open class ExactActivity : Activity() {
             if (again) Shares.request(this, intent)?.let { Exact.launchShare(it) } ?: launchUrl()?.let { Exact.launch(it) }
             // A notification's tap that started the app: held until the first frame ([Activations]); a control's
             // press until the app is ready in front ([Controls]).
-            if (!Controls.receive(this, intent)) Activations.receive(this, intent)
+            if (!CallsPush.receiveIntent(this, intent) && !Controls.receive(this, intent)) Activations.receive(this, intent)
         }
+    }
+
+    /** Show over the lock screen and turn the screen on only while an incoming call rings (LLP 1133.033 D11). */
+    internal fun applyCallLockScreen(ringing: Boolean) {
+        setShowWhenLocked(ringing)
+        setTurnScreenOn(ringing)
     }
 
     /** The launching intent's URL (LLP 1133.023 D15 item 3): the activity is exported, so any app may start it with
@@ -279,6 +286,7 @@ open class ExactActivity : Activity() {
     }
 
     private fun received(intent: android.content.Intent) {
+        if (CallsPush.receiveIntent(this, intent)) return
         if (Auth.receive(this, intent)) return
         if (Controls.receive(this, intent)) return
         if (Activations.receive(this, intent)) return
@@ -955,6 +963,7 @@ open class ExactActivity : Activity() {
         view.running(true)
         requests.foreground(true)
         if (measured) Exact.owner?.windowFrames?.attach(window)
+        applyCallLockScreen(CallsPush.ringing)
     }
 
     /** A driver's launch: the window's frames are measured for `perf frames` while it shows (LLP 1079.000 §6.2). */
@@ -1048,6 +1057,7 @@ open class ExactActivity : Activity() {
         Auth.resumed()
         requests.resumed()
         Extensions.resumed()
+        CallsPush.onActivityResumed(applicationContext)
         Activities.resumed()
         Controls.ready(this)
     }

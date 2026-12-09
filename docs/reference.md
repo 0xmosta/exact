@@ -3442,8 +3442,14 @@ and recorded as binary inputs.
 `maximumCallsPerCallGroup`, `supportedHandleTypes` (`generic`, `phoneNumber`,
 `emailAddress`), `ringtoneSound` and `iconTemplateImage`. The build writes them to the
 main iOS/iPadOS bundle only. The grant `device.calls-push` needs `device.calls`
-beside it, names no purpose, signs `aps-environment`, and wakes the app on a VoIP
-push. The bake refuses the grant without a root `callincoming` handler from `@exact/calls`.
+beside it, names no purpose, signs `aps-environment` on iOS, and wakes the app on an
+incoming `exact-call` push (PushKit VoIP push on iOS, high-priority FCM data message on
+Android, sharing the same `exact-call` envelope and `callsPushSubscription()`). On
+Android, when `@exact/push` is also bound its single `PushService` routes `exact-call`
+messages to `@exact/calls`; otherwise `@exact/calls` registers its own messaging service
+and reads `google-services.json` beside `app.json` or at
+`packages["@exact/calls"].android.googleServices`. The bake refuses the grant without a
+root `callincoming` handler from `@exact/calls`.
 
 ### Language and direction on macOS
 

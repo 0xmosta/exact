@@ -76,13 +76,16 @@ export function googleServices(dir, id, path) {
 export function androidNotificationResources(manifest, dir, res, { channels, locales, base, firebase = null, activities = null }) {
   rmSync(res, { recursive: true, force: true });
   const usesChannels = Array.isArray(channels);
+  if (!usesChannels && manifest.audio_session !== 'playback' && !firebase) return null;
+  const write = (path, text) => { mkdirSync(dirname(resolve(res, path)), { recursive: true }); writeFileSync(resolve(res, path), text); };
+  if (firebase) write('values/exact_google_services.xml', `<resources>\n${Object.entries(firebase)
+    .map(([name, text]) => `    <string name="${name}" translatable="false">${resourceText(text)}</string>\n`).join('')}</resources>\n`);
   if (!usesChannels && manifest.audio_session !== 'playback') return null;
   const icon = notificationIcon(manifest, dir);
   if (icon) for (const [density, image] of Object.entries(icon)) {
     mkdirSync(resolve(res, `drawable-${density}`), { recursive: true });
     writeFileSync(resolve(res, `drawable-${density}`, 'exact_notification.png'), encodePng(image));
   }
-  const write = (path, text) => { mkdirSync(dirname(resolve(res, path)), { recursive: true }); writeFileSync(resolve(res, path), text); };
   if (icon && manifest.audio_session === 'playback') {
     write('values/exact_playback_icon.xml', '<resources><item type="drawable" name="exact_playback_icon">@drawable/exact_notification</item></resources>\n');
   }
@@ -110,8 +113,6 @@ export function androidNotificationResources(manifest, dir, res, { channels, loc
   write('xml/exact_channels.xml', `<channels>\n${items.map((l) => `${l}\n`).join('')}</channels>\n`);
   // The live activities Android shows as ongoing notifications, which the reader's `Activities` reads (LLP 1126 D13).
   if (Array.isArray(activities) && activities.length) write('raw/exact_activities.json', `${JSON.stringify(activities)}\n`);
-  if (firebase) write('values/exact_google_services.xml', `<resources>\n${Object.entries(firebase)
-    .map(([name, text]) => `    <string name="${name}" translatable="false">${resourceText(text)}</string>\n`).join('')}</resources>\n`);
   if (!icon) write('drawable/exact_notification.xml', '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@android:drawable/ic_popup_reminder" />\n');
   return { icon: !!icon };
 }

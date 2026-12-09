@@ -100,6 +100,10 @@ test("google-services.json's client for the app becomes Firebase's string resour
   assert.equal(readFileSync(resolve(res, 'values/exact_google_services.xml'), 'utf8'), ['<resources>',
     '    <string name="google_app_id" translatable="false">1:2:android:3</string>',
     '    <string name="project_id" translatable="false">\\@p</string>', '</resources>', ''].join('\n'));
+
+  // `device.calls-push` without `device.notifications` still writes Firebase options and no channels.
+  assert.equal(androidNotificationResources({}, dir, res, { channels: undefined, firebase: { google_app_id: '1:9:android:calls' } }), null);
+  assert.deepEqual(files(res), ['values/exact_google_services.xml']);
 }));
 
 test('a strings table goes to its resource directory, and its text escapes as the resource compiler reads it', () => {
