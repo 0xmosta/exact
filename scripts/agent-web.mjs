@@ -90,6 +90,35 @@ export const unbootedPage = () => {
 /** The line of a boot failure that gives `read`'s page state, or why it could not be read. */
 export const pageStateLine = read => read.then(seen => `page: ${seen}`, error => `page state unreadable: ${String(error?.message ?? error).split('\n')[0]}`);
 
+const MISSING_ADAPTER = '__EXACT_MISSING_AGENT_ADAPTER__';
+const sanitizedPageUrl = raw => {
+  if (!raw) return '';
+  try {
+    const at = new URL(raw);
+    at.username = at.password = at.search = at.hash = '';
+    return at.href;
+  } catch {
+    return '';
+  }
+};
+/** Whether an evaluation failure came from a top-level navigation destroying the page's execution context. */
+export const isNavigationContextError = error =>
+  /Execution context was destroyed|Cannot find context|Inspected target navigated|most likely because of a navigation/i.test(error?.message ?? '');
+/** Error reported when an operation cannot find `exact.agentSettled` on the driven page. */
+export function missingAdapterError({ replaced = false, url = '', cause } = {}) {
+  if (replaced) {
+    const at = sanitizedPageUrl(url);
+    return new Error(
+      `a navigation replaced the driven document${at ? ` (${at})` : ''}: the page no longer has an agent adapter`,
+      cause ? { cause } : undefined,
+    );
+  }
+  return new Error(
+    'the page has no agent adapter: open a development build with ?agent=1',
+    cause ? { cause } : undefined,
+  );
+}
+
 /** Package substitutes belong only to the driven top-level document. */
 export function substitutesScript(values, origin, restore) {
   return `if (window === window.top && location.origin === ${JSON.stringify(origin)}) globalThis.__exactLaunchSubstitutes = JSON.parse(${JSON.stringify(JSON.stringify({ values, restore }))});`;
@@ -509,6 +538,8 @@ export async function attachWebTarget({
   try {
     const heldKeys = new Map();
     let documentLoader = null;
+    let bootedLoader = null;
+    let documentUrl = '';
     const localOrigin = pageURL ? new URL(pageURL).origin : `http://127.0.0.1:${port}`;
     const isExternalUrl = raw => {
       if (typeof raw !== 'string' || !raw || /^(?:about|data|blob|javascript):/i.test(raw)) return false;
@@ -525,8 +556,10 @@ export async function attachWebTarget({
     };
     listen(msg => {
       if (msg.sessionId !== sessionId) return;
-      if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId)
+      if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId) {
         documentLoader = msg.params.frame.loaderId;
+        documentUrl = msg.params.frame.url ?? '';
+      }
       if (msg.method === 'Runtime.consoleAPICalled')
         hostLines.push(
           `console.${msg.params.type}: ` + msg.params.args.map(a => a.value ?? a.description ?? a.type).join(' '),
@@ -616,6 +649,8 @@ export async function attachWebTarget({
     const seedScript = stored && await call('Page.addScriptToEvaluateOnNewDocument', { source: stored });
     let faultScript, faultHeader = '';
     const { frameTree } = await call('Page.getFrameTree');
+    documentLoader ??= frameTree.frame.loaderId;
+    documentUrl ||= frameTree.frame.url ?? '';
     listen(msg => {
       if (msg.sessionId !== sessionId || msg.method !== 'Fetch.requestPaused') return;
       const { requestId, request, frameId } = msg.params, url = new URL(request.url);
@@ -675,6 +710,7 @@ export async function attachWebTarget({
       if (await evaluate('!!globalThis.__exactSeedStored')) throw new Error('stored: the web build did not load the initial persisted state');
     }
     await ready('the page never booted', t + 30000);
+    bootedLoader = documentLoader;
     if (plan && !js) {
       const carry = world
         ? `exact.worldCarry = Uint8Array.from(atob(${JSON.stringify(worldFile(world).toString('base64'))}), c => c.charCodeAt(0));`
@@ -733,12 +769,24 @@ export async function attachWebTarget({
       const expr = hasFaults
         ? `{...JSON.parse(${JSON.stringify(JSON.stringify({ ...req, faults: null }))}),faults:${jsFaultValue(req.faults)}}`
         : `JSON.parse(${JSON.stringify(JSON.stringify(req))})`;
-      return JSON.parse(
-        await evaluate(
-          `(typeof globalThis.exact?.agentSettled === 'function' ? exact.agentSettled(${expr}) : Promise.reject(new Error('the page has no agent adapter: open a development build with ?agent=1'))).then((r) => JSON.stringify(r))`,
+      let reply;
+      try {
+        reply = await evaluate(
+          `typeof globalThis.exact?.agentSettled === 'function' ? exact.agentSettled(${expr}).then((r) => JSON.stringify(r)) : Promise.resolve(${JSON.stringify(MISSING_ADAPTER)})`,
           timeout,
-        ),
-      );
+        );
+      } catch (error) {
+        const replaced = bootedLoader != null && documentLoader !== bootedLoader;
+        if (replaced || isNavigationContextError(error)) {
+          throw missingAdapterError({ replaced: true, url: replaced ? documentUrl : '', cause: error });
+        }
+        throw error;
+      }
+      if (reply === MISSING_ADAPTER) {
+        const replaced = bootedLoader != null && documentLoader !== bootedLoader;
+        throw missingAdapterError({ replaced, url: replaced ? documentUrl : '' });
+      }
+      return JSON.parse(reply);
     };
     const ask = req => rawAsk(req).then(MalformedOperation.reply);
     return {
@@ -817,6 +865,7 @@ export async function attachWebTarget({
           await sleep(15);
         }
         await ready('the reused page never booted', deadline);
+        bootedLoader = documentLoader;
         this.boot = Number(boot);
       },
       ask,
@@ -856,8 +905,11 @@ export async function attachWebTarget({
           kind === 'key' &&
           (opts.phase != null ||
             (await evaluate(
-              `exact.gpu?.wantsInput(${id}) || exact.views.get(${id})?.matches('button, a[href], [role="button"], [role="link"]') || false`,
-            )))
+              `globalThis.exact?.gpu?.wantsInput(${id}) || globalThis.exact?.views?.get(${id})?.matches('button, a[href], [role="button"], [role="link"]') || false`,
+            ).catch(error => {
+              if (isNavigationContextError(error)) return false;
+              throw error;
+            })))
         ) {
           return browserKey({ id, opts, evaluate, ask, call, frame });
         }
@@ -1169,7 +1221,9 @@ export async function attachWebTarget({
           if (f.error) throw new Error(f.error);
           await call('Input.insertText', { text: opts.text });
         }
-        await frame();
+        await frame().catch(error => {
+          if (!isNavigationContextError(error)) throw error;
+        });
         return { at: [x, y], ...(avoided ? { avoided } : {}) };
       },
       async screenshot(path, window = false, film = false) {

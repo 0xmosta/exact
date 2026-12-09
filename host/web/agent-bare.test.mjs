@@ -14,10 +14,12 @@ test('the JS agent tree lists authored children but not a hatch part as a view',
   const kids = vm.runInNewContext(`const flowed = () => false; ${declaration}; kids`, { viewChildren });
   const child = exact => ({ $exactTree: exact, hasAttribute: () => false });
   const authored = child(true), seal = child(false);
-  const node = { getAttribute: name => name === 'data-hatch' ? 'badge' : null, children: [authored, seal] };
+  const node = { getAttribute: name => name === 'data-hatch' ? 'badge' : null, hasAttribute: () => false, children: [authored, seal] };
   expect(kids(node)).toEqual([authored]);
   node.getAttribute = () => null;
   expect(kids(node)).toEqual([authored, seal]);
+  node.hasAttribute = name => name === 'data-atoms';
+  expect(kids(node)).toEqual([]);
 });
 
 for (const target of ['js', 'wasm']) test(`the ${target} frame tree URL keeps the src attribute's spelling`, () => {
@@ -87,7 +89,6 @@ test('wasm state supplies only live password editors to the runner', () => {
 // A matched request may carry a secret anywhere, so a plain read shows each fixture's count alone (#3518).
 test('wasm state shows the request an answer fetch matched only to a revealed read', () => {
   const f = fixture();
-  f.keyboardInset = () => 0;
   const plain = [{ prefix: 'https://api.test/login', method: 'POST', times: 1 }];
   const revealed = [{ ...plain[0], last: { headers: { 'x-api-key': 'kept' }, body: '{"password":"typed"}' } }];
   f.exact.faults = { fetchesJson: reveal => (reveal ? revealed : plain) };

@@ -115,7 +115,8 @@ export function catalogRecords(catalogs, fallbacks = {}) {
         const values = suffix === '.appiconset' ? ['dark', 'tinted'] : ['light', 'dark'];
         if (!Array.isArray(appearances) || appearances.length > 1 || appearances.some(a => a?.appearance !== 'luminosity' || !values.includes(a.value)))
           throw new Error(`host/apple: unsupported asset appearance in ${contents}`);
-        const dark = appearances[0]?.value === 'dark', tinted = appearances[0]?.value === 'tinted', idiom = { universal: 0, iphone: 1, ipad: 2 }[entry.idiom ?? 'universal'];
+        const appearance = { dark: 1, light: 4, tinted: 10 }[appearances[0]?.value] ?? 0;
+        const dark = appearance === 1, light = appearance === 4, tinted = appearance === 10, idiom = { universal: 0, iphone: 1, ipad: 2 }[entry.idiom ?? 'universal'];
         if (idiom == null) throw new Error(`host/apple: unsupported asset idiom in ${contents}`);
         if (suffix === '.imageset' || suffix === '.appiconset') {
           const scale = { '1x': 1, '2x': 2, '3x': 3 }[entry.scale ?? '1x'], filename = entry.filename;
@@ -133,16 +134,16 @@ export function catalogRecords(catalogs, fallbacks = {}) {
             continue;
           }
           const original = decodePng(file, () => pngPixels(bytes));
-          const variant = `${dark}:${idiom}:${scale}`;
+          const variant = `${appearance}:${idiom}:${scale}`;
           if (variants.has(variant)) throw new Error(`host/apple: duplicate image variant in ${contents}`); variants.add(variant);
-          records.push({ name, kind: 'image', dark, idiom, scale, filename, ...bitmapPixels(original) });
+          records.push({ name, kind: 'image', dark, ...(light ? { appearance: 4 } : {}), idiom, scale, filename, ...bitmapPixels(original) });
           continue;
         }
         const color = entry.color, c = color?.components, space = { srgb: 1, 'gray-gamma-22': 2, 'display-p3': 3 }[color?.['color-space']];
         if (!c || !space) throw new Error(`host/apple: unsupported color encoding in ${contents}`);
-        const variant = `${dark}:${idiom}`;
+        const variant = `${appearance}:${idiom}`;
         if (variants.has(variant)) throw new Error(`host/apple: duplicate color variant in ${contents}`); variants.add(variant);
-        records.push({ name, dark, idiom, space, rgba: (space === 2 ? [c.white, c.alpha] : [c.red, c.green, c.blue, c.alpha]).map(value => component(value, contents)) });
+        records.push({ name, dark, ...(light ? { appearance: 4 } : {}), idiom, space, rgba: (space === 2 ? [c.white, c.alpha] : [c.red, c.green, c.blue, c.alpha]).map(value => component(value, contents)) });
       }
       if (!variants.size) throw new Error(`host/apple: empty asset set in ${contents}`);
       return;

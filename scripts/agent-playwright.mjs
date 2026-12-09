@@ -2,7 +2,7 @@
 // in agent-web.mjs on its direct CDP pipe; importing Playwright is deferred until
 // one of these browsers is selected.
 import { checkModeInPage, checkWebInputs, finishWebPrefer } from './agent-prefer.mjs';
-import { pageStateLine, storedScript, substitutesScript, unbootedPage } from './agent-web.mjs';
+import { isNavigationContextError, missingAdapterError, pageStateLine, storedScript, substitutesScript, unbootedPage } from './agent-web.mjs';
 import { MalformedOperation, keyArguments } from './agent-keys.mjs';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -283,17 +283,38 @@ export function poolBrowsers() {
   };
 }
 
+const MISSING_ADAPTER = '__EXACT_MISSING_AGENT_ADAPTER__';
+const REPLACED_ADAPTER = '__EXACT_REPLACED_DOCUMENT__';
+
 /** Pass an agent request through Playwright's `page.evaluate`, preserving `__proto__` keys and non-JSON values on `req.faults`. */
-export async function evaluateAgentRequest(page, req) {
+export async function evaluateAgentRequest(page, req, { isReplaced, checkDriven = false } = {}) {
   const faultEntries = req.faults && typeof req.faults === 'object' && !Array.isArray(req.faults)
     ? Object.entries(req.faults)
     : null;
-  return JSON.parse(await page.evaluate(
-    ([request, entries]) => globalThis.exact.agentSettled(
-      entries ? { ...request, faults: Object.fromEntries(entries) } : request,
-    ).then(JSON.stringify),
-    [faultEntries ? { ...req, faults: null } : req, faultEntries],
-  ));
+  let reply;
+  try {
+    reply = await page.evaluate(
+      ([request, entries, check, missing, replaced]) => {
+        if (typeof globalThis.exact?.agentSettled !== 'function') {
+          return check && !globalThis[Symbol.for('exact.drivenDocument')] ? replaced : missing;
+        }
+        return globalThis.exact.agentSettled(
+          entries ? { ...request, faults: Object.fromEntries(entries) } : request,
+        ).then(JSON.stringify);
+      },
+      [faultEntries ? { ...req, faults: null } : req, faultEntries, checkDriven, MISSING_ADAPTER, REPLACED_ADAPTER],
+    );
+  } catch (error) {
+    if (isReplaced?.() || isNavigationContextError(error)) {
+      throw missingAdapterError({ replaced: true, url: page.url(), cause: error });
+    }
+    throw error;
+  }
+  if (reply === REPLACED_ADAPTER || reply === MISSING_ADAPTER) {
+    const replaced = reply === REPLACED_ADAPTER || Boolean(isReplaced?.());
+    throw missingAdapterError({ replaced, url: replaced ? page.url() : '' });
+  }
+  return JSON.parse(reply);
 }
 
 /** Open Firefox or WebKit through Playwright. The page still owns Exact's
@@ -389,13 +410,16 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
     await installSubstitutes(facts.substitutes, facts.restoreSubstitutes);
     const stored = storedScript(env, address.origin);
     const seedScript = stored && await page.addInitScript(stored);
+    let booted = false, documentReplaced = false;
+    page.on('domcontentloaded', () => { if (booted) documentReplaced = true; });
     await page.goto(address.href, { waitUntil: 'commit' });
     let boot = await waitForBoot(page, 'the page never booted', { lines: hostLines });
+    booted = true; documentReplaced = false;
     if (seedScript) {
       await seedScript.dispose();
       if (await page.evaluate(() => !!globalThis.__exactSeedStored)) throw new Error('stored: the web build did not load the initial persisted state');
     }
-    if (await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce)').matches)) throw new Error(`${name} cannot emulate the required prefers-reduced-transparency: no-preference launch fact`);
+    if (await page.evaluate(() => { globalThis[Symbol.for('exact.drivenDocument')] = true; return matchMedia('(prefers-reduced-transparency: reduce)').matches; })) throw new Error(`${name} cannot emulate the required prefers-reduced-transparency: no-preference launch fact`);
     if (plan && !hosted.js) {
       const carry = world ? worldFile(world).toString('base64') : null;
       await page.evaluate(async ({ carry }) => {
@@ -428,7 +452,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
       }
       if (req.op === 'tap' && req.back !== undefined) { const r = await backLayer(req, { evaluate, escape: () => page.keyboard.press('Escape'), frame }); if (r) return r; } // an open dialog's Escape, else the page's Back (LLP 1116.006 D4)
       if (req.op === 'clock' && await page.evaluate(() => typeof ImageDecoder === 'undefined' && [...document.images].some(i => /\.(gif|webp)(?:[?#]|$)/i.test(i.currentSrc || i.src)))) throw new Error(`${name} clock refuses: this engine has no ImageDecoder, so an animated GIF/WebP would run on wall time`);
-      return evaluateAgentRequest(page, req);
+      return evaluateAgentRequest(page, req, { isReplaced: () => documentReplaced, checkDriven: true });
     };
     const ask = req => rawAsk(req).then(MalformedOperation.reply);
     const heldKeys = new Map();
@@ -445,7 +469,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
     }, view));
     const browserKey = async (id, opts, requireFocus) => {
       keyArguments(opts);
-      const isWorld = await page.evaluate(id => globalThis.exact.gpu?.wantsInput(id) ?? false, id);
+      const isWorld = await page.evaluate(id => globalThis.exact?.gpu?.wantsInput(id) ?? false, id);
       if (isWorld) { const r = await ask({ op: 'focus', id, world: true }); if (r.error || !r.ok) throw new Error(r.error ?? `view ${id} could not take focus`); }
       else if (requireFocus) await directFocus(id, true);
       else await focus(id, false);
@@ -497,10 +521,13 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
         if (!keep || substitutes !== undefined) await installSubstitutes(keep ? substitutes : facts.substitutes, keep || facts.restoreSubstitutes);
         await installFaults(failFetch ?? (keep ? undefined : facts.failFetch ?? ''));
         hostLines.length = 0;
+        booted = false; documentReplaced = false;
         if (keep) await reloadPlaywrightPage(page, destination);
         // Firefox treats an unchanged fragment URL as same-document navigation.
         else if (await page.goto(destination, { waitUntil: 'commit' }) === null) await page.reload({ waitUntil: 'commit' });
         this.boot = await waitForBoot(page, 'the reused page never booted', { lines: hostLines });
+        await page.evaluate(() => { globalThis[Symbol.for('exact.drivenDocument')] = true; });
+        booted = true; documentReplaced = false;
       },
       ask,
       async reveal(id) { const r = await ask({ op: 'reveal', id }); if (r.scrolled) await frame(); return r; },
@@ -510,7 +537,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
         // @ref LLP 1098 D10 — the handler the browser would call, through the media glue's `act`, as the
         // Chrome carrier delivers it: no box is needed (an `audio` without controls has none).
         if (kind === 'mediasession') { const r = await page.evaluate(([id, action, seconds]) => globalThis.exact?.mediaSession?.act(id, action, seconds) ?? { error: 'mediasession: this page publishes no media session (no media glue)' }, [id, opts.mediaSession, opts.seconds ?? null]); MalformedOperation.reply(r); if (r.error) throw new Error(r.error); await frame(); return r; }
-        if (kind === 'key' && (opts.phase != null || await page.evaluate(id => globalThis.exact.gpu?.wantsInput(id) || globalThis.exact.views.get(id)?.matches('button, a[href], [role="button"], [role="link"]') || false, id))) return browserKey(id, opts, true);
+        if (kind === 'key' && (opts.phase != null || await page.evaluate(id => globalThis.exact?.gpu?.wantsInput(id) || globalThis.exact?.views?.get(id)?.matches('button, a[href], [role="button"], [role="link"]') || false, id).catch(error => { if (isNavigationContextError(error)) return false; throw error; }))) return browserKey(id, opts, true);
         const box = id == null ? null : (await ask({ op: 'layout' })).nodes.find(n => n.id === id);
         if (id != null && (!box || (box.w === 0 && box.h === 0))) throw new Error(`view ${id} has no box on screen`);
         const point = ['contextmenu', 'press', 'clicks', 'wheel', 'hover'].includes(kind) ? opts.at : null;
@@ -619,7 +646,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
         // Refuse a drag from outside the page, which Playwright cannot bring in as the browser's own, so a test of one fails here
         else if (['drop', 'dragenter', 'dragleave'].includes(kind)) throw new Error(`${name} ${kind} unsupported: Playwright brings in no drag from outside the page; drive drops in chrome`);
         if (['contextmenu', 'dblclick', 'clicks', 'press'].includes(kind)) mouseAt = [x, y];
-        await frame();
+        await frame().catch(error => { if (!isNavigationContextError(error)) throw error; });
         return { at: [x, y], ...(hovered ? { hovered } : {}), ...(avoided ? { avoided } : {}) };
       },
       async screenshot(path, window = false, film = false) {

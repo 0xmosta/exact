@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { engineTests, need, notApplicable } from './coverage.mjs';
 import { cdpBrowser, chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, suiteBrowser, webkitHome, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
 import { evaluateAgentRequest } from './agent-playwright.mjs';
+import { isNavigationContextError, missingAdapterError } from './agent-web.mjs';
 import { resolveApp } from './app.mjs';
 import { open, webFrame } from './agent.mjs';
 import { crop, decodePng } from './png.mjs';
@@ -817,3 +818,71 @@ test('browser', async () => { const b = await cdpBrowser(); await b.page(); awai
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 60000,
 );
+
+test('missingAdapterError names document replacement without leaking credentials, query or fragment', () => {
+  expect(missingAdapterError().message).toBe('the page has no agent adapter: open a development build with ?agent=1');
+  expect(missingAdapterError({ replaced: true }).message).toBe(
+    'a navigation replaced the driven document: the page no longer has an agent adapter',
+  );
+  expect(missingAdapterError({ replaced: true, url: 'http://user:pass@127.0.0.1:8080/other?token=secret#top' }).message).toBe(
+    'a navigation replaced the driven document (http://127.0.0.1:8080/other): the page no longer has an agent adapter',
+  );
+  expect(isNavigationContextError(new Error('Execution context was destroyed.'))).toBe(true);
+  expect(isNavigationContextError(new Error('page.evaluate: Execution context was destroyed, most likely because of a navigation'))).toBe(true);
+  expect(isNavigationContextError(new Error('Target closed'))).toBe(false);
+});
+
+for (const browser of ['chrome', 'firefox', 'webkit']) {
+  engineTest[browser](`the ${browser} carrier reports when a navigation replaces the driven document`, async () => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/replaced') {
+        return new Response('<!doctype html><main>plain page without adapter</main>', { headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(`<!doctype html><div id="exact-root" data-boot-ms="1">
+        <a id="leave" href="/replaced?token=secret#frag" style="display:inline-block;width:120px;height:40px">Leave</a>
+      </div><script>
+        const link = document.getElementById('leave');
+        globalThis.exact = {
+          ready: Promise.resolve(),
+          views: new Map([[1, link]]),
+          async agentSettled(req) {
+            if (req.op === 'layout') {
+              const { x, y, width, height } = link.getBoundingClientRect();
+              return { nodes: [{ id: 1, x, y, w: width, h: height }] };
+            }
+            return { ok: true, path: location.pathname };
+          },
+        };
+      </script>`, { headers: { 'content-type': 'text/html' } });
+    } });
+    let session;
+    try {
+      session = await open({ host: 'web', app: 'shelf', browser, url: server.url.href });
+      const { carrier } = session;
+      // Same-document navigation keeps the adapter and works normally.
+      await carrier.evaluate("history.pushState(null, '', '/same-doc')");
+      expect(await carrier.ask({ op: 'tree' })).toEqual({ ok: true, path: '/same-doc' });
+      // Deleting the adapter without navigating keeps the non-replacement message.
+      await carrier.evaluate('globalThis.__savedAgent = exact.agentSettled; delete exact.agentSettled;');
+      await expect(carrier.ask({ op: 'tree' })).rejects.toThrow('the page has no agent adapter: open a development build with ?agent=1');
+      await carrier.evaluate('exact.agentSettled = globalThis.__savedAgent;');
+      // Clicking a link that replaces the document drops the adapter; the next operation says why.
+      await carrier.input(1, 'press', {});
+      const expected = `a navigation replaced the driven document (${server.url.origin}/replaced): the page no longer has an agent adapter`;
+      for (const next of [
+        () => carrier.ask({ op: 'tree' }),
+        () => carrier.input(1, 'key', { key: 'Enter' }),
+      ]) {
+        let message = '';
+        try { await next(); } catch (error) { message = error.message; }
+        expect(message).toContain(expected);
+        expect(message).not.toContain('token=secret');
+        expect(message).not.toContain('#frag');
+      }
+      // Resetting the carrier boots a fresh driven document and clears replacement state.
+      await carrier.reset();
+      expect(await carrier.ask({ op: 'tree' })).toEqual({ ok: true, path: '/' });
+    } finally { try { await session?.close(); } finally { server.stop(true); } }
+  }, 30000);
+}
