@@ -588,3 +588,181 @@ fn an_ordered_first_turn_that_fails_leaves_its_writes_standing() {
     assert_eq!(store.get("rust"), Some("written"));
     assert!(store.take_stand_writes());
 }
+
+#[test]
+fn mixed_ordered_set_preserves_continuation_for_more_requests_without_leaking() {
+    use exact_runner::response_body::{BodyDelivery, BodyPull, BodyReader, PullMode};
+
+    struct PullWork;
+    impl exact_runner::HostWork for PullWork {}
+
+    struct StubReader;
+    impl BodyReader for StubReader {
+        fn read(&self, _: PullMode) -> Outcome {
+            Outcome::FetchBody(BodyDelivery::Chunk(Vec::new()))
+        }
+        fn pull(&self, _: PullMode, reply: exact_runner::Reply) {
+            reply.send(Outcome::FetchBody(BodyDelivery::Chunk(Vec::new())));
+        }
+        fn cancel(&self) {}
+    }
+
+    struct TwoPulls {
+        more: Option<Request>,
+        seen_fetches: Vec<Option<u64>>,
+    }
+    impl DataSource for TwoPulls {
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared\n"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer_for(
+            &mut self,
+            _: exact_runner::Target,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            let pull = |id| {
+                let mut r = Request::continuation::<PullWork>(id).independent(64 * 1024);
+                r.fetch = Some(id);
+                r.fetch_body_pull = Some(BodyPull {
+                    body: Arc::new(StubReader),
+                    mode: PullMode::Collect,
+                });
+                r
+            };
+            self.more = Some(pull(12));
+            Ok(Answer::Later(pull(11)))
+        }
+        fn more_for(&mut self, _: exact_runner::Target) -> Vec<Request> {
+            self.more.take().into_iter().collect()
+        }
+        fn dispatch(&mut self, _: u64, _: &Store) -> Dispatch {
+            Dispatch::Run(Work::Now(Box::new(|| {
+                Outcome::FetchBody(BodyDelivery::Chunk(Vec::new()))
+            })))
+        }
+        fn parse_fetch_for(
+            &mut self,
+            _: exact_runner::Target,
+            fetch: Option<u64>,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Option<Answer>, DataError> {
+            self.seen_fetches.push(fetch);
+            if self.seen_fetches.len() < 2 {
+                Ok(None)
+            } else {
+                Ok(Some(Answer::Now(Value::str("both"))))
+            }
+        }
+    }
+
+    struct WorkerRust;
+    impl DataSource for WorkerRust {
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared\n"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+    }
+
+    let mut worker = Placed::new(WorkerRust, Placement::Worker);
+    worker.activate().unwrap();
+    let mut mixed = Mixed::new(
+        TwoPulls {
+            more: None,
+            seen_fetches: Vec::new(),
+        },
+        worker,
+        &["js"],
+        &["rust"],
+    )
+    .unwrap();
+    let mut store = Store::new("secret.keep shared\n", []);
+    let target = exact_runner::Target::Resource(0);
+    let Answer::Later(turn) = mixed.answer_for(target, &mut store, "js", &[]).unwrap() else {
+        panic!("expected ordered turn");
+    };
+    let outcome = run(mixed.dispatch(turn.continuation.unwrap(), &store));
+    let Answer::Later(first) = mixed
+        .parse_fetch_for(target, turn.fetch, &mut store, "js", &[], outcome)
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected first pull");
+    };
+    let more = mixed.more_for(target);
+    assert_eq!(more.len(), 1);
+    let second = &more[0];
+    assert!(first.fetch_body_pull.is_some());
+    assert!(second.fetch_body_pull.is_some());
+    assert!(second.continuation.is_some());
+
+    // Deliver the `more` pull directly without dispatching its continuation first so
+    // `continuations` still holds its entry; `Stage::Yielded(Some(outer))` must
+    // consume that entry rather than leaking it.
+    let resume1 = mixed
+        .parse_fetch_for(
+            target,
+            second.fetch,
+            &mut store,
+            "js",
+            &[],
+            Outcome::FetchBody(BodyDelivery::Chunk(Vec::new())),
+        )
+        .unwrap()
+        .unwrap();
+    let Answer::Later(resume1) = resume1 else {
+        panic!("expected resume turn for second pull");
+    };
+    let out1 = run(mixed.dispatch(resume1.continuation.unwrap(), &store));
+    assert!(mixed
+        .parse_fetch_for(target, resume1.fetch, &mut store, "js", &[], out1)
+        .unwrap()
+        .is_none());
+
+    let resume2 = mixed
+        .parse_fetch_for(
+            target,
+            first.fetch,
+            &mut store,
+            "js",
+            &[],
+            Outcome::FetchBody(BodyDelivery::Chunk(Vec::new())),
+        )
+        .unwrap()
+        .unwrap();
+    let Answer::Later(resume2) = resume2 else {
+        panic!("expected resume turn for first pull");
+    };
+    let out2 = run(mixed.dispatch(resume2.continuation.unwrap(), &store));
+    let final_answer = mixed
+        .parse_fetch_for(target, resume2.fetch, &mut store, "js", &[], out2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(final_answer, Answer::Now(Value::str("both")));
+    assert!(
+        matches!(
+            mixed.dispatch(second.continuation.unwrap(), &store),
+            Dispatch::Missing
+        ),
+        "more_for continuation must be removed on resume, not leaked"
+    );
+    assert!(matches!(
+        mixed.dispatch(first.continuation.unwrap(), &store),
+        Dispatch::Missing
+    ));
+}

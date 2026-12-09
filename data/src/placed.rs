@@ -931,11 +931,31 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             .map(|f| (key(Some(f.target), f.source, f.args), f.continuation))
             .collect();
         let held_live = self.held_live(&live);
+        let untargeted: HashSet<u64> = self
+            .stages
+            .iter()
+            .filter(|((k, _), _)| k.0.is_none())
+            .flat_map(|(_, stages)| stages.iter())
+            .filter_map(|s| match s {
+                Stage::Yielded { outer, .. } => *outer,
+                Stage::Turn(_) => None,
+            })
+            .chain(self.recorded.values().filter_map(|call| match call {
+                Recorded::Resume {
+                    target: None,
+                    continuation,
+                    ..
+                } => *continuation,
+                _ => None,
+            }))
+            .collect();
         self.recorded.retain(|token, call| {
             recorded_key(call).0.is_none() || tokens.contains(token) || held_live.contains(token)
         });
-        self.hosted.retain(|token, _| tokens.contains(token));
-        self.worker_work.retain(|token, _| tokens.contains(token));
+        self.hosted
+            .retain(|token, _| tokens.contains(token) || untargeted.contains(token));
+        self.worker_work
+            .retain(|token, _| tokens.contains(token) || untargeted.contains(token));
         self.let_go(&live);
         let recorded = &self.recorded;
         let newer = |k: &Key| matches!(live.get(k), Some(Some(t)) if matches!(recorded.get(t), Some(Recorded::Answer { .. })));
@@ -1184,7 +1204,12 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             .retain(|w| !matches!(w, Waiting::Turn(t) if *t == token));
         // The exact stage, so a later call with the same key cannot take it.
         for stages in self.stages.values_mut() {
-            stages.retain(|s| !matches!(s, Stage::Turn(t) if *t == token));
+            stages.retain(|s| {
+                !matches!(
+                    s,
+                    Stage::Turn(t) | Stage::Yielded { outer: Some(t), .. } if *t == token
+                )
+            });
         }
         self.stages.retain(|_, stages| !stages.is_empty());
         if let Some(child) = self.hosted.remove(&token) {

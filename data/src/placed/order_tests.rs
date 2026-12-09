@@ -498,3 +498,109 @@ fn a_worker_s_independent_continuation_dispatches_with_no_call_id() {
         [("ask", Some(42)), ("dispatch", None), ("parse", Some(42))]
     );
 }
+
+#[test]
+fn worker_tool_independent_continuation_survives_forgotten_and_discards_cleanly() {
+    struct ToolWork;
+    impl exact_runner::HostWork for ToolWork {}
+
+    struct ToolChild;
+    impl DataSource for ToolChild {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            let mut request = Request::continuation::<ToolWork>(55).independent(64 * 1024);
+            request.fetch = Some(55);
+            Ok(Answer::Later(request))
+        }
+        fn host_continuation(&self, token: u64) -> bool {
+            token == 55
+        }
+        fn dispatch(&mut self, token: u64, _: &Store) -> Dispatch {
+            assert_eq!(token, 55);
+            Dispatch::Run(Work::Now(Box::new(Dispatch::again_outcome)))
+        }
+        fn parse_tool(
+            &mut self,
+            _: Option<u64>,
+            _: Option<u64>,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Answer, DataError> {
+            Ok(Answer::Now(Value::str("ok")))
+        }
+    }
+
+    let send_turn = |dispatch: Dispatch| {
+        let Dispatch::Run(Work::Later(work)) = dispatch else {
+            panic!("expected worker turn");
+        };
+        let (tx, rx) = channel();
+        work(Reply::new(move |o| {
+            let _ = tx.send(o);
+        }));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    };
+
+    let mut placed = Placed::new(ToolChild, Placement::Worker);
+    placed.activate().unwrap();
+    let mut store = Store::default();
+
+    // Turn 1 yields an independent host continuation for an untargeted tool.
+    let Answer::Later(turn) = placed.answer(&mut store, "tool:t", &[]).unwrap() else {
+        panic!("expected worker turn");
+    };
+    let out = send_turn(placed.dispatch(turn.continuation.unwrap(), &store));
+    let Answer::Later(handoff) = placed
+        .parse_tool(None, turn.continuation, &mut store, "tool:t", &[], out)
+        .unwrap()
+    else {
+        panic!("expected handed-off tool continuation");
+    };
+    let token = handoff.continuation.unwrap();
+    // An unrelated resource commit calling `forgotten(&store, &[])` must not drop it.
+    placed.forgotten(&store, &[]);
+    let Dispatch::Run(Work::Now(work)) = placed.dispatch(token, &store) else {
+        panic!("worker tool continuation dropped by forgotten");
+    };
+    let reply = work();
+    let Answer::Later(resume) = placed
+        .parse_tool(handoff.fetch, Some(token), &mut store, "tool:t", &[], reply)
+        .unwrap()
+    else {
+        panic!("expected resume turn");
+    };
+    let done = send_turn(placed.dispatch(resume.continuation.unwrap(), &store));
+    assert_eq!(
+        placed
+            .parse_tool(
+                resume.fetch,
+                resume.continuation,
+                &mut store,
+                "tool:t",
+                &[],
+                done
+            )
+            .unwrap(),
+        Answer::Now(Value::str("ok"))
+    );
+
+    // Discarding an untargeted tool's handed-off continuation clears both `worker_work` and `stages`.
+    let Answer::Later(turn2) = placed.answer(&mut store, "tool:t", &[]).unwrap() else {
+        panic!("expected worker turn");
+    };
+    let out2 = send_turn(placed.dispatch(turn2.continuation.unwrap(), &store));
+    let Answer::Later(handoff2) = placed
+        .parse_tool(None, turn2.continuation, &mut store, "tool:t", &[], out2)
+        .unwrap()
+    else {
+        panic!("expected handed-off tool continuation");
+    };
+    let token2 = handoff2.continuation.unwrap();
+    placed.discard(token2);
+    assert!(matches!(placed.dispatch(token2, &store), Dispatch::Missing));
+    assert!(placed.stages.is_empty());
+}

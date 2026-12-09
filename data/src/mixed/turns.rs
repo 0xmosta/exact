@@ -523,17 +523,17 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                                 .or_default()
                                 .push_back(stage);
                             if let Some(target) = target {
-                                for fetch in self
+                                for (fetch, continuation) in self
                                     .more
                                     .get(&target)
                                     .into_iter()
                                     .flatten()
-                                    .map(|r| r.fetch)
+                                    .map(|r| (r.fetch, r.continuation))
                                 {
                                     self.stages
                                         .entry((call_key.clone(), fetch))
                                         .or_default()
-                                        .push_back(Stage::Yielded(None));
+                                        .push_back(Stage::Yielded(continuation));
                                 }
                             }
                             Ok(Some(answer))
