@@ -157,16 +157,26 @@ impl Lowerer<'_> {
             name: property.to_string(),
             ..attr.clone()
         };
-        let Expr::Str(text, _) = &attr.value else {
+        let Expr::Str(raw, val_span) = &attr.value else {
             return refuse(name, &row, "takes a literal string");
         };
-        let text = text.trim();
-        let colour = |ids: &[StyleId], text: &str| -> Result<(), LowerError> {
+        let text = raw.trim();
+        let colour = |ids: &[StyleId], value: &str, whole: bool| -> Result<(), LowerError> {
             let probe = Attr {
-                value: Expr::Str(text.to_string(), attr.span),
+                value: Expr::Str(value.to_string(), *val_span),
                 ..row.clone()
             };
-            self.check_style(&probe, ids, &Ty::String, &[], &Scope::default())
+            crate::values::check_whole_style_value(
+                &probe,
+                ids,
+                &Ty::String,
+                &[],
+                &Scope::default(),
+                &self.types.shapes,
+                |whole_expr, _, _| {
+                    whole && whole_expr && !self.file.names.var_rewritten.contains(&attr.span)
+                },
+            )
         };
         let measured = |what: &str| -> Result<(), LowerError> {
             if state.is_empty() {
@@ -181,7 +191,7 @@ impl Lowerer<'_> {
                 } else {
                     StyleId::BackgroundColor
                 };
-                colour(&[id], text)?;
+                colour(&[id], text, true)?;
                 style.rows(state).push(json!([id as u16, text]));
             }
             "border-color" => {
@@ -191,7 +201,7 @@ impl Lowerer<'_> {
                     StyleId::BorderColorBottom,
                     StyleId::BorderColorLeft,
                 ];
-                colour(&ids, text)?;
+                colour(&ids, text, true)?;
                 style
                     .rows(state)
                     .extend(ids.iter().map(|id| json!([*id as u16, text])));
@@ -244,7 +254,7 @@ impl Lowerer<'_> {
                             return refuse(name, &row, "takes a width of 0 or more");
                         }
                         if let Some(ink) = ink {
-                            colour(&[StyleId::OutlineColor], ink)?;
+                            colour(&[StyleId::OutlineColor], ink, false)?;
                             rows.push(json!([StyleId::OutlineColor as u16, ink]));
                         }
                         rows.push(json!([StyleId::OutlineWidth as u16, width]));
@@ -330,7 +340,7 @@ impl Lowerer<'_> {
                         StyleId::BorderColorBottom,
                         StyleId::BorderColorLeft,
                     ];
-                    colour(&ids, ink)?;
+                    colour(&ids, ink, false)?;
                     style
                         .rows(state)
                         .extend(ids.iter().map(|id| json!([*id as u16, ink])));

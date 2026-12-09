@@ -780,7 +780,30 @@ impl Lowerer<'_> {
             let value = component(&a.value, &a.name, index)?;
             let component = Attr { value, ..a.clone() };
             let (code, ty) = self.typed_code(&component.value, scope, locals)?;
-            values::check_style_value(&component, &[row], &ty, font, scope, &self.types.shapes)?;
+            if a.name == "columns" && row == StyleId::ColumnWidth {
+                values::check_whole_style_value(
+                    &component,
+                    &[row],
+                    &ty,
+                    font,
+                    scope,
+                    &self.types.shapes,
+                    |whole_expr, leaf_raw, _| {
+                        whole_expr
+                            && matches!(&a.value, Expr::Str(raw, _) if raw.trim() == leaf_raw)
+                            && self.is_authored_whole(a)
+                    },
+                )?;
+            } else {
+                values::check_style_value(
+                    &component,
+                    &[row],
+                    &ty,
+                    font,
+                    scope,
+                    &self.types.shapes,
+                )?;
+            }
             bindings.push(crate::style_row(row, code, a.written));
         }
         if a.name == "font" {

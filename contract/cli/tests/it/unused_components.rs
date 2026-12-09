@@ -251,3 +251,115 @@ fn unused_component_set_numbers_refuse_non_numeric_literal_leaves() {
     )
     .expect("one-sidedness for unused CSS theme expressions and unrelated lower-attr-type");
 }
+
+#[test]
+fn unused_component_and_companion_lint_report_missing_length_tokens() {
+    let dir = std::env::temp_dir().join(format!(
+        "exact2-unused-missing-tokens-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let design = "forma t\n\ntheme\n  brand = #112233\n  space.row: length = 12px\n";
+    let write_app = |sub: &str, with_design: bool, contract_src: &str| {
+        let root = dir.join(sub);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        if with_design {
+            std::fs::write(root.join("app.forma"), design).unwrap();
+        }
+        let path = root.join("app.contract");
+        std::fs::write(&path, contract_src).unwrap();
+        path
+    };
+
+    // Valid math over a declared length token and colour synthetic expressions in an unused component still build.
+    let valid_unused = r#"component App
+  view
+    text "Hi"
+
+component Unused
+  view
+    column
+      view width="calc(space.row + 4px)"
+      view columns="space.row"
+      view background-color="color-mix(in srgb, brand 50%, black)"
+"#;
+    let valid_path = write_app("valid-unused", true, valid_unused);
+    contract::compile_path(&valid_path).expect("valid unused token math compiles");
+
+    // Unused component: missing whole length, columns, custom prop, and calc with a missing token are all refused.
+    let bad_unused = r#"component App
+  view
+    text "Hi"
+
+component Unused
+  view
+    column
+      view width="space.missing"
+      view columns="space.missing"
+      view width="calc(space.row + space.missing)"
+      view --gutter="space.missing"
+"#;
+    for &(mode, with_design) in &[("with-design", true), ("no-design", false)] {
+        let path = write_app(&format!("bad-unused-{mode}"), with_design, bad_unused);
+        let errors = contract::compile_path_all(&path, false)
+            .err()
+            .expect("refused");
+        let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "forma-unknown-token",
+                "forma-unknown-token",
+                "lower-attr-value",
+                "forma-unknown-token",
+            ],
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(
+            (errors[0].span.line, errors[0].span.col),
+            (8, 18),
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(
+            (errors[1].span.line, errors[1].span.col),
+            (9, 20),
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(errors[2].span.line, 10, "{mode}: {errors:#?}");
+        assert_eq!(
+            (errors[3].span.line, errors[3].span.col),
+            (11, 21),
+            "{mode}: {errors:#?}"
+        );
+    }
+
+    // Companion lint (beside an independent type error) reports the same missing tokens.
+    let with_type_err = r#"component App
+  state bad = 1 + "x"
+  view
+    column
+      view width="space.missing"
+      view columns="space.missing"
+      view width="calc(space.row + space.missing)"
+      view --gutter="space.missing"
+"#;
+    let path = write_app("companion-lint", true, with_type_err);
+    let errors = contract::compile_path_all(&path, false)
+        .err()
+        .expect("refused");
+    let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "type-operand",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "lower-attr-value",
+            "forma-unknown-token",
+        ],
+        "{errors:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

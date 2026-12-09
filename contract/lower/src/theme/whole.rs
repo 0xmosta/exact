@@ -119,29 +119,62 @@ fn under_namespace(text: &str, namespaces: &HashSet<String>) -> bool {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WholeMode {
+    None,
+    Direct,
+    StateFolded,
+}
+
+fn whole_base_name(raw_prop: &str) -> (bool, &str) {
+    let stripped = contract_syntax::media::media_of(raw_prop).map_or(raw_prop, |(_, p)| p);
+    match contract_syntax::state::state_of(stripped) {
+        Some((_, p)) => (true, p),
+        None => (false, stripped),
+    }
+}
+
 /// Pre-inline authored whole string literals on ordinary style rows (`file`'s
-/// elements and `style` declarations, excluding `:state` / `::part` rows and
-/// rows rewritten from `var(...)`, with `@media` prefixes unwrapped), indexed
-/// for O(1) lookup without string clones.
+/// elements and `style` declarations, including `:state` rows and excluding
+/// `::part` rows and rows rewritten from `var(...)`, with `@media` and state
+/// prefixes unwrapped), indexed for O(1) lookup without string clones.
 pub(crate) struct WholeLiterals<'a> {
     entries: HashSet<(Span, &'a str, Span, &'a str)>,
+    leaves: HashSet<(&'a str, Span, &'a str)>,
 }
 
 impl<'a> WholeLiterals<'a> {
     pub(crate) fn collect_file(file: &'a File) -> Self {
         fn push_whole_attrs<'a>(
-            out: &mut HashSet<(Span, &'a str, Span, &'a str)>,
+            entries: &mut HashSet<(Span, &'a str, Span, &'a str)>,
+            leaf_out: &mut HashSet<(&'a str, Span, &'a str)>,
             rows: &'a [Attr],
             rewritten: &BTreeSet<Span>,
         ) {
             for a in rows {
-                if !a.written || a.name.starts_with(':') || rewritten.contains(&a.span) {
+                if !a.written || a.name.starts_with("::") || rewritten.contains(&a.span) {
                     continue;
                 }
                 if let Expr::Str(raw, val_span) = &a.value {
-                    let base = contract_syntax::media::media_of(&a.name)
-                        .map_or(a.name.as_str(), |(_, p)| p);
-                    out.insert((a.span, base, *val_span, raw.as_str()));
+                    let (from_state, base) = whole_base_name(&a.name);
+                    entries.insert((a.span, base, *val_span, raw.as_str()));
+                    leaf_out.insert((base, *val_span, raw.as_str()));
+                    let trimmed = raw.trim();
+                    if from_state
+                        && base == "border-color"
+                        && matches!(trimmed.as_bytes(), [_, ..])
+                        && !trimmed.contains(char::is_whitespace)
+                    {
+                        for side in [
+                            "border-top-color",
+                            "border-right-color",
+                            "border-bottom-color",
+                            "border-left-color",
+                        ] {
+                            entries.insert((a.span, side, *val_span, raw.as_str()));
+                            leaf_out.insert((side, *val_span, raw.as_str()));
+                        }
+                    }
                 }
             }
         }
@@ -149,9 +182,10 @@ impl<'a> WholeLiterals<'a> {
         // (`new`, `chain`, `attrs`): `contract-checking`'s walk census matches
         // call targets and bare identifier arguments by name across the crate.
         let mut whole_set = HashSet::from_iter([]);
+        let mut leaf_set = HashSet::from_iter([]);
         let rewritten = &file.names.var_rewritten;
         for s in &file.styles {
-            push_whole_attrs(&mut whole_set, &s.attrs, rewritten);
+            push_whole_attrs(&mut whole_set, &mut leaf_set, &s.attrs, rewritten);
         }
         for c in &file.components {
             for n in contract_syntax::Node::walk(&c.view) {
@@ -159,7 +193,7 @@ impl<'a> WholeLiterals<'a> {
                     attrs: own_attrs, ..
                 } = n
                 {
-                    push_whole_attrs(&mut whole_set, own_attrs, rewritten);
+                    push_whole_attrs(&mut whole_set, &mut leaf_set, own_attrs, rewritten);
                 }
             }
         }
@@ -169,22 +203,34 @@ impl<'a> WholeLiterals<'a> {
                     attrs: own_attrs, ..
                 } = n
                 {
-                    push_whole_attrs(&mut whole_set, own_attrs, rewritten);
+                    push_whole_attrs(&mut whole_set, &mut leaf_set, own_attrs, rewritten);
                 }
             }
         }
-        Self { entries: whole_set }
+        Self {
+            entries: whole_set,
+            leaves: leaf_set,
+        }
     }
 
-    pub(crate) fn contains(&self, a: &Attr) -> bool {
-        if !a.written || a.name.starts_with(':') {
+    pub(crate) fn has_whole(&self, a: &Attr) -> bool {
+        if !a.written || a.name.starts_with("::") {
             return false;
         }
         let Expr::Str(raw, val_span) = &a.value else {
             return false;
         };
+        let (_, base) = whole_base_name(&a.name);
         self.entries
-            .contains(&(a.span, a.name.as_str(), *val_span, raw.as_str()))
+            .contains(&(a.span, base, *val_span, raw.as_str()))
+    }
+
+    pub(crate) fn contains_leaf(&self, attr_name: &str, raw: &str, val_span: Span) -> bool {
+        if attr_name.starts_with("::") {
+            return false;
+        }
+        let (_, base) = whole_base_name(attr_name);
+        self.leaves.contains(&(base, val_span, raw))
     }
 }
 
@@ -192,7 +238,18 @@ impl Lowerer<'_> {
     pub(crate) fn is_authored_whole(&self, a: &Attr) -> bool {
         self.whole_literals
             .get_or_init(|| WholeLiterals::collect_file(self.file))
-            .contains(a)
+            .has_whole(a)
+    }
+
+    pub(crate) fn is_authored_whole_leaf(
+        &self,
+        attr_name: &str,
+        raw: &str,
+        val_span: Span,
+    ) -> bool {
+        self.whole_literals
+            .get_or_init(|| WholeLiterals::collect_file(self.file))
+            .contains_leaf(attr_name, raw, val_span)
     }
 }
 
@@ -223,39 +280,50 @@ fn declarable_token_name(text: &str) -> bool {
         )
 }
 
-/// Reword an ordinary whole-value kernel grammar refusal as
-/// `forma-unknown-token` when the entire literal is a declarable dotted token
-/// name absent from the pre-fold design and outside any loaded library
-/// namespace, or when a whole-value colour `forma-unknown-token` occurred with
-/// no `app.forma` or inline `theme` (#3272). Every other form stays unchanged.
-pub(crate) fn whole_token_error(
-    a: &Attr,
-    rows: &[exact_kernel::StyleId],
-    e: LowerError,
-) -> LowerError {
-    use exact_kernel::{generated::StyleCodec as C, style, StyleId, StyleProps, StyleValue};
-    const NO_APP_FORMA: &str = ". This app has no `app.forma`. Add the token to its `theme` block.";
-    const NO_DESIGN_LOADED: &str = ". No app design was loaded for this entry.";
-    let Expr::Str(raw, span) = &a.value else {
-        return e;
-    };
-    if a.name.starts_with(':') || rows.is_empty() || rows.contains(&StyleId::PressTranslate) {
-        return e;
+const NO_APP_FORMA: &str = ". This app has no `app.forma`. Add the token to its `theme` block.";
+const NO_DESIGN_LOADED: &str = ". No app design was loaded for this entry.";
+
+fn design_tail(state: DesignState) -> (&'static str, &'static str) {
+    match state {
+        DesignState::Present => (" of this app's design", ""),
+        DesignState::MissingAppForma => ("", NO_APP_FORMA),
+        DesignState::NotLoaded => ("", NO_DESIGN_LOADED),
     }
-    let text = raw.trim();
-    if !declarable_token_name(text) || style::scale::is_base(text) {
-        return e;
+}
+
+fn absent_token_state(text: &str) -> Option<DesignState> {
+    if !declarable_token_name(text) || exact_kernel::style::scale::is_base(text) {
+        return None;
     }
-    let (state, absent, suppressed_ns) = KNOWN.with(|k| {
+    KNOWN.with(|k| {
         let k = k.borrow();
         let absent = k.declared.as_ref().is_some_and(|s| !s.contains(text));
         let suppressed_ns = under_namespace(text, &k.library_namespaces)
             || under_namespace(text, &k.unparsed_package_namespaces);
-        (k.state, absent, suppressed_ns)
-    });
-    if !absent || suppressed_ns {
+        (absent && !suppressed_ns).then_some(k.state)
+    })
+}
+
+/// Reword an ordinary whole-value kernel grammar refusal as
+/// `forma-unknown-token` when the authored literal is a declarable dotted token
+/// name absent from the pre-fold design and outside any loaded library
+/// namespace, or when a whole-value colour `forma-unknown-token` occurred with
+/// no `app.forma` or inline `theme` (#3272). Every other form stays unchanged.
+pub(crate) fn whole_token_error_leaf(
+    attr_name: &str,
+    raw: &str,
+    span: Span,
+    rows: &[exact_kernel::StyleId],
+    e: LowerError,
+) -> LowerError {
+    use exact_kernel::{generated::StyleCodec as C, style, StyleProps, StyleValue};
+    if attr_name.starts_with("::") || rows.is_empty() {
         return e;
     }
+    let text = raw.trim();
+    let Some(state) = absent_token_state(text) else {
+        return e;
+    };
     let colour = rows.iter().all(|r| {
         matches!(
             r.codec(),
@@ -268,10 +336,11 @@ pub(crate) fn whole_token_error(
             if colour && !style::theme::bound() {
                 true
             } else if rows.iter().all(|r| {
-                style::theme::admits(style::theme::Kind::Length, *r)
-                    && StyleProps::default()
-                        .set_dynamic(*r, &StyleValue::Text("1px".into()))
-                        .is_ok()
+                style::theme::admits(style::theme::Kind::Number, *r)
+                    || (style::theme::admits(style::theme::Kind::Length, *r)
+                        && StyleProps::default()
+                            .set_dynamic(*r, &StyleValue::Text("1px".into()))
+                            .is_ok())
             }) {
                 false
             } else {
@@ -280,21 +349,32 @@ pub(crate) fn whole_token_error(
         }
         _ => return e,
     };
-    debug_assert!(!text.is_empty() && !a.name.starts_with(':'));
+    debug_assert!(!text.is_empty() && !attr_name.starts_with("::"));
     let kind = if as_colour {
         ", no role and no CSS colour"
     } else {
         ""
     };
-    let (tail, extra) = match state {
-        DesignState::Present => (" of this app's design", ""),
-        DesignState::MissingAppForma => ("", NO_APP_FORMA),
-        DesignState::NotLoaded => ("", NO_DESIGN_LOADED),
-    };
-    let name = &a.name;
+    let (tail, extra) = design_tail(state);
     LowerError {
         id: "forma-unknown-token",
-        message: format!("`{name}=\"{text}\"`: `{text}` is no token{tail}{kind}{extra}"),
-        span: *span,
+        message: format!("`{attr_name}=\"{text}\"`: `{text}` is no token{tail}{kind}{extra}"),
+        span,
     }
+}
+
+/// `forma-unknown-token` for an authored whole dotted length-token literal on a
+/// custom property declaration (`--gutter="space.missing"`).
+pub(crate) fn custom_prop_token_error(name: &str, raw: &str, span: Span) -> Option<LowerError> {
+    let text = raw.trim();
+    if !scan::dotted_name(text) {
+        return None;
+    }
+    let state = absent_token_state(text)?;
+    let (tail, extra) = design_tail(state);
+    Some(LowerError {
+        id: "forma-unknown-token",
+        message: format!("`{name}=\"{text}\"`: `{text}` is no token{tail}{extra}"),
+        span,
+    })
 }

@@ -1119,7 +1119,7 @@ impl<'a> Lowerer<'a> {
         handlers: &mut Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)>,
         surface: &mut Option<exact_plan::SurfacesId>,
         font: &[FontUse],
-        whole: bool,
+        whole: theme::WholeMode,
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
@@ -1372,9 +1372,9 @@ impl<'a> Lowerer<'a> {
                     .or_else(|| values::grid_tokens(a, rows).map(|g| vec![g]));
                 let a = written.as_ref().map_or(a, |m| &m[0]);
                 let (code, ty) = self.typed_code(&a.value, scope, locals)?;
-                let pressed = rows
-                    .contains(&StyleId::PressTranslate)
-                    .then(|| crate::lint::press_translation_arms(a, self.root, scope));
+                let pressed = (rows.contains(&StyleId::PressTranslate)
+                    && !matches!(a.value, Expr::Str(..)))
+                .then(|| crate::lint::press_translation_arms(a, self.root, scope));
                 values::check_whole_style_value(
                     pressed.as_ref().unwrap_or(a),
                     rows,
@@ -1382,12 +1382,21 @@ impl<'a> Lowerer<'a> {
                     font,
                     scope,
                     &self.types.shapes,
-                    || {
-                        whole
-                            && unchanged_fallback
+                    |whole_expr, raw, leaf_span| {
+                        unchanged_fallback
                             && written.is_none()
                             && pressed.is_none()
-                            && self.is_authored_whole(a)
+                            && match whole {
+                                theme::WholeMode::None => false,
+                                theme::WholeMode::Direct => whole_expr && self.is_authored_whole(a),
+                                theme::WholeMode::StateFolded => {
+                                    if whole_expr {
+                                        self.is_authored_whole(a)
+                                    } else {
+                                        self.is_authored_whole_leaf(&a.name, raw, leaf_span)
+                                    }
+                                }
+                            }
                     },
                 )?;
                 for &row in rows {

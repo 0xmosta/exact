@@ -542,12 +542,27 @@ fn judge_expanded(
     uses: &[crate::FontUse],
     scope: &contract_types::Scope,
     shapes: &contract_types::Shapes,
+    whole: bool,
 ) -> Result<bool, LowerError> {
     for (index, row) in rows.iter().enumerate() {
         let value = component_of(a, index)?;
         let component = Attr { value, ..a.clone() };
         let ty = literal_ty(&component.value);
-        crate::values::check_style_value(&component, &[*row], &ty, uses, scope, shapes)?;
+        if whole && a.name == "columns" && *row == exact_kernel::StyleId::ColumnWidth {
+            crate::values::check_whole_style_value(
+                &component,
+                &[*row],
+                &ty,
+                uses,
+                scope,
+                shapes,
+                |whole_expr, leaf_raw, _| {
+                    whole_expr && matches!(&a.value, Expr::Str(raw, _) if raw.trim() == leaf_raw)
+                },
+            )?;
+        } else {
+            crate::values::check_style_value(&component, &[*row], &ty, uses, scope, shapes)?;
+        }
     }
     Ok(true)
 }
@@ -1081,7 +1096,7 @@ fn judge(
             .map_err(|e| (e, false));
     }
     if let Some(rows) = expanded(a).filter(|_| r.computed.is_none()) {
-        return judge_expanded(a, &rows, &uses, scope, shapes).map_err(|e| (e, false));
+        return judge_expanded(a, &rows, &uses, scope, shapes, r.whole).map_err(|e| (e, false));
     }
     let rows = crate::tags::rows(a);
     let mut leaves = Vec::new();
@@ -1095,7 +1110,7 @@ fn judge(
         (None, false) => (contract_types::Ty::String, scope, shapes),
     };
     let checked = if r.whole {
-        crate::values::check_whole_style_value(a, &rows, &ty, &uses, scope, shapes, || true)
+        crate::values::check_whole_style_value(a, &rows, &ty, &uses, scope, shapes, |w, _, _| w)
     } else {
         crate::values::check_style_value(a, &rows, &ty, &uses, scope, shapes)
     };

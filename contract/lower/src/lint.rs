@@ -685,15 +685,19 @@ impl<'a> Substituted<'a> {
 /// tokens are judged across the arms, as lowering judges them
 /// (`type_tokens`), with what a lint does not know left out: declared fonts
 /// and the node's children.
-fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
+fn shorthand(
+    a: &Attr,
+    names: &Substituted,
+    whole_literals: &crate::theme::WholeLiterals<'_>,
+) -> Result<(), LowerError> {
     let mut budget = DERIVE_READS;
     let Some(value) = known_arms(&a.value, names, &mut budget) else {
         return Ok(());
     };
-    let a = Attr { value, ..a.clone() };
-    if a.name == "font"
+    let checked = Attr { value, ..a.clone() };
+    if checked.name == "font"
         && crate::type_tokens::tokens_named(
-            &a,
+            &checked,
             exact_forma::Kind::Type,
             &[],
             &Default::default(),
@@ -703,7 +707,27 @@ fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     {
         return Ok(());
     }
-    shorthands::component(&a.value, &a.name, 0).map(|_| ())
+    let first = shorthands::component(&checked.value, &checked.name, 0)?;
+    if checked.name == "columns" {
+        let part = Attr {
+            value: first,
+            ..checked.clone()
+        };
+        values::check_whole_style_value(
+            &part,
+            &[StyleId::ColumnWidth],
+            &Ty::Unknown,
+            &[],
+            &Default::default(),
+            &Default::default(),
+            |whole_expr, leaf_raw, _| {
+                whole_expr
+                    && matches!(&a.value, Expr::Str(raw, _) if raw.trim() == leaf_raw)
+                    && whole_literals.has_whole(a)
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// A press offset's known derive arms, with local names retaining their scope.
@@ -862,7 +886,6 @@ pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError
     let non_svg = |n: &Node, _: &()| {
         [(!matches!(n, Node::Element { tag, .. } if tag == "svg")).then_some(()); 2]
     };
-    let lit = |e: &Expr| matches!(e, Expr::Str(..) | Expr::Number(..) | Expr::Template(..));
     for (i, c) in file.components.iter().enumerate() {
         if !unused(i) {
             continue;
@@ -870,7 +893,17 @@ pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError
         for (n, _) in Node::walk_with(&c.view, (), non_svg) {
             if let Node::Element { tag, attrs, .. } = n {
                 if tag != "svg" {
-                    spans.extend(attrs.iter().filter(|a| lit(&a.value)).map(|a| a.span));
+                    spans.extend(
+                        attrs
+                            .iter()
+                            .filter_map(|a| match &a.value {
+                                Expr::Str(_, s) | Expr::Number(_, s) | Expr::Template(_, s) => {
+                                    Some([a.span, *s])
+                                }
+                                _ => None,
+                            })
+                            .flatten(),
+                    );
                 }
             }
         }
@@ -883,7 +916,9 @@ pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError
         Some(&mut set_errors),
     );
     errors.retain(|e| {
-        e.id == "lower-anchor-inset" || (e.id == "lower-attr-value" && spans.contains(&e.span))
+        e.id == "lower-anchor-inset"
+            || (matches!(e.id, "lower-attr-value" | "forma-unknown-token")
+                && spans.contains(&e.span))
     });
     errors.extend(set_errors);
     error::shown_distinct(errors, MAX_REFUSALS, |_| {})
@@ -961,11 +996,13 @@ fn lint_components(
 ) -> Vec<LowerError> {
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
     // row's value is one, so each stands for any.
-    crate::theme::bind_axes(file);
     let _theme = crate::theme::lint_scope(file);
+    crate::theme::bind_axes(file);
+    let whole_literals = crate::theme::WholeLiterals::collect_file(file);
     type Ctx<'a> = (
         &'a [contract_syntax::StyleDecl],
         &'a crate::keyframes::Context<'a>,
+        &'a crate::theme::WholeLiterals<'a>,
     );
     fn walk(
         nodes: &[Node],
@@ -1083,19 +1120,36 @@ fn lint_components(
                                 Some(tags::AttrTarget::Styles([StyleId::SafeAreaProperties])) => {
                                     let mut value = a.value.clone();
                                     crate::values::call_tokens(&mut value, &mut None);
-                                    crate::nodes::custom_props::refusal(&a.name, &value).map_or(Ok(()), Err)
+                                    crate::nodes::custom_props::refusal(
+                                        &a.name,
+                                        &value,
+                                        ctx.2.has_whole(a),
+                                    )
+                                    .map_or(Ok(()), Err)
                                 }
                                 // A family is resolved against declared fonts.
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
                                 {
-                                    values::check_style_value(
+                                    let fallback = values::fallback_tokens(a, rows)?;
+                                    let unchanged_fallback =
+                                        matches!(fallback, std::borrow::Cow::Borrowed(_));
+                                    let a = &*fallback;
+                                    let grid = values::grid_tokens(a, rows);
+                                    let a = grid.as_ref().unwrap_or(a);
+                                    values::check_whole_style_value(
                                         a,
                                         rows,
                                         &Ty::Unknown,
                                         &[],
                                         &Default::default(),
                                         &Default::default(),
+                                        |whole_expr, _, _| {
+                                            whole_expr
+                                                && unchanged_fallback
+                                                && grid.is_none()
+                                                && ctx.2.has_whole(a)
+                                        },
                                     )
                                 }
                                 // The shorthand's parts, as lowering checks them: `flex="none"`
@@ -1118,17 +1172,15 @@ fn lint_components(
                                             )
                                         })
                                 }
-                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names),
+                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names, ctx.2),
                                 Some(_) => Ok(()),
                             };
-                            // An expression over a token is folded by the
+                            // A colour expression over a token is folded by the
                             // build (a synthetic token, LLP 1121 D3), not here,
                             // in a choice's arm as in a whole value; the other
-                            // arms are checked here.
-                            let folded = |t: &str| {
-                                t.contains('(')
-                                    && crate::theme::words(t).any(exact_kernel::style::theme::names)
-                            };
+                            // arms (and math over length tokens, which the
+                            // bound lint scope resolves) are checked here.
+                            let folded = crate::theme::scan::has_synthetic_expr;
                             let mut leaves = Vec::new();
                             crate::theme::literal_leaves(&a.value, &mut leaves);
                             if leaves.iter().any(|(t, _)| folded(t)) {
@@ -1158,7 +1210,7 @@ fn lint_components(
                         binds.push(index.as_str());
                     }
                     let hidden = names.hiding(binds);
-                    walk(body, parent, (ctx.0, &inner), &hidden, errors, set);
+                    walk(body, parent, (ctx.0, &inner, ctx.2), &hidden, errors, set);
                 }
                 Node::Match {
                     subject,
@@ -1168,9 +1220,16 @@ fn lint_components(
                 } => {
                     let some_ctx = ctx.1.for_match_some(&some.0, subject);
                     let hidden = names.hiding([some.0.as_str()]);
-                    walk(&some.1, parent, (ctx.0, &some_ctx), &hidden, errors, set);
+                    walk(
+                        &some.1,
+                        parent,
+                        (ctx.0, &some_ctx, ctx.2),
+                        &hidden,
+                        errors,
+                        set,
+                    );
                     let none_ctx = ctx.1.for_none();
-                    walk(none, parent, (ctx.0, &none_ctx), names, errors, set);
+                    walk(none, parent, (ctx.0, &none_ctx, ctx.2), names, errors, set);
                 }
                 node => {
                     let child_parent = if matches!(node, Node::Use { .. }) {
@@ -1233,7 +1292,7 @@ fn lint_components(
         } else {
             crate::anchor_inset::Parent::Unknown
         };
-        let ctx = (&file.styles[..], &constants);
+        let ctx = (&file.styles[..], &constants, &whole_literals);
         walk(&c.view, root_parent, ctx, &names, &mut errors, &mut set);
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).

@@ -22,14 +22,14 @@ pub(crate) mod scan;
 mod scheme;
 pub(crate) use scheme::one_scheme_tokens;
 mod whole;
-pub(crate) use whole::{whole_token_error, WholeLiterals};
+pub(crate) use whole::{custom_prop_token_error, whole_token_error_leaf, WholeLiterals, WholeMode};
 
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, File, Span};
 use exact_forma as forma;
 use exact_kernel::style::{roles, theme};
 use exact_kernel::{Color, ColorValue};
-pub(crate) use scan::{literal_leaves, words};
+pub(crate) use scan::literal_leaves;
 
 /// One resolved entry: the names it answers to and the colour text it
 /// stands for, which names no entry.
@@ -801,7 +801,23 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
 /// such a token is the role's row spelling (`-exact-background`), which is
 /// bound too, as the build binds it. A design that does not fold binds
 /// every name as a colour.
-pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope {
+/// Active lint theme scope; restores the kernel theme table and thread-local
+/// Forma tables on drop.
+pub(crate) struct LintScope {
+    _theme: exact_kernel::style::theme::ThemeScope,
+    _kept: rows::Kept,
+}
+
+pub(crate) fn lint_scope(file: &File) -> LintScope {
+    let kept = rows::Kept::take();
+    let theme = lint_theme(file);
+    LintScope {
+        _theme: theme,
+        _kept: kept,
+    }
+}
+
+fn lint_theme(file: &File) -> exact_kernel::style::theme::ThemeScope {
     let mut params = crate::params::tokens(file);
     let unkinded = crate::params::declared(&params).1;
     let mut i = 0;
@@ -809,11 +825,13 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
         i += 1;
         !unkinded.contains(&(i - 1))
     });
-    let design = match (&file.theme, &file.design) {
+    let app_design = match (&file.theme, &file.design) {
         (Some(theme), _) => Some(inline_design(theme)),
         (None, Some(source)) => forma::parse(&source.text).ok(),
-        _ => (!params.is_empty()).then(forma::Design::default),
+        _ => None,
     };
+    whole::record_known(file, &params, app_design.as_ref());
+    let design = app_design.or_else(|| (!params.is_empty()).then(forma::Design::default));
     // Its packages' tokens too, which their views name (D11); what the
     // build refuses of them is the build's to say.
     let design = match (design, file.design.is_some() && file.theme.is_none()) {
@@ -884,7 +902,6 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
 /// tokens bound in this thread's style tables, restoring the previous tables
 /// when `f` returns.
 pub fn with_lint_scope<T>(file: &File, f: impl FnOnce() -> T) -> T {
-    let _kept = rows::Kept::take();
     let _scope = lint_scope(file);
     f()
 }

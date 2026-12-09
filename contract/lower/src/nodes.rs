@@ -845,7 +845,10 @@ impl Lowerer<'_> {
         }
         let flex = tags::flex_container(tag, expanded);
         self.element_children = !children.is_empty();
-        let (custom, refused_custom) = custom_props::merged(expanded, scope, &self.types.shapes);
+        let (custom, refused_custom) =
+            custom_props::merged(expanded, scope, &self.types.shapes, |a| {
+                self.is_authored_whole(a)
+            });
         self.errors.extend(refused_custom);
         for (index, a) in expanded.iter().enumerate() {
             // LLP 1048.003 D1: literal none leaves optional head text fields unwritten.
@@ -889,15 +892,19 @@ impl Lowerer<'_> {
             if crate::handlers::swipe::skipped(tag, a) {
                 continue;
             }
-            let whole = states.as_ref().is_none_or(|s| index < s.base_len);
+            let whole_mode = match states.as_ref() {
+                None => theme::WholeMode::Direct,
+                Some(s) if index < s.base_len || index >= s.pressed => theme::WholeMode::Direct,
+                Some(_) => theme::WholeMode::StateFolded,
+            };
             let payload_ctrl = contract_syntax::payload_control(tag, attrs);
             let cache_key = lower_cache::attr_key(
                 tag,
                 payload_ctrl,
                 a,
                 &font,
-                whole,
-                whole && self.is_authored_whole(a),
+                whole_mode != theme::WholeMode::None,
+                whole_mode == theme::WholeMode::Direct && self.is_authored_whole(a),
                 self.svg_depth > 0,
             );
             if !cache_key
@@ -922,7 +929,7 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     &font,
-                    whole,
+                    whole_mode,
                 ) {
                     let duplicate = self.refused_synthetic.iter().any(|(span, id, subject)| {
                         *span == e.span && *id == e.id && e.message.contains(subject.as_str())
@@ -1066,7 +1073,7 @@ impl Lowerer<'_> {
                 &mut handlers,
                 &mut surface,
                 font,
-                false,
+                theme::WholeMode::None,
             ) {
                 self.errors.push(native::name_the_fix(n, e));
             }
@@ -1314,7 +1321,7 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     &font,
-                    false,
+                    theme::WholeMode::Direct,
                 )?;
                 if self.sites.is_none() {
                     continue;

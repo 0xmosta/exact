@@ -503,7 +503,7 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     font,
-                    true,
+                    crate::theme::WholeMode::Direct,
                 )?;
                 let cs = (a.name == "-exact-control-size")
                     .then(|| crate::controls::control_row_binding(&a.value, scope));

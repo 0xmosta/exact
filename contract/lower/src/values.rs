@@ -363,7 +363,7 @@ pub(crate) fn check_style_value(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
-    check_style_inner(a, rows, ty, fonts, scope, shapes, || false)
+    check_whole_style_value(a, rows, ty, fonts, scope, shapes, |_, _, _| false)
 }
 pub(crate) fn check_whole_style_value(
     a: &Attr,
@@ -372,27 +372,19 @@ pub(crate) fn check_whole_style_value(
     fonts: &[FontUse],
     scope: &Scope,
     shapes: &Shapes,
-    is_whole: impl FnOnce() -> bool,
-) -> Result<(), LowerError> {
-    check_style_inner(a, rows, ty, fonts, scope, shapes, is_whole)
-}
-fn check_style_inner(
-    a: &Attr,
-    rows: &[StyleId],
-    ty: &Ty,
-    fonts: &[FontUse],
-    scope: &Scope,
-    shapes: &Shapes,
-    is_whole: impl FnOnce() -> bool,
+    is_whole: impl FnOnce(bool, &str, Span) -> bool,
 ) -> Result<(), LowerError> {
     // The compiler checks every row's grammar (LLP 1053.000 §2).
     exact_kernel::style::link_all();
-    if rows.contains(&StyleId::PressTranslate) {
-        let leaves = contract_checking::value_leaves(&a.value);
-        for leaf in leaves.filter(|v| matches!(v, Expr::Str(..))) {
-            let mut literal = a.clone();
-            literal.value = leaf.clone();
-            style_value(&literal, rows, ty, fonts, scope, shapes, &mut false)?;
+    if rows.contains(&StyleId::PressTranslate) && !matches!(a.value, Expr::Str(..)) {
+        for leaf in contract_checking::value_leaves(&a.value).filter(|v| matches!(v, Expr::Str(..)))
+        {
+            let literal = Attr {
+                value: leaf.clone(),
+                ..a.clone()
+            };
+            style_value(&literal, rows, ty, fonts, scope, shapes, &mut None)
+                .map_err(|e| crate::theme::token_error(&literal, rows, e))?;
         }
     }
     if let Some(error) = numeric_template_error(a, scope, shapes, || {
@@ -416,16 +408,17 @@ fn check_style_inner(
             Expr::Number(..) => Ty::Number,
             _ => Ty::String,
         };
-        style_value(alt, rows, &ty, fonts, scope, shapes, &mut false)
+        style_value(alt, rows, &ty, fonts, scope, shapes, &mut None)
     })?;
     // A name the design lacks, or a colour token in another row (LLP 1121 D3).
-    let mut whole_grammar = false;
-    style_value(a, rows, ty, fonts, scope, shapes, &mut whole_grammar).map_err(|e| {
+    let mut grammar_leaf = None;
+    style_value(a, rows, ty, fonts, scope, shapes, &mut grammar_leaf).map_err(|e| {
         let e = crate::theme::token_error(a, rows, e);
-        if whole_grammar && is_whole() {
-            crate::theme::whole_token_error(a, rows, e)
-        } else {
-            e
+        match grammar_leaf {
+            Some((raw, span, whole)) if is_whole(whole, &raw, span) => {
+                crate::theme::whole_token_error_leaf(&a.name, &raw, span, rows, e)
+            }
+            _ => e,
         }
     })
 }
@@ -436,7 +429,7 @@ fn style_value(
     fonts: &[FontUse],
     scope: &Scope,
     shapes: &Shapes,
-    whole_grammar: &mut bool,
+    grammar_leaf: &mut Option<(String, Span, bool)>,
 ) -> Result<(), LowerError> {
     if rows
         .iter()
@@ -451,7 +444,7 @@ fn style_value(
                     span: value.span(),
                     ..a.clone()
                 };
-                style_value(&literal, rows, ty, fonts, scope, shapes, &mut false)?;
+                style_value(&literal, rows, ty, fonts, scope, shapes, &mut None)?;
             }
             return Ok(());
         }
@@ -758,7 +751,9 @@ fn style_value(
                             }),
                             _ => None,
                         };
-                        *whole_grammar = std::ptr::eq(value, &a.value);
+                        if let Expr::Str(raw, s) = value {
+                            *grammar_leaf = Some((raw.clone(), *s, std::ptr::eq(value, &a.value)));
+                        }
                         return err(
                             "lower-attr-value",
                             format!(
