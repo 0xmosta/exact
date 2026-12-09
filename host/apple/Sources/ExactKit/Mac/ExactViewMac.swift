@@ -137,6 +137,7 @@ public final class ExactView: NSView {
             view.postsBoundsChangedNotifications = true
             for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
                 geometryObservers.append(NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
+                    self?.session.presenter.titleBarRegions.sync()
                     self?.scheduleInsets()
                 })
             }
@@ -315,6 +316,7 @@ public final class ExactView: NSView {
         session.presenter.menus.reset()
         session.presenter.dialogs.reset()
         session.presenter.toolbar.detach()
+        session.presenter.titleBarRegions.reset()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -491,7 +493,7 @@ public final class ExactView: NSView {
     }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window { session.natives.windowLeaving(window); rootEdits.leave(window) }   // its window hatch ends while the window is there
+        if newWindow !== window { session.natives.windowLeaving(window); rootEdits.leave(window); session.presenter.titleBarRegions.windowLeaving(window) }   // its window hatch ends while the window is there
         if newWindow !== window { session.presenter.releaseEarlyPress(nil) } // its monitor goes, which would release it (LLP 1005)
         super.viewWillMove(toWindow: newWindow)
     }
@@ -628,6 +630,7 @@ public final class ExactView: NSView {
         // In a window's sidebar pane, or out of it: the sidebar stands for
         // the tablist only while it is in a window (SidebarMac.swift).
         session.presenter.sidebar.sync()
+        session.presenter.titleBarRegions.sync()
     }
 
     /// The insets the kernel gets: under `viewport-fit=cover` the view's own
@@ -653,6 +656,7 @@ public final class ExactView: NSView {
         session.presenter.insetScrollersFromChrome()
         session.presenter.ownerTerms.rewriteAll()
         session.presenter.toolbar.fitListSeparator()
+        session.presenter.titleBarRegions.sync()
         guard session.booted else { return }
         session.presenter.blocks.publishSession()
         guard !windowReportHeld, !modePending else { return }

@@ -582,7 +582,7 @@ final class PresenterResetTests: XCTestCase {
             "onStatusBar", "menuKey", "focusGuides", "playPauseKey",
             // macOS session/window-owned fields:
             "dragDestinations", "scrollObserver", "blocks", "ownerTerms", "tables", "dataTables", "alerts",
-            "inputGates", "backSwipe", "fieldEditor", "shortcuts", "toolbar", "covers",
+            "inputGates", "backSwipe", "fieldEditor", "shortcuts", "toolbar", "titleBarRegions", "covers",
             "statusItems", "sidebar", "titlebarArea", "pumpTarget", "inScrollCallback",
             "textPending", "pumping", "pumpSchedule", "pumpScreen", "focusByPointer",
             "hoverTarget", "followTarget", "agentPointer", "onListIndex", "onListText",
@@ -659,6 +659,7 @@ final class PresenterResetTests: XCTestCase {
             "alerts.presenter",
             "shortcuts.presenter",
             "toolbar.presenter",
+            "titleBarRegions.presenter",
             "sidebar.presenter",
             "navigation.presenter",
             "modals.presenterRef",

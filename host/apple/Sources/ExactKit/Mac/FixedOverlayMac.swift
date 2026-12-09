@@ -66,6 +66,7 @@ package final class FixedOverlay {
     }
 
     package func isLifted(_ view: NodeView) -> Bool { mountedIn[view.id] != nil }
+    var liftedIDs: Dictionary<UInt32, FixedHolder>.Keys { mountedIn.keys }
 
     package func gridOrigin(above holder: NSView) -> GridOrigin? {
         if holder === viewportHolder { return .zero }

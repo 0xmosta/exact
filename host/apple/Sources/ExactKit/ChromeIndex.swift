@@ -71,6 +71,7 @@ package struct ChromeIndex {
     mutating func unplace(_ id: UInt32) {
         if let gone = children.removeValue(forKey: id) { placed -= gone.count }
     }
+    func childIDs(of id: UInt32) -> [UInt32] { children[id] ?? [] }
     /// Visits the nodes under the roots in tree order (preorder) until `done` answers true.
     func walk(until done: (UInt32) -> Bool) {
         var stack = Array(roots.reversed()), visited = 0

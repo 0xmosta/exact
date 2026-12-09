@@ -15,6 +15,7 @@ package final class TransformGeometryHost {
         if presenter?.dragsLoaded == true { presenter?.drags.geometryChanged() }
         #else
         presenter?.drags.geometryChanged()
+        presenter?.titleBarRegions.geometryChanged()
         #endif
     }
 }

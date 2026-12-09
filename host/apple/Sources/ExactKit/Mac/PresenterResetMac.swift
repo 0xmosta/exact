@@ -74,6 +74,7 @@ extension Presenter {
             statusItems.reset()
             blocks.reset()
             ownerTerms.reset()
+            titleBarRegions.reset()
             shortcuts.reset()
             covers.reset()
             segments.reset()

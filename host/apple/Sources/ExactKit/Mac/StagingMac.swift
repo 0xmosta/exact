@@ -267,6 +267,7 @@ extension Presenter {
     /// tooltips, cursor rectangles and after-batch work it held back.
     func publish(_ plan: StagePlan) {
         plan.publication.committed = true
+        for view in plan.made.values { titleBarRegions.note(view) }
         for view in plan.tips { settleTip(view) }
         for view in plan.cursorRects { view.window?.invalidateCursorRects(for: view) }
         afterBatchWork.append(contentsOf: plan.afterReveal)

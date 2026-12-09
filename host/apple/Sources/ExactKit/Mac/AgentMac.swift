@@ -583,6 +583,7 @@ extension Agent {
             contact = p
             #if EXACT_INSPECT
             // A native button tracks its own contact, and AppKit leaves it out of the region.
+            presenter.titleBarRegions.flushForInspection(in: win)
             contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: toWindow(p))
             #endif
             send(.leftMouseDown, p)
@@ -596,7 +597,7 @@ extension Agent {
             if contactMovesWindow {
                 presenter.endPresses(in: contactWindow)
                 return ["refused": "window-drag",
-                        "error": "the contact went down under the window's title bar, where a person's drag moves the window and no node follows it. Put what takes a drag below the title bar"]
+                        "error": "the contact went down under the window's title bar, where a person's drag moves the window and no node follows it. Mark the box app-region=\"no-drag\" or put what takes a drag below the title bar"]
             }
             #endif
             let ms = max(0, req["ms"] as? Double ?? 0)

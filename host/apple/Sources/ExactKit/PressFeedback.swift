@@ -592,6 +592,7 @@ extension NodeView {
                 ImageLink.pixelated?.refresh(under: self)
                 if CATransform3DIsIdentity(before) != CATransform3DIsIdentity(after) { coverTransformChanged() }
                 presenter?.ownerTerms.transformChanged(self)
+                presenter?.titleBarRegions.geometryChanged()
                 if let groups = presenter?.glassGroups, groups.groups.count > 0 {
                     for node in groups.glass.allObjects where node !== self && node.isDescendant(of: self) {
                         node.applyTransform()
@@ -622,6 +623,7 @@ extension NodeView {
             let was = arrangeShift
             arrangeShift = shift
             setFrameOrigin(NSPoint(x: frame.minX - was.x + shift.x, y: frame.minY - was.y + shift.y))
+            presenter?.titleBarRegions.geometryChanged()
         }
         // The layer turns about its own origin: move `transform-origin`
         // there, turn, move it back. A press folds into the scale.

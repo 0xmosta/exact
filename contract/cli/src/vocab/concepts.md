@@ -1757,12 +1757,14 @@ component App
 ```
 
 - The operating system sets the caption controls' position and the title bar's height.
-- Under the Mac title bar, AppKit excludes a standard native button from the region that
-  moves the window. A painted pressable lies in that region. On macOS 27 a click presses
-  it (in an `app-region="drag"` row, once it says `no-drag`), and a drag from it moves the
-  window and presses nothing, `no-drag` or not. A report on macOS 26.6 has the click lost
-  without the tall row, so use the row for custom pressables, and put what takes its own
-  drag below the title bar. The row's empty ground drags the window.
+- Under the Mac title bar, a standard native button and any visible `app-region="no-drag"`
+  box are excluded from the window-moving region and take their own clicks and drags under
+  either `viewport-fit="cover"` or the overlay's tall row (nested `app-region="drag"` regions
+  stay draggable). A painted box without `app-region="no-drag"` stays in the moving region:
+  on macOS 27 a click or double click presses it while a drag moves the window and presses
+  nothing, and the Mac agent refuses a held contact's `move` from it. Mark custom title-bar
+  controls `app-region="no-drag"` (and use the tall row for a custom title bar). The row's
+  empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element

@@ -10053,14 +10053,16 @@ history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
 routes or not. The row's empty ground drags the window. Under the title bar, in that row
-or under `viewport-fit="cover"` alone, a standard native button never moves the window.
-On macOS 27 a click presses a box the page paints there (inside an `app-region="drag"`
-region, once the box says `no-drag`), and a drag from it moves the window and presses
-nothing, `no-drag` or not; a report on macOS 26.6 has the click lost without the row.
-A `dblclick` listener on a box there, or on one of its ancestors, runs instead of the
-window's own title-bar action (zoom, minimize or fill); ground with no listener keeps the
-action the person set. The Mac agent refuses a
-held contact's `move` from there.
+or under `viewport-fit="cover"` alone, a standard native button and any visible
+`app-region="no-drag"` box never move the window and take their own clicks and drags
+(nested `app-region="drag"` regions stay draggable). On macOS 27 a painted box there
+without `app-region="no-drag"` takes a click or double click without zooming the window,
+while a drag from it moves the window and presses nothing, and the Mac agent refuses a
+held contact's `move` from it; a report on macOS 26.6 has an unmarked painted click lost
+without the row, so mark custom title-bar controls `app-region="no-drag"`. A `dblclick`
+listener on a box there, or on one of its ancestors, runs instead of the window's own
+title-bar action (zoom, minimize or fill); ground with no listener keeps the action the
+person set.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`).
 A length's `var()` can name a design token, a defined host observation (`--exact-*`) or an
 author's `--name` property. Length calculations require a unit where a length is expected,

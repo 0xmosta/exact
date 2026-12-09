@@ -161,6 +161,7 @@ package final class Presenter {
     package internal(set) lazy var elements: any ElementHatching = NativeModuleLink.makeElements?(self) ?? NoElementHatches()
     package lazy var shortcuts = ShortcutHost(presenter: self)
     package lazy var toolbar = WindowToolbarHost(self)
+    package lazy var titleBarRegions = TitleBarRegionsHost(self)
     /// What native presentations cover of boxes (LLP 1115.002 D8.1, CoversMac.swift).
     package lazy var covers = HostCovers(self)
     lazy var statusItems = StatusItemHost(self)
@@ -1129,6 +1130,7 @@ package final class Presenter {
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 ShadowStand.followAll()
+                titleBarRegions.sync()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
                 // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
@@ -1184,7 +1186,7 @@ package final class Presenter {
                 if v.style["display"] != old["display"] || v.style["visibility"] != old["visibility"] { ariaVisibilityChanged = true }
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
-                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style) }
+                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style); titleBarRegions.styleChanged(id, from: old, to: v.style) }
                 if v.surface != nil { v.applySurface() }
                 // Paint motion re-sends a style per frame (LLP 1055.000 D6);
                 // a view that paints in an appearance of its own says so
@@ -1260,7 +1262,7 @@ package final class Presenter {
         if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
-        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone) }
+        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone); titleBarRegions.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
@@ -1362,6 +1364,7 @@ package final class Presenter {
     }
     private func register(_ v: NodeView) {
         views[v.id] = v
+        titleBarRegions.note(v)
         elements.created(v)
         if v.kind == "list" { listViews[v.id] = v }
         if v.kind == "video" { leaves?.created(v) }
