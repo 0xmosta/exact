@@ -848,8 +848,8 @@ fn classic_scrollbar_gutter_stops_cross_axis_pass_on_gutter_edge() {
 #[test]
 fn settled_d14_insets_gate_cross_axis_pass_on_overlap_leading_margin_and_keyboard() {
     // 1. Unreached band overlap on the leading edge: in a 390pt ignoring owner with
-    // `SIDE_BAND = [0, 84, 0, 120]`, a default vertical `<scroll>` at x = 0..306 reaches right by
-    // 84 while overlapping the left 120pt band without reaching left (`settled_inset[3] = 120 !=
+    // `SIDE_BAND = [0, 84, 0, 120]`, a default vertical `<scroll>` at x = 0..310 reaches right by
+    // 80 while overlapping the left 120pt band without reaching left (`settled_inset[3] = 120 !=
     // reach[3] = 0`). Resting content shifts rightward and gains travel, so right is withheld.
     let mut ops = create(3..=5);
     ops.push(Op::CreateView {
@@ -866,7 +866,7 @@ fn settled_d14_insets_gate_cross_axis_pass_on_overlap_leading_margin_and_keyboar
             (StyleId::Height, "100%"),
         ],
     ));
-    ops.push(style(6, vec![], &column(&[(StyleId::Width, "306")])));
+    ops.push(style(6, vec![], &column(&[(StyleId::Width, "310")])));
     ops.push(style(
         4,
         vec![],
@@ -889,7 +889,7 @@ fn settled_d14_insets_gate_cross_axis_pass_on_overlap_leading_margin_and_keyboar
         .set_owner_band(2, Some([0.0, 84.0, 0.0, 120.0]), &[])
         .unwrap();
     lay_out(&mut k_overlap);
-    assert_eq!(terms(&k_overlap, 6).reach, [0.0, 84.0, 0.0, 0.0]);
+    assert_eq!(terms(&k_overlap, 6).reach, [0.0, 80.0, 0.0, 0.0]);
     assert_eq!(extension(&k_overlap, 4), Some([0.0; 4]));
     assert_eq!(terms(&k_overlap, 5).reach, [0.0; 4]);
 
