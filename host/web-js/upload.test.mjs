@@ -68,15 +68,15 @@ export function answer(name: string, args: any[]): any {
   if (name === 'upload' && args[0]) return fetch(${JSON.stringify(origin)} + '/upload', {
     method: 'POST', exactBodyFrom: 'app:/data/big.bin', exactUploadProgress: true,
     exactStream: (e: any) => e.type === 'progress' ? 'progress ' + e.loaded + '/' + e.total + ' ' + e.lengthComputable : e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type + ' ' + e.kind + ' ' + e.message,
-  } as RequestInit);
+  });
   if (name === 'bytes' && args[0]) return fetch(${JSON.stringify(origin)} + '/upload', {
     method: 'POST', body: new Uint8Array(65536).fill(7), exactUploadProgress: true,
     exactStream: (e: any) => e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type,
-  } as RequestInit);
+  });
   if (name === 'broken' && args[0]) return fetch(${JSON.stringify(origin)} + '/fail', {
     method: 'POST', exactUploadProgress: true,
     exactStream: (e: any) => { if (e.type === 'load' && e.status >= 500) throw new Error('the upload failed'); return e.type; },
-  } as RequestInit);
+  });
   return name === 'upload' || name === 'bytes' || name === 'broken' ? 'idle' : '';
 }
 `);

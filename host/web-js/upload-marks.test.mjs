@@ -63,11 +63,11 @@ export function answer(name: string, args: any[], store: Store): any {
     if (n === 5) { const k = ++fives; return fetch(${JSON.stringify(origin)} + '/plain?k=' + k).then(r => r.text()).then(t => t + ' ' + k); }
     // Outside the grants: refused before it goes out.
     if (n === 6) { const k = ++sixes; return fetch('https://elsewhere.example/up', { method: 'POST', body: 'x', exactUploadProgress: true,
-      exactStream: (e: any) => e.type + ' ' + k } as RequestInit); }
+      exactStream: (e: any) => e.type + ' ' + k }); }
     store.get('marks.token');
     // (12 asks what 2 asks: the same request)
     return fetch(${JSON.stringify(origin)} + '/up?n=' + (n % 10), { method: 'POST', body: 'x', exactUploadProgress: true,
-      exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data + ' ask ' + args.join(' ') : e.type } as RequestInit);
+      exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data + ' ask ' + args.join(' ') : e.type });
   }
   if (name === 'bad') {
     if (args[0]) throw Object.assign(new Error('refused'), { refuse: true });

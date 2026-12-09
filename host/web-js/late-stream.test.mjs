@@ -145,7 +145,7 @@ export async function answer(name: string): Promise<any> {
   const token = await (await fetch(${JSON.stringify(http)} + '/token')).text();
   const body = name === 'upload' ? new Uint8Array(4096).fill(7) : new ReadableStream({ start(c) { c.enqueue(new Uint8Array(1)); c.close(); } });
   return fetch(${JSON.stringify(http)} + '/upload?' + token, { method: 'POST', body, exactUploadProgress: true,
-    exactStream: (e: any) => e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type } as RequestInit);
+    exactStream: (e: any) => e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type });
 }
 `);
     const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'late-upload', '--out', resolve(dir, 'dist'), '--render', 'none'], {

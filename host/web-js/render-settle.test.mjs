@@ -219,7 +219,7 @@ export const answer = async (name: string, [route]: string[], _store: unknown, s
     case 'stream': return fetch(API + '/events', { exactStream: (e: any) => e.data } as RequestInit);
     case 'second': void storage.fs.readFile('app:/data/p'); return secondMessage;
     case 'secondPlain': return secondMessage;
-    case 'upload': return fetch(API + '/upload', { method: 'POST', body: 'x', exactUploadProgress: true, exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data : e.type } as RequestInit);
+    case 'upload': return fetch(API + '/upload', { method: 'POST', body: 'x', exactUploadProgress: true, exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data : e.type });
     case 'bodyFrom': return (await fetch(API + '/upload', { method: 'POST', exactBodyFrom: 'app:/data/b' } as RequestInit)).text();
     case 'ignored': void storage.fs.readFile('app:/data/p'); return slow();
     case 'ignoredPlain': return slow();
@@ -317,7 +317,7 @@ export const answer = (): any => {
       mapped.push(e.type === 'progress' ? 'progress ' + e.loaded + '/' + e.total + ' ' + e.lengthComputable
         : e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type);
       return mapped.join('; ');
-    } } as RequestInit);
+    } });
 };
 `);
     const dist = await build(dir);
