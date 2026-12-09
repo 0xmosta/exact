@@ -54,14 +54,22 @@ export function claimedOrigin(text) {
   return { origin: url.origin, host: url.hostname };
 }
 
-/** `text` as a concrete bare hostname for `host.android.appLinks`, normalized through `claimedOrigin`. */
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** `text` as a concrete bare hostname for `host.android.appLinks` and `host.android.webCredentials`,
+ * normalized through `claimedOrigin` and checked for valid DNS A-labels. */
 export function claimedHost(text) {
   if (typeof text !== 'string' || !text.trim()) return { problem: 'is not a hostname' };
   if (/:\/\//.test(text)) return { problem: 'includes a scheme; name the hostname alone' };
-  if (/[/?#@:\s\\]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query or whitespace)' };
+  if (/[/?#@:\s\\'%"]/.test(text)) return { problem: 'is not a bare hostname (no path, port, user, query, quote, percent-escape or whitespace)' };
   if (text.includes('*')) return { problem: 'is a wildcard host; name each concrete host' };
+  if (text.startsWith('.') || text.endsWith('.') || text.includes('..')) return { problem: 'is not a valid DNS hostname' };
   const parsed = claimedOrigin(`https://${text}`);
-  return parsed.problem ? { problem: `is not a valid hostname (${parsed.problem})` } : parsed;
+  if (parsed.problem) return { problem: `is not a valid hostname (${parsed.problem})` };
+  if (parsed.host.length > 253 || parsed.host.split('.').some((label) => !DNS_LABEL.test(label))) {
+    return { problem: 'is not a valid DNS hostname' };
+  }
+  return parsed;
 }
 
 /** The manifest's default `scope`: `start_url` resolved against `.`, its file name, query and fragment removed. */
@@ -94,6 +102,18 @@ export function baseIdentity(manifest) {
 
 /** The raw Apple list, `host.ios.associatedDomains`, for what has no web name. */
 export const rawAppleDomains = (manifest) => Array.isArray(manifest.host?.ios?.associatedDomains) ? manifest.host.ios.associatedDomains : [];
+
+/** Concrete web credential hosts from `host.android.webCredentials`, normalized and sorted for deterministic emission. */
+export function rawAndroidWebCredentials(manifest) {
+  const entries = Array.isArray(manifest?.host?.android?.webCredentials) ? manifest.host.android.webCredentials : [];
+  if (!entries.length) return [];
+  const byHost = new Map();
+  for (const entry of entries) {
+    const target = claimedHost(entry);
+    if (target.host && !byHost.has(target.host)) byHost.set(target.host, target);
+  }
+  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host));
+}
 
 /** The raw Android App Links list, `host.android.appLinks`, normalized and sorted for deterministic emission. */
 export function rawAndroidAppLinks(manifest, callbacks = []) {
@@ -321,6 +341,14 @@ export function linkProblems(manifest) {
     else if (seenAndroidHosts.has(host)) problems.push(`${at}.host: ${entry.host} repeats another entry`);
     else seenAndroidHosts.add(host);
     problems.push(...matcherProblems(entry, at));
+  });
+  const rawWebCredentials = Array.isArray(manifest.host?.android?.webCredentials) ? manifest.host.android.webCredentials : [];
+  const seenCredentialHosts = new Set();
+  rawWebCredentials.forEach((entry, i) => {
+    const at = `host.android.webCredentials[${i}]`, { host, problem } = claimedHost(entry);
+    if (problem) problems.push(`${at}: ${entry} ${problem}`);
+    else if (seenCredentialHosts.has(host)) problems.push(`${at}: ${entry} repeats another entry`);
+    else seenCredentialHosts.add(host);
   });
   if (!problems.length) {
     const claims = linkClaims(manifest);

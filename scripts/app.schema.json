@@ -1068,6 +1068,12 @@
                 }
               }
             },
+            "webCredentials": {
+              "description": "Web hosts whose saved passwords the Android app shares through Google Password Manager and Digital Asset Links (the Android counterpart of `webcredentials:<host>` in `host.ios.associatedDomains`). Each entry is a concrete bare hostname; Exact emits `<meta-data android:name=\"asset_statements\" android:resource=\"@string/exact_asset_statements\" />` referencing each host's `/.well-known/assetlinks.json` and includes `delegate_permission/common.get_login_creds` in generated and printed `assetlinks.json` files.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
             "painter": {"enum": ["ink"], "description": "Opt into ink (LLP 1149 D12); absent: the current painter, with `EXACT_PAINTER` overriding the choice, and ink refused until its Vulkan presenter is implemented."},
             "minimumOS": { "description": "The oldest Android the app runs on, as \"12\"; never below 10. Below 12 the APK carries the reader's Android 10 and 11 code (host/android/README.md, \"Android 10 and 11\"); at 12 or later it carries none.",
               "enum": ["10", "11", "12", "13", "14", "15", "16"] },

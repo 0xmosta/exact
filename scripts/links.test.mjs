@@ -513,6 +513,104 @@ test('link_scopes and host.android.appLinks validation refusals (#2578)', async 
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'https://other.example', pathPrefixes: ['/a/'] }] } } }, /includes a scheme/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: '*.other.example', pathPrefixes: ['/a/'] }] } } }, /is a wildcard host/],
       [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/a/'] }, { host: 'OTHER.example', pathPrefixes: ['/b/'] }] } } }, /repeats another entry/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['https://expo.dev'] } } }, /includes a scheme/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['*.expo.dev'] } } }, /is a wildcard host/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['expo.dev', 'EXPO.dev'] } } }, /repeats another entry/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ["bad'.example"] } } }, /bare hostname|valid DNS hostname/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['x..example'] } } }, /valid DNS hostname/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['-bad.example'] } } }, /valid DNS hostname/],
+      [{ ...notes, handle_links: 'auto', host: { android: { webCredentials: ['a%20b.example'] } } }, /bare hostname/],
     ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host.android.webCredentials emits asset_statements, string resource, and bidirectional get_login_creds association', async () => {
+  const { readManifest } = await import('./app.mjs');
+  const { androidHostMetadata, assetStatementsArgs, assetStatementsXml, withAssetStatements } = await import('./android-manifest.mjs');
+  const { rawAndroidWebCredentials } = await import('./links.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-webcreds-'));
+  const buildDir = mkdtempSync(resolve(tmpdir(), 'exact-android-webcreds-build-'));
+  const manifest = {
+    name: 'Services',
+    app: { id: 'dev.expo.services', name: 'Expo Services' },
+    host: {
+      ios: { team: 'TEAM', associatedDomains: ['webcredentials:expo.dev'] },
+      android: {
+        certificates: [CERT],
+        webCredentials: ['expo.dev', 'BÜCHER.example'],
+      },
+    },
+  };
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest));
+    const parsed = readManifest(dir, 'services');
+    const hosts = rawAndroidWebCredentials(parsed);
+    assert.deepEqual(hosts.map((h) => h.host), ['expo.dev', 'xn--bcher-kva.example']);
+
+    assert.equal(withAssetStatements('unchanged', []), 'unchanged');
+    const xml = withAssetStatements('', hosts);
+    assert.match(xml, /<meta-data android:name="asset_statements" android:resource="@string\/exact_asset_statements" \/>/);
+
+    assert.deepEqual(assetStatementsArgs({ host: { android: {} } }, buildDir), []);
+    const args = assetStatementsArgs(parsed, buildDir);
+    assert.deepEqual(args, [`-PassetStatementsResDir=${resolve(buildDir, 'asset-statements/res')}`]);
+    const resXml = readFileSync(resolve(buildDir, 'asset-statements/res/values/exact_asset_statements.xml'), 'utf8');
+    assert.equal(resXml, assetStatementsXml(hosts));
+    assert.ok(resXml.includes('<string name="exact_asset_statements" translatable="false">[{\\"include\\":\\"https://expo.dev/.well-known/assetlinks.json\\"},{\\"include\\":\\"https://xn--bcher-kva.example/.well-known/assetlinks.json\\"}]</string>'));
+    // Defensive apostrophe escaping in Android string resources.
+    assert.ok(assetStatementsXml([{ origin: "https://a'b.example" }]).includes("\\'"));
+
+    // Normalized host metadata is order-, case-, and IDN-insensitive.
+    assert.deepEqual(
+      androidHostMetadata({ webCredentials: ['EXPO.dev', 'BÜCHER.example'] }),
+      androidHostMetadata({ webCredentials: ['xn--bcher-kva.example', 'expo.dev'] }),
+    );
+
+    // Elsewhere association files include both android_app and web get_login_creds grants.
+    const app = appOf(parsed);
+    const expoFiles = elsewhereFiles(app).find((e) => e.origin === 'https://expo.dev');
+    assert.deepEqual(expoFiles.files['assetlinks.json'], [
+      {
+        relation: ['delegate_permission/common.get_login_creds'],
+        target: { namespace: 'android_app', package_name: 'dev.expo.services', sha256_cert_fingerprints: [CERT] },
+      },
+      {
+        relation: ['delegate_permission/common.get_login_creds'],
+        target: { namespace: 'web', site: 'https://expo.dev' },
+      },
+    ]);
+
+    // When webCredentials matches app.origin (exact default-HTTPS origin), androidStatements emits both targets (deduplicated with passkeys).
+    const ownApp = appOf({ ...parsed, app: { ...parsed.app, origin: 'https://expo.dev' } });
+    assert.deepEqual(androidStatements(ownApp, { passkeys: true }), [
+      {
+        relation: ['delegate_permission/common.get_login_creds'],
+        target: { namespace: 'android_app', package_name: 'dev.expo.services', sha256_cert_fingerprints: [CERT] },
+      },
+      {
+        relation: ['delegate_permission/common.get_login_creds'],
+        target: { namespace: 'web', site: 'https://expo.dev' },
+      },
+    ]);
+
+    // Non-default-HTTPS app.origin (custom port or http) does not absorb https://expo.dev webCredentials.
+    for (const nonDefaultOrigin of ['https://expo.dev:8443', 'http://expo.dev']) {
+      const otherOriginApp = appOf({ ...parsed, app: { ...parsed.app, origin: nonDefaultOrigin } });
+      assert.deepEqual(androidStatements(otherOriginApp), []);
+      const listed = elsewhereFiles(otherOriginApp).find((e) => e.origin === 'https://expo.dev');
+      assert.equal(listed.files['assetlinks.json'].length, 2);
+    }
+
+    // Missing host.android.certificates warns for both own-origin and external webCredentials.
+    const noCertManifest = { ...parsed, app: { ...parsed.app, origin: 'https://expo.dev' }, host: { ...parsed.host, android: { webCredentials: ['expo.dev', 'auth.expo.dev'] } } };
+    const outRoot = mkdtempSync(resolve(tmpdir(), 'exact-android-webcreds-out-'));
+    try {
+      const lines = writeLinkFiles(outRoot, appOf(noCertManifest));
+      assert.ok(lines.some((l) => l.includes('web credentials') && l.includes('no host.android.certificates: no assetlinks.json')));
+      assert.ok(lines.some((l) => l.includes('web credentials: auth.expo.dev') && l.includes('no host.android.certificates')));
+    } finally { rmSync(outRoot, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(buildDir, { recursive: true, force: true });
+  }
 });

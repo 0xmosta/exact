@@ -1022,6 +1022,16 @@ while leaving `/` in the browser), use either:
   and `assetlinks.json`): an array of `{ "host", "pathPrefixes"?, "paths"? }`
   with concrete hostnames and origin-relative paths. Refused beside
   `"not-preferred"` or for any host `handle_links: "preferred"` already claims.
+- **Android `host.android.webCredentials`**, the Android counterpart of
+  `webcredentials:<host>` in `host.ios.associatedDomains` for sharing saved
+  passwords with Google Password Manager: an array of concrete bare hostnames.
+  Exact writes `<meta-data android:name="asset_statements"
+  android:resource="@string/exact_asset_statements" />` referencing each host's
+  `https://<host>/.well-known/assetlinks.json` and emits both the `android_app`
+  and `web` `delegate_permission/common.get_login_creds` statements required by
+  `include`-based `asset_statements` in generated and printed `assetlinks.json`
+  files. Declare `host.android.certificates` so `sha256_cert_fingerprints` is
+  populated and `.well-known/assetlinks.json` is written on `app.origin`.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`
