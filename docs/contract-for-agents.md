@@ -237,8 +237,15 @@ bun exact.mjs agent web tree "tap add" state logs "screenshot out.png"
 bun exact.mjs agent web --size 390x844 "screenshot phone.png"   # a phone-sized viewport
 ```
 
-`test --only <pattern>` runs only the tests whose name contains that text. `verify` runs
-named test files as a partial, unrecorded run.
+`test --only <pattern>` runs only the tests whose name contains that text.
+`verify` runs named test files as a partial, unrecorded run. In headless
+Chrome, `test web` runs tests in parallel, `--jobs <n>` at a time (default
+the CPU count, at most 4; or `--workers <n>`, `EXACT_TEST_JOBS` or
+`EXACT_TEST_WORKERS`), and reports them in file order. A local backend the app
+calls (an app server, or a Snapback dev server, which `fresh` needs), a page at
+an http(s) `--url`, or a fixed port (`--port` or `EXACT_PORT`) runs every test
+one at a time. `test web` and `agent web` reuse the last web build when no
+input changed; `--no-cache` (or `EXACT_NO_CACHE=1`) rebuilds.
 
 `bun exact.mjs verify` also checks the app's own Rust crates, such as `data/` and
 `gpu/` (its host crates, such as `ios/` and `web/`, are skipped, and an app with none
@@ -3111,15 +3118,21 @@ attribute (including `aria-controls`, `aria-labelledby`, `aria-label`,
 `enterkeyhint`, `inputmode`) omits or clears the property on every host rather than writing it
 empty. Kept as written: an explicitly decorative image's `alt=""` (and `aria-label=""` on
 `image`), string-bound `aria-invalid`, and integer `aria-*` attributes (`aria-level`,
-`aria-posinset`, `aria-setsize`, `aria-rowcount`, `aria-rowindex`). The nine boolean
-ARIA attributes (`aria-checked`, `aria-selected`,
-`aria-expanded`, `aria-disabled`, `aria-busy`, `aria-hidden`, `aria-modal`, `aria-required`,
-`aria-atomic`) and the four word-valued ARIA attributes that accept a bool (`aria-pressed`,
-`aria-invalid`, `aria-haspopup`, `aria-current`) also accept `option<bool>`: `none` omits or
-removes the attribute on every host (e.g. `aria-expanded=(hasChildren ? some(open) : none)`
-on a tree leaf), and `some(true)` / `some(false)` writes the state. A checkbox
-`input`'s state is its `checked` on every host, whatever its `aria-checked` says, as a
-browser exposes it.
+`aria-posinset`, `aria-setsize`, `aria-rowcount`, `aria-rowindex`). The ten boolean
+ARIA attributes (`aria-selected`, `aria-expanded`, `aria-disabled`, `aria-busy`,
+`aria-hidden`, `aria-modal`, `aria-required`, `aria-atomic`, `aria-multiselectable`,
+`aria-readonly`) and the five word-valued ARIA attributes that accept a bool
+(`aria-checked`, `aria-pressed`, `aria-invalid`, `aria-haspopup`, `aria-current`) also
+accept `option<bool>`: `none` omits or removes the attribute on every host (e.g.
+`aria-expanded=(hasChildren ? some(open) : none)` on a tree leaf), and `some(true)` /
+`some(false)` writes the state. `aria-multiselectable` needs a literal `role` of `listbox`,
+`tree`, `grid`, `treegrid` or `tablist`. `aria-readonly` needs a literal `role` that
+takes it (such as `grid`, `listbox`, `slider` or `textbox`), or a `select` or `th`
+without a `role`; `input` and `textarea` refuse it and take HTML's `readonly`.
+`aria-checked` also takes `"mixed"`; a literal `"mixed"` is refused on `radio`,
+`menuitemradio` and `switch`, including `input type="radio"` and a `switch`
+checkbox. A checkbox `input`'s state is its `checked` on every host, whatever its
+`aria-checked` says, as a browser exposes it.
 
 Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
@@ -7870,9 +7883,10 @@ field or type absent from the installed binary is refused and requires a new
 binary).
 
 `exactViewport().displayMode` reads the current CSS display mode on the web.
-macOS and Windows report `fullscreen` while the window is in full screen,
-`window-controls-overlay` when the overlay is enabled, and `standalone`
-otherwise. Other native hosts report `standalone`. Declare the string on the
+macOS, Windows and desktop Linux windows report `fullscreen` while the window
+is in full screen. When not in full screen, macOS and Windows report
+`window-controls-overlay` while the overlay is enabled, and every native host
+reports `standalone` otherwise. Declare the string on the
 resource's shape. `state.device.displayMode`
 reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
@@ -7883,17 +7897,19 @@ or on the web the document's root element (`document.fullscreenElement ===
 document.documentElement`) — holds the full screen `exitFullscreen()` leaves.
 A `video` or any other element in full screen leaves it `false`, as do the
 browser's own full screen (such as F11) and `prefer display-mode fullscreen`.
-`state.device.fullscreen` reports it too. Reported on the web and macOS; iOS,
-tvOS and other native hosts report `false` for now. On macOS it is the window's
+`state.device.fullscreen` reports it too. Reported on the web, macOS, Windows
+and desktop Linux windows; other hosts, such as iOS, tvOS, Android and headless
+or DRM Linux, report `false`. On macOS it is the window's
 `.fullScreen` style mask, read at mount and at
 `didEnterFullScreen`/`didExitFullScreen`, and `prefer display-mode` leaves it
 alone. On the web, entering or leaving full screen delivers `resize` and
 `fullscreenchange` as the browser's two events, in whichever order the engine
 sends them, and Exact commits each without delay (LLP 1039 D2, D7) — so an app
 must not assume `fullscreen` and the viewport's size change in the same commit
-on the web. On Windows, and in the windows Exact's Mac app opens, they change in
-one commit; a Mac app that puts Exact's view in a window of its own gets the
-new size first.
+on the web. On Windows, in desktop Linux windows on Wayland, and in the windows
+Exact's Mac app opens, they change in one commit. A Mac app that puts Exact's
+view in a window of its own gets the new size first. An X11 window may commit
+`fullscreen` before the window manager resizes it, and its new size after.
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
@@ -10287,9 +10303,14 @@ native buttons' authored overrides land at once.
 
 The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow
-plate. It takes x and optional y, in px, `rem`, percentages of the current border box, or
-a `calc()` of them (`rem` follows the root font size). A third value is refused: a press is
-a 2D offset; use transitions for 3D motion. Layout stays unchanged. On the web the hit area moves with the paint, as CSS
+plate. It takes x and optional y as `translate` does: px, `rem`, a viewport
+unit (`vw`, `dvh`, …), percentages of the current border box, or a `calc()`
+of px, `rem` and percentages or of one viewport unit and percentages
+(`translate="5vw calc(10dvh + 25%)"`); `rem` follows the root font size and
+viewport units the viewport. A `calc()` that mixes a viewport unit with px,
+`rem` or another viewport unit is refused, as are container units. A third
+value is refused: a press is a 2D offset; use transitions for 3D motion.
+Layout stays unchanged. On the web the hit area moves with the paint, as CSS
 does, and the browser’s click rules apply. Native hosts keep the unpressed
 hit area and use their press timing. Release or cancellation removes the offset.
 Its targets may compute during ordinary commits, including a conditional class
