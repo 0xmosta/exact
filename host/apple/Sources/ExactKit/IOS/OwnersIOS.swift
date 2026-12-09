@@ -353,7 +353,8 @@ package final class OwnerBlocks {
     /// so `noteBatch(_:)` does not bump `contentEpoch` for a sheet drag, presentation motion, or own publication.
     private var inTell = false
     var isInTell: Bool { inTell }
-    /// Owner root IDs whose containing block changed in the last `take(shown:)` and during the current `applyFromOwners`.
+    /// Owner root IDs whose containing block or keyboard report changed in the last `take(shown:)` and during the
+    /// current `applyFromOwners`: under `resizes-content` the owner's content ends at the keys' top (LLP 1123 D3, D7).
     private var lastTakenResizedOwners: Set<UInt32> = []
     private var tellResizedOwners: Set<UInt32> = []
     var takenResizedOwners: Set<UInt32> { lastTakenResizedOwners }
@@ -407,7 +408,7 @@ package final class OwnerBlocks {
     }
 
     /// Run `work` while suppressing `contentEpoch` bumps for owner-block-only applies and recording
-    /// which owners actually changed containing-block size (`resizedOwners`).
+    /// which owners resized (`resizedOwners`: their block or keyboard report changed).
     package func applyFromOwners(resizedOwners: Set<UInt32> = [], _ work: () -> Void) {
         let prevInTell = inTell
         let prevResized = tellResizedOwners
@@ -421,9 +422,9 @@ package final class OwnerBlocks {
     }
 
     /// Whether `node` should skip CSS scroll anchoring and mid-list reading-anchor shifts during the
-    /// current batch: true during an owner-only update whose containing owner did not resize (only its
-    /// safe-area band, bar chrome, or placement changed). Counter-scrolling content that tracks live
-    /// safe-area insets feeds straight back into UIKit's scroll-coupled bar observer and can freeze
+    /// current batch: true during an owner-only update whose containing owner did not resize (its block and keyboard
+    /// report as told; only its safe-area band, bar chrome or placement changed). Counter-scrolling content that tracks
+    /// live safe-area insets feeds straight back into UIKit's scroll-coupled bar observer and can freeze
     /// `CA::Transaction::commit()`.
     func suppressesScrollAnchoring(for node: NodeView) -> Bool {
         guard inTell else { return false }
@@ -1191,9 +1192,13 @@ package final class OwnerBlocks {
             if told[id]?.block != entry.block { blocks.append((id, entry.block)) }
             if told[id]?.placement != entry.placement { placements.append((id, entry.placement)) }
         }
+        var keysMoved = Set<UInt32>()
         #if os(iOS) || os(tvOS)
         if samplesOwners {
-            for (id, update) in sampled where toldUpdates[id] != update { pending[id] = update }
+            for (id, update) in sampled where toldUpdates[id] != update {
+                pending[id] = update
+                if toldUpdates[id]?.keyboard != update.keyboard { keysMoved.insert(id) }
+            }
             for id in Array(pending.keys) where now[id] == nil { pending[id] = nil }
             toldUpdates = sampled
         }
@@ -1207,7 +1212,7 @@ package final class OwnerBlocks {
             + toldBarItems.subtracting(items).filter { presenter.views[$0] != nil }.map { ($0, false) }
         toldBarItems = items
         let given = Set(blocks.compactMap { id, block in block == nil ? nil : id })
-        lastTakenResizedOwners = given
+        lastTakenResizedOwners = given.union(keysMoved)
         let sideChanges = Set(sideBars.keys).union(toldSideBars.keys).compactMap { id -> (UInt32, (CGFloat, CGFloat))? in
             guard sideBars[id] != toldSideBars[id] || given.contains(id), presenter.views[id] != nil else { return nil }
             let sides = sideBars[id] ?? .zero

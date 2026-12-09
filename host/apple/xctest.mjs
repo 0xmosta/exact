@@ -317,6 +317,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-transition.contract'), '-o', env[`${prefix}_STICKY_TRANSITION_PLAN`] = resolve(dir, 'sticky-transition.plan')]);
   // KeyboardDismissIOSTests' bar field: a route's search over a scroller a finger drags (LLP 1123 D7).
   contract([resolve(root, 'host/apple/tests/fixtures/bar-field-drag.contract'), '-o', env[`${prefix}_BAR_FIELD_DRAG_PLAN`] = resolve(dir, 'bar-field-drag.plan')]);
+  // ScrollAnchoringIOSTests' page whose picture the keys shorten (LLP 1123 D3, D7).
+  contract([resolve(root, 'host/apple/tests/fixtures/keys-anchor.contract'), '-o', env[`${prefix}_KEYS_ANCHOR_PLAN`] = resolve(dir, 'keys-anchor.plan')]);
   // KeyboardDismissIOSTests' box that stops scrolling under a finger (LLP 1115.000 D9.1).
   contract([resolve(root, 'host/apple/tests/fixtures/drop-scroller.contract'), '-o', env[`${prefix}_DROP_SCROLLER_PLAN`] = resolve(dir, 'drop-scroller.plan')]);
   // DiscreteSwipeTests': `swipe` on a bar with a field and inside an inert node.

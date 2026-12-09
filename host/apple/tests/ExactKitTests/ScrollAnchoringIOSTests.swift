@@ -391,6 +391,48 @@ final class ScrollAnchoringIOSTests: XCTestCase {
         XCTAssertEqual(sv.contentOffset.y, 200, accuracy: 0.5, "non-owner batch keeps scroll anchoring")
     }
 
+    /// The keys are not a band: under `resizes-content` they end a route's content at their top (LLP 1123 D3, D7), so an
+    /// owner update that reports them coming or going resizes the owner, and anchoring keeps what the reader sees. A
+    /// page at its end whose picture is half the route's height, as Landmarks' home page is, keeps its last card where
+    /// it was as the keys shorten the picture and as they give its height back. The system keyboard drives it: UIKit
+    /// lays its guide out before it posts the notifications, and the order of the reports follows from that.
+    func testAPageAtItsEndKeepsItsLastCardAsTheKeysComeAndGo() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the system keyboard needs the hosted app's window scene") }
+        let plan = try fixturePlan("KEYS_ANCHOR")
+        let session = ExactApp.shared.makeSession(label: "keys-anchor")
+        let view = ExactView(session: session), host = UIViewController()
+        window = UIWindow(windowScene: scene)
+        window.frame = window.screen.bounds
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        defer { session.destroy(); window.isHidden = true }
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let p = session.presenter, agent = Agent(session: session)
+        let node = { (id: String) in try XCTUnwrap(p.views.values.first { $0.props["testId"] == id }, "no \(id)") }
+        _ = agent.clock(["settle": true])
+        let page = try XCTUnwrap(node("page").scroll), picture = try node("picture"), card = try node("card-6")
+        let field = try XCTUnwrap(node("field").field)
+        page.contentOffset.y = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
+        _ = agent.clock(["settle": true])
+        let place = { card.convert(card.bounds, to: nil).minY }, height = { picture.bounds.height }
+        let atEnd = place(), tall = height()
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        XCTAssertTrue(field.becomeFirstResponder())
+        wait(for: [shown], timeout: 10)
+        _ = agent.clock(["settle": true])
+        XCTAssertLessThan(height(), tall - 50, "the keys shorten the picture")
+        XCTAssertEqual(place(), atEnd, accuracy: 0.5, "the last card stays as the keys come")
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(field.resignFirstResponder())
+        wait(for: [hidden], timeout: 10)
+        _ = agent.clock(["settle": true])
+        XCTAssertEqual(height(), tall, accuracy: 0.5, "the picture grows back")
+        XCTAssertEqual(place(), atEnd, accuracy: 0.5, "the last card stays as the keys go")
+    }
+
     /// A `scrollFollowEnd` scroller scrolled mid-list suppresses reading-anchor shifts during a
     /// band-only owner update, while one resting at the end still stays pinned to the end.
     func testBandOnlyOwnerUpdateSuppressesFollowEndMidListAnchoringWhileKeepingEndPinning() throws {
