@@ -670,10 +670,11 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         let navigation = presenter.navigation
         let held = navigation.hasStack && (heldForBack || navigation.barRoute && (navigation.backPossible || navigation.forwardPossible))
         // Under a cover the bar is the page's beneath it, and its Back slot
-        // stays: the cover's push leaves nothing ahead, which alone would
-        // take a group that Forward held.
+        // stays while the root still offers history: the cover's push leaves
+        // nothing ahead, which alone would take a group that Forward held.
         let slotted = order.contains(Self.historyIdentifier) || order.contains(Self.backIdentifier)
-        let back = held && (navigation.backInToolbar || navigation.covered && slotted)
+        let offersHistory = navigation.offers(back: true) || navigation.offers(back: false)
+        let back = held && (navigation.backInToolbar || navigation.covered && slotted && offersHistory)
         // A window whose sidebar is the app's root tab bar (LLP 1115.002 D3)
         // has a toolbar for it: the sidebar's button, then the separator
         // that follows its divider, ahead of Back and the rest, which so

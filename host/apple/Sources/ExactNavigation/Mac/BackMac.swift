@@ -82,12 +82,13 @@ extension NavigationHost {
     /// `navigationBack`, named or empty).
     var hasStack: Bool { !presenter.carrying("navigationBack").isEmpty }
 
-    /// Whether the stack has anywhere Back could go: its route table
-    /// declares more than one location, or the window's route is pushed.
+    /// Whether the stack has anywhere Back could go: the root offers Back
+    /// (`navigationHistory`) and either its route table declares more than one
+    /// location or the window's route is pushed.
     /// A one-screen app has no chevron, as a hand-built one has none, until something
     /// pushes onto its stack (its one location with another query, or a
     /// location nothing matches); its toolbar is not held for Back until then.
-    var backPossible: Bool { !oneLocation || windowRoute?.pushed == true }
+    var backPossible: Bool { offers(back: true) && (!oneLocation || windowRoute?.pushed == true) }
 
     /// Whether the window's toolbar shows the chevron: the window's route,
     /// pushed or the first of its stack, did not ask for a screen with no
