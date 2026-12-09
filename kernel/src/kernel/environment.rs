@@ -447,7 +447,11 @@ impl Kernel {
         } else {
             Vec::new()
         };
-        self.arena.set_env(env);
+        if only_keyboard_inset {
+            self.arena.set_keyboard_inset_env(env);
+        } else {
+            self.arena.set_env(env);
+        }
         self.arena.set_translate_viewport(next_tr_basis);
         let users: Vec<u32> = if only_keyboard_inset {
             self.arena

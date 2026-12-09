@@ -357,6 +357,14 @@ impl NodeArena {
         self.refresh_control_styles();
         self.refresh_bar_start();
     }
+
+    /// Update only `env.keyboard_inset`: observation readouts belong to
+    /// per-owner and session keyboard reports, not document `env(keyboard-inset-*)`,
+    /// so clearing them here would mask subsequent owner-keyboard invalidations.
+    pub(crate) fn set_keyboard_inset_env(&mut self, env: Env) {
+        self.env = env;
+        self.readers.invalidate();
+    }
     /// Forget every allocation while retaining each slot's generation.
     ///
     /// Resetting the kernel must not make a pre-reset [`NodeKey`] valid for a

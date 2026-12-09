@@ -5952,7 +5952,7 @@ empty detail pane and is laid out nowhere else. It also asks for the split as
 `"split"` does, except in an iOS tab, which splits only by `"split"` or a width on
 its first route. On a route the value is refused.
 
-```contract
+```text
 column navigationSplit="placeholder" align-items="center" justify-content="center" gap=8 padding=32
   text "No Book Selected" role="heading" aria-level=2
   text "Add or choose a book" color="-exact-secondary-label"

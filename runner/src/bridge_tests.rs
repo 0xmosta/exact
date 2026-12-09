@@ -525,7 +525,7 @@ fn option_bool_aria_props_bridge_unset_bool_and_words() {
             );
         }
     }
-    assert_eq!(count, 13);
+    assert_eq!(count, 15);
     for p in [
         PropId::Disabled,
         PropId::Checked,
