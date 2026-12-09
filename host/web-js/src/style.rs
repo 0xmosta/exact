@@ -282,6 +282,28 @@ pub(crate) fn project_with_media(
         }) {
             parts.props.remove("data-exact-hidden");
         }
+        // Only keep template SVG reference targets for literal rows; a dynamic binding
+        // resolves its own target at runtime (`Sr` / `Pr`).
+        if !parts.svg_refs.is_empty() {
+            parts.svg_refs.retain(|(ref_row, _, _)| {
+                !node
+                    .bindings
+                    .iter()
+                    .map(|b| plan.binding(b))
+                    .any(|b| match *ref_row {
+                        0 => {
+                            b.kind == BindingKind::Prop
+                                && b.id == PropId::Href as u16
+                                && literal(plan, plan.code(b.expr)).is_none()
+                        }
+                        r => {
+                            b.kind == BindingKind::Style
+                                && b.id + 1 == r
+                                && binding_literal(plan, &b).is_none()
+                        }
+                    })
+            });
+        }
         for (row, reason) in &parts.skipped {
             let form = StyleId::from_name(row).and_then(|id| owner_rows::warning(i, id));
             warnings.push(form.unwrap_or_else(|| {

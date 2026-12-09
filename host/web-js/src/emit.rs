@@ -174,8 +174,7 @@ struct Em<'a> {
     drag_timelines: bool,
     /// The `@keyframes` that animate `scale` (a pressed node plays their `-exact-press` copies).
     press_keyframes: Vec<String>,
-    /// Whether a dynamic row can reference an element (`url(#…)`): nodes
-    /// with an `id` then name it (`data-exact-id`, rt.js `Sr`).
+    /// Whether a dynamic row or SVG href can reference a rewritten id (`data-exact-id`, `Sr`/`Pr`).
     refs: bool,
     use_targets: crate::svg_use::UseTargets,
     /// A development build's `data-site`, each element's plan node (LLP 1012.001.000 D6).
@@ -248,6 +247,7 @@ pub fn emit_with_answers(
     // scroller: a `scroll document`, or a root, whose projection offers a
     // route's scroller (LLP 1047.002 D1).
     let document_scroll = roots || commands::has_prop(plan, PropId::ScrollDocument);
+    let use_targets = crate::svg_use::UseTargets::new(plan);
     let mut em = Em {
         plan,
         sites: &sites,
@@ -290,8 +290,8 @@ pub fn emit_with_answers(
         transforms: Default::default(),
         drag_timelines: crate::timelines::drag_timelines(plan),
         press_keyframes: rows::press_keyframes(plan),
-        refs: rows::can_refer(plan),
-        use_targets: crate::svg_use::UseTargets::new(plan),
+        refs: use_targets.can_refer(plan),
+        use_targets,
         site_attrs,
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
@@ -998,7 +998,7 @@ impl Em<'_> {
         if parts.tag == "canvas" {
             attrs.extend(style::canvas_bitmap(plan, row)?);
         }
-        self.nodes.record(i, &class, &attrs);
+        self.nodes.record(i, &class, &attrs, &parts.svg_refs);
         let attrs_js = self.attrs_js(i, &attrs, scope);
         let text = content
             .map(|t| scope.operand(serde_json::to_string(&t).unwrap()))
@@ -1236,18 +1236,21 @@ impl Em<'_> {
                     } else {
                         f.clone()
                     };
-                    let p = self.uses.rt("P");
+                    let is_link = prop == PropId::Href && commands::link_role(plan, row, &parts);
+                    let p = self
+                        .uses
+                        .rt(self.use_targets.prop_helper(node_type, prop, is_link));
                     self.nodes.prop(i, prop);
-                    let fallback = if default_tab_stop && prop == PropId::TabIndex {
-                        ",\"0\""
-                    } else if prop == PropId::Decoding && repeated_img {
-                        ",\"lazy\""
-                    } else if let Some(role) = commands::role_fallback(plan, row, &parts, prop) {
-                        role
-                    } else if omits_empty(prop, node_type) {
-                        ",1"
-                    } else {
-                        ""
+                    let fallback = match prop {
+                        PropId::TabIndex if default_tab_stop => ",\"0\"",
+                        PropId::Decoding if repeated_img => ",\"lazy\"",
+                        _ => commands::role_fallback(plan, row, &parts, prop).unwrap_or(
+                            if omits_empty(prop, node_type) {
+                                ",1"
+                            } else {
+                                ""
+                            },
+                        ),
                     };
                     let _ = write!(
                         self.out,
@@ -1280,191 +1283,16 @@ impl Em<'_> {
             let _ = write!(self.out, "{on}({e});");
         }
         self.wrap_flow(i, &e, scope)?;
-        let mut edges = ["0".to_string(), "0".to_string(), "0".to_string()];
-        for h in row.handlers.iter() {
-            let h = plan.handler(h);
-            if let Some((name, types)) = crate::events::declared(plan, h) {
-                let (on, ve) = (self.uses.rt("on"), self.uses.rt("viewEvent"));
-                let message = self.uses.rt("onMessage");
-                let name = serde_json::to_string(&name).unwrap_or_default();
-                let types = types.join(",");
-                let a = h.action.0;
-                let _ = write!(
-                    self.out,
-                    "{on}({e},\"message\",{ve}({name},[{types}],a_{a}),{message});"
-                );
-                continue;
-            }
-            if matches!(h.event, EventKind::Pinch | EventKind::Pinchrelease) {
-                continue;
-            }
-            let mut args = Vec::new();
-            for (k, a) in h.args.iter().enumerate() {
-                let f = code::expression(
-                    plan,
-                    plan.code(plan.arg(a).expr),
-                    &self.site_evaluation(
-                        scope,
-                        i,
-                        format!("{} argument {}", h.event.name(), k + 1),
-                        false,
-                    ),
-                    &mut self.uses,
-                )?;
-                args.push(f);
-            }
-            match h.event {
-                EventKind::Navigate
-                | EventKind::Press
-                | EventKind::Change
-                | EventKind::Input
-                | EventKind::Hover
-                | EventKind::Focus
-                | EventKind::Blur
-                | EventKind::Focusin
-                | EventKind::Focusout
-                | EventKind::Key
-                | EventKind::Keycapture
-                | EventKind::Keyup
-                | EventKind::Submit
-                | EventKind::Load
-                | EventKind::Message
-                | EventKind::Contextmenu
-                | EventKind::Dblclick
-                | EventKind::Pointerdown
-                | EventKind::Pointercancel | EventKind::Pointerup
-                | EventKind::Pointermove
-                | EventKind::Copy
-                | EventKind::Cut
-                | EventKind::Paste
-                | EventKind::Selectionchange
-                | EventKind::Beforeinput
-                | EventKind::Compositionstart
-                | EventKind::Compositionend
-                | EventKind::Beforeunload
-                // @ref LLP 1125 D8 — midi.js's listeners, through `onMIDI`.
-                | EventKind::Midimessage
-                | EventKind::Wheel
-                | EventKind::Drop
-                | EventKind::Dragenter
-                | EventKind::Dragover // @ref LLP 1094.000 D18: documents-glue.js's hover.
-                | EventKind::Dragleave
-                | EventKind::Dragstart // @ref LLP 1094.000 D16: drag-out.js tells the node.
-                | EventKind::Dragend
-                | EventKind::Atompress // LLP 1045.000 D7: the Markdown editor's and reader's.
-                | EventKind::Play
-                | EventKind::Playing
-                | EventKind::Pause
-                | EventKind::Ended
-                | EventKind::Error
-                | EventKind::Timeupdate
-                | EventKind::Durationchange
-                | EventKind::Loadedmetadata
-                | EventKind::Canplay
-                | EventKind::Waiting
-                | EventKind::Seeking
-                | EventKind::Seeked
-                | EventKind::Ratechange
-                | EventKind::Volumechange
-                | EventKind::Fullscreenchange // @ref LLP 1042: through `media.js`, a bool payload
-                // @ref LLP 1042 §9 — an image's, which picture-in-picture.js dispatches on it.
-                | EventKind::Enterpictureinpicture
-                | EventKind::Leavepictureinpicture
-                | EventKind::Pictureinpictureerror
-                // @ref LLP 1098 D6 — the media session's, through `media.js`.
-                | EventKind::Seekbackward
-                | EventKind::Seekforward
-                | EventKind::Seekto
-                | EventKind::Previoustrack
-                | EventKind::Nexttrack
-                | EventKind::Stop
-                | EventKind::Scroll
-                | EventKind::Refresh
-                | EventKind::Pan
-                | EventKind::Toggle
-                | EventKind::Cancel
-                | EventKind::Close
-                | EventKind::Scrollend
-                | EventKind::Scrolldragstart
-                | EventKind::Scrolldragend
-                | EventKind::Resize
-                | EventKind::Intersect
-                | EventKind::Currententrychange
-                | EventKind::Navigatesuccess
-                | EventKind::Navigateerror
-                | EventKind::Newwindow // @ref LLP 1020.002 D5, D7: nothing fires them,
-                | EventKind::Download // the browser opening its own and downloading,
-                | EventKind::Capture // and the runtime refusing a capture (`onFrameCapture`)
-                | EventKind::Userpromptopened // @ref LLP 1020.002 D9: the browser's own dialogs
-                | EventKind::Historyswipe // @ref LLP 1115.000 D5.5: the browser shows its own arrow
-                | EventKind::Swipe | EventKind::Select | EventKind::Keyboardgeometrychange => {} // @ref LLP 1057.001 §8.1 (swipe), LLP 1039 D11
-                // The motion piece's: the swipe's holds, a pan's velocity.
-                EventKind::Swiperight
-                | EventKind::Swipeleft
-                | EventKind::Panrelease
-                | EventKind::Heightrelease
-                | EventKind::Transformgeometry
-                | EventKind::Transformrelease => self.motion = true,
-                e if Self::list_event_slot(e).is_some() => {
-                    if !virtualized {
-                        return Err(Self::list_event_refusal(e));
-                    }
-                }
-                EventKind::Reorderdrop if !virtualized => {
-                    self.list = true;
-                    self.motion = true;
-                    self.out.push_str("$loadLists();");
-                }
-                EventKind::Reorderdrop | EventKind::Reordertargetchange if virtualized => {
-                    self.motion = true
-                }
-                k => {
-                    return Err(format!(
-                        "node {i}: the `{}` event is not in the JS target",
-                        k.name()
-                    ))
-                }
-            }
-            let on = self.uses.rt("on");
-            if self.row_actions.contains(&(h.action.0 as usize)) {
-                args.insert(0, scope.rows.clone().unwrap_or_else(|| "{}".into()));
-            }
-            // Evaluated in the action's commit (`.t`) so a trap refuses it (LLP 1090 D1).
-            let action = scope.operand(format!("a_{}", h.action.0));
-            let handler = if args.is_empty() {
-                action
-            } else {
-                format!("{action}.t(()=>[{}])", args.join(","))
-            };
-            // The motion and input pieces' events (rt.js), only where used.
-            if let Some(piece) = crate::events::piece(h.event) {
-                let f = self.uses.rt(piece);
-                let _ = write!(self.out, "{f}({e},{handler});");
-                continue;
-            }
-            if h.event == EventKind::Navigate && node_type != NodeType::WebView {
-                let nav = self.uses.rt("navigateTo");
-                let _ = write!(self.out, "{nav}({handler});");
-                continue;
-            }
-            // A list's edges and visible range are the runner's, from its window (list.js).
-            if let Some(slot) = Self::list_event_slot(h.event) {
-                edges[slot] = handler;
-                continue;
-            }
-            // The event family's binder (rt.js), imported only where a plan binds it.
-            let bind = crate::events::binder_for(plan, h).map(|b| format!(",{}", self.uses.rt(b)));
-            let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
-                format!("{}({e},{handler}{control})", self.uses.rt("filterInput"))
-            } else {
-                handler
-            };
-            let (bind, name) = (bind.unwrap_or_default(), h.event.name());
-            let prefix = plan
-                .event_record_prefix(h)
-                .map_or(String::new(), |len| format!(",{len}"));
-            let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind}{prefix});");
-        }
+        let edges = self.node_handlers(
+            i,
+            &row,
+            node_type,
+            &e,
+            virtualized,
+            filtered,
+            control,
+            scope,
+        )?;
         if panel || route {
             let wrap = self.uses.rt(if panel { "tp" } else { "rc" });
             let _ = write!(self.out, "{wrap}({e},{e}=>{{");

@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 struct NodeEntry {
     class: u32,
     attrs: Vec<(String, String)>,
+    refs: Vec<(u16, String, u32)>,
 }
 
 #[derive(Default)]
@@ -108,20 +109,27 @@ impl Table {
         }
     }
 
-    /// Node `node`'s static class (`"0"` for none) and the `data-` attributes of its element.
-    pub(crate) fn record(&mut self, node: u32, class: &str, attrs: &[(String, String)]) {
+    /// Node `node`'s static class (`"0"` for none), `data-` attributes, and literal SVG references.
+    pub(crate) fn record(
+        &mut self,
+        node: u32,
+        class: &str,
+        attrs: &[(String, String)],
+        svg_refs: &[(u16, String, u32)],
+    ) {
         let marks: Vec<(String, String)> = attrs
             .iter()
             .filter(|(name, _)| name.starts_with("data-"))
             .cloned()
             .collect();
         let class: u32 = class.parse().unwrap_or(0);
-        if class != 0 || !marks.is_empty() {
+        if class != 0 || !marks.is_empty() || !svg_refs.is_empty() {
             self.0.insert(
                 node,
                 NodeEntry {
                     class,
                     attrs: marks,
+                    refs: svg_refs.to_vec(),
                 },
             );
         }
@@ -180,6 +188,18 @@ impl Table {
             let _ = write!(out, ",\"class\":{class}");
             if self.2.contains(&node) {
                 out.push_str(",\"id\":true");
+            }
+            if let Some(entry) = entry.filter(|e| !e.refs.is_empty()) {
+                out.push_str(",\"refs\":[");
+                for (ri, (row, name, target)) in entry.refs.iter().enumerate() {
+                    if ri != 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "[{row},");
+                    push_json_str(&mut out, name);
+                    let _ = write!(out, ",{target}]");
+                }
+                out.push(']');
             }
             if let Some(texts) = self.3.get(&node) {
                 out.push_str(",\"texts\":[");
@@ -625,11 +645,24 @@ mod tests {
     #[test]
     fn a_served_element_carries_its_bound_z_index() {
         let (root, bare) = served(
-            "component App\n  state layer = 20\n  state top = 2147483647\n  state flat = \"auto\"\n  state far = 3000000000\n  view\n    column\n      view position=\"relative\" z-index=layer testId=\"layered\"\n      view position=\"relative\" z-index=top testId=\"top\"\n      view position=\"relative\" z-index=flat testId=\"flat\"\n      view position=\"relative\" z-index=far testId=\"far\"\n      view\n        view z-index=layer testId=\"unapplied\"\n",
+            "component App\n  state layer = 20\n  state top = 2147483647\n  state flat = \"auto\"\n  state far = 3000000000\n  state nel = \"20\u{0085}\"\n  state nbsp = \"20\u{00a0}\"\n  state spaced = \" \t20 \"\n  view\n    column\n      view position=\"relative\" z-index=layer testId=\"layered\"\n      view position=\"relative\" z-index=top testId=\"top\"\n      view position=\"relative\" z-index=flat testId=\"flat\"\n      view position=\"relative\" z-index=far testId=\"far\"\n      view position=\"relative\" z-index=nel testId=\"nel\"\n      view position=\"relative\" z-index=nbsp testId=\"nbsp\"\n      view position=\"relative\" z-index=spaced testId=\"spaced\"\n      view\n        view z-index=layer testId=\"unapplied\"\n",
         );
-        let served = ["layered", "top", "flat", "far", "unapplied"]
-            .map(|id| attr(tag(&root, id), "data-exact-zi").unwrap_or_default());
-        assert_eq!(served, ["20", "2147483645", "", "", "20"], "{root}");
+        let served = [
+            "layered",
+            "top",
+            "flat",
+            "far",
+            "nel",
+            "nbsp",
+            "spaced",
+            "unapplied",
+        ]
+        .map(|id| attr(tag(&root, id), "data-exact-zi").unwrap_or_default());
+        assert_eq!(
+            served,
+            ["20", "2147483645", "", "", "", "", "20", "20"],
+            "{root}"
+        );
         assert!(!bare.contains("data-exact-zi"), "{bare}");
     }
 
@@ -732,6 +765,32 @@ mod tests {
             .filter_map(|id| id.split('"').next())
             .collect();
         assert_eq!(views.len(), 4, "{bare}");
+    }
+
+    /// Literal SVG references whose target lives in a closed `if` arm resolve to the template's
+    /// DOM id via the node table, so neither a stray inline `fill:url(#fade)` nor an unrewritten
+    /// `href="#icon"` is left behind before the arm mounts. Bound `use href=target` and bound
+    /// `fill=paint` (with no `url(` literal in the expression) emit `Pr` and `Sr`.
+    #[test]
+    fn closed_arm_literal_refs_and_bound_svg_refs_match_template_ids() {
+        let source = "component App\n  state show = false\n  state target = \"#icon\"\n  state paint = \"url(#grad)\"\n  view\n    svg viewBox=\"0 0 24 24\"\n      if show\n        defs\n          linearGradient id=\"fade\"\n            stop offset=0 stop-color=\"#ff0000\"\n          rect id=\"defIcon\" width=10 height=10\n      defs\n        linearGradient id=\"grad\"\n          stop offset=0 stop-color=\"#0000ff\"\n        rect id=\"icon\" width=10 height=10\n      rect width=10 height=10 fill=\"url(#fade)\" testId=\"closedFill\"\n      use href=\"#defIcon\" testId=\"closedUse\"\n      rect width=10 height=10 fill=paint testId=\"boundFill\"\n      use href=target testId=\"boundUse\"\n";
+        let emitted = crate::emit::emit(&contract::compile(source).unwrap(), false, false).unwrap();
+        let (root, _) = served(source);
+        // Closed-arm literal `fill` and `href` resolve to template `x<node>` ids (matching `.cN`),
+        // never leaving unrewritten `#fade` or `#defIcon`.
+        let closed_fill = tag(&root, "closedFill");
+        assert!(
+            !closed_fill.contains("url(#fade)") && closed_fill.contains("fill:url(#x"),
+            "{closed_fill}"
+        );
+        let closed_use = tag(&root, "closedUse");
+        assert!(
+            !closed_use.contains("href=\"#defIcon\"") && closed_use.contains("href=\"#x"),
+            "{closed_use}"
+        );
+        // Bound `fill` (without a `url(` literal) emits `Sr`, and bound `use href` emits `Pr`.
+        assert!(emitted.js.contains("Sr("), "{}", emitted.js);
+        assert!(emitted.js.contains("Pr("), "{}", emitted.js);
     }
 
     /// The runtime's template names a reference's target among the literal ids alone, so a bound `id` that holds

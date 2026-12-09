@@ -22,8 +22,8 @@
 
 use super::element::symbol::{document_symbol, SymbolStyle};
 use super::element::{
-    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, props_of_with_protocol,
-    restricts_touch, svg_props_of, tag_of,
+    blocks, contents, css_style_with_rows, folds, host_css_with_assets, props_of,
+    props_of_with_protocol, restricts_touch, svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
 use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
@@ -807,30 +807,34 @@ impl<S: Source> Walk<'_, '_, S> {
         let site = |v| self.tables.zip((self.site_of)(v));
         let own = |v| site(v).is_some_and(|(t, site)| t.binds_id(site));
         let named = |v| site(v).map_or(v, |(_, site)| NodeTables::view(site));
-        let resolve = |from: ViewId, target: &str| match src.resolve(from, target) {
-            Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
-            to => to.map(named),
+        let resolve = |from: ViewId, row: u16, target: &str| {
+            let live = match src.resolve(from, target) {
+                Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
+                to => to.map(named),
+            };
+            live.or_else(|| site(from).and_then(|(t, site)| t.static_ref(site, row, target)))
         };
         let mut props = props_of_with_protocol(&node, self.protocol);
         let symbol_style = symbol_style.at(&node, tag, &props);
-        // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
             if let Some(raw) = props.get(name) {
-                let css = crate::css::decoration_styles(raw, &self.fonts);
-                props.insert(name.into(), css);
+                props.insert(name.into(), crate::css::decoration_styles(raw, &self.fonts));
             }
         }
         super::element::router_press(&mut props, self.presses.get(&id).copied());
-        svg_props_of(&resolve, &node, &mut props, (!own(id)).then(|| named(id)));
-        // A page scroller in a route `navigation.project` hides is off the
-        // page (`markDocument`): an inner scroller, not the document's.
+        let href = |from, target: &str| resolve(from, 0, target);
+        svg_props_of(&href, &node, &mut props, (!own(id)).then(|| named(id)));
         let route_hidden = self.routes.get(&id).is_some_and(|r| r.hidden);
         let page_scroller = props
             .get("data-scrolldocument")
             .is_some_and(|v| v == "true");
         let offpage = page_scroller && (route_hidden || self.hidden > 0);
         self.scroll_document |= page_scroller && !offpage;
-        let mut text = match src.with_style_rows(id, css_style_of(&resolve, &node)) {
+        let styled = css_style_with_rows(
+            &|from, row, target| resolve(from, row as u16 + 1, target),
+            &node,
+        );
+        let mut text = match src.with_style_rows(id, styled) {
             Cow::Borrowed(style) => {
                 let fonts = &self.fonts;
                 self.css

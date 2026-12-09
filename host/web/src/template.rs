@@ -39,6 +39,9 @@ pub struct Parts {
     /// Authored width media rules `(canonical_query, css_declarations)` in
     /// source cascade order (LLP 1048.003 D3).
     pub media: Vec<(String, String)>,
+    /// Literal SVG references resolved in the template tree: `(row, authored_id, target_view)`,
+    /// where `row == 0` is SVG `href` and `row == style_id as u16 + 1` is a CSS URL row.
+    pub svg_refs: Vec<(u16, String, ViewId)>,
 }
 
 /// The kernel the web host keeps: no layout engine.
@@ -74,6 +77,7 @@ pub fn parts_with(
             props.insert(name.into(), css);
         }
     }
+    let svg_refs = super::element::svg_refs(kernel, &node);
     svg_props(kernel, &node, &mut props);
     let style = super::element::css_style_of(
         &|from, target| kernel.resolve_id(from, target),
@@ -107,5 +111,6 @@ pub fn parts_with(
             crate::css::css_text_relative(l, &font_names(plan)).0
         }),
         media: Vec::new(),
+        svg_refs,
     })
 }

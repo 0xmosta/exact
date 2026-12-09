@@ -1,12 +1,12 @@
 // A served document is the runtime's own form, so adopting it writes nothing to it (LLP 1048.000 D6), as
 // `host/web/tests/document.test.mjs` checks for the wasm host.
-import { beforeAll, expect } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { engineTests, need } from '../../scripts/coverage.mjs';
 import { decodePng } from '../../scripts/png.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
-import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
+import { renderedPages, repeatedAttributes, warmRustRenderer } from './rendered-pages.mjs';
 import vectors from './served-keys.json';
 
 const chromeTest = need('chrome', chromium().unavailable);
@@ -208,12 +208,17 @@ component Page
   state far = 3000000000
   state lift = "5"
   state flat = "auto"
+  state nel = "20\u0085"
+  state showDef = false
+  state targetHref = "#lit-icon"
+  state boundPaint = "url(#lit-grad)"
   action press
     s = "b"
     turn = "45deg"
     layer = 31
     lift = "auto"
     flat = "7"
+    showDef = true
   view
     column testId="page"
       head title=(s == "a" ? "Adopt" : "Pressed")
@@ -248,6 +253,20 @@ component Page
           path d="M0 0H24V24H0Z" fill="url(#tone)" testId="toned"
       svg viewBox="0 0 24 24" width=16 height=16
         use href="#icon" testId="instance"
+      svg viewBox="0 0 24 24" width=16 height=16
+        if showDef
+          defs
+            linearGradient id="deferred" testId="deferred-grad"
+              stop offset=0 stop-color="#ff0000"
+            rect id="deferred-icon" width=16 height=16 fill="#00ff00" testId="deferred-icon"
+        defs
+          linearGradient id="lit-grad" testId="lit-grad"
+            stop offset=0 stop-color="#0000ff"
+          rect id="lit-icon" width=16 height=16 fill="#0000ff" testId="lit-icon"
+        rect width=16 height=16 fill="url(#deferred)" testId="deferred-fill"
+        use href="#deferred-icon" testId="deferred-use"
+        rect width=16 height=16 fill=boundPaint testId="bound-fill"
+        use href=targetHref testId="bound-use"
       select value=pick multiple=many font-size=size line-height=lead aria-label="many"
         option "A" value="a"
       input type="date" value=day appearance=plain font-size=size line-height=lead aria-label="day"
@@ -260,6 +279,7 @@ component Page
         view position="relative" z-index=flat testId="flat"
         view position="relative" z-index=top testId="top"
         view position="relative" z-index=far testId="far"
+        view position="relative" z-index=nel testId="nel"
 `;
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
@@ -282,28 +302,41 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
         const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.testid;
         const fill = id => to(getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).fill);
         const href = id => to(document.querySelector(`[data-testid="${id}"]`).getAttribute('href'));
-        return [fill('shaded'), href('again'), fill('toned'), href('instance')];
+        return [fill('shaded'), href('again'), fill('toned'), href('instance'), fill('bound-fill'), href('bound-use'),
+          document.querySelector('[data-testid="deferred-fill"]').getAttribute('style')];
       });
-      expect([how, named]).toEqual([how, ['shade', 'shade', 'literal', 'icon']]);
-      const layers = () => page.evaluate(() => ['unapplied', 'layered', 'lift', 'flat', 'top', 'far'].map(id => {
+      expect([how, named]).toEqual([how, ['shade', 'shade', 'literal', 'icon', 'lit-grad', 'lit-icon', null]]);
+      const layers = () => page.evaluate(() => ['unapplied', 'layered', 'lift', 'flat', 'top', 'far', 'nel'].map(id => {
         const box = document.querySelector(`[data-testid="${id}"]`);
         return [box.getAttribute('data-exact-zi'), getComputedStyle(box).zIndex];
       }));
-      expect([how, await layers()]).toEqual([how, [['20', '20'], ['20', '20'], ['5', '5'], [null, 'auto'], ['2147483645', '2147483645'], [null, 'auto']]]);
+      expect([how, await layers()]).toEqual([how, [['20', '20'], ['20', '20'], ['5', '5'], [null, 'auto'], ['2147483645', '2147483645'], [null, 'auto'], [null, 'auto']]]);
       // The adopted head and rows follow their state: the served comment is the head's, the lowered rows give
       // way to their arm's class, and the angle is the bound one.
       await page.getByTestId('press').click();
       await page.waitForFunction(() => document.title === 'Pressed', null, { timeout: 10000 });
       const shown = await page.evaluate(() => {
+        const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.testid;
         const lowered = document.querySelector('[data-testid="lowered"]'), style = getComputedStyle(lowered);
         return [style.color, style.fontWeight, lowered.style.color, getComputedStyle(document.querySelector('[data-testid="turned"]')).rotate,
-          [...document.querySelector('[data-testid="page"]').childNodes].filter(n => n.nodeType !== 1).map(n => n.nodeType)];
+          [...document.querySelector('[data-testid="page"]').childNodes].filter(n => n.nodeType !== 1).map(n => n.nodeType),
+          to(getComputedStyle(document.querySelector('[data-testid="deferred-fill"]')).fill),
+          to(document.querySelector('[data-testid="deferred-use"]').getAttribute('href'))];
       });
-      expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', [8]]]);
-      expect([how, await layers()]).toEqual([how, [['31', '31'], ['31', '31'], [null, 'auto'], ['7', '7'], ['2147483645', '2147483645'], [null, 'auto']]]);
+      expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', [8], 'deferred-grad', 'deferred-icon']]);
+      expect([how, await layers()]).toEqual([how, [['31', '31'], ['31', '31'], [null, 'auto'], ['7', '7'], ['2147483645', '2147483645'], [null, 'auto'], [null, 'auto']]]);
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
 }, 240000);
+
+test('repeatedAttributes checks script and style start tags while ignoring their bodies', () => {
+  expect(repeatedAttributes('<script type="module" type="text/javascript">const s = "<div a=1 a=2>";</script>'))
+    .toEqual(['<script type="module" type="text/javascript">']);
+  expect(repeatedAttributes('<style media="screen" media="print">.a > .b { content: "<span x=1 x=2>"; }</style>'))
+    .toEqual(['<style media="screen" media="print">']);
+  expect(repeatedAttributes('<script type="module">if (a < b && c > d) { "<div a=1 a=2>"; }</script><style>/* <p x=1 x=2> */</style>'))
+    .toEqual([]);
+});
 
 // What the render host's kernel holds another way than the runtime writes it is served as the runtime writes it: a
 // row bound to a keyword that leaves it to what it inherits, a colour bound by its name, with an alpha, in

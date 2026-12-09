@@ -1199,42 +1199,75 @@ function moved(e, prop) {
  * (the deepest common ancestor's first, LLP 1055.000 D3), by its DOM id; a
  * name not yet in the tree is resolved again after the commit builds it. */
 let Refs = null;
+function findRef(e, target) {
+  const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function';
+  for (let a = e.parentElement; a; a = a.parentElement) {
+    if (esc) {
+      const c = a.querySelector(`[data-exact-id="${CSS.escape(target)}"]`);
+      if (c) return c;
+    } else {
+      for (const el of a.getElementsByTagName('*'))
+        if (el.getAttribute('data-exact-id') === target) return el;
+    }
+  }
+  return null;
+}
+function retryRef(write) {
+  if (!Refs) {
+    Refs = [];
+    After.push(() => {
+      for (const w of Refs.splice(0)) w();
+    });
+  }
+  Refs.push(write);
+}
 export function Sr(e, prop, unit, f) {
   Probes?.bind(e, prop, unit, f);
-  effect(() => {
+  let rendered = DOCUMENTS && Adopt;
+  const fx = effect(() => {
     const v = f(),
+      wasRendered = rendered,
       write = () => {
         let missing = false;
         const r =
           v == null
             ? v
             : String(v).replace(/url\(\s*["']?#([^"')\s]+)["']?\s*\)/g, (m, name) => {
-                const findId = (root, target) => {
-                  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
-                    return root.querySelector(`[data-exact-id="${CSS.escape(target)}"]`);
-                  for (const el of root.getElementsByTagName('*'))
-                    if (el.getAttribute('data-exact-id') === target) return el;
-                  return null;
-                };
-                for (let a = e.parentElement; a; a = a.parentElement) {
-                  const c = findId(a, name);
-                  if (c) return `url(#${c.id})`;
-                }
+                const c = findRef(e, name);
+                if (c) return `url(#${c.id})`;
                 missing = true;
                 return m;
               });
-        css(e, prop, unit, r);
+        css(e, prop, unit, r, wasRendered);
         return missing;
       };
-    if (write()) {
-      if (!Refs) {
-        Refs = [];
-        After.push(() => {
-          for (const w of Refs.splice(0)) w();
-        });
+    rendered = false;
+    if (write()) retryRef(write);
+  });
+  Probes?.track(e, prop, fx);
+}
+/** `P` for an SVG `href` that can reference a rewritten literal `id` (`#name`). */
+export function Pr(e, name, f) {
+  if (DOCUMENTS && Unmarked) (e.$adoptProps ??= new Set()).add(name);
+  effect(() => {
+    let v = f();
+    const authored = v == null ? null : String(v);
+    v = assetUrl(e.localName, name, propURL(name, authored), e);
+    if (v != null && (!navigable(v) || v === '')) v = null;
+    const write = () => {
+      let r = v,
+        missing = false;
+      if (r != null && r.startsWith('#') && r.length > 1) {
+        const c = findRef(e, r.slice(1));
+        if (c) r = `#${c.id}`;
+        else missing = true;
       }
-      Refs.push(write);
-    }
+      if (r == null) {
+        if (e.hasAttribute(name)) e.removeAttribute(name);
+      } else if (e.getAttribute(name) !== r) e.setAttribute(name, r);
+      return missing;
+    };
+    if (write()) retryRef(write);
   });
 }
 export const backdropValue = (v, report = true) =>

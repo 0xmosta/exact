@@ -919,7 +919,7 @@ impl Em<'_> {
         // A reference (`url(#…)`) names an element by its authored id, which
         // the kernel scopes to the instance (LLP 1055.000 D3): resolved at
         // run time from the node (`Sr`).
-        let refs = style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("));
+        let refs = self.use_targets.style_uses_sr(plan, id, plan.code(b.expr));
         let s = self.uses.rt(if refs {
             "Sr"
         } else if self.is_motion_node(i) {
@@ -1166,15 +1166,6 @@ pub(super) fn press_keyframes(plan: &exact_plan::Plan) -> Vec<String> {
         })
         .map(|k| plan.str(k.name).to_string())
         .collect()
-}
-
-/// Whether a dynamic style row can reference an element (`url(#…)`).
-pub(super) fn can_refer(plan: &exact_plan::Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Style
-            && style::literal(plan, plan.code(b.expr)).is_none()
-            && style::can_be(plan, plan.code(b.expr), &|v| v.contains("url("))
-    })
 }
 
 /// Take the presence rows' declarations (LLP 1063) out of a node's static

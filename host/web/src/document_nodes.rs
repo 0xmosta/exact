@@ -25,6 +25,9 @@ pub struct NodeMarks {
     /// The texts a bound style row's binding can give it that the runtime writes as given and the kernel holds
     /// in another form ([`kept_as`]), by the row: listed where the binding gives nothing but literals.
     pub texts: Vec<(u16, String)>,
+    /// Literal SVG reference targets resolved in the template tree: `(row, authored_id, target_view)`,
+    /// where `row == 0` is SVG `href` and `row == style_id as u16 + 1` is a CSS URL row.
+    pub refs: Vec<(u16, String, u32)>,
 }
 
 /// What a document writes for style row `id` while its binding gives it `text`, where the JavaScript runtime
@@ -175,12 +178,25 @@ impl NodeTables {
                         .collect::<Option<Vec<(u16, String)>>>()?,
                     None => Vec::new(),
                 };
+                let refs = match marks.get("refs") {
+                    Some(refs) => refs
+                        .as_array()?
+                        .iter()
+                        .map(|entry| {
+                            let row = u16::try_from(entry.get(0)?.as_u64()?).ok()?;
+                            let target = u32::try_from(entry.get(2)?.as_u64()?).ok()?;
+                            Some((row, entry.get(1)?.as_str()?.into(), target))
+                        })
+                        .collect::<Option<Vec<(u16, String, u32)>>>()?,
+                    None => Vec::new(),
+                };
                 let marks = NodeMarks {
                     class,
                     attrs,
                     bound,
                     id: marks.get("id").and_then(|id| id.as_bool()) == Some(true),
                     texts,
+                    refs,
                 };
                 Some((node.parse().ok()?, marks))
             })
@@ -243,6 +259,21 @@ impl NodeTables {
     /// id, as in the runtime.
     pub fn binds_id(&self, site: exact_plan::NodesId) -> bool {
         self.nodes.get(&site.0).is_some_and(|marks| marks.id)
+    }
+
+    /// Template-resolved target view for a literal SVG reference (`row == 0` for `href`,
+    /// `row == style_id as u16 + 1` for a CSS URL row) when the target lives in an unmounted arm.
+    pub fn static_ref(
+        &self,
+        site: exact_plan::NodesId,
+        row: u16,
+        id: &str,
+    ) -> Option<exact_kernel::ViewId> {
+        self.nodes
+            .get(&site.0)?
+            .refs
+            .iter()
+            .find_map(|(r, name, to)| (*r == row && name == id).then_some(*to))
     }
 
     /// The view a document for the JavaScript runtime names the DOM id of plan node `site`'s element for: the one
