@@ -304,7 +304,7 @@ export function replaceRowNode(from, to) {
 }
 /** `each`: rows by key in item order; a kept row keeps its elements, its
  * item and position are signals its bindings read. */
-export function each(p, list, key, row, pure, _region, sh) {
+export function each(p, list, key, row, pure, _region, sh, sync) {
   row = presentRows(row, list, key);
   const guard = globalThis.__exactRender ? memo(list) : null;
   if (guard) list = guard;
@@ -393,7 +393,7 @@ export function each(p, list, key, row, pure, _region, sh) {
           // Adopting: the row's elements are in place, in item order.
           r = { k, item: sig(item), index: sig(i) };
           if (!marked && Booting) AdoptedLists.add(p);
-          if (single && i && performance.now() > AdoptBy) {
+          if (single && i && !sync && performance.now() > AdoptBy) {
             // Past the adoption's budget, a row of one element waits for a
             // slice (`lazy`); a press on it or a change to its list adopts it first.
             let e = at(p);
@@ -864,12 +864,11 @@ export function mount(f, after, defer) {
       commit(
         () => {
           startLate();
-          // A page whose plan says `portal` adopts every row now (LLP 1013.002 D7): a waiting row is found by the
-          // physical ancestors of what the reader reached, which a moved element does not share with its declaration,
-          // and a deferred row holding a declaration or destination would leave early acts or rebuilds out of sync.
+          // A page whose plan says `portal` indexes served movers before any site walks (LLP 1013.002 D7). Lists that
+          // can declare or receive a mover, sit inside one, or hold a hatch/module pass `sync` to `each` so they adopt
+          // whole during boot, while unrelated plain lists keep sliced adoption.
           if (adopting && Portals) {
             Portals.index(root);
-            AdoptBy = Infinity;
           }
           buildView();
           for (const p of AdoptedLists) {

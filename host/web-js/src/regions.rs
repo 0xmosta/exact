@@ -571,14 +571,18 @@ impl Em<'_> {
             None => {
                 let each = self.uses.rt("each");
                 let sh = self.shared_arm_js(arm, scope);
+                let sync = self.portal_sync_each(r, arm);
                 // `each`'s arguments after the row's builder, written up to the
                 // last one given: whether the key is pure; the region, which a
                 // development build names for inspect mode's instance paths
-                // (rt.js `Eaches`, LLP 1122 T2b); and the shared arm.
+                // (rt.js `Eaches`, LLP 1122 T2b); the shared arm; and whether
+                // this list adopts all rows synchronously on a `portal` page
+                // (LLP 1013.002 D7).
                 let tail = [
                     pure.then(|| "1".to_owned()),
                     self.dev_reload.then(|| scope.operand(r.to_string())),
                     sh,
+                    sync.then(|| "1".to_owned()),
                 ];
                 let given = tail
                     .iter()
@@ -597,6 +601,64 @@ impl Em<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether an `each` region on a page that uses `portal` must adopt all of
+    /// its rows synchronously during boot rather than deferring past `AdoptBy`
+    /// (LLP 1013.002 D7): any `each` inside a mover/hatch/module, or whose
+    /// subtree can declare a mover (`portal`), a destination (`id`), a hatch
+    /// (`hatch`), or a custom module (`NativeView`). Plain lists on the same
+    /// page keep sliced adoption.
+    fn portal_sync_each(&self, r: u32, arm: u32) -> bool {
+        if !self.portals {
+            return false;
+        }
+        let plan = self.plan;
+        let has_any = |node: exact_plan::NodesId, props: &[PropId]| {
+            plan.node(node).bindings.iter().any(|b| {
+                let b = plan.binding(b);
+                b.kind == BindingKind::Prop && props.iter().any(|p| b.id == *p as u16)
+            })
+        };
+        let is_native = |node: exact_plan::NodesId| {
+            plan.node(node).node_type == exact_kernel::NodeType::NativeView as u8
+        };
+        let mut parent_node = plan.regions[r as usize].parent;
+        let mut parent_arm = plan.regions[r as usize].arm;
+        loop {
+            if let Some(n) = parent_node {
+                if is_native(n) || has_any(n, &[PropId::Portal, PropId::Hatch]) {
+                    return true;
+                }
+                let nr = plan.node(n);
+                parent_node = nr.parent;
+                parent_arm = nr.arm;
+            } else if let Some(a) = parent_arm {
+                let rr = &plan.regions[plan.arms[a.0 as usize].region.0 as usize];
+                parent_node = rr.parent;
+                parent_arm = rr.arm;
+            } else {
+                break;
+            }
+        }
+        let mut stack = self.sites.of_arm(arm).to_vec();
+        while let Some(site) = stack.pop() {
+            match site {
+                super::Site::Node(n) => {
+                    let id = exact_plan::NodesId(n);
+                    if is_native(id) || has_any(id, &[PropId::Portal, PropId::Id, PropId::Hatch]) {
+                        return true;
+                    }
+                    stack.extend_from_slice(self.sites.of_node(n));
+                }
+                super::Site::Region(nested) => {
+                    for a in plan.region(exact_plan::RegionsId(nested)).arms.iter() {
+                        stack.extend_from_slice(self.sites.of_arm(a.0));
+                    }
+                }
+            }
+        }
+        false
     }
 }
 

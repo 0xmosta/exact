@@ -1356,10 +1356,10 @@ mod tests {
         let (ox, oy, ow, oh) = presenter.rect_of(other).unwrap();
         input.pointer = Some((ox + ow / 2., oy + oh / 2.));
         input
-            .button_in_act(&mut presenter, true, 1, true, 10.)
+            .button_in_act(&mut presenter, true, 1, true, 10., None)
             .unwrap();
         input
-            .button_in_act(&mut presenter, true, 1, false, 11.)
+            .button_in_act(&mut presenter, true, 1, false, 11., None)
             .unwrap();
         let heard = presenter
             .access_tree()

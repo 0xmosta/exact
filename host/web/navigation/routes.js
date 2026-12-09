@@ -215,8 +215,28 @@ const tabsOf = (nav) => {
   };
   nav && walk(nav);
   const owns = new Set(owned);
+  // Look up each tab's `aria-controls` id across all descendants of `nav` (even inside routes) before checking
+  // ownership and `role="tabpanel"`, so an earlier element with the same id inside a route still shadows a later panel
+  // (answers.rs). In browsers, `descendantsWithId` reads watch.js's id index without walking route rows; in the server
+  // renderer's DOM (no MutationObserver or selector engine), walk children in tree order stopping at the first match.
+  const firstWithId = (id) => {
+    if (globalThis.MutationObserver?.prototype.takeRecords) {
+      return descendantsWithId(nav, id)[0];
+    }
+    const find = (parent) => {
+      for (const el of childrenOf(parent)) {
+        if (getAttr(el, "id") === id) return el;
+        const hit = find(el);
+        if (hit) return hit;
+      }
+    };
+    return nav ? find(nav) : undefined;
+  };
   for (const list of owned.filter((el) => getAttr(el, "role") === "tablist")) {
-    const panels = viewChildren(list).filter((tab) => getAttr(tab, "role") === "tab" && getAttr(tab, "aria-controls") && owns.has(tab)).map((tab) => owned.find((panel) => getAttr(panel, "id") === getAttr(tab, "aria-controls"))).filter((panel) => getAttr(panel, "role") === "tabpanel");
+    const panels = viewChildren(list)
+      .filter((tab) => getAttr(tab, "role") === "tab" && getAttr(tab, "aria-controls") && owns.has(tab))
+      .map((tab) => firstWithId(getAttr(tab, "aria-controls")))
+      .filter((panel) => panel && getAttr(panel, "role") === "tabpanel" && owns.has(panel));
     if (panels.length) {
       return [list, panels];
     }
