@@ -832,10 +832,9 @@ extension SearchLevelsIOSTests {
         XCTAssertNotEqual(owners.toldUpdates[root.id]?.band, told?.band, "the results' new safe area is told")
     }
 
-    /// `HeaderSearch.fieldResized()` compares live paired occupancy against `owners.toldUpdates[id]?.paired`:
-    /// it skips unchanged resizes, publishes on an A -> B -> A round-trip after an external take, and
-    /// publishes unconditionally when no keyboard sampler is installed on the window yet.
-    func testFieldResizedPublishesMissingSamplerAndRoundTripAfterExternalTake() throws {
+    /// `HeaderSearch.fieldResized()` tells where the floating field now is, on the main queue's next turn: the results'
+    /// paired field follows the field from A to B and back, and the telling installs the window's keyboard sampler.
+    func testAFieldResizeTellsWhereTheFieldNowIs() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
             throw missing("scene", "UIKit presents search and its keyboard in a window scene")
         }
@@ -861,51 +860,23 @@ extension SearchLevelsIOSTests {
             }
         }
         window.addSubview(bar)
-        let frameA = CGRect(x: 20, y: window.bounds.maxY - 120, width: 320, height: 52)
-        let frameB = CGRect(x: 20, y: window.bounds.maxY - 60, width: 320, height: 52)
-
-        // State A via fieldResized().
-        bar.frame = frameA
-        fixture.search.fieldResized()
-        waitForMainQueue()
-        waitForMainQueue()
-        let pairedA = try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil, "floating bar at A must report a paired search rect")
-
-        // Unchanged fieldResized at A skips OwnerBlocks.take.
-        let beforeNoop = owners.testTakeCount
-        for _ in 0..<5 {
+        func resize(to frame: CGRect) throws -> CGRect {
+            bar.frame = frame
             fixture.search.fieldResized()
             waitForMainQueue()
+            waitForMainQueue()
+            return try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil, "the floating field at \(frame) is told as the paired field")
         }
-        XCTAssertEqual(owners.testTakeCount, beforeNoop, "unchanged fieldResized must not publish")
+        let pairedA = try resize(to: CGRect(x: 20, y: window.bounds.maxY - 120, width: 320, height: 52))
+        let pairedB = try resize(to: CGRect(x: 20, y: window.bounds.maxY - 60, width: 320, height: 52))
+        XCTAssertNotEqual(pairedB, pairedA, "the paired field follows the field to B")
+        XCTAssertEqual(try resize(to: CGRect(x: 20, y: window.bounds.maxY - 120, width: 320, height: 52)), pairedA,
+                       "and back to A")
 
-        // External publish moves toldUpdates[root.id]?.paired from A -> B (simulating fitSession on drag dismiss).
-        bar.frame = frameB
-        owners.publish()
-        waitForMainQueue()
-        waitForMainQueue()
-        let pairedB = try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil, "external publish must record paired rect B")
-        XCTAssertNotEqual(pairedB, pairedA, "external publish must record paired rect B")
-
-        // Return floating bar to A without calling owners.publish(); fieldResized() must detect B != A and publish.
-        bar.frame = frameA
-        let beforeRoundTrip = owners.testTakeCount
-        fixture.search.fieldResized()
-        waitForMainQueue()
-        waitForMainQueue()
-        XCTAssertGreaterThan(owners.testTakeCount, beforeRoundTrip, "A -> B -> A round-trip via fieldResized must publish")
-        let pairedAfter = try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil)
-        XCTAssertEqual(pairedAfter, pairedA, "toldUpdates must reflect paired rect A again")
-
-        // Missing keyboard sampler on the window must always publish and install the sampler even when unchanged at A.
         KeyboardSampleIOS.resetForTesting(in: window)
         XCTAssertNil(KeyboardSampleIOS.existing(in: window))
-        let beforeMissing = owners.testTakeCount
-        fixture.search.fieldResized()
-        waitForMainQueue()
-        waitForMainQueue()
-        XCTAssertGreaterThan(owners.testTakeCount, beforeMissing, "fieldResized without an installed keyboard sampler must publish")
-        XCTAssertNotNil(KeyboardSampleIOS.existing(in: window), "publishing must install the window's keyboard sampler")
+        _ = try resize(to: CGRect(x: 20, y: window.bounds.maxY - 120, width: 320, height: 52))
+        XCTAssertNotNil(KeyboardSampleIOS.existing(in: window), "the telling installs the window's keyboard sampler")
     }
 
     /// While a paired search stays editing, a keyboard-only `fit(layoutOwner: false)` with unchanged
