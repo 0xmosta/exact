@@ -365,13 +365,14 @@ final class TextPlaceIOSTests: XCTestCase {
         case .pixels(let image):
             XCTAssertTrue((ink.contents as AnyObject?) === image, file: file, line: line)
         case .drawn(let drawing):
-            let view = try XCTUnwrap(ink.delegate as? CoverageImageView, file: file, line: line)
-            let coverage = try XCTUnwrap(view.coverage, file: file, line: line)
+            let layer = try XCTUnwrap(ink as? CoverageLayer, file: file, line: line)
+            let coverage = try XCTUnwrap(layer.coverage, file: file, line: line)
             XCTAssertTrue(coverage.drawing === drawing, file: file, line: line)
-            XCTAssertTrue(view.image?.cgImage === coverage.mask, file: file, line: line)
+            XCTAssertTrue(layer.hasDisplayedCoverage, file: file, line: line)
         case .coverage(let coverage):
-            let view = try XCTUnwrap(ink.delegate as? CoverageImageView, file: file, line: line)
-            XCTAssertTrue(view.image?.cgImage === coverage.mask, file: file, line: line)
+            let layer = try XCTUnwrap(ink as? CoverageLayer, file: file, line: line)
+            XCTAssertTrue(layer.coverage === coverage, file: file, line: line)
+            XCTAssertTrue(layer.hasDisplayedCoverage, file: file, line: line)
         }
     }
 
@@ -399,7 +400,7 @@ final class TextPlaceIOSTests: XCTestCase {
                 XCTAssertTrue(node.textRasterReady, "batch paint for \(from) → \(to), timed: \(timed)")
                 XCTAssertFalse(node.textRaster?.object === before.object)
                 let ink = try XCTUnwrap(node.textRasterLayer)
-                XCTAssertEqual(ink.delegate is CoverageImageView, !timed)
+                XCTAssertEqual(ink is CoverageLayer, !timed)
                 try assertDisplayedRaster(node)
                 XCTAssertEqual(ink.frame.height < oldHeight, widening, "the lines wrap at the new width")
                 XCTAssertEqual(node.textRasterKey?.box.width, CGFloat(to))

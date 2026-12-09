@@ -267,7 +267,7 @@ final class InlineContextIOSTests: XCTestCase {
     }
 
     /// Another paragraph's words under the run, which their layer draws
-    /// (`CoverageImageView`), lift as copies that draw them again: no snapshot of the
+    /// (`CoverageLayer`), lift as copies that draw them again: no snapshot of the
     /// screen, and no store of Core Animation's shared
     func testARunOverAnotherParagraphsDrawnWordsLiftsCopiesOfThem() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
@@ -279,8 +279,8 @@ final class InlineContextIOSTests: XCTestCase {
             ["op": "frame", "id": 5, "x": 20, "y": 100, "w": 300, "h": 30],
         ]))
         let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
-        waitFor("both paragraphs are drawn") { under.textRasterLayer?.contents != nil && node.snapshotView(afterScreenUpdates: false) != nil }
-        let coverage = try XCTUnwrap((under.textRasterLayer?.delegate as? CoverageImageView)?.coverage)
+        waitFor("both paragraphs are drawn") { ((under.textRasterLayer as? CoverageLayer)?.hasDisplayedCoverage == true || under.textRasterLayer?.contents != nil) && node.snapshotView(afterScreenUpdates: false) != nil }
+        let coverage = try XCTUnwrap((under.textRasterLayer as? CoverageLayer)?.coverage)
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         let preview = try lift(p, node, at: try XCTUnwrap(rects.first))
         XCTAssertFalse(preview.view.subviews.contains { $0.isScreens }, "no snapshot of the screen")

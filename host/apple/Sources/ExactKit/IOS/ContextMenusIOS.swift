@@ -582,7 +582,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         if !ended { protectAbandoned(owner) }
         menus?.kept.syncOwed = true
         menus?.coverClosed()
-        owner.hiddenInk?.mask = nil
+        if let coverage = owner.hiddenInk as? CoverageLayer { coverage.clearExternalMask() } else { owner.hiddenInk?.mask = nil }
         owner.hiddenInk = nil
         owner.runPreview?.view.removeFromSuperview()
         owner.runPreview = nil
@@ -735,12 +735,14 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// showed beside their picture as the picture grew (filmed, iOS 27.1).
     private func hideRun(_ owner: Open, _ lines: RunLines) {
         // A placed canvas child's ink is not what the screen shows: its surface's copy is.
-        guard owner.hiddenInk == nil, owner.source?.placedAncestor == nil, let ink = owner.source?.textRasterLayer, ink.mask == nil else { return }
+        guard owner.hiddenInk == nil, owner.source?.placedAncestor == nil, let ink = owner.source?.textRasterLayer,
+              (ink as? CoverageLayer).map({ !$0.hasExternalMask }) ?? (ink.mask == nil) else { return }
         let path = UIBezierPath(rect: ink.bounds)
         for box in lines.boxes { path.append(UIBezierPath(rect: lines.container.layer.convert(box, to: ink))) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ink.mask = ClipPath.mask(path.cgPath, .evenOdd)
+        let cut = ClipPath.mask(path.cgPath, .evenOdd)
+        if let coverage = ink as? CoverageLayer { if let cut { coverage.installExternalMask(cut) } } else { ink.mask = cut }
         CATransaction.commit()
         owner.hiddenInk = ink
     }
@@ -960,7 +962,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
               let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
               ink.shadowOpacity == 0, ink.sublayers?.isEmpty ?? true,
               ink.filters == nil, ink.compositingFilter == nil, ink.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1), !ink.bounds.isEmpty else { return nil }
-        guard (ink.delegate as? CoverageImageView)?.coverage != nil || ink.contents != nil,
+        guard (ink as? CoverageLayer)?.coverage != nil || ink.contents != nil,
               !transitioning(ink) else { return nil }
         // Upright: the ink's axes land on the container's
         let o = ink.convert(CGPoint.zero, to: space), x = ink.convert(CGPoint(x: 1, y: 0), to: space), y = ink.convert(CGPoint(x: 0, y: 1), to: space)
@@ -972,7 +974,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         words.frame = runArea.offsetBy(dx: -area.minX, dy: -area.minY)
         words.opacity = Self.shownOpacity(of: ink, in: space)
         let pixels: Any?
-        if let coverage = (ink.delegate as? CoverageImageView)?.coverage { pixels = coverage.painted() }
+        if let coverage = (ink as? CoverageLayer)?.coverage { pixels = coverage.painted() }
         else { pixels = ink.contents }
         guard let pixels else { return nil }
         let face = CALayer()
@@ -1254,7 +1256,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// one: on macOS, a committed copy sharing one left the view blank
     /// (`PaintCapture.swift`, `PressLookMac.swift`).
     private static func shareable(_ layer: CALayer) -> Bool {
-        (layer.delegate is CoverageImageView || isBitmap(layer.contents)) && (layer.mask.map(bitmapsOnly) ?? true)
+        (layer is CoverageLayer || isBitmap(layer.contents)) && (layer.mask.map(bitmapsOnly) ?? true)
     }
 
     /// Whether `layer`, its mask and all they hold have no contents but bitmaps
@@ -1265,7 +1267,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// A numeral roll shows two sets of digits. A layer copy holds only the
     /// current ink or cast.
     private static func transitioning(_ layer: CALayer) -> Bool {
-        (layer is InkLayer || layer is TextCastLayer || layer.delegate is CoverageImageView) &&
+        (layer is InkLayer || layer is TextCastLayer) &&
             (layer.animationKeys() ?? []).contains { layer.animation(forKey: $0) is CATransition }
     }
 
@@ -1316,7 +1318,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         if let node = layer.delegate as? NodeView {
             return node.isParagraph || node.boxDrawn || node.kind == "image" || node.kind == "canvas" || node.hasSymbol || node.style["background_image"] != nil
         }
-        return layer.contents != nil || layer.delegate is CoverageImageView || layer is CAShapeLayer || layer is CATextLayer || layer is CAGradientLayer || layer is CAReplicatorLayer || layer is CAEmitterLayer
+        return layer.contents != nil || layer is CoverageLayer || layer is CAShapeLayer || layer is CATextLayer || layer is CAGradientLayer || layer is CAReplicatorLayer || layer is CAEmitterLayer
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration, highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {

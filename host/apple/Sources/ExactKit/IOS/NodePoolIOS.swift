@@ -126,10 +126,10 @@ final class NodePool {
     private var claims: [UInt32: NodeView] = [:]
     private var tried = Set<UInt32>()
     private var pendingHideRoots: [NodeView] = []
-    private var pendingClearImages: [CoverageImageView] = []
+    private var pendingClearLayers: [CoverageLayer] = []
 
-    func notePendingClear(_ view: CoverageImageView) {
-        pendingClearImages.append(view)
+    func notePendingClear(_ layer: CoverageLayer) {
+        pendingClearLayers.append(layer)
     }
 
     func hideNewlyParked() {
@@ -144,11 +144,11 @@ final class NodePool {
     }
 
     func finishDeferredClears() {
-        guard !pendingClearImages.isEmpty else { return }
-        for view in pendingClearImages where view.needsDeferredClear {
-            view.clear()
+        guard !pendingClearLayers.isEmpty else { return }
+        for layer in pendingClearLayers where layer.needsDeferredClear {
+            layer.clear()
         }
-        pendingClearImages.removeAll(keepingCapacity: true)
+        pendingClearLayers.removeAll(keepingCapacity: true)
     }
 
     /// Batches applied inside a batch (`Presenter.applying`) neither park

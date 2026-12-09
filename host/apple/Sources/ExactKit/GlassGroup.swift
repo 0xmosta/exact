@@ -419,6 +419,7 @@ extension NodeView {
                 made.contentView.addSubview(material)
             }
             glassSlot = made
+            if textBoxLayer == nil, let ink = textRasterLayer, ink.superlayer === layer { insertBoxSublayer(ink) }
             sizeMaterial() // made during a layout transition, at its shown size
             return made
         }()

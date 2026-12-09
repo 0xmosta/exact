@@ -122,7 +122,7 @@ final class MaterialTableIOSTests: XCTestCase {
         func check(_ phase: String, children: Bool = false) throws {
             p.textRasters.settleVisible([node])
             XCTAssertNotNil(node.textRasterLayer, phase)
-            let box = try XCTUnwrap(node.textView?.layer, phase)
+            let box = try XCTUnwrap(node.textLayer, phase)
             let material = try XCTUnwrap(node.glassSlot ?? node.materialView, phase)
             let layers = try XCTUnwrap(node.layer.sublayers, phase)
             let inkIndex = try XCTUnwrap(layers.firstIndex { $0 === box }, phase)
@@ -173,9 +173,9 @@ final class MaterialTableIOSTests: XCTestCase {
             p.apply(wireBatch([["op": "children", "id": 2, "ids": [3, 4, 5]]]))
             XCTAssertTrue(node.container === node, "\(kind) leaves its children beside the material")
             try check("\(kind), children before ink", children: true)
-            let raster = try XCTUnwrap(node.textView)
+            let raster = try XCTUnwrap(node.textLayer)
             p.apply(wireBatch([["op": "children", "id": 2, "ids": [5, 3, 4]]]))
-            XCTAssertTrue(node.textView === raster, "the second batch places children around mounted ink")
+            XCTAssertTrue(node.textLayer === raster, "the second batch places children around mounted ink")
             try check("\(kind), children placed again", children: true)
             XCTAssertEqual(node.subviews.compactMap { ($0 as? NodeView)?.id }, [5, 3, 4])
         }

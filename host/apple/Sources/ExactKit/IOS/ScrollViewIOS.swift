@@ -860,7 +860,10 @@ extension Presenter {
         for id in ids { views[id]?.settleZoom() }
         for id in materialNodes {
             guard let node = views[id] else { continue }
-            if let material = node.materialView { node.sendSubviewToBack(node.glassSlot ?? material) }
+            if let material = node.materialView {
+                node.sendSubviewToBack(node.glassSlot ?? material)
+                if node.textBoxLayer == nil, let ink = node.textRasterLayer, ink.superlayer === node.layer { node.insertBoxSublayer(ink) }
+            }
         }
         // Every capture is restored before any authored offset lands: a
         // list's scroll outside its mounted rows reports at once, and the

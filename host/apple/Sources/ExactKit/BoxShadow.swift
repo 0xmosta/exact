@@ -797,7 +797,7 @@ extension NodeView {
                 if let sl = symbolLayer {
                     if let box = clipBox { box.layer.addSublayer(sl) } else { insertBoxSublayer(sl) }
                 }
-                if clipBox == nil, let tv = textView, tv.superview === self { insertBoxSublayer(tv.layer) }
+                if clipBox == nil, let tl = textLayer, tl.superlayer === layer { insertBoxSublayer(tl) }
                 applyBoxLayer()
                 presenter?.flats.containerChanged(id)
                 #else
@@ -839,6 +839,13 @@ extension NodeView {
                 }
                 addSubview(box)
                 for child in children { box.addSubview(child) }
+                #if os(iOS) || os(tvOS)
+                if textBoxLayer == nil, let ink = textRasterLayer, ink.superlayer === layer {
+                    let cast = ink.textCast
+                    box.layer.insertSublayer(ink, at: 0)
+                    if let cast { box.layer.insertSublayer(cast, below: ink) }
+                }
+                #endif
             }
             clipBox = box
         } else if !wanted, let box = clipBox {
@@ -856,6 +863,13 @@ extension NodeView {
                     #endif
                     if own { addSubview(child) } else { target.addSubview(child) }
                 }
+                #if os(iOS) || os(tvOS)
+                if textBoxLayer == nil, let ink = textRasterLayer, ink.superlayer === box.layer {
+                    let cast = ink.textCast
+                    insertBoxSublayer(ink)
+                    if let cast { layer.insertSublayer(cast, below: ink) }
+                }
+                #endif
                 box.removeFromSuperview()
             }
             clipBox = nil

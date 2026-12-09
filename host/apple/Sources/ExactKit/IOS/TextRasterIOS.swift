@@ -587,6 +587,20 @@ final class TextRasterizer {
 }
 
 extension NodeView {
+    /// Keep UIKit-owned paragraph coverage (e.g. vibrancy) below authored children and return it.
+    func textViewBelowChildren(in container: UIView) -> UIView? {
+        guard let text = textView else { return nil }
+        if text.superview === container, container.subviews.first !== text {
+            container.sendSubviewToBack(text)
+            if container === self { insertBoxSublayer(text.layer) }
+        }
+        return text
+    }
+    /// Keep bare paragraph ink below authored children after child subviews are placed.
+    func orderBareTextBelowChildren(in container: UIView) {
+        guard textView == nil, let ink = textRasterLayer, ink.superlayer === container.layer else { return }
+        if container === self { insertBoxSublayer(ink) } else { container.layer.insertSublayer(ink, at: 0) }
+    }
     /// Moving an ancestor under a canvas changes how every paragraph beneath it paints.
     static func textRasterAncestryChanged(_ root: UIView) {
         guard hasCanvasOverlays else { return }
@@ -748,7 +762,7 @@ extension NodeView {
             if let held = drawing.liveCoverage {
                 coverage = held
                 reusedCoverage = true
-            } else if let old = textRasterLayer?.delegate as? CoverageImageView,
+            } else if let old = textRasterLayer as? CoverageLayer,
                let held = old.coverage?.reusing(for: drawing) {
                 coverage = held
                 reusedCoverage = true
@@ -777,9 +791,10 @@ extension NodeView {
             drewFallbackText = false
             setNeedsDisplay()
         }
-        if (coverage != nil) != (textRasterLayer?.delegate is CoverageImageView), let old = textRasterLayer {
+        if (coverage != nil) != (textRasterLayer is CoverageLayer), let old = textRasterLayer {
             old.dropTextCast()
-            if let view = old.delegate as? CoverageImageView { view.removeFromSuperview() } else { old.removeFromSuperlayer() }
+            (old as? CoverageLayer)?.clear()
+            old.removeFromSuperlayer()
             textRasterLayer = nil
             if coverage != nil, textBoxLayer != nil, (style["content_transition"]?.string ?? "none") == "none" {
                 removeTextBox()
@@ -787,12 +802,12 @@ extension NodeView {
         }
         let createdInk = textRasterLayer == nil
         let ink: CALayer
-        let imageView: CoverageImageView?
+        let coverageLayer: CoverageLayer?
         if coverage != nil {
-            let view = (textRasterLayer?.delegate as? CoverageImageView) ?? CoverageImageView()
-            imageView = view; ink = view.layer
+            let layer = (textRasterLayer as? CoverageLayer) ?? CoverageLayer()
+            coverageLayer = layer; ink = layer
         } else {
-            imageView = nil; ink = textRasterLayer ?? InkLayer()
+            coverageLayer = nil; ink = textRasterLayer ?? InkLayer()
         }
         hostText(ink)
         // `placeTextRaster` places bare ink and updates the clip for a boxed
@@ -805,15 +820,16 @@ extension NodeView {
             ink.contentsScale = key.scale
             CATransaction.commit()
         }
+        let hadShadow = ink.shadowOpacity != 0
+        let layerShadow = key.spec.hdrShadow == nil ? key.spec.shadow : nil
+        let hasLayerShadow = layerShadow.map(TextEngine.isShadow) == true
         let roll = NumeralRoll.roll(ink, node: self)
         let publishInk = {
-            if let coverage, let imageView {
-                imageView.show(coverage, scale: key.scale)
+            if let coverage, let coverageLayer {
+                coverageLayer.show(coverage, scale: key.scale, painted: hasLayerShadow || self.hasContentTransition)
             } else if case .pixels(let pixels) = result.content { ink.contents = pixels }
         }
         if Presenter.animationMayBeOpen { UIView.performWithoutAnimation(publishInk) } else { publishInk() }
-        let hadShadow = ink.shadowOpacity != 0
-        let layerShadow = key.spec.hdrShadow == nil ? key.spec.shadow : nil
         if hadShadow || layerShadow != nil { TextShadowLayer.apply(layerShadow, to: ink) }
         let hadCast = ink.textCast != nil
         let limit = style["dynamic_range_limit"]?.string
@@ -845,20 +861,20 @@ extension NodeView {
 
     func dropTextRaster() {
         textRasterLayer?.dropTextCast()
-        if let view = textRasterLayer?.delegate as? CoverageImageView { view.removeFromSuperview() }
-        else { textRasterLayer?.removeFromSuperlayer() }
+        (textRasterLayer as? CoverageLayer)?.clear()
+        textRasterLayer?.removeFromSuperlayer()
         textRasterLayer = nil
         removeTextBox()
         specs?.hasNumeralRoll = false; specs?.hasStoredTextHeadroom = false; specs?.paintedNamespace = nil
         textRaster = nil; textRasterKey = nil; textRasterReady = false; textRasterFailed = false; textRasterSpec = nil
     }
 
-    /// Only row recycling keeps the empty UIKit hierarchy; eviction and off-window release still drop it.
+    /// Only row recycling keeps the empty text hierarchy; eviction and off-window release still drop it.
     func parkTextRaster() {
         guard let ink = textRasterLayer else { return dropTextRaster() }
-        let view = ink.delegate as? CoverageImageView
-        let recycledBox = view == nil && ink is InkLayer && textBoxLayer != nil && specs?.rasterView != nil
-        guard view != nil || recycledBox else { return dropTextRaster() }
+        let coverageLayer = ink as? CoverageLayer
+        let recycledBox = coverageLayer == nil && ink is InkLayer && textBoxLayer != nil && specs?.rasterView != nil
+        guard coverageLayer != nil || recycledBox else { return dropTextRaster() }
         let boxNeedsMount = specs?.rasterView != nil
             && specs?.rasterView?.superview !== (clipBox ?? self)
             && specs?.rasterView?.superview !== vibrancyView?.contentView
@@ -879,12 +895,13 @@ extension NodeView {
             ink.applyTextRange(headroom: 0, limit: nil, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
             specs?.hasStoredTextHeadroom = false
         }
-        if let view {
+        if let coverageLayer {
+            if coverageLayer.hasExternalMask { coverageLayer.clearExternalMask() }
             if let presenter, presenter.applying {
-                view.needsDeferredClear = true
-                presenter.pool.notePendingClear(view)
+                coverageLayer.needsDeferredClear = true
+                presenter.pool.notePendingClear(coverageLayer)
             } else {
-                view.clear()
+                coverageLayer.clear()
             }
         } else {
             ink.contents = nil
@@ -898,19 +915,19 @@ extension NodeView {
         if boxFilter != nil || presenter?.boxFilters != nil { presenter?.boxFilters?.changed(self) }
     }
 
-    /// Single-colour pixels can sit directly in this view with one layer for
-    /// the render server to prepare (LLP 1171 D7). Multi-colour pixels, a
-    /// numeral roll, UIKit resize and vibrancy need a text box. Its inner
+    /// Single-colour pixels mount as a bare `CoverageLayer` directly on this view's
+    /// layer with no child `UIView` (LLP 1171 D7, expo/exact#3312). Multi-colour
+    /// pixels, a numeral roll, UIKit resize and vibrancy need a text box. Its inner
     /// layer clips the ink and cast together during a resize.
     func hostText(_ ink: CALayer) {
         // A box made here, a vibrancy view's too, takes its place at once.
         let made = textBoxLayer == nil
-        if made, let view = ink.delegate as? CoverageImageView, (style["content_transition"]?.string ?? "none") == "none" {
+        if made, ink is CoverageLayer, (style["content_transition"]?.string ?? "none") == "none" {
             textRasterLayer = ink
             let host: UIView = clipBox ?? self
-            if view.superview !== host {
-                host.insertSubview(view, at: 0)
-                if host === self { insertBoxSublayer(view.layer) }
+            if ink.superlayer !== host.layer {
+                if host === self { insertBoxSublayer(ink) }
+                else { host.layer.insertSublayer(ink, at: 0) }
                 // A vibrancy view takes the pixels in a box (`promoteTextToBox`), placed below
                 syncVibrancy()
             }
@@ -922,9 +939,7 @@ extension NodeView {
         if made { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if made { CATransaction.commit() } }
         let box = textBoxLayer ?? makeTextBox()
-        if let view = ink.delegate as? CoverageImageView, let lines = textMore.rasterView?.lines {
-            if view.superview !== lines { lines.addSubview(view) }
-        } else if let lines = box.lines, ink.superlayer !== lines { lines.addSublayer(ink) }
+        if let lines = box.lines, ink.superlayer !== lines { lines.addSublayer(ink) }
         textRasterLayer = ink
         if box.superlayer == nil, syncVibrancy() == nil { mountTextBox() }
         placeTextRaster()
@@ -940,12 +955,15 @@ extension NodeView {
         return box
     }
 
-    /// The text's box above the box's border (`applyBoxLayer`), under everything else.
+    /// The text's box or bare ink layer above the box's border (`applyBoxLayer`), under everything else.
     func mountTextBox() {
         let host: UIView = clipBox ?? self
         if let view = specs?.rasterView {
             if view.superview !== host { host.insertSubview(view, at: 0) }
             if host === self { insertBoxSublayer(view.layer) }
+        } else if let ink = textRasterLayer, textBoxLayer == nil {
+            if host === self { insertBoxSublayer(ink) }
+            else if ink.superlayer !== host.layer { host.layer.insertSublayer(ink, at: 0) }
         }
     }
 
@@ -953,7 +971,7 @@ extension NodeView {
     /// place and size they were last placed for. UIKit can animate the box's
     /// position and size, and a vibrancy view can hold it.
     func promoteTextToBox() {
-        guard textBoxLayer == nil, let specs, let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView, view.superview === (clipBox ?? self) else { return }
+        guard textBoxLayer == nil, let specs, let ink = textRasterLayer, ink is CoverageLayer, ink.superlayer === (clipBox ?? self).layer else { return }
         UIView.performWithoutAnimation {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -961,7 +979,7 @@ extension NodeView {
             box.position = specs.placedAt
             box.bounds = CGRect(origin: .zero, size: specs.placedSize)
             box.placeLines(around: specs.rasterReach, paintedFor: specs.paintedSize)
-            specs.rasterView?.lines.addSubview(view)
+            specs.rasterView?.lines.layer.addSublayer(ink)
             ink.frame = specs.inkFrame
             if let cast {
                 ink.superlayer?.insertSublayer(cast, below: ink)
@@ -972,12 +990,12 @@ extension NodeView {
         }
     }
 
-    /// The view the paragraph's pixels show in, among this view's subviews or
-    /// a vibrancy view's: its text box, else its single-colour pixels.
-    var textView: UIView? {
-        if let box = specs?.rasterView { return box }
-        return textRasterLayer?.delegate as? CoverageImageView
-    }
+    /// The view the paragraph's pixels show in when boxed (`TextBoxView`), else nil for a bare `CoverageLayer`.
+    var textView: UIView? { specs?.rasterView }
+
+    /// The top-level layer showing the paragraph's pixels in this view or its clip box:
+    /// its text box layer when boxed, else its bare raster layer.
+    var textLayer: CALayer? { textBoxLayer ?? textRasterLayer }
 
     func removeTextBox() {
         if let view = specs?.rasterView { view.removeFromSuperview() } else { textBoxLayer?.removeFromSuperlayer() }
