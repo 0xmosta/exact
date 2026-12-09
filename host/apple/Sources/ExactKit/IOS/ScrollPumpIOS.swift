@@ -433,6 +433,11 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         syncScreenRefreshInterval()
         presenter?.leaves?.dragBegan()
     }
+    /// Scroll timing in `clock()` units for display-link fill landing alignment.
+    var lastScrollTime: TimeInterval { lastScroll }
+    var currentTime: TimeInterval { clock() }
+    var currentFrameDuration: TimeInterval { max(1.0 / 240.0, min(1.0 / 30.0, refreshInterval)) }
+    var isUserScrolling: Bool { scrollerMoves }
     package var isScrollingMotion: Bool { anyScroller(\.isScrollingMotion) }
     private var scrollerMoves: Bool { anyScroller(\.scrollsItself) }
     /// Whether `test` holds for a scroller a finger dragged or one of the presenter's, in a window: one that left
@@ -469,6 +474,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         // Dropping while another scroller still moves loses nothing: that scroller reports its own end,
         // and a resting finger on a collection-owned list ends through `NodeView.endScroll()`.
         guard !scrollerMoves else { return }
+        presenter?.session?.flushDeferredFillLanding()
         presenter?.leaves?.scrollEnded()
     }
     /// Once scrolling has been still for `restDelay` after a scroll or a

@@ -934,7 +934,7 @@ package final class Presenter {
         var contextReferencesChanged = false
         var ariaProps: [UInt32] = []
         var ariaVisibilityChanged = false
-        var createdIDs = Set<UInt32>()
+        var createdIDs = Set<UInt32>(), deferredDetaches = DeferredDetaches()
         if let stage { revealing = nil; views.merge(stage.made) { _, made in made }; publish(stage) }
         // An op inside an animation UIKit has open only if its view showed in the last frame (`moveOrPlace`).
         func applyOp(_ op: borrowing BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
@@ -1062,7 +1062,7 @@ package final class Presenter {
                 views[id]?.applyColumns(op.payload)
             case .table: tableGrid.apply(id, op.payload)
             case .destroy:
-                destroyOne(id, stage: stage, contextReferencesChanged: &contextReferencesChanged)
+                destroyOne(id, stage: stage, contextReferencesChanged: &contextReferencesChanged, deferredDetaches: &deferredDetaches)
             case .roots:
                 chrome.place(roots: op.ids)
                 root.subviews.forEach { $0.removeFromSuperview() }
@@ -1113,7 +1113,7 @@ package final class Presenter {
                 if kind == .create || kind == .frame || kind == .content { moved = true }
                 if !beganGeometry && (kind == .frame || kind == .content) {
                     beganGeometry = true
-                    if let first = root.subviews.first as? NodeView {
+                    if let first = root.subviews.first as? NodeView, !deferredDetaches.contains(first) {
                         for j in batch.ops.indices where batch.ops[j].op == .frame && batch.ops[j].id == first.id {
                             ApplyProfile.time("geom.first") { applyGeometry(batch.ops[j]) }
                         }
@@ -1127,10 +1127,11 @@ package final class Presenter {
                 }
                 if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(batch.ops[i], kind, id) } } else { applyOp(batch.ops[i], kind, id) }
             }
+            if !deferredDetaches.isEmpty { ApplyProfile.time("op.destroy") { deferredDetaches.flush() } }
         }
         if rowsOnly && !animating { Presenter.withoutAnimation(runOps) } else { runOps() }
         if let stage {
-            retirePlainDescendants(stage, contextReferencesChanged: &contextReferencesChanged)
+            retirePlainDescendants(stage, contextReferencesChanged: &contextReferencesChanged, deferredDetaches: &deferredDetaches)
             for top in stage.tops.keys { if let v = views[top] { v.releaseOffstage(); placedAnew.append(top) } }
         }
         pool.hideNewlyParked(); for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }

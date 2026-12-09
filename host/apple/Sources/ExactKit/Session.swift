@@ -651,7 +651,7 @@ public final class ExactSession {
         // Re-entry: the running loop lands every slice published meanwhile before its limit, and what comes after
         // lands in a turn of its own (`claimDrain`, below)
         guard !landing else { return false }
-        landing = true
+        cancelDeferredFillLanding(); landing = true
         // A slice, tick or reply the owner published is no part of the covers correction that lands it
         let cause = coversCause; coversCause = nil; defer { coversCause = cause }
         // A reply the slices released (`afterFill`) may have left a deadline
@@ -1491,7 +1491,7 @@ public final class ExactSession {
         colorObserver.map(NotificationCenter.default.removeObserver)
         #endif
         endModuleEvents()
-        cancelStage(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
+        cancelStage(); cancelDeferredFillLanding(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments(); rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
         textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
         if settleStore { app.sessionBootSettled() }

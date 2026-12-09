@@ -268,14 +268,15 @@ extension Presenter {
 
     /// Retires the plain descendants that `prepareRetireScan` pulled out of
     /// `reveal.ops`, falling back to `destroyOne` if any top or descendant changed.
-    func retirePlainDescendants(_ plan: StagePlan, contextReferencesChanged: inout Bool) {
+    func retirePlainDescendants(_ plan: StagePlan, contextReferencesChanged: inout Bool, deferredDetaches: inout DeferredDetaches) {
         guard !plan.retiredPlain.isEmpty else { return }
         let intact = plan.retiredTops.values.allSatisfy({ teardown.holds($0) }) && plan.retiredPlain.allSatisfy { c in
             guard let v = views[c.id], ObjectIdentifier(v) == c.view else { return false }
             return v.superview.map(ObjectIdentifier.init) == c.superview
         }
         guard intact else {
-            for c in plan.retiredPlain { destroyOne(c.id, stage: plan, contextReferencesChanged: &contextReferencesChanged) }
+            for c in plan.retiredPlain { destroyOne(c.id, stage: plan, contextReferencesChanged: &contextReferencesChanged, deferredDetaches: &deferredDetaches) }
+            if !deferredDetaches.isEmpty { deferredDetaches.flush() }
             return
         }
         let hasAutofocus = !autofocusProcessed.isEmpty
@@ -320,7 +321,7 @@ extension Presenter {
         if hoverTrack.point != nil { scheduleHoverReconcile() }
     }
 
-    func destroyOne(_ id: UInt32, stage: StagePlan?, contextReferencesChanged: inout Bool) {
+    func destroyOne(_ id: UInt32, stage: StagePlan?, contextReferencesChanged: inout Bool, deferredDetaches: inout DeferredDetaches) {
         #if os(iOS)
         if let src = views[id] ?? leaving[id]?.view, src.props["contextPopover"] != nil || src.hasInlineContextPopover { contextReferencesChanged = true }
         #endif
@@ -347,7 +348,7 @@ extension Presenter {
         }
         guard let gone else { return }
         if underRetired { teardown.forgetAsRemoved(gone) }
-        if !retained, !(stage.map { retire(gone, $0) } ?? false) { gone.removeFromSuperview() }
+        if !retained, !(stage.map { retire(gone, $0) } ?? false) { deferredDetaches.record(gone) }
     }
 
     /// The reveal: prepared views join the committed tree, text and scroller
