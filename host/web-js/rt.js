@@ -12,7 +12,19 @@ export { canvasColor } from './said.js';
 export { syncThemeColor } from './theme-color.js';
 import { rt as Link } from './rt-link.js';
 import { revealRow } from './served-keys.js';
-export { resolveShortcuts, formatShortcut as x_formatShortcut } from "./navigation.js";
+import { resolveShortcuts, formatShortcut as x_formatShortcut } from './navigation.js';
+export { resolveShortcuts, x_formatShortcut };
+/** Resolve `aria-keyshortcuts` for the DOM; during server render, stash portable `Mod` chords on
+ * `data-exact-keyshortcuts` so `capture.js` resolves them for the reader's keyboard before the runtime loads. */
+export function shortcutProp(e, raw) {
+  const resolved = resolveShortcuts(raw);
+  if (globalThis.__exactRender && resolved == null && typeof raw === 'string' && /(?:^|[+\s\u0085])Mod(?=$|[+\s\u0085])/.test(raw)) {
+    e.setAttribute('data-exact-keyshortcuts', raw);
+  } else if (e.hasAttribute('data-exact-keyshortcuts')) {
+    e.removeAttribute('data-exact-keyshortcuts');
+  }
+  return resolved;
+}
 export { liveTime } from './live-time.js';
 import { liveById, installClipPrecedence } from './navigation.js';
 // synced animations (LLP 1055.002, emit.rs `clocks`)

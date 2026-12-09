@@ -62,7 +62,7 @@ function captureLink(event) {
       event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
       link.hasAttribute('download') || link.target && link.target !== '_self') return;
   const url = linkDestination(link, navigation.entry?.url);
-  if (url.origin !== location.origin || !routeMatches(url.pathname + url.search)) return;
+  if (!url || url.origin !== location.origin || !routeMatches(url.pathname + url.search)) return;
   // `url` names the link as clicked; `at` is the router's spelling of it, which a stored visit keeps.
   const press = pressedLink = { event, from: last?.top, url: url.pathname + url.search + url.hash, at: canonicalOf(url.pathname + url.search) };
   setTimeout(() => { if (pressedLink === press) pressedLink = null; }, 0);

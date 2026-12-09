@@ -163,7 +163,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
       || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) event.stopPropagation(); return; }
     const shown = navigation.entry?.url ?? location.pathname + location.search;
-    const url = linkDestination(a, shown), to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
+    const url = linkDestination(a, shown);
+    if (!url) return;
+    const to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
     // (A JS-target page with no GPU surface writes nothing in: its route table is its own.)
     const { wasm, writeIn = () => 0, navigate, go } = globalThis.exact;
     if (url.origin !== location.origin || wasm.exact_route_match(writeIn(to)) !== 1) return;

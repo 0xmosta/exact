@@ -1361,9 +1361,9 @@ pub(crate) fn props_of_with_protocol(
         let need: &[&str] = match out.get("target").map(String::as_str) {
             Some(t) if t.eq_ignore_ascii_case("_blank") => &["noopener"],
             Some(_) => &[],
-            None if out
-                .get("href")
-                .is_some_and(|h| super::document::leaves_app_for(h, protocol)) =>
+            None if out.get("href").is_some_and(|h| {
+                super::document::leaves_app_for(&super::document::mounted_href(h), protocol)
+            }) =>
             {
                 out.insert("target".into(), "_blank".into());
                 &["external", "noopener"]

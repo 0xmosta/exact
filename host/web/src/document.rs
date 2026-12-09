@@ -38,8 +38,10 @@ pub use assets::{rewrite_media_asset, NodeTables};
 #[path = "document_url.rs"]
 mod document_url;
 use document_url::anchor_href;
+pub(crate) use document_url::mounted_href;
 pub use document_url::{
-    frame_app_source, frame_navigable, leaves_app_for, navigable, scheme_dependent_href,
+    base_dependent_href, frame_app_source, frame_navigable, leaves_app_for, navigable,
+    scheme_dependent_href,
 };
 
 #[path = "document_bars.rs"]
@@ -944,7 +946,11 @@ impl<S: Source> Walk<'_, '_, S> {
         for (name, value) in &props {
             match name.as_str() {
                 "decoding" if element == "img" => {}
-                "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
+                "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {
+                    if self.js_target || self.tables.is_some() {
+                        attrs.push(("data-exact-keyshortcuts".into(), Some(value.clone())));
+                    }
+                }
                 "data-listitemkey" => attrs.push(self.keys.attr(id, &self.anchors, node, value)?),
                 // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
                 // focuses the served field at load, and a false one is kept for the agent's tree.
@@ -1369,30 +1375,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 return Err(refuse("a Markdown link inside a link".into()));
             }
             let hang = piece.flags & 32 != 0;
-            let mut style = String::new();
-            if piece.scale != "1" {
-                style.push_str(&format!("font-size:{}em;", piece.scale));
-            }
-            if piece.weight != "0" {
-                style.push_str(&format!("font-weight:{};", piece.weight));
-            }
-            if piece.flags & 1 != 0 {
-                style.push_str("font-style:italic;");
-            }
-            if piece.flags & 2 != 0 {
-                style.push_str("font-family:ui-monospace, monospace;");
-            }
-            if piece.flags & 4 != 0 {
-                style.push_str("text-decoration:line-through;");
-            }
-            if piece.flags & 16 != 0 {
-                style.push_str("opacity:0.62;");
-            }
-            if hang {
-                style.push_str(
-                    "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;",
-                );
-            }
+            let style = piece.style(hang);
             let element = if link { "a" } else { "span" };
             let mut attrs = Vec::new();
             if let Some(kind) = &piece.atom {
@@ -1404,7 +1387,10 @@ impl<S: Source> Walk<'_, '_, S> {
             if link {
                 anchor_href(&mut attrs, &piece.href, &self.location);
                 // It leaves the app, as natively: renderMarkup's rule (navigation.js).
-                if document_url::leaves_app_for(&piece.href, self.protocol) {
+                if document_url::leaves_app_for(
+                    &document_url::mounted_href(&piece.href),
+                    self.protocol,
+                ) {
                     attrs.push(("target".to_owned(), Some("_blank".to_owned())));
                     attrs.push(("rel".to_owned(), Some("external noopener".to_owned())));
                 }

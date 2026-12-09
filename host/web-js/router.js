@@ -453,7 +453,9 @@ export function router(slot, history) {
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) ev.stopPropagation(); return; }
     const r = RouterSlot.n?.v, shown = r && isValid(r) ? top_(r) : null;
     if (!shown) return;
-    const url = linkDestination(a, shown[2]), to = url.pathname + url.search, m = matchRoute(canonical(to));
+    const url = linkDestination(a, shown[2]);
+    if (!url) return;
+    const to = url.pathname + url.search, m = matchRoute(canonical(to));
     const here = canonical(stripShareIdParam(to)) === shown?.[2];
     if (url.origin !== location.origin || !m || Routes[m[0]].notfound) return;
     ev.preventDefault();

@@ -103,11 +103,11 @@ pub(crate) fn role_fallback(
 }
 
 /// Whether the node binds `href`, `rel` or `target` to other than a literal, or
-/// has a literal slashless `http:`/`https:` `href` with no literal `target`
-/// (whose `target`/`rel` depend on the served page's protocol).
+/// has a literal `href` with no literal `target` whose external classification
+/// depends on the served page's protocol or non-root `host.web.base`.
 fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let mut has_target = false;
-    let mut scheme_dependent = false;
+    let mut dynamic_target = false;
     for b in node.bindings.iter().map(|b| plan.binding(b)) {
         if b.kind != BindingKind::Prop
             || ![PropId::Href, PropId::Rel, PropId::Target]
@@ -120,14 +120,15 @@ fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
             None => return true,
             Some(v) if b.id == PropId::Target as u16 => has_target = v.as_str().is_some(),
             Some(v) if b.id == PropId::Href as u16 => {
-                scheme_dependent = v
-                    .as_str()
-                    .is_some_and(exact_web::document::scheme_dependent_href);
+                dynamic_target = v.as_str().is_some_and(|href| {
+                    exact_web::document::scheme_dependent_href(href)
+                        || exact_web::document::base_dependent_href(href)
+                });
             }
             Some(_) => {}
         }
     }
-    scheme_dependent && !has_target
+    dynamic_target && !has_target
 }
 
 /// Whether the view has an iframe, whose guest origin, sources and app files
@@ -429,13 +430,17 @@ mod tests {
         for view in [
             "      link href=\"http:docs.example/help\"\n        text \"Go\"\n",
             "      link href=\"https:/docs.example/help\"\n        text \"Go\"\n",
+            "      link href=\"/\\\\docs.example/guide\"\n        text \"Go\"\n",
+            "      link href=\"\\\\\\\\example.invalid\\\\guide\"\n        text \"Go\"\n",
         ] {
             assert!(emitted(view).contains("from\"./links.js\";"), "{view}");
         }
         for view in [
             "      link href=\"https://example.invalid/\"\n        text \"Go\"\n",
+            "      link href=\"//example.invalid/guide\"\n        text \"Go\"\n",
             "      link href=\"https:#help\"\n        text \"Go\"\n",
             "      link href=\"http:docs.example/help\" target=\"_self\"\n        text \"Go\"\n",
+            "      link href=\"/\\\\docs.example/guide\" target=\"_self\"\n        text \"Go\"\n",
         ] {
             assert!(!emitted(view).contains("links.js"), "{view}");
         }

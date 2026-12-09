@@ -79,8 +79,12 @@ export function pageHref(href, path, origin) {
 
 export function linkDestination(link, shown) {
   const href = cleanURL(pageAuthoredHref(link) ?? "");
-  return new URL(shown?.startsWith("/") && location.origin !== "null" && pageReference(href)
-    ? pageHref(href, shown.split("#")[0], location.origin) : link.href, location.href);
+  try {
+    return new URL(shown?.startsWith("/") && location.origin !== "null" && pageReference(href)
+      ? pageHref(href, shown.split("#")[0], location.origin) : link.href, location.href);
+  } catch {
+    return null;
+  }
 }
 
 function setHref(el, href) {
@@ -138,15 +142,18 @@ export function writeLinkHref(el, authored, written = authored) {
     const { pathname, origin } = location;
     written = pathname.startsWith("/") && origin !== "null" ? pageHref(href, webPathQuery(location), origin) : authored;
     watchPageHrefs();
-  } else if (el.hasAttribute(HREF)) {
-    el.removeAttribute(HREF);
+  } else {
+    if (el.hasAttribute(HREF)) el.removeAttribute(HREF);
+    if (written != null && /^https?:(?![/\\]{2})/i.test(href) && globalThis.document?.baseURI && !navigableURL(written)) {
+      written = null;
+    }
   }
   setHref(el, written);
 }
-/** A different HTTP(S) scheme also turns a slashless path into an authority. */
+/** A different or unknown HTTP(S) scheme also turns a slashless path into an authority. */
 export function leavesApp(href, protocol = globalThis.location?.protocol) {
   const [, scheme, rest] = /^(https?:)?([\s\S]*)$/i.exec(cleanURL(href ?? ""));
-  return /^[/\\]{2}/.test(rest) || !!(scheme && protocol && scheme.toLowerCase() !== protocol && /^[/\\]*[^/\\?#]/.test(rest));
+  return /^[/\\]{2}/.test(rest) || !!(scheme && (!protocol || scheme.toLowerCase() !== protocol.toLowerCase()) && /^[/\\]*[^/\\?#]/.test(rest));
 }
 
 // Use the browser URL parser to normalize schemes, including hidden whitespace, for every navigable URL.

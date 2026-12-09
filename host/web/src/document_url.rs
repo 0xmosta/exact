@@ -92,8 +92,8 @@ pub(super) fn parsed(href: &str) -> std::borrow::Cow<'_, str> {
 
 /// Whether `href` leaves the app on a page served under `protocol` (`"http:"`
 /// or `"https:"`, or `None` when unknown): a network-path or `http(s)://` URL,
-/// or a slashless `http(s):` URL whose scheme differs from `protocol`
-/// (`urls.js` `leavesApp`).
+/// or a slashless `http(s):` URL with a path or host whose scheme is not known
+/// to match `protocol` (`urls.js` `leavesApp`).
 pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
     let url = parsed(href);
     let (scheme, rest) = if url
@@ -116,10 +116,10 @@ pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
     if two_slashes {
         return true;
     }
-    let Some((scheme, protocol)) = scheme.zip(protocol) else {
+    let Some(scheme) = scheme else {
         return false;
     };
-    if scheme.eq_ignore_ascii_case(protocol) {
+    if protocol.is_some_and(|protocol| scheme.eq_ignore_ascii_case(protocol)) {
         return false;
     }
     let after = rest.trim_start_matches(['/', '\\']);
@@ -129,6 +129,18 @@ pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
 /// Whether `href`'s [`leaves_app_for`] result differs between `http:` and `https:`.
 pub fn scheme_dependent_href(href: &str) -> bool {
     leaves_app_for(href, Some("http:")) != leaves_app_for(href, Some("https:"))
+}
+
+/// Whether `href`'s written destination changes its [`leaves_app_for`] classification
+/// under a non-root `host.web.base`: a leading pair of slashes containing a backslash
+/// (`/\`, `\/`, `\\`), which `urls.js` `mountedHref` mounts as an app path under `/sub/`.
+pub fn base_dependent_href(href: &str) -> bool {
+    let url = parsed(href);
+    let bytes = url.as_bytes();
+    bytes.len() >= 2
+        && matches!(bytes[0], b'/' | b'\\')
+        && matches!(bytes[1], b'/' | b'\\')
+        && (bytes[0] == b'\\' || bytes[1] == b'\\')
 }
 
 /// The normalized HTTP(S) protocol of an origin URL or protocol string (`"http:"` or `"https:"`).
@@ -359,14 +371,23 @@ mod tests {
             assert!(!leaves_app_for(href, Some("https:")), "{href}");
         }
         assert!(leaves_app_for("HTTP:docs.example/help", Some("https:")));
+        assert!(leaves_app_for("HTTP:docs.example/help", None));
         assert!(!leaves_app_for("HTTP:docs.example/help", Some("http:")));
         assert!(leaves_app_for("https:/docs.example/help", Some("http:")));
+        assert!(leaves_app_for("https:/docs.example/help", None));
         assert!(!leaves_app_for("https:/docs.example/help", Some("https:")));
         assert!(!leaves_app_for("https:#help", Some("http:")));
+        assert!(!leaves_app_for("https:#help", None));
+        assert!(!leaves_app_for("http:?tab=b", None));
         assert!(scheme_dependent_href("http:docs.example/help"));
         assert!(scheme_dependent_href("https:/docs.example/help"));
         assert!(!scheme_dependent_href("https:#help"));
         assert!(!scheme_dependent_href("https://example.invalid/"));
+        assert!(base_dependent_href("/\\docs.example/guide"));
+        assert!(base_dependent_href(" \\\\example.invalid\\guide "));
+        assert!(base_dependent_href("\\/docs.example/guide"));
+        assert!(!base_dependent_href("//docs.example/guide"));
+        assert!(!base_dependent_href("/about"));
         assert_eq!(
             origin_protocol(Some("https://site.invalid")),
             Some("https:")

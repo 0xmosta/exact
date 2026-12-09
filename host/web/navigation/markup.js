@@ -26,7 +26,7 @@ export function renderMarkup(el, json, adopting = false) {
     for (const link of el.querySelectorAll("a[href]")) {
       const href = authoredHref(link);
       writeLinkHref(link, href);
-      linkTarget(link, href);
+      linkTarget(link, link.hasAttribute("href") ? authoredHref(link) : null);
     }
     return false;
   }
