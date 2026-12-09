@@ -801,6 +801,20 @@ for (const target of ['js', 'wasm']) {
       // Session reset clears anyInput and touch emulation back to desktop defaults.
       await session.carrier.reset({ session: true });
       expect(await readAny()).toBe('fine|hover');
+
+      // Post-apply tag read failure rolls back both page state (via rollback: true) and browser emulations.
+      const beforeTagFail = await observe(session);
+      await session.carrier.evaluate(() => {
+        const orig = exact.agentSettled;
+        exact.agentSettled = async req => {
+          if (req.op === 'tags') { exact.agentSettled = orig; return { error: 'injected post-prefer tags failure' }; }
+          return orig(req);
+        };
+      });
+      const tagErr = await session.prefer({ 'prefers-color-scheme': 'dark', pointer: 'coarse', hover: 'none', online: 'false', 'root-font-size': '22', mode: 'density=compact' }).then(() => null, e => e);
+      expect(tagErr?.message).toContain('injected post-prefer tags failure');
+      expect(tagErr?.message).not.toContain('prefer applied');
+      expect(await observe(session)).toEqual(beforeTagFail);
     } finally { await session.close(); }
   }, 240_000);
 }

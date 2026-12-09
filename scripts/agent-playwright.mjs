@@ -33,7 +33,7 @@ const FIREFOX_PREFS = {
 
 const systemLibraries = message => [...new Set([...message.matchAll(/\b(lib[\w.+-]+\.so(?:\.\d+)*)/g)].map(m => m[1]))];
 
-export async function preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode = {} }) {
+export async function preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode = {}, tag = null }) {
   if (Object.hasOwn(pageFacts, 'safe-area')) throw new Error(`prefer safe-area: ${name} uses the device's insets; choose Chromium to set them`);
   const unsupported = Object.entries(media).find(([key, value]) => key === 'display-mode' || key === 'pointer' || key === 'hover' || key === 'any-pointer' || key === 'any-hover' || (key === 'prefers-reduced-transparency' && value !== 'no-preference') || (key === 'prefers-contrast' && !['more', 'no-preference'].includes(value)));
   if (unsupported) throw new Error(`${name} prefer cannot emulate ${unsupported[0]} ${unsupported[1]} through Playwright`);
@@ -48,20 +48,33 @@ export async function preferPlaywright({ name, emulated, page, frame, ask, media
     Object.assign(emulated, target);
     await frame();
   };
-  let pageReply = null;
+  let pageReply = null, pageCommitted = false;
   try {
     await apply({ ...emulated, ...media });
     // @ref LLP 1121 D13 — the page's own `setMode`s, as the Chrome carrier sends them
     pageReply = Object.keys(pageFacts).length || hasMode ? await ask({ op: 'prefer', ...(Object.keys(pageFacts).length ? { page: pageFacts } : {}), ...(hasMode ? { mode } : {}) }) : null;
     if (pageReply?.error) throw new Error(pageReply.error);
+    if (pageReply) pageCommitted = true;
+    return await finishWebPrefer(pageReply, frame, () => page.evaluate(() => Object.fromEntries(Object.entries({ 'prefers-reduced-motion': ['reduce', 'no-preference'], 'prefers-reduced-transparency': ['reduce', 'no-preference'], 'prefers-contrast': ['more', 'less', 'custom', 'no-preference'], 'prefers-color-scheme': ['dark', 'light'] }).map(([k, vs]) => [k, vs.find(v => matchMedia(`(${k}: ${v})`).matches) ?? vs.at(-1)]))), pageReply ? { page: pageReply.page, ...(hasMode ? { mode: pageReply.mode } : {}) } : {}, tag);
   } catch (error) {
+    const rollbackErrors = [];
+    if (pageCommitted) {
+      try {
+        const back = await ask({ op: 'prefer', rollback: true });
+        if (back?.error) rollbackErrors.push(back.error);
+      } catch (re) {
+        rollbackErrors.push(re?.message ?? String(re));
+      }
+    }
     if (mediaApplied) {
       try { await apply(before, true); }
-      catch (re) { throw new Error(`${error.message} (rollback failed: ${re?.message ?? re})`, { cause: error }); }
+      catch (re) { rollbackErrors.push(re?.message ?? String(re)); }
+    }
+    if (rollbackErrors.length) {
+      throw new Error(`${error.message} (rollback failed: ${[...new Set(rollbackErrors)].join('; ')})`, { cause: error });
     }
     throw error;
   }
-  return finishWebPrefer(pageReply, frame, () => page.evaluate(() => Object.fromEntries(Object.entries({ 'prefers-reduced-motion': ['reduce', 'no-preference'], 'prefers-reduced-transparency': ['reduce', 'no-preference'], 'prefers-contrast': ['more', 'less', 'custom', 'no-preference'], 'prefers-color-scheme': ['dark', 'light'] }).map(([k, vs]) => [k, vs.find(v => matchMedia(`(${k}: ${v})`).matches) ?? vs.at(-1)]))), pageReply ? { page: pageReply.page, ...(hasMode ? { mode: pageReply.mode } : {}) } : {});
 }
 
 function unavailable(name, error) {
@@ -533,7 +546,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
       },
       ask,
       async reveal(id) { const r = await ask({ op: 'reveal', id }); if (r.scrolled) await frame(); return r; },
-      prefer(media, pageFacts, fold = {}, mode = {}) { return preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode }); },
+      prefer(media, pageFacts, fold = {}, mode = {}, tag = null) { return preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode, tag }); },
       async input(id, kind, opts) {
         if (kind === 'history') { const reply = await ask({ op: 'tap', id, history: opts.history }); if (reply.error) throw new Error(reply.error); await frame(); return reply; }
         // @ref LLP 1098 D10 — the handler the browser would call, through the media glue's `act`, as the

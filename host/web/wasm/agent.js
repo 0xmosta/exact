@@ -648,6 +648,13 @@ function agentReply(request) {
             error: "prefer mode: an axis or value holds no `,` or `=`"
           });
         }
+        if (request.rollback === true) {
+          const undo = agentNow._preferRollback;
+          agentNow._preferRollback = null;
+          const back = undo ? undo() : "";
+          return finish(back ? { error: back.replace(/^ \(rollback failed: |\)$/g, "") } : { ok: true });
+        }
+        agentNow._preferRollback = null;
         const pins = Object.entries(request.mode ?? {}).map(([a, v]) => `${a}=${v}`).join(","), checked = request.mode ? JSON.parse(readOut(host.wasm.exact_set_mode(writeIn(`?${pins}`)))) : null;
         if (checked?.error) {
           return finish({ error: `prefer mode: ${checked.error}` });
@@ -710,8 +717,10 @@ function agentReply(request) {
           }
           let reply;
           try { reply = tagged(out); } catch (e) { tagThrew = true; throw e; }
+          agentNow._preferRollback = rollback;
           return finish(reply, false);
         } catch (e) {
+          agentNow._preferRollback = null;
           // A check refuses before any change (no `prep`); a step that throws is answered as `agentReply` answers one.
           const back = prep ? rollback() : "";
           return finish({ error: prep ? `${String(e)}${back}` : e.message, ...e?.malformed === true ? { malformed: true } : {} }, !tagThrew);

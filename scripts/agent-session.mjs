@@ -863,18 +863,11 @@ export async function open({
     async prefer(facts) {
       if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
       const { media, page, fold, mode, midi, extension } = preferGroups(facts);
-      // The midi and extension groups are the runner's (LLP 1125 §4, LLP 1124 D7), each asked on its own; alone, its
-      // reply is the answer.
-      const replies = {};
-      for (const [k, g] of [
-        ['midi', { midi }],
-        ['extension', extension],
-      ])
-        if (Object.values(g).some(v => Object.keys(v).length)) replies[k] = await s.op({ op: 'prefer', ...g });
-      if (Object.keys(replies).length && ![media, page, fold, mode].some(g => Object.keys(g).length))
-        return replies.extension ?? replies.midi;
+      // The midi and extension groups are the runner's (LLP 1125 §4, LLP 1124 D7), each asked on its own.
+      if (Object.keys(midi).length) return s.op({ op: 'prefer', midi });
+      if (extension.extension || extension.permission) return s.op({ op: 'prefer', ...extension });
       if (Object.hasOwn(page, 'safe-area') && host !== 'web') throw new Error(`prefer safe-area: the ${host} host uses the device's insets; choose web with Chromium to set them`);
-      if (carrier.prefer) return s.tagged(await carrier.prefer(media, page, fold, mode));
+      if (carrier.prefer) return s.tagged(await carrier.prefer(media, page, fold, mode, r => s.tagged(r)));
       return s.op(preferOp(media, page, fold, mode));
     },
     /** Pixels as PNG (second argument true includes the native window), or a canvas carry with `(path, target,

@@ -144,7 +144,7 @@ const PASSIVE = new Set(['tree', 'layout', 'logs', 'perf', 'state', 'tags']);
  * storage and journal; it answers only the reads in PASSIVE, waits for no work and presents nothing. */
 export function install(exact, { passive = false } = {}) {
   const views = exact.views, id = exact.viewId, preferTagged = new WeakSet();
-  let page;
+  let page, lastPreferRollback = null;
   const ownPage = () => page ??= (f => ({ prefer: p => { f.prefer(p); return f.read(); }, read: () => f.read() }))(pageReporter(!passive));
   if (!passive) {
     globalThis.__exactSourceTypes = sourceTypes;
@@ -869,6 +869,13 @@ export function install(exact, { passive = false } = {}) {
           preferTagged.add(out);
           return out;
         };
+        if (req.rollback === true) {
+          const undo = lastPreferRollback;
+          lastPreferRollback = null;
+          const back = undo ? undo() : '';
+          return finish(back ? { error: back.replace(/^ \(rollback failed: |\)$/g, '') } : { ok: true });
+        }
+        lastPreferRollback = null;
         const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`);
         if (why) return finish({ error: `prefer mode: ${why}` });
         const pageApi = exact.page ?? ownPage();
@@ -911,6 +918,7 @@ export function install(exact, { passive = false } = {}) {
           if (restoring) return failed;
           let replyTags;
           try { replyTags = tags(); } catch (e) { tagThrew = true; throw e; }
+          lastPreferRollback = () => apply(modesChanged ? prep.before : { ...prep.before, pins: null }, true);
           return finish({ ...replyTags, page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }, false);
         };
         // @ref LLP 1121 D13 — every group checked before any fact is set, mode set after the rest
@@ -920,6 +928,7 @@ export function install(exact, { passive = false } = {}) {
           prep.before.pins = beforeModes ? pins.filter(([a]) => Object.hasOwn(beforeModes, a)).map(([a]) => [a, beforeModes[a]]) : null;
           return apply({ page: req.page ?? {}, display: prep.display, anyInput: prep.anyInput, pins: pins.length ? pins : null });
         } catch (e) {
+          lastPreferRollback = null;
           const back = prep ? apply(modesChanged ? prep.before : { ...prep.before, pins: null }, true) : '';
           return finish({ error: `${e?.message ?? String(e)}${back}`, ...(e?.malformed === true ? { malformed: true } : {}) }, !tagThrew);
         }

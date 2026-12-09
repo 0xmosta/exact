@@ -904,8 +904,8 @@ export async function attachWebTarget({
         return r;
       },
       // the browser's emulation through CDP, the glue's substitute where it offers none (agent-prefer.mjs)
-      prefer(media, page, fold, mode) {
-        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale });
+      prefer(media, page, fold, mode, tag = null) {
+        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale, tag });
       },
       // A click with modifiers named holds them as a keyboard does (`heldForClick`; Charlie, 2026-10-07).
       input(id, kind, opts) {
