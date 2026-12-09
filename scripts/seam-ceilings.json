@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 561,
+      "ceiling": 557,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -437,6 +437,8 @@
         "host/apple/Sources/ExactKit/Mac/NativeButtonsMac.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/NativeFieldsMac.swift: ((controlView as? NSTextField)?.delegate as? NodeView",
         "host/apple/Sources/ExactKit/Mac/NativeFieldsMac.swift: (controlView as? NSTextField)?.delegate as? NodeView",
+        "host/apple/Sources/ExactKit/Mac/NativeFieldsMac.swift: delegate as? NodeView",
+        "host/apple/Sources/ExactKit/Mac/NativeFieldsMac.swift: owner as? NodeView",
         "host/apple/Sources/ExactKit/Mac/NodeColorMac.swift: (view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/NodeColorMac.swift: at as? NodeView",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: ($0 as? NodeView",
@@ -472,13 +474,7 @@
         "host/apple/Sources/ExactKit/Mac/TableInkMac.swift: for child in (view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/TableInkMac.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/TableInkMac.swift: view as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: (delegate as? NSTextField)?.delegate as? NodeView",
         "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: delegate as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: delegate as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: delegate as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: field.delegate as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: field.delegate as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/TextAreaMac.swift: owner as? NodeView",
         "host/apple/Sources/ExactKit/Mac/TextCursorMac.swift: parent as? NodeView",
         "host/apple/Sources/ExactKit/Mac/TextSelectionMac.swift: (window?.firstResponder ?? presenter?.focusResponder) as? NodeView",
         "host/apple/Sources/ExactKit/Mac/TextSelectionMac.swift: view as? NodeView",
