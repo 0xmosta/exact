@@ -51,7 +51,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     expect(trail.separators.length).toBeGreaterThan(1);
   }));
 
-  for (const width of [1440, 390]) test(`at ${width}px a lone Previous or Next card has the width and column it has in a pair`, () => withPage({ viewport: { width, height: 900 } }, async page => {
+  for (const [width, pairSideBySide] of [[1440, true], [390, false]]) test(`at ${width}px a lone Previous or Next card has the width and column it has in a pair`, () => withPage({ viewport: { width, height: 900 } }, async page => {
     const cards = async path => {
       await visit(page, path);
       return page.evaluate(() => {
@@ -64,6 +64,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
       });
     };
     const pair = await cards('/reference/contract-grammar');
+    expect(pair['page-next'].left > 0).toBe(pairSideBySide);
     expect([await cards('/learn/contract-for-humans'), await cards('/agents')]).toEqual([{ 'page-next': pair['page-next'] }, { 'page-previous': pair['page-previous'] }]);
   }));
 
