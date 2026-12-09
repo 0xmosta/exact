@@ -28,9 +28,12 @@ pub fn has_solving_host(reach: u16) -> bool {
 
 /// Whether `manifest_dir` (and `profile`) includes a host outside [`MODULE_PLATFORMS`] (terminal or watchOS).
 pub fn has_other_platform(manifest_dir: &Path, profile: Profile, has_watch: bool) -> bool {
-    matches!(profile, Profile::Terminal | Profile::Watch)
-        || has_watch
-        || manifest_dir.join("terminal.contract").is_file()
+    if matches!(profile, Profile::Terminal | Profile::Watch) || has_watch {
+        return true;
+    }
+    let terminal = manifest_dir.join("terminal.contract");
+    crate::inputs::observe(&terminal, crate::inputs::InputRead::Bytes);
+    terminal.is_file()
 }
 
 fn platform_bit(name: &str) -> u16 {

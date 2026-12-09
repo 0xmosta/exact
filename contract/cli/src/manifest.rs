@@ -168,9 +168,10 @@ impl Manifest {
     /// [`Manifest::paths_in`] that is a file, or `None` when `app_dir`
     /// declares neither.
     pub fn file_in(app_dir: &Path) -> Option<std::path::PathBuf> {
-        Self::paths_in(app_dir)
-            .into_iter()
-            .find(|path| path.is_file())
+        Self::paths_in(app_dir).into_iter().find(|path| {
+            crate::observe_file(path);
+            path.is_file()
+        })
     }
 
     /// Where `app_dir`'s manifest is looked for, first to last: a game's
@@ -267,15 +268,20 @@ impl Manifest {
     /// (`game/app/shells.mjs`); a missing record counts as another.
     pub fn generated_stale(app_dir: &Path) -> bool {
         use sha2::{Digest, Sha256};
-        if !app_dir.join(".shells/app.json").is_file() {
+        let resolved = app_dir.join(".shells/app.json");
+        crate::observe_file(&resolved);
+        if !resolved.is_file() {
             return false;
         }
-        let authored = std::fs::read(app_dir.join("app.json")).map_or_else(
+        let authored_path = app_dir.join("app.json");
+        crate::observe_file(&authored_path);
+        let authored = std::fs::read(&authored_path).map_or_else(
             |_| "none".to_owned(),
             |bytes| format!("{:x}", Sha256::digest(bytes)),
         );
-        std::fs::read_to_string(app_dir.join(".shells/app-source.sha256"))
-            .map_or(true, |recorded| recorded.trim() != authored)
+        let stamp = app_dir.join(".shells/app-source.sha256");
+        crate::observe_file(&stamp);
+        std::fs::read_to_string(&stamp).map_or(true, |recorded| recorded.trim() != authored)
     }
 
     /// `host.<platform>` as an object (empty when absent).

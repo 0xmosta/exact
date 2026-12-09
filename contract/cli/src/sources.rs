@@ -354,13 +354,13 @@ fn searches_app_design(root: &Path) -> bool {
 /// `"forma"` names, else `app.forma` beside the app's `app.contract`.
 pub fn design_path(root: &Path) -> Option<PathBuf> {
     let dir = root.parent()?;
-    let named = std::fs::read_to_string(dir.join("app.json"))
+    let named = crate::observed_read_to_string(&dir.join("app.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|app| app.get("forma")?.as_str().map(|p| dir.join(p)));
     named.or_else(|| {
         let beside = dir.join("app.forma");
-        (searches_app_design(root) && beside.is_file()).then_some(beside)
+        (searches_app_design(root) && crate::observed_is_file(&beside)).then_some(beside)
     })
 }
 
@@ -381,6 +381,7 @@ pub fn design_name_error(root: &Path) -> Option<String> {
         .collect();
     former.sort();
     if let Some(path) = former.first() {
+        crate::observe_file(path);
         return Some(format!(
             "rename {} to {}",
             path.file_name()?.to_string_lossy(),
@@ -388,7 +389,7 @@ pub fn design_name_error(root: &Path) -> Option<String> {
         ));
     }
     let manifest: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("app.json")).ok()?).ok()?;
+        serde_json::from_str(&crate::observed_read_to_string(&dir.join("app.json")).ok()?).ok()?;
     manifest.get("tamber")?;
     Some("rename app.json's tamber key to forma".into())
 }
@@ -497,7 +498,7 @@ fn design(
             .as_ref()
             .and_then(|(p, text)| (*p == key).then(|| text.clone()))
     });
-    let read = scrubbed.map_or_else(|| std::fs::read_to_string(&path), Ok);
+    let read = scrubbed.map_or_else(|| crate::observed_read_to_string(&path), Ok);
     let text = read.map_err(|e| CompileError {
         pass: "use",
         id: "forma-unreadable".into(),
@@ -541,10 +542,10 @@ fn design(
 /// `contract_lower::names_tokens_outside_views`.
 pub fn code_beside(root: &Path) -> bool {
     let dir = root.parent().unwrap_or(Path::new("."));
-    if code_files(dir).iter().any(|path| path.is_file()) {
+    if code_files(dir).iter().any(|p| crate::observed_is_file(p)) {
         return true;
     }
-    let manifest = std::fs::read_to_string(dir.join("app.json"))
+    let manifest = crate::observed_read_to_string(&dir.join("app.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     manifest.is_some_and(|m| {

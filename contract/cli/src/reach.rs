@@ -209,8 +209,10 @@ fn catalog(app_root: &Path, at: &Value) -> Result<Value, String> {
     let file = at
         .as_str()
         .ok_or("`purchases.catalog` names a JSON file beside app.json")?;
-    let text = std::fs::read_to_string(app_root.join(file))
-        .map_err(|e| format!("`purchases.catalog`: {file}: {e}"))?;
+    let path = app_root.join(file);
+    crate::observe_file(&path);
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| format!("`purchases.catalog`: {file}: {e}"))?;
     let items: Value =
         serde_json::from_str(&text).map_err(|e| format!("`purchases.catalog`: {file}: {e}"))?;
     let list = items

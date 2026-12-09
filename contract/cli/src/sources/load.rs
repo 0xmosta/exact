@@ -109,7 +109,13 @@ impl Loader<'_> {
         let used_src = match resolved.builtin {
             Some(text) => text.to_owned(),
             None => contract_text(&key)
-                .map_or_else(|| std::fs::read_to_string(&key), Ok)
+                .map_or_else(
+                    || {
+                        crate::observe_file(&key);
+                        std::fs::read_to_string(&key)
+                    },
+                    Ok,
+                )
                 .map_err(|e| {
                     vec![name_error(
                         "contract-use-unreadable",

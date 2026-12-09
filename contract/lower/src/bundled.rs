@@ -172,7 +172,9 @@ fn image_svg(
     let Some(path) = svg_path(source) else {
         return;
     };
-    let Ok(bytes) = std::fs::read(root.join(path)) else {
+    let full = root.join(path);
+    crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
+    let Ok(bytes) = std::fs::read(&full) else {
         return;
     };
     // Native loaders identify raster formats by bytes, regardless of the suffix.
@@ -212,7 +214,12 @@ fn image_svg(
 
 /// A literal shipped file a drag names that the app does not ship.
 fn unshipped(root: &Path, source: &str, span: Span) -> Option<LowerError> {
-    (exact_plan::is_shipped_drag_file(source) && !root.join(source).is_file()).then(|| LowerError {
+    if !exact_plan::is_shipped_drag_file(source) {
+        return None;
+    }
+    let full = root.join(source);
+    crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
+    (!full.is_file()).then(|| LowerError {
         id: "lower-draggable-unreadable",
         message: format!(
             "`{source}` is not a file this app ships. Name a file under `assets/`, as an `image` would"

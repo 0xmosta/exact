@@ -91,6 +91,7 @@ pub(crate) fn agent_shapes_with_inputs(
         crate::resolve::resolve(package, &root, &crate::Origin::App, &root, &mut consulted)
             .map_err(|(_, why)| why)?;
     consulted.push(source.key.clone());
+    crate::observe_file(&source.key);
     let declaration: Value =
         serde_json::from_slice(&std::fs::read(&source.key).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;

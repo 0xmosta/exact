@@ -135,6 +135,7 @@ impl Lowerer<'_> {
                 }
                 let root = root.as_ref().expect("fonts have an asset root");
                 let full = root.join(source);
+                crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
                 let canonical = full.canonicalize().map_err(|e| LowerError {
                     id: "lower-font-unreadable",
                     message: format!("font source `{}` is unreadable: {e}", face.source),

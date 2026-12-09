@@ -113,10 +113,9 @@ fn read(root: &Path, source: &str, span: Span) -> Result<Vec<u8>, LowerError> {
         message: format!("sound source `{source}` is unreadable: {e}"),
         span,
     };
-    let canonical = root
-        .join(path)
-        .canonicalize()
-        .map_err(|e| unreadable(e.to_string()))?;
+    let full = root.join(path);
+    crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
+    let canonical = full.canonicalize().map_err(|e| unreadable(e.to_string()))?;
     if !canonical.starts_with(root) {
         return Err(unreadable("it resolves outside the app directory".into()));
     }

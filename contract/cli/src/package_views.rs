@@ -275,7 +275,7 @@ fn declared_view(
 pub(crate) fn dependencies(app_root: &Path) -> Vec<String> {
     let Some(text) = app_root
         .ancestors()
-        .find_map(|dir| std::fs::read_to_string(dir.join("package.json")).ok())
+        .find_map(|dir| crate::observed_read_to_string(&dir.join("package.json")).ok())
     else {
         return Vec::new();
     };
@@ -290,7 +290,7 @@ pub(crate) fn package_dir(app_root: &Path, name: &str) -> Option<PathBuf> {
     app_root
         .ancestors()
         .map(|a| a.join("node_modules").join(name))
-        .find(|candidate| candidate.join("package.json").is_file())
+        .find(|candidate| crate::observed_is_file(&candidate.join("package.json")))
 }
 
 pub(crate) fn is_exact_json(path: &str) -> bool {
@@ -350,5 +350,5 @@ pub(crate) fn export<'a>(exports: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn read(path: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    serde_json::from_str(&crate::observed_read_to_string(path).ok()?).ok()
 }

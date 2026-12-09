@@ -266,7 +266,7 @@ fn walk_imports(app: &Path) -> (BTreeSet<String>, BTreeMap<PathBuf, String>) {
         return (names, scripts);
     };
     let entry = app.join("app.ts");
-    if !entry.is_file() {
+    if !crate::observed_is_file(&entry) {
         return (names, scripts);
     }
     let paths = ScriptPaths::new(app);
@@ -287,7 +287,7 @@ fn walk_imports(app: &Path) -> (BTreeSet<String>, BTreeMap<PathBuf, String>) {
         let Some(source) = paths.source(&file) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(source) else {
+        let Ok(text) = crate::observed_read_to_string(&source) else {
             continue;
         };
         for spec in specifiers(&text) {

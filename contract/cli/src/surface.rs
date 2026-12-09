@@ -13,6 +13,7 @@ pub(super) fn arguments(
     app_root: &Path,
 ) -> Result<Option<BTreeMap<String, Vec<String>>>, CompileError> {
     let path = declaration(app_root);
+    crate::observe_file(&path);
     let refusal = |message| CompileError {
         pass: "analyze",
         id: "analyze-surface-declaration".into(),
@@ -53,7 +54,9 @@ pub(super) fn arguments(
 /// it drives; empty without one. It feeds a warning only, so an unreadable
 /// file is none.
 pub(super) fn keys(app_root: &Path) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
-    std::fs::read(app_root.join(".shells/keys.json"))
+    let path = app_root.join(".shells/keys.json");
+    crate::observe_file(&path);
+    std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()

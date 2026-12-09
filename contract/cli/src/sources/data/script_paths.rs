@@ -141,9 +141,10 @@ impl ScriptPaths {
                 .flat_map(|s| [format!("{s}.ts"), format!("{s}.tsx")])
                 .map(PathBuf::from),
         );
-        candidates
-            .into_iter()
-            .find(|path| self.source(path).is_some_and(|source| source.is_file()))
+        candidates.into_iter().find(|path| {
+            self.source(path)
+                .is_some_and(|s| crate::observed_is_file(&s))
+        })
     }
 
     /// The app's `tsconfig.json` as [`Aliases`].
@@ -183,7 +184,8 @@ impl ScriptPaths {
         if !chain.insert(path.to_path_buf()) {
             return None;
         }
-        let json = parse_jsonc(&std::fs::read_to_string(self.source(path)?).ok()?)?;
+        let source = self.source(path)?;
+        let json = parse_jsonc(&crate::observed_read_to_string(&source).ok()?)?;
         let json = json.as_object()?;
         let dir = self.source(path.parent()?)?;
         let mut options = CompilerOptions::default();
@@ -195,9 +197,11 @@ impl ScriptPaths {
         for parent in parents {
             let parent = parent.as_str().filter(|path| path.starts_with('.'))?;
             let mut target = self.captured(&lexical(&dir.join(parent)))?;
-            if !self.source(&target).is_some_and(|source| source.exists())
-                && !target.as_os_str().as_encoded_bytes().ends_with(b".json")
-            {
+            let exists = self.source(&target).is_some_and(|source| {
+                crate::observe_file(&source);
+                source.exists()
+            });
+            if !exists && !target.as_os_str().as_encoded_bytes().ends_with(b".json") {
                 target.as_mut_os_string().push(".json");
             }
             let parent = self.read_config(&target, chain)?;
@@ -252,7 +256,9 @@ fn read_mounts(app: &Path) -> Option<BTreeMap<String, PathBuf>> {
         "apple",
         "linux",
     ];
-    let json: Value = serde_json::from_slice(&std::fs::read(app.join("app.json")).ok()?).ok()?;
+    let manifest = app.join("app.json");
+    crate::observe_file(&manifest);
+    let json: Value = serde_json::from_slice(&std::fs::read(&manifest).ok()?).ok()?;
     let mut mounts: BTreeMap<String, PathBuf> = BTreeMap::new();
     for (name, path) in json.pointer("/typescript/sources")?.as_object()? {
         let valid_name = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())

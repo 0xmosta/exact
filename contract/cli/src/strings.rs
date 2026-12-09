@@ -65,6 +65,7 @@ pub(super) fn load(
         related: Box::new([]),
     };
     let manifest = app_root.join("app.json");
+    crate::observe_file(&manifest);
     let declared = if manifest.is_file() {
         let json = Manifest::read(app_root)
             .map_err(|message| {
@@ -90,6 +91,7 @@ pub(super) fn load(
     };
     let dir = app_root.join("strings");
     let base = declared.clone().unwrap_or_else(|| "en".into());
+    crate::observe_listing(&dir);
     let paths = match listed(&dir) {
         Ok(paths) => paths,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && declared.is_none() => {
@@ -178,6 +180,7 @@ pub(super) fn load(
 }
 
 fn read_table(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    crate::observe_file(path);
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let flat = || "a table is one flat object of texts: { \"key\": \"text\" }".to_string();

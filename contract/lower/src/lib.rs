@@ -54,6 +54,7 @@ mod headings;
 mod icon_svg;
 pub mod icons;
 mod identity;
+pub mod inputs;
 mod intersect;
 mod keyframes;
 mod lint;

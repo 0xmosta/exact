@@ -198,6 +198,7 @@ impl<'a> Home<'a> {
     pub(crate) fn read(&self, file: &str) -> Result<Vec<u8>, String> {
         let root = self.root.ok_or("the asset has no app directory")?;
         let path = root.join("assets").join(file);
+        crate::inputs::observe(&path, crate::inputs::InputRead::Bytes);
         match self.package {
             Some(_) => confined::read(&path, root).map_err(|why| match why {
                 Unread::Leaves => format!(
@@ -320,7 +321,9 @@ fn targets(root: Option<&Path>) -> Vec<Target> {
 fn targets_with_watch(root: Option<&Path>) -> (Vec<Target>, bool) {
     // A game's resolved manifest first, as the build reads it (`Manifest::read`).
     let read = |file: &str| {
-        let text = std::fs::read_to_string(root?.join(file)).ok()?;
+        let path = root?.join(file);
+        crate::inputs::observe(&path, crate::inputs::InputRead::Bytes);
+        let text = std::fs::read_to_string(&path).ok()?;
         serde_json::from_str::<serde_json::Value>(&text).ok()
     };
     let Some(app) = read(".shells/app.json").or_else(|| read("app.json")) else {
@@ -340,8 +343,12 @@ fn targets_with_watch(root: Option<&Path>) -> (Vec<Target>, bool) {
     };
     // An app's target crate is a target it builds (theme2's ruling).
     for dir in ["android", "linux", "web", "windows"] {
-        if root.is_some_and(|r| r.join(dir).join("Cargo.toml").is_file()) {
-            add(dir, format!("the `{dir}/` crate"));
+        if let Some(r) = root {
+            let cargo = r.join(dir).join("Cargo.toml");
+            crate::inputs::observe(&cargo, crate::inputs::InputRead::Bytes);
+            if cargo.is_file() {
+                add(dir, format!("the `{dir}/` crate"));
+            }
         }
     }
     for (path, keys) in [
