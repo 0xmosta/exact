@@ -45,7 +45,7 @@ import {
   Origin,
 } from './rt.js';
 import { clock, agentMode, agentColdCall } from './clock.js';
-import { at, mark, passed, isBoundary, Mismatch } from './tree.js';
+import { at, mark, passed, isBoundary, Mismatch, adoptUnmarked } from './tree.js';
 import { Leave, exiting } from './pieces.js';
 import { Resources } from './resources.js';
 import { conforms } from './shape.js';
@@ -160,7 +160,8 @@ function build(b, f, own) {
 }
 /** A region's first arm while adopting: built in place, then its end anchor. */
 function adoptArm(p, f, own, marked) {
-  const s = f ? scope(() => f(p), own) : null;
+  const build = () => scope(() => f(p), own);
+  const s = f ? (marked ? build() : adoptUnmarked(build)) : null;
   return [s, mark(p, marked ? '/a' : undefined)];
 }
 // An owning task can refuse a new instance. Prepare its detached subtree during

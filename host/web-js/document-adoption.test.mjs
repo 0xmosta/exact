@@ -3,13 +3,14 @@
 import { beforeAll, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { need } from '../../scripts/coverage.mjs';
+import { engineTests, need } from '../../scripts/coverage.mjs';
 import { decodePng } from '../../scripts/png.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 import vectors from './served-keys.json';
 
 const chromeTest = need('chrome', chromium().unavailable);
+const engineTest = await engineTests();
 beforeAll(warmRustRenderer, 1_800_000);
 
 // What adoption would otherwise write: region and row anchors, those of an arm that shows nothing among them, a
@@ -982,3 +983,183 @@ chromeTest('Bun and Rust renderers emit identical served boundary markers and re
   }
   expect(seen.js).toEqual(seen.rust);
 }, 240000);
+
+// Switching an `if` arm via persisted state never retains stale attributes (`role`, `aria-label`, `data-scroll`,
+// `data-scrolldocument`) or served children from the other arm, even when the live arm starts with the same HTML tag
+// (`<article>`, `<div>`) or when adopting a legacy unmarked document without boundary comments. A matching page keeps
+// runtime-owned attributes (menu item roles, list item wrapper roles, link attributes) with zero attribute writes.
+const PERSISTED_ARMS = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state mode = "a" persist
+  state plain = 0 persist
+  action flip
+    mode = "b"
+    plain = 1
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home" and plain > 0
+          column navigationKey=\`\${e.id}\` testId="route-bare"
+            text "Plain" testId="plain"
+            if mode == "a"
+              article role="group" testId="art"
+                text "Old A"
+              column aria-label="Old" testId="col"
+                text "Old C"
+            else
+              article testId="art"
+                text "New A"
+              column testId="col"
+                text "New C"
+        else
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-home"
+            scroll document flex=1 min-height=0 testId="scroller"
+              if mode == "a"
+                article role="group" testId="art"
+                  text "Old A"
+                column aria-label="Old" testId="col"
+                  text "Old C"
+              else
+                article testId="art"
+                  text "New A"
+                column testId="col"
+                  text "New C"
+              column role="menu" aria-label="Actions"
+                button "Copy" testId="menu-btn"
+              list
+                column testId="list-row"
+                  text "Item"
+              link href="https://example.com" testId="ext-link"
+                text "Ext"
+              link testId="disabled-link"
+                text "Disabled"
+              button "Flip" press=flip testId="flip"
+              column height=1500
+`;
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`persisted if-arm switches clear stale attributes and reject mismatched same-tag arms on marked and unmarked documents (${engine})`, async () => {
+  await renderedPages(PERSISTED_ARMS, async (_, html, dist) => {
+    let stripMarkers = false;
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === '/' && stripMarkers) {
+        return new Response(html('').replace(/<!--(?:a[01]|\/a|e(?:! | [^>]*)?|\/e|r|\/r)?-->/g, ''), { headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const context = await browser.newContext({ viewport: { width: 390, height: 600 } });
+      // 1. Matching state on both marked and unmarked HTML: zero attribute writes, runtime-owned roles preserved.
+      for (const unmarked of [false, true]) {
+        stripMarkers = unmarked;
+        const page = await context.newPage();
+        await page.addInitScript(watch);
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const matched = await page.evaluate(() => {
+          const writes = Object.fromEntries(Object.entries(globalThis.__writes).filter(([k]) => !k.startsWith('+<!---->')));
+          const row = document.querySelector('[data-testid="list-row"]');
+          const ext = document.querySelector('[data-testid="ext-link"]');
+          const dis = document.querySelector('[data-testid="disabled-link"]');
+          const menuBtn = document.querySelector('[data-testid="menu-btn"]');
+          return {
+            adopted: exact.journal.some(l => l.endsWith('adopted the document')),
+            writes,
+            artRole: document.querySelector('[data-testid="art"]').getAttribute('role'),
+            colLabel: document.querySelector('[data-testid="col"]').getAttribute('aria-label'),
+            menuBtnRole: menuBtn.getAttribute('role'),
+            menuBtnMark: menuBtn.hasAttribute('data-exact-menuitem'),
+            wrapperRole: row.parentElement.getAttribute('role'),
+            extTarget: ext.getAttribute('target'),
+            extRel: ext.getAttribute('rel'),
+            disRole: dis.getAttribute('role'),
+          };
+        });
+        expect(matched, `${engine} matching unmarked=${unmarked}`).toEqual({
+          adopted: true,
+          writes: {},
+          artRole: 'group',
+          colLabel: 'Old',
+          menuBtnRole: 'menuitem',
+          menuBtnMark: true,
+          wrapperRole: 'listitem',
+          extTarget: '_blank',
+          extRel: 'external noopener',
+          disRole: 'link',
+        });
+        if (unmarked) {
+          await page.click('[data-testid="flip"]');
+          await page.waitForFunction(() => !!document.querySelector('[data-testid="plain"]'), null, { timeout: 5000 });
+        }
+        await page.close();
+      }
+
+      // 2. Persisted flipped arms: `scroll document > button, column` vs `text "Plain"`, and `article role="group"` /
+      // `column aria-label="Old"` vs plain arms, on both marked and legacy unmarked HTML.
+      for (const unmarked of [false, true]) {
+        stripMarkers = unmarked;
+        const page = await context.newPage();
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+        const flipped = await page.evaluate(() => ({
+          abandoned: exact.journal.some(l => l.includes('adoption abandoned')),
+          htmlDoc: document.documentElement.getAttribute('data-scrolldocument'),
+          plainText: document.querySelector('[data-testid="plain"]')?.textContent,
+          plainScroll: document.querySelector('[data-testid="plain"]')?.getAttribute('data-scroll'),
+          plainDoc: document.querySelector('[data-testid="plain"]')?.getAttribute('data-scrolldocument'),
+          hasFlipBtn: !!document.querySelector('[data-testid="flip"]'),
+          artRole: document.querySelector('[data-testid="art"]')?.getAttribute('role'),
+          artText: document.querySelector('[data-testid="art"]')?.textContent,
+          colLabel: document.querySelector('[data-testid="col"]')?.getAttribute('aria-label'),
+          colText: document.querySelector('[data-testid="col"]')?.textContent,
+        }));
+        expect(flipped, `${engine} flipped unmarked=${unmarked}`).toEqual({
+          abandoned: true,
+          htmlDoc: null,
+          plainText: 'Plain',
+          plainScroll: null,
+          plainDoc: null,
+          hasFlipBtn: false,
+          artRole: null,
+          artText: 'New A',
+          colLabel: null,
+          colText: 'New C',
+        });
+        await page.close();
+      }
+
+      // 3. Same-tag attribute-only arm flip on unmarked HTML (`mode = "b"`, `plain = 0`): reuses elements and scrubs
+      // stale `role="group"` and `aria-label="Old"` while preserving runtime-owned attributes.
+      stripMarkers = true;
+      const attrPage = await context.newPage();
+      await attrPage.addInitScript(() => {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k?.endsWith('.plain') || k?.endsWith(':plain') || k?.includes('plain')) localStorage.removeItem(k);
+        }
+      });
+      await attrPage.goto(server.url.href);
+      await attrPage.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      expect(await attrPage.evaluate(() => ({
+        adopted: exact.journal.some(l => l.endsWith('adopted the document')),
+        artRole: document.querySelector('[data-testid="art"]')?.getAttribute('role'),
+        artText: document.querySelector('[data-testid="art"]')?.textContent,
+        colLabel: document.querySelector('[data-testid="col"]')?.getAttribute('aria-label'),
+        colText: document.querySelector('[data-testid="col"]')?.textContent,
+      }))).toEqual({
+        adopted: true,
+        artRole: null,
+        artText: 'New A',
+        colLabel: null,
+        colText: 'New C',
+      });
+      await attrPage.close();
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 180000);

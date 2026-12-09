@@ -15,6 +15,7 @@ const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : 
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
     const e = adopt(p, tag, cls, attrs, ns);
+    if (Unmarked) Unmarked.push([e, cls, attrs]);
     if (text !== 0 && tag !== 'textarea') {
       const n = e.firstChild;
       if (n?.nodeType !== 3) text && e.prepend(text);
@@ -98,6 +99,83 @@ export function cv(e) {
 // Adopt with a cursor per parent: match tags, restore classes and region anchors, and drop renderer view ids.
 // A mismatch abandons adoption and builds afresh (LLP 1048.000 D6).
 export class Mismatch extends Refusal {}
+// Static node-kind markers (host/web/src/element_semantic.rs): disagreement on an unmarked legacy arm proves the
+// served element came from another view kind even when tags match (such as a `scroll` adopted as `text`).
+const KIND_MARKERS = ['data-scroll', 'data-exact-text', 'data-exact-list', 'data-exact-progress', 'data-hatch'];
+// Built-in `data-*` attributes cleared on an unmarked legacy arm when undeclared; custom `dataset` words stay because
+// `ds` runs in an effect after construction.
+const CLEAR_DATA = /^data-(?:scroll|scrolldocument|testid|navigationscroll|dropaccept|dropreject|springload|autofocus|view|button-style|native|datatransfer.*)$/;
+let Unmarked = null;
+/** Run an unmarked legacy `when`/`match` arm's adoption, verifying each adopted element's kind and child count and
+ * clearing stale attributes the live arm cannot write while preserving runtime-owned attributes and zero writes on
+ * matching pages. */
+export function adoptUnmarked(f) {
+  const prev = Unmarked, list = (Unmarked = []);
+  let res;
+  try {
+    res = f();
+  } finally {
+    Unmarked = prev;
+  }
+  for (const [e, cls, attrs] of list) scrubUnmarked(e, cls, attrs);
+  return res;
+}
+function scrubUnmarked(e, cls, attrs) {
+  const bound = e.$adoptProps, keepKids = e.$adoptKids;
+  delete e.$adoptProps;
+  delete e.$adoptKids;
+  for (const k of KIND_MARKERS) {
+    if (e.hasAttribute(k) !== (attrs?.[k] !== undefined))
+      throw new Mismatch(`adoption: served element ${k} does not match`);
+  }
+  if (
+    !keepKids &&
+    !e.$list &&
+    !e.exactNative &&
+    attrs?.markup === undefined &&
+    attrs?.['data-hatch'] === undefined &&
+    !e.hasAttribute('data-exact-unbuilt')
+  ) {
+    for (let n = e.$n === undefined ? e.firstChild : e.$n; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && !passed(n) && n.dataset?.surface === undefined)
+        throw new Mismatch('adoption: served element holds unexpected children');
+    }
+  }
+  const tag = e.localName, html = e.namespaceURI !== SVG;
+  const staticNames = attrs && html ? new Set(Object.keys(attrs).map(k => k.toLowerCase())) : null;
+  for (const attr of [...e.attributes]) {
+    const name = attr.name;
+    if (
+      name === 'style' ||
+      (staticNames ? staticNames.has(name) : attrs && Object.hasOwn(attrs, name)) ||
+      bound?.has(name) ||
+      (name === 'class' && (cls !== 0 || e.$lowered)) ||
+      name.startsWith('data-exact-') ||
+      name.startsWith('data-symbol-') ||
+      name.startsWith('data-x-') ||
+      name === 'data-listitemkey' ||
+      name === 'elementtiming' ||
+      (name.startsWith('data-') && !CLEAR_DATA.test(name)) ||
+      (name === 'role' && (
+        projectedRole(e) ||
+        e.hasAttribute('data-exact-list-item') ||
+        e.hasAttribute('data-exact-dialog') ||
+        (tag === 'a' && !e.hasAttribute('href') && attr.value === 'link')
+      )) ||
+      ((name === 'aria-posinset' || name === 'aria-setsize') && e.$listRoleOwner) ||
+      (name === 'aria-labelledby' && e.getAttribute('data-exact-dialog') === 'named') ||
+      (name === 'aria-disabled' && e.exactMarkup) ||
+      (name === 'id' && e.hasAttribute('data-exact-id')) ||
+      ((name === 'rel' || name === 'target') && tag === 'a' && (Links || attrs?.href !== undefined || bound?.has('href'))) ||
+      (name === 'datetime' && tag === 'time') ||
+      (name === 'crossorigin' && tag === 'img' && e.$cors) ||
+      (name === 'data-autofocus' && (attrs?.autofocus !== undefined || bound?.has('autofocus'))) ||
+      (name === 'loading' && tag === 'img' && (attrs?.decoding !== undefined || bound?.has('decoding')))
+    )
+      continue;
+    e.removeAttribute(name);
+  }
+}
 // The next node to adopt under `p`; insertions go before it and never move it.
 export const at = p => (p.$n === undefined ? (p.$n = p.firstChild) : p.$n);
 // A page served with `portal` elements (LLP 1013.002 D7): each stands where it is shown, its declaration claims it by
@@ -311,6 +389,7 @@ function writeValue(e, v, replace) {
 // A field can share a record with another editor. A change to another member
 // only reaches the widget when its own bound text changes.
 export function fieldValue(e, f) {
+  if (Unmarked) (e.$adoptProps ??= new Set()).add('value');
   let accepted;
   const show = () => {
     if (writeValue(e, accepted, e.$field?.replace)) e.exactDecorations?.sync();
@@ -398,6 +477,7 @@ function writeRole(e, authored) {
  * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
  * `omits_empty`) so `""` removes the DOM attribute. */
 export function P(e, name, f, fallback) {
+  if (Unmarked) (e.$adoptProps ??= new Set()).add(e.namespaceURI === SVG ? name : name.toLowerCase());
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
@@ -517,6 +597,7 @@ export function controlValue(e, f) {
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared, plain = false) {
+  if (Unmarked) e.$adoptKids = true;
   markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }, plain);
 }
 /** Views by id, one id space for the agent and the GPU module (the web

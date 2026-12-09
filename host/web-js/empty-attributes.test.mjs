@@ -492,8 +492,13 @@ chromeTest('persisted-branch adoption clears stale literal-omitted attributes on
     expect(servedTag).toContain('spellcheck="true"');
     expect(servedTag).toContain('aria-activedescendant="apple"');
 
+    let stripMarkers = false;
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
-      return new Response(Bun.file(resolve(dist, new URL(req.url).pathname.slice(1) || 'index.html')));
+      const path = new URL(req.url).pathname;
+      if (path === '/' && stripMarkers) {
+        return new Response(html('').replace(/<!--(?:a[01]|\/a|e(?:! | [^>]*)?|\/e|r|\/r)?-->/g, ''), { headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(Bun.file(resolve(dist, path.slice(1) || 'index.html')));
     } });
     const browser = await suiteBrowser();
     try {
@@ -532,6 +537,18 @@ chromeTest('persisted-branch adoption clears stale literal-omitted attributes on
       expect(afterToggle.activeProp).toBeUndefined();
       expect(afterToggle.dropCurrent).toBeUndefined();
 
+      // Marked pages abandon cross-arm adoption and rebuild cleanly; legacy unmarked pages clear stale attributes in place.
+      await page.reload();
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      expect(await read()).toEqual({
+        reused: false,
+        reusedDrop: false,
+        dom: { spellcheck: null, active: null },
+        activeProp: undefined,
+        dropCurrent: undefined,
+      });
+
+      stripMarkers = true;
       await page.reload();
       await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
       expect(await read()).toEqual({
@@ -905,8 +922,13 @@ chromeTest('option<bool> ARIA attributes omit on none, flip live, drive :checked
     for (const attr of OPTION_BOOL_ATTRS) expect(tagOf('all-opt')).not.toContain(attr);
     expect(tagOf('branch')).toContain('aria-expanded="true"');
 
+    let stripMarkers = false;
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
-      return new Response(Bun.file(resolve(dist, new URL(req.url).pathname.slice(1) || 'index.html')));
+      const path = new URL(req.url).pathname;
+      if (path === '/' && stripMarkers) {
+        return new Response(html('').replace(/<!--(?:a[01]|\/a|e(?:! | [^>]*)?|\/e|r|\/r)?-->/g, ''), { headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(Bun.file(resolve(dist, path.slice(1) || 'index.html')));
     } });
     const browser = await suiteBrowser();
     try {
@@ -987,9 +1009,16 @@ chromeTest('option<bool> ARIA attributes omit on none, flip live, drive :checked
         expect(agentCleared?.[k], `cleared ${k}`).toBeUndefined();
       }
 
-      // Persisted branch reload: served element carried aria-expanded="true", adopted branch writes none.
+      // Persisted branch reload: marked pages rebuild fresh, legacy unmarked pages clear stale aria-expanded in place.
       await page.locator('[data-testid="toggle-branch"]').click();
       await page.waitForFunction(() => !document.querySelector('[data-testid="branch"]')?.hasAttribute('aria-expanded'));
+      await page.reload();
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      expect(await page.evaluate(() => ({
+        reused: globalThis.__served?.branch != null && document.querySelector('[data-testid="branch"]') === globalThis.__served.branch,
+        attr: document.querySelector('[data-testid="branch"]')?.getAttribute('aria-expanded'),
+      }))).toEqual({ reused: false, attr: null });
+      stripMarkers = true;
       await page.reload();
       await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
       expect(await page.evaluate(() => ({
