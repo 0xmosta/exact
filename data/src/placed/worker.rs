@@ -200,23 +200,25 @@ impl<D: DataSource + 'static> Placed<D> {
                                 if let Ok(source) = &mut source {
                                     let decoded: Vec<_> = calls
                                         .iter()
-                                        .filter_map(|((target, name, args), fetch)| {
+                                        .filter_map(|((target, name, args), fetch, call)| {
                                             Some((
                                                 *target,
                                                 name.as_str(),
                                                 decode_args(args).ok()?,
                                                 *fetch,
+                                                *call,
                                             ))
                                         })
                                         .collect();
                                     let view: Vec<_> = decoded
                                         .iter()
-                                        .map(|(target, name, args, fetch)| InFlight {
+                                        .map(|(target, name, args, fetch, call)| InFlight {
                                             target: *target,
                                             source: name,
                                             args,
                                             fetch: *fetch,
                                             continuation: None,
+                                            call: *call,
                                         })
                                         .collect();
                                     let local = Store::new(&grants, snapshot);
@@ -389,18 +391,25 @@ impl<D: DataSource + 'static> Placed<D> {
 pub(super) fn forget<D: DataSource>(source: &mut D, store: &Store, in_flight: &[Flight]) {
     let decoded: Vec<_> = in_flight
         .iter()
-        .filter_map(|((target, name, args), fetch)| {
-            Some((*target, name.as_str(), decode_args(args).ok()?, *fetch))
+        .filter_map(|((target, name, args), fetch, call)| {
+            Some((
+                *target,
+                name.as_str(),
+                decode_args(args).ok()?,
+                *fetch,
+                *call,
+            ))
         })
         .collect();
     let view: Vec<InFlight<'_>> = decoded
         .iter()
-        .map(|(target, source, args, fetch)| InFlight {
+        .map(|(target, source, args, fetch, call)| InFlight {
             target: *target,
             source,
             args,
             fetch: *fetch,
             continuation: None,
+            call: *call,
         })
         .collect();
     source.forgotten(store, &view);

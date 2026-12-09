@@ -73,6 +73,7 @@ fn a_kept_replys_delivery_dispatches_the_childs_continuation() {
             args: &[],
             fetch: None,
             continuation: Some(waiting),
+            call: None,
         }],
     );
     assert!(matches!(

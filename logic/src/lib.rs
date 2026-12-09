@@ -582,6 +582,31 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
     fn forgotten(&mut self, store: &exact_runner::Store, in_flight: &[exact_runner::InFlight<'_>]) {
         if let Some(embedded) = &mut self.embedded {
             embedded.forgotten(store, in_flight);
+            return;
+        }
+        if self.executor.is_none() {
+            return;
+        }
+        let Ok(request) = abi::forgotten_request(store, in_flight) else {
+            return;
+        };
+        let ctx = CallContext {
+            clock_ms: store.clock_ms(),
+            epoch_at_zero: store.epoch_at_zero(),
+            allow_ambient: true,
+        };
+        let ok = self.run_with(|engine| {
+            let (bytes, obs) = engine.call_with(&request, ctx)?;
+            abi::unit_reply(&bytes)?;
+            Ok(obs)
+        });
+        if let Ok(obs) = ok {
+            if obs.clock {
+                store.observe_clock();
+            }
+            if obs.entropy {
+                store.observe_entropy();
+            }
         }
     }
     fn dispatch(&mut self, token: u64, store: &Store) -> exact_runner::Dispatch {

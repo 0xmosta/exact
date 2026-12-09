@@ -79,8 +79,8 @@ enum Job {
 }
 
 type Call = (Target, String, Vec<Vec<u8>>);
-/// A request as the owner hears it: its call and fetch (LLP 1162 D2).
-type Flight = (Call, Option<u64>);
+/// A request as the owner hears it: its call, fetch and host call id (LLP 1162 D2, #3534).
+type Flight = (Call, Option<u64>, Option<u64>);
 
 type Retirement = (Vec<Flight>, Vec<(String, Vec<u8>)>);
 
@@ -88,12 +88,12 @@ struct OwnerQueue {
     sender: Sender<Job>,
     pending: Option<Arc<Mutex<Option<Retirement>>>>,
     /// Turns dispatched whose job the host has not handed over yet, by
-    /// token, with their call's key (none for an untargeted call, which the
-    /// instance never lets go). A retirement whose view leaves the key out
-    /// takes it out, as the instance lets a parked call go, and its job is
-    /// then never sent: it would begin after the marker that let it go, and
-    /// park for good.
-    unqueued: HashMap<u64, Option<Call>>,
+    /// token, with their call's key and host call id (none for an untargeted
+    /// call, which the instance never lets go). A retirement whose view leaves
+    /// the key out takes it out, as the instance lets a parked call go, and
+    /// its job is then never sent: it would begin after the marker that let it
+    /// go, and park for good.
+    unqueued: HashMap<u64, Option<(Call, Option<u64>)>>,
 }
 
 /// A dispatched turn's entry in [`OwnerQueue::unqueued`], removed when its
@@ -118,7 +118,10 @@ impl OwnerQueue {
                 // lets go stays let go. What stays in flight is what both say
                 // is; the newer storage snapshot stands.
                 let (mut in_flight, snapshot) = retirement;
-                in_flight.retain(|(call, _)| was.iter().any(|(prior, _)| prior == call));
+                in_flight.retain(|(call, _, id)| {
+                    was.iter()
+                        .any(|(prior, _, prior_id)| prior == call && prior_id == id)
+                });
                 *current = Some((in_flight, snapshot));
                 return;
             }
@@ -1010,6 +1013,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     (
                         (f.target, f.source.to_string(), encode_args(f.args)),
                         f.fetch,
+                        f.call,
                     )
                 })
                 .collect();
@@ -1017,11 +1021,15 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             let mut queue = owner.lock().unwrap();
             // A dispatched turn not yet handed over whose call this view lets
             // go is never sent: under the same lock as the marker, so it is
-            // either queued before the marker or not at all. By key, as the
-            // instance lets parked calls go (a wrapper may not pass tokens).
-            queue.unqueued.retain(|_, key| {
-                key.as_ref()
-                    .is_none_or(|key| view.iter().any(|(call, _)| call == key))
+            // either queued before the marker or not at all. By key and call
+            // id, as the instance lets parked calls go (a wrapper may not pass
+            // tokens).
+            queue.unqueued.retain(|_, entry| {
+                entry.as_ref().is_none_or(|(key, id)| {
+                    view.iter().any(|(call, _, live_id)| {
+                        call == key && (id.is_none() || live_id.is_none() || live_id == id)
+                    })
+                })
             });
             queue.forgotten((view, snapshot));
         } else if let Some(inner) = self.inner.as_mut() {
@@ -1112,7 +1120,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             call,
             ..store.facts()
         };
-        let key = target.map(|target| (target, source.clone(), args.clone()));
+        let key = target.map(|target| ((target, source.clone(), args.clone()), call));
         owner.lock().unwrap().unqueued.insert(token, key);
         // An abandoned closure (the host drops it unrun) leaves no entry.
         let guard = Unqueued(owner.clone(), token);
@@ -1329,6 +1337,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                 (
                     (f.target, f.source.to_owned(), encode_args(f.args)),
                     f.fetch,
+                    f.call,
                 )
             })
             .collect();

@@ -416,10 +416,11 @@ pub struct InFlight<'a> {
     pub args: &'a [Value],
     /// The request's fetch within its answer's set (LLP 1162 D2).
     pub fetch: Option<u64>,
-    /// The continuation token the source handed out for it, when it is one
-    /// (`None` for a fetch or storage request, or where a forwarder can no
-    /// longer tell): what tells two calls with equal arguments apart.
+    /// The continuation token the source handed out (`None` for a fetch or
+    /// storage request, or where a forwarder can no longer tell).
     pub continuation: Option<u64>,
+    /// The host's per-call id ([`Store::call`]), `None` when omitted.
+    pub call: Option<u64>,
 }
 
 /// One send to a mutation that declares `refreshes` on the resource being
@@ -1145,20 +1146,14 @@ data_source! {
         let _ = (source, args, value);
     }
 
-    /// After a commit that let requests go, the ones still in flight. A
-    /// request is let go when newer arguments replace it (LLP 1016 D5), when
-    /// its target is answered now or assigned, when the runner is poisoned,
-    /// or when a refused commit puts back what it had and drops what it
-    /// asked; so is one a re-ask with equal arguments replaced (a `refresh`),
-    /// which only its continuation token tells apart. Its reply is never
-    /// parsed as its answer, so a source that parks calls until replies come
-    /// drops every call it parked for anything no longer in flight; one with
-    /// effects it may keep instead, when [`DataSource::keep_sent`] follows. A call parked without
-    /// a target (`answer`) is its own to keep. A source that forwards
-    /// `answer_for` forwards this too, translating any continuation token it
-    /// remapped back to the one its child handed out.
-    /// `store` supplies read context for external work that must finish.
-    /// Its reply and any Store writes are discarded, never committed here.
+    /// After a commit that let requests go, the ones still in flight: replaced
+    /// by newer arguments (LLP 1016 D5), equal-argument `refresh`, immediate
+    /// answer, slot assignment, poison, or a refused commit's rollback. A
+    /// source drops every parked call not listed (matched by [`InFlight::call`]
+    /// or continuation token); one with effects may keep it in
+    /// [`DataSource::keep_sent`]. Untargeted `answer` calls are never pruned.
+    /// Forwarders translate continuation tokens back to their child's. `store`
+    /// is read-only context; replies and writes are never committed here.
     fn forgotten(&mut self, store: &Store, in_flight: &[InFlight<'_>]) {
         let _ = (store, in_flight);
     }

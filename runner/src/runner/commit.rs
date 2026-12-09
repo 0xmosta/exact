@@ -314,12 +314,13 @@ impl<D: DataSource> Runner<D> {
     /// hears which sent requests are still in flight.
     pub(super) fn hear_forgotten(&mut self) {
         if std::mem::take(&mut self.forgot) {
-            let in_flight: Vec<InFlight<'_>> = self
+            let mut in_flight: Vec<InFlight<'_>> = self
                 .pending
                 .iter()
                 .filter(|p| !p.unsent())
                 .map(PendingReq::source_flight)
                 .collect();
+            in_flight.extend(self.mapper_turns.flights(&self.pending, &self.announced));
             self.data.forgotten(&self.store, &in_flight);
         }
     }

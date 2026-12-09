@@ -72,6 +72,32 @@ impl MapperTurns {
         };
         Some((owner, &mut behind.completion))
     }
+
+    /// Active mapper-turn requests still in flight beside their open streams
+    /// (`hear_forgotten`): a turn started under an older call id survives while
+    /// its stream is kept under a newer one, and drops when its stream ends.
+    pub(super) fn flights<'a>(
+        &self,
+        pending: &'a super::in_flight::PendingTable,
+        announced: &super::time::AnnouncedQueue,
+    ) -> Vec<crate::InFlight<'a>> {
+        (self.by_stream.iter())
+            .filter_map(|(stream, b)| {
+                let (_, false) = b.out? else { return None };
+                let p = (!announced.is_superseded(*stream))
+                    .then(|| pending.get(*stream))
+                    .flatten()?;
+                (!p.unsent()).then(|| crate::InFlight {
+                    target: p.target,
+                    source: &p.source,
+                    args: p.source_args(),
+                    fetch: b.fetch,
+                    continuation: b.continuation,
+                    call: b.call,
+                })
+            })
+            .collect()
+    }
 }
 
 impl Behind {

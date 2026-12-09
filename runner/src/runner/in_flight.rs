@@ -964,6 +964,7 @@ impl PendingReq {
             args: self.source_args(),
             fetch: self.fetch,
             continuation: self.continuation,
+            call: self.call,
         }
     }
 

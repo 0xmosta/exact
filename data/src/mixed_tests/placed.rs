@@ -766,3 +766,56 @@ fn mixed_ordered_set_preserves_continuation_for_more_requests_without_leaking() 
         Dispatch::Missing
     ));
 }
+
+#[test]
+fn mixed_forwards_in_flight_call_ids_to_each_owner() {
+    type Recorded = Vec<Vec<(exact_runner::Target, Option<u64>)>>;
+    struct RecordCalls(std::rc::Rc<std::cell::RefCell<Recorded>>);
+    impl DataSource for RecordCalls {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn forgotten(&mut self, _: &Store, in_flight: &[exact_runner::InFlight<'_>]) {
+            self.0
+                .borrow_mut()
+                .push(in_flight.iter().map(|f| (f.target, f.call)).collect());
+        }
+    }
+    let js_calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let rust_calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut mixed = Mixed::new(
+        RecordCalls(js_calls.clone()),
+        RecordCalls(rust_calls.clone()),
+        &["js_src"],
+        &["rust_src"],
+    )
+    .unwrap();
+    let store = Store::new("", []);
+    let (r0, m1) = (
+        exact_runner::Target::Resource(0),
+        exact_runner::Target::Mutation(1),
+    );
+    mixed.forgotten(
+        &store,
+        &[
+            exact_runner::InFlight {
+                target: r0,
+                source: "js_src",
+                args: &[],
+                fetch: None,
+                continuation: None,
+                call: Some(101),
+            },
+            exact_runner::InFlight {
+                target: m1,
+                source: "rust_src",
+                args: &[],
+                fetch: None,
+                continuation: None,
+                call: Some(202),
+            },
+        ],
+    );
+    assert_eq!(*js_calls.borrow(), [vec![(r0, Some(101))]]);
+    assert_eq!(*rust_calls.borrow(), [vec![(m1, Some(202))]]);
+}
