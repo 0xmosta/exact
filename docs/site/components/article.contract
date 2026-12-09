@@ -12,7 +12,7 @@ style Title
   font-size="var(--text-3xl)" font-weight=600 letter-spacing="-0.03em" line-height=1.2 color="var(--color-text-default)"
 
 style PagerCard
-  flex="1 1 14rem" display="flex" flex-direction="column" gap=6 padding="20px 24px"
+  display="flex" flex-direction="column" gap=6 padding="20px 24px"
   border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)"
   background-color="var(--color-background-default)" transition="background-color 140ms ease, border-color 140ms ease"
   :hover
@@ -39,7 +39,7 @@ component PageLink
     label: string
     end: bool
   view
-    link href=link.href class=PagerCard align-items=(end ? "flex-end" : "flex-start") testId=`page-${label.toLowerCase()}`
+    link href=link.href class=PagerCard grid-column=(end ? "-2 / -1" : "auto") align-items=(end ? "flex-end" : "flex-start") testId=`page-${label.toLowerCase()}`
       row gap=4 align-items="center"
         if not end
           image "symbol:icon.chevronleft" aria-hidden=true width="0.95rem" height="0.95rem" color="var(--color-icon-tertiary)"
@@ -214,7 +214,7 @@ component Article
             view overflow="hidden" inert=roomy max-height=below(roomyFrom(), "400px") margin-top=`max(36px, ${below(roomyFrom(), "48px")})`
               Helpful(href=page.feedbackUrl, voted=voted, vote=vote, place="-end")
             view height=1 background-color="var(--color-border-secondary)" margin-top=below(roomyFrom(), "36px") margin-bottom=36 testId="pager-rule"
-            row flex-wrap="wrap" gap=16 data-markdown-ignore="true"
+            view display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 17rem), 1fr))" gap=16 data-markdown-ignore="true" testId="pager"
               if page.prev.href != ""
                 PageLink(link=page.prev, label="Previous", end=false)
               if page.next.href != ""
