@@ -12,7 +12,7 @@ use exact_plan::Plan;
 
 pub use super::element::{
     as_popover_position, attribute_rows, attributes_by_data, button_size_words, image_decoding,
-    is_native_button, mark_padding, omits_empty, tab_stop, tags_by_data,
+    is_native_button, mark_padding, media_face_rows, omits_empty, tab_stop, tags_by_data,
 };
 pub use super::fonts::font_names;
 // A node's state looks as page rules (LLP 1121 D8), for the JS target's sheet.
@@ -90,7 +90,8 @@ pub fn parts_with(
     if style.mask.has(exact_kernel::StyleId::Opacity) {
         props.insert("data-exact-opacity".into(), String::new());
     }
-    let (mut text, skipped) = crate::css::css_text_in(&style, &font_names(plan), true, bound_press);
+    let (mut text, skipped) =
+        crate::css::css_text_in(&style, &font_names(plan), true, bound_press, false);
     crate::css::text_style::fills(&node.facts(), &mut text);
     let css = super::element::contents(
         host_css(kernel, &node, text, tag),

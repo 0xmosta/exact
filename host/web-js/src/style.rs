@@ -241,7 +241,7 @@ pub(crate) fn project_with_media(
             node_ref.style.written.has(StyleId::PositionType),
             &mut parts.css,
         );
-        crate::media::populate(plan, i, node_ref, &mut parts)?;
+        crate::media::populate(plan, i, node_ref, bound_press, &mut parts)?;
         if node_ref.style.rare.animation_trigger == exact_kernel::AnimationTrigger::None {
             parts
                 .props

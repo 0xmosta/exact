@@ -1170,49 +1170,53 @@ pub(super) fn press_keyframes(plan: &exact_plan::Plan) -> Vec<String> {
 
 /// Take the presence rows' declarations (LLP 1063) out of a node's static
 /// CSS, returned in the order they were written.
-pub(super) fn presence_decls(css: &mut String) -> String {
+pub(super) fn presence_decls(css: &mut String, media: &[(String, String)]) -> String {
+    let keep_press_timing = media
+        .iter()
+        .any(|(_, d)| d.contains("--exact-press-timing:"));
     let mut kept = String::new();
     let mut taken = String::new();
     for decl in css.split_inclusive(';') {
         // The drag timelines' too (LLP 1057.003 D2, D4): motion-glue.js
         // reads each from the element's own declaration.
-        if super::motion::PRESENCE_ROWS
-            .iter()
-            .chain(&[
-                "--exact-drag-timeline:",
-                "--exact-animation-timeline:",
-                "--exact-animation-play-state:",
-                // A synced animation's clock (LLP 1055.002), read the same way.
-                "--exact-animation-clock:",
-                "--exact-animation-range:",
-                "--exact-timeline-scope:",
-                "--exact-scroll-timeline:",
-                // A browser timeline's consumer, which index.html's `[style*=…]` finds.
-                "--exact-css-timeline:",
-                "--exact-view-timeline:",
-                // The press feedback's factor (LLP 1061) and haptic (LLP 1077
-                // D14), which input-glue.js reads from the element's own style.
-                "--exact-press:",
-                "--exact-press-haptic:",
-                // The pressed paint (LLP 1061 D7), read the same way.
-                "--exact-press-translate:",
-                "--exact-press-x:",
-                "--exact-press-y:",
-                "--exact-base-translated:",
-                "--exact-press-timing:",
-                "--exact-press-timing-in:",
-                "--exact-press-opacity:",
-                "--exact-press-opacity-to:",
-                "--exact-press-background-color:",
-                "--exact-press-color:",
-                // A fitted text's (LLP 1116.001 D1.4) and a symbol effect's (LLP 1077
-                // D12), which navigation.js finds by them.
-                "--exact-fit:",
-                "--exact-symbol-effect:",
-                // A hit slop's sides, which index.html's `[style*=…]` finds.
-                "--exact-hit-slop-",
-            ])
-            .any(|p| decl.starts_with(p))
+        if !(keep_press_timing && decl.starts_with("--exact-press-timing:"))
+            && super::motion::PRESENCE_ROWS
+                .iter()
+                .chain(&[
+                    "--exact-drag-timeline:",
+                    "--exact-animation-timeline:",
+                    "--exact-animation-play-state:",
+                    // A synced animation's clock (LLP 1055.002), read the same way.
+                    "--exact-animation-clock:",
+                    "--exact-animation-range:",
+                    "--exact-timeline-scope:",
+                    "--exact-scroll-timeline:",
+                    // A browser timeline's consumer, which index.html's `[style*=…]` finds.
+                    "--exact-css-timeline:",
+                    "--exact-view-timeline:",
+                    // The press feedback's factor (LLP 1061) and haptic (LLP 1077
+                    // D14), which input-glue.js reads from the element's own style.
+                    "--exact-press:",
+                    "--exact-press-haptic:",
+                    // The pressed paint (LLP 1061 D7), read the same way.
+                    "--exact-press-translate:",
+                    "--exact-press-x:",
+                    "--exact-press-y:",
+                    "--exact-base-translated:",
+                    "--exact-press-timing:",
+                    "--exact-press-timing-in:",
+                    "--exact-press-opacity:",
+                    "--exact-press-opacity-to:",
+                    "--exact-press-background-color:",
+                    "--exact-press-color:",
+                    // A fitted text's (LLP 1116.001 D1.4) and a symbol effect's (LLP 1077
+                    // D12), which navigation.js finds by them.
+                    "--exact-fit:",
+                    "--exact-symbol-effect:",
+                    // A hit slop's sides, which index.html's `[style*=…]` finds.
+                    "--exact-hit-slop-",
+                ])
+                .any(|p| decl.starts_with(p))
         {
             taken.push_str(decl);
         } else {

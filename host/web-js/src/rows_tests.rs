@@ -720,7 +720,7 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
         )
         .unwrap()
         .css;
-        let inline_style = super::presence_decls(&mut class_css);
+        let inline_style = super::presence_decls(&mut class_css, &[]);
         serde_json::json!({ "classCss": class_css, "inlineStyle": inline_style })
     };
     let units: Vec<_> = ViewportUnit::ALL

@@ -632,7 +632,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     refreshPaint(el, state);
     const inTimings = parsePressTiming(ownPress(el, "--exact-press-timing-in"));
     const timings = (down ? inTimings : null)
-      ?? parsePressTiming(ownPress(el, "--exact-press-timing"));
+      ?? parsePressTiming(getComputedStyle(el).getPropertyValue("--exact-press-timing").trim());
     const native = nativeButton(el);
     for (const property of new Set([...state.tracks.keys(), ...current])) {
       // Only a native button's opacity and transforms can take timing from the authored transition.

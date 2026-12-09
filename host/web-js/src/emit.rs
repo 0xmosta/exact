@@ -914,7 +914,7 @@ impl Em<'_> {
         // properties the web host's presence-glue.js reads from the element's
         // own declaration: inline, as the live host writes every row, not
         // the class (a class's custom property would be inherited).
-        let presence = rows::presence_decls(&mut css);
+        let presence = rows::presence_decls(&mut css, &parts.media);
         // Press feedback, a press haptic, or a native button's highlight: the input piece shows it,
         // and gives a radio group its arrow keys and one Tab stop (LLP 1116.004 D5.2), and a
         // tablist and a menu theirs (LLP 1115.000 D4.5).

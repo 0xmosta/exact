@@ -14,7 +14,7 @@ mod sized;
 mod svg;
 #[path = "element_symbol.rs"]
 pub(super) mod symbol;
-pub use button_css::{button_size_words, is_native_button, mark_padding};
+pub use button_css::{button_size_words, is_native_button, mark_padding, media_face_rows};
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};

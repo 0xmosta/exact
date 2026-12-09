@@ -505,6 +505,7 @@
      during a CSS transition. Keep it local to the node, as `scale` is. */
   @property --exact-press-factor { syntax: "<number>"; inherits: false; initial-value: 1; }
   @property --exact-press-scale-progress { syntax: "<number>"; inherits: false; initial-value: 0; }
+  @property --exact-press-timing { syntax: "*"; inherits: false; }
   #exact-root [style*="--exact-press:"] { --exact-press-factor: calc(1 + (var(--exact-press) - 1) * var(--exact-press-scale-progress)); }
   @property --exact-rotate-axis { syntax: "*"; inherits: false; initial-value: z; }
   @property --exact-translate-composes { syntax: "<number>"; inherits: false; initial-value: 0; }
