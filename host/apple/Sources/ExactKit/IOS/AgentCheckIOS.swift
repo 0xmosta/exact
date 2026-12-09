@@ -294,7 +294,7 @@ extension Agent {
         func paints(_ s: UIView, at p: CGPoint) -> Bool {
             guard !s.isHidden, s.alpha > 0.01, (s as? NodeView)?.drawnBySurface != true, s.convert(s.bounds, to: nil).contains(p) else { return false }
             if let n = s as? NodeView {
-                if n.kind == "image" || n.symbolView != nil || n.style["background_image"] != nil || (n.channels("background_color")?[3] ?? 0) > 0 { return true }
+                if n.kind == "image" || n.hasSymbol || n.style["background_image"] != nil || (n.channels("background_color")?[3] ?? 0) > 0 { return true }
             } else if s.layer.contents != nil || s is UIVisualEffectView || s is UIImageView || (s.backgroundColor.flatMap { rgba($0, traits: s.traitCollection) } != nil) {
                 return true
             }
@@ -878,7 +878,7 @@ extension Agent {
         /// text or control (an illustration's, a map's), whether it shows or not. host/web-js/check.js's is the web's.
         /// `faded`: an ancestor's opacity composites it with what lies behind that ancestor, which the capture cannot separate.
         func fill(_ n: NodeView, _ b: CGRect, alpha: CGFloat, faded: Bool, into item: inout [String: Any]) {
-            guard n.kind != "image", n.kind != "list", n.symbolView == nil, n.style["background_image"] == nil, b.width >= 16, b.height >= 16,
+            guard n.kind != "image", n.kind != "list", !n.hasSymbol, n.style["background_image"] == nil, b.width >= 16, b.height >= 16,
                   var fill = rgba(n.channels("background_color")) else { return }
             let radius = n.cornerRadii(in: n.bounds).max() ?? 0
             let page = vp.convert(vp.bounds.inset(by: vp.safeAreaInsets), to: nil).intersection(port)

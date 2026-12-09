@@ -12,6 +12,7 @@ extension ExactSession {
         if let m = text.measurer { Owner.shared.post { m.dropColdShaped() } }
         #if os(iOS) || os(tvOS)
         presenter.textRasters.dropKept()
+        SymbolRasterCache.shared.clear()
         #endif
         DispatchQueue.global(qos: .utility).async { malloc_zone_pressure_relief(nil, 0) }
     }

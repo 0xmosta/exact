@@ -91,6 +91,7 @@ extension NodeView {
                 presenter.flushFragment()
             }
             materializeJoiningGlass()
+            if symbolLayer != nil { refreshSymbolLayer() }
             if isParagraph, cachedTextSpecKey != nil { refreshTextForAppearance() }
             if !presenter.applying, presenter.collectionsLoaded, scrollView?.bounds.isEmpty == false,
                presenter.collections.snapshot(id)?.atEnd == true {

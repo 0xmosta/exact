@@ -83,6 +83,9 @@ extension NodeView {
         #endif
         presenter?.boxAnimations.boxVisibility(id, hidden: hidden, clock: presenter?.session?.clock)
         symbolView?.isHidden = hidden
+        #if os(iOS) || os(tvOS)
+        symbolLayer?.isHidden = hidden
+        #endif
         web?.isHidden = hidden
         metal?.isHidden = hidden
         video?.applyCssHidden(hidden)

@@ -121,7 +121,7 @@ extension NodeView {
             if isParagraph, textRaster != nil { placeTextRaster() }
             if field != nil { layoutField() }
             if textArea != nil { layoutTextArea() }
-            if symbolView != nil { layoutSymbol() }
+            if hasSymbol { layoutSymbol() }
             if kind == "svg" || kind == "canvas2d" || props["listMarker"] != nil { layoutContent() }
             video?.layout()
             if kind == "native" { presenter?.session?.natives.laidOut(self) }

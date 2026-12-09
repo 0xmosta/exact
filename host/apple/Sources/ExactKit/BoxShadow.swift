@@ -794,6 +794,9 @@ extension NodeView {
             if previous !== clipBox {
                 applyBoxMask()
                 #if os(iOS) || os(tvOS)
+                if let sl = symbolLayer {
+                    if let box = clipBox { box.layer.addSublayer(sl) } else { insertBoxSublayer(sl) }
+                }
                 if clipBox == nil, let tv = textView, tv.superview === self { insertBoxSublayer(tv.layer) }
                 applyBoxLayer()
                 presenter?.flats.containerChanged(id)

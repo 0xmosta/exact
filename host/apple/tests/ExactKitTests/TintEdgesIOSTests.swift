@@ -483,9 +483,8 @@ final class TintEdgesIOSTests: XCTestCase {
             ["op": "frame", "id": 1, "x": 0, "y": 100, "w": 44, "h": 44],
             ["op": "frame", "id": 2, "x": 100, "y": 100, "w": 24, "h": 24], ["op": "roots", "ids": [1, 2]],
         ]))
-        let node = try XCTUnwrap(p.views[1]), image = try XCTUnwrap(node.symbolView)
+        let node = try XCTUnwrap(p.views[1]), share = try XCTUnwrap(p.views[2])
         func check() throws {
-            let share = try XCTUnwrap(p.views[2]?.symbolView)
             let current = node.tintAdjustmentMode == .dimmed ? dimmed(red) : red
             assertColor(try symbolInkChannels(share, original: true), current, alpha: 51)
             for fit in ["none", "contain", "cover", "scale-down"] {
@@ -494,9 +493,8 @@ final class TintEdgesIOSTests: XCTestCase {
                 for side in [44, 64, 24] {
                     p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 100, "w": side, "h": side]]))
                     node.layoutSymbol()
-                    assertColor(try pixel(image), green)
-                    XCTAssertEqual(image.image?.renderingMode, .alwaysOriginal)
-                    XCTAssertEqual(image.tintAdjustmentMode, node.tintAdjustmentMode)
+                    assertColor(try pixel(node), green)
+                    XCTAssertEqual(node.symbolLayer?.renderedImage?.renderingMode, .alwaysOriginal)
                 }
             }
         }
@@ -519,11 +517,11 @@ final class TintEdgesIOSTests: XCTestCase {
              "style": ["font_size": 24, "text_color": [0, 255, 0, 255], "written": ["text_color"], "tint_adjustment": "dimmed"]],
             ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 24, "h": 24], ["op": "roots", "ids": [1]],
         ]))
-        let image = try XCTUnwrap(try XCTUnwrap(p.views[1]).symbolView)
+        let node = try XCTUnwrap(p.views[1])
         func check() throws {
-            image.frame.size = CGSize(width: 24, height: 24)
-            XCTAssertEqual(image.tintAdjustmentMode, .dimmed, "explicit ink must not override the owner's mode")
-            assertColor(try pixel(image), green)
+            XCTAssertTrue(node.hasSymbol)
+            XCTAssertEqual(node.tintAdjustmentMode, .dimmed, "explicit ink must not override the owner's mode")
+            assertColor(try pixel(node), green)
         }
         try check()
         try alert { try check() }

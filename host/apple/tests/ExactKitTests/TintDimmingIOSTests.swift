@@ -33,7 +33,7 @@ final class TintDimmingIOSTests: XCTestCase {
             ["op": "frame", "id": 3, "x": 100.0, "y": 0.0, "w": 100.0, "h": 22.0],
             ["op": "roots", "ids": [1]],
         ])
-        let button = try XCTUnwrap(p.views[1]), label = try XCTUnwrap(p.views[2]), wide = try XCTUnwrap(p.views[3]), symbol = try symbolView(p.views[4])
+        let button = try XCTUnwrap(p.views[1]), label = try XCTUnwrap(p.views[2]), wide = try XCTUnwrap(p.views[3]), symbol = try symbolNode(p.views[4])
         let hdr: [String: Any] = ["cs": [["s": "srgb-linear", "v": [4.0, 0.5, 0.5, 1.0]]], "c": [255, 188, 188, 255]]
         p.apply(wireBatch([["op": "create", "id": 5, "kind": "view", "handlers": ["press"], "style": ["background_color": hdr, "written": ["background_color"]]],
                            ["op": "frame", "id": 5, "x": 10.0, "y": 60.0, "w": 100.0, "h": 44.0], ["op": "roots", "ids": [1, 5]]]))
@@ -93,15 +93,18 @@ final class TintDimmingIOSTests: XCTestCase {
     func testASymbolInTheTintIsUIKitsToGrey() throws {
         let p = presenter(icon(1, ["text_color": tint]) + icon(2, ["text_color": red]) + [["op": "roots", "ids": [1, 2]]])
         p.viewport.tintColor = color(green)
-        let inTint = try symbolView(p.views[1]), own = try symbolView(p.views[2])
+        let inTint = try symbolNode(p.views[1]), own = try symbolNode(p.views[2])
         assertChannels(try components(inTint.tintColor.cgColor), green, "the symbol in the tint its node inherits")
+        try assertSymbolColor(inTint, green)
         dim(p, true)
         XCTAssertEqual(inTint.tintAdjustmentMode, .dimmed, "UIKit dims the symbol in the tint")
         XCTAssertEqual(own.tintAdjustmentMode, .dimmed, "the view inherits dimming even with its own ink")
         assertChannels(try components(inTint.tintColor.cgColor), uikitGrey(green, uikitAlpha: true), "the symbol in UIKit's grey")
+        try assertSymbolColor(inTint, uikitGrey(green, uikitAlpha: true))
         try assertSymbolColor(own, red)
         dim(p, false)
         assertChannels(try components(inTint.tintColor.cgColor), green, "the symbol in the tint once the dimming ends")
+        try assertSymbolColor(inTint, green)
     }
 
     /// The colours Exact hands UIKit in the tint are UIKit's tint (`UIColor.tintColor`), a share of it
@@ -206,11 +209,14 @@ final class TintDimmingIOSTests: XCTestCase {
             ["op": "roots", "ids": [1]],
         ])
         p.viewport.tintColor = color(green)
-        let symbol = try symbolView(p.views[1])
-        assertChannels(try components(symbol.tintColor.cgColor), green, "the symbol's view in the node's tint, not the label's")
+        let symbol = try symbolNode(p.views[1])
+        assertChannels(try components(symbol.tintColor.cgColor), green, "the symbol's node in the node's tint, not the label's")
+        assertChannels(try symbolInkChannels(symbol), green, "the palette draws in the node's tint")
         dim(p, true)
         XCTAssertEqual(symbol.tintAdjustmentMode, .dimmed, "UIKit dims it")
+        assertChannels(try symbolInkChannels(symbol), uikitGrey(green, uikitAlpha: true), "the palette greys while dimmed")
         dim(p, false)
+        assertChannels(try symbolInkChannels(symbol), green, "the palette returns when dimming ends")
     }
 
     /// A route's backdrop in the tint is the tint of the controller's view, which takes the route's own
@@ -479,19 +485,22 @@ final class TintDimmingIOSTests: XCTestCase {
         return try components(XCTUnwrap(cast.first, "a layer casts it"))
     }
 
-    private func symbolView(_ node: NodeView?) throws -> UIImageView {
-        try XCTUnwrap(node?.symbolView, "the node draws a symbol")
+    private func symbolNode(_ node: NodeView?) throws -> NodeView {
+        let resolved = try XCTUnwrap(node, "the node exists")
+        XCTAssertTrue(resolved.hasSymbol, "the node draws a symbol")
+        return resolved
     }
 
-    private func assertSymbolColor(_ view: UIImageView, _ expected: [Int], file: StaticString = #filePath, line: UInt = #line) throws {
-        assertChannels(try symbolInkChannels(view, original: true), expected, "the original image's sRGB ink", file: file, line: line)
-        let source = try XCTUnwrap(SymbolEffectState.of(view).inkSource)
+    private func assertSymbolColor(_ node: NodeView, _ expected: [Int], file: StaticString = #filePath, line: UInt = #line) throws {
+        assertChannels(try symbolInkChannels(node, original: true), expected, "the original image's sRGB ink", file: file, line: line)
+        let source = try XCTUnwrap(node.symbolLayer?.pathTemplate ?? node.symbolView.flatMap { SymbolEffectState.of($0).inkSource } ?? node.image)
+        let frame = node.symbolView?.frame ?? node.symbolLayer?.frame ?? node.bounds
         let reference = UIImageView(image: source.withTintColor(color(expected), renderingMode: .alwaysOriginal))
-        reference.frame = view.frame
-        reference.contentMode = view.contentMode
-        view.superview?.addSubview(reference)
+        reference.frame = frame
+        reference.contentMode = node.props["symbolPath"] != nil ? .scaleToFill : .scaleAspectFit
+        (node.symbolView?.superview ?? node).addSubview(reference)
         defer { reference.removeFromSuperview() }
-        for (got, want) in zip(try symbolInkChannels(view), try symbolInkChannels(reference)) {
+        for (got, want) in zip(try symbolInkChannels(node), try symbolInkChannels(reference)) {
             XCTAssertEqual(got, want, accuracy: 2, "the owned ink renders as a native original image", file: file, line: line)
         }
     }

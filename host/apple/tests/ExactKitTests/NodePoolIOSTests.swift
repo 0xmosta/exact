@@ -108,7 +108,8 @@ final class NodePoolIOSTests: XCTestCase {
     func testARetiredRowsViewsComeBackUnderTheNextRowsIds() throws {
         let p = fixture()
         let row = try XCTUnwrap(p.views[10]), glyph = try XCTUnwrap(p.views[11]), button = try XCTUnwrap(p.views[12])
-        let symbolView = try XCTUnwrap(glyph.symbolView)
+        let symbolLayer = try XCTUnwrap(glyph.symbolLayer)
+        XCTAssertNil(glyph.symbolView, "static pooled symbols render without a child UIImageView")
         button.alpha = 0.5
         row.fitContentHeight = 180
         XCTAssertEqual(p.chrome.named["row-10"], [10])
@@ -127,7 +128,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertEqual(button.accessibilityLabel, "Save 20")
         XCTAssertEqual(button.alpha, 1, "presentation is a fresh view's")
         XCTAssertNil(row.fitContentHeight)
-        XCTAssertTrue(glyph.symbolView === symbolView, "the same symbol keeps its glyph view")
+        XCTAssertTrue(glyph.symbolLayer === symbolLayer, "the same symbol keeps its glyph layer")
         XCTAssertFalse(p.pool.isParked(row))
         XCTAssertEqual(p.pool.count, 0)
     }

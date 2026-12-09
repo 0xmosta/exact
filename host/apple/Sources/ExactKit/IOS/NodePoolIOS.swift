@@ -715,7 +715,7 @@ extension NodeView {
             il.sublayers?.forEach { $0.contents = nil }
         }
         imageSource = nil; hasPresenterFrame = false
-        if symbolView == nil { image = nil }
+        if !hasSymbol { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).
         if let leaf = symbolView { SymbolEffectState.of(leaf).endEffect(on: leaf) }
         symbolRefusal = nil
@@ -859,7 +859,7 @@ extension NodeView {
     func finishReuse() {
         guard kind == "image" else { return }
         if imageSource?.hasPrefix("symbol:") != true { clearSymbol(); image = nil; return }
-        if symbolView != nil { presenter?.queueIntrinsicSize(self, generation: loadGeneration, image?.size) }
+        if hasSymbol { presenter?.queueIntrinsicSize(self, generation: loadGeneration, image?.size) }
     }
 }
 #endif

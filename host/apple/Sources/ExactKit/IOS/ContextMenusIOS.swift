@@ -1314,7 +1314,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     private static func paintsBeyondItsFill(_ layer: CALayer) -> Bool {
         if layer.borderWidth > 0 || layer.shadowOpacity > 0 || layer.mask != nil { return true }
         if let node = layer.delegate as? NodeView {
-            return node.isParagraph || node.boxDrawn || node.kind == "image" || node.kind == "canvas" || node.symbolView != nil || node.style["background_image"] != nil
+            return node.isParagraph || node.boxDrawn || node.kind == "image" || node.kind == "canvas" || node.hasSymbol || node.style["background_image"] != nil
         }
         return layer.contents != nil || layer.delegate is CoverageImageView || layer is CAShapeLayer || layer is CATextLayer || layer is CAGradientLayer || layer is CAReplicatorLayer || layer is CAEmitterLayer
     }

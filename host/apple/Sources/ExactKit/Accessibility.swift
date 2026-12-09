@@ -18,7 +18,7 @@ extension NodeView {
             let said = super.accessibilityLabel
             if said?.isEmpty ?? true, isTableCellElement { return spokenContent }
             guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
-            return onlySymbol?.image?.accessibilityLabel ?? said
+            return onlySymbol?.accessibilityLabel ?? said
         }
         set {
             super.accessibilityLabel = newValue
@@ -43,11 +43,11 @@ extension NodeView {
         }
     }
     /// Its one shown symbol, when it holds no words and no other picture.
-    private var onlySymbol: UIImageView? {
-        var symbols: [UIImageView] = [], other = false
+    private var onlySymbol: UIImage? {
+        var symbols: [UIImage] = [], other = false
         func walk(_ node: NodeView) {
             for child in node.childNodes where !child.isHidden && child.props["accessibilityElementsHidden"] != "true" {
-                if let leaf = child.symbolView, leaf.image != nil { symbols.append(leaf) } else if child.kind == "image" || child.props["text"]?.isEmpty == false { other = true }
+                if let shown = child.symbolView?.image ?? (child.symbolLayer != nil ? child.image : nil) { symbols.append(shown) } else if child.kind == "image" || child.props["text"]?.isEmpty == false { other = true }
                 walk(child)
             }
         }

@@ -332,7 +332,7 @@ final class FaceSymbolIOSTests: XCTestCase {
         p.apply(wireBatch(ops + [["op": "roots", "ids": roots]]))
         w.layoutIfNeeded()
         for (id, region) in zip(ids, regions) {
-            let node = try XCTUnwrap(p.views[id]), leaf = try XCTUnwrap(node.symbolView)
+            let node = try XCTUnwrap(p.views[id]), leaf = try XCTUnwrap(node.symbolLayer)
             node.layoutSymbol()
             XCTAssertEqual(node.bounds.size, region.size)
             XCTAssertEqual(leaf.frame.midX, node.contentBox().midX, accuracy: 0.001)
@@ -387,11 +387,11 @@ final class FaceSymbolIOSTests: XCTestCase {
         w.layoutIfNeeded()
         for item in cases {
             let context = "symbol \(item.id), fit \(item.fit)"
-            let node = try XCTUnwrap(p.views[UInt32(item.id)]), leaf = try XCTUnwrap(node.symbolView, context)
+            let node = try XCTUnwrap(p.views[UInt32(item.id)]), leaf = try XCTUnwrap(node.symbolLayer, context)
             // Drawn, placed inside its box and centred there
             func assertPlaced(_ step: String) {
                 let box = node.contentBox()
-                XCTAssertNotNil(leaf.image, "\(context), \(step)")
+                XCTAssertNotNil(leaf.contents, "\(context), \(step)")
                 XCTAssertFalse(leaf.frame.isEmpty, "\(context), \(step): the glyph is placed")
                 XCTAssertNotEqual(leaf.frame, box, "\(context), \(step): placed inside its box")
                 XCTAssertEqual(leaf.frame.midX, box.midX, accuracy: 0.001, "\(context), \(step): centred in its box")
@@ -403,7 +403,7 @@ final class FaceSymbolIOSTests: XCTestCase {
                 node.layoutIfNeeded()
             }
             assertPlaced("in a new box")
-            XCTAssertTrue(resized.contains { $0.hasPrefix("position") }, "\(context): a new box moves the view: \(resized)")
+            XCTAssertTrue(resized.contains { $0.hasPrefix("position") }, "\(context): a new box moves the layer: \(resized)")
             if item.fit == "contain" {
                 XCTAssertTrue(resized.contains { $0.hasPrefix("bounds") }, "\(context): a taller box resizes a contained glyph: \(resized)")
             }
@@ -733,11 +733,15 @@ final class FaceSymbolGroupedTests: GroupedListFixture {
 /// The changes to `view`'s layer bounds and position while `change` runs. UIKit sets a symbol's image view's contents
 /// again for each change to its geometry, so a layout that leaves a symbol's box as it was must leave these alone.
 func symbolGeometryChanges(of view: UIView, during change: () -> Void) -> [String] {
+    symbolGeometryChanges(of: view.layer, during: change)
+}
+
+func symbolGeometryChanges(of layer: CALayer, during change: () -> Void) -> [String] {
     let changes = NSMutableArray()
-    let watches = [view.layer.observe(\.bounds, options: [.old, .new]) { _, seen in
+    let watches = [layer.observe(\.bounds, options: [.old, .new]) { _, seen in
                        if seen.oldValue != seen.newValue { changes.add("bounds \(String(describing: seen.newValue))") }
                    },
-                   view.layer.observe(\.position, options: [.old, .new]) { _, seen in
+                   layer.observe(\.position, options: [.old, .new]) { _, seen in
                        if seen.oldValue != seen.newValue { changes.add("position \(String(describing: seen.newValue))") }
                    }]
     change()

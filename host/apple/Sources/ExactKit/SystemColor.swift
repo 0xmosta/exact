@@ -354,6 +354,7 @@ extension NodeView {
         // names no tint; a ring with no colour of its own is the tint.
         if hasDecorationLine { recolorFieldDecorations() }
         if focusRing != nil { updateFocusRing() }
+        if symbolUsesTint { refreshSymbolLayer() }
         guard usesTint else { return }
         // Transient off-window reparenting (UIKit navigation push/pop) and
         // re-attaching into a window with the same tint/adjustment mode need

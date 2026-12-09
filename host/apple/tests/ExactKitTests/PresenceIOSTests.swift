@@ -808,8 +808,17 @@ final class PresenceIOSTests: XCTestCase {
                 ["op": "present", "id": id, "property": "layout", "h": -100.0],
             ]))
             let node = try XCTUnwrap(p.views[UInt32(id)])
-            let native = try XCTUnwrap(kind == "input" ? node.field : (kind == "textarea" ? node.textArea : node.symbolView))
             let surface = try XCTUnwrap(node.surface)
+            if kind == "image" {
+                let sl = try XCTUnwrap(node.symbolLayer)
+                XCTAssertTrue(sl.superlayer === node.clipBox?.layer, "\(kind) belongs inside the padding-edge clip")
+                XCTAssertTrue(node.clipBox?.layer.mask === surface.clip)
+                XCTAssertFalse(try XCTUnwrap(surface.clip.path).contains(CGPoint(x: 7, y: 7)))
+                p.apply(wireBatch([["op": "present", "id": id, "property": "layout", "h": 0.0]]))
+                XCTAssertTrue(sl.superlayer === node.layer, "native content returns when the surface ends")
+                continue
+            }
+            let native = try XCTUnwrap(kind == "input" ? node.field : node.textArea)
             XCTAssertTrue(native.superview === node.clipBox, "\(kind) belongs inside the padding-edge clip")
             XCTAssertTrue(native.superview?.layer.mask === surface.clip)
             XCTAssertFalse(try XCTUnwrap(surface.clip.path).contains(CGPoint(x: 7, y: 7)))

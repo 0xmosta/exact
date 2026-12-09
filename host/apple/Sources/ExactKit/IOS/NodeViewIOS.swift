@@ -623,35 +623,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         return false
     }
 
-    // A symbol's box is Exact's; UIKit renders its glyph, including pixel alignment.
-    func clearSymbol() {
-        symbolView?.removeFromSuperview(); symbolView = nil; symbolKey = nil; symbolFound = false
-    }
-    func updateSymbol() {
-        guard kind == "image", let source = imageSource, source.hasPrefix("symbol:") else { return }
-        let name = props["symbolName"] ?? "", points = number("font_size", PageFacts.defaultRootFontSize), weight = number("font_weight", 400)
-        let key = "\(source):\(name):\(points):\(weight):\(symbolLookKey)" + (props["symbolFillRule"].map { ":\($0)" } ?? "")
-        if symbolKey != key {
-            symbolKey = key; loadGeneration += 1
-            let generation = loadGeneration
-            image = name.isEmpty ? faceSymbol.flatMap { FaceSymbol.image($0, points: points) } : symbolImage(name, symbolShape(SymbolMeasure.configuration(points: points, weight: weight)))
-            symbolFound = image != nil; if points <= 0 { image = nil }
-            if name.isEmpty, props["symbolPath"] == nil, props["symbolAsset"] == nil, !source.hasPrefix("symbol:sf/"), source != "symbol:", symbolRefusal != source { symbolRefusal = source; presenter?.session?.log("image \(sourceWithoutQuery(source)) refused: unknown symbol role") }
-            if !name.isEmpty || props["symbolAsset"] != nil || source.hasPrefix("symbol:sf/") || source == "symbol:" { symbolRefusal = nil }
-            let leaf = symbolView ?? UIImageView()
-            if symbolView == nil { symbolView = leaf; (clipBox ?? self).addSubview(leaf) }
-            // What the image says is its node's (`aria-label`), never the
-            // name UIKit gives the symbol, which a cell gathering its
-            // children's words would read ("checkmark.circle" is "selected").
-            SymbolEffectState.of(leaf).clearPathTemplate()
-            showSymbol(image, on: leaf); leaf.isAccessibilityElement = false; leaf.accessibilityElementsHidden = true; leaf.isUserInteractionEnabled = false
-            // The symbol's size when the kernel's measurer could not say
-            presenter?.queueIntrinsicSize(self, generation: generation, (props["symbolAsset"] != nil || props["symbolPath"] != nil) ? image?.size : SymbolMeasure.size(name, points: points, weight: weight))
-        }
-        symbolView?.preferredSymbolConfiguration = symbolConfiguration(SymbolMeasure.configuration(points: points, weight: weight))
-        if let leaf = symbolView { applySymbolEffect(leaf) }
-        layoutSymbol()
-    }
 
     /// The view is gone: no load in flight may report for it.
     package func forget() {
@@ -748,7 +719,21 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     @available(tvOS, deprecated: 17.0)
     package override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        guard let previous, SystemColor.resolvesDifferently(previous, traitCollection) else { return }
+        guard let previous else { return }
+        let colorChanged = SystemColor.resolvesDifferently(previous, traitCollection)
+        if symbolLayer != nil {
+            let listSizeChanged = drawsListSymbol && previous.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+            if listSizeChanged {
+                symbolKey = nil
+                updateSymbol()
+            } else if colorChanged
+                || previous.legibilityWeight != traitCollection.legibilityWeight
+                || previous.displayScale != traitCollection.displayScale
+                || previous.layoutDirection != traitCollection.layoutDirection {
+                refreshSymbolLayer()
+            }
+        }
+        guard colorChanged else { return }
         // A control's accent, a tablist's tint and a grouped list's
         // switches resolve per appearance in their projections.
         if kind == "control" || kind == "list" || ["tablist", "radiogroup"].contains(props["accessibilityRole"] ?? "") {
@@ -1189,7 +1174,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if old["zoom"] != s["zoom"], kind == "iframe" { updateEmbedded() } // the guest's page zoom (LLP 1020.002 D6)
         if old["color_scheme"] != s["color_scheme"] { applyColorScheme() }
         applyTint(from: old)
-        if kind == "image" || symbolView != nil { updateSymbol() }
+        if kind == "image" || hasSymbol { updateSymbol() }
         syncDynamicRange(from: old)
         if s["clip_path"] != nil || clipPath != nil {
             (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: laidOutBox.size), ClipPath.rule(s["clip_path"]))
@@ -1399,7 +1384,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         // The pixels are drawn only where no layer shows them, or where a capture draws a pixelated image's samples
         let drawsImage = imageLayer == nil || (flightLook == nil && Capture.capturing && ImageLink.pixelated?.owns(imageLayer) == true)
-        if !cssVisibilityHidden, kind == "image", symbolView == nil, drawsImage, let bitmap = raster?.image {
+        if !cssVisibilityHidden, kind == "image", !hasSymbol, drawsImage, let bitmap = raster?.image {
             // CSS object-fit over the content box (the frame inside border
             // and padding), clipped to the content edge's curve: `fill`
             // stretches, `contain`/`cover` keep the ratio, `none` is the

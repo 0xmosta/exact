@@ -52,6 +52,7 @@ extension Presenter {
             #endif
             swipeActions.reset(); rowCells.reset()
             pool.reset()
+            SymbolRasterCache.shared.clear()
             leaves?.reset()
             flats.reset()
             keyboardToolbars.reset()
