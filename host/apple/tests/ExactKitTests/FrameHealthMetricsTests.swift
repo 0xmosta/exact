@@ -1,12 +1,12 @@
-import Foundation
 import QuartzCore
 import SwiftUI
 import XCTest
-import CExact
+import CExact.FrameHealth
 #if os(macOS)
 import AppKit
 #endif
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 final class FrameHealthMetricsTests: XCTestCase {
     override class func setUp() {
@@ -916,7 +916,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         session.agentInstance.handle(op: "perf", ["frames": true, "source": "scroll", "health": true], line: "")
         let missing = try XCTUnwrap(JSONSerialization.jsonObject(with: pipe.fileHandleForReading.availableData) as? [String: Any])
         XCTAssertEqual(missing["error"] as? String, "native-scroll-unobserved")
-        XCTAssertNil(session.frameHealth.nativeHealth)
+        XCTAssertNil(session.health.nativeHealth)
         session.agentInstance.handle(op: "perf", ["frames": true], line: "")
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: pipe.fileHandleForReading.availableData) as? [String: Any])
         XCTAssertEqual(reply["format"] as? String, FrameHealthMetrics.format)
@@ -927,7 +927,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         let session = ExactApp.shared.makeSession(label: "frame-health-clock-guard")
         defer { session.destroy() }
         session.clock = nil
-        let health = session.frameHealth
+        let health = session.health
         health.setHUDVisible(true)
         _ = health.setAgentCapture("start")
         for request: [String: Any] in [["take": true], ["data": true], ["settle": true], ["to": 500]] {

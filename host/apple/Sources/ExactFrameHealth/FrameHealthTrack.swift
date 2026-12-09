@@ -1,3 +1,5 @@
+import ExactKit
+import ExactCore
 import Foundation
 import QuartzCore
 #if canImport(UIKit)
@@ -98,7 +100,7 @@ final class FrameHealthTrack {
 extension FrameHealth {
     /// `perf frames track start|read|stop`. One track a session: a second `start` replaces the first (its unread
     /// rows go with it, and the reply says `replaced`). Allowed exactly where the capture lease is.
-    func trackRequest(_ action: String, node: Int?, scroller: AnyObject?, durationMs: Double?, cursor: String?,
+    package func trackRequest(_ action: String, node: Int?, scroller: AnyObject?, durationMs: Double?, cursor: String?,
                       maximumFramesPerSecond: Int, now: Double = CACurrentMediaTime(), extra: [String: Any] = [:]) -> [String: Any] {
         expireTrack(at: now)
         switch action {

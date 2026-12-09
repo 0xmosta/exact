@@ -1407,6 +1407,9 @@ async function test(args) {
   const ios = args.includes('--ios');
   if (ios && !hasStd('--ios', iosTarget)) return;
   const app = resolveApp(args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--sim' && args[i - 1] !== '--only'));
+  if (app.manifest?.frame_health?.mode === 'off') {
+    throw new Error(`host/apple --test: ${resolve(app.dir, 'app.json')} turns frame health off, so its archive leaves out the frame-health exports the tests link. Run the tests with an app that leaves it on, such as Caltrain, the default.`);
+  }
   const only = args.includes('--only') ? onlyClasses(args, resolve(root, 'host/apple/tests/ExactKitTests'), ios ? 'iOS' : 'macOS') : null;
   app.prepare?.();
   const crate = app.crate(ios ? 'ios' : 'macos');

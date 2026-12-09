@@ -1,6 +1,9 @@
+import ExactKit
+import ExactCore
 import Foundation
 import QuartzCore
 import CExact
+import CExact.FrameHealth
 
 /// The card's reader (LLP 1079.000 §5.3, §7.2). It samples on the collector's own publications,
 /// at most twice a second, keeps at most 60 samples over 30 seconds and takes the per-read maxima,

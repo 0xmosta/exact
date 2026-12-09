@@ -1,4 +1,6 @@
 #if os(iOS)
+import ExactKit
+import ExactCore
 import UIKit
 import QuartzCore
 

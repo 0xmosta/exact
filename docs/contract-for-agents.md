@@ -8524,15 +8524,19 @@ On iOS 18 and later the card's face shows every UI update of the app on its scre
 much of each window's time the main thread was held up past one refresh, and its longest
 hold-up, which it measures only while it shows; `perf frames` reports Exact's own frames
 (LLP 1079.000 §7.4).
-Embedders opt in by passing a host view as `DevMenu.install`'s `frameHealthContainer`.
+Embedders opt in by passing a host view as `DevMenu.install`'s `frameHealthContainer`;
+`--embed`'s composition names the `ExactFrameHealth` product and its installer unless the
+app turns frame health off.
 
 `app.json` may set `"frame_health": { "mode": "off" }` or `"core"`. Without a mode, a
 build with development trust collects from launch, and a production bake on demand:
 only while the card shows, and while it is hidden every collection hook returns at
-its first check. `"core"` collects from launch in any build, and `"off"` never collects. Where
-collection is off, the developer menu's row reads **Frame Health Disabled**, dimmed,
-and a tap on it names the setting and says to remove it; on the Mac, choosing the item
-does. The core has fixed
+its first check. `"core"` collects from launch in any build. `"off"` never collects and
+leaves frame health out of every build, a development one too: the app links none of the
+collectors, the card or the reports, and the agent's `perf frames health`, `report`,
+`capture` and `track` answer `collection-disabled`. Where collection is off, the developer
+menu's row reads **Frame Health Disabled**, dimmed, and a tap on it names the setting and
+says to remove it; on the Mac, choosing the item does. The core has fixed
 storage for up to 16 collectors per UI thread and does no per-callback allocation;
 these bounds do not substitute for measuring whole-hook overhead on real devices.
 

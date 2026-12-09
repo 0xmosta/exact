@@ -334,8 +334,10 @@ public final class ExactSession {
     /// This session's file roots, captured outside a native module callback.
     package var appFileRoots: [String: String] = [:]
     package let rasters = ImageLink.makeLoader?()
+    package let frameHealth = FrameHealthLink.make?() ?? NoFrameHealth()
     #if os(macOS)
     lazy var regions: any ContentRegionHosting = ContentRegionLink.make?(self) ?? NoContentRegions()
+    package weak var frameHealthContainer: NSView? // the developer menu's place for the card (`DevMenu.install`)
     #endif
     package internal(set) var text: TextEngine { get { core.text } set { core.text = newValue } }
     let fieldChrome = FieldChromeCache()
@@ -374,7 +376,6 @@ public final class ExactSession {
     package var samplerHeld = false
     /// Where the last recording's trace was saved (`stopTrace`), for the developer menu's Record Frames.
     package var lastRecordedTrace: URL?
-    package let frameHealth = FrameHealth()
     var clockTimer: Timer?
     /// The runner deadline `clockTimer` fires for.
     var clockDue: Double?
@@ -445,7 +446,7 @@ public final class ExactSession {
     // one is in flight, work that would wait behind it on the owner (a
     // frame's tick, a timer, a reply, an intrinsic size, a report) waits on
     // main instead, and runs after the slice lands, in order.
-    private(set) var fillInFlight = false { didSet { releaseWaitingFirings() } }
+    package private(set) var fillInFlight = false { didSet { releaseWaitingFirings() } }
     typealias IdleWork = (views: Int?, work: () -> Void, cancelled: (() -> Void)?, cause: AnyObject?)
     /// Work waiting for a slice or a batch to finish, in request order. A stale slice releases its work next turn.
     var afterFill: [IdleWork] = [], draining = false, idleScheduled = false, outside: [() -> Void] = [], callingOut = false
@@ -468,7 +469,7 @@ public final class ExactSession {
     /// What the owner committed without main waiting.
     enum Published { case fill(UInt32), tick, advance, canvas, notice, reply, covers(AnyObject?) }
     let published = PublishedBatches()
-    var tickInFlight = false { didSet { releaseWaitingFirings() } }
+    package var tickInFlight = false { didSet { releaseWaitingFirings() } }
     var advanceInFlight = false { didSet { releaseWaitingFirings() } }
     private(set) var canvasInFlight = false { didSet { releaseWaitingFirings() } }
     var noticesInFlight = 0 { didSet { releaseWaitingFirings() } }
@@ -698,8 +699,8 @@ public final class ExactSession {
         var batch = completion.batch
         if batch.frameWorkTiming != nil { batch.frameWorkTiming?.landed = began }
         let finished = { [unowned self] in
-            if case .tick = next.kind { frameHealth.landed(FrameHealth.tick) } else if case .advance = next.kind { frameHealth.landed(FrameHealth.advance) }
-            frameHealth.chart?.present(); frameHealth.maintain()
+            if case .tick = next.kind { frameHealth.landed(FrameHealthLink.tick, at: CACurrentMediaTime()) } else if case .advance = next.kind { frameHealth.landed(FrameHealthLink.advance, at: CACurrentMediaTime()) }
+            frameHealth.present()
         }
         let landed = { [unowned self] in
             #if DEBUG
@@ -1182,7 +1183,7 @@ public final class ExactSession {
         // What applying it cost, with its transactions, for the next sampled frame (LLP 1079 D3), told to the sampler there was when it began while the session keeps it: a recording the batch starts makes a new one, and one it stops lets a production bake's go.
         let timed = sampler, began = CACurrentMediaTime()
         defer { if let timed, timed === sampler { timed.batch(batch.seq, ms: outermost ? (CACurrentMediaTime() - began) * 1000 : 0) }; reportAlerts(batch); logJournal(batch.journal); relayStore(batch) }
-        defer { if outermost { recordFrameHealthApply(batch, began: began) } }
+        defer { if outermost { frameHealth.recordApply(batch, began: began, session: self) } }
         if batch.facts { app.buildFactsMoved() } // the app's own `setMode` or `setRootFontSize` (LLP 1122 D4)
         if let must = batch.mustFinish { finishHold.moved(must) }; if let held = batch.deliveryHold { app.replacements.setSessionHold(self, held) }
         HostLog.capabilities(self, batch)

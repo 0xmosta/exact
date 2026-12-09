@@ -3,6 +3,7 @@ import UIKit
 import XCTest
 @testable import ExactCore
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 final class FrameHealthLiveIOSTests: XCTestCase {
     private static let plan: Result<Data, Error> = Result {
@@ -64,32 +65,32 @@ final class FrameHealthLiveIOSTests: XCTestCase {
         controller.view = scroll; window.rootViewController = controller; window.frame = scene.screen.bounds; window.isHidden = false
         defer { window.isHidden = true }
         let clock = FrameClock.shared.linksMade
-        session.frameHealth.beginScroll(scroll, session: session)
-        let observer = try XCTUnwrap(session.frameHealth.scrollObserver as? FrameHealthScrollObserver)
+        session.health.beginScroll(scroll, session: session)
+        let observer = try XCTUnwrap(session.health.scrollObserver as? FrameHealthScrollObserver)
         let link = try XCTUnwrap(observer.link)
         XCTAssertFalse(link.requiresContinuousUpdates)
         XCTAssertFalse(link.wantsImmediatePresentation)
         XCTAssertFalse(link.wantsLowLatencyEventDispatch)
         XCTAssertEqual(link.preferredFrameRateRange, .default)
         XCTAssertEqual(FrameClock.shared.linksMade, clock)
-        _ = session.frameHealth.setAgentCapture("start")
-        session.frameHealth.agentCaptureUntil = CACurrentMediaTime() - 1
+        _ = session.health.setAgentCapture("start")
+        session.health.agentCaptureUntil = CACurrentMediaTime() - 1
         observer.health.agentCaptureUntil = CACurrentMediaTime() - 1
         let observed = expectation(description: "native scroll updates reach the passive observer")
         var seen = false
-        session.frameHealth.changed = {
+        session.health.changed = {
             if !seen, observer.health.snapshot().callbacks > 0 { seen = true; observed.fulfill() }
         }
-        defer { session.frameHealth.changed = nil }
+        defer { session.health.changed = nil }
         scroll.contentSize = CGSize(width: 320, height: 4000)
         scroll.setContentOffset(CGPoint(x: 0, y: 100), animated: true)
         wait(for: [observed], timeout: 10)
         XCTAssertEqual(observer.health.historyStatus().callbacks, 0, "expired detail capture keeps no native-scroll callbacks")
-        XCTAssertEqual(session.frameHealth.captureID, 0)
+        XCTAssertEqual(session.health.captureID, 0)
         XCTAssertEqual(observer.health.captureID, 0)
         XCTAssertEqual(FrameClock.shared.linksMade, clock, "observation did not add display demand")
         scroll.removeFromSuperview()
-        XCTAssertFalse(session.frameHealth.nativeScrollActive, "detachment closes observation without waiting for another update")
+        XCTAssertFalse(session.health.nativeScrollActive, "detachment closes observation without waiting for another update")
         XCTAssertNil(observer.link)
         XCTAssertEqual(observer.health.snapshot().running, 0)
     }

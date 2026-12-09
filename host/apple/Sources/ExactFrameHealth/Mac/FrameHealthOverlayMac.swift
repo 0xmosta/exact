@@ -1,4 +1,6 @@
 #if os(macOS)
+import ExactKit
+import ExactCore
 import AppKit
 
 /// Host UI over the window's content. The card takes the clicks within its bounds, and clicks
@@ -633,36 +635,21 @@ extension FrameHealthCardViewMac {
     }
 }
 
-extension ExactView {
-    @objc func toggleFrameHealth(_ sender: Any?) {
-        guard let container = session.frameHealth.macContainer else { return }
-        let health = session.frameHealth
-        // AppKit lets no one choose a disabled menu item, so the item stays enabled and explains instead
-        if let unavailable = health.unavailableExplanation {
-            let alert = NSAlert()
-            alert.messageText = unavailable.title
-            alert.informativeText = unavailable.message
-            if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
-            return
-        }
+extension FrameHealth {
+    package func toggleCard(in container: NSView, session: ExactSession) {
         let overlay: FrameHealthOverlayMac
-        if let existing = health.desktopOverlay, existing.superview === container { overlay = existing }
+        if let existing = desktopOverlay, existing.superview === container { overlay = existing }
         else {
-            health.desktopOverlay?.removeFromSuperview()
-            overlay = FrameHealthOverlayMac(health: health)
+            desktopOverlay?.removeFromSuperview()
+            overlay = FrameHealthOverlayMac(health: self)
             overlay.frame = container.bounds
             overlay.autoresizingMask = [.width, .height]
             container.addSubview(overlay)
-            health.desktopOverlay = overlay
-            health.ended = { [weak overlay] in overlay?.setVisible(false); overlay?.removeFromSuperview() }
+            desktopOverlay = overlay
+            ended = { [weak overlay] in overlay?.setVisible(false); overlay?.removeFromSuperview() }
             overlay.session = session
         }
-        overlay.setVisible(!health.hudVisible)
-    }
-    func validateFrameHealthItem(_ item: NSMenuItem) -> Bool {
-        item.title = session.frameHealth.unavailableExplanation == nil ? "Frame Health" : "Frame Health Disabled"
-        item.state = session.frameHealth.hudVisible ? .on : .off
-        return session.frameHealth.macContainer != nil
+        overlay.setVisible(!hudVisible)
     }
 }
 

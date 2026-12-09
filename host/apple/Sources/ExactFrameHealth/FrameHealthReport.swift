@@ -1,7 +1,10 @@
+import ExactKit
+import ExactCore
 import Foundation
 import QuartzCore
 import Darwin
 import CExact
+import CExact.FrameHealth
 #if canImport(UIKit)
 import UIKit
 #else
@@ -126,7 +129,7 @@ enum FrameHealthReport {
                 "other main-thread work", "native-only animations", "uncaptured owner work", "app input latency"],
             "columns": health.screenFrames ? screenColumns : columns,
             "hitches": rows]
-        let root = session?.frameHealth
+        let root = session?.frameHealth as? FrameHealth
         if root != nil || beside != nil {
             var others: [FrameHealth] = []
             for other in [root, root?.nativeHealth, beside].compactMap({ $0 }) where other !== health && !others.contains(where: { $0 === other }) {
@@ -228,13 +231,13 @@ enum FrameHealthReport {
 
 extension FrameHealth {
     /// Admit at most one agent report every 15 seconds; each report is at most 4000 bytes.
-    func agentReport(session: ExactSession?, source: FrameHealth? = nil, now: Double = CACurrentMediaTime(), extra: [String: Any] = [:], completion: @escaping (Data) -> Void) {
+    package func agentReport(session: ExactSession?, source: (any FrameHealthHosting)? = nil, now: Double = CACurrentMediaTime(), extra: [String: Any] = [:], completion: @escaping (Data) -> Void) {
         guard now >= FrameHealthReport.nextAgentReport else {
             let delay = Int(ceil((FrameHealthReport.nextAgentReport - now) * 1000))
             completion(FrameHealthReport.refusal("report-rate-limit", retryAfterMs: delay, extra: extra))
             return
         }
-        let selected = source ?? reportSource
+        let selected = source as? FrameHealth ?? reportSource
         guard !selected.reportInFlight, !FrameHealthReport.encoding else {
             FrameHealthReport.prepare(health: selected, session: session, now: now, extra: extra, completion: completion)
             return

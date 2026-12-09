@@ -33,7 +33,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// The `UIUpdateLink` on the viewport, whose updates run the slices (iOS and tvOS 18)
     private var updateLink: AnyObject?
     /// The update link asks UIKit for updates of its own.
-    var requestsUpdates: Bool {
+    package var requestsUpdates: Bool {
         if #available(iOS 18, tvOS 18, *), let link = updateLink as? UIUpdateLink { return link.isEnabled && link.requiresContinuousUpdates }
         return false
     }

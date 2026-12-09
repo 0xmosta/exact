@@ -1,10 +1,13 @@
+import ExactKit
+import ExactCore
 import Foundation
 import QuartzCore
 import CExact
+import CExact.FrameHealth
 
 /// Compute deltas and percentiles in the reader; hooks update counters and duration histograms.
 enum FrameHealthMetrics {
-    static let format = "exact.frame-health.metrics/2"
+    static let format = FrameHealthLink.metricsFormat
     static let histogramVersion = "frame-health-bins/2"
 
     /// A histogram layout (LLP 1079.000 §5.3): 0.5 ms bins below `linear`, doubling tails above,
@@ -193,7 +196,7 @@ enum FrameHealthReaders {
 }
 
 extension FrameHealth {
-    var liveCapture: Bool { agentCaptureUntil > CACurrentMediaTime() && !virtual }
+    package var liveCapture: Bool { agentCaptureUntil > CACurrentMediaTime() && !virtual }
     var reportSource: FrameHealth {
         guard let nativeHealth else { return self }
         // The newest event, which need not be the last recorded (`FrameHealthReport.snapshot`)
@@ -202,7 +205,7 @@ extension FrameHealth {
         }
         return newest(nativeHealth) > newest(self) ? nativeHealth : self
     }
-    func metrics(cursor: [String: Any]? = nil, extra: [String: Any] = [:]) -> [String: Any] {
+    package func metrics(cursor: [String: Any]? = nil, extra: [String: Any] = [:]) -> [String: Any] {
         expireCapture(at: CACurrentMediaTime())
         return FrameHealthMetrics.reply(FrameHealthMetrics.read(self), health: self, cursor: cursor, extra: extra)
     }

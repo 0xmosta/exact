@@ -1,6 +1,9 @@
 #if os(iOS)
+import ExactKit
+import ExactCore
 import UIKit
 import CExact
+import CExact.FrameHealth
 import ObjectiveC
 
 /// Host UI outside the app's node tree, in a window of its own above the app's window, so above every sheet,
@@ -13,8 +16,6 @@ final class FrameHealthOverlay: UIView {
     /// The app's view whose appearance the card's window takes, and the registration that follows it
     fileprivate weak var appearanceSource: UIView?
     fileprivate var appearanceRegistration: UITraitChangeRegistration?
-    /// Posted when the card is shown or hidden, for the developer menu's checkmark
-    static let visibilityChanged = Notification.Name("ExactFrameHealthVisibilityChanged")
     let card = FrameHealthCardView()
     /// Exact's own frames, which the face shows where the screen's cannot be observed, and Details always
     private let reader = FrameHealthCardReader()
@@ -136,7 +137,7 @@ final class FrameHealthOverlay: UIView {
             card.drawNow()
         }
         CATransaction.commit()
-        NotificationCenter.default.post(name: Self.visibilityChanged, object: self)
+        NotificationCenter.default.post(name: FrameHealthLink.visibilityChanged, object: self)
     }
 
     override func didMoveToWindow() {
@@ -1155,20 +1156,21 @@ extension DevMenu {
     private static var overlayKey: UInt8 = 0
 
     static func frameHealthOverlay() -> FrameHealthOverlay? {
-        guard let controller, let session, let container = frameHealthContainer, !(container is ExactView) else { return nil }
+        guard let controller, let session, let health = session.frameHealth as? FrameHealth, let container = frameHealthContainer,
+              !(container is ExactView) else { return nil }
         let scene = container.window?.windowScene
         if let existing = objc_getAssociatedObject(controller, &overlayKey) as? FrameHealthOverlay {
             let placed = existing.host.map { $0.windowScene === scene && scene != nil } ?? (existing.superview === container)
-            if existing.health === session.frameHealth, placed { return existing }
+            if existing.health === health, placed { return existing }
             existing.detach()
         }
-        let overlay = FrameHealthOverlay(health: session.frameHealth, session: session)
+        let overlay = FrameHealthOverlay(health: health, session: session)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         if let scene {
             // A presented controller (a sheet, an alert, a full-screen cover) lives in the app window's transition
             // view, above every subview of the root controller's view; only a window above that window stays on top
-            let window = FrameHealthWindow(windowScene: scene)
-            let root = FrameHealthWindowController()
+            let window = ApparatusWindow(windowScene: scene)
+            let root = ApparatusWindowController()
             window.rootViewController = root
             window.windowLevel = .alert + 1
             window.backgroundColor = .clear
@@ -1200,39 +1202,9 @@ extension DevMenu {
         navigation.modalPresentationStyle = .pageSheet
         navigation.sheetPresentationController?.detents = [.medium(), .large()]
         navigation.sheetPresentationController?.prefersGrabberVisible = true
-        if let presenter, presenter.view.window is FrameHealthWindow { presenter.present(navigation, animated: !ExactEnv.agentFreezes) }
+        if let presenter, presenter.view.window is ApparatusWindow { presenter.present(navigation, animated: !ExactEnv.agentFreezes) }
         else { present(navigation) }
     }
 }
 
-/// The frame-health card's window. A touch reaches it only on the card or on what the card presents; everywhere
-/// else it passes to the app's window below.
-final class FrameHealthWindow: UIWindow {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === self || hit === rootViewController?.view ? nil : hit
-    }
-
-    override var canBecomeKey: Bool { false }
-}
-
-/// The card window's root: the status bar, its style and the orientations stay the app's topmost controller's.
-final class FrameHealthWindowController: UIViewController {
-    private var app: UIViewController? {
-        var top = DevMenu.presenter
-        while let child = top?.childForStatusBarStyle { top = child }
-        return top
-    }
-
-    override func loadView() {
-        view = UIView()
-        view.backgroundColor = .clear
-    }
-
-    override var prefersStatusBarHidden: Bool { app?.prefersStatusBarHidden ?? false }
-    override var preferredStatusBarStyle: UIStatusBarStyle { app?.preferredStatusBarStyle ?? .default }
-    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { app?.preferredStatusBarUpdateAnimation ?? .fade }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { DevMenu.presenter?.supportedInterfaceOrientations ?? .all }
-    override var prefersHomeIndicatorAutoHidden: Bool { DevMenu.presenter?.prefersHomeIndicatorAutoHidden ?? false }
-}
 #endif

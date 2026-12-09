@@ -476,7 +476,7 @@ package final class ChainingScrollView: NSScrollView {
     /// The phase a scroll track records for a move this scroller's wheel handler makes (`FrameHealth.trackScrolled`):
     /// `d` momentum, `t` a finger's phased scroll, `-` a plain wheel or a phase's end. The clip's bounds change is
     /// posted inside the handler, so it is set for that move alone and is `-` for any other (a layout's).
-    var trackPhase: Character = "-"
+    package var trackPhase: Character = "-"
     /// The trackpad drag this scroller took, until its lift (`ScrollDragMac.swift`).
     var dragTrack: ScrollDragTrack?
     /// Easing to a snap position (`ScrollSnapMac.swift`).

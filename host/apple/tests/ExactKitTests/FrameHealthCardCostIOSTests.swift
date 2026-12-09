@@ -3,6 +3,7 @@ import QuartzCore
 import UIKit
 import XCTest
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 private final class Drawing: NSObject {
     private let change: () -> Void
@@ -111,8 +112,8 @@ final class FrameHealthCardCostIOSTests: XCTestCase {
         appWindow.makeKeyAndVisible()
         addTeardownBlock { appWindow.isHidden = true }
 
-        let cardWindow = FrameHealthWindow(windowScene: scene)
-        let cardRoot = FrameHealthWindowController()
+        let cardWindow = ApparatusWindow(windowScene: scene)
+        let cardRoot = ApparatusWindowController()
         cardWindow.rootViewController = cardRoot
         cardWindow.windowLevel = .alert + 1
         cardWindow.backgroundColor = .clear

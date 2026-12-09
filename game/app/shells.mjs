@@ -167,10 +167,10 @@ export function renderGraph(metadata, game) {
 
 /** Whether a game without a data crate bakes, for Apple, the entry `exact-game-apple` holds (`SHARED_ENTRY`,
  * game/app/src/lib.rs), given the build's environment. The shared entry links every capability and names no preloads,
- * native source or Rust bundle. An archive linked by plan (production, or `EXACT_APPLE_LINK=plan`: bake/src/link.rs)
+ * native source or Rust bundle, so a game that turns frame health off compiles its own. An archive linked by plan (production, or `EXACT_APPLE_LINK=plan`: bake/src/link.rs)
  * links only its baked capability set, so it compiles its own entry. */
 export function sharesAppleEntry(app, env = process.env) {
-  if (Object.keys(app.preload ?? {}).length || env.EXACT_NATIVE_SOURCE || env.EXACT_RUST_BUNDLE) return false;
+  if (Object.keys(app.preload ?? {}).length || app.frame_health?.mode === 'off' || env.EXACT_NATIVE_SOURCE || env.EXACT_RUST_BUNDLE) return false;
   const byPlan = env.EXACT_APPLE_LINK !== undefined ? env.EXACT_APPLE_LINK === 'plan' : env.EXACT_UPDATE_TRUST === 'production';
   return !byPlan;
 }

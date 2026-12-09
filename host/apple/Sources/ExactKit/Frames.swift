@@ -24,10 +24,10 @@ package final class Frames: NSObject {
     /// The motion is only the wait for the page's first present (`Batch.presentOnly`)
     package var presentOnly = false
     /// A 2D canvas asked for a frame (LLP 1056 D5): ticks run while it does.
-    var canvas2d = false
+    package var canvas2d = false
     var timerSoon = false
     /// A frame task (LLP 1073 D5): each tick is the runtime's frame at the tick's target time.
-    var tasks = false
+    package var tasks = false
     /// A hatch's frame ticket is live (LLP 1075.003.000.001 §2.4): each tick calls it, after the frame's tasks.
     package var hatches = false
     /// Keep every existing app frame request when scheduling or resuming the session.
@@ -51,9 +51,10 @@ package final class Frames: NSObject {
         guard let s = session, !s.drainingForQuit else { run(false); return }
         ticking = true
         let generation = s.generation
-        let arrival = s.frameHealth.enabled && s.clock == nil ? CACurrentMediaTime() : 0
-        if arrival != 0 { s.frameHealth.expireCapture(at: arrival) }
-        let healthFlags = s.frameHealth.frameFlags(self, session: s)
+        let health = s.frameHealth
+        let arrival = health.enabled && s.clock == nil ? CACurrentMediaTime() : 0
+        if arrival != 0 { health.expireCapture(at: arrival) }
+        let healthFlags = health.frameFlags(self, session: s)
         s.timerAdmissions.check(frame: true)
         s.canvases.lifecycleFrame()
         // Motion (below) and canvas frames target presentation.
@@ -87,10 +88,10 @@ package final class Frames: NSObject {
                 if s.postsTimerAdvances {
                     if due, !s.advanceInFlight {
                         if tasks, arrival != 0 {
-                            s.frameHealth.sending(FrameHealth.advance, start: link.timestamp, deadline: link.targetTimestamp)
+                            health.sending(FrameHealthLink.advance, start: link.timestamp, deadline: link.targetTimestamp)
                         }
                         s.sendAdvance(now: now, frame: tasks ? frameNow : nil)
-                        if tasks { sent |= FrameHealth.advance }
+                        if tasks { sent |= FrameHealthLink.advance }
                     } else if tasks { held = true }
                 }
                 else if tasks { s.applyUnlessEmpty(s.runtime.frame(now: frameNow, wall: now, admitted: s.timerAdmissions.enabled)); ran = true }
@@ -100,10 +101,10 @@ package final class Frames: NSObject {
             // waits for it (LLP 1003.001 D5); the agent's clock has no frames.
             if motion || canvas2d {
                 if arrival != 0, postsMotionTick, !s.tickInFlight {
-                    s.frameHealth.sending(FrameHealth.tick, start: link.timestamp, deadline: link.targetTimestamp)
+                    health.sending(FrameHealthLink.tick, start: link.timestamp, deadline: link.targetTimestamp)
                 }
                 switch submitMotionTick(now: s.now(), frame: s.clock == nil ? frameNow : nil) {
-                case .sent: sent |= FrameHealth.tick
+                case .sent: sent |= FrameHealthLink.tick
                 case .held: held = true
                 case .applied: ran = true
                 }
@@ -118,18 +119,17 @@ package final class Frames: NSObject {
         let draws = s.canvases.drawn, wanted = s.canvases.wantsFrames
         let more = s.canvases.tick(now: frameNow)
         let waits = s.canvases.awaitingDrawable
-        if waits, arrival != 0, !s.frameHealth.waits(on: FrameHealth.canvas) {
-            s.frameHealth.sending(FrameHealth.canvas, start: link.timestamp, deadline: link.targetTimestamp)
-            sent |= FrameHealth.canvas
+        if waits, arrival != 0, !health.waits(on: FrameHealthLink.canvas) {
+            health.sending(FrameHealthLink.canvas, start: link.timestamp, deadline: link.targetTimestamp)
+            sent |= FrameHealthLink.canvas
         }
         if s.canvases.drawn != draws { ran = true } else if wanted || waits { held = true }
         if arrival != 0, s.generation == generation, s.clock == nil {
-            s.frameHealth.record(arrival: arrival, target: link.targetTimestamp,
+            health.record(arrival: arrival, target: link.targetTimestamp,
                 period: link.targetTimestamp - link.timestamp, finished: CACurrentMediaTime(),
                 held: held, ran: ran, sent: sent, flags: healthFlags)
             // The frame-health card's charts draw what the hook stored, after the hook returns
-            s.frameHealth.chart?.present()
-            s.frameHealth.maintain()
+            health.present()
         }
         ticking = false
         run(motion || canvas2d || timerSoon || more || s.canvases.wantsFrames || s.canvases.lifecycleNeedsRetry)
@@ -137,13 +137,14 @@ package final class Frames: NSObject {
 
     /// Every canvas render that waited on its drawable has drawn.
     package func canvasDrawn() {
-        session?.frameHealth.expireCapture(at: CACurrentMediaTime())
-        session?.frameHealth.landed(FrameHealth.canvas)
-        session?.frameHealth.chart?.present()
-        session?.frameHealth.maintain()
+        guard let health = session?.frameHealth else { return }
+        let now = CACurrentMediaTime()
+        health.expireCapture(at: now)
+        health.landed(FrameHealthLink.canvas, at: now)
+        health.present()
     }
     /// A canvas whose render waited on its drawable left before it drew.
-    package func canvasLost() { session?.frameHealth.abandon(FrameHealth.canvas) }
+    package func canvasLost() { session?.frameHealth.abandon(FrameHealthLink.canvas) }
 
     enum MotionTick { case sent, held, applied }
 

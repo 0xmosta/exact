@@ -5,6 +5,7 @@ import XCTest
 import AppKit
 #endif
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 /// Regression tests for `FrameHealthChart`'s render-server footprint: coarse tiles, throttled glide
 /// cadence, coalesced live repaints, and full release of hidden chart layers (#296).

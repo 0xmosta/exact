@@ -14,6 +14,7 @@
 // there is more than one — routing, not a tenth operation.
 import Foundation
 import CoreFoundation
+import QuartzCore
 import CExact
 #if os(macOS)
 import AppKit
@@ -286,9 +287,10 @@ public final class Agent {
         #endif
         // The bounded recorder must not enable legacy samplers or wait for rendering work.
         if op == "perf", req["frames"] as? Bool == true {
-            let selected = req["source"] as? String == "scroll" ? session.frameHealth.nativeHealth : session.frameHealth
+            let health = session.frameHealth
+            let selected = req["source"] as? String == "scroll" ? health.nativeSource : health
             if req["source"] as? String == "scroll", selected == nil {
-                emit(["format": FrameHealthMetrics.format, "available": false, "error": "native-scroll-unobserved", "reason": FrameHealth.developmentObserver ? "No native scroll has been observed. Reproduce a native drag on iOS/tvOS 18 or later." : "Native-scroll observation is experimental and disabled in release builds. Use a development build with iOS/tvOS 18 or later."])
+                emit(["format": FrameHealthLink.metricsFormat, "available": false, "error": "native-scroll-unobserved", "reason": FrameHealthLink.observesNativeScrolling ? "No native scroll has been observed. Reproduce a native drag on iOS/tvOS 18 or later." : "Native-scroll observation is experimental and disabled in release builds. Use a development build with iOS/tvOS 18 or later."])
                 return
             }
             let tags = tagged([:])
@@ -300,15 +302,16 @@ public final class Agent {
                 #else
                 let hertz = presenter.viewport.window?.screen?.maximumFramesPerSecond ?? 60
                 #endif
-                let reply = session.frameHealth.trackRequest(action, node: node, scroller: node.flatMap(trackedScroller),
-                    durationMs: req["durationMs"] as? Double, cursor: req["cursor"] as? String, maximumFramesPerSecond: hertz, extra: tags)
+                let reply = health.trackRequest(action, node: node, scroller: node.flatMap(trackedScroller),
+                    durationMs: req["durationMs"] as? Double, cursor: req["cursor"] as? String, maximumFramesPerSecond: hertz,
+                    now: CACurrentMediaTime(), extra: tags)
                 if let raw = reply["raw"] as? String { Agent.raw(raw) } else { emit(reply) }
                 return
             }
             if req["report"] as? Bool == true {
                 let output = Agent.out
                 asynchronous = true
-                session.frameHealth.agentReport(session: session, source: req["source"] == nil ? nil : selected, extra: tags) { data in
+                health.agentReport(session: session, source: req["source"] == nil ? nil : selected, now: CACurrentMediaTime(), extra: tags) { data in
                     defer { completed() }
                     guard Agent.out === output else { return }
                     Agent.raw(String(decoding: data, as: UTF8.self))
@@ -317,12 +320,12 @@ public final class Agent {
             }
             if req["health"] as? Bool == true || (!ExactEnv.agentFreezes && req["report"] == nil && req["capture"] == nil) {
                 if req["late"] != nil || req["live"] != nil {
-                    emit(["format": FrameHealthMetrics.format, "error": "use-bounded-frame-reader", "reason": "Use perf frames report for hitches, or the driver's perf frames live <ms> for a live window."])
-                } else { emit((selected ?? session.frameHealth).metrics(cursor: req["cursor"] as? [String: Any], extra: tags)) }
+                    emit(["format": FrameHealthLink.metricsFormat, "error": "use-bounded-frame-reader", "reason": "Use perf frames report for hitches, or the driver's perf frames live <ms> for a live window."])
+                } else { emit((selected ?? health).metrics(cursor: req["cursor"] as? [String: Any], extra: tags)) }
                 return
             }
             if let action = req["capture"] as? String {
-                emit(session.frameHealth.setAgentCapture(action, duration: req["durationMs"] as? Double ?? 60_000))
+                emit(health.setAgentCapture(action, duration: req["durationMs"] as? Double ?? 60_000))
                 return
             }
         }
@@ -352,7 +355,7 @@ public final class Agent {
         }
         // A release build counts work for `perf` from the agent's first request. No request starts a frame
         // sampler, so a `--live` or attached session's reads stay passive (LLP 1079 D3).
-        if !session.frameHealth.liveCapture, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
+        if session.frameHealth.liveCapture != true, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
             session.measurePerf()
         }
         // Before `world` and `prefer` arms so Rust enforces conflicts; `exact_agent` refuses release for read-only callers, so `Host::extension` runs it.
@@ -1046,7 +1049,7 @@ public final class Agent {
         // An input's landing on the wall's clock takes nothing (`clockStep`),
         // so a capture lets real input finish (LLP 1079.000 §7).
         let landsOnWall = req["land"] as? Bool == true && session.clock == nil && !ExactEnv.agentFreezes
-        if session.frameHealth.liveCapture, !landsOnWall {
+        if session.frameHealth.liveCapture == true, !landsOnWall {
             return ["error": "Live frame capture requires the platform clock. Stop it with perf frames capture stop before using clock, held-clock or virtual-film operations.", "code": "frame-health-clock-takeover"]
         }
         var out = clockStep(req)

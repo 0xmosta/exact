@@ -2,6 +2,7 @@
 import UIKit
 import XCTest
 @testable import ExactKit
+@testable import ExactFrameHealth
 @testable import ExactNavigation
 import ExactGroupedLists
 
@@ -812,7 +813,7 @@ final class NavigationCollapseIOSTests: XCTestCase {
         session.clock = nil
         let agent = Agent(session: session)
         let feed = try node(session, "feed"), scroll = try XCTUnwrap(feed.scroll)
-        let health = session.frameHealth
+        let health = session.health
         XCTAssertEqual(health.setAgentCapture("start")["capture"] as? Bool, true)
         health.beginScroll(scroll, session: session)
         let native = try XCTUnwrap(health.nativeHealth)

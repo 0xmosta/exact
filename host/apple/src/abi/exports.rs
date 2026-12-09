@@ -38,6 +38,7 @@ macro_rules! host {
         $crate::svg_exports!();
         $crate::content_region_exports!();
         $crate::canvas_exports!();
+        $crate::frame_health_exports!();
 
         $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL);
     };
@@ -128,7 +129,6 @@ macro_rules! host {
             unsafe { $crate::watch_sync::call(plan, plan_len, input, len, seal, reply, context) }
         }
         $crate::pan_velocity_exports!();
-        $crate::frame_health_exports!();
 
         /// Create a runtime; returns its handle (never 0). Its callbacks are
         /// set with `exact_set_measure`, `exact_set_wake`, and

@@ -1,4 +1,6 @@
 #if (os(iOS) || os(tvOS)) && !targetEnvironment(macCatalyst)
+import ExactKit
+import ExactCore
 import UIKit
 import QuartzCore
 

@@ -1,4 +1,7 @@
+import ExactKit
+import ExactCore
 import CExact
+import CExact.FrameHealth
 import CoreGraphics
 import CoreText
 import Foundation

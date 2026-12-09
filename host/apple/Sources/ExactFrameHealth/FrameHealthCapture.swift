@@ -1,6 +1,8 @@
+import ExactKit
 import Foundation
 import QuartzCore
 import CExact
+import CExact.FrameHealth
 import ExactCore
 
 extension FrameHealth {
@@ -13,7 +15,7 @@ extension FrameHealth {
 
     /// Agent capture is a bounded lease; expiration uses existing work or reads, never a timer. On an on-demand
     /// collector the lease is a demand, as the card's showing is, and its end ends that demand.
-    func setAgentCapture(_ action: String, duration: Double = 60_000) -> [String: Any] {
+    package func setAgentCapture(_ action: String, duration: Double = 60_000) -> [String: Any] {
         guard ["start", "stop", "clear"].contains(action), duration.isFinite,
               duration >= 1, duration <= 120_000, duration.rounded() == duration else {
             return ["error": "Frame capture requires start, stop or clear and a duration of 1–120000 ms."]
@@ -59,7 +61,7 @@ extension FrameHealth {
 
     /// Expire only this producer: a native callback can begin before a session pass and commit after it. A scroll
     /// track's lease ends here too, so its demand ends without a read.
-    func expireCapture(at now: Double) {
+    package func expireCapture(at now: Double) {
         if agentCaptureUntil != 0, now >= agentCaptureUntil {
             agentCaptureUntil = 0
             updateCapture(at: now)
@@ -73,7 +75,7 @@ extension FrameHealth {
     /// The card's state: bit 35 while it shows, and bit 36 while it is dragged
     var cardFlags: UInt64 { (hudVisible ? 1 << 35 : 0) | (hudDragging ? 1 << 36 : 0) }
 
-    func frameFlags(_ frames: Frames, session: ExactSession) -> UInt64 {
+    package func frameFlags(_ frames: Frames, session: ExactSession) -> UInt64 {
         guard captureID != 0 else { return 0 }
         return environmentFlags | Self.workload(frames, session: session) | cardFlags
     }
@@ -126,7 +128,7 @@ extension FrameHealth {
     func hitch(_ index: UInt32) -> ExactFrameHealthHitch { exact_frame_health_hitch(handle, index) }
 
     /// Kept while an on-demand collector waits, so the frames its next demand collects have their request.
-    func requestedRate(_ hertz: Float) {
+    package func requestedRate(_ hertz: Float) {
         guard available, !virtual, hertz.isFinite, hertz != requestedHertz else { return }
         requestedHertz = hertz
         let period = hertz > 0 ? UInt64(min(Double(UInt64.max / 2), (1_000_000_000 / Double(hertz)).rounded())) : 0
@@ -136,13 +138,13 @@ extension FrameHealth {
     }
 }
 
-extension ExactSession {
-    func recordFrameHealthApply(_ batch: Batch, began: Double) {
-        guard frameHealth.enabled else { return }
+extension FrameHealth {
+    package func recordApply(_ batch: Batch, began: Double, session: ExactSession) {
+        guard enabled else { return }
         let finished = CACurrentMediaTime()
-        frameHealth.expireCapture(at: finished)
-        frameHealth.applied(batch, began: began, finished: finished, flags: frameHealth.frameFlags(frames, session: self))
-        frameHealth.maintain(at: finished)
+        expireCapture(at: finished)
+        applied(batch, began: began, finished: finished, flags: frameFlags(session.frames, session: session))
+        maintain(at: finished)
     }
 }
 

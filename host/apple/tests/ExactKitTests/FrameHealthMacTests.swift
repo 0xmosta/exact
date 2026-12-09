@@ -3,6 +3,7 @@ import AppKit
 import XCTest
 import QuartzCore
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 final class FrameHealthMacTests: XCTestCase {
     func testClearKeepsPauseAndTheRequestedRateAndDiscardsRetainedHitches() throws {
@@ -45,7 +46,7 @@ final class FrameHealthMacTests: XCTestCase {
         let session = ExactApp.shared.makeSession(label: "platform-trackpad-replay")
         defer { session.destroy() }
         session.clock = nil
-        let health = session.frameHealth
+        let health = session.health
         _ = health.setAgentCapture("start")
         let before = session.presenter.agentPointer
         let reply = session.agentInstance.tap(["id": 1, "wheel": [0.0, 100.0], "gesture": true])
@@ -149,20 +150,20 @@ final class FrameHealthMacTests: XCTestCase {
         window.contentView = host
         exact.frame = host.bounds; host.addSubview(exact)
         defer { window.close(); session.destroy() }
-        session.frameHealth.macContainer = host
+        session.frameHealthContainer = host
         let before = exact.frame
         exact.toggleFrameHealth(nil)
-        let overlay = try XCTUnwrap(session.frameHealth.desktopOverlay)
+        let overlay = try XCTUnwrap(session.health.desktopOverlay)
         overlay.layoutSubtreeIfNeeded()
         XCTAssertEqual(exact.frame, before)
-        XCTAssertTrue(session.frameHealth.hudVisible)
+        XCTAssertTrue(session.health.hudVisible)
         XCTAssertEqual(overlay.card.layer?.cornerCurve, .continuous, "the card's outline is Apple's continuous curve")
         // A drag past the window's edge carries the card part of the way, and on release it springs back
         overlay.card.moved?(CGPoint(x: -10_000, y: -10_000))
         XCTAssertLessThan(overlay.card.frame.minX, 8)
         XCTAssertGreaterThan(overlay.card.frame.minX, 8 - 640)
         overlay.card.released?(.zero)
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(session.frameHealth.hudBounds).minX, 8)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(session.health.hudBounds).minX, 8)
         XCTAssertNil(overlay.hitTest(CGPoint(x: 600, y: 400)), "outside the card, clicks reach the app")
         XCTAssertNotNil(overlay.hitTest(CGPoint(x: 100, y: 100)), "the opaque card takes the clicks within its bounds")
         // Details takes the place of the charts at the same size; a second click returns them
@@ -178,8 +179,26 @@ final class FrameHealthMacTests: XCTestCase {
         XCTAssertEqual(item.title, "Frame Health")
         XCTAssertEqual(item.state, .on, "the shown card's item is checked")
         exact.toggleFrameHealth(nil)
-        XCTAssertFalse(session.frameHealth.hudVisible)
+        XCTAssertFalse(session.health.hudVisible)
         XCTAssertTrue(overlay.isHidden)
+    }
+
+    /// A build that links no frame health gives its sessions `NoFrameHealth`, and Develop keeps the item, its title
+    /// dimmed in words, since AppKit lets no one choose a disabled item and the item explains instead
+    func testWithoutTheFamilyDevelopsItemReadsDisabled() {
+        _ = NSApplication.shared
+        let link = FrameHealthLink.make
+        FrameHealthLink.make = nil
+        let session = ExactApp.shared.makeSession(label: "no-frame-health")
+        FrameHealthLink.make = link
+        defer { session.destroy() }
+        XCTAssertTrue(session.frameHealth is NoFrameHealth)
+        let exact = ExactView(session: session), host = NSView()
+        session.frameHealthContainer = host
+        let item = NSMenuItem(title: "Frame Health", action: #selector(ExactView.toggleFrameHealth(_:)), keyEquivalent: "")
+        XCTAssertTrue(exact.validateMenuItem(item))
+        XCTAssertEqual(item.title, "Frame Health Disabled")
+        XCTAssertEqual(item.state, .off)
     }
 }
 #endif

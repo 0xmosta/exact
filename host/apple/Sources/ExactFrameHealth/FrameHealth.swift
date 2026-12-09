@@ -1,6 +1,8 @@
+import ExactKit
 import Foundation
 import QuartzCore
 import CExact
+import CExact.FrameHealth
 import ExactCore
 #if canImport(UIKit)
 import UIKit
@@ -13,7 +15,8 @@ import AppKit
 package final class FrameHealth {
     /// When a collector collects: from the start, in a development build or where `app.json` says `"core"`; on
     /// demand, in a production build (LLP 1079.000 §9): while the card shows or, where an agent can attach, its
-    /// capture or scroll track holds a lease; or never, where it says `"off"`.
+    /// capture or scroll track holds a lease; or never, where it says `"off"`, which an app's composition then links
+    /// none of (`FrameHealthLink`).
     enum Policy { case always, onDemand, off }
     static let policy: Policy = switch ExactEnv.appMetadata["ExactFrameHealthMode"] as? String {
     case "off": .off
@@ -21,11 +24,6 @@ package final class FrameHealth {
     case "demand": .onDemand
     default: ExactEnv.productionBake ? .onDemand : .always
     }
-    #if DEBUG
-    static let developmentObserver = !ExactEnv.releaseBuild
-    #else
-    static let developmentObserver = false
-    #endif
     let policy: Policy
     /// Whether the card shows or an agent's lease holds, so an on-demand collector collects
     private var demanded = false
@@ -40,7 +38,6 @@ package final class FrameHealth {
     var scrollObserver: AnyObject?
     #endif
     #if os(macOS)
-    weak var macContainer: NSView?
     var desktopOverlay: FrameHealthOverlayMac?
     #endif
     private var lifecycle: [NSObjectProtocol] = []
@@ -48,7 +45,7 @@ package final class FrameHealth {
     private(set) var running = false
     private(set) var unavailableReason: String?
     private(set) var unavailableCode: String?
-    var captureID: UInt64 = 0
+    package var captureID: UInt64 = 0
     /// The screen's late frames' work split, by when their work began (nanoseconds): seconds the main thread waited in
     /// their updates, seconds of their work in Exact's host phases and the card's own, and the nodes' views laid out;
     /// nil where unmeasured. The newest 32.
@@ -66,10 +63,7 @@ package final class FrameHealth {
     var requestedPeriodNs: UInt64 = 0
     var requestedHertz: Float = 0
     var hudDragging = false
-    /// Work a frame started that finishes later: owner work, which finishes when it lands, and a
-    /// canvas render that drew nothing, as without its drawable, which finishes when it draws
-    /// (LLP 1079.000 §4.6).
-    static let tick: UInt8 = 1, advance: UInt8 = 2, canvas: UInt8 = 4
+    static let tick = FrameHealthLink.tick, advance = FrameHealthLink.advance, canvas = FrameHealthLink.canvas
     /// A frame's work: what it started and has not finished, and whether its callback has returned.
     private struct Pending { var start, deadline, finished: Double; var waiting: UInt8; var returned: Bool }
     /// Each kind is in flight one at a time, so at most three frames wait.
@@ -78,7 +72,7 @@ package final class FrameHealth {
     /// A card's charts while it reads, fed by each frame (LLP 1079.000 §7.2)
     weak var chart: FrameHealthChart?
     var ended: (() -> Void)?
-    var hudVisible = false
+    package var hudVisible = false
     /// The card shows and can be seen; an on-demand collector collects only then
     var hudEffectiveVisible = false { didSet { if hudEffectiveVisible != oldValue { updateCapture(at: CACurrentMediaTime()) } } }
     var hudBounds: CGRect?
@@ -90,7 +84,7 @@ package final class FrameHealth {
     static let screenSource = "ui-update"
     var screenFrames: Bool { source == Self.screenSource }
     /// Whether it collects now
-    var enabled: Bool { handle != 0 && (policy != .onDemand || demanded) }
+    package var enabled: Bool { handle != 0 && (policy != .onDemand || demanded) }
     /// Whether it collects now or can when asked
     var available: Bool { unavailableCode == nil }
     /// Why it does not collect now, nil when it does: the agent's clock, else its unavailable code, else (an
@@ -100,7 +94,7 @@ package final class FrameHealth {
     /// on-demand collector is not refused: the lease asks it to collect, as the card does.
     var leaseBlocked: String? { virtual ? "virtual-clock" : unavailableCode }
     /// Whether it may observe native scrolling now: in a development build, while it collects (LLP 1079.000 §6.1)
-    var observesNativeScrolling: Bool { enabled && Self.developmentObserver }
+    var observesNativeScrolling: Bool { enabled && FrameHealthLink.observesNativeScrolling }
 
     init(policy: Policy = FrameHealth.policy, source: String = "exact-app-display-link") {
         self.policy = policy
@@ -123,11 +117,9 @@ package final class FrameHealth {
     private static let capacityReason = "Collector capacity reached. Close unused sessions and reload."
 
     /// Why this session's card cannot read and how to change that, for a person; nil when it can.
-    var unavailableExplanation: (title: String, message: String)? {
+    package var unavailableExplanation: (title: String, message: String)? {
         guard !available else { return nil }
-        guard unavailableCode != "collection-disabled" else {
-            return ("Frame Health Is Off", "This app turns frame health off with \"frame_health\": { \"mode\": \"off\" } in app.json. To measure frame timings, remove that setting and build the app again.")
-        }
+        guard unavailableCode != "collection-disabled" else { return FrameHealthLink.off }
         return ("Frame Health Is Unavailable", unavailableReason ?? "This session does not collect frame timing.")
     }
 
@@ -158,7 +150,7 @@ package final class FrameHealth {
         }
     }
 
-    func attach(_ session: ExactSession) {
+    package func attach(_ session: ExactSession) {
         virtual = session.clock != nil
         #if canImport(UIKit)
         guard available else { return }
@@ -187,7 +179,7 @@ package final class FrameHealth {
     /// Record one callback. `sent` is the owner work this frame sent, whose landing finishes it;
     /// `ran` says it did frame work of its own, and `held` that frame work waited on earlier work
     /// in flight. A callback that started no frame work is not a frame (LLP 1079.000 §4.6).
-    func record(arrival: Double, target: Double, period: Double, finished: Double,
+    package func record(arrival: Double, target: Double, period: Double, finished: Double,
                 held: Bool = false, ran: Bool = true, sent: UInt8 = 0, flags: UInt64 = 0) {
         guard enabled else { return }
         // The collector rejects the same observations, as it does one whose timestamp went backwards;
@@ -222,7 +214,7 @@ package final class FrameHealth {
 
     /// Work of `kind` is about to start for the frame starting at `start`. Owner work is registered
     /// before it is sent, since it can land before the callback returns.
-    func sending(_ kind: UInt8, start: Double, deadline: Double) {
+    package func sending(_ kind: UInt8, start: Double, deadline: Double) {
         guard enabled, start.isFinite, deadline.isFinite else { return }
         if let index = pending.firstIndex(where: { $0?.deadline == deadline && $0?.returned == false }) {
             pending[index]?.waiting |= kind
@@ -235,11 +227,11 @@ package final class FrameHealth {
     }
 
     /// Whether a frame waits on work of `kind`.
-    func waits(on kind: UInt8) -> Bool { pending.contains { ($0?.waiting ?? 0) & kind != 0 } }
+    package func waits(on kind: UInt8) -> Bool { pending.contains { ($0?.waiting ?? 0) & kind != 0 } }
 
     /// Work of `kind` finished: owner work landed, applied or skipped, or a canvas render that waited
     /// on its drawable drew. The frame waiting on it may now be finished.
-    func landed(_ kind: UInt8, at now: Double = CACurrentMediaTime()) {
+    package func landed(_ kind: UInt8, at now: Double = CACurrentMediaTime()) {
         guard enabled else { return }
         var recorded = false
         for index in pending.indices {
@@ -256,7 +248,7 @@ package final class FrameHealth {
 
     /// A canvas render that waited on its drawable will not draw: its canvas left, or the source
     /// stopped. The frame waiting on it never finishes, so it has no work record.
-    func abandon(_ kind: UInt8) {
+    package func abandon(_ kind: UInt8) {
         for index in pending.indices where (pending[index]?.waiting ?? 0) & kind != 0 { pending[index] = nil }
     }
 
@@ -297,7 +289,7 @@ package final class FrameHealth {
 
     func snapshot() -> ExactFrameHealthSnapshot { enabled ? exact_frame_health_snapshot(handle) : ExactFrameHealthSnapshot() }
 
-    func stop() {
+    package func stop() {
         guard enabled, running else { return }
         running = false
         abandon(Self.canvas)
@@ -314,7 +306,7 @@ package final class FrameHealth {
         _ = setAgentCapture("clear")
     }
 
-    func reset() {
+    package func reset() {
         guard enabled else { return }
         track = nil
         restart()
@@ -339,7 +331,7 @@ package final class FrameHealth {
         if captureID != 0 { FrameHealthEnvironment.release(); captureID = 0 }
     }
 
-    func clockChanged(virtual: Bool) {
+    package func clockChanged(virtual: Bool) {
         self.virtual = virtual
         reset()
     }
@@ -349,13 +341,13 @@ package final class FrameHealth {
         maintain()
     }
 
-    func uiReply() -> [String: Any] {
+    package func uiReply() -> [String: Any] {
         let bounds: Any = hudBounds.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] } ?? NSNull()
         return ["hostApparatus": true, "identifier": "exact.host.frame-health-overlay", "visible": hudVisible, "effectiveVisible": hudEffectiveVisible,
             "windowLocalBounds": bounds, "excludedFromAppFindings": true, "excludedFromAppHitTargets": true]
     }
 
-    func destroy() {
+    package func destroy() {
         track = nil
         let native = nativeHealth
         nativeHealth = nil
@@ -393,7 +385,7 @@ package final class FrameHealth {
 
     deinit { destroy() }
 
-    func reply(virtual: Bool) -> [String: Any] {
+    package func reply(virtual: Bool) -> [String: Any] {
         let s = snapshot()
         return ["schemaVersion": 1, "available": enabled && !virtual,
             "qualification": "unqualified", "liveAgentWorkloadParity": ExactEnv.agentMode ? "unqualified" : "platform",
