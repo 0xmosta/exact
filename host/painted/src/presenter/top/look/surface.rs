@@ -1,18 +1,12 @@
 //! Authored menu container overrides and WCAG-legible ink resolution for
 //! Android's projected Material 3 dropdown menus (LLP 1115.001 D10, #1956).
 use super::Role;
-use crate::paint::look::{ink_on, luminance, over};
+use crate::paint::look::{contrast_ratio, ink_on, over};
 use crate::presenter::top::shape::MenuSurface;
 
 const TEXT_CONTRAST: f32 = 4.5;
 const SYMBOL_CONTRAST: f32 = 3.0;
 const RULE_CONTRAST: f32 = 1.2;
-
-fn contrast_ratio(ink: [u8; 4], ground: [u8; 4]) -> f32 {
-    let fg = luminance(over(ink, ground)) + 0.05;
-    let bg = luminance(ground) + 0.05;
-    fg.max(bg) / fg.min(bg)
-}
 
 fn readable(
     candidate: [u8; 4],
