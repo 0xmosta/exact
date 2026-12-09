@@ -2822,8 +2822,9 @@ component Composer
 - `atoms="a b"` on a `text` or `textarea` lists the kinds it recognizes
   (`lower-atom-field`, `lower-atom-unknown`). Two kinds with one scheme,
   a shared prefix character, or both relative are refused
-  (`lower-atom-duplicate`). On the web, omit `markup="markdown"` or write
-  `markup="none"` for a plain field with pills. The declared forms still
+  (`lower-atom-duplicate`). On the web and Apple hosts (macOS, iOS, tvOS),
+  omit `markup="markdown"` or write `markup="none"` for a plain field with
+  pills. The declared forms still
   match, including bracketed links with a declared scheme or relative kind.
   All other text is literal, so `*word*` keeps its asterisks, `# heading`
   stays text, and Return inserts only a newline. A plain textarea with atoms
@@ -2832,8 +2833,8 @@ component Composer
   `MarkdownSelection`, whose `atom` is the source of the selected pill and
   whose `unavailable` lists all format commands. Selection offsets in a
   plain reader count the pill's source in UTF-16 units. A plain textarea
-  takes either `atoms` or `decorations`. Apple hosts, Linux, Windows,
-  Android and the terminal require `markup="markdown"` with `atoms`.
+  takes either `atoms` or `decorations`. watchOS, Linux, Windows, Android,
+  and the terminal host require `markup="markdown"` with `atoms`.
 - `atomFaces` takes `AtomFace(source, label, icon, title, color,
   backgroundColor, direction, ariaLabel)` records, keyed by an atom's whole source: equal
   source is one atom, and new text is a new key. An empty label is a link's text

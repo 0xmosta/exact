@@ -390,57 +390,54 @@ pub(crate) fn compatibility_id_inner(
             break;
         }
     }
+    let mut mark = |key: &str, used: bool| {
+        if used {
+            compat.inputs[key] = serde_json::json!(true);
+            compat.id = compatibility_digest(&compat.inputs);
+        }
+    };
     // A binary from before `forget <slot>` would take the update and keep the value.
-    if shipped().any(exact_runner::uses::forgets_state) {
-        compat.inputs["forgetState"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
-    }
+    mark(
+        "forgetState",
+        shipped().any(exact_runner::uses::forgets_state),
+    );
     // A native binary from before field/select `-exact-control-size` refuses or
     // ignores it at boot (LLP 1069.011.001 D8).
-    if platform != "web" && shipped().any(exact_runner::uses::field_uses_control_size) {
-        compat.inputs["fieldControlSize"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
+    mark(
+        "fieldControlSize",
+        platform != "web" && shipped().any(exact_runner::uses::field_uses_control_size),
+    );
+    // Older native binaries lack ARIA positions/row numbers (LLP 1166.001 D3),
+    // SVG shape focus (LLP 1055.000 D17), or modal route `cancel` refusal.
+    if platform != "web" && !target.contains("watchos") {
+        mark(
+            "nativeAriaNumbers",
+            shipped().any(|p| !exact_runner::uses::native_aria_numbers(p).is_empty()),
+        );
+        mark(
+            "svgShapeFocus",
+            shipped().any(exact_runner::uses::svg_element_uses_focus),
+        );
+        mark(
+            "modalRouteCancel",
+            shipped().any(routes::binds_modal_route_cancel),
+        );
     }
-    // An Apple binary from before Apple `scrollBy(x, y)` refuses it at boot (LLP 1010 §6.5).
-    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
-        && !target.contains("watchos")
-        && shipped().any(exact_runner::uses::runs_document_scroll_by)
-    {
-        compat.inputs["documentScrollBy"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
-    }
-    // A native binary from before native ARIA positions and table row numbers
-    // refuses them at boot (LLP 1166.001 D3).
-    if platform != "web"
-        && !target.contains("watchos")
-        && shipped().any(|p| !exact_runner::uses::native_aria_numbers(p).is_empty())
-    {
-        compat.inputs["nativeAriaNumbers"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
-    }
-    // A native binary from before SVG shape focus/blur/tabindex either refuses it at boot or omits Tab stops, rings and a11y nodes (LLP 1055.000 D17).
-    if platform != "web"
-        && !target.contains("watchos")
-        && shipped().any(exact_runner::uses::svg_element_uses_focus)
-    {
-        compat.inputs["svgShapeFocus"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
-    }
-    // An older Apple binary always dismisses a dialog before `cancel` can call `preventDefault()`.
-    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
-        && !target.contains("watchos")
-        && shipped().any(exact_runner::uses::dialog_cancel_prevents_default)
-    {
-        compat.inputs["dialogCancelPreventDefault"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
-    }
-    // Older native binaries do not dispatch `cancel` on presented routes when a dismissal is refused.
-    if platform != "web"
-        && !target.contains("watchos")
-        && shipped().any(routes::binds_modal_route_cancel)
-    {
-        compat.inputs["modalRouteCancel"] = serde_json::json!(true);
-        compat.id = compatibility_digest(&compat.inputs);
+    // Older Apple binaries refuse `scrollBy(x, y)` (LLP 1010 §6.5), dismiss dialogs
+    // before `cancel` can `preventDefault()`, or refuse plain-field `atoms` (LLP 1045.000).
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple") && !target.contains("watchos") {
+        mark(
+            "documentScrollBy",
+            shipped().any(exact_runner::uses::runs_document_scroll_by),
+        );
+        mark(
+            "dialogCancelPreventDefault",
+            shipped().any(exact_runner::uses::dialog_cancel_prevents_default),
+        );
+        mark(
+            "plainAtoms",
+            shipped().any(exact_runner::uses::uses_plain_atoms),
+        );
     }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;

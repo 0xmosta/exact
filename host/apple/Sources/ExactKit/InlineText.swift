@@ -201,7 +201,7 @@ extension NodeView {
     }
     func inlineTarget(at point: CGPoint, handler: String? = nil) -> InlineText? {
         // Runs' ranges address the source; the hit, the shaped text (LLP 1053 G5).
-        guard let offset = textOffset(at: point).map(sourceOffset) else { return nil }
+        guard let offset = textOffset(at: point).map({ sourceOffset($0) }) else { return nil }
         // Leaf lookup is logarithmic even in a paragraph with thousands of runs.
         var lo = 0, hi = inlineText.count
         while lo < hi {

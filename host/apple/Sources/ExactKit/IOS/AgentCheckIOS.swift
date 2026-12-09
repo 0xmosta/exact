@@ -661,7 +661,7 @@ extension Agent {
             let baseFg: [Double]? = rgba(spec.color).map { var c = $0; c[3] = Double(r2(CGFloat(c[3]) * alpha)); return c }
             let paraSize = Double(n.number("font_size", PageFacts.defaultRootFontSize))
             let paraWeight = Double(n.number("font_weight", 400))
-            let paintedInlines = (n.props["markup"] != "markdown" && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
+            let paintedInlines = (!n.usesAtomMarkup && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
             let under = backing(n, b)
             func composite(_ over: [Double], onto under: [Double]?) -> [Double] {
                 let oa = over[3]
@@ -718,7 +718,7 @@ extension Agent {
                 runFg[3] = Double(r2(CGFloat(runFg[3]) * fgLocalAlpha))
                 guard runFg[3] * Double(sharedGroupAlpha) > 0.005 else { continue }
                 let runRole: String? = {
-                    if n.props["markup"] == "markdown" {
+                    if n.usesAtomMarkup {
                         return (run.color == nil || run.color == spec.color) ? baseRole : nil
                     }
                     if n.props["text"] != nil {

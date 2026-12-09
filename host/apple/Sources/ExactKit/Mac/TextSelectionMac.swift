@@ -272,8 +272,8 @@ package final class TextSelection {
             if let requested, requested.id == node.id, anchor === node, requested.text == node.paragraphText {
                 source = requested.range
             } else if let shaped = next[node.id] {
-                let map = { (offset: Int) in min(node.readerParagraph == nil ? node.sourceOffset(offset) : offset, text.length) }
-                let lo = map(shaped.location), hi = map(NSMaxRange(shaped))
+                let map = { (offset: Int, end: Bool) in min(node.readerParagraph == nil ? node.sourceOffset(offset, end: end) : offset, text.length) }
+                let lo = map(shaped.location, false), hi = map(NSMaxRange(shaped), true)
                 if hi > lo { source = NSRange(location: lo, length: hi - lo) }
             }
             var targets: [(UInt32, NSRange)] = []
@@ -285,7 +285,7 @@ package final class TextSelection {
                 let local = part.length > 0 ? NSRange(location: part.location - extent.location, length: part.length) : NSRange(location: 0, length: 0)
                 guard reported[id] ?? NSRange(location: 0, length: 0) != local else { continue }
                 let lo = node.readerParagraph == nil ? node.shapedOffset(part.location) : part.location
-                let hi = node.readerParagraph == nil ? node.shapedOffset(NSMaxRange(part)) : NSMaxRange(part)
+                let hi = node.readerParagraph == nil ? node.shapedOffset(NSMaxRange(part), end: true) : NSMaxRange(part)
                 let rects: [CGRect]
                 if part.length > 0 {
                     guard let snapshot = rectangles(node, range: NSRange(location: lo, length: hi - lo)) else {
@@ -375,8 +375,8 @@ package final class TextSelection {
         list = nil; logicalAnchor = nil; logicalFocus = nil; allListText = false
         anchor = node; focus = node
         requested = (node.id, node.paragraphText, NSRange(location: selection.start, length: selection.end - selection.start))
-        let shaped = { (offset: Int) in node.readerParagraph == nil ? node.shapedOffset(offset) : offset }
-        let lo = shaped(selection.start), hi = shaped(selection.end)
+        let shaped = { (offset: Int, end: Bool) in node.readerParagraph == nil ? node.shapedOffset(offset, end: end) : offset }
+        let lo = shaped(selection.start, false), hi = shaped(selection.end, true)
         anchorIndex = selection.direction == "backward" ? hi : lo
         focusIndex = selection.direction == "backward" ? lo : hi
         unit = .character; anchorAtomic = false; anchorSpan = (Spot(node, lo), Spot(node, hi)); dragged = hi > lo

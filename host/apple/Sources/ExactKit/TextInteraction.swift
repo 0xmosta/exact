@@ -52,7 +52,7 @@ extension NodeView {
     }
     /// What a face draws of it: the runs `visibility` hides are left out, and an `aria-hidden` run is kept.
     var drawnParagraphText: String {
-        if props["markup"] == "markdown", props["text"] != nil { return drawnContent }
+        if usesAtomMarkup, props["text"] != nil { return drawnContent }
         guard !inlineText.isEmpty else { return paragraphText }
         return inlineText.lazy.filter { $0.paints && $0.isVisibleForReading }.map(\.readingText).joined()
     }
@@ -62,7 +62,7 @@ extension NodeView {
     var spokenParagraphText: String { spokenParagraphText(excluding: []) }
 
     func spokenParagraphText(excluding: Set<UInt32>) -> String {
-        if props["markup"] == "markdown", props["text"] != nil { return spokenContent }
+        if usesAtomMarkup, props["text"] != nil { return spokenContent }
         guard inlineText.contains(where: { $0.props["accessibilityElementsHidden"] == "true" || excluding.contains($0.id) }) else {
             return drawnParagraphText
         }

@@ -683,7 +683,7 @@ extension NodeView {
     /// a Markdown text being a run per piece), which lays out off the main
     /// thread.
     func readerAtomFrame(_ start: Int, _ end: Int) -> CGRect? {
-        guard props["markup"] == "markdown", let text else { return nil }
+        guard usesAtomMarkup, let text else { return nil }
         let spec = paragraphSpec()
         var at = 0, frame = CGRect.null
         var leading = false, collapsedAtom: NSRange?
@@ -749,7 +749,7 @@ extension NodeView {
     }
 
     func readerAtomRuns() -> [ReaderAtomRun] {
-        guard props["markup"] == "markdown", props["atoms"] != nil, isParagraph else { return [] }
+        guard usesAtomMarkup, props["atoms"] != nil, isParagraph else { return [] }
         var out: [ReaderAtomRun] = []
         var seen: [NSRange] = []
         for run in paragraphSpec().runs {
@@ -768,7 +768,7 @@ extension NodeView {
     }
 
     var hasReaderAtoms: Bool {
-        guard props["markup"] == "markdown", props["atoms"] != nil, isParagraph else { return false }
+        guard usesAtomMarkup, props["atoms"] != nil, isParagraph else { return false }
         return paragraphSpec().runs.contains { $0.href.hasPrefix(Self.readerAtomScheme) }
     }
 

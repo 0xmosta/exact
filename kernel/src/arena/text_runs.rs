@@ -95,7 +95,9 @@ impl NodeArena {
             }
             _ => {
                 if let Some(text) = self.props[s].str(PropId::Text) {
-                    let shown = if self.markup(slot) == crate::text::Markup::Markdown {
+                    let shown = if self.markup(slot) == crate::text::Markup::Markdown
+                        || self.has_atoms(slot)
+                    {
                         text.into()
                     } else {
                         rows.hyphens.shown(crate::text::case::shown(
@@ -174,6 +176,7 @@ impl NodeArena {
         let hyphens = self.computed_source(slot, StyleId::Hyphens).hyphens;
         if self.node_types[slot as usize] != NodeType::Text
             || self.markup(slot) == crate::text::Markup::Markdown
+            || self.has_atoms(slot)
         {
             return Some(text.into());
         }

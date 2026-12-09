@@ -718,13 +718,13 @@ impl<D: DataSource> Links<D> {
 }
 
 /// Refuses, each by name, what this Apple host does not run or present: the
-/// document form `scrollBy(x, y)`, `compositionstart`/`compositionend`, and
-/// written ARIA positions, table row numbers, and SVG shape `focus`/`blur`/`tabindex`
-/// on watchOS (LLP 1010 §6.5, #2787, LLP 1166.001 D3, LLP 1055.000 D17), box-built
-/// grid row numbers and plain atoms (LLP 1045.000 D3) on every Apple host, and
-/// `-exact-control-size` on `input type="file"` or `input type="color"`
-/// (LLP 1069.011.001 D8), which a development loop's generation brings without
-/// the bake that refuses them.
+/// document form `scrollBy(x, y)`, `compositionstart`/`compositionend`, plain
+/// atoms (LLP 1045.000), and written ARIA positions, table row numbers, and
+/// SVG shape `focus`/`blur`/`tabindex` on watchOS (LLP 1010 §6.5, #2787,
+/// LLP 1166.001 D3, LLP 1055.000 D17), box-built grid row numbers on every
+/// Apple host, and `-exact-control-size` on `input type="file"` or
+/// `input type="color"` (LLP 1069.011.001 D8), which a development loop's
+/// generation brings without the bake that refuses them.
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
     let scroll = (cfg!(target_os = "watchos") && exact_runner::uses::runs_document_scroll_by(plan))
         .then(|| "`scrollBy(x, y)` is unavailable on watchOS".to_string());
@@ -759,8 +759,8 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
                 list.join(", ")
             )
         });
-    let atoms = exact_runner::uses::uses_plain_atoms(plan)
-        .then(|| "`atoms` without `markup=\"markdown\"` is unavailable on Apple hosts".to_string());
+    let atoms = (cfg!(target_os = "watchos") && exact_runner::uses::uses_plain_atoms(plan))
+        .then(|| "`atoms` without `markup=\"markdown\"` is unavailable on watchOS".to_string());
     let file_size = exact_runner::uses::file_input_uses_control_size(plan).then(|| {
         "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts".to_string()
     });
@@ -1184,23 +1184,21 @@ mod tests {
     }
 
     #[test]
-    fn plain_atoms_are_refused_at_apple_boot() {
-        let source = "atom mention prefix=\"@\"\ncomponent A\n  view\n    textarea value=\"@ada \" atoms=\"mention\"\n";
-        let plan = contract::compile(source).unwrap().encode();
-        let refused = crate::Host::boot(
+    fn plain_atoms_boot_on_apple_and_require_markdown_capability() {
+        let source = "atom mention prefix=\"@\"\ncomponent A\n  view\n    column\n      textarea value=\"@ada \" atoms=\"mention\"\n      text \"*hi* @ada\" atoms=\"mention\"\n";
+        let compiled = contract::compile(source).unwrap();
+        assert!(check_supported(&compiled).is_ok());
+        assert_eq!(missing(&compiled, Uses::NONE).as_deref(), Some("markdown"));
+        assert!(missing(&compiled, Uses::NONE.with(Capability::Markdown)).is_none());
+        let plan = compiled.encode();
+        crate::Host::boot(
             &plan,
             (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,
             200.,
         )
-        .map(|_| ());
-        assert!(
-            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("`atoms`")),
-            "{refused:?}"
-        );
-        let markdown = source.replace("atoms=", "markup=\"markdown\" atoms=");
-        assert!(check_supported(&contract::compile(&markdown).unwrap()).is_ok());
+        .unwrap();
     }
 
     #[test]

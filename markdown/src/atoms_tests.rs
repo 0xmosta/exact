@@ -422,3 +422,51 @@ fn plain_link_atoms_leave_an_ordinary_backslash_visible() {
     assert_eq!(styled.atoms[0].href, "cite:1(2)");
     assert!(style_with(source, None, &atoms).atoms.is_empty());
 }
+
+#[test]
+fn plain_atoms_range_and_selection_keep_markdown_literal() {
+    let atoms = Atoms::parse(
+        r#"[{"name":"mention","prefix":"@"},{"name":"cite","link":"cite:"}]"#,
+        r#"[{"source":"@ada","label":"Ada"},{"source":"[q](cite:1)","label":"Quote"}]"#,
+    );
+    let source = "🐈 *word* @ada [q](cite:1) # h";
+    let mention_start = source[..source.find("@ada").unwrap()]
+        .encode_utf16()
+        .count() as u32;
+    let mention_end = mention_start + "@ada".encode_utf16().count() as u32;
+    let cite_start = source[..source.find("[q](cite:1)").unwrap()]
+        .encode_utf16()
+        .count() as u32;
+    let cite_end = cite_start + "[q](cite:1)".encode_utf16().count() as u32;
+
+    assert_eq!(
+        crate::plain_atoms_range(source, crate::Range::new(0, u32::MAX), &atoms),
+        "🐈 *word* Ada Quote # h"
+    );
+    assert_eq!(
+        crate::plain_atoms_range(source, crate::Range::new(mention_start, cite_end), &atoms),
+        "Ada Quote"
+    );
+    assert_eq!(
+        crate::plain_atoms_range(source, crate::Range::new(3, mention_start + 2), &atoms),
+        "*word* Ada"
+    );
+
+    let on_mention = crate::wire::selection_atoms(
+        source,
+        crate::Range::new(mention_start, mention_end),
+        &atoms,
+    );
+    assert!(on_mention.contains(r#""formats":""#), "{on_mention}");
+    assert!(on_mention.contains(r#""atom":"@ada""#), "{on_mention}");
+    assert!(on_mention.contains(r#""link":"""#), "{on_mention}");
+    assert!(
+        on_mention.contains(r#""unavailable":"bold italic code strike link heading bullet ordered task quote codeblock footnote figure indent outdent toggleTask newline""#),
+        "{on_mention}"
+    );
+
+    let on_cite =
+        crate::wire::selection_atoms(source, crate::Range::new(cite_start, cite_end), &atoms);
+    assert!(on_cite.contains(r#""atom":"[q](cite:1)""#), "{on_cite}");
+    assert!(on_cite.contains(r#""link":"cite:1""#), "{on_cite}");
+}

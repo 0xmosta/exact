@@ -169,8 +169,8 @@ package final class FieldSelections {
     static func tracks(_ node: NodeView) -> Bool {
         (node.field != nil || node.textArea != nil) && node.props["emojiPicker"] != "true"
     }
-    /// The Markdown editor, whose `select` carries its formats, not HTML's.
-    static func markdown(_ node: NodeView) -> Bool { node.props["markup"] == "markdown" }
+    /// A Markdown or plain-atom textarea, whose `select` carries `MarkdownSelection`.
+    static func markdown(_ node: NodeView) -> Bool { node.usesAtomMarkup }
     /// The Markdown editor applying an edit of its own (a format, a range
     /// edit, its undo): asked about already, or a script's.
     static func applying(_ node: NodeView) -> Bool { (node.textArea as? TextArea)?.markup?.applying == true }

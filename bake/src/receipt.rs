@@ -187,6 +187,7 @@ pub(crate) fn emit(
             "documentScrollBy",
             "svgShapeFocus",
             "dialogCancelPreventDefault",
+            "plainAtoms",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -1055,6 +1056,13 @@ fn artifact_graph(
         && exact_runner::uses::dialog_cancel_prevents_default(plan)
     {
         requires.insert("dialogCancelPreventDefault".into(), json!(true));
+    }
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
+        && !target.contains("android")
+        && !target.contains("watchos")
+        && exact_runner::uses::uses_plain_atoms(plan)
+    {
+        requires.insert("plainAtoms".into(), json!(true));
     }
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));

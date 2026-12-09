@@ -65,10 +65,10 @@ extension NodeView {
     }
 
     /// Plain text `input` (`type` absent or `text`, `search`, `email`, `url`, `tel`)
-    /// or plain `textarea` (no `markup`).
+    /// or plain `textarea` (without `markup="markdown"`).
     package var supportsCompositionEvents: Bool {
         if props["emojiPicker"] == "true" { return false }
-        if kind == "textarea" { return props["markup"] == nil }
+        if kind == "textarea" { return props["markup"] != "markdown" }
         guard kind == "input" else { return false }
         switch props["type"]?.lowercased() {
         case nil, "", "text", "search", "email", "url", "tel": return true

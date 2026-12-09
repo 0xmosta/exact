@@ -119,14 +119,14 @@ final class PresentedText: TextPresentation {
         return nil
         #endif
     }
-    func markdown(_ engine: TextEngine, source: Run, lineHeightRatio: Double?, atoms: String, faces: String, rtl: Bool) -> [Run]? {
-        MarkdownLink.installed?.expand(source.text, base: source, lineHeightRatio: lineHeightRatio, color: nil, boldText: engine.boldTextSteps(source.family), atoms: MarkdownAtoms(kinds: atoms, faces: faces, rtl: rtl))
+    func markdown(_ engine: TextEngine, source: Run, lineHeightRatio: Double?, atoms: String, faces: String, rtl: Bool, plain: Bool) -> [Run]? {
+        MarkdownLink.installed?.expand(source.text, base: source, lineHeightRatio: lineHeightRatio, color: nil, boldText: engine.boldTextSteps(source.family), atoms: MarkdownAtoms(kinds: atoms, faces: faces, rtl: rtl, plain: plain))
     }
     func resolveRuns(_ engine: TextEngine, runs: [Run]) -> [Run] { MarkdownLink.installed?.atomIcons(engine, runs, node: nil) ?? runs }
-    func editorMarkdown(_ engine: TextEngine, request: ExactMeasureRequest, source: Run, atoms: String, faces: String, rtl: Bool, width: CGFloat?) -> [Run]? {
+    func editorMarkdown(_ engine: TextEngine, request: ExactMeasureRequest, source: Run, atoms: String, faces: String, rtl: Bool, plain: Bool, width: CGFloat?) -> [Run]? {
         let ui = engine.painter ?? engine
         let reveal = (ui.presentation as? PresentedText)?.editorRevealAndStamp(request)
-        return MarkdownLink.installed?.editorRuns(source.text, base: source, atoms: MarkdownAtoms(kinds: atoms, faces: faces, rtl: rtl), width: width, reveal: reveal) { engine.font($0) }
+        return MarkdownLink.installed?.editorRuns(source.text, base: source, atoms: MarkdownAtoms(kinds: atoms, faces: faces, rtl: rtl, plain: plain), width: width, reveal: reveal) { engine.font($0) }
     }
     func attributes(_ r: Run, color: [Double], scale: CGFloat, attributes a: inout [NSAttributedString.Key: Any]) {
         a[.foregroundColor] = r.color.map(TextEngine.color) ?? TextEngine.color(color)

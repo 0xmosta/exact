@@ -1396,25 +1396,31 @@ package final class TextEngine {
             made.cloneEdges = InlineCloneEdges(r)
             return made
         }
-        // Markdown source arrives as one run; the archive expands it the
-        // same way the presenter paints it (LLP 1045 D3), and a text area's
-        // value as its editor lays it out, the kernel's caret line after it.
+        // Markdown and plain-atom source arrive as one run; the archive expands
+        // it the same way the presenter paints it (LLP 1045 D3, LLP 1045.000),
+        // and a text area's value as its editor lays it out, the kernel's caret line after it.
+        let isEditor = request.markup == 2 || request.markup == 4
+        let plainAtoms = request.markup == 3 || request.markup == 4
         if request.markup != 0, let source = runs.first {
             let utf8 = { (p: UnsafePointer<UInt8>?, n: Int) in p.map { String(decoding: UnsafeBufferPointer(start: $0, count: n), as: UTF8.self) } ?? "" }
             let atoms = utf8(request.atoms, request.atoms_len), faces = utf8(request.faces, request.faces_len)
-            if request.markup == 2, let laid = presentation?.editorMarkdown(self, request: request, source: source, atoms: atoms, faces: faces, rtl: request.direction == 1, width: request.width >= 0 ? CGFloat(request.width) : nil) {
+            if isEditor, let laid = presentation?.editorMarkdown(self, request: request, source: source, atoms: atoms, faces: faces, rtl: request.direction == 1, plain: plainAtoms, width: request.width >= 0 ? CGFloat(request.width) : nil) {
                 runs = laid + runs.dropFirst()
-            } else if let expanded = presentation?.markdown(self, source: source, lineHeightRatio: request.markupLineHeightRatio, atoms: atoms, faces: faces, rtl: request.direction == 1) { runs = presentation?.resolveRuns(self, runs: expanded) ?? expanded }
-            else if requiresMarkdownExpansion { refusedMarkdown = request.view; runs = [] }
+            } else if let expanded = presentation?.markdown(self, source: source, lineHeightRatio: request.markupLineHeightRatio, atoms: atoms, faces: faces, rtl: request.direction == 1, plain: plainAtoms) {
+                runs = presentation?.resolveRuns(self, runs: expanded) ?? expanded
+                if request.markup == 3, request.white_space != 1, request.white_space != 4 {
+                    _ = SourceMap.collapse(&runs, whiteSpace: Int(request.white_space))
+                }
+            } else if requiresMarkdownExpansion { refusedMarkdown = request.view; runs = [] }
         }
-        // TextKit 2's Markdown editor emergency-wraps overlong words without automatic hyphenation.
-        let wrap = request.markup == 2 && request.overflow_wrap == 0 ? 1 : Int(request.overflow_wrap)
+        // TextKit 2's Markdown/atom editor emergency-wraps overlong words without automatic hyphenation.
+        let wrap = isEditor && request.overflow_wrap == 0 ? 1 : Int(request.overflow_wrap)
         var made = Spec(runs: runs, align: Int(request.align), lineClamp: Int(request.line_clamp), color: [0, 0, 0, 255], overflowWrap: wrap, direction: Int(request.direction), whiteSpace: Int(request.white_space), strut: run(request.strut))
-        made.textIndent = CGFloat(request.text_indent); made.hyphens = request.markup == 2 ? 0 : Int(request.hyphens)
+        made.textIndent = CGFloat(request.text_indent); made.hyphens = isEditor ? 0 : Int(request.hyphens)
         made.textBoxTrim = Int(request.text_box_trim); made.textBoxOver = Int(request.text_box_over); made.textBoxUnder = Int(request.text_box_under)
         made.balance = request.text_wrap_style == 1; made.natural = request.natural != 0
-        made.textKitLines = request.markup == 2
-        if request.markup != 2 {
+        made.textKitLines = isEditor
+        if !isEditor {
             if made.automaticHyphens, let lang = request.lang {
                 made.language = String(decoding: UnsafeBufferPointer(start: lang, count: request.lang_len), as: UTF8.self)
             }

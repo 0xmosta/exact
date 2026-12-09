@@ -391,7 +391,7 @@ extension NodeView {
         #endif
         let specKey = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         if let spec = cachedTextSpec, cachedTextSpecKey == specKey { return spec }
-        let plainText: String? = (props["markup"] == nil && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil
+        let plainText: String? = (!usesAtomMarkup && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil
         if let value = plainText, let t = cachedSpecTemplate,
            t.epoch == textStyleEpoch, t.global == Self.textTemplateEpoch, t.key == specKey {
             var spec = t.spec
@@ -417,15 +417,15 @@ extension NodeView {
         #endif
         var runs: [Run] = []
         let ink = textChannels("text_color", dark: night) ?? SystemColor.canvasTextChannels(dark: night, contrast: contrast)
-        if props["markup"] == "markdown", let source = props["text"] {
-            // Markdown source: the archive expands it into runs, the same
-            // expansion the measurer used (LLP 1045 D3).
+        if usesAtomMarkup, let source = props["text"] {
+            // Markdown or plain-atom source: the archive expands it into runs,
+            // the same expansion the measurer used (LLP 1045 D3, LLP 1045.000).
             // Every piece is in the node's ink, or a share of it: one kind.
             var base = textRun("")
             base.fixedInk = style["text_color"]?.fixesInk == true
             let atoms = MarkdownAtoms(kinds: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", styles: props["atomStyles"] ?? "", dark: night, contrast: contrast ?? SystemColor.highContrast,
-                                      rtl: style["direction"]?.string == "rtl")
-            runs = MarkdownLink.installed?.expand(source, base: base, lineHeightRatio: style["line_height"]?.number, color: textChannels("text_color", dark: night),
+                                      rtl: style["direction"]?.string == "rtl", plain: !isMarkdown)
+            runs = MarkdownLink.installed?.expand(source, base: base, lineHeightRatio: isMarkdown ? style["line_height"]?.number : nil, color: textChannels("text_color", dark: night),
                                                   boldText: text?.boldTextSteps(base.family) == true, atoms: atoms) ?? [textRun(source)]
             if cssVisibilityHidden { for i in runs.indices { runs[i].hidden = true } }
             // `currentcolor` in a shadow or stroke is each piece's own colour.
@@ -509,7 +509,7 @@ extension NodeView {
         }
         // The paragraph's own lines reach every run its children paint
         // (CSS Text Decoration 3 §2.1); its own text's run already has them.
-        if props["text"] == nil || props["markup"] == "markdown", let lines = style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" {
+        if props["text"] == nil || usesAtomMarkup, let lines = style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" {
             let paint = RunPaintRows(style)
             var stroke = paint.resolveDecoration(dark: night, contrast: contrast, elevated: elevated, tint: tint,
                                                  fontSize: CGFloat(style["font_size"]?.number ?? 16), boxId: id).own
@@ -517,7 +517,7 @@ extension NodeView {
             for i in runs.indices { runs[i].propagate(lines, stroke: stroke) }
         }
         var strut: Run
-        if props["text"] != nil && props["markup"] != "markdown", var base = runs.first {
+        if props["text"] != nil && !usesAtomMarkup, var base = runs.first {
             base.text = ""
             strut = base
         } else {
@@ -535,7 +535,7 @@ extension NodeView {
         var spec = TextStyle.spec(runs: runs, style: style, props: props, strut: strut,
                                   color: ink,
                                   language: paragraphLanguage, flow: !flowShapes.isEmpty) { runs in
-            guard props["markup"] == "markdown", let text else { return runs }
+            guard usesAtomMarkup, let text else { return runs }
             return MarkdownLink.installed?.atomIcons(text, runs, node: self) ?? runs
         }
         spec.gatherShadows()
@@ -551,9 +551,66 @@ extension NodeView {
         return spec
     }
 
-    /// A shaped-text offset in the node's source text, and back (LLP 1053 G5).
-    package func sourceOffset(_ shaped: Int) -> Int { paragraphSpec().source.source(shaped) }
-    package func shapedOffset(_ source: Int) -> Int { paragraphSpec().source.collapsed(source) }
+    /// Grouped shaped-to-source atom spans for a plain `text` node with `atoms`
+    /// (adjacent icon and label runs share one raw source range).
+    private func plainAtomSpans(_ spec: Spec) -> [(shapedStart: Int, shapedEnd: Int, rawStart: Int, rawEnd: Int)] {
+        var out: [(Int, Int, Int, Int)] = []
+        var shaped = 0
+        for run in spec.runs {
+            let len = (run.text as NSString).length
+            defer { shaped += len }
+            guard let range = Self.readerAtom(run.href)?.range else { continue }
+            let (r0, r1) = (range.location, NSMaxRange(range))
+            if let last = out.last, last.2 == r0, last.3 == r1, last.1 == shaped {
+                out[out.count - 1].1 = shaped + len
+            } else {
+                out.append((shaped, shaped + len, r0, r1))
+            }
+        }
+        return out
+    }
+
+    /// A shaped-text offset in the node's source text, and back (LLP 1053 G5,
+    /// LLP 1045.000). On a plain `text` node with `atoms`, pills count in UTF-16
+    /// source units; an offset inside a pill snaps to its start (`end == false`)
+    /// or end (`end == true`).
+    package func sourceOffset(_ shaped: Int, end: Bool = false) -> Int {
+        let spec = paragraphSpec()
+        guard hasPlainAtoms, let raw = props["text"] else { return spec.source.source(shaped) }
+        let spans = plainAtomSpans(spec)
+        guard !spans.isEmpty else { return spec.source.source(shaped) }
+        let rawLen = (raw as NSString).length
+        var preDelta = 0
+        for span in spans {
+            if shaped <= span.shapedStart {
+                return min(spec.source.source(shaped) + preDelta, span.rawStart)
+            }
+            if shaped < span.shapedEnd { return end ? span.rawEnd : span.rawStart }
+            let hyphens = spec.source.inserted.filter { $0 >= span.shapedStart && $0 < span.shapedEnd }.count
+            preDelta += (span.rawEnd - span.rawStart) - ((span.shapedEnd - span.shapedStart) - hyphens)
+            if shaped == span.shapedEnd { return span.rawEnd }
+        }
+        return min(spec.source.source(shaped) + preDelta, rawLen)
+    }
+
+    package func shapedOffset(_ source: Int, end: Bool = false) -> Int {
+        let spec = paragraphSpec()
+        guard hasPlainAtoms else { return spec.source.collapsed(source) }
+        let spans = plainAtomSpans(spec)
+        guard !spans.isEmpty else { return spec.source.collapsed(source) }
+        let totalShaped = spec.runs.reduce(0) { $0 + ($1.text as NSString).length }
+        var preDelta = 0
+        for span in spans {
+            if source <= span.rawStart {
+                return min(spec.source.collapsed(source - preDelta), span.shapedStart)
+            }
+            if source < span.rawEnd { return end ? span.shapedEnd : span.shapedStart }
+            let hyphens = spec.source.inserted.filter { $0 >= span.shapedStart && $0 < span.shapedEnd }.count
+            preDelta += (span.rawEnd - span.rawStart) - ((span.shapedEnd - span.shapedStart) - hyphens)
+            if source == span.rawEnd { return span.shapedEnd }
+        }
+        return min(spec.source.collapsed(source - preDelta), totalShaped)
+    }
 }
 
 extension Presenter {

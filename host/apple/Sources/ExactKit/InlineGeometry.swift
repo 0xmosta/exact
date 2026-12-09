@@ -104,7 +104,7 @@ extension Presenter {
     /// reader answers its atoms' pills (LLP 1045.000 D7).
     func rangeFrame(_ id: UInt32, start: UInt32, end: UInt32) -> CGRect? {
         guard start <= end, let node = views[id], node.window != nil, !node.cssVisibilityHidden else { return nil }
-        if node.textArea == nil, node.field == nil, node.props["markup"] == "markdown" {
+        if node.textArea == nil, node.field == nil, node.usesAtomMarkup {
             guard !Self.hasHiddenAncestor(node), let rect = node.readerAtomFrame(Int(start), Int(end)) else { return nil }
             return InspectionGeometry.box(rect, of: node, viewport: viewport)
         }
