@@ -19,6 +19,7 @@
 mod direction;
 mod editor;
 mod projection;
+mod selection;
 mod text;
 pub mod view;
 

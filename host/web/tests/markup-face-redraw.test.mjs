@@ -1369,4 +1369,57 @@ for (const engine of engines) {
     console.log(`${engine}: ${evaluated} model sequences across seeds ${modelSeeds.join(',')}, ${wrong.length} wrong`);
     expect(wrong).toEqual([]);
   }), 180_000);
+
+  engineTest[engine](`${engine}: closing-marker caret survives face arrival and autocorrect replaces its target range (#2789)`, () => withEditor(engine, 'hi @ada ~~b~', async page => {
+    // 1. Typing the final `~` closes `~~b~~`; `@ada` arriving from input keeps the caret outside.
+    await select(page, 12);
+    await page.evaluate(face => { window.onEdit = () => applyFaces(face); }, ada);
+    await page.keyboard.type('~');
+    await settle(page);
+    await page.evaluate(() => { window.onEdit = null; });
+    expect(await state(page)).toEqual(['hi @ada ~~b~~', 13, 13, 'none']);
+    expect(await page.locator('.exact-atom').textContent()).toBe('Ada');
+    await page.keyboard.type('x');
+    await settle(page);
+    await expectSource(page, 'hi @ada ~~b~~x');
+
+    // 2. Async face arrival after settle (with 0 Selection writes during patch redraw) keeps the caret outside.
+    await prepare(page, 'hi @ada ~~b~', empty);
+    await select(page, 12);
+    await page.keyboard.type('~');
+    await settle(page);
+    expect(await state(page)).toEqual(['hi @ada ~~b~~', 13, 13, 'none']);
+    expect(await redraw(page, ada)).toEqual([0, 0]);
+    await settle(page);
+    expect(await state(page)).toEqual(['hi @ada ~~b~~', 13, 13, 'none']);
+    await page.keyboard.type('x');
+    await settle(page);
+    await expectSource(page, 'hi @ada ~~b~~x');
+
+    // 3. Autocorrect (`insertReplacementText`) after a closing marker replaces its target range instead of appending.
+    for (const viaTransfer of [false, true]) {
+      await prepare(page, 'hi @ada ~~helo~', empty);
+      await select(page, 15);
+      await page.keyboard.type('~');
+      await settle(page);
+      expect(await state(page)).toEqual(['hi @ada ~~helo~~', 16, 16, 'none']);
+      await redraw(page, ada);
+      await settle(page);
+      await page.evaluate(viaTransfer => {
+        const text = field.querySelector('.md-s').firstChild;
+        const target = new StaticRange({ startContainer: text, startOffset: 0, endContainer: text, endOffset: text.length });
+        const init = { bubbles: true, cancelable: true, inputType: 'insertReplacementText', targetRanges: [target] };
+        let dt = null;
+        if (viaTransfer) { dt = new DataTransfer(); dt.setData('text/plain', 'hello'); init.dataTransfer = dt; }
+        else init.data = 'hello';
+        const ev = new InputEvent('beforeinput', init);
+        // WebKit's InputEvent constructor ignores `targetRanges` and `dataTransfer`; native autocorrect populates both.
+        if (!ev.getTargetRanges().length) Object.defineProperty(ev, 'getTargetRanges', { value: () => [target] });
+        if (dt && !ev.dataTransfer) Object.defineProperty(ev, 'dataTransfer', { value: dt });
+        field.dispatchEvent(ev);
+      }, viaTransfer);
+      await settle(page);
+      expect(await state(page)).toEqual(['hi @ada ~~hello~~', 15, 15, 'none']);
+    }
+  }), 60_000);
 }
