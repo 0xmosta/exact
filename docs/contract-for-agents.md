@@ -10738,8 +10738,12 @@ in the brand's shape is a face you write on a `button` with no `buttonStyle`; a
 theme's (`lower-theme-tint`).
 A type token is CSS `font` syntax (`type.body = -exact-body/1.35 "InterVariable"`):
 `font="type.body"` writes only the longhands it names, so the text style's own
-weight applies where it names none, and a size in px is warned of
-(`forma-type-fixed`: it does not follow the person's text size). A family token
+weight applies where it names none. Its size (and line height) may also be a CSS
+math expression (`calc()`, `min()`, `max()`, `clamp()`) over `px` and `rem` (such
+as `max(23px, 1.3529rem)/1.2174 "Inter"` for a pixel floor that still grows with
+Dynamic Type and browser text size) or `min(<text style>, <px>)`; a constant `px`
+size is warned of (`forma-type-fixed`: it does not follow the person's text size).
+A family token
 is a stack (`family.text = "InterVariable", system-ui`), named by `font-family`.
 The checker validates family stacks in both token kinds even when no row reads
 them. Unsupported generics such as `cursive` are refused at the token's value.

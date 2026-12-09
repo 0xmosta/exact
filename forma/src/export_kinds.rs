@@ -63,6 +63,14 @@ fn length(l: &Length, vocab: &Vocab) -> (Json, Option<String>) {
             dimension(r.fold(&|n| named_px(n, vocab)).unwrap_or(1.0), "px"),
             Some(r.css()),
         ),
+        Length::Calc(c) => (
+            dimension(c.eval(ROOT_PX).unwrap_or(1.0), "px"),
+            Some(c.css()),
+        ),
+        Length::Capped(style, cap) => (
+            dimension(named_px(style, vocab).map_or(*cap, |s| s.min(*cap)), "px"),
+            Some(l.css()),
+        ),
     }
 }
 

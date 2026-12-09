@@ -11,6 +11,7 @@
 
 mod bound;
 mod budget;
+mod calc_length;
 mod check;
 mod checked;
 mod color_fn;
@@ -43,6 +44,7 @@ mod trace;
 mod typeface;
 
 pub use bound::{MAX_AXES, MAX_REFERENCE_DEPTH, MAX_WHENS};
+pub use calc_length::{CalcLength, CalcTerm, MAX_CALC_DEPTH, MAX_CALC_VALUES};
 pub use check::{Checked, MAX_TUPLES};
 pub use color_fn::Written;
 pub use component::{Component, Param};

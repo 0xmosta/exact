@@ -727,3 +727,91 @@ fn a_browserless_form_set_through_a_token_is_warned_for() {
     // 0 in the default mode and 4 points in the compact one, which a token that is very large resolves to 0 too
     assert_eq!(warned("max", "max(0px, calc(12px - space.row))"), 1);
 }
+
+/// #3883: type tokens with `max()` / `min()` / `clamp()` / `calc()` sizes emit
+/// the CSS math expression on Web JS (static release, dev custom properties,
+/// varying mode tuples, and bound `font=`) and on Web Wasm (`css_text`).
+#[test]
+fn a_type_token_with_math_size_emits_css_math_on_web_js_and_wasm() {
+    let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  type.section: type = max(23px, 1.3529rem)/1.2174 \"Some Family\"\n    when density=compact: max(20px, 1.1765rem)/1.2 \"Some Family\"\n  type.fixed_floor: type = clamp(14px, 1rem, 24px)/max(20px, 1.25rem) system-ui\n  type.capped: type = min(-exact-subheadline, 31px)/1.2 system-ui\n";
+    let p = plan(
+        "type-math",
+        design,
+        "component App\n  state alt = false\n  view\n    column\n      text \"a\" font=\"type.section\"\n      text \"b\" font=\"type.fixed_floor\"\n      text \"c\" font=(alt ? \"type.section\" : \"type.fixed_floor\")\n      text \"d\" font=\"type.capped\"\n",
+    );
+    let release = crate::emit::emit(&p, false, false).unwrap();
+    // Varying token declares `--x-type-section-size` per mode tuple.
+    assert!(
+        release
+            .css
+            .contains("--x-type-section-size:max(23px, 1.3529rem)"),
+        "{}",
+        release.css
+    );
+    assert!(
+        release
+            .css
+            .contains("--x-type-section-size:max(20px, 1.1765rem)"),
+        "{}",
+        release.css
+    );
+    // Static non-varying token emits its math `font-size` and `line-height` directly.
+    assert!(
+        release.css.contains("font-size:clamp(14px, 1rem, 24px)"),
+        "{}",
+        release.css
+    );
+    assert!(
+        release.css.contains("line-height:max(20px, 1.25rem)"),
+        "{}",
+        release.css
+    );
+    // Capped text style lowers to browser `min(0.875rem, 31px)`.
+    assert!(
+        release.css.contains("font-size:min(0.875rem, 31px)"),
+        "{}",
+        release.css
+    );
+    // Bound map carries the property for varying tokens and CSS math for static ones.
+    assert!(
+        release
+            .js
+            .contains("\"type.section\":\"var(--x-type-section-size)\"")
+            && release
+                .js
+                .contains("\"type.fixed_floor\":\"clamp(14px, 1rem, 24px)\""),
+        "{}",
+        release.js
+    );
+    // Dev build promotes every type token's size to a CSS custom property.
+    let dev = crate::emit::emit(&p, false, true).unwrap();
+    assert!(
+        dev.css
+            .contains("--x-type-fixed_floor-size:clamp(14px, 1rem, 24px)")
+            && dev.css.contains("--x-type-capped-size:min(0.875rem, 31px)"),
+        "{}",
+        dev.css
+    );
+
+    // Web Wasm (`exact_web::css::css_text`) also preserves `max(23px, 1.3529rem)` directly.
+    let table = exact_kernel::style::theme::kinded([(
+        "type.section",
+        "max(23px, 1.3529rem)/1.2174 #0",
+        false,
+        exact_kernel::style::theme::Kind::Type,
+        false,
+    )]);
+    let _scope = exact_kernel::style::theme::bind(&table);
+    let mut style = exact_kernel::StyleProps::default();
+    style
+        .set_dynamic(
+            exact_kernel::StyleId::FontSize,
+            &exact_kernel::StyleValue::Text("type.section".into()),
+        )
+        .unwrap();
+    let (wasm_css, _) = exact_web::css::css_text(&style, &[]);
+    assert!(
+        wasm_css.contains("font-size:max(23px, 1.3529rem)"),
+        "{wasm_css}"
+    );
+}

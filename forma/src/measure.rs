@@ -85,6 +85,11 @@ pub enum Length {
     /// An expression over base names the design leaves unset, each host's
     /// in its column (D11, stage 12 B2).
     Base(Residual),
+    /// A CSS length math expression (`calc()`, `min()`, `max()`, `clamp()`)
+    /// over `px` and `rem` on a type token.
+    Calc(crate::calc_length::CalcLength),
+    /// `min(<text style>, <px>)` on a type token (matching `Unit::TextStyleAtMost`).
+    Capped(String, f64),
 }
 
 impl Length {
@@ -96,6 +101,8 @@ impl Length {
             Length::Em(n) => format!("{}em", num(*n)),
             Length::Named(n) => n.clone(),
             Length::Base(r) => r.css(),
+            Length::Calc(c) => c.css(),
+            Length::Capped(style, cap) => format!("min({style}, {}px)", num(*cap)),
         }
     }
 }
