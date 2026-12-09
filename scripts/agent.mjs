@@ -812,7 +812,14 @@ export async function main(argv, injected = {}) {
       case 'hold':
       case 'release': {
         const { origins, backend, unavailable, pageOrigin } = faultContext;
-        r = await s.op(faultRequest(op, args, origins, console.warn, { host, backend, unavailable, ...(pageOrigin ? { pageOrigin } : {}) }));
+        r = await s.op(
+          faultRequest(op, dragInWords(trimmed.slice(op.length)), origins, console.warn, {
+            host,
+            backend,
+            unavailable,
+            ...(pageOrigin ? { pageOrigin } : {}),
+          }),
+        );
         break;
       }
       case 'perf':
