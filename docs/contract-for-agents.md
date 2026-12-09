@@ -9544,7 +9544,8 @@ a sheet's dismissal, the pushed route popped, or on Android a return from anothe
 declared tab's root to the first declared tab; a refusal is a note, nothing to
 go back from fails),
 `screenshot "file"`, `expect tree has|missing "id"`, `expect disabled|enabled "id"` (a control's
-`disabled`; a `tap` on a disabled one fails its step on every host), `expect focused "id"` (the
+`disabled`; a `tap` on a disabled one fails its step on every host), `expect open|closed "id"`
+(whether a mounted `popover` or `dialog` is currently open), `expect focused "id"` (the
 node holding the keyboard focus), `expect layout "status-mark" height <= 24`
 (reads the presented box in viewport points), `expect layout "row" top >= layout "row-at" top + 2`
 (checks a minimum gap between boxes), `expect text "id" == "…"`

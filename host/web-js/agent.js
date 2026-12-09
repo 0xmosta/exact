@@ -81,7 +81,7 @@ function dropStreams(prefix) {
   }
   return { dropped: true };
 }
-import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
+import { inertAncestor, displayMode, rootFullscreen, environment, navigation, openPopover, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
 import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
@@ -226,6 +226,11 @@ export function install(exact, { passive = false } = {}) {
     if (el.dataset.exactSaid?.split(' ').includes('appearance')) n.style = { appearance: { value: getComputedStyle(el).appearance, source: 'authored' } };
     if (el.dataset.exactOn) n.handlers = el.dataset.exactOn.split(' ');
     if (document.activeElement === el) n.focused = true;
+    const isPopover = el.hasAttribute('popover') && !el.hasAttribute('data-exact-route-popover');
+    const isDialog = el.localName === 'dialog';
+    if (isPopover || isDialog) {
+      n.open = ((isDialog && el.open) || (isPopover && openPopover(el))) && !el.hasAttribute('data-exact-dismissing');
+    }
     // As glue.js's `tree` adds them: an iframe's url, load state and
     // same-origin guest outline (LLP 1020 D4).
     // A module view's status (LLP 1024 D8.3): what native-glue.js keeps on

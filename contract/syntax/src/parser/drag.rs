@@ -26,6 +26,8 @@ fn refused_during_expect_name(step: &Step) -> &'static str {
         Step::ExpectDisabled {
             disabled: false, ..
         } => "expect enabled",
+        Step::ExpectOpen { open: true, .. } => "expect open",
+        Step::ExpectOpen { open: false, .. } => "expect closed",
         Step::ExpectFocused { .. } => "expect focused",
         Step::ExpectRefusal { .. } => "expect refusal",
         Step::ExpectSent { .. } => "expect sent",

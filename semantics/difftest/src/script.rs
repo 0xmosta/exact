@@ -512,6 +512,7 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
         Step::ExpectDrag { .. } => Item::Observe(step.span()),
         // Lean has no model of the host's controls, accessibility tree, layout or pixels.
         Step::ExpectDisabled { .. }
+        | Step::ExpectOpen { .. }
         | Step::ExpectFocused { .. }
         | Step::ExpectName { .. }
         | Step::ExpectLayout { .. }
@@ -569,6 +570,7 @@ fn delivered_kind(kind: &str) -> bool {
             | "ExpectWakelock"
             | "ExpectDrag"
             | "ExpectDisabled"
+            | "ExpectOpen"
             | "ExpectFocused"
             | "ExpectLayout"
             | "ExpectSample"

@@ -1180,6 +1180,14 @@ impl Parser {
                             span,
                         }
                     }
+                    "open" | "closed" => {
+                        let target = self.str_lit("a testId")?;
+                        Step::ExpectOpen {
+                            target,
+                            open: what == "open",
+                            span,
+                        }
+                    }
                     "focused" => Step::ExpectFocused {
                         target: self.str_lit("a testId")?,
                         span,
@@ -1261,12 +1269,14 @@ impl Parser {
                             "; `expect text` reads a control's value too (a checkbox with a `checked` binding reads `true` or `false`)"
                         } else if other == "focus" {
                             "; for the node that holds the focus, write `expect focused \"<testId>\"`"
+                        } else if other == "close" {
+                            "; for a closed popover or dialog, write `expect closed \"<testId>\"`"
                         } else {
                             ""
                         };
                         return self.err(
                             "syntax-expected-step",
-                            format!("`expect` reads `tree`, `text`, `name`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
+                            format!("`expect` reads `tree`, `text`, `name`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `open`, `closed`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
                         );
                     }
                 }

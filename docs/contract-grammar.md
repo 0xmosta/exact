@@ -1137,6 +1137,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "expect" "no" "failures" NL           (* nothing failed that the test did not arrange *)
               | "expect" "tree" ( "has" | "missing" ) STRING NL
               | "expect" ( "disabled" | "enabled" ) STRING NL  (* a control's `disabled` (LLP 1116.010 D3) *)
+              | "expect" ( "open" | "closed" ) STRING NL       (* whether a `popover` or `dialog` is open *)
               | "expect" "focused" STRING NL         (* the node that holds the keyboard focus *)
               | "expect" "sample" STRING "at" NUMBER NUMBER "==" STRING [ "within" NUMBER ] NL
               | "expect" "screenshot" STRING "matches" STRING NL
@@ -1340,7 +1341,11 @@ no live node carries the whole text as its `testId` or view id. `expect disabled
 (`enabled`) reads the control's `disabled`, which every host's tree carries (LLP 1116.010 D3).
 A `tap` on a disabled control does nothing, and fails its step on every host, `send is disabled`:
 say what the app refuses with `expect disabled`, then `expect enabled` once what enables it has
-happened. `expect focused "picker"` passes when that node holds the keyboard focus, as every
+happened. `expect open "menu"` (`closed`) reads the open state of a `popover` or `dialog` node
+from each host's tree (`[open]` / `[closed]` in `agent <host> tree`), so tests can assert that
+`showPopover`, `hidePopover`, light dismiss, `showModal` or `close` opened or closed a top-layer
+element even though the node stays mounted. Target the `popover` or `dialog` element itself.
+`expect focused "picker"` passes when that node holds the keyboard focus, as every
 host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the focus, or a
 dialog returns it.
 

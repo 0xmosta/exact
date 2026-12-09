@@ -329,6 +329,17 @@ impl<D: DataSource> Presenter<D> {
         self.top.open.is_some() || !self.alerts.is_empty()
     }
 
+    /// Whether `id` (a `popover` or `dialog` view) is open as a shell surface or painted alert.
+    pub(crate) fn is_top_layer_open(&self, id: ViewId) -> bool {
+        if self.top.open.as_ref().is_some_and(|o| o.node == id) {
+            return true;
+        }
+        let Some(key) = self.host.kernel().node(id).map(|n| n.key) else {
+            return false;
+        };
+        self.alerts.iter().any(|a| a.key == key)
+    }
+
     pub(super) fn surface_mark(&self) -> (Option<u32>, Option<u32>) {
         (
             self.top.open.as_ref().map(|o| o.serial),

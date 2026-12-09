@@ -700,6 +700,16 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `expect open "testId"` / `expect closed "testId"`: whether the `popover`
+    /// or `dialog` the node names is open (as each host's tree reports `open`).
+    ExpectOpen {
+        /// The node, by `testId`.
+        target: String,
+        /// `open`, or `closed`.
+        open: bool,
+        /// Where.
+        span: Span,
+    },
     /// `expect focused "testId"`: the node holds the keyboard focus, as each host's tree
     /// reports it (the web's `document.activeElement`, the platform's first responder).
     ExpectFocused {

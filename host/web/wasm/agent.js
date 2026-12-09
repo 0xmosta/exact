@@ -1,5 +1,5 @@
 import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, notifyKeyboardGeometry, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
-import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferAnyInput, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
+import { inertAncestor, routeFlags, navigation, openPopover, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferAnyInput, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
 import { loadOnce } from '../load-once.js';
@@ -175,6 +175,11 @@ function tree(request) {
       node.style = { appearance: { value: getComputedStyle(el).appearance, source: 'authored' } };
     }
     node.focused = el === document.activeElement;
+    const isPopover = !!el?.hasAttribute?.("popover") && !el.hasAttribute("data-exact-route-popover");
+    const isDialog = el?.localName === "dialog";
+    if (isPopover || isDialog) {
+      node.open = ((isDialog && el.open) || (isPopover && openPopover(el))) && !el.hasAttribute("data-exact-dismissing");
+    }
     if (el?.exactNative) {
       node.module = el.exactNative.status();
     }

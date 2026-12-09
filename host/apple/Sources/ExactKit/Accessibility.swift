@@ -1436,7 +1436,13 @@ extension Agent {
                     let ids = Set(existing.compactMap { $0["id"] as? String })
                     if !parts.isEmpty { row["parts"] = existing + parts.filter { !ids.contains($0["id"] as? String ?? "") } }
                 }
-                if node.props["popover"] != nil { row["open"] = presenter.menus.isOpen(node) }
+                if node.props["popover"] != nil || node.props["semanticTag"] == "dialog" {
+                    #if os(macOS)
+                    row["open"] = presenter.menus.isOpen(node) || presenter.dialogs.isOpen(node) || presenter.alerts.shows(node)
+                    #else
+                    row["open"] = presenter.menus.isOpen(node)
+                    #endif
+                }
                 #if os(iOS) || os(tvOS)
                 if node.video?.state()["pictureInPicture"] as? Bool == true { row["pictureInPicture"] = ["presentation": "system"] }
                 #endif
