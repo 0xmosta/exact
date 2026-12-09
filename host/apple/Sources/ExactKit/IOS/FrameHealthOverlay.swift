@@ -195,7 +195,12 @@ final class FrameHealthOverlay: UIView {
             self.screen = screen
             screen.chart = card.chart
             screen.willDraw = { [weak self] in self?.drawWithUpdate() }
-            screen.workload = { [weak self] in self?.session.map { FrameHealth.workload($0.frames, session: $0) } ?? 0 }
+            screen.workload = { [weak self] in
+                guard let session = self?.session else { return 0 }
+                // An update the scroll pump's link asked UIKit for carries the bit its frames from the app's clock do
+                let pump: UInt64 = session.presenter.scrollPump.requestsUpdates ? 1 << UInt64(40 + FrameClock.Order.scroll.rawValue) : 0
+                return FrameHealth.workload(session.frames, session: session) | pump
+            }
             // The face and the plots draw as Core Animation commits: the card's work, not the app's
             let drawing = { [weak screen] (draw: () -> Void) in if let screen { screen.card(draw) } else { draw() } }
             (card.drawing, card.chart.drawing) = (drawing, drawing)

@@ -970,8 +970,9 @@ final class CollectionHost: ListHosting {
         }
     }
     /// One slice of fill for `view`: a report that may build `limit` rows
-    /// past what it owes, and its measurement pass. The slice is its own
-    /// main-queue turn. Returns the rows it created.
+    /// past what it owes, and its measurement pass. The slice has its own
+    /// time: a main-queue turn, or on iOS the end of a UI update (a frame of
+    /// the app's clock before iOS 18). Returns the rows it created.
     /// `glimpse`: a glimpse's slice, which leaves what shows past its rows.
     @discardableResult
     func fillSlice(_ view: UInt32, limit: UInt32, glimpse: Bool = false) -> Int {

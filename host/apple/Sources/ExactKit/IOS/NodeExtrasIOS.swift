@@ -1027,6 +1027,17 @@ extension UIScrollView {
         if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
         return false
     }
+
+    /// Whether UIKit is scrolling it in its UI updates, one every frame: a finger's drag, moving or held still, a
+    /// deceleration, or an animated scroll. UIKit reports the end of each to the delegate. It documents none of
+    /// these updates; LLP 1050.000 §6 holds the measurements. A touch that has not become a drag scrolls nothing,
+    /// and its lift reports nothing. A zoom is no scroll: UIKit animates `setZoomScale(_:animated:)` on the render
+    /// server after the two updates that start it, and a pinch's bounce is unmeasured.
+    package var scrollsInUpdates: Bool {
+        if isDragging || isDecelerating { return true }
+        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating }
+        return false
+    }
 }
 
 extension UINavigationItem {

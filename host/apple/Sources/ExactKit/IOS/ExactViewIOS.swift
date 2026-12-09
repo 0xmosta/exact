@@ -548,6 +548,7 @@ public final class ExactView: UIView {
         // The window it joined takes the accent; one it left has its own back
         session.presenter.accent.apply()
         if window != nil { reportScheme(); session.presenter.revealWindowChanged() }
+        session.presenter.scrollPump.windowChanged()
         #if os(tvOS)
         session.presenter.compensateOverscan()
         #endif

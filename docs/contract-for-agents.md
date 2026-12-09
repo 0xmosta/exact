@@ -8989,7 +8989,10 @@ critical), 34 Low Power Mode, 35 card shown, 36 card dragging. A `ui-update` row
 bits 40–46 the users of Exact's frame clock, in any session of the process, asking for
 frames then: 40 the session's clock, 41 a list's offset correction, 42 a navigation
 reveal, 43 the scroll pump, 44 deferred heavy leaves, 45 a live SVG filter, 46 a
-textarea's resize grip; with none of them, UIKit or the system asked. These cached
+textarea's resize grip; with none of them, UIKit or the system asked. From iOS 18 the
+scroll pump asks UIKit for updates through an update link of its own, which it does
+only while no finger drags a scroller and none decelerates or animates a scroll, and
+bit 43 is the app session's pump asking so. These cached
 observations do not establish which activity caused the hitch.
 
 Save received text as `report.frame-health.json` if needed, then use

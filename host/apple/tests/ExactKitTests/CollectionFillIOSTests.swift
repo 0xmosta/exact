@@ -15,8 +15,9 @@ final class CollectionFillIOSTests: XCTestCase {
 
     /// Four 72-point rows from index `0` (or the indices given), each at its
     /// place in a 100-row list under 20 points of padding.
-    private func fixture(_ indices: [Int] = Array(0..<4), presenter p: Presenter = Presenter()) throws -> (Presenter, UIWindow, UIScrollView) {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+    private func fixture(_ indices: [Int] = Array(0..<4), presenter p: Presenter = Presenter(), in scene: UIWindowScene? = nil) throws -> (Presenter, UIWindow, UIScrollView) {
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: .zero)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
         window.addSubview(p.viewport)
         p.viewport.frame = window.bounds
         window.makeKeyAndVisible()
@@ -73,9 +74,8 @@ final class CollectionFillIOSTests: XCTestCase {
                 time += 1.0 / 60
                 let step = frame < 120 ? frame + 1 : 239 - frame
                 scroll.contentOffset.x = CGFloat(step * 12)
-                p.scrollPump.pump()
+                p.scrollPump.slice(until: .infinity)
                 session.drainFill()
-                FrameClock.shared.drop(p.scrollPump)
                 waitForMainQueue("frame's queued pump and collection continuation")
                 XCTAssertTrue(p.listHost.covers(node.id), "frame \(frame) has every row it shows")
                 if frame == 119 || frame == 239 {
@@ -87,9 +87,8 @@ final class CollectionFillIOSTests: XCTestCase {
             }
             for _ in 0..<20 {
                 time += 1.0 / 60
-                p.scrollPump.pump()
+                p.scrollPump.slice(until: .infinity)
                 session.drainFill()
-                FrameClock.shared.drop(p.scrollPump)
                 waitForMainQueue("final fill and retirement")
                 if p.listHost.fillPending.isEmpty { break }
             }
@@ -151,9 +150,8 @@ final class CollectionFillIOSTests: XCTestCase {
                     let step = direction * 3000 * pow(0.998, Double(frame) * 1000 / 60) / 60
                     let maximum = scroll.contentSize.height - scroll.bounds.height
                     scroll.contentOffset.y = min(maximum, max(0, scroll.contentOffset.y + step))
-                    p.scrollPump.pump()
+                    p.scrollPump.slice(until: .infinity)
                     Owner.shared.sync {}
-                    FrameClock.shared.drop(p.scrollPump)
                     waitForMainQueue("frame's owner publication and pump")
                     waitFor("the frame's publication") { !session.hasPublished() }
                     XCTAssertTrue(p.listHost.covers(node.id), "fling \(fling), frame \(frame)")
@@ -176,7 +174,9 @@ final class CollectionFillIOSTests: XCTestCase {
                 [10, 11, 12, 13, 14, 15, 16], [6, 7, 8, 9, 10, 11, 12], [2, 3, 4, 5, 6, 7, 8], [0, 1, 2, 3]]
             XCTAssertEqual(settledRows, Array(repeating: base, count: 4).flatMap { $0 }, "rest windows recorded on T2")
             XCTAssertEqual(owner, reports, "each encoded report reaches the runner once")
-            XCTAssertEqual(retirements, 0, "these flings stay inside the retirement band")
+            // A build that lands off main can leave a row past the retirement band (LLP 1072 §5), which the list's
+            // next return to the top retires
+            XCTAssertLessThanOrEqual(retirements, asynchronous ? 4 : 0, "these flings leave the retirement band at most once for each return to the top")
             XCTAssertEqual(rescues, 0, "the pump builds ahead of every frame")
             XCTAssertEqual(landings > 0, asynchronous)
             XCTAssertLessThanOrEqual(landings, asynchronous ? 100 : 0)
@@ -504,9 +504,8 @@ final class CollectionFillIOSTests: XCTestCase {
         for frame in 1...180 {
             time += 1.0 / 60
             scroll.contentOffset.y += 1000.0 / 60
-            p.scrollPump.pump()
+            p.scrollPump.slice(until: .infinity)
             session.drainFill()
-            FrameClock.shared.drop(p.scrollPump)
             waitForMainQueue("frame \(frame)'s slice and its landing")
             if scroll.bounds.minY < 0 { reportsUnderBar = reports }
         }
@@ -806,7 +805,7 @@ final class CollectionFillIOSTests: XCTestCase {
             session.publish(.fill(node.id), completion)
             session.landFill()
             time += 0.1
-            p.scrollPump.pump()
+            p.scrollPump.slice(until: .infinity)
             waitForMainQueue("the fresh retirement decision")
             XCTAssertEqual(reports.count, reversal == 0 ? 1 : 0)
             if let report = reports.first {
@@ -1119,7 +1118,6 @@ final class CollectionFillIOSTests: XCTestCase {
         XCTAssertEqual(reports.count, 1)
         XCTAssertTrue(p.listHost.observingTurns)
         p.scrollPump.reset()
-        XCTAssertTrue(p.scrollPump.observingTurns, "the next native callback reads this turn's elapsed time")
         XCTAssertTrue(p.listHost.observingTurns, "later native input needs a fresh report budget before continuations")
         XCTAssertEqual(limit(try XCTUnwrap(reports.last)), 5)
         scroll.contentOffset.y = 200
@@ -1130,9 +1128,51 @@ final class CollectionFillIOSTests: XCTestCase {
         XCTAssertEqual(limit(try XCTUnwrap(reports.last)), 2, "visible rows plus two, rather than a whole window")
         print("D3 scroll callbacks=1000 covered_reports=0 ms=\(milliseconds) slice_limit=5 rescue_limit=2")
     }
-    func testCoveredScrollPublishesItsDeferredReportThroughTheScheduledPump() throws {
+    /// A covered list's rows wait for the next slice when the update left less than the slice's budget, or less
+    /// than one of the list's rows costs. That slice builds them whatever it has left.
+    func testAnUpdateWithNoRoomForARowLeavesCoveredRowsToTheNextSlice() throws {
         let (p, window, scroll) = try fixture()
         defer { p.reset(); window.isHidden = true }
+        p.listHost.onFeedback = { _ in }
+        p.listHost.flushIfNeeded()
+        waitForMainQueue("initial collection reports drained")
+        var reports = 0
+        p.listHost.onFeedback = { _ in reports += 1 }
+        let pump = p.scrollPump, budget = pump.sliceBudget
+        // A second passes after each scroll, so no travel leads the list
+        var time = CACurrentMediaTime()
+        pump.clock = { time }
+        defer { pump.clock = CACurrentMediaTime }
+        for (offset, cost, left) in [(40.0, 0.0, budget / 2), (80.0, budget * 3, budget * 2)] {
+            if cost > 0 { pump.recordFillCost(1, seconds: cost, rows: 1) }
+            scroll.contentOffset.y = offset
+            time += 1
+            XCTAssertTrue(p.listHost.covers(1))
+            XCTAssertTrue(p.listHost.fillPending.contains(1))
+            let before = reports
+            pump.slice(until: time + left)
+            XCTAssertEqual(reports, before, "the covered list waits with \(left) s left and rows of \(cost) s")
+            XCTAssertTrue(p.listHost.fillPending.contains(1))
+            XCTAssertTrue(pump.asksForFrames, "for the next slice")
+            pump.slice(until: time + left)
+            XCTAssertEqual(reports, before + 1, "which builds it")
+            XCTAssertFalse(p.listHost.fillPending.contains(1))
+        }
+    }
+    /// The slice runs at the end of a UI update, which the pump's link requests while nothing scrolls
+    func testCoveredScrollPublishesItsDeferredReportAtTheEndOfAUIUpdate() throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateLink needs iOS 18") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit runs UI updates only for a window its scene shows") }
+        try coveredScrollReportsInItsSlice(in: scene)
+    }
+    /// Without an update link (iOS and tvOS 17) the app's clock runs the slice
+    func testCoveredScrollPublishesItsDeferredReportInTheAppsClocksFrame() throws {
+        try coveredScrollReportsInItsSlice(in: nil)
+    }
+    private func coveredScrollReportsInItsSlice(in scene: UIWindowScene?) throws {
+        let (p, window, scroll) = try fixture(in: scene)
+        defer { p.reset(); window.isHidden = true }
+        p.scrollPump.usesAppClock = scene == nil
         p.listHost.onFeedback = { _ in }
         p.listHost.flushIfNeeded()
         let ready = expectation(description: "initial collection reports drained")
@@ -1151,10 +1191,13 @@ final class CollectionFillIOSTests: XCTestCase {
         XCTAssertTrue(p.listHost.covers(1))
         XCTAssertTrue(p.listHost.fillPending.contains(1))
         XCTAssertTrue(reports.isEmpty)
+        XCTAssertEqual(p.scrollPump.requestsUpdates, scene != nil, "UIKit is asked for updates")
+        XCTAssertEqual(FrameClock.shared.wants(p.scrollPump), scene == nil, "or, without an update link, the app's clock for frames")
         inScrollCallback = false
         wait(for: [reported], timeout: 5)
         XCTAssertEqual(reports.count, 1)
         XCTAssertFalse(p.listHost.fillPending.contains(1), "the scheduled pump services the queued fill")
+        XCTAssertFalse(p.scrollPump.asksForFrames, "the slice that leaves nothing owed asks for no more")
         let limit = try XCTUnwrap(reports.first).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 88, as: UInt32.self) }
         XCTAssertGreaterThan(limit, 0)
         XCTAssertLessThan(limit, UInt32.max - 1, "the pump rations its slice")

@@ -9,7 +9,7 @@ import UIKit
 /// while no one asks, so an idle app gets no callbacks. Users: the session's
 /// motion, timers and canvases (`Frames`), a list's smooth correction
 /// (`OffsetDriver`), a navigation transition's reveal, the scroll pump's
-/// owed work, deferred heavy leaves, live SVG filters, a textarea's
+/// owed work on iOS and tvOS 17, deferred heavy leaves, live SVG filters, a textarea's
 /// `resize` drag, a native view's picture while its box resizes. Press feedback eases
 /// on the render server and needs none. A development session's
 /// `FrameSampler` (LLP 1079) keeps its own link: it measures the cadence

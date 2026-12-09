@@ -198,8 +198,9 @@ final class FrameHealthScreen {
     }
 
     /// What asked for an update as it was scheduled: the app session's `workload`, and, from bit 40, each of Exact's
-    /// frame clock's users asking for frames (`FrameClock.Order`), for any session in the process. With none of
-    /// Exact's, UIKit or the system asked.
+    /// frame clock's users asking for frames (`FrameClock.Order`), for any session in the process. The app session's
+    /// scroll pump, which asks UIKit through its own update link from iOS 18, sets its bit in `workload`. With none
+    /// of Exact's, UIKit or the system asked.
     static func askers(_ workload: UInt64) -> UInt64 { workload | FrameClock.shared.asking << 40 }
 
     /// The main thread woke at `now`, as the main run loop's first observer sees.
