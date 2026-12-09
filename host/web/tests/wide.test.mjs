@@ -230,7 +230,7 @@ check('the unplaced root tab bar clears the bottom inset on narrow and folded wi
       ['authored appearance', bar => bar.setAttribute('data-exact-said', 'appearance')],
       ['authored position', bar => bar.setAttribute('data-exact-said', 'position')],
       ['a column of tabs', bar => bar.setAttribute('data-exact-said', 'flex-direction')],
-      ['hidden', bar => bar.setAttribute('style', 'display:none;flex-direction:row')],
+      ['hidden', bar => { bar.setAttribute('style', 'display:none;flex-direction:row'); bar.setAttribute('data-exact-hidden', ''); }],
       ['hidden by a class', bar => bar.setAttribute('data-exact-hidden', '')],
       ['after another tablist', bar => { const first = bar.cloneNode(true); first.removeAttribute('id'); bar.before(first); }],
       ['followed by a footer', bar => bar.after(Object.assign(document.createElement('footer'), { textContent: 'After' }))],

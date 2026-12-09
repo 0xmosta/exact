@@ -271,6 +271,9 @@ impl NodeTables {
         style: &mut String,
     ) {
         use exact_kernel::StyleId;
+        // On the JS target, `data-exact-hidden` comes from the static template (`marks.attrs`)
+        // or a bound `display` row (`marks.bound`), never from an SSR-evaluated `@media` rule.
+        attrs.retain(|(n, _)| n != "data-exact-hidden");
         self.mark(site, attrs);
         // A word the kernel says of a bound row that the runtime marks instead (`bound`) is the mark's to say,
         // as in the runtime's element: the sheets read either. The other words stay, a bound value's among
@@ -310,7 +313,10 @@ impl NodeTables {
             }
         }
         let says = |row: u16| match StyleId::from_bit(u32::from(row)) {
-            Some(StyleId::Display) => node.style.display == exact_kernel::Display::None,
+            Some(StyleId::Display) => {
+                node.style.display == exact_kernel::Display::None
+                    && !exact_kernel::control::is_option_node(node.node_type, node.props)
+            }
             Some(id) => node.style.written.has(id),
             None => false,
         };

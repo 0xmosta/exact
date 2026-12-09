@@ -395,12 +395,7 @@ impl Em<'_> {
             StyleId::BorderWidthBottom if b.written => Some("data-exact-bottom-width"),
             StyleId::BorderStyleBottom if b.written => Some("data-exact-bottom-style"),
             StyleId::BackgroundImage if b.written => Some("data-exact-background-image"),
-            StyleId::Display
-                if parts.props.contains_key("data-groupedrowseparator")
-                    || parts.props.contains_key("data-native") =>
-            {
-                Some("data-exact-hidden")
-            }
+            StyleId::Display if parts.tag != "option" => Some("data-exact-hidden"),
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
             StyleId::Height if b.written && (button || image || select) => {
                 Some("data-exact-height")
@@ -440,7 +435,11 @@ impl Em<'_> {
                 }
             } else {
                 let when = if id == StyleId::Display {
-                    "v===\"none\"?\"\":null"
+                    if parts.css.split(';').any(|d| d.trim() == "display:none") {
+                        "v==null||/^\\s*none\\s*$/i.test(v)?\"\":null"
+                    } else {
+                        "/^\\s*none\\s*$/i.test(v)?\"\":null"
+                    }
                 } else {
                     "v==null?null:\"\""
                 };

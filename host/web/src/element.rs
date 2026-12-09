@@ -1329,6 +1329,11 @@ pub(crate) fn props_of_with_protocol(
     if node.style.position_type == exact_kernel::PositionType::Fixed {
         out.insert("data-exact-fixed".into(), String::new());
     }
+    if node.style.display == exact_kernel::Display::None
+        && semantic::browser_row(node) != Some(StyleId::Display)
+    {
+        out.insert("data-exact-hidden".into(), String::new());
+    }
     // A `<button>` submits a form unless it says otherwise; a `button` never does.
     if element(node) == "button" {
         out.get_or_insert_with("type".into(), || "button".into());

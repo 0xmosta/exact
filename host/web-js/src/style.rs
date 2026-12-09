@@ -396,18 +396,15 @@ pub(crate) fn project_with_media(
             }
         }
         crate::emit::commands::authored_link(plan, &node, kernel.node(view(i)), &mut parts);
-        // @ref LLP 1084 D7 — a grouped row (a native button's too) its
-        // author hid is no row the page's sheet counts (index.html); a bound
-        // `display` says so as it runs (rows.rs). A hidden tablist is no tab
-        // bar for the sheet to find before the runtime places one (neutral.css).
-        if (parts.props.contains_key("data-groupedrowseparator")
-            || parts.props.contains_key("data-native")
-            || parts.props.get("role").is_some_and(|r| r == "tablist"))
-            && parts.css.split(';').any(|d| d.trim() == "display:none")
-        {
-            parts
-                .props
-                .insert("data-exact-hidden".into(), String::new());
+        // `element.rs` sets `data-exact-hidden` from static `display: none`. When
+        // `display` is bound, its runtime binding owns the mark instead (rows.rs) so
+        // adopting a shown element never sets and clears it.
+        if node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+            b.kind == BindingKind::Style
+                && b.id == StyleId::Display as u16
+                && binding_literal(plan, &b).is_none()
+        }) {
+            parts.props.remove("data-exact-hidden");
         }
         for (row, reason) in &parts.skipped {
             let form = StyleId::from_name(row).and_then(|id| owner_rows::warning(i, id));

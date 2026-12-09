@@ -176,6 +176,7 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
         "allow",
         "data-exact-anchor-inset",
         "data-exact-fixed",
+        "data-exact-hidden",
         "data-exact-inset",
         "data-exact-list",
         "data-exact-said",

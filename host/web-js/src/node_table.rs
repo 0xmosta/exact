@@ -997,4 +997,102 @@ component App
             out.js
         );
     }
+
+    /// Static `display: none` marks any element (including leading symbols and tablists) via the template,
+    /// bound `display` owns `data-exact-hidden` via `bound` (never duplicating it in static `attrs`),
+    /// `<option>` keeps its browser-owned `display` unmarked, and `@media`-only `display: none` never
+    /// stamps static `data-exact-hidden` in the JS table or SSR HTML.
+    #[test]
+    fn data_exact_hidden_covers_static_bound_fallback_and_excludes_media_only() {
+        let source = "\
+component App
+  state hide = true
+  action toggle
+    hide = not hide
+  view
+    main navigationKey=\"home\" navigationBack=\"\"
+      column navigationKey=\"home\"
+        button \"Toggle\" press=toggle
+        list appearance=\"auto\" listStyle=\"inset-grouped\"
+          section
+            row testId=\"r1\"
+              image \"symbol:star\" display=\"none\" testId=\"static-sym\"
+              text \"Static\"
+            row testId=\"r2\"
+              image \"symbol:star\" display=(hide ? \"none\" : \"block\") testId=\"bound-sym\"
+              text \"Bound\"
+            row display=(hide ? \"none\" : \"flex\") testId=\"bound-row\"
+              text \"Hidden row\"
+            row testId=\"media-row\"
+              @media (max-width: 600px)
+                display = \"none\"
+              text \"Media row\"
+        row role=\"tablist\" display=(hide ? \"none\" : \"flex\") testId=\"bound-tabs\"
+        select value=\"a\" aria-label=\"Pick\"
+          option \"A\" value=\"a\" testId=\"opt\"
+";
+        let plan = contract::compile(source).unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let table: serde_json::Value = serde_json::from_str(&out.nodes).unwrap();
+        let (root, bare) = served(source);
+
+        // Static and initially-hidden bound elements are marked in both JS SSR and bare Wasm SSR.
+        for id in ["static-sym", "bound-sym", "bound-row", "bound-tabs"] {
+            assert!(
+                tag(&root, id).contains("data-exact-hidden"),
+                "{id} missing data-exact-hidden in JS SSR: {}",
+                tag(&root, id)
+            );
+            assert!(
+                tag(&bare, id).contains("data-exact-hidden"),
+                "{id} missing data-exact-hidden in Wasm SSR: {}",
+                tag(&bare, id)
+            );
+        }
+
+        // Media-query-only `display: none` and browser-owned `<option>` must NOT get `data-exact-hidden`.
+        assert!(
+            !tag(&root, "media-row").contains("data-exact-hidden"),
+            "media-only row got static data-exact-hidden: {}",
+            tag(&root, "media-row")
+        );
+        for (kind, html) in [("JS SSR", &root), ("Wasm SSR", &bare)] {
+            assert!(
+                !tag(html, "opt").contains("data-exact-hidden"),
+                "option got data-exact-hidden in {kind}: {}",
+                tag(html, "opt")
+            );
+        }
+
+        // Bound `display` keeps `data-exact-hidden` out of static `attrs` (owned by `bound`).
+        for id in ["bound-sym", "bound-row", "bound-tabs"] {
+            let entry = table["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .find(|v| {
+                    v["attrs"].as_array().is_some_and(|a| {
+                        a.iter()
+                            .any(|pair| pair[0] == "data-testid" && pair[1] == id)
+                    })
+                })
+                .unwrap_or_else(|| panic!("{id} missing from nodes.json"));
+            assert!(
+                !entry["attrs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|pair| pair[0] == "data-exact-hidden"),
+                "{id} must not duplicate data-exact-hidden in static attrs: {entry}"
+            );
+            assert!(
+                entry["bound"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item[1] == "data-exact-hidden"),
+                "{id} must record data-exact-hidden in bound: {entry}"
+            );
+        }
+    }
 }
