@@ -225,9 +225,13 @@ enum FrameHealthCardText {
 
     struct Figures { var fps, missed, median, maxWork, late, lateBy, maxFrame, changes, frames, mainLongest, heldUp: String }
 
-    /// The figures for one window. `count` abbreviates large counts on the card; the shared text gives them in full.
+    /// The figures for one window. The card abbreviates large counts, and the shared text gives them `full`. `full` is a
+    /// flag, as `pacing`'s is, because the optimizer would compile a copy of either function for each counting closure
+    /// passed to it. Out of line: the card and Share build figures in several places.
+    @inline(never)
     static func figures(_ t: FrameHealthCardReader.Window, rates: Rates, adaptiveSync: Bool, source: Source = .exact,
-                        count: (UInt64) -> String = abbreviated) -> Figures {
+                        full: Bool = false) -> Figures {
+        func count(_ n: UInt64) -> String { full ? String(n) : abbreviated(n) }
         // Each figure has its own population: a window can hold misses or late work without a
         // completed frame interval, as when a run's end finalizes a held callback's slot. UIKit's deadlines hold on
         // the simulator too, unlike the display link's.
@@ -280,7 +284,8 @@ enum FrameHealthCardText {
     /// window whose schedule changed gives them without a rate or a time. Where the face measures the screen, whose
     /// frames have no frame times, the line gives the longest hold-up: the main thread's longest spell of work.
     static func pacing(_ t: FrameHealthCardReader.Window, rates: Rates, adaptiveSync: Bool, source: Source = .exact,
-                       count: (UInt64) -> String = abbreviated) -> (String, String) {
+                       full: Bool = false) -> (String, String) {
+        func count(_ n: UInt64) -> String { full ? String(n) : abbreviated(n) }
         guard !source.screen else { return (t.read > 0 ? duration(t.mainLongest, .nearest) : "—", "") }
         guard t.frames > 0 else { return ("No frames", "") }
         guard t.valid else { return ("—", "") }
@@ -360,7 +365,7 @@ enum FrameHealthCardText {
                         source: Source = .exact, health: FrameHealth) -> String {
         let windows = [(0.5, reader.window(0.5)), (5, reader.window(5)), (30, reader.window(30))]
             .map { (window($0.1, nominal: $0.0, source: source).lowercased(), $0.1) }
-        let windowFigures = windows.map { figures($0.1, rates: rates, adaptiveSync: display.adaptiveSync, source: source, count: { String($0) }) }
+        let windowFigures = windows.map { figures($0.1, rates: rates, adaptiveSync: display.adaptiveSync, source: source, full: true) }
         let measured: [String]
         if case .screen(_, let exact) = source {
             measured = ["Frames: every time the app updated the screen. The app only updates the screen when something changes, "
@@ -391,7 +396,7 @@ enum FrameHealthCardText {
         }
         // The screen's own rows give its frames and its main thread's work, which stands in for pacing
         if !source.screen {
-            let (verdict, detail) = pacing(windows[1].1, rates: rates, adaptiveSync: display.adaptiveSync, count: { String($0) })
+            let (verdict, detail) = pacing(windows[1].1, rates: rates, adaptiveSync: display.adaptiveSync, full: true)
             figureLines += ["Pacing (\(windows[1].0)): " + verdict + (detail.isEmpty ? "" : " (\(detail))"),
                 "Frames (\(windows[2].0)): \(windows[2].1.frames)"]
         }

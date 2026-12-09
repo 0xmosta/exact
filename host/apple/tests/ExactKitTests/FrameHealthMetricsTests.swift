@@ -1015,7 +1015,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         XCTAssertEqual(T.pacing(t, rates: rates, adaptiveSync: false).1, "597 frames at 1 refresh, 3 at 3 to 6 refreshes")
         var long = t
         long.refreshes[0] = 9_999; long.refreshes[2] = 5_000; long.refreshes[31] = 4_999
-        XCTAssertEqual(T.pacing(long, rates: rates, adaptiveSync: false, count: { String($0) }).1,
+        XCTAssertEqual(T.pacing(long, rates: rates, adaptiveSync: false, full: true).1,
             "9999 frames at 1 refresh, 10000 at 3 refreshes or more", "the shared text gives counts in full")
         XCTAssertEqual(T.pacing(long, rates: rates, adaptiveSync: false).1, "9k frames at 1 refresh, 10k at 3 refreshes or more")
         var locked = FrameHealthCardReader.Window()

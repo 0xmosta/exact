@@ -317,6 +317,9 @@ enum FrameHealthCardDrawing {
         return lines
     }
 
+    // Out of line, as `text` is: the card measures and draws text in dozens of places, and `-O` would copy each function
+    // into every one. Every app ships the card, which runs only while it shows.
+    @inline(never)
     static func width(_ string: String, _ font: CTFont) -> CGFloat {
         CGFloat(CTLineGetTypographicBounds(line(string, font), nil, nil, nil))
     }
@@ -371,6 +374,7 @@ enum FrameHealthCardDrawing {
 
     /// Draw `string` with its middle at `y`, starting or ending at `x`. Wider than `limit`, it shrinks
     /// to fit, as a label that adjusts its font size to its width does. Given an outline, it keeps within it (`fit`).
+    @inline(never)
     static func text(_ ctx: CGContext, _ string: String, x: CGFloat, y: CGFloat, _ font: CTFont, _ color: CGColor, _ align: Align,
                      limit: CGFloat = .infinity, within outline: CGPath? = nil) {
         guard !string.isEmpty else { return }

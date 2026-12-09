@@ -96,22 +96,27 @@ enum FrameHealthCardFace {
         var corners: (topLeft: CGFloat, topRight: CGFloat, bottomRight: CGFloat, bottomLeft: CGFloat) = (12, 12, 12, 12)
         /// Close and Share sit in the card's top corners, and Minimize beside Close, as a window's controls are together.
         /// Close moves in from a rounder top-left corner as far as the room the title leaves it, and Minimize with it.
+        // Out of line, as are the other regions that several controls read: `-O` would copy each into every reader
+        @inline(never)
         var close: CGRect { CGRect(x: 6 + min(Self.adaptation(corners.topLeft), closeRoom), y: 6, width: 32, height: 32) }
         var minimize: CGRect { close.offsetBy(dx: 36, dy: 0) }
         var share: CGRect { CGRect(x: width - 38 - trailingInset, y: 6, width: 32, height: 32) }
         /// Details sits at the end of the line under the header, above what it swaps out, and Done takes its place while
         /// Details shows.
+        @inline(never)
         var details: CGRect {
             let width = showsDetails ? Self.doneWidth : 32
             return CGRect(x: self.width - 6 - width, y: 47, width: width, height: 32)
         }
         private static let doneWidth = ceil(FrameHealthCardDrawing.width("Done", FrameHealthCardFace.strong)) + 16
+        @inline(never)
         var clear: CGRect { CGRect(x: details.minX - Self.clearWidth - 4, y: 47, width: Self.clearWidth, height: 32) }
         private static let clearWidth = ceil(FrameHealthCardDrawing.width("Clear", FrameHealthCardFace.strong)) + 16
         /// The line under the header: the requested rate and the display, Clear and Details
         var context: CGRect { CGRect(x: 0, y: 44, width: width, height: 38) }
         /// The title is the definitions button, with 4 points of fill on either side of its text. It stands 2 points plus
         /// Close's room from Close or Minimize, so Close can move in without moving it.
+        @inline(never)
         var title: CGRect { CGRect(x: leading + closeRoom, y: 6, width: Self.titleWidth, height: 32) }
         private var leading: CGFloat { minimizable ? 76 : 40 }
         private static let titleWidth = ceil(FrameHealthCardDrawing.width("Frame health", FrameHealthCardFace.title)) + 8
@@ -127,6 +132,7 @@ enum FrameHealthCardFace {
         /// crosses a corner's diagonal 0.29 radii in from each edge
         fileprivate static func adaptation(_ radius: CGFloat) -> CGFloat { max(0, radius - 12) * 0.2915 }
         var status: CGRect { CGRect(x: title.maxX + 4, y: 8.5, width: 79, height: 27) }
+        @inline(never)
         var segments: (CGRect, CGRect) {
             let charts = ceil(FrameHealthCardDrawing.width("Charts", body)) + 18, table = ceil(FrameHealthCardDrawing.width("Table", body)) + 18
             return (CGRect(x: 15, y: 175, width: charts, height: 21), CGRect(x: 15 + charts, y: 175, width: table, height: 21))
@@ -359,6 +365,8 @@ enum FrameHealthCardFace {
 
     /// A pressed or hovered button's fill, which keeps 2 points within the card's outline, so in a rounded corner its outer
     /// corner follows the card's
+    // Out of line: three buttons draw their fill with it, and `-O` would copy it into each
+    @inline(never)
     private static func fill(_ ctx: CGContext, _ layout: Layout, _ control: Control, _ rect: CGRect, state: State,
                              palette p: FrameHealthCardDrawing.Palette) {
         guard let fill = state.pressed == control ? p.iconPressed : state.hovered == control ? p.iconHover : nil else { return }
