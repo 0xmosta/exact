@@ -265,14 +265,17 @@ extension FieldSelections {
     }
 
     /// Flushes any open session whose marked text already cleared before a later
-    /// non-composing `beforeinput`, `key`, or run-loop idle point.
-    func flushEndedCompositionIfUnmarked(_ node: NodeView) {
-        guard isComposing(node), !isSuppressingAutoEnd(node), !node.fieldComposing else { return }
+    /// non-composing `beforeinput`, `key`, or run-loop idle point. Returns true
+    /// when a session ended so the caller can recheck that `node` still stands.
+    @discardableResult
+    func flushEndedCompositionIfUnmarked(_ node: NodeView) -> Bool {
+        guard isComposing(node), !isSuppressingAutoEnd(node), !node.fieldComposing else { return false }
         #if os(macOS)
-        guard !node.writingValue else { return }
+        guard !node.writingValue else { return false }
         #endif
         finishComposition(node, value: node.fieldText)
         node.flushHeldValueAfterComposition()
+        return true
     }
 
     /// Ends an open session ahead of `change` and `blur` when focus leaves a composing field.

@@ -111,8 +111,10 @@ extension FieldSelections {
 
     private func beforeInput(_ node: NodeView, range: NSRange, replacement: String, marked: Bool, stands: () -> Bool) -> Bool {
         let ime = marked || composing.contains(node.id)
-        if !ime { flushEndedCompositionIfUnmarked(node) }
-        guard presenter.views[node.id] === node, stands() else { return false }
+        if !ime, flushEndedCompositionIfUnmarked(node) {
+            guard presenter.views[node.id] === node, stands(),
+                  !node.disabled, !node.inert, node.props["editable"] != "false" else { return false }
+        }
         let value = node.fieldText, selection = current(node)
         let type = ime ? "insertCompositionText" : editIntent[node.id] ??
             (replacement.isEmpty ? "deleteContentBackward" : replacement == "\n" ? "insertLineBreak" : "insertText")

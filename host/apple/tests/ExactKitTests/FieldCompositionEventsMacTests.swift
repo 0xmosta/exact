@@ -337,6 +337,25 @@ final class FieldCompositionEventsMacTests: XCTestCase {
         XCTAssertFalse(md.supportsCompositionEvents)
     }
 
+    func testCompositionEndFlushBeforeInputAbortsWhenFieldRemovedOrDisabled() throws {
+        let removed = try makeFixture("textarea", props: ["value": "seed"], onEnd: { node, _, _ in
+            node.presenter?.apply(wireBatch([["op": "destroy", "id": 2]]))
+        }, recordBeforeInput: true)
+        XCTAssertTrue(removed.presenter.fieldSelections.beginComposition(removed.node))
+        removed.editor.insertText("!", replacementRange: none)
+        XCTAssertEqual(removed.log.events, ["start:seed", "end:seed"])
+        XCTAssertEqual(removed.editor.string, "seed")
+
+        let locked = try makeFixture("textarea", props: ["value": "seed"], onEnd: { node, _, _ in
+            node.applyProps(set: ["disabled": "true"], clear: [])
+        }, recordBeforeInput: true)
+        XCTAssertTrue(locked.presenter.fieldSelections.beginComposition(locked.node))
+        locked.editor.insertText("!", replacementRange: none)
+        XCTAssertEqual(Array(locked.log.events.prefix(2)), ["start:seed", "end:seed"])
+        XCTAssertFalse(locked.log.events.contains { $0.hasPrefix("before:") || $0.hasPrefix("in:") })
+        XCTAssertEqual(locked.editor.string, "seed")
+    }
+
     /// End-to-end compiled `.contract` plan through `ExactSession` + Rust `exact_dispatch`
     /// (ABI kinds 74 and 75), verifying `compositionstart=` / `compositionend=` delivery
     /// and held controlled-value rewrites landing after `compositionend`.
