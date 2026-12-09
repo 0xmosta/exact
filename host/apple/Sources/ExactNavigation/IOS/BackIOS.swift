@@ -8,11 +8,30 @@ import UIKit
 import ExactKit
 
 extension NavigationHost {
+    /// The Back of `source`, the top of a stack shown (its bar's Back button, its sheet's dismissal), when a pop of
+    /// that top takes it away (`NavigationRules.poppedTop`): the selected route, or the detail's top while the
+    /// inspector's column shows the selected route (the inspector, LLP 1127 §7).
     func invokeBack(from source: NodeView) {
         guard presenter.session?.view?.window != nil,
-              presenter.views[source.id] === source, routeIDSet.contains(source.id),
-              source.props["navigationKey"] == selectedKey else { return }
-        goBack()
+              presenter.views[source.id] === source, routeIDSet.contains(source.id), let selected = selectedKey,
+              source.props["navigationKey"] == NavigationRules.poppedTop(selected: selected, inspecting: inspectorKey, shownKeys: shownKeys) else { return }
+        // Refuse with a line in the journal, as the swipe's gate does, a Back the selected route refuses: the bar shows
+        // the detail's top's Back, which can go where the inspector's route's does not
+        guard back != nil else {
+            presenter.session?.log("back button refused: \(backRefusal)")
+            return
+        }
+        goBackFromTop(inspecting: inspectorKey)
+    }
+
+    /// Back as a pop of the top of the stack shown takes it (`NavigationRules.beneathPoppedTop`): past the
+    /// inspector's route (`inspecting`) to the route beneath the detail's top, else the selected route's Back.
+    func goBackFromTop(inspecting: String?) {
+        if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspecting, shownKeys: shownKeys) {
+            goBack(from: selected, to: to)
+        } else {
+            goBack()
+        }
     }
 
     /// Whether the platform's Back goes from the selected route (LLP 1115 D5).
@@ -79,12 +98,7 @@ extension NavigationHost {
         let depth = modalNavigation == nil ? split?.shown.count : nil
         guard (depth ?? navigation?.viewControllers.count ?? 0) > 1 else { return nil }
         guard back != nil else { return backRefusal }
-        // The detail's Back pops the detail's top, and the inspector's route above it with it (LLP 1127 D14)
-        if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspectorKey, shownKeys: shownKeys) {
-            goBack(from: selected, to: to)
-        } else {
-            goBack()
-        }
+        goBackFromTop(inspecting: inspectorKey)
         return ""
     }
 

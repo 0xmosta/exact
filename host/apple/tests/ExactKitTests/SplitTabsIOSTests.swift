@@ -37,6 +37,32 @@ extension SplitIOSTests {
         until("Back returns to North") { columns.detailRoutes.count == 1 && columns.sidebarRow == row && !agent.nativeInFlight() }
     }
 
+    /// A reselect of the tab while the inspector's column shows the selected visit, a book's Info, ends at the tab's
+    /// list, past Info and the book, as UIKit's pop of a tab's stack to its root takes everything above the root
+    /// (the inspector, LLP 1127 §7)
+    func testAReselectUnderTheInspectorEndsAtTheTabsList() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
+        let session = try boot("SPLIT_TABS", size: CGSize(width: 1100, height: 800), width: .regular)
+        let nav = session.presenter.navigationHost, agent = Agent(session: session)
+        let tabs = try XCTUnwrap(nav.tabController)
+        let columns = try split(session)
+        until("Library has two columns") {
+            !columns.controller.isCollapsed && tabs.selectedViewController === nav.tabStack(0) && !agent.nativeInFlight()
+        }
+        let list = nav.shownKeys
+        try tap(session, "library-North")
+        until("North is in the detail") { columns.shown.count == 2 && !agent.nativeInFlight() }
+        try tap(session, "open-info")
+        until("its Info is in the inspector's column") {
+            columns.inspecting != nil && columns.controller.transitionCoordinator == nil && !agent.nativeInFlight()
+        }
+        tapTab(tabs, 0)
+        until("the reselect ends at Library's list") {
+            nav.shownKeys == list && columns.inspecting == nil && columns.detailRoutes.isEmpty && !agent.nativeInFlight()
+        }
+    }
+
     /// @ref LLP 1127 D4 — in a tab as outside one, a launch no link started opens at the start location, here a
     /// book, and a compact window shows the tab's list first with the book kept behind it.
     func testALaunchAtTheStartLocationShowsATabsListWhenCompact() throws {

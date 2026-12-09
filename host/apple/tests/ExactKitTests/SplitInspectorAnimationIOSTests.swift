@@ -253,6 +253,41 @@ extension SplitIOSTests {
         XCTAssertNil(split.inspecting)
     }
 
+    /// The bar's Back button while the inspector's column shows the visit above the notes: Exact's `backAction` goes
+    /// back past both, as UIKit's pop and the edge swipe do, the notes' pop and the column's close beginning together
+    /// (the inspector, LLP 1127 §7)
+    func testTheBarsBackUnderTheInspectorGoesBackPastBoth() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let (session, agent, split) = try inspectedNotes()
+        let navigation = session.presenter.navigationHost, visits = navigation.shownKeys
+        let book = try XCTUnwrap(split.detail.viewControllers.first), notes = try XCTUnwrap(split.detail.topViewController)
+        XCTAssertNotNil(notes.navigationItem.backAction, "the notes' Back is Exact's")
+        // While Info's own Back control is disabled the press is refused, with a line in the journal
+        let close = try node(session, "info-close")
+        session.presenter.apply(wireBatch([["op": "props", "id": Int(close.id), "set": ["disabled": "true"]]]))
+        try pressBarBack(of: split)
+        waitForMainQueue("the press's deferred turn")
+        waitForMainQueue("a sync after it")
+        XCTAssertTrue(split.detail.topViewController === notes && split.inspecting != nil && navigation.shownKeys == visits, "the refused press moves nothing")
+        XCTAssertTrue(session.agent(#"{"op":"logs","since":0}"#).contains("back button refused"), "the refusal is journaled")
+        session.presenter.apply(wireBatch([["op": "props", "id": Int(close.id), "set": [:], "clear": ["disabled"]]]))
+        try pressBarBack(of: split)
+        until("the notes' pop begins") { split.detail.transitionCoordinator != nil || split.detail.topViewController === book }
+        XCTAssertFalse(split.controller.isShowing(.inspector), "the inspector's column closes as the notes' pop begins")
+        until("the notes and their info are gone, and the router follows") {
+            split.detail.topViewController === book && split.inspecting == nil && navigation.shownKeys == Array(visits.prefix(2))
+                && !agent.nativeInFlight()
+        }
+    }
+
+    /// Presses the Back UIKit draws in the detail's bar through UIKit's control dispatch, as a tap does.
+    private func pressBarBack(of split: SplitIOS) throws {
+        split.detail.navigationBar.layoutIfNeeded()
+        let control = try XCTUnwrap(split.detail.navigationBar.drawnBackControl(), "the detail's bar shows Back beside the inspector")
+        control.sendActions(for: control.allControlEvents.contains(.primaryActionTriggered) ? .primaryActionTriggered : .touchUpInside)
+    }
+
     /// The expanded split at the Duo's open width: the book in the detail,
     /// its notes over it, and the notes' info in the inspector's column.
     @available(iOS 26.0, *)
