@@ -53,7 +53,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
 import { packageGrantAdvice } from './grant-advice.mjs';
-import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, physicalPath, writeStream } from './paths.mjs';
+import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, parseManifest, physicalPath, writeStream } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, oneModulePerCall, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
@@ -921,7 +921,7 @@ export function hatch(args, say = console.log) {
   const names = args.filter(a => !a.startsWith('--')), word = scope === 'element' ? names.shift() : null;
   if (scope === 'element' && !/^[a-z][a-z0-9-]*$/.test(word ?? '')) throw new Error('hatch: name a word, a lowercase letter followed by lowercase letters, digits or "-" (exact hatch avatar), or --app, or --window');
   const app = resolveApp(names[0]), dir = app.dir, manifestPath = resolve(dir, 'app.json');
-  const manifest = existsSync(manifestPath) ? app.manifest : {}, raw = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+  const manifest = existsSync(manifestPath) ? app.manifest : {}, raw = existsSync(manifestPath) ? parseManifest(readFileSync(manifestPath, 'utf8')) : {};
   const title = String(manifest.app?.name ?? manifest.name ?? app.name).replace(/[\r\n\u2028\u2029]+/g, ' ');
   const camel = (word ?? scope).replace(/-([a-z])/g, (_, c) => c.toUpperCase()).replaceAll('-', '_'), Camel = camel[0].toUpperCase() + camel.slice(1);
   const wrote = [], todo = [];

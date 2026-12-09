@@ -90,7 +90,7 @@ import { fileURLToPath } from 'node:url';
 import { checkOp } from './agent-check.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
-import { driveNotes, runTests, reloadWeb, faultGrants, loopbackOrigins, pageOriginOf, resolveNativeFaultOrigins, faultRequest, testScope } from './agent-test.mjs';
+import { compileTestFile, driveNotes, runTests, reloadWeb, faultGrants, loopbackOrigins, pageOriginOf, resolveNativeFaultOrigins, faultRequest, testScope, testUnlaunched } from './agent-test.mjs';
 import { canUseWebPool, createSlotGate, requestedTestWorkers } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
@@ -254,14 +254,35 @@ export async function main(argv, injected = {}) {
       }, every);
     beat.unref?.();
     const { requestServer, serverEntry, withAppServer } = await import('./app-server.mjs'), dir = resolveApp(flags.app).dir;
-    const entry = elsewhere && serverEntry(dir)?.entry;
-    if (entry) console.error(`test: the page at ${flags.url} uses the API its build named; ${entry} is not started, and the tests share the data of whatever answers there`);
-    return (elsewhere ? (_dir, run) => run(null) : withAppServer)(
+    const entry = serverEntry(dir)?.entry;
+    // Check `on` scopes before starting the app's server (#3609): a run with nothing launching never starts it
+    // or fails on a held port, and precompiled files are passed through so `runTests` compiles nothing twice.
+    const precompiled = new Map();
+    let needsServer = Boolean(entry && injected.runTests && !injected.compileTestFile);
+    if (entry && (!injected.runTests || injected.compileTestFile)) {
+      const compile = injected.compileTestFile ?? compileTestFile;
+      for (const file of testFiles) {
+        try {
+          const authored = compile({ file, appDir: dir, onMissingCompiler: error => { throw error; } });
+          precompiled.set(file, { authored });
+          if (authored.tests.map((t, index) => ({ ...t, index }))
+            .some(t => (flags.only == null || t.name.includes(flags.only)) && !testUnlaunched(t, host))) {
+            needsServer = true;
+          }
+        } catch (error) {
+          precompiled.set(file, { error });
+        }
+      }
+    }
+    if (elsewhere && entry && needsServer) console.error(`test: the page at ${flags.url} uses the API its build named; ${entry} is not started, and the tests share the data of whatever answers there`);
+    const startServer = injected.withAppServer ?? withAppServer;
+    return (elsewhere || !needsServer ? (_dir, run) => run(null) : startServer)(
       dir,
       async (running, appServerUrl) => {
         const browserName = browser ?? 'chrome';
         const fixedPort = host === 'web' ? webPort(flags.port) : null;
-        const sharedServer = !elsewhere && Boolean(requestServer(dir).url);
+        const maybeParallel = testFiles.length > 1 && host === 'web' && !elsewhere && !running && browserName === 'chrome' && fixedPort == null && requested > 1;
+        const sharedServer = maybeParallel && (!precompiled.size || needsServer) && Boolean(requestServer(dir).url);
         const sharedPool = !injected.runTests && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
           ? createWebTestPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort, noCache: flags.noCache })
           : null;
@@ -271,7 +292,7 @@ export async function main(argv, injected = {}) {
         const sharedTestCache = !injected.runTests && host === 'web' && !elsewhere && !flags.noCache
           ? createWebTestCache()
           : null;
-        const parallelFiles = testFiles.length > 1 && host === 'web' && !elsewhere && !running && !sharedServer && browserName === 'chrome' && fixedPort == null && requested > 1;
+        const parallelFiles = maybeParallel && !sharedServer;
         const gate = parallelFiles ? createSlotGate(requested) : null;
         const recordEvidence = async (file, r) => {
           (await import('./evidence.mjs')).recordRun(flags.app, {
@@ -292,8 +313,11 @@ export async function main(argv, injected = {}) {
           });
         };
         const runFile = async (file, fileIndex, live) => {
+          const cached = precompiled.get(file);
+          if (cached?.error) throw cached.error;
           const said = new Set();
           const r = await (injected.runTests ?? runTests)({
+            ...(cached?.authored ? { authored: cached.authored } : {}),
             onMissingCompiler: error => { throw error; },
             atLine: (step) => recordLine(fileIndex, step),
             atResult: (t) => {
