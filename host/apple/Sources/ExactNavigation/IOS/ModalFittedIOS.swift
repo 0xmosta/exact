@@ -560,8 +560,6 @@ extension ModalHost {
         for layer in layers { layer.controller.refreshFittedSheet() }
     }
 
-    var hasClearedFitUnsettled: Bool { !pendingUnsettledClears.isEmpty }
-
     func takeClearedFitUnsettled() -> [UInt32] {
         guard !pendingUnsettledClears.isEmpty else { return [] }
         let activeFitted = Set(layers.compactMap { $0.controller.fitted != nil ? $0.route.id : nil })

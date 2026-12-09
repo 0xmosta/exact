@@ -253,7 +253,7 @@ package final class OwnerBlocks {
     /// where not in their stack (`NavigationHosting.routesShown`).
     private(set) var toldShown: [UInt32: BlockShown] = [:]
     /// The given blocks told as a navigation bar's items (LLP 1141.004 D3).
-    private(set) var toldBarItems: Set<UInt32> = []
+    private var toldBarItems: Set<UInt32> = []
     var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
     private var toldInPlace: Set<UInt32> = []
@@ -272,7 +272,6 @@ package final class OwnerBlocks {
     var awaiting: [PersonAct] = []
     var viewChanges = 0
     private var publishHeld = false
-    var hasHeldPublish: Bool { publishHeld }
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
@@ -908,51 +907,19 @@ package final class OwnerBlocks {
             + presenter.modals.navigations.flatMap { stackRoutes(of: $0, presented: true) }
     }
 
-    /// One shown owner view sampled by `take(shown:)`: routes (including leaving transition
-    /// controllers), dialog sheets, split placeholders, and arrangement panes.
-    enum SampledOwner {
-        case route(any RouteSurface, view: UIView, presented: Bool)
-        case dialog(id: UInt32, view: UIView)
-        case placeholder(id: UInt32, controller: UIViewController, view: UIView)
-        case arrangement(id: UInt32, controller: UIViewController, view: UIView)
-
-        var id: UInt32 {
-            switch self {
-            case .route(let r, _, _): r.node.id
-            case .dialog(let id, _), .placeholder(let id, _, _), .arrangement(let id, _, _): id
-            }
-        }
-
-        var view: UIView {
-            switch self {
-            case .route(_, let v, _), .dialog(_, let v), .placeholder(_, _, let v), .arrangement(_, _, let v): v
-            }
-        }
-    }
-
-    /// Enumerates every shown owner view that `take(shown:)` samples, including leaving transition
-    /// routes and skipping routes with `holdsOwnerSample(for:)` unless `includingHeld` is true.
-    func forEachShownOwner(includingHeld: Bool = false, _ body: (SampledOwner) -> Void) {
-        for (id, _) in presenter.dialogs.containingBlocks {
-            if let view = presenter.dialogs.ownerView(for: id) {
-                body(.dialog(id: id, view: view))
-            }
-        }
-        for (route, view, presented) in navigationRoutes where view.window != nil && !self.block(in: view).isEmpty {
-            if !includingHeld, presenter.navigation.holdsOwnerSample(for: route) { continue }
-            body(.route(route, view: view, presented: presented))
-        }
-        for placeholder in presenter.navigation.splitPlaceholders where placeholder.shown {
-            guard !self.block(in: placeholder.view).isEmpty else { continue }
-            body(.placeholder(id: placeholder.root.id, controller: placeholder.controller, view: placeholder.view))
-        }
+    /// Every shown owner's view, held and leaving routes included: the views whose layout a tell can dirty
+    var shownOwnerViews: [UIView] {
+        var views = presenter.dialogs.containingBlocks.compactMap { presenter.dialogs.ownerView(for: $0.0) }
+        views += navigationRoutes.map(\.view).filter { $0.window != nil && !block(in: $0).isEmpty }
+        views += presenter.navigation.splitPlaceholders.filter { $0.shown && !block(in: $0.view).isEmpty }.map(\.view)
         #if os(iOS)
         if #available(iOS 27.1, *) {
             for (id, holder) in presenter.arrangements.shownPanes where presenter.arrangements.blocks[id] != nil {
-                body(.arrangement(id: id, controller: holder, view: holder.view))
+                views.append(holder.view)
             }
         }
         #endif
+        return views
     }
 
     /// Every route a navigation holds, the primary stacks' first and each
@@ -961,16 +928,16 @@ package final class OwnerBlocks {
     /// its controller's view, its block in that view's coordinates, and
     /// whether a window shows that view: a route under a pushed one, or in a
     /// tab not selected, is out of the window.
-    func routes(fitContent: Bool = true) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
-        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false, fitContent: fitContent) }
-            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true, fitContent: fitContent) }
+    func routes() -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false) }
+            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true) }
     }
 
     /// A stack's routes: a navigation controller's, or a plain tab's one route.
-    private func routes(of stack: UIViewController, presented: Bool, fitContent: Bool = true) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+    private func routes(of stack: UIViewController, presented: Bool) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
         stackRoutes(of: stack, presented: presented).map { route, view, presented in
             let block = self.block(in: view)
-            if fitContent { route.fitContentViewport(in: block) }
+            route.fitContentViewport(in: block)
             return (route, view, block, view.window != nil && !block.isEmpty, presented)
         }
     }
@@ -1079,12 +1046,7 @@ package final class OwnerBlocks {
                 } else {
                     callCommitted()
                 }
-                var cleanOwners: [UIView] = []
-                if !refused {
-                    forEachShownOwner(includingHeld: true) { owner in
-                        if !owner.view.layer.needsLayout() { cleanOwners.append(owner.view) }
-                    }
-                }
+                let cleanOwners = refused ? [] : shownOwnerViews.filter { !$0.layer.needsLayout() }
                 tellGuard.depth += 1
                 defer { tellGuard.depth -= 1 }
                 applyFromOwners(resizedOwners: resized) { session.applyUnlessEmpty(batch, scrolled: true) }
@@ -1198,39 +1160,19 @@ package final class OwnerBlocks {
         #if DEBUG
         testTakeCount &+= 1
         #endif
-        let collected = collectBlocks(forTake: true)
+        let collected = collectBlocks()
         let now = collected.now
         let sideBars = collected.sideBars
         var fitUnsettled = collected.fitUnsettled
         let fitAdopts = collected.fitAdopts
         let placeholderShows = collected.placeholderShows
-        #if os(iOS) || os(tvOS)
-        var sampled = collected.sampled
-        let heldUpdateIDs = collected.heldUpdateIDs
-        #endif
         toldPlaceholders = collected.shownPlaceholders
         presenter.navigation.clearPlaceholderRestyled()
         #if os(iOS) || os(tvOS)
-        if samplesOwners {
-            forEachShownOwner { owner in
-                let id = owner.id
-                guard !heldUpdateIDs.contains(id) else { return }
-                switch owner {
-                case .route(let route, let view, _):
-                    sampled[id] = self.sampleOwner(controller: route, view: view)
-                case .dialog(let dialogID, _):
-                    if let update = presenter.dialogs.ownerUpdate(for: dialogID) {
-                        sampled[dialogID] = update
-                    }
-                case .placeholder(let pid, let controller, let view),
-                     .arrangement(let pid, let controller, let view):
-                    sampled[pid] = self.sampleOwner(controller: controller, view: view)
-                }
-            }
-            // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
-            if let sampledResults = sampleSearchResultsUpdate(session: session) {
-                sampled[sampledResults.id] = sampledResults.update
-            }
+        var sampled = collected.sampled
+        // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
+        if samplesOwners, let sampledResults = sampleSearchResultsUpdate(session: session) {
+            sampled[sampledResults.id] = sampledResults.update
         }
         #endif
         #if os(iOS)

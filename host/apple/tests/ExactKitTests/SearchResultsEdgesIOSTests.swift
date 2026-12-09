@@ -796,37 +796,40 @@ extension SearchLevelsIOSTests {
         XCTAssertGreaterThanOrEqual(intermediates.count, 2, "sidebar rows slide across intermediate frames (start=\(startY), end=\(endY), samples=\(ys.prefix(30)))")
     }
 
-    /// Repeated layouts of `HeaderSearchResults` whose sampled state did not change skip
-    /// full `OwnerBlocks.take`, while a real input change still publishes.
-    func testUnchangedSearchResultsLayoutSkipsRedundantOwnerTake() throws {
+    /// Layouts of `HeaderSearchResults` that change nothing they sample tell the runner nothing, and a change of what they
+    /// sample is told. The layouts start once the keys rest, so no fit of the keys' own lands among them.
+    func testUnchangedSearchResultsLayoutsTellNothing() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
             throw missing("scene", "UIKit presents search and its keyboard in a window scene")
         }
         let fixture = try boot(regular: true, detailSearch: true)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
         try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
         fixture.settle("search results settled")
         let results = try XCTUnwrap(fixture.search.results)
         XCTAssertTrue(results.visible, "results should be visible. \(fixture.searchFacts)")
-        let view = try XCTUnwrap(results.view)
+        let view = try XCTUnwrap(results.view), root = try XCTUnwrap(results.root)
         let owners = fixture.session.presenter.owners
         view.setNeedsLayout()
         view.layoutIfNeeded()
         waitForMainQueue()
         waitForMainQueue()
 
-        let before = owners.testTakeCount
+        let batches = fixture.session.appliedBatches, told = owners.toldUpdates[root.id]
         for _ in 0..<20 {
             view.setNeedsLayout()
             view.layoutIfNeeded()
         }
         waitForMainQueue()
-        XCTAssertEqual(owners.testTakeCount, before, "unchanged search results layouts must not trigger full OwnerBlocks.take")
+        XCTAssertEqual(fixture.session.appliedBatches, batches, "unchanged search results layouts tell nothing")
+        XCTAssertEqual(owners.toldUpdates[root.id], told, "the results' told update stays")
 
         results.additionalSafeAreaInsets.top += 10
         view.setNeedsLayout()
         view.layoutIfNeeded()
         waitForMainQueue()
-        XCTAssertGreaterThan(owners.testTakeCount, before, "changing an owner-sample input on search results must publish")
+        XCTAssertNotEqual(owners.toldUpdates[root.id]?.band, told?.band, "the results' new safe area is told")
     }
 
     /// `HeaderSearch.fieldResized()` compares live paired occupancy against `owners.toldUpdates[id]?.paired`:
@@ -903,6 +906,197 @@ extension SearchLevelsIOSTests {
         waitForMainQueue()
         XCTAssertGreaterThan(owners.testTakeCount, beforeMissing, "fieldResized without an installed keyboard sampler must publish")
         XCTAssertNotNil(KeyboardSampleIOS.existing(in: window), "publishing must install the window's keyboard sampler")
+    }
+
+    /// While a paired search stays editing, a keyboard-only `fit(layoutOwner: false)` with unchanged
+    /// `ExactView` bounds and `SessionUpdateWire` publishes floating search bar translations and
+    /// keyboard height changes without requiring a `layoutOwner: true` fit.
+    func testKeyboardOnlyFitPublishesPairedSearchBandAndFieldWithoutFullLayout() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents search and its keyboard in a window scene")
+        }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.openQuery("Fuji")
+        fixture.settle("detail search results settled")
+        let results = try XCTUnwrap(fixture.search.results)
+        let root = try XCTUnwrap(results.root)
+        let view = try XCTUnwrap(results.view)
+        let window = try XCTUnwrap(view.window)
+        let exactView = try XCTUnwrap(fixture.session.view)
+        let owners = fixture.session.presenter.owners
+        XCTAssertTrue(results.visible, "results should be visible. \(fixture.searchFacts)")
+
+        let bar = fixture.search.controller.searchBar
+        let origSuperview = bar.superview
+        let origFrame = bar.frame
+        defer {
+            KeyboardGeometryCoordinatorIOS.shared.resetForTests()
+            if let origSuperview {
+                origSuperview.addSubview(bar)
+                bar.frame = origFrame
+            }
+        }
+        window.addSubview(bar)
+        let frameA = CGRect(x: 20, y: window.bounds.maxY - 120, width: 320, height: 52)
+        let frameB = CGRect(x: 20, y: window.bounds.maxY - 68, width: 320, height: 52)
+        let frameC = CGRect(x: 20, y: window.bounds.maxY - 290, width: 320, height: 52)
+        bar.frame = frameA
+        exactView.fit(layoutOwner: true)
+        let pairedA = try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil, "floating bar at A must publish paired rect")
+        let sessionBefore = owners.toldSession
+
+        // 1. Translate the floating search bar vertically (same size, so bounds observer does not fire)
+        // with unchanged ExactView bounds and SessionUpdateWire while search stays editing.
+        bar.frame = frameB
+        XCTAssertEqual(fixture.session.presenter.sessionUpdate(of: exactView), sessionBefore,
+                       "bar translation must not alter SessionUpdateWire")
+        XCTAssertEqual(owners.toldUpdates[root.id]?.paired ?? nil, pairedA,
+                       "nothing has published the translated bar before the keyboard-only fit")
+
+        // Only a keyboard-only fit runs (no layoutOwner: true fit after it); published paired and band must match live.
+        exactView.fit(layoutOwner: false)
+        let liveB = try XCTUnwrap(results.sampleAsOwner())
+        let pairedB = try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil)
+        let bottomB = try XCTUnwrap(owners.toldUpdates[root.id]?.band?.bottom)
+        XCTAssertNotEqual(pairedB, pairedA, "translated floating bar must publish a new paired rect")
+        XCTAssertEqual(pairedB, try XCTUnwrap(liveB.field), "published paired rect must match live occupancy")
+        XCTAssertEqual(bottomB, liveB.bottom, accuracy: 0.5, "published band.bottom must match live bottom band")
+
+        // 2. Keyboard height changes while search keeps editing and floating bar moves above the new keys,
+        // with only a keyboard-only fit (no layoutOwner: true fit after it).
+        KeyboardGeometryCoordinatorIOS.shared.guideOverlapOverrideForTests = { _ in 220 }
+        bar.frame = frameC
+        exactView.fit(layoutOwner: false)
+        let liveC = try XCTUnwrap(results.sampleAsOwner())
+        XCTAssertEqual(try XCTUnwrap(owners.toldUpdates[root.id]?.paired ?? nil), try XCTUnwrap(liveC.field),
+                       "published paired rect after keyboard height change must match live occupancy")
+        XCTAssertEqual(try XCTUnwrap(owners.toldUpdates[root.id]?.band?.bottom), liveC.bottom, accuracy: 0.5,
+                       "published band.bottom after keyboard height change must match live bottom band")
+    }
+
+    /// Keyboard-only `fit(layoutOwner: false)` publishes paired-search fallback route `(bottom, field)`
+    /// updates and search close, expanded results appearing and disappearing while the controller is
+    /// inactive, and missing-sampler installation once search is active with the primary column exposed.
+    func testKeyboardOnlyFitTracksFallbackInactiveResultsAndMissingSampler() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents search and its keyboard in a window scene")
+        }
+        let fixture = try boot(regular: true, detailSearch: true)
+        let exactView = try XCTUnwrap(fixture.session.view)
+        let owners = fixture.session.presenter.owners
+        let owner = fixture.list
+        let window = try XCTUnwrap(owner.surface.window)
+        let bar = fixture.search.controller.searchBar
+        let origSuperview = bar.superview
+        let origFrame = bar.frame
+        let origListBottom = fixture.split.list.additionalSafeAreaInsets.bottom
+        defer {
+            fixture.split.controller.preferredDisplayMode = .automatic
+            fixture.split.list.additionalSafeAreaInsets.bottom = origListBottom
+            if let origSuperview {
+                origSuperview.addSubview(bar)
+                bar.frame = origFrame
+            }
+        }
+
+        // 1. Fallback route (results hidden): floating bar translation publishes without layoutOwner: true,
+        // and deactivating search clears stale `paired` on the fallback route.
+        try fixture.openQuery("")
+        fixture.settle("paired search fallback active")
+        let results = try XCTUnwrap(fixture.search.results)
+        XCTAssertFalse(results.visible, fixture.searchFacts)
+        // Ensure `ordinaryBottom` covers UIKit's toolbar band so `searchOccupancy` reads the floating bar directly.
+        fixture.split.list.additionalSafeAreaInsets.bottom = origListBottom + 120
+        fixture.split.list.view.layoutIfNeeded()
+        window.addSubview(bar)
+        let frameA = CGRect(x: 20, y: window.bounds.maxY - 120, width: 320, height: 52)
+        let frameB = CGRect(x: 20, y: window.bounds.maxY - 68, width: 320, height: 52)
+        bar.frame = frameA
+        exactView.fit(layoutOwner: true)
+        let fallbackA = try XCTUnwrap(owners.toldUpdates[owner.node.id]?.paired ?? nil,
+                                      "fallback route at A must publish paired rect")
+
+        bar.frame = frameB
+        let liveFallback = try XCTUnwrap(fixture.host.pairedFallback(in: owner.surface))
+        XCTAssertNotEqual(try XCTUnwrap(liveFallback.field), fallbackA, "precondition: live fallback field moved to B")
+        exactView.fit(layoutOwner: false)
+        let fallbackB = try XCTUnwrap(owners.toldUpdates[owner.node.id]?.paired ?? nil)
+        XCTAssertNotEqual(fallbackB, fallbackA)
+        XCTAssertEqual(fallbackB, try XCTUnwrap(liveFallback.field), "fallback published paired must match live field")
+        XCTAssertEqual(try XCTUnwrap(owners.toldUpdates[owner.node.id]?.band?.bottom), liveFallback.bottom, accuracy: 0.5,
+                       "fallback published band.bottom must match live bottom band")
+
+        // Deactivate search without a layoutOwner: true fit: stale `paired` on fallback route must clear.
+        fixture.search.controller.isActive = false
+        exactView.fit(layoutOwner: false)
+        XCTAssertNil(owners.toldUpdates[owner.node.id]?.paired,
+                     "deactivating search must clear stale paired on fallback route via keyboard-only fit")
+        waitFor("search dismissal transition ends") {
+            !fixture.search.controller.isActive && !fixture.host.transitioning && !fixture.host.changing && !Agent(session: fixture.session).nativeInFlight()
+        }
+        fixture.split.list.additionalSafeAreaInsets.bottom = origListBottom
+        fixture.split.list.view.layoutIfNeeded()
+
+        // 2. Expanded results visible while `search.controller.isActive == false` (hiding the sidebar in
+        // `.secondaryOnly` makes UIKit's dismissal a cover close that keeps detail results visible):
+        // disappearing clears toldUpdates and reappearing publishes toldUpdates.
+        if let origSuperview { origSuperview.addSubview(bar); bar.frame = origFrame }
+        try fixture.openQuery("Fuji")
+        fixture.settle("expanded detail results visible")
+        let root = try XCTUnwrap(results.root)
+        XCTAssertTrue(results.visible, fixture.searchFacts)
+
+        fixture.split.controller.preferredDisplayMode = .secondaryOnly
+        waitFor("sidebar hidden in secondaryOnly") { !fixture.host.splitPrimaryExposed && !Agent(session: fixture.session).nativeInFlight() }
+        if fixture.search.controller.isActive { fixture.search.controller.isActive = false }
+        waitFor("controller inactive while detail results remain visible") {
+            !fixture.search.controller.isActive && !fixture.host.transitioning && !fixture.host.changing && !Agent(session: fixture.session).nativeInFlight()
+        }
+        results.publishVisibility()
+        XCTAssertTrue(results.visible, "expanded detail results stay visible while controller is inactive")
+        exactView.fit(layoutOwner: true)
+        XCTAssertNotNil(owners.toldUpdates[root.id], "inactive-controller visible results must be in toldUpdates")
+
+        // Disappearing while inactive clears toldUpdates[root.id] on keyboard-only fit.
+        results.view.isHidden = true
+        defer { results.view.isHidden = false }
+        results.publishVisibility()
+        XCTAssertFalse(results.visible)
+        exactView.fit(layoutOwner: false)
+        XCTAssertNil(owners.toldUpdates[root.id], "disappearing inactive-controller results must clear toldUpdates")
+
+        // Reappearing while inactive publishes toldUpdates[root.id] on keyboard-only fit.
+        results.view.isHidden = false
+        results.publishVisibility()
+        XCTAssertTrue(results.visible)
+        exactView.fit(layoutOwner: false)
+        XCTAssertNotNil(owners.toldUpdates[root.id], "reappearing inactive-controller results must publish on keyboard-only fit")
+
+        // 3. Missing KeyboardSampleIOS sampler (with keys down so `fitKeyboard` does not install
+        // the sampler ahead of `take()`): stays uninstalled while search occupancy is inactive/hidden
+        // in `.secondaryOnly`, and installs on keyboard-only fit once search is active and primary is exposed.
+        _ = fixture.search.bindEditor().resignFirstResponder()
+        waitFor("no active keyboard editor in secondaryOnly") { !fixture.session.presenter.hasKeyboardEditor }
+        KeyboardSampleIOS.resetForTesting(in: window)
+        exactView.fit(layoutOwner: false)
+        XCTAssertNil(KeyboardSampleIOS.existing(in: window),
+                     "keyboard-only fit while search occupancy is inactive/hidden must not install KeyboardSampleIOS")
+
+        fixture.split.controller.preferredDisplayMode = .automatic
+        waitFor("sidebar restored in automatic mode") { fixture.host.splitPrimaryExposed && !Agent(session: fixture.session).nativeInFlight() }
+        try fixture.openQuery("Fuji")
+        fixture.settle("active detail results for sampler check")
+        _ = fixture.search.bindEditor().resignFirstResponder()
+        waitFor("search stays active with no keyboard editor") {
+            !fixture.session.presenter.hasKeyboardEditor && !Agent(session: fixture.session).nativeInFlight()
+        }
+        XCTAssertTrue(fixture.search.controller.isActive && fixture.host.splitPrimaryExposed && results.visible, fixture.searchFacts)
+        exactView.fit(layoutOwner: true)
+        KeyboardSampleIOS.resetForTesting(in: window)
+        XCTAssertNil(KeyboardSampleIOS.existing(in: window))
+        exactView.fit(layoutOwner: false)
+        XCTAssertNotNil(KeyboardSampleIOS.existing(in: window),
+                        "keyboard-only fit with active search and exposed primary must install KeyboardSampleIOS")
     }
 }
 

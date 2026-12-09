@@ -743,7 +743,6 @@ package protocol ModalHosting: AnyObject {
     /// Re-check fitted sheets after a non-`OwnersIOS.tell()` batch lands (LLP 1123 D7).
     func refreshFittedSheets()
     /// Live routes whose fitted modal retired and need a one-shot `fitUnsettled = false` clear.
-    var hasClearedFitUnsettled: Bool { get }
     func takeClearedFitUnsettled() -> [UInt32]
     func rollbackClearedFitUnsettled()
     func commitClearedFitUnsettled()
@@ -1028,7 +1027,6 @@ package final class NoModals: ModalHosting {
     package func rollbackFittedPublications() {}
     package func commitFittedPublications() {}
     package func refreshFittedSheets() {}
-    package var hasClearedFitUnsettled: Bool { false }
     package func takeClearedFitUnsettled() -> [UInt32] { [] }
     package func rollbackClearedFitUnsettled() {}
     package func commitClearedFitUnsettled() {}

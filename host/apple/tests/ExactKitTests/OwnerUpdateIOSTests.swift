@@ -1077,6 +1077,30 @@ final class OwnerUpdateIOSTests: XCTestCase {
                      "once removed from the window, the orphaned route releases its sample")
     }
 
+    /// A take samples each shown route where its walk meets it and holds an offscreen route's last update: what it tells
+    /// is what each route shows, and a take with nothing changed tells nothing.
+    func testATakeTellsEachShownRoutesSampleAndAnOffscreenRoutesLastUpdate() throws {
+        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-take-walk")
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let owners = session.presenter.owners, agent = Agent(session: session)
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        until("home has its owner sample") { owners.toldUpdates[home.node.id] != nil }
+        let homeTold = try XCTUnwrap(owners.toldUpdates[home.node.id])
+        XCTAssertNil(agent.tap(["id": Int(try node(session, "start-open-tall").id)])["error"], "push tall route")
+        until("tall pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil && !agent.nativeInFlight() }
+        let tall = try XCTUnwrap(nav.topViewController as? RouteController)
+        home.additionalSafeAreaInsets.top += 10
+        tall.additionalSafeAreaInsets.top += 10
+        tall.view.layoutIfNeeded()
+        owners.publish()
+        XCTAssertEqual(owners.toldUpdates[home.node.id], homeTold, "the offscreen route keeps its last update")
+        XCTAssertEqual(owners.toldUpdates[tall.node.id], owners.sampleOwner(controller: tall, view: tall.surface),
+                       "the shown route's update is its sample")
+        let batches = session.appliedBatches
+        owners.publish()
+        XCTAssertEqual(session.appliedBatches, batches, "a take with nothing changed tells nothing")
+    }
+
     func testDismissingModalHoldsOwnerSample() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "a sheet is presented from a window a scene holds") }
         let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-dismissing-modal")
@@ -1314,8 +1338,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(owners.testTakeCount, before + 1, "outermost endViewChange flushes a held publish once")
     }
 
-    /// Ending editing when only `holdsEditor` changes (keyboard guide overlap stays 0) reconciles
-    /// owner updates and clears `holdsEditor` in the current layout pass without a full `ExactView` fit.
+    /// Ending editing when only `holdsEditor` changes (keyboard guide overlap stays 0) publishes
+    /// `holdsEditor == false` synchronously in the current layout pass.
     func testEndEditingChangingOnlyHoldsEditorPublishesInCurrentLayoutPass() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "first responder tracking requires a hosted window scene") }
         let session = try fixture()
@@ -1339,114 +1363,18 @@ final class OwnerUpdateIOSTests: XCTestCase {
 
         // Ensure snapshot is settled with holdsEditor == true and guide overlap == 0.
         exactView.layoutIfNeeded()
-        let fullFitsBefore = exactView.testFullFitCount
 
         // Resign first responder: textDidEndEditingNotification marks ExactView needing layout
         // in the current pass, and layoutIfNeeded() must publish holdsEditor == false synchronously
-        // without deferring to the next main-queue turn and without running a full ExactView fit.
+        // without deferring to the next main-queue turn.
         XCTAssertTrue(field.resignFirstResponder())
         exactView.layoutIfNeeded()
         XCTAssertEqual(owners.toldUpdates[route.node.id]?.holdsEditor, false,
                        "ending editing must publish holdsEditor == false in the current layout pass")
-        XCTAssertEqual(exactView.testFullFitCount, fullFitsBefore,
-                       "unchanged viewport/keyboard inputs on end-editing must skip full ExactView fit")
-    }
-
-    /// A `fit(layoutOwner: false)` pass records that owner layout was deferred so a subsequent
-    /// `fit(layoutOwner: true)` does not skip laying out the primary owner, while another
-    /// `fit(layoutOwner: false)` with identical outputs still skips.
-    func testLayoutOwnerFalseFitFollowedByFullFitLaysOutOwner() throws {
-        let session = try fixture()
-        let (route, _) = try firstRoute(session)
-        let exactView = try XCTUnwrap(session.view)
-        let owners = session.presenter.owners
-        until("initial owner sample settled") {
-            owners.told[route.node.id] != nil && owners.toldUpdates[route.node.id] != nil && !Agent(session: session).nativeInFlight()
-        }
-        exactView.fit(layoutOwner: true)
-
-        defer { KeyboardGeometryCoordinatorIOS.shared.resetForTests() }
-        KeyboardGeometryCoordinatorIOS.shared.guideOverlapOverrideForTests = { _ in 200 }
-        let before = exactView.testFullFitCount
-        exactView.fit(layoutOwner: false)
-        XCTAssertEqual(exactView.testFullFitCount, before + 1, "changed guide overlap must run full fit")
-
-        // Repeated keyboard-only fit with identical outputs skips.
-        exactView.fit(layoutOwner: false)
-        XCTAssertEqual(exactView.testFullFitCount, before + 1, "unchanged layoutOwner:false fit must skip")
-
-        // Full fit (`layoutOwner: true`) must run once because the previous full fit deferred owner layout.
-        exactView.fit(layoutOwner: true)
-        XCTAssertEqual(exactView.testFullFitCount, before + 2, "layoutOwner:true after deferred layoutOwner:false must not skip")
-
-        // A second full fit with identical outputs skips now that owner layout ran.
-        exactView.fit(layoutOwner: true)
-        XCTAssertEqual(exactView.testFullFitCount, before + 2, "subsequent unchanged full fit must skip")
-    }
-
-    /// `hasStaleHoldsEditor` treats an unsampled non-editing route (`toldUpdates[id] == nil`) as
-    /// non-stale, skips routes held under `holdsOwnerSample(for:)`, and still flags an unsampled
-    /// non-held route that owns the active keyboard editor.
-    func testHasStaleHoldsEditorSkipsHeldAndUnsampledNonEditingRoutes() throws {
-        guard hostedWindowScene() != nil else { throw missing("scene", "first responder tracking requires a hosted window scene") }
-        let session = try fixture(sends: false)
-        let (route, routeView) = try firstRoute(session)
-        let rc = try XCTUnwrap(route as? RouteController)
-        let owners = session.presenter.owners
-        let hostView = try XCTUnwrap(window?.rootViewController?.view)
-        XCTAssertNil(owners.toldUpdates[route.node.id], "fixture(sends: false) leaves toldUpdates empty")
-        owners.samplesOwners = true
-
-        // Prompt editor outside the route: keyboardEditor != nil, route does not own keyboard, toldUpdates[id] == nil.
-        let prompt = UITextField(frame: CGRect(x: 10, y: 10, width: 120, height: 34))
-        prompt.inputView = UIView()
-        hostView.addSubview(prompt)
-        session.presenter.keyboardPrompt = prompt
-        defer {
-            session.presenter.keyboardPrompt = nil
-            prompt.removeFromSuperview()
-        }
-        XCTAssertTrue(prompt.becomeFirstResponder())
-        XCTAssertNotNil(session.presenter.keyboardEditor)
-        XCTAssertFalse(session.presenter.ownsKeyboard(in: routeView))
-        XCTAssertFalse(owners.hasStaleHoldsEditor,
-                       "unsampled non-editing route must not trigger stale holdsEditor")
-
-        // Editor inside the route: unheld unsampled editing route is detected, then held route is skipped.
-        let field = UITextField(frame: CGRect(x: 10, y: 50, width: 120, height: 34))
-        field.inputView = UIView()
-        routeView.addSubview(field)
-        defer { field.removeFromSuperview() }
-        XCTAssertTrue(field.becomeFirstResponder())
-        XCTAssertTrue(session.presenter.ownsKeyboard(in: routeView))
-
-        XCTAssertFalse(session.presenter.navigation.holdsOwnerSample(for: route))
-        XCTAssertTrue(owners.hasStaleHoldsEditor,
-                      "unsampled non-held route owning the keyboard must report stale holdsEditor")
-
-        rc.viewSafeAreaInsetsDidChange()
-        XCTAssertTrue(session.presenter.navigation.holdsOwnerSample(for: route))
-        XCTAssertFalse(owners.hasStaleHoldsEditor,
-                       "held route under holdsOwnerSample must be skipped by hasStaleHoldsEditor")
-
-        // Publish holdsEditor == true once unheld, then hold the route again and clear focus:
-        // with keyboardEditor == nil, a held route retaining toldUpdates[id]?.holdsEditor == true
-        // must still be skipped by hasStaleHoldsEditor instead of triggering a re-publish loop.
-        rc.view.layoutIfNeeded()
-        XCTAssertFalse(session.presenter.navigation.holdsOwnerSample(for: route))
-        XCTAssertEqual(owners.toldUpdates[route.node.id]?.holdsEditor, true)
-
-        rc.viewSafeAreaInsetsDidChange()
-        XCTAssertTrue(session.presenter.navigation.holdsOwnerSample(for: route))
-        XCTAssertTrue(field.resignFirstResponder())
-        XCTAssertNil(session.presenter.keyboardEditor)
-        XCTAssertEqual(owners.toldUpdates[route.node.id]?.holdsEditor, true)
-        XCTAssertFalse(owners.hasStaleHoldsEditor,
-                       "keyboardEditor == nil must still skip held routes retaining holdsEditor == true")
     }
 
     /// The native fixture booted in a window of the test host's scene, 402 by 874.
-    private func fixture(sends: Bool = true) throws -> ExactSession {
+    func fixture(sends: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(env["EXACT_FIXTURE_PLAN"], "build.mjs --test --ios compiles EXACT_FIXTURE_PLAN")
         let plan = try Data(contentsOf: URL(fileURLWithPath: path))
@@ -1475,7 +1403,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
     }
 
     /// The first route shown in a window, as its controller and its view.
-    private func firstRoute(_ session: ExactSession) throws -> (any RouteSurface & UIViewController, UIView) {
+    func firstRoute(_ session: ExactSession) throws -> (any RouteSurface & UIViewController, UIView) {
         let routes = session.presenter.navigation.routeSurfaces.values
         let shown = routes.first { $0.surface.window != nil }
         let route = try XCTUnwrap(shown, "the fixture shows a route")
