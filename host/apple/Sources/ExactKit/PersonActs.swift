@@ -184,8 +184,12 @@ package final class WindowActs {
 
     /// Dispatch `event` with `send`, its acts open around it.
     package static func dispatching(_ event: UIEvent, _ send: () -> Void) {
-        let personal: Set<UIEvent.EventType> = [.touches, .presses, .scroll, .hover, .transform]
-        guard current == nil, personal.contains(event.type) else { return send() }
+        // A switch, not a `Set` of the types: the window's first event would pay to instantiate the set's generic type
+        switch event.type {
+        case .touches, .presses, .scroll, .hover, .transform: break
+        default: return send()
+        }
+        guard current == nil else { return send() }
         let acts = WindowActs()
         current = acts
         defer {
@@ -198,12 +202,9 @@ package final class WindowActs {
                 _ = acts.act(for: session)
             }
         } else if event.type == .presses, let presses = event as? UIPressesEvent {
-            // Open acts on remote and hardware key presses too so tvOS focus moves and key events renew the budget (LLP 1123 D6)
-            let windows = Set(presses.allPresses.compactMap(\.window).map(ObjectIdentifier.init))
-            for session in ExactApp.shared.sessions {
-                if let win = session.view?.window, windows.contains(ObjectIdentifier(win)) {
-                    _ = acts.act(for: session)
-                }
+            // Open acts on remote and hardware key presses too, so they renew the budget (LLP 1123 D6)
+            for session in ExactApp.shared.sessions where presses.allPresses.contains(where: { $0.window != nil && $0.window === session.view?.window }) {
+                _ = acts.act(for: session)
             }
         }
         acts.dispatch(send)
