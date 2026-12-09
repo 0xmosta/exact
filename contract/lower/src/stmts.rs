@@ -15,15 +15,20 @@ use exact_plan::Opcode;
 use std::collections::BTreeSet;
 
 impl Lowerer<'_> {
-    /// Lower every action body after view regions so child actions can share
-    /// their component's cached derive rows in the owning arm scope.
+    /// Lower action bodies matching `child` (`false`: root actions before
+    /// `nodes` and `before_view`; `true`: lifted child actions after view
+    /// regions so they share their component's cached derive rows).
     pub(crate) fn lower_actions(
         &mut self,
         ex: &contract_syntax::Expanded,
         root_types: &ComponentTypes,
         scope: &Scope,
+        child: bool,
     ) -> Result<(), LowerError> {
         for (i, a) in ex.root.actions.iter().enumerate() {
+            if (ex.action_owners[i] != Owner::Root) != child {
+                continue;
+            }
             let mut inner = scope.clone();
             inner.push(
                 a.params

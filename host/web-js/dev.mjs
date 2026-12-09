@@ -185,14 +185,21 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
       if (types) console.log(types);
       // What it said: its last 12 lines, or from the compiler's first error when those leave it out.
       const said = log.split('\n').filter((l) => l.trim() && !/^\s*(Compiling|Finished|Running|warning)/.test(l) && !compilerWarnings(l).length), first = said.findIndex(compilerError);
-      if (code !== 0) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: said.slice(first >= 0 ? Math.min(first, Math.max(0, said.length - 12)) : -12).join('\n') || `build exited ${code}` }); }
+      const attachRoots = (roots, complete) => {
+        packages.roots = roots;
+        packages.complete = complete;
+        packages.sources = [...new Set([...packages.sources, ...roots.filter(r => r.file).map(r => r.file)])];
+        lastSources = packages.sources;
+      };
+      if (code !== 0) {
+        rmSync(stage, { recursive: true, force: true });
+        try { attachRoots(webSourceRoots(shown, true), false); } catch { /* manifest or cargo metadata itself broken */ }
+        return done({ packages, error: said.slice(first >= 0 ? Math.min(first, Math.max(0, said.length - 12)) : -12).join('\n') || `build exited ${code}` });
+      }
       let cargo, roots;
       try { roots = webSourceRoots(shown, true); cargo = cargoContractReads(roots, began); }
       catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message }); }
-      packages.roots = roots;
-      const files = roots.filter(root => root.file).map(root => root.file);
-      packages.sources = [...new Set([...packages.sources, ...files])];
-      lastSources = packages.sources;
+      attachRoots(roots, true);
       if (changedContractReads(cargo).length) return setAside();
       const logic = readFileSync(resolve(stage, '.exact-dev-logic.json'), 'utf8').trim();
       const design = devDesign(stage), designSource = mapDesignSource(app, stage);
@@ -881,10 +888,10 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // A source, or a directory holding one (its event names the directory).
   const compilerInput = path => compilerSources.has(path) || [...compilerSources].some(s => s.startsWith(path + sep));
   const watchCargoRoots = createCargoWatcher({ packages, watchers, watch, changed, skipped, compilerInput });
-  const watchPackages = ({ trees = [], shallow = [], sources = [], roots } = {}) => {
+  const watchPackages = ({ trees = [], shallow = [], sources = [], roots, complete = Boolean(roots) } = {}) => {
     // A successful build replaces the input set. A failed build can still
-    // report new reads whose next edit will repair it.
-    if (roots) { compilerSources.clear(); presentSources.clear(); }
+    // report new reads and Cargo roots whose next edit will repair it.
+    if (complete) { compilerSources.clear(); presentSources.clear(); }
     for (const source of sources) { const full = resolve(source); compilerSources.add(full); if (existsSync(full)) presentSources.add(full); }
     for (const own of ['.env', '.env.local', 'app.forma', 'app.json', 'app.ts']) { const full = resolve(app.dir, own); if (existsSync(full)) presentSources.add(full); }
     for (const dir of trees) {
@@ -902,8 +909,8 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     }
     for (const [dir, old] of packageEntries) {
       const names = directories.get(dir);
-      if (!roots && !names) continue;
-      if (!roots) for (const name of old.names) names.add(name);
+      if (!complete && !names) continue;
+      if (!complete) for (const name of old.names) names.add(name);
       if (names?.size === old.names.size && [...names].every(name => old.names.has(name))) {
         directories.delete(dir);
         continue;

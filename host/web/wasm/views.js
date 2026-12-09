@@ -8,9 +8,14 @@ import { loadOnce } from '../load-once.js';
 import { openPopover } from '../navigation.js';
 
 export function appSource(el, name, value, then) {
-  const p = picker().then((m) => m.appURL(value)).then((url) => {
+  const unwatchKey = `exactAppUnwatch-${name}`;
+  el[unwatchKey]?.();
+  el[unwatchKey] = null;
+  const apply = (url) => {
     if (el[`exactApp-${name}`] !== value) {
-      return;
+      el[unwatchKey]?.();
+      el[unwatchKey] = null;
+      return false;
     }
     const media = el instanceof HTMLMediaElement && name === "src", to = url || (media ? value : null);
     if (el.getAttribute(name) !== to) {
@@ -20,7 +25,24 @@ export function appSource(el, name, value, then) {
       then?.();
       syncMedia(el, { src: to });
     }
-  });
+    return true;
+  };
+  const p = picker().then((m) => m.appURL(value).then((url) => {
+    const current = m.watchAppURL && m.appURLCached ? (m.appURLCached(value) ?? "") : url;
+    if (!apply(current)) return;
+    if (m.watchAppURL && el.isConnected) {
+      el[unwatchKey]?.();
+      const unwatch = m.watchAppURL(value, (next) => {
+        if (el[`exactApp-${name}`] !== value || !el.isConnected) {
+          unwatch();
+          if (el[unwatchKey] === unwatch) el[unwatchKey] = null;
+          return;
+        }
+        apply(next);
+      });
+      el[unwatchKey] = unwatch;
+    }
+  }));
   track(p.catch(() => {}));
   return el.getAttribute(name);
 }
@@ -523,6 +545,10 @@ export function applyProps(el, set, clear, adopting = false) {
     if (el instanceof HTMLIFrameElement && name === "src") {
       appFrameSource(el, null);
       iframeLoading.set(el, true);
+    } else if (name === "src" || name === "poster") {
+      el[`exactApp-${name}`] = null;
+      el[`exactAppUnwatch-${name}`]?.();
+      el[`exactAppUnwatch-${name}`] = null;
     }
     if (el instanceof HTMLIFrameElement && name === "sandbox" && el.hasAttribute("sandbox")) {
       sandboxChanged = true;
@@ -686,6 +712,10 @@ export function applyProps(el, set, clear, adopting = false) {
       }
     } else if (el instanceof HTMLIFrameElement && (name === "src" && appFrameSource(el, value) || /^(partition|appleAllowsBackForwardNavigationGestures|appleAllowsMagnification|appleInactiveSchedulingPolicy)$/i.test(name) && (el["$" + name] = value, true))) {} else {
       const app = (name === "src" || name === "poster") && (el[`exactApp-${name}`] = value.startsWith("app:/") ? value : null);
+      if ((name === "src" || name === "poster") && !app && el[`exactAppUnwatch-${name}`]) {
+        el[`exactAppUnwatch-${name}`]();
+        el[`exactAppUnwatch-${name}`] = null;
+      }
       const href = name === "href" ? linkHref(value) : value;
       const v = href !== value ? href : app ? appSource(el, name, value)
         : name === "src" && !(el instanceof HTMLIFrameElement) && value.startsWith("data:") && value.length > DATA_LIMIT
