@@ -1,5 +1,4 @@
 import Foundation
-import QuartzCore
 #if os(macOS)
 import AppKit
 package typealias RevealPlatformView = NSView
@@ -13,50 +12,6 @@ package typealias RevealPlatformView = UIView
 /// carry none.
 package enum RevealSource: String, Sendable {
     case press, key, textInput, focus, drop
-}
-
-/// Process-wide monotonic frame deadline published by `UIUpdateLink` /
-/// `CADisplayLink` so a reveal wait stops at whichever comes first: 4 ms of
-/// reveal work or the current frame's commit deadline (LLP 1145 D6).
-package final class RevealFrameClock: @unchecked Sendable {
-    package static let shared = RevealFrameClock()
-    private let lock = NSLock()
-    private var deadline: Double?
-    private var submittedFrame: UInt64 = 0
-
-    package func noteDeadline(_ time: Double) {
-        guard time.isFinite, time > 0 else { return }
-        lock.lock()
-        deadline = time
-        lock.unlock()
-    }
-
-    package func clearDeadline() {
-        lock.lock()
-        deadline = nil
-        lock.unlock()
-    }
-
-    package func noteFrameSubmitted() {
-        lock.lock()
-        deadline = nil
-        submittedFrame &+= 1
-        lock.unlock()
-    }
-
-    package var currentDeadline: Double? {
-        let now = CACurrentMediaTime()
-        lock.lock()
-        let current = deadline
-        lock.unlock()
-        guard let current, current > now else { return nil }
-        return current
-    }
-
-    package var frameID: UInt64 {
-        lock.lock(); defer { lock.unlock() }
-        return submittedFrame
-    }
 }
 
 /// Per-session state tracking discrete-input reveal eligibility, re-entrant

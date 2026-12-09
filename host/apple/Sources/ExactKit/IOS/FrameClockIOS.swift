@@ -126,7 +126,6 @@ package final class FrameClock: NSObject {
     /// One frame: each user in order. A user may drop itself or another, or
     /// ask anew, during it; one dropped before its turn does not tick.
     func fire(_ link: CADisplayLink) {
-        RevealFrameClock.shared.noteDeadline(link.targetTimestamp)
         let order = self.order ?? users.sorted { ($0.value.order.turn, $0.key.hashValue) < ($1.value.order.turn, $1.key.hashValue) }.map(\.key)
         self.order = order
         for key in order {

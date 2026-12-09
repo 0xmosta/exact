@@ -19,8 +19,6 @@ final class FillLandingAligner {
     var immediateLandCountForTests = 0
     /// Optional test override for active-scroll state when UIKit touch state is not driven.
     var scrollingOverrideForTests: Bool?
-    /// Optional test override for the current display-link deadline (`RevealFrameClock`).
-    var frameDeadlineOverrideForTests: TimeInterval?
     /// Optional test override for the frame duration (e.g. `1.0 / 120.0`).
     var frameDurationOverrideForTests: TimeInterval?
     /// True while a one-shot `FrameClock` alignment callback is armed.
@@ -90,22 +88,12 @@ extension ExactSession {
         #else
         let frameDuration = pump.currentFrameDuration
         #endif
-        let now = pump.currentTime
-        let threshold = frameDuration / 3.0
-
-        #if DEBUG
-        let deadline = published.aligner.frameDeadlineOverrideForTests ?? RevealFrameClock.shared.currentDeadline
-        #else
-        let deadline = RevealFrameClock.shared.currentDeadline
-        #endif
-        if let deadline, deadline > now, deadline - now <= frameDuration * 1.5 {
-            let elapsed = frameDuration - (deadline - now)
-            return elapsed > threshold
-        }
-        let lastScroll = pump.lastScrollTime
+        // Take the scroller's last scroll callback as the frame's start: between a deceleration's UI updates
+        // `UIUpdateInfo.current(for:)` is nil, so UIKit tells no update's timing there
+        let now = pump.currentTime, lastScroll = pump.lastScrollTime
         guard lastScroll.isFinite, now >= lastScroll else { return false }
         let sinceScroll = now - lastScroll
-        return sinceScroll > threshold && sinceScroll < frameDuration * 1.5
+        return sinceScroll > frameDuration / 3.0 && sinceScroll < frameDuration * 1.5
     }
 
     /// Parks the queued late fill until the start of the next display-link frame.

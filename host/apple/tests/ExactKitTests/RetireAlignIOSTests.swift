@@ -359,8 +359,8 @@ final class RetireAlignIOSTests: XCTestCase {
         XCTAssertNotNil(p.views[500], "fill row mounted at start of next frame")
     }
 
-    /// Early fills, non-scrolling fills, virtual-clock fills, sync-mode fills,
-    /// uncovered gap rescues, and RevealFrameClock early vs late deadlines obey exact rules.
+    /// Early fills, non-scrolling fills, virtual-clock fills, sync-mode fills and
+    /// uncovered gap rescues land at once.
     func testEarlyNonScrollingVirtualClockSyncModeAndUncoveredRescueLandImmediately() throws {
         let prevAsync = ExactSession.asyncFills
         defer { ExactSession.asyncFills = prevAsync }
@@ -464,35 +464,6 @@ final class RetireAlignIOSTests: XCTestCase {
             waitForMainQueue("uncovered rescue fill lands immediately")
             XCTAssertEqual(session.published.aligner.deferredCountForTests, 0)
             XCTAssertNotNil(p.views[514])
-        }
-
-        // F. Active frame deadline (`RevealFrameClock`) path: late defers, early lands immediately.
-        do {
-            ExactSession.asyncFills = true
-            let (session, _) = makeCoveredListSession(label: "align-deadline")
-            defer { session.destroy() }
-            let p = session.presenter
-            let frameDuration = 1.0 / 120.0
-            let now: TimeInterval = 250.005
-            p.scrollPump.clock = { now }
-            session.published.aligner.scrollingOverrideForTests = true
-            session.published.aligner.frameDurationOverrideForTests = frameDuration
-            // Frame started at 250.000, deadline at 250.008333 -> 5 ms elapsed (> 2.778 ms).
-            session.published.aligner.frameDeadlineOverrideForTests = 250.0 + frameDuration
-            session.publishFillForTests(1, makeRowBatch(id: 515), lease: session.runtime.completionLease)
-            waitForMainQueue("late deadline defers")
-            XCTAssertEqual(session.published.aligner.deferredCountForTests, 1)
-            XCTAssertTrue(session.published.aligner.isArmedForTests)
-            session.drainFill()
-            XCTAssertFalse(session.published.aligner.isArmedForTests)
-            XCTAssertNotNil(p.views[515])
-
-            // Frame started at 250.004, deadline at 250.012333 -> 1 ms elapsed (<= 2.778 ms).
-            session.published.aligner.frameDeadlineOverrideForTests = 250.004 + frameDuration
-            session.publishFillForTests(1, makeRowBatch(id: 516), lease: session.runtime.completionLease)
-            waitForMainQueue("early deadline lands immediately")
-            XCTAssertEqual(session.published.aligner.deferredCountForTests, 1)
-            XCTAssertNotNil(p.views[516])
         }
     }
 

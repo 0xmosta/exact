@@ -88,7 +88,6 @@ final class FrameHealthScreen {
         HostPhases.shared.hold(true)
         let link = UIUpdateLink(windowScene: scene)
         link.addAction(to: .afterUpdateScheduled) { [weak self] _, info in
-            RevealFrameClock.shared.noteDeadline(info.completionDeadlineTime)
             self?.scheduled(presented: info.estimatedPresentationTime, deadline: info.completionDeadlineTime)
         }
         link.addAction(to: .afterCADisplayLinkDispatch) { [weak self] _, _ in self?.willDraw?() }
@@ -96,10 +95,7 @@ final class FrameHealthScreen {
             link.addAction(to: phase) { [weak self] _, _ in self?.update?.beforeCommit = CACurrentMediaTime() }
         }
         for phase in [UIUpdateActionPhase.afterCATransactionCommit, .afterLowLatencyCATransactionCommit] {
-            link.addAction(to: phase) { [weak self] _, _ in
-                RevealFrameClock.shared.noteFrameSubmitted()
-                self?.committed(at: CACurrentMediaTime())
-            }
+            link.addAction(to: phase) { [weak self] _, _ in self?.committed(at: CACurrentMediaTime()) }
         }
         link.addAction(to: .afterUpdateComplete) { [weak self] _, info in self?.completed(presented: info.estimatedPresentationTime) }
         link.isEnabled = true

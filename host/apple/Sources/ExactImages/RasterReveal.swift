@@ -43,8 +43,9 @@ final class RevealCoordinator {
     /// can delay this frame's publication (before any scoped layout), shared
     /// across takeovers in the same frame, and cleared once the frame submits.
     private var allowanceEnd: Double?
-    private var allowanceFrameID: UInt64 = 0
-    private var resetScheduled = false
+    /// The `UIUpdateLink` that ends the allowance when UIKit commits (iOS and tvOS 18)
+    private var commitLink: AnyObject?
+    private var turnCheckQueued = false
     var frameWaitedPictures = 0
     var frameOutputPixels: UInt64 = 0
 
@@ -104,47 +105,70 @@ final class RevealCoordinator {
         carriedSource = nil
     }
 
-    /// Arm the single 4 ms frame allowance (clamped to frame deadline) if not
-    /// already armed for this unsubmitted frame.
-    func armAllowance(now: Double, deadline: Double?) -> Double {
-        let frameID = RevealFrameClock.shared.frameID
-        if frameID != allowanceFrameID {
-            allowanceEnd = nil
-            allowanceFrameID = frameID
-            frameWaitedPictures = 0
-            frameOutputPixels = 0
-        }
-        if let existing = allowanceEnd {
-            return existing
-        }
-        let limit = min(now + Self.allowanceSeconds, deadline ?? .infinity)
+    /// Arms the frame's one allowance unless it is armed: 4 ms from `now`, or up to the frame's deadline if that
+    /// is nearer (LLP 1145 D6). On iOS and tvOS 18 the frame is the UI update that commits what `view` shows.
+    func armAllowance(now: Double, for view: RevealPlatformView) -> Double {
+        if let allowanceEnd { return allowanceEnd }
+        let limit = min(now + Self.allowanceSeconds, updateDeadline(for: view) ?? .infinity)
         allowanceEnd = limit
-        scheduleFrameReset(for: frameID)
+        endWithTheFrame(of: view)
         return limit
     }
 
+    /// The frame was submitted, or none was asked for: the next one has its own allowance.
     func resetFrameAllowance() {
         allowanceEnd = nil
-        resetScheduled = false
         frameWaitedPictures = 0
         frameOutputPixels = 0
+        #if os(iOS) || os(tvOS)
+        if #available(iOS 18, tvOS 18, *) { (commitLink as? UIUpdateLink)?.isEnabled = false }
+        #endif
     }
 
-    private func scheduleFrameReset(for frameID: UInt64) {
-        guard !resetScheduled else { return }
-        resetScheduled = true
-        // Resets once the current run-loop turn's implicit transaction commits
-        // (or on the next frame if CATransaction completion runs first).
-        DispatchQueue.main.async { [weak self] in
+    /// The deadline of the UI update of `view` that is scheduled or running (iOS and tvOS 18).
+    /// [`UIUpdateInfo`](https://developer.apple.com/documentation/uikit/uiupdateinfo) answers from an update's
+    /// scheduling to its end, and with nothing between updates.
+    private func updateDeadline(for view: RevealPlatformView) -> Double? {
+        #if os(iOS) || os(tvOS)
+        if #available(iOS 18, tvOS 18, *) { return UIUpdateInfo.current(for: view)?.completionDeadlineTime }
+        #endif
+        return nil
+    }
+
+    /// Ends the allowance with its frame. On iOS and tvOS 18 that is when UIKit commits an update of `view`. No
+    /// commit follows work that changes nothing that shows, since UIKit then schedules no update, so the allowance
+    /// also ends at the main queue's next turn if no update is scheduled by then. Before 18 and on macOS, where
+    /// the host hears of no commit, that turn always ends it.
+    private func endWithTheFrame(of view: RevealPlatformView) {
+        #if os(iOS) || os(tvOS)
+        if #available(iOS 18, tvOS 18, *) { endAtTheCommit(of: view) }
+        #endif
+        // Queue one check at a time: it judges whatever allowance stands when it runs
+        guard !turnCheckQueued else { return }
+        turnCheckQueued = true
+        DispatchQueue.main.async { [weak self, weak view] in
             guard let self else { return }
-            self.resetScheduled = false
-            if self.allowanceFrameID == frameID {
-                self.allowanceEnd = nil
-                self.frameWaitedPictures = 0
-                self.frameOutputPixels = 0
-            }
+            turnCheckQueued = false
+            if let view, updateDeadline(for: view) != nil { return }
+            resetFrameAllowance()
         }
     }
+
+    #if os(iOS) || os(tvOS)
+    /// Has UIKit's next commit of `view` end the allowance. The link is enabled only until then, and asks UIKit
+    /// for no update.
+    @available(iOS 18, tvOS 18, *)
+    private func endAtTheCommit(of view: UIView) {
+        if commitLink == nil {
+            let link = UIUpdateLink(view: view)
+            for phase in [UIUpdateActionPhase.afterCATransactionCommit, .afterLowLatencyCATransactionCommit] {
+                link.addAction(to: phase) { [weak self] _, _ in self?.resetFrameAllowance() }
+            }
+            commitLink = link
+        }
+        (commitLink as? UIUpdateLink)?.isEnabled = true
+    }
+    #endif
 
     func recordWait(ms: Double, waited: Int, landed: Int) {
         waits += 1
@@ -173,10 +197,7 @@ final class RevealCoordinator {
     func reset() {
         clearBatchAffected()
         stagedReady.removeAll()
-        allowanceEnd = nil
-        resetScheduled = false
-        frameWaitedPictures = 0
-        frameOutputPixels = 0
+        resetFrameAllowance()
         clearCarriedReveal()
         misses.removeAll()
     }
@@ -441,7 +462,7 @@ extension RasterLoader {
                                settled: inout [(view: NodeView, generation: Int?, failure: String?)],
                                tookFor: inout Presenter?) {
         let now = CACurrentMediaTime()
-        let deadline = reveal.armAllowance(now: now, deadline: RevealFrameClock.shared.currentDeadline)
+        let deadline = reveal.armAllowance(now: now, for: session.presenter.viewport)
         if now >= deadline {
             for view in initialSyncViews where view.raster == nil {
                 reveal.recordMiss(view: view.id, reason: "allowance spent", session: session)
