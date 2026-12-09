@@ -759,10 +759,8 @@ fn clock<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
 }
 
 /// `clock data`: the app's data lands — its deferred module activated (the
-/// turn after first pixel) and every request in flight answered, each
-/// answer's `then` landed — at the clock as it stands, no timer fired. A
-/// test's first step waits for it (habits, pomodoro, kanban: storage opened
-/// after the first step, which then read the placeholder).
+/// turn after first pixel), requests answered, and answer timers due at
+/// the current clock released. A test's first step waits for it.
 fn land_data<D: DataSource>(p: &mut Presenter<D>, bound: std::time::Duration) -> String {
     let deadline = std::time::Instant::now() + bound;
     let unsettled = |p: &Presenter<D>, reason: &str| {
@@ -776,7 +774,7 @@ fn land_data<D: DataSource>(p: &mut Presenter<D>, bound: std::time::Duration) ->
         exact_runner::json::quote(&format!("clock data: {error}"), &mut s);
         format!("{s},\"clock\":{}}}", num(p.host().now()))
     };
-    for _ in 0..16 {
+    for round in 0..=16 {
         while p.data_activating() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
             if p.dirty() {
@@ -790,10 +788,10 @@ fn land_data<D: DataSource>(p: &mut Presenter<D>, bound: std::time::Duration) ->
         if p.data_activating() {
             return unsettled(p, "data");
         }
-        if !wait_for_replies(p, deadline) {
+        if !wait_for_replies_until(p, deadline, |p| p.host().runner().answer_timer_due_now()) {
             return unsettled(p, "requests");
         }
-        let (landed, e) = p.land_then();
+        let (landed, e, fired) = p.land_clock(round < 16);
         p.sync_surfaces();
         if let Some(e) = e {
             let mut s = String::from("{\"error\":");
@@ -801,11 +799,16 @@ fn land_data<D: DataSource>(p: &mut Presenter<D>, bound: std::time::Duration) ->
             return format!("{s},\"clock\":{}}}", num(landed));
         }
         // A `then` that sent asks again; what it sends lands in the next round.
-        if !p.pending() {
+        if !fired && !p.pending() && !p.host().runner().answer_timer_due_now() {
             return format!("{{\"clock\":{},\"settled\":true}}", num(landed));
         }
     }
-    unsettled(p, "requests")
+    let reason = if p.host().runner().answer_timer_due_now() {
+        "answer-timers"
+    } else {
+        "requests"
+    };
+    unsettled(p, reason)
 }
 
 /// The zone's offset at the virtual date the clock now reads: a move across
@@ -1051,9 +1054,17 @@ fn wait_for_polls<D: DataSource>(p: &mut Presenter<D>, deadline: std::time::Inst
 /// Pump the executor, with the packages' turn, until no request is in flight (a pad's effect
 /// answers when the clock reaches its end, not on wall time) or the deadline, false then.
 fn wait_for_replies<D: DataSource>(p: &mut Presenter<D>, deadline: std::time::Instant) -> bool {
+    wait_for_replies_until(p, deadline, |_| false)
+}
+
+fn wait_for_replies_until<D: DataSource>(
+    p: &mut Presenter<D>,
+    deadline: std::time::Instant,
+    ready: impl Fn(&Presenter<D>) -> bool,
+) -> bool {
     loop {
         p.package_turn();
-        let waiting = p.pending() && crate::pads::due().is_none();
+        let waiting = p.pending() && crate::pads::due().is_none() && !ready(p);
         if !waiting || std::time::Instant::now() >= deadline {
             return !waiting;
         }

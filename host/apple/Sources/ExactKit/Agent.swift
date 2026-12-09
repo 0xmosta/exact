@@ -1366,10 +1366,10 @@ public final class Agent {
     }
 
     /// The two runner counts in a clock reply, from the same owner turn.
-    private func clockCounts() -> (inflight: Int, background: Int) {
-        let data = Data(session.agent("{\"op\":\"clockCounts\"}").utf8)
+    private func clockCounts(forData: Bool = false) -> (inflight: Int, background: Int, answerTimerDue: Bool) {
+        let data = Data(session.agent("{\"op\":\"clockCounts\",\"data\":\(forData)}").utf8)
         let counts = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0)
+        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0, counts?["answerTimerDue"] as? Bool ?? false)
     }
 
     /// Whether the launch left work for a later main-queue turn.
@@ -1394,6 +1394,11 @@ public final class Agent {
 
     /// How many requests the runner and the presenter's pictures have in flight.
     func pendingCount() -> Int { clockCounts().inflight + pendingPictures }
+
+    func pendingData() -> (requests: Bool, answerTimerDue: Bool) {
+        let counts = clockCounts(forData: true)
+        return (counts.inflight + pendingPictures > 0, counts.answerTimerDue)
+    }
 
     private var pendingPictures: Int {
         #if os(iOS) || os(tvOS)
@@ -1420,16 +1425,18 @@ public final class Agent {
     /// own pump is a main-queue block, and this runs inside one — so the
     /// queue is drained here directly, the run loop turning in between for
     /// the executor's thread to make progress. `orAfter`: false as soon as a
-    /// hatch `after` is set, which the reply may be waiting on.
+    /// hatch `after` is set, which the reply may be waiting on. During
+    /// `clock data` a due answer timer can unblock a request.
     @discardableResult
-    func waitForReplies(until deadline: Date, orAfter: Bool = false) -> Bool {
-        while pendingCount() > 0 {
+    func waitForReplies(until deadline: Date, orAfter: Bool = false, orAnswerTimer: Bool = false) -> Bool {
+        while true {
+            let counts = clockCounts(forData: orAnswerTimer)
+            if counts.answerTimerDue || counts.inflight + pendingPictures == 0 { return true }
             if orAfter && session.natives.hatchNextAfter != nil { return false }
             if Date() >= deadline { return false }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
             session.apply(session.runtime.pump(now: session.now()))
         }
-        return true
     }
 }
 

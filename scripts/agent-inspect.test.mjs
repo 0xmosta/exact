@@ -2,7 +2,7 @@
 // reads by name, down a dotted path, as `expect state` does, even where a view carries the name; a plain view's is the record.
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { render, renderTrace, renderFrameHealthReport, renderFrameHealthMetrics, perfOp, readTrack, renderPerf, stateOp, tapRefusal, nextCommitTasks, settleBound, planLocators, perfDelta, pidTrace, scaledScreenshot, readBox, NO_FINITE_RECT, worldTells, lookPicture } from './agent-inspect.mjs';
+import { render, renderTrace, renderFrameHealthReport, renderFrameHealthMetrics, perfOp, readTrack, renderPerf, stateOp, tapRefusal, nextCommitTasks, answerTimerNote, settleBound, planLocators, perfDelta, pidTrace, scaledScreenshot, readBox, NO_FINITE_RECT, worldTells, lookPicture } from './agent-inspect.mjs';
 import { layoutExpectation } from './agent-test.mjs';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -761,10 +761,15 @@ test('a covered target\'s refusal names the tasks waiting on the clock', async (
 
 // A task due a commit later (an `after(1, …)` an answer armed, euxy FRICTION 7) is what `clock settle` runs and
 // `clock data` names; one due later, one spent and one past are not.
-test('the tasks due a commit later are those within 1 ms of the clock', async () => {
-  const session = { state: async () => ({ tasks: { importLink: 1001, later: 1002, spent: null, past: 999, now: 1000, adopt: 1000.5 } }) };
-  expect(await nextCommitTasks(session, 1000)).toEqual([['adopt', 1000.5], ['importLink', 1001]]);
-  expect(await nextCommitTasks(session, 2000)).toEqual([]);
+test('clock data names app tasks due a commit later and answer timers waiting on the clock', () => {
+  const state = {
+    clock: 1000,
+    tasks: { importLink: 1001, later: 1002, spent: null, past: 999, now: 1000, adopt: 1000.5 },
+    pending: [{ name: 'greeting', timer: 1050 }, { name: 'yielded', timer: 1000 }, { name: 'fetching' }],
+  };
+  expect(nextCommitTasks(state, 1000)).toEqual([['adopt', 1000.5], ['importLink', 1001]]);
+  expect(nextCommitTasks(state, 2000)).toEqual([]);
+  expect(answerTimerNote(state)).toBe('`greeting` waits on an answer timer due in 50 ms. Run `clock +50` or `clock settle` to fire it. `yielded` waits on an answer timer due now. Run `clock data` to fire it.');
 });
 
 // Past its 16 rounds, `clock settle` is not settled while a task is still due a commit later, and names it.

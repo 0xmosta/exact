@@ -5,7 +5,7 @@ import { fieldText, viewChildren, keyboardInset, preferKeyboardHeight } from "./
 // (CDP). Loaded only under `?agent`; never part of an app's boot bytes.
 import names, { types, sourceTypes } from './names.js';
 import { replacement } from './checkpoint.js';
-import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged, notifyKeyboardGeometry } from './rt.js';
+import { pieces, pageHistory, Head, navigateRoot, Tasks, journal, unopened, busy as busyIds, sourceChanged, notifyKeyboardGeometry, fire } from './rt.js';
 import * as perf from './perf.js';
 import { resourceKey } from './resource-inspection.js';
 import { deliveryFacts } from './facts.js';
@@ -561,17 +561,43 @@ export function install(exact, { passive = false } = {}) {
           seek(false);
           return { clock: exact.clock.now };
         }
-        // `clock data`: the app's data lands — a Rust module's activation (a resource `waiting`, rt.js) and every
-        // request in flight, each answer's `then` landed — at the clock as it stands, no timer fired. A test's
-        // first step waits for it (habits, pomodoro, kanban: storage opened after the first step).
+        // A test's first step waits for data at the current clock. Only live answer timers due there can run.
         if (req.data) {
           const end = performance.now() + 20000, busy = () => exact.inflight.n > unwaited(), activating = () => exact.resources.some(r => r.waiting) || (exact.mutations ?? []).some(m => m.waiting);
-          for (let round = 0; round < 16; round++) {
-            while ((busy() || activating()) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
-            if (activating() || busy()) return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
+          const due = t => !exact.clock.stopped && t.data && t.due <= exact.clock.now && t.live?.();
+          for (let round = 0; round <= 16; round++) {
+            // A due timer can unblock an answer racing its own fetch.
+            while ((busy() || activating()) && !exact.clock.timers.some(due) && performance.now() < end) await new Promise(r => setTimeout(r, 5));
+            if (performance.now() >= end && (busy() || activating()))
+              return { clock: exact.clock.now, settled: false, reason: activating() ? 'data' : 'requests' };
             const stopped = exact.advance(exact.clock.now, false, undefined, false);
             seek(false);
             if (typeof stopped === 'string') return { error: `clock: ${stopped}`, clock: exact.clock.now };
+            if (stopped) continue;
+            // Let microtasks queued by a landed `then` or `change` action finish before selecting due timers.
+            let changed = false;
+            for (let micro = 0; micro < 16 && exact.clock.timers.some(due); micro++) {
+              const epoch = exact.clock.epoch;
+              await new Promise(r => setTimeout(r, 0));
+              if (exact.clock.epoch === epoch) break;
+              const after = exact.advance(exact.clock.now, false, undefined, false);
+              seek(false);
+              if (typeof after === 'string') return { error: `clock: ${after}`, clock: exact.clock.now };
+              if (after) { changed = true; break; }
+            }
+            if (changed) continue;
+            const timers = exact.clock.timers.filter(due).sort((a, b) => a.due - b.due);
+            if (timers.length) {
+              if (round === 16) return { clock: exact.clock.now, settled: false, reason: 'answer-timers' };
+              for (const timer of timers) {
+                if (!due(timer) || !exact.clock.timers.includes(timer)) continue;
+                if (performance.now() >= end) return { clock: exact.clock.now, settled: false, reason: 'answer-timers' };
+                fire(timer.action);
+                // A continuation can cancel another answer's timer before its turn.
+                await new Promise(r => setTimeout(r, 0));
+              }
+              continue;
+            }
             // A `then` that sent asks again; what it sends lands in the next round.
             // A `then` that read a baked resource whose source is not ready leaves it waiting, in no flight (review b5-c 2).
             if (!busy() && !activating()) return { clock: exact.clock.now, settled: true };
@@ -620,7 +646,7 @@ export function install(exact, { passive = false } = {}) {
             const gpuPending = await settleGpu(true);
             if (gpuPending.length) return gpuPendingReply(req, gpuPending);
             world = exact.gpu?.clock?.(true) ?? {};
-            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live()).map(t => t.due));
+            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due));
             for (let stops = 0; ; stops++) {
               const before = exact.inflight.n, held = stops < 4096 && performance.now() < end;
               const step = worldStep(to), stopped = exact.advance(step, false, held ? () => exact.inflight.n > before : undefined);

@@ -1133,7 +1133,7 @@
       ]
     },
     "synchronousBridgeReturns": {
-      "ceiling": 129,
+      "ceiling": 128,
       "sites": [
         "host/apple/Sources/ExactCore/Bridge.swift: func activities ( _ json : String ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func advance ( now : Double , untilRequest : Bool = false ) -> Batch",
@@ -1187,9 +1187,8 @@
         "host/apple/Sources/ExactCore/Bridge.swift: func intoView ( _ view : UInt32 , key : String , block : String , inline : String ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func intrinsics ( _ sizes : [ ( UInt32 , CGSize ? ) ] ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func key ( _ view : UInt32 , _ payload : String , up : Bool = false , capture : Bool = false , now : Double ) -> Batch",
+        "host/apple/Sources/ExactCore/Bridge.swift: func landDue ( _ work : DueWork = . replies ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func landShare ( ) -> Batch",
-        "host/apple/Sources/ExactCore/Bridge.swift: func landThen ( queuesOnly : Bool = false ) -> Batch",
-        "host/apple/Sources/ExactCore/Bridge.swift: func landThenFirst ( ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func listIndex ( _ view : UInt32 , key : String ) -> Int ?",
         "host/apple/Sources/ExactCore/Bridge.swift: func listText ( _ view : UInt32 , first : ( String , Int , Int , Bool ? ) ? , last : ( String , Int , Int , Bool ? ) ? ) -> String",
         "host/apple/Sources/ExactCore/Bridge.swift: func load ( _ view : UInt32 , now : Double ) -> Batch",

@@ -611,16 +611,29 @@ export function readSocket(url, limit, message, controller, protocol, idleMs, pr
 
 // `waiting()` is the work still counted; a promise it drops (a ticket the
 // runner let go of) stops holding the wait at the next commit or settle.
-export async function waitForInflight(waiting, deadline) {
-  for (let now = waiting(); now.length; now = waiting()) {
+export async function waitForInflight(waiting, deadline, interrupted) {
+  for (let now = waiting(); now.length && !interrupted?.(); now = waiting()) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
     let timer;
     const completed = await Promise.race([
       Promise.race(now).then(() => true),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(false), remaining); }),
-    ]);
-    clearTimeout(timer);
+      new Promise((resolve, reject) => {
+        const check = () => {
+          try {
+            if (interrupted()) resolve(true);
+            else {
+              const left = deadline - performance.now();
+              if (left <= 0) resolve(false);
+              else timer = setTimeout(check, Math.min(50, left));
+            }
+          } catch (error) {
+            reject(error);
+          }
+        };
+        timer = interrupted ? setTimeout(check, Math.min(50, remaining)) : setTimeout(() => resolve(false), remaining);
+      }),
+    ]).finally(() => clearTimeout(timer));
     if (!completed) return false;
   }
   return true;

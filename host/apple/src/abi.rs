@@ -1180,10 +1180,11 @@ impl<D: DataSource> Bridge<D> {
 
     /// Move the clock: `mode` 0 fires due timers, 1 stops after a request,
     /// 2 lands armed `then`s, 3 lands them only if earliest due, 4 enters
-    /// close/quit drain and lands due queue turns and required `then`s.
+    /// close/quit drain and lands due queue turns and required `then`s,
+    /// and 5 also releases already due answer timers (`clock data`).
     pub fn advance(&mut self, now_ms: f64, mode: u32) -> u32 {
         let out = self.host.as_mut().map_or_else(not_booted, |h| match mode {
-            2..=4 => h.land_then(mode),
+            2..=5 => h.land_then(mode),
             1 => h.advance_until_request(now_ms),
             _ => h.advance(now_ms),
         });

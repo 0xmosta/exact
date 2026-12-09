@@ -34,6 +34,8 @@ pub enum DueMode {
     /// Only due queue `next` turns and the `then` actions required to unblock
     /// a waiting queue send — no unrelated actions, timers or announced sources.
     Queues,
+    /// Also release live answer timers due at the current clock.
+    Data,
 }
 
 /// A timer or collection-feedback commit and the runner clock it happened at.
@@ -473,10 +475,19 @@ impl<D: DataSource> Runner<D> {
     /// - [`DueMode::Queues`]: only due queue `next` turns and the `then` actions
     ///   required to unblock a waiting queue send (LLP 1092 D3), even on a
     ///   frozen clock, without running unrelated actions or timers.
+    /// - [`DueMode::Data`]: [`Runner::land_then`] and any answer timers already due.
+    ///   Land the released continuations before calling again.
     pub fn land_due(&mut self, mode: DueMode) -> Advanced {
         match mode {
             DueMode::First => self.land_due_first(),
             DueMode::Queues => self.land_due_queues(),
+            DueMode::Data => {
+                let mut a = self.land_then();
+                if a.error.is_none() && !a.needs_apply && self.answer_timer_due_now() {
+                    a.stopped_on_request = self.release_data_timers(self.now_ms);
+                }
+                a
+            }
         }
     }
 
@@ -865,9 +876,8 @@ impl<D: DataSource> Runner<D> {
             let wake =
                 Some(self.seek_cutoff(self.audio_due()[0])).filter(|at| timers && *at <= now_ms);
             let before_wake = |at: f64| wake.is_none_or(|w| at <= w);
-            // An answer's own timer (`data_timers.rs`) and parked stream fixture rows
-            // (`stream_fixtures.rs`): what is due before them goes first, and so does
-            // what is due with them; nothing later does, so the clock never goes back.
+            // Answer timers and parked fixture rows follow earlier work and
+            // ties. A live clock may have sampled past their deadlines.
             let data_at = self
                 .data_timer_due_ms()
                 .map(|at| self.seek_cutoff(at))
@@ -1137,7 +1147,7 @@ impl<D: DataSource> Runner<D> {
                 if !self.allow_fire(receipts.len() + idle) {
                     return self.fire_limit(receipts);
                 }
-                self.now_ms = if live { self.now_ms.max(at) } else { at };
+                self.now_ms = self.now_ms.max(at);
                 let ticket = self.next_ticket;
                 if let Err(error) = self.release_fixture_replies(at, &mut receipts) {
                     return Advanced::stopped(receipts, self.now_ms, Some(error));

@@ -9222,8 +9222,10 @@ due within 1 ms, including one armed at mount (`after(1, …)`).
 `clock data` takes clock ownership, including after `--timing platform`: it freezes
 platform timing at the current instant and leaves the clock held after the reply.
 It lands data without moving that clock: the data module's activation and
-every request in flight, each answer's `then` with it, no timer fired (its reply names a task
-due a commit later, which a tap next would come before: `clock settle` runs it). A CLI drive's
+every request in flight, each answer's `then` with it, and answer timers already due.
+Future answer timers and app `after` and `every` timers stay pending. The reply
+names an answer waiting on its timer and a task due a commit later.
+`clock settle` can move the clock to run them. A CLI drive's
 first operation runs at boot and may come before that has landed (an authored test
 lands it before its first step), so a drive that reads or taps data starts with `clock data`
 (a `tree`, `layout` or `screenshot` taken before the clock first moves, with a request
@@ -9308,8 +9310,8 @@ Each test and each replay starts again with the package defaults.
 
 Before the first step (and after a `reload`) the driver waits for the app's data
 as `clock data` does: its data module activated and every request launch started
-(a store's open, a fetch) answered, the clock unmoved and no timer fired, so a
-test does not start with `clock settle`. `before data`, a launch line, skips the
+(a store's open, a fetch) answered, including answer timers due at the current
+clock. `before data`, a launch line, skips the
 wait; what has landed then is the host's (a native app runs on real time before
 the driver connects).
 

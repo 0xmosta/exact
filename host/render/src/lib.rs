@@ -10,8 +10,9 @@
 //! from it as the runtime boots. The build runs it through [`main`]; the
 //! server (LLP 1048.000 D10) runs the same render per request.
 //!
-//! No action runs, no timer fires and the clock stays where boot put it:
-//! the completion rule ignores them. A source asking for what the
+//! The clock stays at boot time. The request pump lands answer timers
+//! already due, while Contract actions and timers wait for the client.
+//! A source asking for what the
 //! environment doesn't hold — SQLite, kept secrets, a grant the host
 //! doesn't hold, surface work — is refused there and keeps its placeholder;
 //! the checkpoint lists it and the client asks it after adoption.

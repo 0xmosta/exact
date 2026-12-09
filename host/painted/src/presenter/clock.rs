@@ -428,20 +428,33 @@ impl<D: DataSource> Presenter<D> {
 
     /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2).
     pub fn land_then(&mut self) -> (f64, Option<String>) {
+        let (clock, error, _) = self.land_clock(false);
+        (clock, error)
+    }
+
+    pub(crate) fn land_clock(&mut self, data: bool) -> (f64, Option<String>, bool) {
         for _ in 0..=64 {
             let mut needs_apply = false;
+            let mut landing = false;
             let (landed, err) = self.clock_steps(false, |p| {
-                let a = p.host.runner_mut().land_then();
+                let runner = p.host.runner_mut();
+                let a = if data {
+                    runner.land_due(exact_runner::DueMode::Data)
+                } else {
+                    runner.land_then()
+                };
                 needs_apply = a.needs_apply;
+                landing = a.stopped_on_request;
                 (p.host.advanced(a).0, false, needs_apply)
             });
             if err.is_some() || !needs_apply {
-                return (landed, err);
+                return (landed, err, landing);
             }
         }
         (
             self.host.now(),
             Some("clock land exceeded 64 apply yields".into()),
+            false,
         )
     }
 

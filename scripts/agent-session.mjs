@@ -8,6 +8,7 @@ import {
   identifyLayoutNodes,
   withRegions,
   nextCommitTasks,
+  answerTimerNote,
   settleBound,
   worldView,
   worldTells,
@@ -680,8 +681,7 @@ export async function open({
       // clock it already has otherwise); a seek counts from where it stands. Settle needs no count.
       if (spec !== 'settle' && spec !== 'data' && ['ios', 'host-ios', 'macos', 'host'].includes(carrier.host))
         s.now = (await s.op({ op: 'clock', take: true })).clock;
-      // `data`: the app's data lands (activation, every request in flight, each `then`), the clock unmoved and no timer
-      // fired.
+      // `data` lands requests and runs answer timers due at the current clock.
       if (spec === 'data') {
         const r = await s.op({ op: 'clock', data: true });
         if (Number.isFinite(r.clock)) s.now = Math.max(s.now, r.clock);
@@ -689,10 +689,17 @@ export async function open({
           r.diagnostic =
             r.reason === 'data'
               ? "clock data gave up on the data module's activation at its bound (20 s); logs say why"
-              : 'clock data gave up on requests still in flight at its bound (20 s); state shows them under pending';
-        const soon = r.settled === false ? [] : await nextCommitTasks(s, r.clock);
-        if (soon.length)
-          r.diagnostic = `${soon.map(([name]) => `\`${name}\``).join(', ')} ${soon.length > 1 ? 'are' : 'is'} due a commit later (${soon[0][1]} ms: an \`after(1, …)\`), which a frozen clock reaches only when it moves: \`clock settle\` or \`clock +1\` runs ${soon.length > 1 ? 'them' : 'it'}`;
+              : r.reason === 'answer-timers'
+                ? 'clock data hit its bound while running answer timers due at the current clock (16 rounds or 20 s)'
+                : 'clock data gave up on requests still in flight at its bound (20 s); state shows them under pending';
+        const state = r.settled === false ? await s.state().catch(() => null) : await s.state();
+        const soon = nextCommitTasks(state, r.clock);
+        if (soon.length) {
+          const note = `${soon.map(([name]) => `\`${name}\``).join(', ')} ${soon.length > 1 ? 'are' : 'is'} due a commit later (${soon[0][1]} ms: an \`after(1, …)\`), which a frozen clock reaches only when it moves: \`clock settle\` or \`clock +1\` runs ${soon.length > 1 ? 'them' : 'it'}`;
+          r.diagnostic = r.diagnostic ? `${r.diagnostic}. ${note}` : note;
+        }
+        const timer = answerTimerNote(state, r.clock);
+        if (timer) r.diagnostic = r.diagnostic ? `${r.diagnostic}. ${timer}` : timer;
         return r;
       }
       const req = { op: 'clock' };
@@ -771,14 +778,16 @@ export async function open({
                   ? `clock settle stops at held device requests (${(r.tickets ?? []).map(t => '@' + t).join(' ')}); state shows them under pending; answer with tap @N <choice> or type @N <value>`
                   : r.reason === 'requests'
                     ? 'clock settle gave up on requests still in flight at its bound (20 s native); state shows them under pending, and logs a `request N` with no `fulfil N`'
-                    : r.reason === 'busy'
+                    : r.reason === 'answer-timers'
+                      ? 'clock settle hit its bound while running answer timers due at the current clock (16 rounds or 20 s)'
+                      : r.reason === 'busy'
                       ? `clock settle is held by aria-busy elements (${r.busy.join(', ')}), named by test ID or view ID. ` +
                         '`aria-busy` marks an element as still loading. An indeterminate `progress` (no `value`) implies `aria-busy`. ' +
                         'A closed `dialog` keeps its content mounted, so busy elements inside it count. ' +
                         'Use `layout <id>` to find the element and its source line in a development build.'
                       : `clock settle did not reach quiescence: ${JSON.stringify(r.world ?? r)}; state world:* busy shows moving values and busy reasons; state shows held input; logs shows reload/refusals`;
       // An `after(1, …)` the settle's last commit armed.
-      const soon = req.settle && r.settled !== false ? await nextCommitTasks(s, r.clock) : [];
+      const soon = req.settle && r.settled !== false ? nextCommitTasks(await s.state(), r.clock) : [];
       if (soon.length && round < 16) {
         await this.clock(String(soon[soon.length - 1][1]));
         return this.clock('settle', round + 1);

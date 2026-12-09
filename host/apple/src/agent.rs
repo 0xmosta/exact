@@ -6,8 +6,9 @@ use std::fmt::Write;
 impl<D: DataSource> Host<D> {
     /// Land due work with the clock unmoved: `mode` 2 runs
     /// [`exact_runner::Runner::land_then`], 3 runs [`exact_runner::DueMode::First`],
-    /// and 4 enters close/quit drain (suppressing canvas frames, surface updates
-    /// and commands) and runs [`exact_runner::DueMode::Queues`].
+    /// 4 enters close/quit drain (suppressing canvas frames, surface updates
+    /// and commands) and runs [`exact_runner::DueMode::Queues`], and 5 runs
+    /// [`exact_runner::DueMode::Data`].
     pub fn land_then(&mut self, mode: u32) -> String {
         let a = match mode {
             3 => self.runner.land_due(exact_runner::DueMode::First),
@@ -15,6 +16,7 @@ impl<D: DataSource> Host<D> {
                 self.holds_told.quit_drain = true;
                 self.runner.land_due(exact_runner::DueMode::Queues)
             }
+            5 => self.runner.land_due(exact_runner::DueMode::Data),
             _ => self.runner.land_then(),
         };
         self.advanced(a)
@@ -87,9 +89,16 @@ impl<D: DataSource> Host<D> {
             Some("state") => self.state_reply(request),
             Some("boxLayout") => self.box_layout_reply(),
             Some("clockCounts") => format!(
-                "{{\"inflight\":{},\"background\":{}}}",
+                "{{\"inflight\":{},\"background\":{}{}}}",
                 self.runner.in_flight().len(),
                 self.runner.background_operations(),
+                if exact_runner::json::field_bool(request, "data")
+                    && self.runner.answer_timer_due_now()
+                {
+                    ",\"answerTimerDue\":true"
+                } else {
+                    ""
+                },
             ),
             _ => exact_runner::agent::handle(&self.runner, request),
         }

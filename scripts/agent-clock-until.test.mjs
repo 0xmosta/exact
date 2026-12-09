@@ -127,3 +127,19 @@ test('a refused advance or landing: the next relative step counts from where the
   await s.clock('+1');
   expect(sent).toEqual([20, 11, 61]);
 });
+
+test('clock data appends pending answer timer details even when settled is false', async () => {
+  const carrier = {
+    host: 'linux', state: { session: null }, hostLines: [], close: async () => {},
+    async ask(req) {
+      if (req.op === 'clock' && req.data) return { clock: 0, settled: false, reason: 'requests' };
+      if (req.op === 'state') return { clock: 0, tasks: {}, pending: [{ name: 'greeting', timer: 50 }, { name: 'slowFetch' }] };
+      return { clock: 0 };
+    },
+  };
+  const s = await open({ host: 'ios', device: true }, { openDevice: async () => carrier });
+  const reply = await s.clock('data');
+  expect(reply).toMatchObject({ clock: 0, settled: false, reason: 'requests' });
+  expect(reply.diagnostic).toContain('clock data gave up on requests still in flight');
+  expect(reply.diagnostic).toContain('`greeting` waits on an answer timer due in 50 ms');
+});

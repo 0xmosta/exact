@@ -55,6 +55,7 @@ export function fixture(agentMode = true) {
     localStorage: { length: 0 }, sessionStorage: { length: 0 }, // a page with nothing stored
     wasm: { exact_in: () => 0, exact_plan: () => 1, exact_out: () => 0, exact_store() {},
       exact_requests_pending: () => context.requestsPending,
+      exact_answer_timer_due: () => 0,
       exact_set_screen_reader: () => {},
       exact_plan_fonts: () => '[]', exact_boot: () => '{"ops":[],"timers":true}',
       exact_boot_plan: () => '{"ops":[],"timers":true}', exact_advance: () => '{"ops":[],"clock":16}' },

@@ -1067,12 +1067,12 @@ package final class Runtime {
         post(done: done) { [self] _ in read(exact_fire_native_timer(rt, timer.index, timer.generation, now)) }
     }
     package func advance(now: Double, untilRequest: Bool = false) -> Batch { on { read(exact_advance(rt, now, untilRequest ? 1 : 0)).made(by: .advance) } }
-    /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2);
-    /// `queuesOnly` enters close/quit drain and lands only due queue turns and
-    /// required `then` actions without canvas frames.
-    package func landThen(queuesOnly: Bool = false) -> Batch { on { read(exact_advance(rt, 0, queuesOnly ? 4 : 2)).made(by: .advance) } }
-    /// Those `then`s only when one is the earliest work due (LLP 1072.000 §4 B).
-    package func landThenFirst() -> Batch { on { read(exact_advance(rt, 0, 3)).made(by: .advance) } }
+    package enum DueWork: UInt32 {
+        case replies = 2, first = 3, queues = 4, data = 5
+    }
+
+    /// Land due work with the clock unmoved (LLP 1012 §2).
+    package func landDue(_ work: DueWork = .replies) -> Batch { on { read(exact_advance(rt, 0, work.rawValue)).made(by: .advance) } }
     /// A timer advance on the owner, not waited for (LLP 1072.000): what is
     /// due by `now`, or with `frame` that display frame's (`frame(now:wall:)`).
     package func advanceAsync(now: Double, frame: Double? = nil, admitted: Bool = false, capture: UInt64 = 0, measureFrame: Bool = false, done: @escaping (RuntimeCompletion) -> Void) {

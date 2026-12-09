@@ -4246,8 +4246,11 @@ module that yields defines one (`globalThis.scheduler ??= { yield: async () => {
 An answer may wait on a timer of its own (LLP 1027.000 D1, amended
 2026-10-28): `await new Promise(r => setTimeout(r, 180))`, a retry's back-off,
 `fetch(url, {signal: AbortSignal.timeout(5000)})`. A timer is due on the
-app's clock, the agent's under the driver: `clock +180` or `clock settle`
-fires it, and a jump lands each timer's turn before it goes on, so three
+app's clock, the agent's under the driver. `clock data` and the wait before
+an authored test's first step run answer timers already due, including a
+`setTimeout(r, 0)` yield, at the current time. Future answer timers and
+app `after` and `every` timers stay pending. `clock +180` or `clock settle`
+fires the 180 ms timer, and a jump lands each timer's turn before it goes on, so three
 chained sleeps of 100, 200 and 400 ms all run within `clock +700`. It belongs
 to the answer that armed it: arming one outside an answer (module
 initialization, a stream's mapper, an overlay, background work, or after the

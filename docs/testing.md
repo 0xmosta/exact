@@ -110,9 +110,11 @@ test or drive to investigate; it does not add another blocking check.
     commits (LLP 1016.000 D5), so for state a protocol reaches later (a socket's
     READY after its HELLO) use `clock until state <path> == <literal> within <ms>`.
     The clock stays frozen while it polls `state` on real time, and a miss
-    names the last value. `clock data` lands replies at the current virtual
-    time and leaves timers pending. `clock settle` can advance to an
-    `after(1, …)` task even when it was armed at mount and no motion is running.
+    names the last value. `clock data` lands replies and runs answer timers
+    already due at the current virtual time. Future answer timers and app
+    `after` and `every` timers stay pending. The wait before a test's first
+    step uses this same rule. `clock settle` can advance to an `after(1, …)`
+    task even when it was armed at mount and no motion is running.
     Use `clock +N` to advance to a timer's due time directly.
 - **Poll only when nothing notifies, and poll cheaply.** Every 50–100 ms, with a
   limit of tens of seconds that only stops hanging tests. A shorter interval can

@@ -237,7 +237,7 @@ export function engine(rt) {
     pending: !r.draws || !!r.causes, animating: !!r.frames, draws: r.draws ?? 0,
     width: r.backing?.w ?? null, height: r.backing?.h ?? null, scale: r.backing?.scale ?? null, stretch: !!r.backing?.stretch,
     colorSpace: r.backing ? (r.backing.p3 ? 'display-p3' : 'srgb') : null, colorType: r.backing ? (r.backing.float16 ? 'float16' : 'unorm8') : null, error: r.error ?? undrawn, refused: r.refused ?? null }));
-  if (clock.agent && x.advance) { const advance = x.advance; x.advance = (to, wall, stop) => { const r = advance(to, wall, stop); frame(); return r; }; }
+  if (clock.agent && x.advance) { const advance = x.advance; x.advance = (...args) => { const r = advance(...args); frame(); return r; }; }
   const glue = x.canvas2dGlue({
     views: rt.views, now: () => clock.now,
     appURL: path => import(new URL('./picker-glue.js', import.meta.url).href).then(() => x.appURL(path, data.appId)),

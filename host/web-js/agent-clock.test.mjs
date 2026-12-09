@@ -2,9 +2,10 @@ import { test, expect } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
+import { runTests } from '../../scripts/agent-test.mjs';
 import { webCompiler } from './module.mjs';
 
-async function withClockApp(contract, run, forma) {
+async function withClockApp(contract, run, forma, appTs) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
@@ -14,6 +15,7 @@ async function withClockApp(contract, run, forma) {
     writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Agent Clock Test', app: { id: 'test.agent-clock', name: 'Agent Clock Test' }, host: { web: {} } }));
     writeFileSync(resolve(dir, 'app.contract'), contract);
     if (forma) writeFileSync(resolve(dir, 'app.forma'), forma);
+    if (appTs) writeFileSync(resolve(dir, 'app.ts'), appTs);
     const dist = resolve(dir, 'dist');
     const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'agent-clock-test', '--out', dist, '--render', 'none'], {
       cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
@@ -27,12 +29,98 @@ async function withClockApp(contract, run, forma) {
       return existsSync(file) ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
     } });
     session = await open({ host: 'web', url: server.url.href });
-    await run(session);
+    await run(session, { dir, url: server.url.href });
   } finally {
     await session?.close(); server?.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test('clock data drains due answer timers with the clock frozen and bounds a timer chain', () => withClockApp(`component App
+  state running = false
+  state ticked = false
+  resource greeting = greeting() as shape string
+  resource slow = slow() as shape string
+  resource chain = chain(running) as shape string
+  resource double = double() as shape string
+  resource order = order() as shape string
+  resource last = last() as shape string
+${Array.from({ length: 17 }, (_, i) => `  resource extra${i} = extra(${i}) as shape string`).join('\n')}
+  action start
+    running = true
+  task tick mount
+    after(1, tickNow)
+  action tickNow
+    ticked = true
+  view
+    column
+      button "Start" press=start testId="start"
+      text greeting testId="g"
+      text slow testId="slow"
+`, async (session, { dir, url }) => {
+  await session.carrier.evaluate(`globalThis.exact.clock.timers.find(t => !t.data && t.due === 1).due = 0`);
+  expect(await session.op({ op: 'clock', land: true })).toMatchObject({ clock: 0 });
+  expect((await session.state()).resources.greeting).toBe('');
+  const landed = await session.clock('data');
+  expect(landed).toMatchObject({ clock: 0, settled: true });
+  expect(landed.diagnostic).toContain('`slow` waits on an answer timer due in 50 ms');
+  const { resources } = await session.state();
+  expect(resources).toMatchObject({
+    greeting: 'hi', slow: '', chain: 'two turns', double: 'done', order: 'A1,A2,B1', last: '16 turns',
+  });
+  expect(Object.entries(resources).filter(([name]) => name.startsWith('extra')).map(([, value]) => value))
+    .toEqual(Array(17).fill('hi'));
+  expect((await session.state()).slots.ticked).toBe(false);
+  expect(await session.clock('+50')).toMatchObject({ clock: 50 });
+  expect((await session.state()).resources.slow).toBe('later');
+  expect((await session.state()).slots.ticked).toBe(true);
+
+  await session.tap('start');
+  const bounded = await session.clock('data');
+  expect(bounded).toMatchObject({ clock: 50, settled: false, reason: 'answer-timers' });
+  expect(bounded.diagnostic).toContain('16 rounds');
+
+  const file = resolve(dir, 'app.test.contract');
+  writeFileSync(file, `test "greeting"
+  expect text "g" == "hi"
+test "early"
+  expect text "slow" == "later"
+`);
+  const { results } = await runTests({ host: 'web', app: dir, url, file });
+  expect(results[0].failures).toEqual([]);
+  expect(results[1].failures[0]).toContain('`slow` waits on an answer timer due in 50 ms');
+  expect(results[1].failures[0]).not.toContain('request still in flight: slow');
+}, undefined, `export const grants = '';
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+const calls: string[] = [];
+export async function answer(source: string, args: [(boolean | number)?]) {
+  if (source === 'greeting' || source === 'extra') {
+    await new Promise<void>(r => setTimeout(r, 0));
+    return 'hi';
+  }
+  if (source === 'slow') {
+    await sleep(50);
+    return 'later';
+  }
+  if (source === 'double') {
+    setTimeout(() => calls.push('A1'), 0);
+    await new Promise<void>(resolve => setTimeout(() => { calls.push('A2'); resolve(); }, 0));
+    return 'done';
+  }
+  if (source === 'order') {
+    await new Promise<void>(resolve => setTimeout(() => { calls.push('B1'); resolve(); }, 0));
+    return calls.join(',');
+  }
+  if (source === 'last') {
+    for (let hop = 0; hop < 16; hop++) await sleep(0);
+    return '16 turns';
+  }
+  while (args[0]) await sleep(0);
+  await sleep(0);
+  await sleep(0);
+  return 'two turns';
+}
+`), 120_000);
 
 test('the clock delivers world records before timers and follows camera deadlines', () => withClockApp(`component App
   state count = 0
@@ -120,3 +208,33 @@ test('a jump batches timer edits with symbol and theme refreshes pending', () =>
   await session.clock('+200');
   expect(await session.carrier.evaluate('window.observed')).toEqual([['3', 3]]);
 }, 'forma clock\n\naxes\n  density = regular | compact\n'), 120_000);
+
+test('clock data drains action microtasks before due timers and clock settle tolerates wakes without live', () => withClockApp(`component App
+  state armed = false
+  resource gate = gate() as shape string
+  task arm key=gate
+    change(onGate)
+  action onGate
+    if gate == "ready"
+      armed = true
+  resource micro = micro(armed) as shape string
+  view
+    text micro testId="micro"
+`, async session => {
+  expect(await session.clock('data')).toMatchObject({ clock: 0, settled: true });
+  expect((await session.state()).resources.micro).toBe('false');
+  await session.carrier.evaluate(`globalThis.exact.clock.timers.push({ due: 50, once: true, data: true, action: () => true })`);
+  expect(await session.clock('settle')).toMatchObject({ settled: true });
+}, undefined, `export const grants = '';
+export async function answer(source: string, args: [boolean?]) {
+  if (source === 'gate') {
+    await new Promise<void>(r => setTimeout(r, 0));
+    return 'ready';
+  }
+  if (!args[0]) return 'idle';
+  let flag = false;
+  setTimeout(() => { flag = true; }, 0);
+  await Promise.resolve();
+  return String(flag);
+}
+`), 120_000);

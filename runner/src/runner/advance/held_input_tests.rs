@@ -1,9 +1,12 @@
 //! The held input queue has one owner: the loop that services an input runs
 //! the work due by its arrival, a wake's expiry included, and then the input,
 //! once; an input at NaN, which no cutoff passes, is refused, not held.
-use crate::{BackgroundState, DataError, DataSource, Event, InputCommit, Runner, Value, WakeHow};
+use crate::{
+    Answer, BackgroundState, DataError, DataSource, DueMode, Event, InputCommit, Request, Runner,
+    Store, Value, WakeHow,
+};
 use exact_kernel::{Kernel, NodeType};
-use exact_plan::{asm::Asm, builder::PlanBuilder, EventKind, Opcode};
+use exact_plan::{asm::Asm, builder::PlanBuilder, EventKind, Opcode, TypeKind};
 use std::sync::{Arc, Mutex};
 
 /// Storage that never drains, so a wake whose invocations have ended stays
@@ -21,11 +24,16 @@ impl DataSource for Undrained {
             ..Default::default()
         })
     }
+
+    fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        assert_eq!(source, "yield");
+        Ok(Answer::Later(Request::native(vec![]).due(0)))
+    }
 }
 
 /// A root view whose press runs an empty action, and a wake event with a
 /// 100 ms budget whose action is empty too
-fn boot() -> Runner<Undrained> {
+fn boot(with_answer_timer: bool) -> Runner<Undrained> {
     let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
     let mut nothing = Asm::new();
     nothing.simple(Opcode::Unit).simple(Opcode::Return);
@@ -40,6 +48,10 @@ fn boot() -> Runner<Undrained> {
         16,
         100,
     );
+    if with_answer_timer {
+        let string = b.primitive(TypeKind::String);
+        b.resource("greeting", "yield", &[], string, None);
+    }
     b.node(
         NodeType::View as u8,
         None,
@@ -71,7 +83,7 @@ fn press(r: &mut Runner<Undrained>, at: f64, told: &Told) -> crate::Advanced {
 
 #[test]
 fn a_press_past_a_wakes_deadline_runs_once_after_the_expiry() {
-    let mut r = boot();
+    let mut r = boot(false);
     r.raise_wake(
         "geofencing",
         "geofenceenter",
@@ -83,7 +95,8 @@ fn a_press_past_a_wakes_deadline_runs_once_after_the_expiry() {
         },
     )
     .unwrap();
-    assert!(r.step_invocations().1.is_none());
+    let (_, err) = r.step_invocations();
+    assert!(err.is_none(), "{err:?}");
     let deadline = r.wake_deadline().expect("the wake runs until its deadline");
     let told = Told::default();
     let at = deadline + 1.;
@@ -97,8 +110,35 @@ fn a_press_past_a_wakes_deadline_runs_once_after_the_expiry() {
 }
 
 #[test]
+fn clock_data_keeps_an_answer_timer_parked_during_a_hidden_wake() {
+    let mut r = boot(true);
+    assert!(r.take_requests().is_empty());
+    assert!(r.answer_timer_due_now());
+    r.raise_wake(
+        "geofencing",
+        "geofenceenter",
+        "[]",
+        WakeHow {
+            id: 1,
+            cold: false,
+            hidden: true,
+        },
+    )
+    .unwrap();
+    let (_, err) = r.step_invocations();
+    assert!(err.is_none(), "{err:?}");
+    assert!(r.wake_state().is_some());
+    assert!(!r.answer_timer_due_now());
+    let advance = r.land_due(DueMode::Data);
+    assert!(advance.error.is_none());
+    assert!(!advance.stopped_on_request);
+    assert!(r.take_requests().is_empty());
+    assert_eq!(r.data_timer_due_ms(), Some(0.0));
+}
+
+#[test]
 fn a_press_at_nan_is_refused_not_held() {
-    let mut r = boot();
+    let mut r = boot(false);
     let told = Told::default();
     let a = press(&mut r, f64::NAN, &told);
     assert!(
@@ -314,5 +354,120 @@ fn two_announced_sources_yield_after_first_removes_watched_focus() {
             .props
             .bool(exact_kernel::PropId::Disabled),
         Some(true)
+    );
+}
+
+#[test]
+fn a_live_clock_hidden_wake_parks_a_zero_delay_answer_timer_until_it_ends() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct ArmOnWake(Arc<AtomicU64>);
+    impl DataSource for ArmOnWake {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+        fn background_state(&self) -> Option<BackgroundState> {
+            Some(BackgroundState {
+                queued: self.0.load(Ordering::Relaxed),
+                ..Default::default()
+            })
+        }
+        fn answer(
+            &mut self,
+            _: &mut Store,
+            source: &str,
+            args: &[Value],
+        ) -> Result<Answer, DataError> {
+            assert_eq!(source, "yield");
+            if matches!(args.first(), Some(Value::Bool(true))) {
+                Ok(Answer::Later(Request::native(vec![]).due(10)))
+            } else {
+                Ok(Answer::Now(Value::str("init")))
+            }
+        }
+    }
+
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let bool_ty = b.primitive(TypeKind::Bool);
+    let mut init_false = Asm::new();
+    init_false.bool(false).simple(Opcode::Return);
+    let init_false = b.code(init_false);
+    let armed = b.slot("armed", bool_ty, init_false);
+    let mut set_armed = Asm::new();
+    set_armed
+        .bool(true)
+        .store_slot(armed)
+        .simple(Opcode::Unit)
+        .simple(Opcode::Return);
+    let set_armed = b.code(set_armed);
+    let mut nothing = Asm::new();
+    nothing.simple(Opcode::Unit).simple(Opcode::Return);
+    let nothing = b.code(nothing);
+    let woke = b.action("woke", &[], &[], nothing);
+    let arm = b.action("arm", &[], &[armed], set_armed);
+    let _ = arm;
+    b.module_event(
+        ("geofencing", "@fixture/geofencing"),
+        "geofenceenter",
+        woke,
+        "wake",
+        16,
+        100,
+    );
+    let mut read_armed = Asm::new();
+    read_armed.load_slot(armed).simple(Opcode::Return);
+    let read_armed = b.code(read_armed);
+    let string = b.primitive(TypeKind::String);
+    b.resource("greeting", "yield", &[read_armed], string, None);
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+
+    let queued = Arc::new(AtomicU64::new(1));
+    let mut r = Runner::boot(
+        b.finish().unwrap(),
+        ArmOnWake(queued.clone()),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_live_clock(Some(Box::new(|| 10.25)));
+    r.advance(10.25).unwrap();
+    assert!(r.take_requests().is_empty());
+
+    r.raise_wake(
+        "geofencing",
+        "geofenceenter",
+        "[]",
+        WakeHow {
+            id: 1,
+            cold: false,
+            hidden: true,
+        },
+    )
+    .unwrap();
+    let (_, err) = r.step_invocations();
+    assert!(err.is_none(), "{err:?}");
+    assert!(r.wake_deadline().is_some());
+    // An app answer arms a zero-delay timer (`due_ms = 10` at `10.25 ms`) while the wake hides timers.
+    r.act_named("arm", vec![]).unwrap();
+    assert!(
+        r.take_requests().is_empty(),
+        "a zero-delay timer armed at fractional ms during a hidden wake must stay parked"
+    );
+    assert_eq!(r.data_timer_due_ms(), Some(10.0));
+    assert_eq!(r.data_timer_waits().len(), 1);
+    assert!(!r.answer_timer_due_now());
+    r.advance(10.25).unwrap();
+    assert!(r.take_requests().is_empty());
+
+    queued.store(0, Ordering::Relaxed);
+    let (_, err) = r.step_invocations();
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(r.wake_deadline(), None, "the hidden wake completed");
+    assert!(r.answer_timer_due_now());
+    r.advance(10.25).unwrap();
+    assert_eq!(
+        r.take_requests().len(),
+        1,
+        "the parked answer timer must release once the hidden wake ends"
     );
 }
