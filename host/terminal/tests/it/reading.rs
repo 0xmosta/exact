@@ -471,3 +471,86 @@ fn a_preserved_tab_stops_every_eight_columns() {
     );
     assert_eq!(screen[..2], ["abc", "defgh"]);
 }
+
+#[test]
+fn a_box_link_follows_outbound_and_route_hrefs_without_firing_outer_press() {
+    let src = r#"routes nav
+  home "/"
+  note "/note/:id"
+
+component App
+  state outer = 0
+  state own = 0
+  action hitOuter
+    outer = outer + 1
+  action hitOwn
+    own = own + 1
+  action goTo(url: string)
+    nav = go(nav, url)
+  view
+    column press=hitOuter navigationKey=`${top(nav).id}` navigationBack="back" navigate=goTo
+      text `route ${top(nav).name} outer ${outer} own ${own}`
+      link href="https://example.com/box" testId="outbound"
+        text "Open docs"
+      link href="/note/3" testId="internal"
+        text "Note three"
+      link href="https://example.com/ignored" press=hitOwn testId="handled"
+        text "Own press"
+      link href="https://example.com/disabled" disabled=true testId="off"
+        text "Disabled link"
+"#;
+    let plan = contract::compile(src).expect("compiles");
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 50, 8).expect("boots");
+    let mut vt = Vt::new(&mut host);
+    vt.render(&mut host);
+
+    // Click an outbound box link inside a press= container: follows href and skips outer press.
+    let (x, y) = at(&vt, "Open docs");
+    host.click(x + 2, y);
+    vt.render(&mut host);
+    assert_eq!(host.outbound, vec!["https://example.com/box".to_string()]);
+    assert!(
+        vt.text(false).contains("route home outer 0 own 0"),
+        "{}",
+        vt.text(false)
+    );
+
+    // Keyboard activation (Enter on focused box link) follows it too.
+    host.outbound.clear();
+    keys(&mut host, &mut vt, &[Key::Named("Enter")]);
+    assert_eq!(host.outbound, vec!["https://example.com/box".to_string()]);
+
+    // Click an in-app route box link: navigates without adding to outbound.
+    host.outbound.clear();
+    let (x, y) = at(&vt, "Note three");
+    host.click(x + 2, y);
+    vt.render(&mut host);
+    assert!(host.outbound.is_empty());
+    assert!(
+        vt.text(false).contains("route note outer 0 own 0"),
+        "{}",
+        vt.text(false)
+    );
+
+    // A box link with its own press handler runs that handler instead of following href.
+    let (x, y) = at(&vt, "Own press");
+    host.click(x + 2, y);
+    vt.render(&mut host);
+    assert!(host.outbound.is_empty());
+    assert!(
+        vt.text(false).contains("route note outer 0 own 1"),
+        "{}",
+        vt.text(false)
+    );
+
+    // A disabled box link does nothing.
+    let off = host.by_test_id("off").expect("disabled link node");
+    host.press(off);
+    vt.render(&mut host);
+    assert!(host.outbound.is_empty());
+    assert!(
+        vt.text(false).contains("route note outer 0 own 1"),
+        "{}",
+        vt.text(false)
+    );
+}

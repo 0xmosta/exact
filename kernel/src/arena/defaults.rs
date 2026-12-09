@@ -282,7 +282,13 @@ impl NodeArena {
             return false;
         }
         let route = self.parent(header).expect("route header");
-        if self.children(route).first() != Some(&header) {
+        if self
+            .children(route)
+            .iter()
+            .copied()
+            .find(|&child| !self.node_type(child).is_metadata())
+            != Some(header)
+        {
             return false;
         }
         let presented = |r| self.props(r).presentation().is_some();

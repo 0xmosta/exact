@@ -915,6 +915,27 @@ impl<D: DataSource> Host<D> {
         None
     }
 
+    /// The nearest link (`href`) at or above `view` that has no `press`
+    /// handler at or below it (a link's own `press` or an inner pressable
+    /// takes precedence, matching `run_link` and `host/painted`'s `link_at`).
+    pub(crate) fn link_for(&self, view: ViewId) -> Option<(ViewId, String)> {
+        if !self.input_eligible(view) {
+            return None;
+        }
+        let kernel = self.kernel();
+        let mut at = Some(view);
+        while let Some(node) = at.and_then(|id| kernel.node(id)) {
+            if self.runner.handlers_of(node.id).contains(&EventKind::Press) {
+                return None;
+            }
+            if let Some(href) = node.props.link() {
+                return Some((node.id, href.to_owned()));
+            }
+            at = node.parent;
+        }
+        None
+    }
+
     fn is_control(&self, id: ViewId) -> bool {
         self.kernel().node(id).is_some_and(|n| {
             matches!(
@@ -1189,6 +1210,17 @@ impl<D: DataSource> Host<D> {
         }
         if self.is_field(id) {
             self.focus(Some(id));
+            return;
+        }
+        if let Some((link, href)) = self.link_for(id) {
+            let focusables = if take { self.focusables() } else { Vec::new() };
+            if let Some(f) = [id, link].into_iter().find(|f| focusables.contains(f)) {
+                self.focus(Some(f));
+            } else if take && self.layers.is_empty() {
+                self.focus(None);
+            }
+            self.press_point.take();
+            self.follow(&href);
             return;
         }
         let key = self.runner.kernel().node(id).map(|node| node.key);

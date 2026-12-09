@@ -3,6 +3,7 @@
 //! and presenter page-visibility transitions are unit-tested on macOS too.
 
 use crate::event_loop::LocalPlan;
+use exact_painted::app::LaunchArgument;
 use exact_painted::Presenter;
 use exact_runner::DataSource;
 use std::time::{Duration, Instant};
@@ -177,6 +178,8 @@ pub(crate) struct LifecycleState<W: Copy + Eq> {
     pub(crate) last_logical_size: Option<(f32, f32)>,
     /// Pending single-use activation token from tray or launcher handoff.
     pub(crate) pending_token: PendingToken,
+    /// Single-instance hand-off arguments received before the session boots.
+    pending_handoffs: Vec<LaunchArgument>,
 }
 
 impl<W: Copy + Eq> LifecycleState<W> {
@@ -190,7 +193,18 @@ impl<W: Copy + Eq> LifecycleState<W> {
             withdrawn: None,
             last_logical_size: Some(initial_size),
             pending_token: PendingToken::default(),
+            pending_handoffs: Vec::new(),
         }
+    }
+
+    /// Hold hand-off arguments that arrived before the session booted.
+    pub(crate) fn queue_handoffs(&mut self, arguments: Vec<LaunchArgument>) {
+        self.pending_handoffs.extend(arguments);
+    }
+
+    /// Drain queued pre-boot hand-off arguments in arrival order.
+    pub(crate) fn take_handoffs(&mut self) -> Vec<LaunchArgument> {
+        std::mem::take(&mut self.pending_handoffs)
     }
 
     /// Decide how to handle `WindowEvent::CloseRequested`.
@@ -257,6 +271,31 @@ impl<W: Copy + Eq> LifecycleState<W> {
     pub(crate) fn reopen_size(&self, fallback: (f32, f32)) -> (f32, f32) {
         self.last_logical_size.unwrap_or(fallback)
     }
+}
+
+/// Deliver single-instance hand-off documents and locations to a booted
+/// presenter, advancing its clock first so handlers observe the arrival time.
+pub(crate) fn deliver_instance_arguments<D: DataSource>(
+    presenter: &mut Presenter<D>,
+    arguments: Vec<LaunchArgument>,
+    now: f64,
+) -> Option<String> {
+    if arguments.is_empty() {
+        return None;
+    }
+    let warning = presenter.advance(now);
+    let host_now = presenter.host().now();
+    for argument in arguments {
+        match argument {
+            LaunchArgument::Document(path) => presenter.open_document_when_active(path),
+            LaunchArgument::Location(href) => {
+                if let Some(refused) = presenter.open_location(&href, host_now) {
+                    presenter.host_mut().log(refused);
+                }
+            }
+        }
+    }
+    warning
 }
 
 /// Tell the presenter that this is a desktop session whose hidden window is
@@ -624,7 +663,6 @@ component App
 
     #[test]
     fn hide_before_first_frame_activates_data_and_held_launch_documents() {
-        use exact_kernel::PropValue;
         use exact_painted::content_region::ContentRegionRegistration;
         use exact_painted::delivery::{Selection, Store};
         use exact_runner::{DataError, Value};
@@ -790,17 +828,6 @@ component App
                 .node_by_key(kernel.find_by_test_id(id)[0])
                 .unwrap()
                 .id
-        };
-        let text_of = |presenter: &Presenter<TrackedData>, id: &str| -> String {
-            let kernel = presenter.host().kernel();
-            let node = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
-            node.props
-                .iter()
-                .find_map(|(prop, v)| match v {
-                    PropValue::Str(s) if prop.name() == "text" => Some(s.to_string()),
-                    _ => None,
-                })
-                .unwrap()
         };
         let boot_with =
             |data: TrackedData, doc: &str| -> (Presenter<TrackedData>, Arc<Mutex<UpdateLog>>) {
@@ -1217,22 +1244,9 @@ component App
 
     #[test]
     fn desktop_turn_dispatches_input_commands_before_timers_and_timer_commands_after() {
-        use exact_kernel::PropValue;
         use exact_runner::{Answer, Changed, DataError, Store as RunnerStore, Value};
         use std::cell::{Cell, RefCell};
         use std::rc::Rc;
-
-        let text_of = |presenter: &Presenter<_>, id: &str| -> String {
-            let kernel = presenter.host().kernel();
-            let node = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
-            node.props
-                .iter()
-                .find_map(|(prop, v)| match v {
-                    PropValue::Str(s) if prop.name() == "text" => Some(s.to_string()),
-                    _ => None,
-                })
-                .unwrap()
-        };
 
         #[derive(Clone)]
         struct MeterData {
@@ -1383,5 +1397,72 @@ component App
         assert_eq!(desktop_turn(&mut presenter, 3.0, true, || ()), None);
         assert!(presenter.last_frame_succeeded());
         assert_eq!(presenter.data_state(), 1);
+    }
+
+    fn text_of<D: DataSource>(presenter: &Presenter<D>, id: &str) -> String {
+        let kernel = presenter.host().kernel();
+        let node = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
+        node.props
+            .iter()
+            .find_map(|(prop, v)| match v {
+                exact_kernel::PropValue::Str(s) if prop.name() == "text" => Some(s.to_string()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn pre_boot_handoffs_queue_and_deliver_documents_and_location_after_boot() {
+        const SOURCE: &str = r#"routes nav
+  home "/"
+  item "/item/:id"
+
+component App
+  state opened = ""
+  action open(path: string)
+    opened = `${opened}[${path}]`
+  action goTo(url: string)
+    nav = go(nav, url)
+  view
+    column navigationKey=`${top(nav).id}` navigationBack="back" navigate=goTo
+      input testId="open-file" change=open
+      text `${top(nav).name}:${opened}` testId="status"
+"#;
+        let mut lifecycle = LifecycleState::<u32>::new(false, (320.0, 240.0));
+        lifecycle.queue_handoffs(vec![
+            LaunchArgument::Document("first.md".into()),
+            LaunchArgument::Location("/item/42".into()),
+        ]);
+        lifecycle.queue_handoffs(vec![LaunchArgument::Document("second.md".into())]);
+
+        let plan = contract::compile(SOURCE).expect("compile").encode();
+        let (mut presenter, warning) = Presenter::boot_with(
+            &plan,
+            (),
+            (320.0, 240.0),
+            1.0,
+            std::path::PathBuf::new(),
+            exact_painted::presenter::PainterChoice::Cpu,
+        )
+        .expect("boot presenter");
+        assert_eq!(warning, None);
+        presenter.presents_pictures(true);
+        assert_eq!(apply_initial_desktop_page(&mut presenter), None);
+
+        let pending = lifecycle.take_handoffs();
+        assert_eq!(pending.len(), 3);
+        assert!(lifecycle.take_handoffs().is_empty());
+        assert_eq!(
+            deliver_instance_arguments(&mut presenter, pending, 5.0),
+            None
+        );
+        assert!(presenter.has_pending_launch_documents());
+
+        let first = presenter.display_frame().expect("first frame");
+        let (completed, frame_warn) = complete_visible_frame(&mut presenter, &first, 10.0, || ());
+        assert!(completed);
+        assert_eq!(frame_warn, None);
+        assert!(!presenter.has_pending_launch_documents());
+        assert_eq!(text_of(&presenter, "status"), "item:[first.md][second.md]");
     }
 }
