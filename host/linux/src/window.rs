@@ -1276,8 +1276,13 @@ fn draw_frame<D: DataSource + Default>(
             watchdog.disarm();
         }
     }
-    p.display_complete(&frame);
-    warn(p.display_presented(&frame, started.elapsed().as_secs_f64() * 1000.0));
+    let (_, warning) = spec::complete_visible_frame(
+        p,
+        &frame,
+        started.elapsed().as_secs_f64() * 1000.0,
+        D::default,
+    );
+    warn(warning);
     p.follow_pointer();
     view.access
         .sync(p, &view.window, session.title.caption(app_name));

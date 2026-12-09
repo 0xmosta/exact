@@ -43,6 +43,7 @@ impl<D: DataSource> Presenter<D> {
         self.host.content_region_fd()
     }
     pub(super) fn poll_content_region(&mut self) -> Option<String> {
+        let _roles = self.host.runner().bind_roles();
         if let Some(error) = self.host.content_region_paint_scale(self.brush.scale) {
             return Some(error);
         }

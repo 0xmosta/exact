@@ -875,6 +875,8 @@ impl<D: DataSource> Presenter<D> {
             && self.activation_failed.is_none()
         {
             self.activate_first_pixel();
+            // No hatch runs before first pixel (LLP 1075.003.000.001 §2.1).
+            self.connect_hatches();
         }
         true
     }
@@ -922,7 +924,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.land_cold_share();
         self.land_launch_share();
-        self.land_launch_documents();
+        if !self.pending_launch.defer_documents {
+            self.land_launch_documents();
+        }
         if (!self.reader_blesses || self.reader_drew_after_paint) && !self.blessed {
             self.blessed = true;
             if let Some(u) = self.updates.as_mut() {

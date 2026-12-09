@@ -18,6 +18,7 @@ pub(crate) struct FocusState {
     pub(super) recovery_depth: u8,
     pub(super) defer_recovery: u8,
     pub(super) draining_commands: u8,
+    pub(super) drain_budget: Option<usize>,
     pub(super) servicing: u8,
 }
 

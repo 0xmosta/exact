@@ -651,12 +651,17 @@ impl<D: DataSource> Presenter<D> {
             return (None, false);
         }
         let pending = self.host.runner().waits();
-        if pending.frame.held || pending.update.held || pending.scrollend.held {
-            self.admit_timer_waits(now, false);
+        let wait_error = if pending.frame.held || pending.update.held || pending.scrollend.held {
+            self.admit_timer_waits(now, false)
+        } else {
+            None
+        };
+        if self.host.runner().now_ms() > now {
+            return (wait_error, false);
         }
         let waits = self.host.runner().waits();
         if !waits.idle.held {
-            return (None, false);
+            return (wait_error, false);
         }
         let idle = exact_runner::IdleObservation {
             scrolling: !self.timers_hidden && self.scroll_activity(),
@@ -691,15 +696,16 @@ impl<D: DataSource> Presenter<D> {
                 .reduce(f64::min),
         };
         if !idle.allows(now) {
-            return (None, false);
+            return (wait_error, false);
         }
         let batch = self
             .host
             .runner_mut()
             .release_waits(exact_runner::WaitKinds::IDLE, now);
         let (result, needs_apply, _) = self.finish_advanced(batch.advanced, false, false);
-        self.idle_timer_retry = result.is_none() && self.host.runner().waits().idle.held;
-        (result, needs_apply)
+        let error = wait_error.or(result);
+        self.idle_timer_retry = error.is_none() && self.host.runner().waits().idle.held;
+        (error, needs_apply)
     }
 
     /// Schedule another turn without waiting for a deadline or reply.
