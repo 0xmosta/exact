@@ -358,6 +358,7 @@ extension Presenter {
     /// never reach the page.
     package func keyTarget(_ responder: NSResponder?) -> NodeView? {
         if let run = responder as? InlineKeyView { return run.owner }
+        if let shape = responder as? SvgKeyView { return shape.owner }
         guard let view = responder as? NSView else { return nil }
         var next: NSView? = view
         #if os(macOS)

@@ -12,6 +12,52 @@ import CoreText
 import Foundation
 import QuartzCore
 
+/// Interactive metadata for a rendered SVG element in an `svg`'s scene (LLP 1055.000 D17).
+package struct SvgInteractiveItem: Equatable {
+    package let node: UInt32
+    package let uid: Int
+    package let authoredId: String?
+    package let testId: String?
+    package let label: String
+    package let tabIndex: Int?
+    package let pressable: Bool
+    package let hearsFocus: Bool
+    package let hearsBlur: Bool
+    package let isText: Bool
+
+    package init(
+        node: UInt32,
+        uid: Int,
+        authoredId: String?,
+        testId: String?,
+        label: String,
+        tabIndex: Int?,
+        pressable: Bool,
+        hearsFocus: Bool,
+        hearsBlur: Bool,
+        isText: Bool
+    ) {
+        self.node = node
+        self.uid = uid
+        self.authoredId = authoredId
+        self.testId = testId
+        self.label = label
+        self.tabIndex = tabIndex
+        self.pressable = pressable
+        self.hearsFocus = hearsFocus
+        self.hearsBlur = hearsBlur
+        self.isText = isText
+    }
+
+    package var focusable: Bool { tabIndex != nil || hearsFocus || hearsBlur || pressable }
+    package var tabOrder: Int { tabIndex ?? 0 }
+    package var tabbable: Bool {
+        if let tabIndex { return tabIndex >= 0 }
+        return hearsFocus || hearsBlur || pressable
+    }
+    package var takesKeysOfItsOwn: Bool { hearsFocus || hearsBlur }
+}
+
 /// What the core asks of a presenter's SVG scenes. Without SVG the presenter
 /// holds none, and a plan with an `svg` is refused before it boots (D5).
 package protocol SvgScenes: AnyObject {
@@ -50,6 +96,14 @@ package protocol SvgScenes: AnyObject {
     /// Whether `id`'s scene currently carries any presented hit-geometry Core Animation
     /// (running, paused, forwards-filled, or backwards-filled).
     func hasPresentedHitAnimation(_ id: UInt32) -> Bool
+    /// Rendered, non-shadow interactive SVG elements in `id`'s scene in document order (LLP 1055.000 D17).
+    func interactiveItems(_ id: UInt32) -> [SvgInteractiveItem]
+    /// Transformed bounding box of rendered SVG element `node` in `id`'s host view coordinates.
+    func itemBounds(_ id: UInt32, node: UInt32) -> CGRect?
+    /// Transformed focus path of rendered SVG element `node` in `id`'s content-box coordinates.
+    func itemFocusPath(_ id: UInt32, node: UInt32) -> CGPath?
+    /// Show or hide the shape-following focus ring overlay for rendered SVG element `node` in `id`'s scene.
+    func setFocusRing(_ id: UInt32, node: UInt32?, dark: Bool, accent: CGColor?)
     /// `id`'s view is gone.
     func forget(_ id: UInt32)
     /// Detaches `id`'s scene for row recycling (`NodePool`): animations stop and the root hides, keeping shapes warm.
@@ -71,6 +125,10 @@ package extension SvgScenes {
     func paintedBounds(_ id: UInt32) -> CGRect? { nil }
     func hitAnimationWatch(where pointFor: (UInt32) -> CGPoint?) -> HitAnimationWatch { .idle }
     func hasPresentedHitAnimation(_ id: UInt32) -> Bool { false }
+    func interactiveItems(_ id: UInt32) -> [SvgInteractiveItem] { [] }
+    func itemBounds(_ id: UInt32, node: UInt32) -> CGRect? { nil }
+    func itemFocusPath(_ id: UInt32, node: UInt32) -> CGPath? { nil }
+    func setFocusRing(_ id: UInt32, node: UInt32?, dark: Bool, accent: CGColor?) {}
     func park(_ id: UInt32) -> AnyObject? { forget(id); return nil }
     func rebind(_ parked: AnyObject, as id: UInt32) {}
     func dropParked(_ parked: AnyObject) {}

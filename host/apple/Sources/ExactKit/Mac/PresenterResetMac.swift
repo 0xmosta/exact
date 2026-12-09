@@ -88,7 +88,7 @@ extension Presenter {
             root.subviews.forEach { $0.removeFromSuperview() }
             views.removeAll(); inlineOwners.removeAll(); listViews.removeAll()
             ScrollportBars.reset(in: self)
-            stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
+            stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
             hoverTransition &+= 1; inlineHoverTransition &+= 1

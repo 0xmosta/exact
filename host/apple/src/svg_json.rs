@@ -146,7 +146,7 @@ pub(super) fn text_json(text: &TextItem, s: &mut String) {
 }
 
 /// A JSON string literal.
-fn serde_json_string(text: &str) -> String {
+pub(super) fn serde_json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -161,6 +161,40 @@ fn serde_json_string(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// Concatenated text content of an SVG item (`text` or a container holding
+/// `text` children) for its per-shape accessibility label (LLP 1055.000 D17).
+pub(super) fn item_text(item: &exact_kernel::svg::scene::Item) -> String {
+    fn walk(item: &exact_kernel::svg::scene::Item, out: &mut String) {
+        use exact_kernel::svg::scene::Kind;
+        match &item.kind {
+            Kind::Text(text) => {
+                for chunk in &text.chunks {
+                    for run in &chunk.runs {
+                        if !run.text.is_empty() {
+                            if !out.is_empty()
+                                && !out.ends_with(char::is_whitespace)
+                                && !run.text.starts_with(char::is_whitespace)
+                            {
+                                out.push(' ');
+                            }
+                            out.push_str(&run.text);
+                        }
+                    }
+                }
+            }
+            Kind::Group(children) | Kind::Viewport { children, .. } => {
+                for child in children {
+                    walk(child, out);
+                }
+            }
+            Kind::Shape(_) => {}
+        }
+    }
+    let mut out = String::new();
+    walk(item, &mut out);
+    out.trim().to_string()
 }
 
 /// A clip: `{"s":[[path, evenodd],…],"n":clip|null}`, its shapes' union

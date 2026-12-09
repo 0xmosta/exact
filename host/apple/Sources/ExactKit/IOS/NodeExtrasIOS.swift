@@ -146,6 +146,7 @@ final class NodeExtras {
     /// A Markdown link pressed in this text: its target, followed on release over it.
     var linkPressed: String?
     var svgPressed: UInt32?
+    var svgKeyViews: [UInt32: SvgKeyView] = [:]
     package var clipPath: CGPath?
     var clipRule: CGPathFillRule = .winding
     var clipBox: PlainView?
@@ -1048,6 +1049,7 @@ extension Presenter {
     func blurElement(_ args: [Any]) {
         pendingFocus = nil
         if let name = args.first as? String {
+            if blurSvgElement(named: name) { return }
             guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
             let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
             #if os(iOS)
@@ -1058,7 +1060,7 @@ extension Presenter {
             return
         }
         // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
-        if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
+        if !endEditing(), !blurSvgElement(named: nil), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
     }
 
     func becomeFocused(_ responder: UIView, preventScroll: Bool) -> Bool {

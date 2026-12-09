@@ -94,6 +94,7 @@ extension Presenter {
         elements.destroyed(id)
         elements.created(view)
         let hadSvgCursor = view.hasSvgShapeCursor
+        view.clearSvgFocus()
         svg?.forget(id); boxAnimations.forget(id)
         if hadSvgCursor { noteCursorRects(view) }
         view.syncHoverTracking()

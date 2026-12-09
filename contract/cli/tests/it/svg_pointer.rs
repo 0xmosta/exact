@@ -246,26 +246,24 @@ fn svg_focus_blur_tabindex_admission_and_staged_apple_gate() {
         (app("", &format!("{p} tabindex=0")), "tabindex"),
     ];
     let root_case = app(" focus=go blur=go tabindex=0", p);
-    for host in ["web", "linux", "windows", "android"] {
+    for host in ["web", "linux", "windows", "android", "ios", "macos", "tvos"] {
         set_hosts(&format!(r#""{host}":{{}}"#));
         for (src, attr) in &shape_cases {
             std::fs::write(&source, src).unwrap();
             contract::compile_path(&source).unwrap_or_else(|e| panic!("{host} {attr}: {e}"));
         }
     }
-    for host in ["ios", "macos", "tvos", "watchos"] {
-        set_hosts(&format!(r#""{host}":{{}}"#));
-        for (src, attr) in &shape_cases {
-            std::fs::write(&source, src).unwrap();
-            let msg = contract::compile_path(&source).unwrap_err().to_string();
-            check(
-                &msg,
-                "lower-svg-focus-host",
-                &format!("`{attr}` on an SVG element"),
-            );
-        }
-        // Root `svg` focus/blur/tabindex stays admitted on Apple hosts.
-        std::fs::write(&source, &root_case).unwrap();
-        contract::compile_path(&source).unwrap_or_else(|e| panic!("{host} root svg: {e}"));
+    set_hosts(r#""watchos":{}"#);
+    for (src, attr) in &shape_cases {
+        std::fs::write(&source, src).unwrap();
+        let msg = contract::compile_path(&source).unwrap_err().to_string();
+        check(
+            &msg,
+            "lower-svg-focus-host",
+            &format!("`{attr}` on an SVG element"),
+        );
     }
+    // Root `svg` focus/blur/tabindex stays admitted on watchOS.
+    std::fs::write(&source, &root_case).unwrap();
+    contract::compile_path(&source).unwrap_or_else(|e| panic!("watchos root svg: {e}"));
 }

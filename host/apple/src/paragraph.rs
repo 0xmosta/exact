@@ -509,11 +509,14 @@ impl<D: DataSource> Host<D> {
             let key = self.runner.kernel().node(id).expect("live").key;
             self.keys.insert(key, id);
             self.viewless_hatch(id, "an SVG element is its scene's, not a view");
-            // @ref LLP 1055.000 D17 — the presenter hits it by `pointer-events`.
+            // @ref LLP 1055.000 D17 — the presenter hits it by `pointer-events`
+            // and exposes focus/blur/tabindex on rendered elements.
             self.svg.handlers(
                 id,
                 events.contains(&EventKind::Press),
                 events.contains(&EventKind::Hover),
+                events.contains(&EventKind::Focus),
+                events.contains(&EventKind::Blur),
             );
             return;
         }

@@ -14,11 +14,14 @@
 
 #[path = "svg_bin.rs"]
 mod svg_bin;
+#[cfg(test)]
+#[path = "svg_focus_tests.rs"]
+mod svg_focus_tests;
 #[path = "svg_json.rs"]
 mod svg_json;
 
 pub(crate) use svg_json::path_json;
-use svg_json::{affine_json, clip_json, paint_json, text_json};
+use svg_json::{affine_json, clip_json, item_text, paint_json, serde_json_string, text_json};
 
 use super::svg_lower::{specs, specs_in, transition_specs};
 use crate::batch::Batch;
@@ -119,9 +122,11 @@ pub(crate) struct SvgState {
     played: IdSet<ViewId>,
     /// Each played transition's spec and the transition it was made for.
     pub(crate) played_specs: std::collections::BTreeMap<(u64, usize), super::svg_lower::PlayedSpec>,
-    /// SVG elements with press or hover handlers (LLP 1055.000 D17).
+    /// SVG elements with press, hover, focus or blur handlers (LLP 1055.000 D17).
     pressable: IdSet<ViewId>,
     hoverable: IdSet<ViewId>,
+    focusable: IdSet<ViewId>,
+    blurrable: IdSet<ViewId>,
     /// Whether a `foreignObject` was met: its boxes are then looked for
     /// (LLP 1055.000 D13, refused on this host).
     foreign: bool,
@@ -250,17 +255,26 @@ impl SvgState {
         self.dirty.extend(affected);
     }
 
-    /// Whether an SVG element handles presses or hover; its scene says so.
-    pub(crate) fn handlers(&mut self, id: ViewId, press: bool, hover: bool) {
-        if press {
-            self.pressable.insert(id);
-        } else {
-            self.pressable.remove(&id);
-        }
-        if hover {
-            self.hoverable.insert(id);
-        } else {
-            self.hoverable.remove(&id);
+    /// Whether an SVG element handles presses, hover, focus or blur; its scene says so.
+    pub(crate) fn handlers(
+        &mut self,
+        id: ViewId,
+        press: bool,
+        hover: bool,
+        focus: bool,
+        blur: bool,
+    ) {
+        for (set, on) in [
+            (&mut self.pressable, press),
+            (&mut self.hoverable, hover),
+            (&mut self.focusable, focus),
+            (&mut self.blurrable, blur),
+        ] {
+            if on {
+                set.insert(id);
+            } else {
+                set.remove(&id);
+            }
         }
     }
 
@@ -275,6 +289,8 @@ impl SvgState {
     pub(crate) fn destroyed(&mut self, id: ViewId) -> bool {
         self.pressable.remove(&id);
         self.hoverable.remove(&id);
+        self.focusable.remove(&id);
+        self.blurrable.remove(&id);
         self.played.remove(&id);
         self.sent.remove(&id);
         self.resized.remove(&id);
@@ -395,10 +411,13 @@ impl SvgState {
             }
             if batch.is_binary() {
                 if let Some(bytes) = svg_bin::try_encode_simple(
+                    kernel,
                     &resolved,
                     engine,
                     &self.pressable,
                     &self.hoverable,
+                    &self.focusable,
+                    &self.blurrable,
                     bx,
                 ) {
                     let encoded = SentScene::Simple(bytes);
@@ -412,8 +431,11 @@ impl SvgState {
                 }
             }
             let handlers = Handlers {
+                kernel: Some(kernel),
                 press: &self.pressable,
                 hover: &self.hoverable,
+                focus: &self.focusable,
+                blur: &self.blurrable,
             };
             let scene = serialize(&resolved, engine, handlers, bx);
             let encoded = SentScene::Json(scene);
@@ -544,8 +566,11 @@ pub(crate) fn image_scene(
     let resolved = exact_kernel::svg::scene::resolve(kernel, node, bx, &Sampled(&engine), false);
     let empty = IdSet::default();
     let handlers = Handlers {
+        kernel: None,
         press: &empty,
         hover: &empty,
+        focus: &empty,
+        blur: &empty,
     };
     match resolved.over {
         Some(limit) => Err(limit.to_string()),
@@ -555,8 +580,11 @@ pub(crate) fn image_scene(
 
 #[derive(Clone, Copy)]
 struct Handlers<'a> {
+    kernel: Option<&'a Kernel>,
     press: &'a IdSet<ViewId>,
     hover: &'a IdSet<ViewId>,
+    focus: &'a IdSet<ViewId>,
+    blur: &'a IdSet<ViewId>,
 }
 
 /// `{"box":[x,y,w,h],"t":[a,b,c,d,e,f]|null,"els":[…]}`: `t` null renders
@@ -835,11 +863,58 @@ fn element(
         s.push_str(",\"iso\":1");
     }
     if !in_shadow && matches!(role, Role::Item | Role::Marked) {
-        if handlers.press.contains(&item.id) {
+        let press = handlers.press.contains(&item.id);
+        let focus = handlers.focus.contains(&item.id);
+        let blur = handlers.blur.contains(&item.id);
+        if press {
             s.push_str(",\"h\":1");
         }
         if handlers.hover.contains(&item.id) {
             s.push_str(",\"hv\":1");
+        }
+        let node = handlers.kernel.and_then(|k| k.node(item.id));
+        let visible = node.as_ref().is_none_or(|n| {
+            n.computed_row(exact_kernel::StyleId::Visibility, |st| st.visibility)
+                == exact_kernel::Visibility::Visible
+        });
+        if visible {
+            if focus {
+                s.push_str(",\"fc\":1");
+            }
+            if blur {
+                s.push_str(",\"blh\":1");
+            }
+            let tab_index = node.as_ref().and_then(|n| {
+                n.props.get(exact_kernel::PropId::TabIndex).and_then(|v| {
+                    v.as_int()
+                        .or_else(|| v.as_str().and_then(|t| t.parse::<i64>().ok()))
+                })
+            });
+            if let Some(ti) = tab_index {
+                let _ = write!(s, ",\"ti\":{ti}");
+            }
+            if press || focus || blur || tab_index.is_some() {
+                if let Some(n) = node.as_ref() {
+                    if let Some(eid) = n
+                        .props
+                        .str(exact_kernel::PropId::Id)
+                        .filter(|v| !v.is_empty())
+                    {
+                        let _ = write!(s, ",\"eid\":{}", serde_json_string(eid));
+                    }
+                    if let Some(tid) = n
+                        .props
+                        .str(exact_kernel::PropId::TestId)
+                        .filter(|v| !v.is_empty())
+                    {
+                        let _ = write!(s, ",\"tid\":{}", serde_json_string(tid));
+                    }
+                }
+                let label = item_text(item);
+                if !label.is_empty() {
+                    let _ = write!(s, ",\"lb\":{}", serde_json_string(&label));
+                }
+            }
         }
     }
     if role == Role::Marker

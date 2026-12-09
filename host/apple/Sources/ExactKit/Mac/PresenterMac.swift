@@ -44,6 +44,7 @@ package final class Presenter {
     var personScrolls = 0, fragmentArm: (activation: Int, scrolls: Int)?, fragmentSeen = 0 // the person's wheels and live scrolls; the activation a router change asked a fragment's scroll for and their count then, which one since cancels; the last armed (Fragment.swift)
     lazy var focusEvents = FocusEvents(self)
     var inlineOwners: [UInt32: (owner: UInt32, index: Int)] = [:]
+    let svgFocus = SvgFocusRegistry()
     internal(set) package var chrome = ChromeIndex()
     /// Views leaving with their exit, by id (LLP 1063, `PresenceMac.swift`).
     package var leaving: [UInt32: Leaving] = [:]
@@ -826,6 +827,7 @@ package final class Presenter {
         session?.canvases.destroy(view: id)
         if forget {
             if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
+            views[id]?.clearSvgFocus()
             svg?.forget(id)
         }
         boxAnimations.forget(id)
@@ -1197,6 +1199,7 @@ package final class Presenter {
                     let hadCursor = v.hasSvgShapeCursor
                     v.hasSvgScene = true; subsystemTracked.insert(id)
                     svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)
+                    v.syncSvgFocusAfterScene()
                     if v.hasSvgShapeCursor != hadCursor { noteCursorRects(v) }
                     v.syncHoverTracking()
                 }

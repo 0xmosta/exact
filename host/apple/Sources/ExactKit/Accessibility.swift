@@ -1309,7 +1309,7 @@ extension Presenter {
             guard let responder = node.window?.firstResponder else { return false }
             return keyTarget(responder) === node
             #else
-            return node.isFirstResponder || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true
+            return node.isFirstResponder || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
             #endif
         }.min(by: { $0.id < $1.id })
     }

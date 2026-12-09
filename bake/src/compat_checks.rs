@@ -38,28 +38,28 @@ pub(crate) fn check_control_size<'a>(
 }
 
 /// Refuses a plan that uses a command or SVG interaction this host does not
-/// run yet (`scrollBy(x, y)` on watchOS, LLP 1010 §6.5; SVG shape `focus`,
-/// `blur` and `tabindex` on Apple hosts, LLP 1055.000 D17).
+/// run (`scrollBy(x, y)` on watchOS, LLP 1010 §6.5; SVG shape `focus`,
+/// `blur` and `tabindex` on watchOS, LLP 1055.000 D17).
 pub(crate) fn refuse_unrun_commands<'a>(
     plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
     platform: &str,
     target: &str,
 ) -> Result<(), String> {
     let watch = platform == "watchos" || target.contains("watchos");
-    let apple = matches!(platform, "ios" | "macos" | "tvos" | "watchos" | "apple")
-        || target.contains("watchos")
-        || target.contains("tvos");
+    if !watch {
+        return Ok(());
+    }
     let (mut scroll, mut svg_focus) = (false, false);
     for plan in plans {
-        scroll |= watch && exact_runner::uses::runs_document_scroll_by(plan);
-        svg_focus |= apple && exact_runner::uses::svg_element_uses_focus(plan);
+        scroll |= exact_runner::uses::runs_document_scroll_by(plan);
+        svg_focus |= exact_runner::uses::svg_element_uses_focus(plan);
     }
     let mut errs = Vec::new();
     if scroll {
         errs.push("`scrollBy(x, y)` is unavailable on watchOS");
     }
     if svg_focus {
-        errs.push("`focus`, `blur` and `tabindex` on SVG elements are not implemented on Apple hosts yet (LLP 1055.000 D17)");
+        errs.push("`focus`, `blur` and `tabindex` on SVG elements are unavailable on watchOS (LLP 1055.000 D17)");
     }
     errs.is_empty().then_some(()).ok_or_else(|| errs.join("\n"))
 }

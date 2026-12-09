@@ -1042,7 +1042,8 @@ fn artifact_graph(
     {
         requires.insert("documentScrollBy".into(), json!(true));
     }
-    if (matches!(platform, "linux" | "windows" | "android") || target.contains("android"))
+    if (platform != "web" || target.contains("android"))
+        && !target.contains("watchos")
         && exact_runner::uses::svg_element_uses_focus(plan)
     {
         requires.insert("svgShapeFocus".into(), json!(true));

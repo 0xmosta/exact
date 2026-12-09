@@ -71,7 +71,7 @@ extension Presenter {
             chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
             AriaCarriers.forget(presenter: self)
             views.removeAll(); inlineOwners.removeAll(); listViews.removeAll()
-            stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
+            stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
             scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()

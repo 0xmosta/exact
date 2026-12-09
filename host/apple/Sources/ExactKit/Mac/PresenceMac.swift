@@ -65,6 +65,7 @@ extension Presenter {
         for member in ended.members {
             member.setGhost(false)
             if navigation.stackSplit.holds(member) { navigation.stackSplit.retire(member) }
+            member.clearSvgFocus()
             svg?.forget(member.id)
             member.forget()
         }

@@ -719,11 +719,11 @@ impl<D: DataSource> Links<D> {
 
 /// Refuses, each by name, what this Apple host does not run or present: the
 /// document form `scrollBy(x, y)`, `compositionstart`/`compositionend`, and
-/// written ARIA positions or table row numbers on watchOS (LLP 1010 §6.5,
-/// #2787, LLP 1166.001 D3), box-built grid row numbers on every Apple host,
-/// `-exact-control-size` on `input type="file"` or `input type="color"`
-/// (LLP 1069.011.001 D8), and `focus`, `blur` or `tabindex` on SVG elements
-/// (LLP 1055.000 D17), which a development loop's generation brings without
+/// written ARIA positions, table row numbers, and SVG shape `focus`/`blur`/`tabindex`
+/// on watchOS (LLP 1010 §6.5, #2787, LLP 1166.001 D3, LLP 1055.000 D17), box-built
+/// grid row numbers on every Apple host, and `-exact-control-size` on `input
+/// type="file"` or `input type="color"` (LLP 1069.011.001 D8), which a development
+/// loop's generation brings without
 /// the bake that refuses them.
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
     let scroll = (cfg!(target_os = "watchos") && exact_runner::uses::runs_document_scroll_by(plan))
@@ -765,8 +765,10 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
     let color_size = exact_runner::uses::color_input_uses_control_size(plan).then(|| {
         "`-exact-control-size` is unavailable on `input type=\"color\"` on Apple hosts".to_string()
     });
-    let svg_focus = exact_runner::uses::svg_element_uses_focus(plan).then(|| {
-        "`focus`, `blur` and `tabindex` on SVG elements are not implemented on Apple hosts yet (LLP 1055.000 D17)".to_string()
+    let svg_focus = (cfg!(target_os = "watchos")
+        && exact_runner::uses::svg_element_uses_focus(plan))
+    .then(|| {
+        "`focus`, `blur` and `tabindex` on SVG elements are unavailable on watchOS (LLP 1055.000 D17)".to_string()
     });
     let refused: Vec<String> = scroll
         .into_iter()
@@ -1297,27 +1299,18 @@ mod tests {
     }
 
     #[test]
-    fn svg_shape_focus_is_refused_at_apple_boot() {
-        let allowed = "component A\n  action go\n    let x = 0\n  action over(h: bool)\n    let x = h\n  view\n    svg width=40 height=40 tabindex=0 focus=go blur=go\n      path d=\"M0 0 L20 20\" press=go hover=over\n";
-        let bytes = contract::compile(allowed).unwrap().encode();
-        assert!(crate::Host::boot(
-            &bytes,
-            (),
-            Box::new(exact_kernel::MonospaceMeasurer::default()),
-            300.,
-            200.,
-        )
-        .is_ok());
+    fn svg_shape_focus_boots_on_apple_hosts() {
         for (kind, attr) in [
             ("tabindex", "tabindex=0"),
             ("focus", "focus=go"),
             ("blur", "blur=go"),
+            ("all", "tabindex=0 focus=go blur=go press=go"),
         ] {
             let src = format!(
                 "component A\n  action go\n    let x = 0\n  view\n    svg width=40 height=40\n      path d=\"M0 0 L20 20\" {attr}\n"
             );
             let bytes = contract::compile(&src).unwrap().encode();
-            let refused = crate::Host::boot(
+            let booted = crate::Host::boot(
                 &bytes,
                 (),
                 Box::new(exact_kernel::MonospaceMeasurer::default()),
@@ -1325,11 +1318,7 @@ mod tests {
                 200.,
             )
             .map(|_| ());
-            assert!(
-                matches!(&refused, Err(crate::HostError::Unsupported(why))
-                    if why.contains("SVG elements") && why.contains("Apple hosts")),
-                "{kind}: {refused:?}"
-            );
+            assert!(booted.is_ok(), "{kind}: {booted:?}");
         }
     }
 }

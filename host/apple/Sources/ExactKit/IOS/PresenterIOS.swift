@@ -123,7 +123,7 @@ package final class Presenter {
     var contextNodes: Set<UInt32> = []
     var inlineOwners: [UInt32: (owner: UInt32, index: Int)] = [:]
     var dragsLoaded = false, transformGeometryLoaded = false, menusLoaded = false, collectionsLoaded = false, controlsLoaded = false, hasHeldElementScrolls = false
-    var windowMoveNoted: UInt8 = 0; var offWindowTextRasters: [WeakNodeView] = []
+    var windowMoveNoted: UInt8 = 0; var offWindowTextRasters: [WeakNodeView] = []; let svgFocus = SvgFocusRegistry()
     /// Transform and height drag handles, which the Drag module keeps.
     lazy package var drags: DragHandles = { dragsLoaded = true; return DragLink.installed?.handles(self) ?? NoDragHandles() }()
     /// Reordering a list's rows: the lists family's (`ReorderLink`).
@@ -454,37 +454,24 @@ package final class Presenter {
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
         let scope: UIView? = top === window.rootViewController ? window : top?.presentationController?.containerView ?? top?.view
         guard let scope else { return false }
-        var listed: [NodeView] = [], start: Int? // where a focused member of a painted group that is no stop stands among them
+        var listed: [FocusStop] = [], start: Int? // where a focused member of a painted group that is no stop stands among them
         func walk(_ view: UIView) {
             let node = view as? NodeView
             if view.isHidden {
                 if !fields, let grip = node, grip.tabOrder >= 0,
-                   grip.projectedReorderResponder()?.canBecomeFirstResponder == true { listed.append(grip) }
+                   grip.projectedReorderResponder()?.canBecomeFirstResponder == true { listed.append(.node(grip)) }
                 return
             }
             if node?.props["inert"] == "true" { return }
-            if let node, views[node.id] === node, Self.tabbable(node),
-               !fields || node.field != nil || node.textArea != nil { listed.append(node) } else if view.isFirstResponder, node?.paintedGroup != nil { start = listed.count }
+            if let node, views[node.id] === node {
+                if Self.tabbable(node), !fields || node.field != nil || node.textArea != nil { listed.append(.node(node)) }
+                else if view.isFirstResponder, node.paintedGroup != nil { start = listed.count }
+                if !fields { appendSvgFocusStops(of: node, into: &listed, start: &start) }
+            }
             (navigation.lifted?.focusChildren(of: view) ?? view.subviews).forEach(walk)
         }
         walk(scope)
-        let order = listed.enumerated().sorted { a, b in
-            let ia = a.element.tabOrder, ib = b.element.tabOrder
-            let pa = ia > 0 ? ia : Int.max, pb = ib > 0 ? ib : Int.max
-            return pa != pb ? pa < pb : a.offset < b.offset
-        }.map(\.element)
-        guard !order.isEmpty else { return false }
-        let focused = order.firstIndex { $0.isFirstResponder || $0.projectedReorderResponder()?.isFirstResponder == true || $0.field?.isFirstResponder == true || $0.textArea?.isFirstResponder == true }
-        if fields, focused.map({ backward ? $0 == 0 : $0 == order.count - 1 }) ?? true { return false }
-        let next = focused.map { (backward ? $0 - 1 + order.count : $0 + 1) % order.count } ?? (backward ? order.count - 1 : 0)
-        // From a focused member of a painted group that is no stop (`tabindex=-1`, LLP 1166.000 D1), the stop after or before its place.
-        let target = focused == nil ? start.map { backward ? ($0 > 0 ? listed[$0 - 1] : order[order.count - 1]) : ($0 < listed.count ? listed[$0] : order[0]) } ?? order[next] : order[next]
-        let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target.projectedReorderResponder() ?? target
-        chooseFocus(target)
-        let became = responder.becomeFirstResponder()
-        if became, responder === target { target.keyboardFocused() }
-        if became { reveal(target) }
-        return became
+        return applyFocusStop(listed: listed, start: start, backward: backward, fields: fields)
     }
     /// A Tab stop (LLP 1088 D7.3): an explicit `tabindex` ≥ 0 or what is one
     /// by kind; an explicit negative never, though a tap still focuses it.
@@ -511,6 +498,7 @@ package final class Presenter {
         if args.count == 2 { session?.log("focus \"\(name)\" refused: preventScroll is not supported on tvOS"); return }
         #endif
         guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else {
+            if focusSvgElement(named: name, selectText: selectText, preventScroll: args.count == 2 && (args[1] as? Bool) == true) { return }
             session?.log("focus \"\(name)\" refused: no live node with that id")
             return
         }
@@ -1282,6 +1270,7 @@ package final class Presenter {
         }
         if hoverTrack.point != nil { scheduleHoverReconcile() }
         if !exiting, view?.kind == "svg" {
+            view?.clearSvgFocus()
             if recycling, let view { view.paintMore.parkedSvgScene = svg?.park(id) } else { svg?.forget(id) }
         }
         boxAnimations.forget(id)
@@ -1410,6 +1399,7 @@ package final class Presenter {
         case .svg:
             v.hasSvgScene = true
             svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)
+            v.syncSvgFocusAfterScene()
             v.syncHoverRecognizer()
             if hoverTrack.point != nil { scheduleHoverReconcile() }
         default: break

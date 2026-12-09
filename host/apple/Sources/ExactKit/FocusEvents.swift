@@ -79,6 +79,8 @@ final class FocusEvents {
     private func snapshot(_ id: UInt32) -> FocusSnapshot? {
         guard let presenter, let view = presenter.textHost(id) else { return nil }
         var path: [UInt32] = [], inbound: [UInt32] = [], outbound: [UInt32] = []
+        let svgEntry = presenter.svgFocusItem(id)?.item
+        if svgEntry != nil { path.append(id) }
         var run = presenter.inlineText(id)
         while let current = run {
             path.append(current.id)
@@ -96,12 +98,13 @@ final class FocusEvents {
             // Its authored parent, across a native container's view (LLP 1123 D2)
             cursor = presenter.declaredParent(of: next) ?? presenter.eventParent(of: next)
         }
-        return FocusSnapshot(node: id, name: (presenter.inlineText(id)?.props ?? view.props)["id"] ?? "", path: path, inbound: inbound, outbound: outbound)
+        return FocusSnapshot(node: id, name: svgEntry?.authoredId ?? (presenter.inlineText(id)?.props ?? view.props)["id"] ?? "", path: path, inbound: inbound, outbound: outbound)
     }
 
     private func named(_ state: FocusSnapshot) -> FocusSnapshot {
         guard let presenter, let view = presenter.textHost(state.node) else { return state }
-        return FocusSnapshot(node: state.node, name: (presenter.inlineText(state.node)?.props ?? view.props)["id"] ?? "", path: state.path,
+        let name = presenter.svgFocusItem(state.node)?.item.authoredId ?? (presenter.inlineText(state.node)?.props ?? view.props)["id"] ?? ""
+        return FocusSnapshot(node: state.node, name: name, path: state.path,
                              inbound: state.inbound, outbound: state.outbound)
     }
 
@@ -128,8 +131,14 @@ final class FocusEvents {
 
     private func direct(_ id: UInt32, entering: Bool) {
         presenter?.afterBatch { [weak presenter] in
-            guard let presenter, !presenter.resetting,
-                  (presenter.inlineText(id)?.handlers ?? presenter.views[id]?.handlers ?? []).contains(entering ? "focus" : "blur") else { return }
+            guard let presenter, !presenter.resetting else { return }
+            let handles: Bool
+            if let item = presenter.svgFocusItem(id)?.item {
+                handles = entering ? item.hearsFocus : item.hearsBlur
+            } else {
+                handles = (presenter.inlineText(id)?.handlers ?? presenter.views[id]?.handlers ?? []).contains(entering ? "focus" : "blur")
+            }
+            guard handles else { return }
             Self.allowingFocusScroll { if entering { presenter.onFocus?(id) } else { presenter.onBlur?(id) } }
         }
     }

@@ -528,6 +528,10 @@ package final class DialogHost {
                 if run.canBecomeKeyView { views.append((run, run.tabOrder)) }
                 else if run === start { before = views.count }
             }
+            for shape in node.syncSvgKeyViews() {
+                if shape.canBecomeKeyView { views.append((shape, shape.tabOrder)) }
+                else if shape === start { before = views.count }
+            }
             for child in node.childNodes { walk(child) }
             for popover in presenter.menus.following(node) { walk(popover) }
         }

@@ -11,7 +11,7 @@ use exact_kernel::id::{IdSet, ViewId};
 use exact_kernel::motion::motion_node;
 use exact_kernel::svg::scene::{Kind, Scene, ShapePaint};
 use exact_kernel::svg::Seg;
-use exact_kernel::{ColorValue, Cursor, PointerEvents};
+use exact_kernel::{ColorValue, Cursor, Kernel, PointerEvents, PropId};
 use exact_motion::Engine;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -121,14 +121,17 @@ fn push_paint(out: &mut Vec<u8>, paint: &SimplePaint, digest: &mut u64) {
 /// Encode `resolved` as a binary `OP_SVG_SIMPLE` payload, or return `None` if
 /// any element requires the full JSON scene encoder.
 pub(crate) fn try_encode_simple(
+    kernel: &Kernel,
     resolved: &Scene,
     engine: &Engine,
     press: &IdSet<ViewId>,
     hover: &IdSet<ViewId>,
+    focus: &IdSet<ViewId>,
+    blur: &IdSet<ViewId>,
     bx: (f32, f32, f32, f32),
 ) -> Option<Vec<u8>> {
     // Reject anything non-flat or with effects/transforms/animations/custom cursors
-    // up front before allocating a payload buffer.
+    // or per-shape focus/a11y metadata up front before allocating a payload buffer.
     for item in &resolved.items {
         if item.filter.is_some()
             || item.transform.is_some()
@@ -137,8 +140,19 @@ pub(crate) fn try_encode_simple(
             || item.blend != 0
             || item.isolate
             || item.instance
+            || focus.contains(&item.id)
+            || blur.contains(&item.id)
         {
             return None;
+        }
+        if let Some(node) = kernel.node(item.id) {
+            if node.props.get(PropId::TabIndex).is_some()
+                || (press.contains(&item.id)
+                    && (node.props.str(PropId::Id).is_some()
+                        || node.props.str(PropId::TestId).is_some()))
+            {
+                return None;
+            }
         }
         let Kind::Shape(shape) = &item.kind else {
             return None;

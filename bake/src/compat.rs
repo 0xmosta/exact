@@ -410,8 +410,9 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["nativeAriaNumbers"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
-    // A painted binary from before SVG shape focus/blur/tabindex omits Tab stops, rings and a11y nodes (LLP 1055.000 D17).
-    if matches!(platform, "linux" | "windows" | "android")
+    // A native binary from before SVG shape focus/blur/tabindex either refuses it at boot or omits Tab stops, rings and a11y nodes (LLP 1055.000 D17).
+    if platform != "web"
+        && !target.contains("watchos")
         && shipped().any(exact_runner::uses::svg_element_uses_focus)
     {
         compat.inputs["svgShapeFocus"] = serde_json::json!(true);

@@ -7551,22 +7551,23 @@ one (`lower-svg-use-foreign-object`). Native hosts refuse `foreignObject` at run
 time; for content on every host, position an ordinary box over the `svg`.
 An SVG element that renders (all except definitions, filter primitives and
 `tspan`) takes `press` and `hover` on the painted shape by `pointer-events`,
-takes `focus`, `blur` and `tabindex` on the web, Linux, Windows and Android, and
-any SVG element may set inherited `cursor` (LLP 1055.000 D17). Shape `hover`
-works on every pointer host (web, macOS, iOS, Linux, Windows and Android — on
-Android under a mouse, a touchpad or a pen above the screen), and shape `cursor`
-applies on the web, macOS, Linux, Windows and Android (as described under
-`cursor`; iOS, tvOS and the Linux console ignore `cursor` per LLP 1001). On the
-web, Linux, Windows and Android, focusable SVG elements join Tab order by
-`tabindex`, activate `press=` on Enter and Space, show a shape-shaped focus
-indicator on painted hosts (or the browser's focus ring on the web) and expose
-per-shape accessibility elements on painted hosts; manifests shipping macOS,
-iOS, tvOS or watchOS refuse shape `focus`, `blur` and `tabindex` with
-`lower-svg-focus-host` (and at Apple bake/boot) until the Apple slice lands.
-`role`, `aria-*`, other handlers and state blocks (`:hover`, `:active`,
-`:focus-visible`) are refused on SVG elements: put other `svg`-accepted handlers
-or a label on `svg`, use a companion box (such as a legend row) for roles and
-labels, and drive hover paint from state set by `hover=`. Canvas 2D calls
+takes `focus`, `blur` and `tabindex` on the web, macOS, iOS, tvOS, Linux,
+Windows and Android, and any SVG element may set inherited `cursor`
+(LLP 1055.000 D17). Shape `hover` works on every pointer host (web, macOS,
+iOS, Linux, Windows and Android — on Android under a mouse, a touchpad or a
+pen above the screen), and shape `cursor` applies on the web, macOS, Linux,
+Windows and Android (as described under `cursor`; iOS, tvOS and the Linux
+console ignore `cursor` per LLP 1001). On the web, macOS, iOS, tvOS, Linux,
+Windows and Android, focusable SVG elements join Tab order by `tabindex` (and
+tvOS remote navigation), accept `focus(id)` and `blur(id)`, activate `press=`
+on Enter and Space, show a shape-following focus indicator on native hosts (or
+the browser's focus ring on the web) and expose per-shape accessibility
+elements; watchOS manifests refuse shape `focus`, `blur` and `tabindex` with
+`lower-svg-focus-host` (and at watchOS bake/boot). `role`, `aria-*`, other
+handlers and state blocks (`:hover`, `:active`, `:focus-visible`) are refused
+on SVG elements: put other `svg`-accepted handlers or a label on `svg`, use a
+companion box (such as a legend row) for roles and labels, and drive hover
+paint from state set by `hover=`. Canvas 2D calls
 live in a data module, and GPU/game surfaces in their optional module. A
 hyphenated native tag must be declared by a dependency's `exact.json` `views` or
 listed in `app.json`'s `modules`. A string or `{"tag":"map-view"}` declares every host.

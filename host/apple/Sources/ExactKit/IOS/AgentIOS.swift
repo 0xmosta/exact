@@ -184,6 +184,9 @@ extension Agent {
             let native = editor(of: node)
             if native != nil { focus["editor"] = Int(node.id) }
             focus["responder"] = String(describing: Swift.type(of: native ?? node))
+        } else if let svg = presenter.focusedSvgElement() {
+            focus["logical"] = Int(svg.keyView.id)
+            focus["responder"] = "SvgKeyView"
         }
         // The native editor UIKit holds as first responder, by its token (`ResignTrace`)
         if let node = responding, let editor = editor(of: node), editor.isFirstResponder {
@@ -1283,6 +1286,8 @@ extension Agent {
                     (f as? TextField)?.heard = nil
                     (f.delegate as? PromptField)?.heard = nil
                 } else if presenter.controls.roleKey(focus, name, held: held) || presenter.controls.radioKey(focus, name, held: held) { // LLP 1166.000; x2apps survey #2
+                } else if let svgKey = focus.focusedSvgKeyView, svgKey.item?.pressable == true, name == "Enter" || name == " " {
+                    presenter.press(svgKey.id)
                 } else {
                     #if os(iOS)
                     _ = focus.activateKey(name)

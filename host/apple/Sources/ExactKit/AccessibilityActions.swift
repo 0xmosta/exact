@@ -57,7 +57,7 @@ extension NodeView {
     private var focusedActionID: UInt32? {
         #if os(macOS)
         guard let responder = window?.firstResponder else { return nil }
-        return (responder as? InlineKeyView)?.id ?? presenter?.keyTarget(responder)?.id
+        return (responder as? InlineKeyView)?.id ?? (responder as? SvgKeyView)?.id ?? presenter?.keyTarget(responder)?.id
         #else
         return presenter?.focusedNode?.id
         #endif

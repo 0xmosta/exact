@@ -93,15 +93,14 @@ fn handler_refusal(event: &str) -> Cow<'static, str> {
     }
 }
 
-/// Staged refusal while Apple hosts lack shape `focus`, `blur` and `tabindex`
-/// (LLP 1055.000 D17); deleted when the Apple slice lands.
+/// watchOS has no keyboard focus or per-shape SVG focus (LLP 1055.000 D17).
 fn check_focus_host(attr: &str, span: Span) -> Result<(), LowerError> {
     if !matches!(attr, "focus" | "blur" | "tabindex") {
         return Ok(());
     }
     let targets: Vec<_> = crate::icons::shipped()
         .into_iter()
-        .filter(|t| matches!(t.name.as_str(), "ios" | "macos" | "tvos" | "watchos"))
+        .filter(|t| t.name == "watchos")
         .map(|t| t.described())
         .collect();
     if targets.is_empty() {
@@ -110,7 +109,7 @@ fn check_focus_host(attr: &str, span: Span) -> Result<(), LowerError> {
     err(
         "lower-svg-focus-host",
         format!(
-            "`{attr}` on an SVG element is not implemented on {} yet (LLP 1055.000 D17). It works on the web, Linux, Windows and Android, and `{attr}` on the `svg` works on Apple hosts",
+            "`{attr}` on an SVG element is unavailable on {} (LLP 1055.000 D17); put `{attr}` on a box or the `svg` instead",
             targets.join(", "),
         ),
         span,

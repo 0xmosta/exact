@@ -77,7 +77,7 @@ extension Run {
 
 extension Presenter {
     /// Values are located by logical id, but only their paragraph owns a view.
-    func textHost(_ id: UInt32) -> NodeView? { views[id] ?? inlineOwners[id].flatMap { views[$0.owner] } }
+    func textHost(_ id: UInt32) -> NodeView? { views[id] ?? inlineOwners[id].flatMap { views[$0.owner] } ?? svgFocus.entry(for: id).flatMap { views[$0.owner] } }
     func inlineText(_ id: UInt32) -> InlineText? {
         guard let location = inlineOwners[id], let node = views[location.owner],
               node.inlineText.indices.contains(location.index) else { return nil }
