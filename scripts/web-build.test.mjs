@@ -40,6 +40,31 @@ test("a failed build's summary keeps the compiler's first error", () => {
   const tail = ['  Compiling app', '  Finished preparing', '  Running compiler'];
   expect(webBuildFailure(['earlier output', ...tail, ''].join('\r\n'))).toEqual(tail);
   expect(webBuildFailure('')).toEqual([]);
+  // Rolldown's refusals are said by their headlines, not only its count (it colours them even when piped; #3899).
+  const red = (code) => `\x1b[31m[${code}] \x1b[0m`, unresolved = (m) => `Could not resolve './${m}' in .gen/language-assets.js`;
+  const rolldown = [
+    'error: Build failed with 3 errors:', '',
+    `${red('UNRESOLVED_IMPORT')}${unresolved('strings.js')}`, '   \x1b[38;5;246m╭─[\x1b[0m .gen/language-assets.js:3:28 ]', '   │', '',
+    `${red('UNRESOLVED_IMPORT')}${unresolved('mount.js')}`, '   │', '',
+    `${red('UNRESOLVED_IMPORT')}${unresolved('fetch-table.js')}`, '   ╰───', '', '', 'Bun v1.4.2 (macOS arm64)',
+  ].join('\n');
+  expect(webBuildFailure(rolldown)).toEqual([[
+    'error: Build failed with 3 errors:',
+    `[UNRESOLVED_IMPORT] ${unresolved('strings.js')}`,
+    `[UNRESOLVED_IMPORT] ${unresolved('mount.js')}`,
+    `[UNRESOLVED_IMPORT] ${unresolved('fetch-table.js')}`,
+  ].join('\n')]);
+  const rolldownPlugin = [
+    'error: Build failed with 1 error:', '',
+    '[plugin exact-mounts] /app/entry.js:1:1',
+    'Error: mount target missing',
+    '    at load (/exact/host/web-js/build.mjs:1:1)', '', 'Bun v1.4.2 (macOS arm64)',
+  ].join('\n');
+  expect(webBuildFailure(rolldownPlugin)).toEqual([[
+    'error: Build failed with 1 error:',
+    '[plugin exact-mounts] /app/entry.js:1:1',
+    'Error: mount target missing',
+  ].join('\n')]);
   // A native build: from the first when the tail would leave it out.
   const many = Array.from({ length: 12 }, (_, i) => error(i + 1, 'type-unknown-name', `unknown name \`n${i}\``)).join('\n');
   expect(failureSummary(`app: the bake failed:\n${many}\n`, { host: 'macos', code: 1, log: 'x.log' })).toStartWith(error(1, 'type-unknown-name', 'unknown name `n0`'));

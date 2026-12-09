@@ -432,3 +432,78 @@ test('createCargoWatcher skips files covered by recursive directory roots and gr
   outAWatch.cb('change', 'rust-toolchain.toml');
   expect(events).toEqual([[outsideA, 'Cargo.lock'], [outsideA, 'rust-toolchain.toml']]);
 });
+
+// Regression for #3898 and #3899: an app whose non-base translation tables split
+// out (gzip >= 4 KiB) bundles `language-head.js` against the virtual `.gen`
+// stage across cold, warm cached, string-edit, and production builds.
+test('split-language web builds resolve virtual .gen modules across cold, warm, and edited rebuilds (#3898, #3899)', async () => {
+  const compiler = resolveCompiler();
+  if (compiler.cmd === 'cargo') throw new Error('build exact-web-js first');
+
+  const dir = makeTemp('exact-lang-vgen-');
+  const appDir = join(dir, 'app');
+  const cacheDir = join(dir, 'cache');
+  const distCold = join(dir, 'dist-cold');
+  const distWarm1 = join(dir, 'dist-warm-1');
+  const distWarm2 = join(dir, 'dist-warm-2');
+  const distEdited = join(dir, 'dist-edited');
+  const distProd = join(dir, 'dist-prod');
+  mkdirSync(join(appDir, 'strings'), { recursive: true });
+
+  writeFileSync(join(appDir, 'app.json'), JSON.stringify({
+    name: 'LangApp',
+    app: { id: 'test.lang.vgen', name: 'LangApp' },
+    strings: { base: 'es' },
+    host: { web: {} },
+  }, null, 2));
+
+  let seed = 1;
+  const nextRand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const word = () => Array.from({ length: 4 + Math.floor(nextRand() * 6) }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(nextRand() * 26)]).join('');
+  const tables = {};
+  for (const lang of ['es', 'en', 'fr']) {
+    const table = {};
+    for (let i = 0; i < 150; i++) table[`line${i}`] = Array.from({ length: 8 }, word).join(' ');
+    tables[lang] = table;
+    writeFileSync(join(appDir, `strings/${lang}.json`), JSON.stringify(table, null, 1));
+  }
+  const lines = Array.from({ length: 150 }, (_, i) => `      text t("line${i}")`).join('\n');
+  writeFileSync(join(appDir, 'app.contract'), `component App\n  view\n    column\n${lines}\n`);
+
+  const cold = await runBuildQuiet(['lang-app', '--out', distCold, '--render', 'none'], { appDir, cacheDir, noCache: true, compiler });
+  expect(cold.ok, cold.error?.stack ?? cold.log).toBe(true);
+
+  const warm1 = await runBuildQuiet(['lang-app', '--out', distWarm1, '--render', 'none'], { appDir, cacheDir, compiler });
+  expect(warm1.ok, warm1.error?.stack ?? warm1.log).toBe(true);
+  const warm2 = await runBuildQuiet(['lang-app', '--out', distWarm2, '--render', 'none'], { appDir, cacheDir, compiler });
+  expect(warm2.ok, warm2.error?.stack ?? warm2.log).toBe(true);
+
+  expectSameOutput(distWarm1, distCold, 'split-languages warm1 vs no-cache');
+  expectSameOutput(distWarm2, distCold, 'split-languages warm2 vs no-cache');
+
+  const routes = JSON.parse(readFileSync(join(distWarm2, 'routes.json'), 'utf8'));
+  expect(routes.files['strings-en.json']).toMatch(/^strings-en-[A-Za-z0-9_-]{8}\.json$/);
+  expect(routes.files['strings-fr.json']).toMatch(/^strings-fr-[A-Za-z0-9_-]{8}\.json$/);
+  expect(existsSync(join(distWarm2, routes.files['strings-en.json']))).toBe(true);
+  expect(existsSync(join(distWarm2, routes.files['strings-fr.json']))).toBe(true);
+  const html = readFileSync(join(distWarm2, 'index.html'), 'utf8');
+  expect(html).toContain('languageDeadline');
+  expect(html).toContain(routes.files['strings-en.json']);
+  expect(html).toContain(routes.files['strings-fr.json']);
+
+  // Editing a split translation invalidates the cache and emits a new content-hashed table.
+  tables.fr.line0 = 'bonjour monde mis a jour';
+  writeFileSync(join(appDir, 'strings/fr.json'), JSON.stringify(tables.fr, null, 1));
+  const edited = await runBuildQuiet(['lang-app', '--out', distEdited, '--render', 'none'], { appDir, cacheDir, compiler });
+  expect(edited.ok, edited.error?.stack ?? edited.log).toBe(true);
+  const editedRoutes = JSON.parse(readFileSync(join(distEdited, 'routes.json'), 'utf8'));
+  expect(editedRoutes.files['strings-fr.json']).not.toBe(routes.files['strings-fr.json']);
+  expect(readFileSync(join(distEdited, editedRoutes.files['strings-fr.json']), 'utf8')).toContain('bonjour monde mis a jour');
+
+  // Production build gates agent mode out of the language head while still bundling from virtual .gen.
+  const prod = await runBuildQuiet(['lang-app', '--out', distProd, '--render', 'none', '--production'], { appDir, cacheDir, compiler });
+  expect(prod.ok, prod.error?.stack ?? prod.log).toBe(true);
+  const prodHead = readFileSync(join(distProd, 'index.html'), 'utf8').split('<script>').slice(1).map(s => s.split('</script>')[0]).find(s => s.includes('languageDeadline'));
+  expect(prodHead).toBeDefined();
+  expect(/\.get\((['"`])agent\1\)/.test(prodHead)).toBe(false);
+}, 120_000);

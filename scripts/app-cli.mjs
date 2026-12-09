@@ -214,7 +214,11 @@ export function webBuildFailure(stderr) {
   // refusals of package code (js/bake/src/typescript.mjs `capturedSources`).
   const packageRefusal = (l) => / (?:requires peer|imports Node's built-in|uses the DOM's|uses Node's|loads a module by a computed name|loads code from a string|uses the page's)|, (?:which is not installed|a native addon|which the checked capture did not resolve)|: not an npm package name and version| must be a constant the build reads without running|^(?:Error: )?(?:package declarations: )?two copies of |^(?:Error: )?package (?:declarations exceed|code exceeds) 64 MiB/.test(l);
   const marker = /^(error|[A-Z]\w*Error|E[A-Z]+)\b:?/;
-  const kept = (l) => failed.said.has(l) || marker.test(l.trim()) || /\): error TS\d+:|^(?:Error: )?(?:tsconfig: |module outside captured app: |source links are not captured: )|^note: /.test(l) || ambientDiagnostic(l) || compilerError(l) || packageRefusal(l) || /\bunoptimized$|\bnot on PATH\b|import\.meta\.env/.test(l);
+  // Rolldown's diagnostics under its `Build failed with N errors:` (`[UNRESOLVED_IMPORT] Could not resolve …` or
+  // `[plugin <name>]` followed by its thrown error), coloured even when piped; keep each headline, not the excerpt.
+  const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g, plain = (l) => l.replace(ansi, '');
+  const bundlerError = (l) => /^\[(?:[A-Z][A-Z0-9_]*\] \S|plugin [^\]]+\])/.test(plain(l).trimStart());
+  const kept = (l) => failed.said.has(l) || marker.test(l.trim()) || bundlerError(l) || /\): error TS\d+:|^(?:Error: )?(?:tsconfig: |module outside captured app: |source links are not captured: )|^note: /.test(l) || ambientDiagnostic(l) || compilerError(l) || packageRefusal(l) || /\bunoptimized$|\bnot on PATH\b|import\.meta\.env/.test(l);
   const message = [];
   let last = -1; // the last line taken
   for (let i = 0; i < lines.length; i++) {
@@ -224,8 +228,13 @@ export function webBuildFailure(stderr) {
     // its launch failed in: the lines since the last one taken are that error, so a form no pattern here knows is
     // still said (LLP 1156.006.000 D16). Bun's trace stays out.
     if (/^error: .*failed the type check\b/.test(lines[i])) message.push(...lines.slice(last + 1, i).filter((l) => l.trim() && !/^\s+at |^Bun v\d/.test(l)).slice(-40));
-    message.push(lines[i]);
+    message.push(bundlerError(lines[i]) ? plain(lines[i]) : lines[i]);
     last = i;
+    if (/^\[plugin [^\]]+\]/.test(plain(lines[i]).trimStart()) && lines[i + 1]?.trim() && !/^\s+at |^Bun v\d/.test(lines[i + 1])) {
+      message.push(plain(lines[++i]));
+      last = i;
+      continue;
+    }
     // Its excerpt (contract/cli/src/excerpt.rs): the source line, then the caret under it.
     if (compilerError(lines[i])) {
       if (/^ \d+ \| /.test(lines[i + 1] ?? '')) message.push(...lines.slice(i + 1, i + 3)), i += 2, last = i;

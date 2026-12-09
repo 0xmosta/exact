@@ -6,6 +6,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompiler } from './module.mjs';
 import { contentNames, deferredChunks, languageHead, reachableChunks, safeInlineScript } from './content-names.mjs';
+import { createVirtualGen } from './build-cache.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { chromium } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
@@ -111,6 +112,32 @@ need('chrome', chromium().unavailable)('an --inline build neutralizes HTML scrip
     rmSync(dir, { recursive: true, force: true });
   }
 }, 180_000);
+
+// A build stages the runtime in memory (build-cache.mjs `createVirtualGen`) and writes only a few of its modules to
+// `gen`; the language head bundles `language-assets.js`, whose imports (`strings.js`, `mount.js`, `fetch-table.js`)
+// live only in that virtual stage, so it resolves them through the stage's plugin (#3898, #3899).
+test('the language head bundles modules the build staged only in memory', async () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-language-head-')));
+  try {
+    const gen = resolve(dir, 'gen');
+    mkdirSync(gen, { recursive: true });
+    writeFileSync(
+      resolve(gen, 'language-assets.js'),
+      "import { staged } from './strings.js';\nimport { adopt } from './mount.js';\nimport { load } from './fetch-table.js';\nexport function languageHead(n, s, e) { globalThis.__lh = [staged, adopt, load, n, s, e]; }\n",
+    );
+    const vgen = createVirtualGen(dir, dir, gen, false);
+    vgen.write('strings.js', "export const staged = 'from-memory-strings';\n");
+    vgen.write('mount.js', "export const adopt = 'from-memory-mount';\n");
+    vgen.write('fetch-table.js', "export const load = 'from-memory-fetch';\n");
+    for (const file of ['strings.js', 'mount.js', 'fetch-table.js']) expect(existsSync(resolve(gen, file))).toBe(false);
+    const script = await languageHead(gen, [['es', null], ['en', 'strings-en-12345678.json']], 'lang', 'app.js', [vgen.plugin()]);
+    expect(script).toContain('from-memory-strings');
+    expect(script).toContain('from-memory-mount');
+    expect(script).toContain('from-memory-fetch');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('internal Rolldown host bundles and ambient checks ignore ancestor tsconfig.json (#2251)', async () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');

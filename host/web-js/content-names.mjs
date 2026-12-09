@@ -392,11 +392,12 @@ export function splitLanguages(plan, files, out) {
 
 /** The shell and both renderers carry this script among their CSP-hashed head entries. It is bundled from `gen`'s
  * modules, which a release has gated by then (build.mjs), so a release's head keeps no read of a drive's `locale`
- * (language-assets.js `hostLanguage`; LLP 1069.007 D2). */
-export async function languageHead(gen, names, storage, entry) {
+ * (language-assets.js `hostLanguage`; LLP 1069.007 D2). `build.mjs` stages most of those modules in memory
+ * (`build-cache.mjs` `createVirtualGen`), so it passes that stage's plugin in `plugins` for the bundle to read them. */
+export async function languageHead(gen, names, storage, entry, plugins = []) {
   const input = resolve(gen, 'language-head.js');
   writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${JSON.stringify('./' + entry)});`);
-  const build = await rolldown({ input, tsconfig: false, treeshake: { moduleSideEffects: false } });
+  const build = await rolldown({ input, plugins, tsconfig: false, treeshake: { moduleSideEffects: false } });
   try {
     const {output} = await build.generate({format: 'iife', minify: true, codeSplitting: false});
     return `<script>${output[0].code.trim()}</script>\n`;
