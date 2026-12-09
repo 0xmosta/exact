@@ -403,7 +403,7 @@ const REMADE = new Set(['apple-extension-module-cache', 'apple-modules', 'apple-
   'bake-input-hashes.json', 'bake-inputs', 'bake-metadata', 'dev-gpu', 'exact-filesystem-tool', 'metal-kept', 'module-dev',
   'native-reuse', 'native-runs', 'proof-web', 'proof-web-inputs.json', 'push-tools', 'rust-bake', 'rust-dev', 'rust-modules',
   'rust-sign', 'web-bakes', 'web-dist', 'web-dist-resident', 'web-dist-stages', 'web-js-gpu', 'web-js-modules', 'web-loops',
-  'web-opt', 'web-runs']);
+  'web-opt', 'web-reuse', 'web-runs']);
 const CARGO_CONTENTS = new Set([...OBSOLETE, 'build', 'examples', 'incremental']);
 const RECORDS = new Set(['traces', 'web-receipts', 'native-receipts']);
 // bakeOutput and appleArtifacts put the trust below these components. A Mac's assembled

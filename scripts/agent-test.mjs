@@ -13,18 +13,14 @@ import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import {
-  compareBox,
-  compareLayoutMeasures,
-  measureLayoutBox,
-  samplePoints,
-  unopenedHint,
-} from './agent-compare.mjs';
+import { compareBox, compareLayoutMeasures, measureLayoutBox, samplePoints, unopenedHint } from './agent-compare.mjs';
 export { unopenedHint } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView, webPort } from './agent-launch.mjs';
+import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
+import { createWebTestPool } from './agent-web-pool.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
 import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
@@ -704,7 +700,7 @@ export function faultGrants({ host, url, webDist, env = process.env } = {}) {
   return dist ? fetchOrigins(resolve(dist)) : [];
 }
 
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
@@ -767,22 +763,24 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const active = backendFetchPrefixes(activeTests, faultOrigins, faultOpts), earlyNoteFor = createEarlyFetchNote(authored.tests, { activeIndices: new Set(activeTests.map(t => t.index)), resolvePrefix: p => resolveFaultPrefix(p, faultOrigins, () => {}, faultOpts) });
   const reseeded = active.filter(t => t.steps.some(s => s.op === 'fresh')).length;
   if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
-  const id = selected.id, chrome = host === 'web' && (browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome') === 'chrome';
+  const id = selected.id, browserName = browser ?? launched.EXACT_WEB_BROWSER ?? 'chrome', chrome = host === 'web' && browserName === 'chrome';
   const base = isDevice ? null : chrome ? driveStore(selected, storage, env).base : host === 'web' ? null : storeBase(id, host, launched, launched.HOME || homedir(), (host === 'macos' || host === 'mac') && macSandboxed(scopedSelected, launched), host === 'macos' || host === 'mac' ? macAppGroup(scopedSelected, launched) : null);
-  // A run's own names where the driver can remove them; a simulator's (one drive at a time: a launch ends the
-  // last) reuse one store a test, emptied at launch, so they cannot pile up in its app container.
-  // Android's stores are on the device, out of the driver's reach, but a run's names stay its own there too (LLP 1107).
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
   const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
   const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
+  const fixedPort = host === 'web' ? webPort(port, launched) : null;
+  const hasSharedServer = Boolean(server) || active.some((t) => t.steps.some((st) => ['request', 'authorize', 'signed-in'].includes(st.op) || st.steps?.some((inner) => ['request', 'authorize', 'signed-in'].includes(inner.op))));
+  const effectiveWorkers = resolveTestWorkers({ host, browser: browserName, jobs, workers, env: launched, activeCount: active.length, running, hasSharedServer, sharedCount: shared.length, reseeded, fixedPort, elsewhere, atStep, atEnd, replayShots, replayLaunch });
+  const usePool = canUseWebPool({ host, browser: browserName, elsewhere, atStep, atEnd, env: launched });
+  const ownedPool = usePool && !webPool ? createWebTestPool({ app, webDist, plan, env, port: fixedPort }) : null;
+  const activePool = usePool ? (webPool ?? ownedPool) : null;
   let done = false;
   const timing = launched.EXACT_AGENT_TIMING;
-  for (const t of tests) {
+  const runOne = async (t) => {
     const n = t.index;
-    if (done) break;
     const unrun = unlaunched(t);
-    if (unrun) { landed(unrun); continue; }
+    if (unrun) return unrun;
     const failures = [], expectedRefusals = [], index = n;
     const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
@@ -830,13 +828,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     facts.substitutes = substitutes;
     delete facts.restoreSubstitutes;
     // A size the carrier cannot give: run at another, the test would fail on what that size was to show.
-    if (apk && facts.size) { landed({ name: t.name, index: n, failures: [], notes, skipped: `size ${facts.size.join('x')}: the APK runs at the phone's size; --headless takes it` }); continue; }
+    if (apk && facts.size) return { name: t.name, index: n, failures: [], notes, skipped: `size ${facts.size.join('x')}: the APK runs at the phone's size; --headless takes it` };
     // A zone or locale the driver refuses fails this test at its line, not the run. `epoch now` is read here, once
     // a test, so a `reload` relaunches from the same date on every host. `facts.epoch` is the date at the clock's zero
     // of the launch now running: a `reload` moves it on by the virtual time that launch reached (LLP 1116.009 D1).
     try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
-      landed({ name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] };
     }
     for (const [i, origin] of shared.entries()) {
       const warning = backendClockNote(facts.epoch, clocks[i], origin);
@@ -845,13 +842,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     try {
       await running?.beforeTest();
     } catch (e) {
-      landed({ name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes };
     }
     // `fresh`: the backend emptied (and seeded) before the app opens; a refusal fails this test at its line.
     if (reset) try { await resetBackends(backends, freshRows(file, reset.seed), 10000, selected); } catch (e) {
-      landed({ name: t.name, index: n, failures: [`${t.name}: line ${reset.line}: ${e.message}`], notes });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: line ${reset.line}: ${e.message}`], notes };
     }
     if (sessions.length || secrets.length) {
       try {
@@ -864,8 +859,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           for (const st of sessions) stored.push(['#oauth.' + st.key, await signedInSession(server, st.key, st.account)]);
         }
       } catch (e) {
-        landed({ name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes });
-        continue;
+        return { name: t.name, index: n, failures: [`${t.name}: ${e.message}`], notes };
       }
     }
     if (stored.length) {
@@ -882,14 +876,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from
     const reached = async () => { const { clock } = await s.op({ op: 'tags' }).catch(() => ({})); return facts.epoch + Math.floor(Number.isFinite(clock) ? clock : s.now); };
-    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
+    const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, webPool: activePool, device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
     let s;
     try { s = await launch(fresh); } catch (e) {
       if ((!running && !e.retrySimulator) || e.missingBuild) throw e; // no build: the next test would say the same
       let why = e.message;
       try { running?.check(); } catch (dead) { why = dead.message; }
-      landed({ name: t.name, index: n, failures: [`${t.name}: ${why}`], notes });
-      continue;
+      return { name: t.name, index: n, failures: [`${t.name}: ${why}`], notes };
     }
     const prefer = async (st) => {
       const name = st.name.toLowerCase().replace(/[^a-z]/g, '').replace(/^prefers?/, '');
@@ -1447,9 +1440,14 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
-    landed({ name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) });
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
+    return { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+  };
+  try {
+    await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });
+  } finally {
+    await ownedPool?.close();
   }
   return outcome();
 }

@@ -171,8 +171,8 @@ Ports    one HTTP port, on 127.0.0.1 (--lan: every interface). Runs in the foreg
     common: ['test [web|ios|rust] [<file>…] [--size <w>x<h>] [--sim <name>]'],
     flags: DRIVE.filter(naming(['--size', '--sim'], true)),
     more: [
-      ['--test <file> · --only <pattern>', 'a test file, as a bare path or glob is · run only tests whose name contains this substring'],
-      ['--storage <name>', 'the base of each test\'s own store name (default test)'],
+      ['--test <file> · --only <pattern> · --jobs <n> · --workers <n>', 'a test file, as a bare path or glob is · run only tests whose name contains this substring · parallel web workers (default min(CPUs, 4); or EXACT_TEST_JOBS)'],
+      ['--storage <name> · --no-cache', 'the base of each test\'s own store name (default test) · rebuild web app instead of reusing a fresh build (or EXACT_NO_CACHE=1)'],
       ...DRIVE.filter(naming(['--storage', '--size', '--sim', ...TEST_IGNORES.map(name)], false)),
     ],
     internal: [...TEST_IGNORES, ...DRIVE_INTERNAL],
@@ -201,7 +201,7 @@ Ports    --port <n> or EXACT_PORT chooses the page’s port; otherwise web: head
       '  each op one quoted argument: "tap <target>" "type <target> <text>" "clock data|settle|+<ms>" "state [<name>]" tree "check [both]" "screenshot <png>" "resize <w>x<h>" "prefer <feature> <value>" back'],
     flags: DRIVE.filter(naming(DRIVE_FIRST, true)),
     more: DRIVE.filter(naming(DRIVE_FIRST, false)),
-    internal: ['--test <file>', '--only <pattern>', ...DRIVE_INTERNAL],
+    internal: ['--test <file>', '--only <pattern>', '--jobs <n>', '--workers <n>', '--no-cache', ...DRIVE_INTERNAL],
     body: `Gallery: ios|macos widget|activity <entry> tree|state|screenshot|clock
   tree [<target>|--ax] · logs · layout|perf [<target>] · resize <w>x<h> · rotate <orientation> (iOS simulator) · close · back
   state [<name>] [--full]  a state, resource or field, dotted: groceries.0.done; >8 KB: sizes

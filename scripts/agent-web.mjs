@@ -121,8 +121,20 @@ export function storedScript(env, origin) {
 }
 
 export const openWeb = async options => {
-  const { browser, reuse, url, facts, mediaClock = 'wall', lineHeight = null } = options,
+  const { browser, reuse, url, facts, mediaClock = 'wall', lineHeight = null, webPool } = options,
     selected = resolveApp(options.app);
+  if (webPool && browser === 'chrome' && !reuse && (!url || url.startsWith('/'))) {
+    return webPool.openTarget({
+      size: options.size ?? VIEWPORT,
+      facts,
+      storage: options.storage,
+      env: options.env,
+      location: url?.startsWith('/') ? url : null,
+      world: options.world,
+      mediaClock,
+      lineHeight,
+    });
+  }
   if (!url || url.startsWith('/'))
     await (
       await import('./agent-test.mjs')
@@ -405,7 +417,8 @@ async function openWebUnlocked({
       r();
     });
   });
-  const close = async () => {
+  let browserClosed;
+  const close = () => browserClosed ??= (async () => {
     try {
       if (process.platform === 'win32') await closeWindowsBrowser(child, cdp, exited, profile);
       else {
@@ -422,7 +435,7 @@ async function openWebUnlocked({
     if (!kept) await removeBrowserProfile(profile);
     if (planBuild) rmSync(planBuild, { recursive: true, force: true });
     release();
-  };
+  })();
   try {
     // A Chrome that dies at launch says why only on its stderr; the pipe just closes.
     const { targetInfos } = await cdp.send('Target.getTargets').catch(async error => {
@@ -436,6 +449,79 @@ async function openWebUnlocked({
     const target =
       targetInfos.find(t => t.type === 'page') ?? (await cdp.send('Target.createTarget', { url: 'about:blank' }));
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+    return await attachWebTarget({
+      cdp,
+      sessionId,
+      close,
+      hostLines,
+      port,
+      served,
+      dist,
+      js,
+      plan,
+      world,
+      pageURL,
+      location,
+      size,
+      scale,
+      facts,
+      storage,
+      env,
+      mediaClock,
+      lineHeight,
+      isGone: () => gone,
+    });
+  } catch (e) {
+    try {
+      await close();
+    } catch (failure) {
+      retainCleanupError(e, failure);
+    }
+    throw e;
+  }
+}
+
+/** Attach an Exact agent carrier to an existing CDP target session (owned browser or shared BrowserContext pool). */
+export async function attachWebTarget({
+  cdp,
+  sessionId,
+  close: closeTarget,
+  hostLines,
+  port,
+  served,
+  dist,
+  js,
+  plan,
+  world,
+  pageURL,
+  location,
+  size,
+  scale,
+  facts,
+  storage,
+  env,
+  mediaClock = 'wall',
+  lineHeight = null,
+  isGone = () => null,
+}) {
+  size = [...size];
+  const listeners = [];
+  const listen = fn => {
+    listeners.push(fn);
+    cdp.listeners.push(fn);
+  };
+  const detachListeners = () => {
+    for (const fn of listeners.splice(0)) {
+      const i = cdp.listeners.indexOf(fn);
+      if (i >= 0) cdp.listeners.splice(i, 1);
+    }
+  };
+  let closed;
+  const close = () => closed ??= (async () => {
+    detachListeners();
+    await closeTarget();
+  })();
+  try {
     const heldKeys = new Map();
     let documentLoader = null;
     const call = async (method, params, timeoutMs) => {
@@ -446,7 +532,7 @@ async function openWebUnlocked({
       }
       return reply;
     };
-    cdp.listeners.push(msg => {
+    listen(msg => {
       if (msg.sessionId !== sessionId) return;
       if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId)
         documentLoader = msg.params.frame.loaderId;
@@ -530,7 +616,7 @@ async function openWebUnlocked({
     const seedScript = stored && await call('Page.addScriptToEvaluateOnNewDocument', { source: stored });
     let faultScript, faultHeader = '';
     const { frameTree } = await call('Page.getFrameTree');
-    cdp.listeners.push(msg => {
+    listen(msg => {
       if (msg.sessionId !== sessionId || msg.method !== 'Fetch.requestPaused') return;
       const { requestId, request, frameId } = msg.params, url = new URL(request.url);
       const carried = faultHeader && frameId === frameTree.frame.id && url.origin === page.origin
@@ -603,6 +689,7 @@ async function openWebUnlocked({
     let contact = null;
     let dragged = null; // a file drag `tap … dragenter` holds over the page: its point and its DragData
     const rawAsk = async req => {
+      const gone = isGone();
       if (gone)
         throw new Error(`the build this drive booted (generation ${gone}) is no longer kept: run the drive again`);
       // The existing resize input uses Chrome's real viewport and resize event.

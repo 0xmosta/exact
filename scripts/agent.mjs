@@ -91,6 +91,9 @@ import { checkOp } from './agent-check.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
 import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, resolveNativeFaultOrigins, faultRequest, testScope } from './agent-test.mjs';
+import { canUseWebPool, createSlotGate, requestedTestWorkers } from './agent-test-pool.mjs';
+import { createWebTestPool } from './agent-web-pool.mjs';
+import { webPort } from './agent-launch.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
@@ -218,78 +221,165 @@ export async function main(argv, injected = {}) {
       throw new Error(
         `--touch ${flags.touch} is not taken with --test: a test's \`drag\` is a real gesture by itself on iOS; --touch platform makes every tap one too (LLP 1080.000)`,
       );
+    const requested = requestedTestWorkers({ jobs: flags.jobs, workers: flags.workers });
+    const testFiles = flags.tests?.length ? flags.tests : [flags.test];
     // Each test's line as it ends, and, while one runs past HEARTBEAT_MS, where it is every HEARTBEAT_MS: a run of
     // long tests (a few hundred drags) said nothing after the server's line until the last test ended.
-    const said = new Set(),
-      report = (t) => {
-        said.add(t);
-        const as = t.platform && t.platform !== testScope(host) ? ` (as ${t.platform} on ${host})` : '';
-        console.log(`test "${t.name}": ${t.skipped ? `skipped on ${host} (${t.skipped})` : t.failures.length ? 'FAIL' : 'ok'}${as}`);
-        for (const f of t.failures) console.error('  ' + f);
-        for (const n of t.notes ?? []) console.error(`  note: ${n}`);
-      };
-    let at = null;
-    const atLine = (step) => { at = at?.index === step.index ? { ...at, ...step } : { ...step, since: Date.now() }; };
+    const report = (t) => {
+      const as = t.platform && t.platform !== testScope(host) ? ` (as ${t.platform} on ${host})` : '';
+      console.log(`test "${t.name}": ${t.skipped ? `skipped on ${host} (${t.skipped})` : t.failures.length ? 'FAIL' : 'ok'}${as}`);
+      for (const f of t.failures) console.error('  ' + f);
+      for (const n of t.notes ?? []) console.error(`  note: ${n}`);
+    };
+    const active = new Map();
+    const recordLine = (scope, step) => {
+      const key = `${scope}:${step.index ?? step.name}`;
+      const prior = active.get(key);
+      active.set(key, prior ? { ...prior, ...step } : { ...step, since: Date.now() });
+    };
+    const clearLine = (scope, t) => {
+      if (t.index !== undefined && active.delete(`${scope}:${t.index}`)) return;
+      for (const [k, v] of active) if (k.startsWith(`${scope}:`) && v.name === t.name) active.delete(k);
+    };
     const every = injected.heartbeatMs ?? HEARTBEAT_MS,
       beat = setInterval(() => {
-        if (at && Date.now() - at.since >= every) console.error(heartbeat(at, Date.now()));
+        const now = Date.now();
+        let oldest = null;
+        for (const entry of active.values()) {
+          if (now - entry.since >= every && (!oldest || entry.since < oldest.since)) oldest = entry;
+        }
+        if (oldest) console.error(heartbeat(oldest, now));
       }, every);
     beat.unref?.();
-    const { serverEntry, withAppServer } = await import('./app-server.mjs'), dir = resolveApp(flags.app).dir;
+    const { requestServer, serverEntry, withAppServer } = await import('./app-server.mjs'), dir = resolveApp(flags.app).dir;
     const entry = elsewhere && serverEntry(dir)?.entry;
     if (entry) console.error(`test: the page at ${flags.url} uses the API its build named; ${entry} is not started, and the tests share the data of whatever answers there`);
     return (elsewhere ? (_dir, run) => run(null) : withAppServer)(
       dir,
       async (running, appServerUrl) => {
-        const r = await (injected.runTests ?? runTests)({
-          onMissingCompiler: error => { throw error; },
-          atLine,
-          atResult: (t) => { at = null; report(t); },
-          host,
-          running,
-          appServerUrl,
-          browser,
-          file: flags.test,
-          only: flags.only,
-          plan: flags.plan,
-          app: flags.app,
-          size: flags.size,
-          device: flags.device,
-          phone: flags.phone,
-          reader: flags.reader,
-          url: flags.url,
-          seed: flags.seed,
-          locale: flags.locale,
-          formatLocale: flags.formatLocale,
-          timeZone: flags.timeZone,
-          epoch: flags.epoch,
-          failFetch: flags.failFetch,
-          storage: flags.storage,
-          touch: flags.touch,
-          chrome: flags.chrome,
-          scale: flags.scale,
-          port: flags.port,
-        }).finally(() => clearInterval(beat));
-        for (const t of r.results) if (!said.has(t)) report(t);
-        console.log(`${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ''}`);
-        // The run, against the build it used (LLP 1146 D2: `bun scripts/evidence.mjs`).
-        (await import('./evidence.mjs')).recordRun(flags.app, {
-          host,
-          what: `test ${relative(process.cwd(), resolve(flags.test)).startsWith('..') ? resolve(flags.test) : relative(process.cwd(), resolve(flags.test))}`,
-          result: {
-            tests: true,
-            passed: r.passed,
-            failed: r.failed,
-            skipped: r.skipped ?? 0,
-            failing: r.results.filter(t => t.failures.length).map(t => t.name),
-          },
-          timing: process.env.EXACT_AGENT_TIMING ?? 'agent',
-          touch: flags.touch,
-          device: flags.device || flags.phone,
-          sim: flags.sim,
-          webDist: flags.webDist,
-        });
-        return r.failed ? 1 : 0;
+        const browserName = browser ?? 'chrome';
+        const fixedPort = host === 'web' ? webPort(flags.port) : null;
+        const sharedServer = !elsewhere && Boolean(requestServer(dir).url);
+        const sharedPool = !injected.runTests && testFiles.length > 1 && canUseWebPool({ host, browser: browserName, elsewhere })
+          ? createWebTestPool({ app: flags.app, webDist: flags.webDist, plan: flags.plan, port: fixedPort })
+          : null;
+        const parallelFiles = testFiles.length > 1 && host === 'web' && !elsewhere && !running && !sharedServer && browserName === 'chrome' && fixedPort == null && requested > 1;
+        const gate = parallelFiles ? createSlotGate(requested) : null;
+        const recordEvidence = async (file, r) => {
+          (await import('./evidence.mjs')).recordRun(flags.app, {
+            host,
+            what: `test ${relative(process.cwd(), resolve(file)).startsWith('..') ? resolve(file) : relative(process.cwd(), resolve(file))}`,
+            result: {
+              tests: true,
+              passed: r.passed,
+              failed: r.failed,
+              skipped: r.skipped ?? 0,
+              failing: r.results.filter(t => t.failures.length).map(t => t.name),
+            },
+            timing: process.env.EXACT_AGENT_TIMING ?? 'agent',
+            touch: flags.touch,
+            device: flags.device || flags.phone,
+            sim: flags.sim,
+            webDist: flags.webDist,
+          });
+        };
+        const runFile = async (file, fileIndex, live) => {
+          const said = new Set();
+          const r = await (injected.runTests ?? runTests)({
+            onMissingCompiler: error => { throw error; },
+            atLine: (step) => recordLine(fileIndex, step),
+            atResult: (t) => {
+              clearLine(fileIndex, t);
+              if (live && !flags.json) { said.add(t); report(t); }
+            },
+            host,
+            running,
+            appServerUrl,
+            browser,
+            file,
+            only: flags.only,
+            plan: flags.plan,
+            app: flags.app,
+            size: flags.size,
+            device: flags.device,
+            phone: flags.phone,
+            reader: flags.reader,
+            url: flags.url,
+            seed: flags.seed,
+            locale: flags.locale,
+            formatLocale: flags.formatLocale,
+            timeZone: flags.timeZone,
+            epoch: flags.epoch,
+            failFetch: flags.failFetch,
+            storage: flags.storage,
+            touch: flags.touch,
+            chrome: flags.chrome,
+            scale: flags.scale,
+            port: flags.port,
+            jobs: flags.jobs,
+            workers: flags.workers,
+            webPool: sharedPool,
+            gate,
+          });
+          return { r, said };
+        };
+        const emitFile = async (file, { r, said, error }) => {
+          const label = relative(process.cwd(), file);
+          if (error) {
+            if (flags.json) console.log(JSON.stringify({ file: label, error: error.message }));
+            else {
+              if (testFiles.length > 1) console.log(`# ${label}`);
+              console.error(error.message);
+            }
+            return 1;
+          }
+          if (flags.json) {
+            const payload = { ...(testFiles.length > 1 ? { file: label } : {}), passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, results: r.results };
+            console.log(JSON.stringify(payload));
+          } else {
+            for (const t of r.results) if (!said.has(t)) report(t);
+            console.log(`${r.passed} passed, ${r.failed} failed${r.skipped ? `, ${r.skipped} skipped` : ''}`);
+          }
+          await recordEvidence(file, r);
+          return r.failed ? 1 : 0;
+        };
+        try {
+          if (testFiles.length === 1) {
+            const out = await runFile(testFiles[0], 0, true);
+            return await emitFile(testFiles[0], out);
+          }
+          if (!parallelFiles) {
+            let exit = 0;
+            for (let i = 0; i < testFiles.length; i++) {
+              const file = testFiles[i];
+              if (!flags.json) console.log(`# ${relative(process.cwd(), file)}`);
+              let out;
+              try { out = await runFile(file, i, true); }
+              catch (error) { out = { error }; }
+              exit = (await emitFile(file, out)) || exit;
+            }
+            return exit;
+          }
+          const completed = new Array(testFiles.length);
+          let nextEmit = 0, exit = 0, flushing = Promise.resolve();
+          const flush = () => (flushing = flushing.then(async () => {
+            while (nextEmit < testFiles.length && completed[nextEmit] !== undefined) {
+              const i = nextEmit++, file = testFiles[i], out = completed[i];
+              if (!flags.json && !out.error) console.log(`# ${relative(process.cwd(), file)}`);
+              exit = (await emitFile(file, out)) || exit;
+            }
+          }));
+          await Promise.all(testFiles.map(async (file, i) => {
+            try { completed[i] = await runFile(file, i, false); }
+            catch (error) { completed[i] = { error }; }
+            await flush();
+          }));
+          await flush();
+          return exit;
+        } finally {
+          clearInterval(beat);
+          await sharedPool?.close();
+        }
       },
       { verb: 'test', optional: true },
     );

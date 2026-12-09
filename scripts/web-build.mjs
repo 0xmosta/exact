@@ -254,7 +254,19 @@ export function privateWebBuild(app, kind) {
   mkdirSync(root, { recursive: true });
   const directory = mkdtempSync(resolve(root, `${kind}-`));
   const dist = resolve(directory, 'dist');
-  return { dist, env: { EXACT_WEB_DIST: dist, EXACT_BAKE_OUTPUT: resolve(directory, 'bake'), EXACT_WEB_TYPES: 'private' }, close: () => rmSync(directory, { recursive: true, force: true }) };
+  return {
+    dist,
+    env: { EXACT_WEB_DIST: dist, EXACT_BAKE_OUTPUT: resolve(directory, 'bake'), EXACT_WEB_TYPES: 'private' },
+    async seed(options) {
+      const { seedWebBuild } = await import('./web-build-reuse.mjs');
+      return seedWebBuild(app, dist, options);
+    },
+    async publish(warnings = [], options) {
+      const { publishWebBuild } = await import('./web-build-reuse.mjs');
+      return publishWebBuild(app, dist, warnings, options);
+    },
+    close: () => rmSync(directory, { recursive: true, force: true }),
+  };
 }
 
 export function privateNativeBuild(app, kind) {
@@ -502,14 +514,24 @@ export function recordLinkedSources(app, out, generated, began) {
   return digest(bytes);
 }
 
-/** A copied site can recover its local inputs by rebuilding once beside its source checkout. */
-export function linkedSourcesChanged(app, out, expected) {
+/** Read the raw linked-sources receipt bytes recorded for `out`, or null if absent. */
+export function readLinkedSourcesReceipt(app, out) {
+  try { return readFileSync(linkedReceipt(app, out)); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+/** Check linked-sources receipt bytes directly against `expected` without requiring `out`'s parent dir to still exist. */
+export function linkedSourcesBytesChanged(bytes, expected) {
   if (!expected) return false;
-  const path = linkedReceipt(app, out);
-  let bytes;
-  try { bytes = readFileSync(path); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
-  if (digest(bytes) !== expected) return true;
+  if (!bytes || digest(bytes) !== expected) return true;
   const { sources, lookups } = JSON.parse(bytes);
   return changedContractReads(sources).length > 0 ||
     Object.entries(lookups).some(([file, was]) => JSON.stringify(lookup(file, sources)) !== JSON.stringify(was));
+}
+
+/** A copied site can recover its local inputs by rebuilding once beside its source checkout. */
+export function linkedSourcesChanged(app, out, expected) {
+  if (!expected) return false;
+  const bytes = readLinkedSourcesReceipt(app, out);
+  return linkedSourcesBytesChanged(bytes, expected);
 }

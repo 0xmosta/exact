@@ -625,7 +625,10 @@ export function parseFlags(argv) {
     }
     // A number, or what was typed, which `open` refuses by name (`--scale 1x`, a missing value).
     else if (argv[i] === '--scale') { const v = argv[++i] ?? ''; flags.scale = v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v; }
-    else if (argv[i] === '--test') flags.test = value();
+    else if (argv[i] === '--test') { const file = value(); flags.test ??= file; (flags.tests ??= []).push(file); }
+    else if (argv[i] === '--jobs') flags.jobs = value();
+    else if (argv[i] === '--workers') flags.workers = value();
+    else if (argv[i] === '--no-cache') flags.noCache = true;
     else if (argv[i] === '--session') flags.session = value();
     else if (argv[i] === '--open') (flags.open ??= []).push(resolve(value()));
     else if (argv[i] === '--url') flags.url = value();

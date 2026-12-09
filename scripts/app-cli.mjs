@@ -724,12 +724,12 @@ if (verb === 'contract') {
     if (!found.length) { console.error(`no test file matches ${named}`); return log(2); }
     tests.push(...found);
   }
-  let buildCheck;
+  let buildCheck, build;
   const checksApple = drivesNative && host !== 'windows';
   if (drivesWeb || drivesNative || verb === 'verify' && ['web', 'ios', 'windows'].includes(host)) {
     const { resolveApp } = await import(resolve(exact2, 'scripts/app.mjs'));
     const { privateWebBuild, privateNativeBuild } = await import(resolve(exact2, 'scripts/web-build.mjs'));
-    const build = (host === 'web' ? privateWebBuild : privateNativeBuild)(resolveApp(dir), verb);
+    build = (host === 'web' ? privateWebBuild : privateNativeBuild)(resolveApp(dir), verb);
     Object.assign(process.env, build.env);
     if (host !== 'web') await build.seed(host, { checkInDrive: checksApple });
     process.once('exit', code => build.close(code, buildCheck));
@@ -749,8 +749,22 @@ if (verb === 'contract') {
       process.env.EXACT_BUILD_CHECK_OUT = checked;
     }
     // A web build says every compiler warning each time; the drive says the new ones and a count (`warningLines`).
-    const built = drivesWeb ? await webBuildQuiet(spawned, [resolve(exact2, verbs['web-build'][0]), ...verbs['web-build'].slice(1)], dir)
-      : await script(['scripts/agent-build.mjs', host, '--app', name], [], [0, 2, 2]);
+    // Reuse the validated web check build when all inputs are unchanged unless `--no-cache` or `EXACT_NO_CACHE=1`.
+    let built;
+    if (drivesWeb) {
+      const noCache = process.env.EXACT_NO_CACHE === '1' || rest.includes('--no-cache');
+      const seeded = !noCache ? await build?.seed?.() : null;
+      if (seeded?.reused) {
+        for (const said of warningLines(dir, 'web', seeded.warnings ?? [])) console.error(said);
+        built = 0;
+      } else {
+        const result = await webBuildQuiet(spawned, [resolve(exact2, verbs['web-build'][0]), ...verbs['web-build'].slice(1)], dir);
+        built = result.code;
+        if (built === 0) await build?.publish?.(result.warnings);
+      }
+    } else {
+      built = await script(['scripts/agent-build.mjs', host, '--app', name], [], [0, 2, 2]);
+    }
     if (checked) {
       delete process.env.EXACT_BUILD_CHECK_OUT;
       try { process.env.EXACT_BUILD_CHECKED = buildCheck = readFileSync(checked, 'utf8'); rmSync(checked); } catch {}
@@ -798,12 +812,18 @@ if (verb === 'contract') {
     },
   } : undefined)));
   // Each file's agent owns its server, so it can restart between that file's tests.
+  // Multiple local web test files run inside one `agent.mjs` invocation so they share one browser pool.
   let failed = 0;
   const files = tests.length ? tests : (await import(resolve(exact2, 'scripts/app.mjs'))).authoredTests(dir);
+  const remoteWeb = host === 'web' && rest.some((a, i) => a === '--url' && !rest[i + 1]?.startsWith('/'));
+  if (host === 'web' && !remoteWeb && files.length > 1) {
+    const code = await script(verbs.test, [...files.flatMap(file => ['--test', file]), ...rest], 'inherit');
+    return log(stopped ? code || 128 + (constants.signals[stopped] ?? 0) : code);
+  }
   // Each file has its own agent. It tells the parent which simulator it checked before the next file starts.
   const checked = host === 'ios' && drivesNative && files.length > 1 ? new Map() : null;
   for (const file of files.length ? files : [resolve(dir, 'app.test.contract')]) {
-    if (files.length > 1) console.log(`# ${relative(process.cwd(), file)}`);
+    if (files.length > 1 && !rest.includes('--json')) console.log(`# ${relative(process.cwd(), file)}`);
     const code = await script(verbs.test, ['--test', file, ...rest], checked ? [0, 1, 2, 'ipc'] : 'inherit', checked ? {
       env: { EXACT_IOS_TEST_CHECKED: [...checked].map(entry => entry.join(':')).join(',') },
       piped: child => child.on('message', message => {
@@ -853,8 +873,9 @@ async function webBuildQuiet(spawned, args, dir) {
     }
   }, { EXACT_WARNINGS_WHOLE: '1' }); // each warning, which `warningLines` groups and lists
   await Promise.all(streams);
-  for (const said of warningLines(dir, 'web', [...new Set(warnings)])) console.error(said);
-  return code;
+  const uniqueWarnings = [...new Set(warnings)];
+  for (const said of warningLines(dir, 'web', uniqueWarnings)) console.error(said);
+  return { code, warnings: uniqueWarnings };
 }
 
 /** What the web build's wasm-bindgen CLI processes in a workspace's graph resolved for wasm32 (`cargo metadata
