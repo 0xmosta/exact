@@ -1,5 +1,5 @@
 import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType, moveDialogExitLast } from "../navigation.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType, moveDialogExitLast, syncVirtualRow, virtualRowFor } from "../navigation.js";
 import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce, pasteFiles } from '../load-once.js';
@@ -17,6 +17,8 @@ export function setInputReady(ready) {
       if (authoredDisabled.has(el)) {
         el.disabled = authoredDisabled.get(el);
         authoredDisabled.delete(el);
+        const w = virtualRowFor(el);
+        if (w) syncVirtualRow(w);
       }
     }
   }

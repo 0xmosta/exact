@@ -1,8 +1,9 @@
 //! ARIA roles and the list semantics projected by the web host.
 
 use super::document::{navigable, Source};
-use super::element::tag_of;
-use exact_kernel::{NodeFacts, PropId, PropValue, ViewId, ARIA_ROLES};
+use super::element::{tab_stop, tag_of};
+use exact_kernel::{NodeFacts, PropId, PropValue, SortedMap, ViewId, ARIA_ROLES};
+use exact_plan::EventKind;
 
 /// The ARIA role an element has natively (HTML-AAM), which a page must not
 /// restate: a button's `button`, a checkbox's `checkbox`, a link's `link`, a
@@ -16,13 +17,24 @@ pub fn implicit_role<'a>(
 ) -> Option<&'static str> {
     match (element, attr("type")) {
         ("button", _) => Some("button"),
-        ("input", Some("checkbox")) => Some("checkbox"),
-        ("input", Some("radio")) => Some("radio"),
+        ("input", Some(t)) if t.eq_ignore_ascii_case("checkbox") => Some("checkbox"),
+        ("input", Some(t)) if t.eq_ignore_ascii_case("radio") => Some("radio"),
         ("a", _) if attr("href").is_some() => Some("link"),
         ("progress", _) => Some("progressbar"),
         ("select", _) if attr("multiple").is_none() => Some("combobox"),
         _ => None,
     }
+}
+
+pub(super) fn implicit_role_from_props(
+    element: &str,
+    props: &SortedMap<String, String>,
+) -> Option<&'static str> {
+    implicit_role(element, |name| match name {
+        "href" => props.get(name).map(String::as_str).filter(|h| navigable(h)),
+        "multiple" => props.get(name).map(String::as_str).filter(|&v| v == "true"),
+        _ => props.get(name).map(String::as_str),
+    })
 }
 
 fn role(node: &NodeFacts<'_>) -> Option<&'static str> {
@@ -78,7 +90,8 @@ pub(super) fn menu_for_children(node: &NodeFacts<'_>, tag: &str, menu: bool) -> 
 fn implicit_role_of(node: &NodeFacts<'_>, tag: &str) -> Option<&'static str> {
     implicit_role(tag, |name| match name {
         "type" => node.props.str(PropId::Type),
-        "href" => node.props.link(),
+        "href" => node.props.link().filter(|h| navigable(h)),
+        "multiple" => (node.props.bool(PropId::Multiple) == Some(true)).then_some(""),
         _ => None,
     })
 }
@@ -94,14 +107,52 @@ pub(super) fn menu_item(node: &NodeFacts<'_>, tag: &str, in_menu: bool) -> bool 
         && (written.is_none() || written == implicit_role_of(node, tag))
 }
 
-fn row_role(node: &NodeFacts<'_>, in_button: bool, menu: bool) -> Option<&'static str> {
+fn row_focusable(
+    node: &NodeFacts<'_>,
+    tag: &str,
+    first_root: Option<ViewId>,
+    handlers: &SortedMap<ViewId, Vec<EventKind>>,
+) -> bool {
+    if matches!(tag, "input" | "button" | "select" | "textarea") {
+        if node.props.bool(PropId::Disabled) == Some(true) {
+            return false;
+        }
+        return tag != "input"
+            || !node
+                .props
+                .str(PropId::Type)
+                .is_some_and(|t| t.eq_ignore_ascii_case("hidden"));
+    }
+    let hears = handlers.get(&node.id).map_or(&[][..], Vec::as_slice);
+    matches!(node.props.get(PropId::TabIndex), Some(PropValue::Int(_)))
+        || node.props.get(PropId::PanelHref).is_some()
+        || tab_stop(tag, first_root == Some(node.id), hears)
+}
+
+fn row_role(
+    node: &NodeFacts<'_>,
+    in_button: bool,
+    menu: bool,
+    first_root: Option<ViewId>,
+    handlers: &SortedMap<ViewId, Vec<EventKind>>,
+) -> Option<&'static str> {
     let tag = tag_of(node, in_button);
     if menu_item(node, tag, menu) {
         return Some("menuitem");
     }
-    role(node)
-        .or(implicit_role_of(node, tag))
-        .or_else(|| (tag == "article").then_some("article"))
+    let implicit = implicit_role_of(node, tag).or_else(|| (tag == "article").then_some("article"));
+    match role(node) {
+        // WAI-ARIA 1.2 §5.2.8.1: a focusable element ignores `none`/`presentation` and keeps its native role.
+        Some("none" | "presentation") => {
+            if implicit.is_some() && row_focusable(node, tag, first_root, handlers) {
+                implicit
+            } else {
+                Some("none")
+            }
+        }
+        Some(authored) => Some(authored),
+        None => implicit,
+    }
 }
 
 fn named_swipe_content<'a>(
@@ -188,8 +239,10 @@ pub(super) fn virtual_row(
     owner: &NodeFacts<'_>,
     in_menu: bool,
     in_button: bool,
+    focus: (&SortedMap<ViewId, Vec<EventKind>>, Option<ViewId>),
     attrs: &mut Vec<Attr>,
 ) -> Option<RowProjection> {
+    let (handlers, first_root) = focus;
     let owner_role = list_owner_role(owner);
     let row = src
         .children(wrapper.id)
@@ -204,7 +257,7 @@ pub(super) fn virtual_row(
     });
     let row_info = row
         .as_ref()
-        .map(|r| (r.id, row_role(r, in_button, in_menu)));
+        .map(|r| (r.id, row_role(r, in_button, in_menu, first_root, handlers)));
     let swipe_info = row.as_ref().and_then(|r| {
         let name = r
             .props
@@ -221,7 +274,13 @@ pub(super) fn virtual_row(
         )?;
         Some((
             content.id,
-            row_role(&content, content_in_button, content_menu),
+            row_role(
+                &content,
+                content_in_button,
+                content_menu,
+                first_root,
+                handlers,
+            ),
         ))
     });
     match (

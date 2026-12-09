@@ -454,7 +454,7 @@ export function Po(e, names) {
 const nativeRole = e => {
   const tag = e.localName;
   if (tag === 'button') return 'button';
-  if (tag === 'input') { const t = e.getAttribute('type'); return t === 'checkbox' || t === 'radio' ? t : null; }
+  if (tag === 'input') { const t = e.getAttribute('type')?.toLowerCase(); return t === 'checkbox' || t === 'radio' ? t : null; }
   if (LINK_HREFS && htmlAnchor(e)) return e.hasAttribute('href') ? 'link' : null;
   if (tag === 'progress') return 'progressbar';
   if (tag === 'select') return e.hasAttribute('multiple') ? null : 'combobox';
@@ -560,7 +560,7 @@ export function P(e, name, f, fallback) {
       if (name === 'disabled' && v === 'true' && document.activeElement === e && e.matches(':disabled')) e.blur();
       if (name === 'checked') e.checked = e.$checked = v === 'true';
       if (name === 'muted') e.muted = v === 'true';
-      if (name === 'multiple' && e.localName === 'select' && '$role' in e) writeRole(e, e.$role);
+      if (name === 'multiple' && e.localName === 'select' && ('$role' in e || fallback)) writeRole(e, '$role' in e ? e.$role : fallback);
     } else if (name === 'role') {
       writeRole(e, (e.$role = v));
     } else if (v == null) {
@@ -568,9 +568,11 @@ export function P(e, name, f, fallback) {
         e.removeAttribute(name);
         if (name.startsWith('data-exact-')) Paint?.facts(e);
       }
+      if (name === 'type' && e.localName === 'input' && '$role' in e) writeRole(e, e.$role);
     } else if (e.getAttribute(name) !== v) {
       e.setAttribute(name, v);
       if (name.startsWith('data-exact-')) Paint?.facts(e);
+      if (name === 'type' && e.localName === 'input' && '$role' in e) writeRole(e, e.$role);
     }
     if (LISTS && name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
     Hooks.virtualRowChanged?.(e, name);

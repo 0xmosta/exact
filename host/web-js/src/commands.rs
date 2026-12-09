@@ -71,6 +71,37 @@ pub(crate) fn link_role(plan: &Plan, node: &exact_plan::NodesRow, parts: &Parts)
         && said(PropId::ReorderFor).next().is_none()
 }
 
+/// Literal native role stripped from static attributes that must be restored
+/// whenever a bound attribute (`href` on `<a>`, `multiple` on `<select>`) removes
+/// the element's native role at runtime.
+pub(crate) fn role_fallback(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    parts: &Parts,
+    prop: PropId,
+) -> Option<&'static str> {
+    if prop == PropId::Href && link_role(plan, node, parts) {
+        return Some(",\"link\"");
+    }
+    if prop == PropId::Multiple && parts.tag == "select" {
+        let combobox = node
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::AccessibilityRole as u16)
+            .last()
+            .is_some_and(|b| {
+                b.written
+                    && style::literal(plan, plan.code(b.expr))
+                        .is_some_and(|v| v.as_str() == Some("combobox"))
+            });
+        if combobox {
+            return Some(",\"combobox\"");
+        }
+    }
+    None
+}
+
 /// Whether the node binds `href`, `rel` or `target` to other than a literal, or
 /// has a literal slashless `http:`/`https:` `href` with no literal `target`
 /// (whose `target`/`rel` depend on the served page's protocol).

@@ -1,7 +1,7 @@
 import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits, naturalSize, completeFailed } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
 import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
-import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
+import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport, authorRole, projectedRole } from "../navigation.js";
 import { send } from "./commit.js";
 import { attach, declare } from "./input.js";
 import { loadOnce } from '../load-once.js';
@@ -593,6 +593,8 @@ export function applyProps(el, set, clear, adopting = false) {
       el.inert = false;
     } else if (name === "href" && htmlAnchor(el)) {
       writeLinkHref(el, null);
+    } else if (name === "role") {
+      if (!projectedRole(el)) el.removeAttribute(name);
     } else {
       el.removeAttribute(name);
     }
@@ -735,6 +737,9 @@ export function applyProps(el, set, clear, adopting = false) {
         refuseURL(el, name, value);
       } else if (name === "href" && htmlAnchor(el)) {
         writeLinkHref(el, value, v);
+      } else if (name === "role") {
+        if (!same) el.setAttribute(name, v);
+        authorRole(el);
       } else if (!same && v !== null) {
         el.setAttribute(name, v);
       }

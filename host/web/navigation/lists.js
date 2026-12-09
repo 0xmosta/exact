@@ -139,12 +139,24 @@ const itemRoles = new Map([
 // Menu rows without a role of their own take the role of the platform menu's items (LLP 1021).
 export const menuItemSelector = "button, a[href], [data-exact-menuitem]";
 const FOCUSABLE_MENU_NATIVE = 'button, a[href], area[href], input:not([type="hidden"]), select, textarea, details > summary:first-of-type, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"])';
+const TABINDEX = /^\s*[+-]?\d+/;
 /** Whether a menu row can receive programmatic focus (HTML §6.6.3): natively focusable or carrying a valid integer `tabindex`. */
 export const menuRowFocusable = (el) => {
   if (!el) return false;
   if (matchesEl(el, FOCUSABLE_MENU_NATIVE)) return true;
   const ti = getAttr(el, "tabindex");
-  return ti !== null && /^\s*[+-]?\d+/.test(ti);
+  return ti !== null && TABINDEX.test(ti);
+};
+const isDisabled = (el) => hasAttr(el, "disabled") || (globalThis.Element && el instanceof Element && matchesEl(el, ":disabled"));
+const rowFocusable = (el) => {
+  const tag = el.localName;
+  if (tag === "input" || tag === "button" || tag === "select" || tag === "textarea") {
+    return !isDisabled(el) && (tag !== "input" || getAttr(el, "type")?.toLowerCase() !== "hidden");
+  }
+  const ce = getAttr(el, "contenteditable");
+  if (ce !== null && ce.toLowerCase() !== "false") return true;
+  const ti = getAttr(el, "tabindex");
+  return ti !== null && TABINDEX.test(ti);
 };
 const menuItemMark = "data-exact-menuitem";
 const nativeMenuItem = el => el.matches("button, a[href]");
@@ -183,7 +195,8 @@ export const projectedRole = el => el.hasAttribute(menuItemMark);
 export function syncMenuItem(el) {
   const wrapper = virtualRowFor(el);
   const row = wrapper && listRow(wrapper);
-  if (wrapper?.$listPosition && (el === row || (el.id && row?.getAttribute("swipeContent") === el.id))) {
+  const id = getAttr(el, "id");
+  if (wrapper?.$listPosition && (el === row || (id && getAttr(row, "swipeContent") === id))) {
     syncVirtualRow(wrapper);
   } else {
     writeMenuItemRole(el);
@@ -197,12 +210,16 @@ export function markMenuItems(root) {
 }
 
 export const virtualRowRoleAttr = name =>
-  name === "role" || name === "id" || name === "swipeContent" || name === "type" || name === "href" || name === "popover";
+  name === "role" || name === "id" || name === "swipeContent" || name === "type" || name === "href" || name === "popover" || name === "tabindex" || name === "disabled" || name === "contenteditable";
 
 function rowRole(el) {
   if (!el) return;
-  const radio = el.localName === "input" && el.getAttribute("type")?.toLowerCase() === "radio";
-  return listRole(el) ?? (radio ? "radio" : el.localName === "article" ? "article" : undefined);
+  const authored = listRole(el);
+  const implicit = el.localName === "input" && getAttr(el, "type")?.toLowerCase() === "radio" ? "radio"
+    : el.localName === "article" ? "article" : undefined;
+  // WAI-ARIA 1.2 §5.2.8.1: a focusable element ignores `none`/`presentation` and keeps its native role.
+  if (authored === "none" || authored === "presentation") return implicit && rowFocusable(el) ? implicit : authored;
+  return authored ?? implicit;
 }
 
 function containingVirtualRow(el) {
@@ -211,13 +228,14 @@ function containingVirtualRow(el) {
   }
 }
 
-function swipeContent(wrapper, row) {
-  const name = row?.getAttribute("swipeContent");
-  if (!name) return null;
+function swipeContents(wrapper, row) {
+  const name = getAttr(row, "swipeContent");
+  if (!name) return [];
+  const found = [];
   for (const content of row.getElementsByTagName("*")) {
-    if (content.id === name && containingVirtualRow(content) === wrapper && live(content)) return content;
+    if (getAttr(content, "id") === name && containingVirtualRow(content) === wrapper && live(content)) found.push(content);
   }
-  return null;
+  return found;
 }
 
 function roleBearer(wrapper, ownerRole, wrapperRole, row, swipe) {
@@ -270,10 +288,10 @@ export function syncVirtualRow(wrapper, owner = parentElementOf(wrapper)) {
   const ownerRole = listOwnerRole(owner), row = listRow(wrapper);
   const role = listItemRole(ownerRole, row && listRole(row));
   if (wrapper.getAttribute("role") !== role) wrapper.setAttribute("role", role);
-  const swipe = swipeContent(wrapper, row);
+  const swipes = swipeContents(wrapper, row);
   writeMenuItemRole(row, wrapper, owner);
-  writeMenuItemRole(swipe, wrapper, owner);
-  const bearer = position[0] == null || position[1] == null ? null : roleBearer(wrapper, ownerRole, role, row, swipe);
+  for (const content of swipes) writeMenuItemRole(content, wrapper, owner);
+  const bearer = position[0] == null || position[1] == null ? null : roleBearer(wrapper, ownerRole, role, row, swipes[0] ?? null);
   const previous = wrapper.$listRoleBearer;
   if (previous !== bearer) {
     clearVirtualRowBearer(wrapper);

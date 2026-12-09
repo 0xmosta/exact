@@ -659,3 +659,183 @@ fn aria_mixed_multiselectable_readonly_and_roledescription_write_and_clear() {
         "{doc_cleared}"
     );
 }
+
+#[test]
+fn virtualized_focusable_none_roles_swipe_buttons_and_dynamic_menu_roles() {
+    exact_web::link(exact_web_capabilities::ALL);
+    let plan = contract::compile(
+        r#"component App
+  state r = "button"
+  state off = false
+  state many = false
+  state items = ["a", "b"]
+  action ignoreKey(name: string)
+    let unused = name
+  action toTab
+    r = "tab"
+  action toMenuItem
+    r = "menuitem"
+  action toButton
+    r = "button"
+  action disableRadios
+    off = true
+  action toggleMany
+    many = !many
+  view
+    column
+      list virtualized=true role="menu" height=120 estimated-item-height=32 testId="vmenu"
+        for item in items key=item
+          scroll height=32 swipeContent="body" swipeTrailing=`act-${item}` overflow-x="scroll" overflow-y="hidden"
+            button `First ${item}` id="body" testId=`first-${item}`
+            button `Second ${item}` id="body" testId=`second-${item}`
+            button "Delete" id=`act-${item}`
+      list virtualized=true role="feed" height=120 estimated-item-height=32 testId="vfeed"
+        for item in items key=item
+          article role="none" key=ignoreKey testId=`feed-key-${item}`
+            text item
+      list virtualized=true role="feed" height=120 estimated-item-height=32 testId="vfeed-tab"
+        for item in items key=item
+          article role="presentation" tabindex=-1 testId=`feed-tab-${item}`
+            text item
+      list virtualized=true role="feed" height=120 estimated-item-height=32 testId="vfeed-plain"
+        for item in items key=item
+          article role="none" testId=`feed-plain-${item}`
+            text item
+      list virtualized=true role="radiogroup" height=120 estimated-item-height=32 testId="vrg"
+        for item in items key=item
+          input type="radio" role="none" disabled=off aria-label=item testId=`rg-${item}`
+      column role="menu" aria-label="Edit"
+        button "Copy" role=r testId="dyn-btn"
+      select multiple=many role="combobox" testId="dyn-sel"
+        option value="a"
+          text "A"
+      link href="javascript:alert(1)" role="link" testId="bad-link"
+        text "Bad"
+      button "Tab" press=toTab testId="to-tab"
+      button "MenuItem" press=toMenuItem testId="to-menuitem"
+      button "Button" press=toButton testId="to-button"
+      button "Disable" press=disableRadios testId="disable"
+      button "Many" press=toggleMany testId="many"
+"#,
+    )
+    .unwrap();
+    let (mut host, create) = Host::boot(
+        &plan.encode(),
+        caltrain_data::Caltrain,
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let tag_of = |html: &str, test_id: &str| {
+        html.split('<')
+            .find(|s| s.contains(&format!("data-testid=\"{test_id}\"")))
+            .unwrap_or_else(|| panic!("missing {test_id} in {html}"))
+            .to_owned()
+    };
+    let press = |host: &mut Host<caltrain_data::Caltrain>, test_id: &str| {
+        let k = host.runner().kernel();
+        let id = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+        host.dispatch(id, exact_runner::Event::Press)
+    };
+
+    let doc = host.document().unwrap().root;
+    // Both swipeContent buttons in a virtualized menu get `menuitem`; only the first bears positions.
+    let first_a = tag_of(&doc, "first-a");
+    let second_a = tag_of(&doc, "second-a");
+    assert!(
+        first_a.contains("role=\"menuitem\"")
+            && first_a.contains("data-exact-menuitem")
+            && first_a.contains("aria-posinset=\"1\"")
+            && first_a.contains("aria-setsize=\"2\""),
+        "{first_a}"
+    );
+    assert!(
+        second_a.contains("role=\"menuitem\"")
+            && second_a.contains("data-exact-menuitem")
+            && !second_a.contains("aria-posinset")
+            && !second_a.contains("aria-setsize"),
+        "{second_a}"
+    );
+
+    // Focusable `role="none"` / `role="presentation"` virtualized rows keep positions; plain ones do not.
+    let feed_key = tag_of(&doc, "feed-key-a");
+    let feed_tab = tag_of(&doc, "feed-tab-a");
+    let feed_plain = tag_of(&doc, "feed-plain-a");
+    assert!(
+        feed_key.contains("aria-posinset=\"1\"")
+            && feed_key.contains("aria-setsize=\"2\"")
+            && feed_key.contains("tabindex=\"0\""),
+        "{feed_key}"
+    );
+    assert!(
+        feed_tab.contains("aria-posinset=\"1\"") && feed_tab.contains("aria-setsize=\"2\""),
+        "{feed_tab}"
+    );
+    assert!(
+        !feed_plain.contains("aria-posinset") && !feed_plain.contains("aria-setsize"),
+        "{feed_plain}"
+    );
+    let rg_a = tag_of(&doc, "rg-a");
+    assert!(
+        rg_a.contains("aria-posinset=\"1\"") && rg_a.contains("aria-setsize=\"2\""),
+        "{rg_a}"
+    );
+    press(&mut host, "disable");
+    let rg_a_dis = tag_of(&host.document().unwrap().root, "rg-a");
+    assert!(
+        !rg_a_dis.contains("aria-posinset") && !rg_a_dis.contains("aria-setsize"),
+        "{rg_a_dis}"
+    );
+
+    // Dynamic `button role=r` in a menu strips `button` (projected menuitem), keeps authored roles, and clears back.
+    let dyn_btn_id = {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id("dyn-btn")[0]).unwrap().id
+    };
+    let btn_create = create
+        .split("{\"op\":\"create\"")
+        .find(|s| s.starts_with(&format!(",\"id\":{dyn_btn_id},")))
+        .expect(&create);
+    assert!(!btn_create.contains("\"role\":"), "{btn_create}");
+    let btn_init = tag_of(&doc, "dyn-btn");
+    assert!(
+        btn_init.contains("role=\"menuitem\"") && btn_init.contains("data-exact-menuitem"),
+        "{btn_init}"
+    );
+
+    let tab_batch = press(&mut host, "to-tab");
+    assert!(tab_batch.contains("\"role\":\"tab\""), "{tab_batch}");
+    let btn_tab = tag_of(&host.document().unwrap().root, "dyn-btn");
+    assert!(
+        btn_tab.contains("role=\"tab\"") && !btn_tab.contains("data-exact-menuitem"),
+        "{btn_tab}"
+    );
+
+    let mi_batch = press(&mut host, "to-menuitem");
+    assert!(mi_batch.contains("\"role\":\"menuitem\""), "{mi_batch}");
+    let btn_mi = tag_of(&host.document().unwrap().root, "dyn-btn");
+    assert!(
+        btn_mi.contains("role=\"menuitem\"") && !btn_mi.contains("data-exact-menuitem"),
+        "{btn_mi}"
+    );
+
+    let back_batch = press(&mut host, "to-button");
+    assert!(back_batch.contains("\"clear\":[\"role\"]"), "{back_batch}");
+    let btn_back = tag_of(&host.document().unwrap().root, "dyn-btn");
+    assert!(
+        btn_back.contains("role=\"menuitem\"") && btn_back.contains("data-exact-menuitem"),
+        "{btn_back}"
+    );
+
+    // `select multiple=false role="combobox"` omits its native role; `multiple=true` keeps it; refused `href` keeps `role="link"`.
+    let sel_single = tag_of(&doc, "dyn-sel");
+    assert!(!sel_single.contains("role=\"combobox\""), "{sel_single}");
+    press(&mut host, "many");
+    let sel_multi = tag_of(&host.document().unwrap().root, "dyn-sel");
+    assert!(sel_multi.contains("role=\"combobox\""), "{sel_multi}");
+    let bad_link = tag_of(&doc, "bad-link");
+    assert!(
+        !bad_link.contains("href=") && bad_link.contains("role=\"link\""),
+        "{bad_link}"
+    );
+}

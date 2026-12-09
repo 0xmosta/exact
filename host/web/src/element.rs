@@ -1377,8 +1377,7 @@ pub(crate) fn props_of_with_protocol(
     }
     // A role the element already has natively is left off (ARIA in HTML:
     // authors should not restate it). Its accessibility is the element's own.
-    let implicit =
-        super::roles::implicit_role(element(node), |name| out.get(name).map(String::as_str));
+    let implicit = super::roles::implicit_role_from_props(element(node), &out);
     if implicit.is_some() && out.get("role").map(String::as_str) == implicit {
         out.remove("role");
     }

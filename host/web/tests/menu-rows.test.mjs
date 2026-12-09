@@ -1,4 +1,4 @@
-import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
+import { glueDeclarations, hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 // exact2's menu rule in a real browser (LLP 1021; theme2 2026-10-21 19:47,
 // 22:05): a popover a row of a menu (`role="menu"`) opens is opened as if by
 // the menu's own invoker, so the menu closing as its row is chosen doesn't
@@ -13,6 +13,10 @@ import { readyPage } from './page.mjs';
 import { fileURLToPath } from 'node:url';
 
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const applyPropsSource = `import { authorRole, projectedRole, navigates, htmlAnchor } from '/navigation.js';
+const syncMedia = () => {}, syncMarkup = () => {}, host = { inputReady: true };
+${glueDeclarations(readFileSync(resolve(WEB, 'wasm/views.js'), 'utf8'), ['applyProps'])}
+export { applyProps };`;
 const { unavailable } = chromium();
 const check = need('chrome', unavailable);
 
@@ -62,6 +66,7 @@ const page = `<!doctype html>
 async function inChrome(test) {
   const server = createServer((req, res) => {
     if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); return; }
+    if (req.url === '/props.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(applyPropsSource); return; }
     const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js', 'input-glue.js', 'shortcut-keys.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js'].find(name => req.url === '/' + name);
     if (!file) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(readFileSync(resolve(WEB, file)));
@@ -632,4 +637,124 @@ check('menu arrows and menuFocus skip non-focusable menuitem rows and ignore lay
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 599, y: 599 });
   await frames();
   expect(await evaluate(`document.activeElement.id`)).toBe('nf-btn');
+}), 60000);
+
+check('duplicate swipeContent buttons in a virtualized menu row all get menuitem while one bears positions', () => inChrome(async (evaluate, press, until, enter, call) => {
+  await evaluate(`(async () => {
+    const { syncVirtualRow } = await import('/navigation.js');
+    const menu = document.createElement('div');
+    menu.id = 'vmenu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('data-exact-list', '');
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-listitemkey', 'a');
+    wrapper.$listPosition = [1, 2];
+    const row = document.createElement('div');
+    row.setAttribute('swipeContent', 'body');
+    const first = document.createElement('button');
+    first.id = 'body';
+    first.dataset.testid = 'first';
+    first.textContent = 'First';
+    row.append(first);
+    wrapper.append(row);
+    menu.append(wrapper);
+    document.body.append(menu);
+    syncVirtualRow(wrapper, menu);
+    window.__vmenu = { menu, wrapper, row, first, syncVirtualRow };
+  })()`);
+  const read = () => evaluate(`['first', 'second'].map(t => {
+    const el = document.querySelector(\`[data-testid="\${t}"]\`);
+    return el ? [el.getAttribute('role'), el.hasAttribute('data-exact-menuitem'), el.getAttribute('aria-posinset'), el.getAttribute('aria-setsize')] : null;
+  })`);
+  expect(await read()).toEqual([['menuitem', true, '1', '2'], null]);
+
+  // Appending a second plain button sharing `swipeContent` id (as a portal does) triggers menu-rows.js -> syncMenuItem -> syncVirtualRow.
+  await evaluate(`(() => {
+    const second = document.createElement('button');
+    second.id = 'body';
+    second.dataset.testid = 'second';
+    second.textContent = 'Second';
+    window.__vmenu.second = second;
+    window.__vmenu.row.append(second);
+  })()`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    ['menuitem', true, '1', '2'],
+    ['menuitem', true, null, null],
+  ]);
+
+  // Verify Chromium's AXTree exposes both as menuitem.
+  const { root } = await call('DOM.getDocument', { depth: 0 });
+  const axRoles = [];
+  for (const t of ['first', 'second']) {
+    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-testid="${t}"]` });
+    axRoles.push((await call('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })).nodes[0]?.role?.value);
+  }
+  expect(axRoles).toEqual(['menuitem', 'menuitem']);
+
+  // Moving the second button out of the menu clears its projected menuitem role while the first keeps both role and position.
+  await evaluate(`document.body.append(window.__vmenu.second)`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    ['menuitem', true, '1', '2'],
+    [null, false, null, null],
+  ]);
+
+  // Moving it back in and changing the list's role from menu to menubar clears projected menuitem on both buttons.
+  await evaluate(`window.__vmenu.row.append(window.__vmenu.second)`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    ['menuitem', true, '1', '2'],
+    ['menuitem', true, null, null],
+  ]);
+  await evaluate(`window.__vmenu.menu.setAttribute('role', 'menubar'); window.__vmenu.syncVirtualRow(window.__vmenu.wrapper, window.__vmenu.menu);`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    [null, false, null, null],
+    [null, false, null, null],
+  ]);
+}), 60000);
+
+check('wasm applyProps marks authored menuitem roles and preserves projected menuitem on clear', () => inChrome(async evaluate => {
+  const result = await evaluate(`(async () => {
+    const { applyProps } = await import('/props.js');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const btn = document.createElement('button');
+    btn.textContent = 'Copy';
+    menu.append(btn);
+    document.body.append(menu);
+    const wait = () => new Promise(r => queueMicrotask(() => setTimeout(r)));
+    const state = () => [btn.getAttribute('role'), btn.hasAttribute('data-exact-menuitem')];
+    await wait();
+    const projected = state();
+    // Clearing role on a projected menuitem keeps the menu projection in place.
+    applyProps(btn, {}, ['role']);
+    await wait();
+    const afterProjectedClear = state();
+    // Authoring role="menuitem" over a projected menuitem drops the projection mark so it survives leaving the menu.
+    applyProps(btn, { role: 'menuitem' }, []);
+    await wait();
+    const authored = state();
+    menu.setAttribute('role', 'menubar');
+    await wait();
+    const authoredInMenubar = state();
+    // Returning to menu and clearing the authored role lets menu-rows.js restore the projected menuitem.
+    menu.setAttribute('role', 'menu');
+    applyProps(btn, {}, ['role']);
+    await wait();
+    const restoredProjected = state();
+    menu.setAttribute('role', 'menubar');
+    await wait();
+    const clearedInMenubar = state();
+    return { projected, afterProjectedClear, authored, authoredInMenubar, restoredProjected, clearedInMenubar };
+  })()`);
+  expect(result).toEqual({
+    projected: ['menuitem', true],
+    afterProjectedClear: ['menuitem', true],
+    authored: ['menuitem', false],
+    authoredInMenubar: ['menuitem', false],
+    restoredProjected: ['menuitem', true],
+    clearedInMenubar: [null, false],
+  });
 }), 60000);

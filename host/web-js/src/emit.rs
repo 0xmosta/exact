@@ -1242,8 +1242,8 @@ impl Em<'_> {
                         ",\"0\""
                     } else if prop == PropId::Decoding && repeated_img {
                         ",\"lazy\""
-                    } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
-                        ",\"link\""
+                    } else if let Some(role) = commands::role_fallback(plan, row, &parts, prop) {
+                        role
                     } else if omits_empty(prop, node_type) {
                         ",1"
                     } else {

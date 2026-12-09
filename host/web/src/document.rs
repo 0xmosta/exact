@@ -1040,7 +1040,16 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         let row = if node.props.str(PropId::ListItemKey).is_some() {
             above.as_ref().and_then(|owner| {
-                virtual_row(src, &node, owner, in_menu, self.in_button > 0, &mut attrs)
+                let focus = (&self.handlers, self.first_root);
+                virtual_row(
+                    src,
+                    &node,
+                    owner,
+                    in_menu,
+                    self.in_button > 0,
+                    focus,
+                    &mut attrs,
+                )
             })
         } else {
             row
