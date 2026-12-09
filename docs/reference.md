@@ -1054,7 +1054,10 @@ while leaving `/` in the browser), use either:
   and `web` `delegate_permission/common.get_login_creds` statements required by
   `include`-based `asset_statements` in generated and printed `assetlinks.json`
   files. Declare `host.android.certificates` so `sha256_cert_fingerprints` is
-  populated and `.well-known/assetlinks.json` is written on `app.origin`.
+  populated: `.well-known/assetlinks.json` is written to the web build when a
+  credential host matches `app.origin`'s full default-HTTPS origin
+  (`https://<host>`), while external hosts print the
+  `/.well-known/assetlinks.json` file to host there.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`

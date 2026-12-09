@@ -785,10 +785,11 @@ export function withAssetStatements(fragment, hosts = []) {
 export function withAppLinks(fragment, filters = []) {
   if (!filters.length) return fragment;
   const group = (allow, data) => [`                <uri-relative-filter-group${allow ? '' : ' android:allow="false"'}>`, `                    <data ${data} />`, '                </uri-relative-filter-group>'];
-  const pathData = (p) => p.endsWith(EXACT_PATHS) ? `android:pathPrefix="${escape(p)}"` : `android:path="${escape(p)}"`;
+  const pathData = (p, exact) => !exact.has(p) && p.endsWith(EXACT_PATHS) ? `android:pathPrefix="${escape(p)}"` : `android:path="${escape(p)}"`;
   // Android's XML resource parser unescapes backslashes before PatternMatcher reads the pattern (Android, "<data>").
   const patternAttr = (p) => `android:pathAdvancedPattern="${escape(p.replaceAll('\\', '\\\\'))}"`;
-  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], pathAdvancedPatterns = [], exclude, allow, allowPrefixes = [], allowPaths = [], allowAdvancedPatterns = [] }) => {
+  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], pathAdvancedPatterns = [], exclude, excludeExact = [], allow, allowPrefixes = [], allowPaths = [], allowAdvancedPatterns = [] }) => {
+    const exact = new Set(excludeExact);
     const outer = [
       ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
       ...pathPrefixes.map((p) => `                <data android:pathPrefix="${escape(p)}" />`),
@@ -796,7 +797,7 @@ export function withAppLinks(fragment, filters = []) {
       ...pathAdvancedPatterns.map((p) => `                <data ${patternAttr(p)} />`),
     ];
     const groups = exclude.length ? [
-      ...exclude.flatMap((p) => group(false, pathData(p))),
+      ...exclude.flatMap((p) => group(false, pathData(p, exact))),
       ...(allow ? group(true, `android:pathPrefix="${escape(allow)}"`) : []),
       ...allowPrefixes.flatMap((p) => group(true, `android:pathPrefix="${escape(p)}"`)),
       ...allowPaths.flatMap((p) => group(true, `android:path="${escape(p)}"`)),
