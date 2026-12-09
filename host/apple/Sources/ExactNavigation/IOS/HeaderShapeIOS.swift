@@ -238,7 +238,15 @@ struct HeaderShape: Equatable {
             hasPaintedFace = badge != nil
             #endif
             let invocation = button.presenter?.invocation(of: button)
+            #if os(iOS)
+            if hosted {
+                menu = button.presenter?.menus.hostedBarPresentation(of: button) == .menu
+            } else {
+                menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
+            }
+            #else
             menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
+            #endif
             menuTitle = menu ? invocation?.target.menuTitle ?? "" : ""
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol

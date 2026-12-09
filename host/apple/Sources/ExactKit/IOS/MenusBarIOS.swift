@@ -12,6 +12,46 @@ extension MenuHost {
     /// rather than a confirmation that its rows present
     package func opensMenu(_ target: NodeView) -> Bool { target.platformMayDismiss && target.menuShaped && !isConfirmation(target) }
     #if os(iOS)
+    /// How a hosted iOS bar button presents what it invokes (`BarHosted`,
+    /// `HeaderShape`, `MenusBarIOS`), decided once from the invoker's
+    /// menu-owning control so menu setup, spring eligibility, and activation
+    /// agree (LLP 1094.002 D5).
+    package enum HostedBarPresentation: Equatable { case none, menu, confirmation, popover }
+
+    /// Whether `MenuHost.sync` assigns a native `UIMenu` control (`NativeButtonIOS`
+    /// or `MenuButton`) to `node` for `pop`: shared by `sync` and `ownsMenuControl`.
+    func wantsMenuControl(_ node: NodeView, target pop: NodeView) -> Bool {
+        guard pop.platformMayDismiss, !isConfirmation(pop) else { return false }
+        if node.isNativeButton { return pop.props["accessibilityRole"] == "menu" }
+        return pop.menuShaped
+            || (overlays[node.id] as? MenuButton)?.isPresentingMenu == true
+            || (pop.props["accessibilityRole"] == "menu" && pop.menuRows.isEmpty)
+    }
+
+    /// Whether `node`'s menu-owning control owns a native `UIMenu` for `pop`,
+    /// falling back to `wantsMenuControl` only when `ExactEnv.agentPaints` omits
+    /// UIKit menu controls or a newly lifted native button awaits `syncShown`.
+    func ownsMenuControl(_ node: NodeView, target pop: NodeView) -> Bool {
+        guard pop.platformMayDismiss, !isConfirmation(pop) else { return false }
+        if !ExactEnv.agentPaints {
+            if node.isNativeButton {
+                if let native = nativeMenus[node.id] { return native.popover === pop && native.menu != nil }
+                guard presenter?.controls.controls[node.id] == nil, agentOpen[pop.id] == nil else { return false }
+                return pop.props["accessibilityRole"] == "menu"
+            }
+            return (overlays[node.id] as? MenuButton).map { $0.popover === pop && $0.menu != nil } ?? false
+        }
+        return wantsMenuControl(node, target: pop)
+    }
+
+    /// Single hosted presentation decision for an iOS bar button (`BarHosted`,
+    /// `HeaderShape.Item`, `openHostedBarMenu`; LLP 1094.002 D5).
+    package func hostedBarPresentation(of node: NodeView) -> HostedBarPresentation {
+        guard let invocation = presenter?.invocation(of: node), invocation.opensPopover else { return .none }
+        let pop = invocation.target
+        if isConfirmation(pop) { return .confirmation }
+        return ownsMenuControl(node, target: pop) ? .menu : .popover
+    }
     /// Whether `source` opens `pop` as UIKit's menu when the agent does not
     /// paint it (`sync`): a native button in the page its `role="menu"`
     /// popover, and any other invoker, a bar item included, its menu-shaped
@@ -117,15 +157,25 @@ extension MenuHost {
         return true
     }
 
-    /// Opens a hosted bar button's popover or confirmation when UIKit's spring loading activates a hosted button
-    /// that only opens one (LLP 1094.002 D5). A pull-down never springs (`BarHosted.springsOpen`).
+    /// Opens a hosted bar button's popover or confirmation when UIKit's spring loading or overflow activates a hosted button
+    /// that only opens one (LLP 1094.002 D5). One whose control owns a native menu does not open painted.
     package func openHostedBarMenu(_ node: NodeView) -> Bool {
         guard let presenter, eligible(node, inBar: true), let invocation = presenter.invocation(of: node), invocation.opens else { return false }
-        let target = invocation.target
-        if isConfirmation(target) {
-            return openConfirmation(from: node, popover: target, modal: invocation.action == .showModal, dispatchPress: false)
+        #if os(iOS)
+        switch hostedBarPresentation(of: node) {
+        case .confirmation:
+            return openConfirmation(from: node, popover: invocation.target, modal: invocation.action == .showModal, dispatchPress: false)
+        case .popover:
+            return openFromBar(node)
+        case .menu, .none:
+            return false
+        }
+        #else
+        if isConfirmation(invocation.target) {
+            return openConfirmation(from: node, popover: invocation.target, modal: invocation.action == .showModal, dispatchPress: false)
         }
         return openFromBar(node)
+        #endif
     }
     /// Under the agent's painted popovers and UIKit's bars (`--chrome
     /// platform`), the tap of a bar item whose button opens a menu: what a

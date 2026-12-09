@@ -76,6 +76,7 @@ extension MenuHost {
         enum Style: String { case alert, sheet, popover }
         weak var host: MenuHost?
         @NodeRef var source: NodeView? = nil
+        let run: UInt32?
         let invoked: Bool
         let anchored: Bool
         /// True when presented against an explicit source view or bar item; false
@@ -115,9 +116,9 @@ extension MenuHost {
         var cancelButton: UIAlertAction?
         /// A prompt's text fields (`PromptFieldIOS.swift`).
         var fields: [PromptField] = []
-        init(host: MenuHost, source: NodeView?, popover: NodeView, modal: Bool, actions: [Presented], cancel: Presented?, style: Style, title: String?, message: String?) {
-            self.host = host; self.source = source; self.popover = popover; self.modal = modal; self.actions = actions; self.cancel = cancel; self.style = style
-            invoked = source.map { host.opens($0, popover) } ?? false
+        init(host: MenuHost, source: NodeView?, run: UInt32? = nil, popover: NodeView, modal: Bool, actions: [Presented], cancel: Presented?, style: Style, title: String?, message: String?) {
+            self.host = host; self.source = source; self.run = run; self.popover = popover; self.modal = modal; self.actions = actions; self.cancel = cancel; self.style = style
+            invoked = run == nil && (source.map { host.opens($0, popover) } ?? false)
             anchored = source != nil && style == .popover
             // Own unanchored presentations by their dialog's route
             route = host.presenter?.navigation.routeKey(containing: (anchored ? source : nil) ?? popover)

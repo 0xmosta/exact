@@ -220,9 +220,17 @@ package final class ControlHost: NSObject {
         let hidden = currentHiddenCovers()
         let hasClosedBoxes = !presenter.chrome.ids("popover").isEmpty || !presenter.chrome.ids("tag:dialog").isEmpty
         var memo: [ObjectIdentifier: Bool] = [:]
-        if waiting.contains(where: { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, checkClosedBoxes: hasClosedBoxes, memo: &memo) } ?? false }) {
-            sync(contents: false)
+        let waking = waiting.filter { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, checkClosedBoxes: hasClosedBoxes, memo: &memo) } ?? false }
+        guard !waking.isEmpty else { return }
+        sync(contents: false)
+        #if os(iOS)
+        if waking.contains(where: { id in
+            guard let node = presenter.views[id] else { return false }
+            return node.props["popovertarget"] != nil || node.props["commandfor"] != nil
+        }) {
+            presenter.menus.sync()
         }
+        #endif
     }
 
     /// Asks for the face of `id` again at its next read.

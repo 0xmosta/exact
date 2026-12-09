@@ -586,13 +586,15 @@ package final class MenuHost: NSObject {
     /// a paragraph, to its lines' bounds, as an inline element's box is.
     func anchor(_ source: NodeView, in view: NSView, run: UInt32? = nil) -> NSRect {
         // A button the window's bar or menu bar shows has no box in the page (LLP 1115.002 D2, LLP 1133.025 D4).
-        if let bar = presenter?.toolbar.anchor(of: source, in: view) { return bar }
-        if let status = presenter?.statusItems.anchor(of: source, in: view) { return status }
+        if run == nil {
+            if let bar = presenter?.toolbar.anchor(of: source, in: view) { return bar }
+            if let status = presenter?.statusItems.anchor(of: source, in: view) { return status }
+        }
         if let run, let text = presenter?.inlineText(run) {
             let lines = source.inlineRects(text).reduce(CGRect.null) { $0.union($1) }
             if !lines.isNull { return source.convert(lines, to: view) }
         }
-        if let button = presenter?.controls.controls[source.id] as? NativeButtonMac {
+        if run == nil, let button = presenter?.controls.controls[source.id] as? NativeButtonMac {
             return button.convert(button.bounds, to: view)
         }
         return source.convert(source.bounds, to: view)
@@ -734,6 +736,19 @@ package final class MenuHost: NSObject {
         presenter.popoverEvents.changed(pop, open: true)
         finishPainted(entry, unrendered: unrendered, in: window)
     }
+    private func runEligible(_ run: UInt32, in source: NodeView, contextMenu: Bool, bubbled: Bool) -> Bool {
+        guard let presenter, presenter.textHost(run) === source, let text = presenter.inlineText(run) else { return false }
+        if !contextMenu, text.props["disabled"] == "true" { return false }
+        if bubbled {
+            var current = presenter.inlineText(run)
+            while let r = current {
+                if r.props["inert"] == "true" { return false }
+                current = presenter.inlineText(r.parent)
+            }
+            return true
+        }
+        return !presenter.inlineInert(run)
+    }
     private func showNow(_ pop: NodeView, from row: NodeView?, run: UInt32?, contextMenu: Bool, bubbled: Bool,
                          pressed: Bool, pickedOpener: NodeView? = nil) {
         // A row of a menu opens a popover that is no menu as the menu's own invoker would (LLP 1021's
@@ -761,7 +776,10 @@ package final class MenuHost: NSObject {
               pop.style["display"]?.string != "none", let page = presenter.viewport.window,
               programmaticAnchor
                 ? (source.map { anchorSourceLive($0, run: anchorRun) } ?? true)
-                : (source.map({ !(bubbled ? $0.authoredInert : $0.inert) && !(contextMenu ? $0.formDisabled : $0.disabled) && sourceVisible($0) }) ?? true) else { return }
+                : (source.map({ s in
+                    !(bubbled ? s.authoredInert : s.inert) && !(contextMenu ? s.formDisabled : s.disabled) && sourceVisible(s)
+                        && (anchorRun.map { runEligible($0, in: s, contextMenu: contextMenu, bubbled: bubbled) } ?? true)
+                }) ?? true) else { return }
         for old in leaving where old.node === pop { dismiss(old, immediately: true) }
         guard let prepared = prepareShow(pop, kind: kind, source: source, allowHiddenSource: programmaticAnchor),
               live(pop), source.map(live) ?? true, connected(pop), source.map(connected) ?? true,
@@ -771,7 +789,8 @@ package final class MenuHost: NSObject {
         // anchors to nothing then, and the source stays its invoker for the stacks. An unrelated blur hiding
         // the source spares nothing.
         let invoker = source
-        if !programmaticAnchor, let s = source, !sourceVisible(s) {
+        if !programmaticAnchor, let s = source,
+           !sourceVisible(s) || (anchorRun.map { presenter.textHost($0) !== s || presenter.inlineText($0) == nil } ?? false) {
             guard prepared.spared || prepared.stack == nil else { return }
             source = nil; anchorRun = nil
         }
@@ -819,6 +838,7 @@ package final class MenuHost: NSObject {
                 guard let self, let entry, entry.menu === menu, self.entries.contains(where: { $0 === entry }) else { return }
                 guard let source, self.live(source), self.live(entry.popover), source.window === window,
                       !(entry.bubbled ? source.authoredInert : source.inert), !source.disabled,
+                      entry.run.map({ self.runEligible($0, in: source, contextMenu: false, bubbled: entry.bubbled) }) ?? true,
                       !entry.bubbled || !entry.popover.inert, entry.confirmation.map(self.valid) ?? true
                 else { self.close(entry.popover); return }
                 entry.tracking = true
@@ -826,8 +846,9 @@ package final class MenuHost: NSObject {
                 // only been recorded: it presses once AppKit's tracking of
                 // `source` has unwound and the menu has closed.
                 let requiresTarget = self.opens(source, entry.popover)
-                self.track(menu, positioning: entry.focusedItem, at: self.popUpPoint(menu, entry.popover, in: source), in: source, entry: entry, valid: {
+                self.track(menu, positioning: entry.focusedItem, at: self.popUpPoint(menu, entry.popover, in: source, run: entry.run), in: source, entry: entry, valid: {
                     self.invokes(source, entry.popover, requiringTarget: requiresTarget, bubbled: entry.bubbled)
+                        && (entry.run.map { self.runEligible($0, in: source, contextMenu: false, bubbled: entry.bubbled) } ?? true)
                         && (entry.confirmation.map(self.valid) ?? true)
                 }) {
                     let stillMenu = entry.menu === menu
@@ -918,13 +939,13 @@ package final class MenuHost: NSObject {
     /// the split's pane when `source` is in it. One whose author wrote `left`
     /// or `top` pops up at that viewport point, where AppKit keeps it on
     /// screen as it keeps a context menu (LLP 1021 D2).
-    func popUpPoint(_ menu: NSMenu, _ pop: NodeView, in source: NodeView) -> NSPoint {
+    func popUpPoint(_ menu: NSMenu, _ pop: NodeView, in source: NodeView, run: UInt32? = nil) -> NSPoint {
         if let presenter, let at = PositionArea.inset(of: pop, viewport: presenter.clientSize) {
             return presenter.point(fromClient: at, in: source)
         }
         let column = presenter.map { $0.navigation.stackSplit.pane(holding: source) ?? $0.viewport }
         let bounds = column.map { source.convert($0.bounds, from: $0) } ?? .infinite
-        return PositionArea.origin(PositionArea.of(pop), anchor: anchor(source, in: source), size: menu.size,
+        return PositionArea.origin(PositionArea.of(pop), anchor: anchor(source, in: source, run: run), size: menu.size,
                                    margins: PositionArea.margins(of: pop), overflow: .platform, in: bounds)
     }
     /// Closes every popover stacked above `pop` (or nested under it in `.hint`), while `pop` is still open.
@@ -1079,7 +1100,11 @@ package final class MenuHost: NSObject {
                   // while its parent hides (`rendersNothing`).
                   entry.menu == nil && entry.native == nil || !rendersNothing(entry.popover, in: entry.stack),
                   entry.popover.style["display"]?.string != "none",
-                  entry.anchorFlip != nil ? anchorEntrySourceLive(entry) : (entry.stack == nil || source.map(sourceVisible) ?? true),
+                  entry.anchorFlip != nil
+                    ? anchorEntrySourceLive(entry)
+                    : (entry.stack == nil || (source.map { s in
+                        sourceVisible(s) && (entry.run.map { presenter.textHost($0) === s && presenter.inlineText($0) != nil } ?? true)
+                    } ?? true)),
                   entry.menu == nil || (entry.confirmation.map(valid) ?? isMenuShaped(entry.popover))
             else { close(entry.popover); continue }
             if entry.menu != nil { rejectActiveMenuProperties(in: entry.popover) }

@@ -239,7 +239,7 @@ extension MenuHost {
             } else if entry.sourced {
                 // Sized in its option's region, as the web's (PopoverRegion.swift).
                 // A button in the window's bar scrolls with nothing.
-                let scroll = entry.source.flatMap { presenter.toolbar.anchor(of: $0, in: entry.layer) == nil && !presenter.statusItems.places($0) ? presenter.anchorScroll($0, outside: entry.layer) : nil } ?? .zero
+                let scroll = entry.source.flatMap { (entry.run != nil || (presenter.toolbar.anchor(of: $0, in: entry.layer) == nil && !presenter.statusItems.places($0))) ? presenter.anchorScroll($0, outside: entry.layer) : nil } ?? .zero
                 let at = presenter.placePainted(entry.popover, laid: box.size, anchor: anchor, scroll: scroll,
                                                 pageScroll: document == nil ? .zero : presenter.viewport.contentView.bounds.origin, overflow: PositionArea.overflow(of: entry.popover, page: page),
                                                 history: &entry.placement, told: &entry.block, in: entry.layer, bounds: entry.layer.bounds)
@@ -381,12 +381,12 @@ extension MenuHost {
         let view: NSView, invoker: NSRect
         if let windowContent, pressed() != nil, source.window != nil {
             (view, invoker) = (windowContent, windowContent.convert(self.anchor(source, in: source, run: entry.run), from: source))
-        } else if let content = windowContent, let bar = presenter.toolbar.anchor(of: source, in: content) { (view, invoker) = (content, bar) }
-        else if let status = presenter.statusItems.button(for: source), status.window?.isVisible == true, status.window!.frame.height > 0 {
+        } else if entry.run == nil, let content = windowContent, let bar = presenter.toolbar.anchor(of: source, in: content) { (view, invoker) = (content, bar) }
+        else if entry.run == nil, let status = presenter.statusItems.button(for: source), status.window?.isVisible == true, status.window!.frame.height > 0 {
             (view, invoker) = (status, status.bounds)
-        } else if let content = windowContent, let status = presenter.statusItems.anchor(of: source, in: content) {
+        } else if entry.run == nil, let content = windowContent, let status = presenter.statusItems.anchor(of: source, in: content) {
             (view, invoker) = (content, status)
-        } else if source.window != nil, !presenter.statusItems.places(source) { (view, invoker) = (source, self.anchor(source, in: source, run: entry.run)) }
+        } else if source.window != nil, entry.run != nil || !presenter.statusItems.places(source) { (view, invoker) = (source, self.anchor(source, in: source, run: entry.run)) }
         else { return false }
         guard view.window?.isVisible == true else { return false }
         // Pointed at in `view`: one opened at its invoker and given insets
