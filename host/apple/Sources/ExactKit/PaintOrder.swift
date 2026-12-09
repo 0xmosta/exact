@@ -140,14 +140,13 @@ extension NodeView {
             let shadowActive = Shadow.active != nil
             #endif
             for child in all {
-                guard child is NodeView || child is FlightClip || child.paintForeground else { continue }
+                let node = child as? NodeView
+                guard node != nil || child is FlightClip || child.paintForeground else { continue }
                 if child.siblingPaintRank != 0 { allZero = false; break }
-                let probe = child as? ZeroRankProbe
-                if probe?.zeroRankBlocked == true { allZero = false; break }
                 #if os(macOS)
-                if (child.layer?.zPosition ?? 0) != 0 || probe?.zeroRankNeedsReset == true { needsReset = true }
+                if (child.layer?.zPosition ?? 0) != 0 || node?.zeroRankNeedsReset == true { needsReset = true }
                 #else
-                if shadowActive || child.layer.zPosition != 0 || probe?.zeroRankNeedsReset == true { needsReset = true }
+                if shadowActive || child.layer.zPosition != 0 || node?.zeroRankNeedsReset == true { needsReset = true }
                 #endif
             }
             if allZero {
@@ -448,19 +447,20 @@ final class FlatHit {
     let frames: [CGRect]
     init(owner: NodeView, frames: [CGRect]) { self.owner = owner; self.frames = frames }
 }
-protocol FlatHitLayer: CALayer {
-    var flatHitValue: FlatHit? { get set }
-}
-final class FlatLeafLayer: CALayer, FlatHitLayer {
+final class FlatLeafLayer: CALayer {
     var flatHitValue: FlatHit?
 }
-final class FlatRunLayer: CAShapeLayer, FlatHitLayer {
+final class FlatRunLayer: CAShapeLayer {
     var flatHitValue: FlatHit?
 }
 extension CALayer {
+    // Casts to the two classes: a cast to a protocol looks up each layer class's conformance, which a hit test over a
+    // screen of new layers pays in milliseconds
     var flatHit: FlatHit? {
-        get { (self as? FlatHitLayer)?.flatHitValue }
-        set { (self as? FlatHitLayer)?.flatHitValue = newValue }
+        get { (self as? FlatLeafLayer)?.flatHitValue ?? (self as? FlatRunLayer)?.flatHitValue }
+        set {
+            if let leaf = self as? FlatLeafLayer { leaf.flatHitValue = newValue } else if let run = self as? FlatRunLayer { run.flatHitValue = newValue }
+        }
     }
 }
 
@@ -475,7 +475,7 @@ extension NodeView {
             return view.hitTest(holder.convert(point, to: view), with: event)
         }
         let layoutHits = LayoutHits.at(holder)
-        let hasFlat = holder.layer.sublayers?.contains(where: { ($0 as? FlatHitLayer)?.flatHitValue != nil }) == true
+        let hasFlat = holder.layer.sublayers?.contains(where: { $0.flatHit != nil }) == true
         guard layoutHits != nil || hasFlat else {
             if views.count > 1 { holder.settleAlone() }
             if !NodeView.depthsDiffer(views) {
@@ -511,13 +511,7 @@ extension NodeView {
 }
 #endif
 
-private protocol ZeroRankProbe: AnyObject {
-    var zeroRankBlocked: Bool { get }
-    var zeroRankNeedsReset: Bool { get }
-}
-
-extension NodeView: ZeroRankProbe {
-    fileprivate var zeroRankBlocked: Bool { false }
+extension NodeView {
     fileprivate var zeroRankNeedsReset: Bool {
         #if os(macOS)
         return boxFilter?.picture != nil || shadowStand != nil || backdropStand != nil

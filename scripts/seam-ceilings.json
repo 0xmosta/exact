@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 560,
+      "ceiling": 561,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -500,6 +500,7 @@
         "host/apple/Sources/ExactKit/PaintCapture.swift: owners[ObjectIdentifier(child)] as? NodeView",
         "host/apple/Sources/ExactKit/PaintCapture.swift: return view as? NodeView",
         "host/apple/Sources/ExactKit/PaintOrder.swift: ($0 as? NodeView",
+        "host/apple/Sources/ExactKit/PaintOrder.swift: child as? NodeView",
         "host/apple/Sources/ExactKit/PaintOrder.swift: child as? NodeView",
         "host/apple/Sources/ExactKit/PaintOrder.swift: guard (child as? NodeView",
         "host/apple/Sources/ExactKit/PaintOrder.swift: paintPlane ?? (self as? NodeView",
