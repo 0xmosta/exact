@@ -864,3 +864,12 @@ fn a_text_that_presses_or_follows_a_link_is_no_subtitle_and_in_no_readout() {
         );
     }
 }
+
+/// A glass row around the heading is still the title's box: the bar draws its
+/// surface, the sized image before the heading and the heading. The compiler
+/// admits it, and the iOS bridge projects the whole pill as the title view.
+#[test]
+fn a_glass_row_around_the_heading_is_the_bar() {
+    let parts = r#"row press=go backgroundMaterial="glass" border-radius=22 height=44 padding="0 14px 0 6px" display="flex" flex-direction="row" align-items="center" gap=8|  image "symbol:sf/checkmark.seal.fill" width=32 height=32|  text "Studio" role="heading" aria-level=2"#;
+    assert_eq!(said("glass-title-row", parts), (vec![], vec![]));
+}

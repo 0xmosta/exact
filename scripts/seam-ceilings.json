@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 557,
+      "ceiling": 556,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -545,7 +545,6 @@
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: presenter.root.subviews.first as? NodeView",
         "host/apple/Sources/ExactNavigation/IOS/NavigationPopGestureIOS.swift: cur as? NodeView",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: child as? NodeView",
-        "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: heading.superview as? NodeView",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: if (view as? NodeView",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: view as? NodeView",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: view as? NodeView",
@@ -581,7 +580,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 537,
+      "ceiling": 536,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -1096,7 +1095,6 @@
         "host/apple/Sources/ExactNavigation/IOS/NavigationPopGestureIOS.swift: current = presenter.authoredParent(of: cur) ?? cur.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: at = view.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: at = view.superview",
-        "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: if let row = heading.superview as? NodeView, row.style[\"display\"]?.string == \"flex\",",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: node.container.subviews.contains { child in",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: var chain: [NodeView] = [], at = heading.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: while let view = at, view !== header.superview {",

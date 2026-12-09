@@ -89,7 +89,7 @@ extension NodeView {
 
     /// The node box this view stands in: the nearest node view above it,
     /// past the containers and scroll views a box holds its children in.
-    var nodeSuperview: NodeView? {
+    package var nodeSuperview: NodeView? {
         var at = superview
         while let v = at, !(v is NodeView) {
             #if os(macOS)

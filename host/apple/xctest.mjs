@@ -125,6 +125,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     contract([resolve(root, 'host/apple/tests/fixtures/sidebar-footer-scroll.contract'), '-o', env[`${prefix}_SIDEBAR_FOOTER_SCROLL_PLAN`] = resolve(dir, 'sidebar-footer-scroll.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/leaf-visibility.contract'), '-o', env[`${prefix}_LEAF_VISIBILITY_PLAN`] = resolve(dir, 'leaf-visibility.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/fullscreen-flight.contract'), '-o', env[`${prefix}_FULLSCREEN_FLIGHT_PLAN`] = resolve(dir, 'fullscreen-flight.plan')]);
+    contract([resolve(root, 'host/apple/tests/fixtures/title-glass-pill.contract'), '-o', env[`${prefix}_TITLE_GLASS_PILL_PLAN`] = resolve(dir, 'title-glass-pill.plan')]);
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
     const fixtures = env[`${prefix}_LAUNCH_COLOR_FIXTURES`] = resolve(dir, 'launch-colors');
     for (const [name, manifest] of [

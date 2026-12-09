@@ -78,16 +78,28 @@ impl<D: DataSource> Host<D> {
     }
 
     /// A drawn face's box (a title's avatar, LLP 1075.003 §9.10): a View
-    /// with a fill and authored width and height in points. Its points go as
+    /// with a fill and authored width and height in points, or a header's
+    /// sized image, which the title draws as its mark. Their points go as
     /// `faceBoxSize` `"WxH"`, because a header the bar replaces is laid out
     /// as `display: none`, so no frame tells the host the size the author
-    /// gave it. The test reads the node alone, never its ancestors, and of
-    /// its children only that there are some: a box moved into or out of a
-    /// header needs no recomputation, and initials beside a status dot are
-    /// still a face.
+    /// gave it. A box is read alone, never its ancestors, and of its children
+    /// only that there are some: a box moved into or out of a header needs no
+    /// recomputation, and initials beside a status dot are still a face. An
+    /// image crosses only in a header, where the bar draws it: a page's image
+    /// is laid out and needs no size.
     fn face_box_size(&self, id: ViewId) -> Option<String> {
         let kernel = self.runner.kernel();
         let node = kernel.node(id)?;
+        if node.node_type == NodeType::Image {
+            let env = kernel.env_of(id);
+            let (exact_kernel::Dimension::Points(w), exact_kernel::Dimension::Points(h)) = (
+                node.style.width.resolve(&env),
+                node.style.height.resolve(&env),
+            ) else {
+                return None;
+            };
+            return super::svg_lower::in_header(kernel, &node).then(|| format!("{w}x{h}"));
+        }
         // A childless box is decoration (a dot), not a face.
         if node.node_type != NodeType::View || kernel.arena().children(node.key.index).is_empty() {
             return None;
@@ -833,6 +845,12 @@ impl<D: DataSource> Host<D> {
                 // ancestor made a new row's mount quadratic in its depth.
                 if !previous.contains(child) && !batch.creates(*child) {
                     self.queue_layout_subtree(*child);
+                    // An image's `faceBoxSize` is read from its ancestors (only
+                    // a header's image carries one), so one that arrives under a
+                    // new parent re-reads it even when its own row did not
+                    // change. A box that carries one may be anywhere in the
+                    // arriving subtree, not the child itself.
+                    self.refresh_arrived_face_boxes(*child, batch);
                 }
             }
         }
@@ -861,6 +879,28 @@ impl<D: DataSource> Host<D> {
         if *children != *m.children {
             batch.children(id, &children);
             m.children = children.into_boxed_slice();
+        }
+    }
+
+    /// Re-reads the `faceBoxSize` of every image in a subtree that arrived
+    /// under a new parent. The size is read from the image's ancestors (only
+    /// a header's image carries one), so a box moved into or out of a header
+    /// changes it even when the image's own row did not.
+    fn refresh_arrived_face_boxes(&mut self, id: ViewId, batch: &mut Batch) {
+        let mut images = Vec::new();
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            let Some(node) = self.runner.kernel().node(next) else {
+                continue;
+            };
+            if node.node_type == NodeType::Image {
+                images.push((next, node.paragraph_stamp()));
+            } else {
+                pending.extend(node.children());
+            }
+        }
+        for (id, stamp) in images {
+            self.update_node(id, stamp, batch);
         }
     }
 

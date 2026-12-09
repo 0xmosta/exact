@@ -1137,7 +1137,7 @@ fn has_glass(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
 /// native title view, so opacity transitions and keyframes inside `<header>`
 /// stay engine-sampled instead of lowering to Core Animation on the hidden
 /// node view.
-fn in_header(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
+pub(crate) fn in_header(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
     let mut up = n.parent;
     while let Some(a) = up.and_then(|id| kernel.node(id)) {
         if a.props.str(exact_kernel::PropId::SemanticTag) == Some("header") {

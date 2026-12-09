@@ -6126,8 +6126,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   `UINavigationItem` API has no picture beside an expanded `aria-level=1` large title —
   put a brand mark below the `header` in the scrollable page
   head, or an account avatar in a trailing badge button); buttons, links and badges as above;
-  readouts; one search field; and one tablist of titled tabs. Plain boxes around them,
-  or empty between them, lay them out. Anything else (a spinner or a picture beside the
+  readouts; one search field; and one tablist of titled tabs. A wrapper box that draws
+  glass (`backgroundMaterial="glass"`) is the title's own capsule: the bar draws that
+  surface around the heading, with a sized symbol image before it as the mark. Plain boxes
+  around them, or empty between them, lay them out. Anything else (a spinner or a picture beside the
   heading, a second text with words, a switch, a pressed row of more than words, a
   button with a dot beside its label or a coloured text, a button inside a readout)
   fails the build (`lower-header-item`), and the error names the repair: make it one of those, move it
