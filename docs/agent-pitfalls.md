@@ -743,7 +743,9 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 - **A sheet won't swipe down to dismiss.** It springs back (the log says "modal
   dismissal refused: …" and why). Cause: the sheet declares the root's `navigationBack`
   control and it is disabled, or the sheet has `closedby="none"`; a sheet with no such
-  control always swipes down (LLP 1115 D5). (`ModalIOS.swift`, `refusesDismissal`.)
+  control always swipes down (LLP 1115 D5). Each refused attempt runs the route's
+  `cancel=action`, which can open a save-or-discard `alertdialog` over the sheet.
+  (`ModalIOS.swift`, `refusesDismissal`.)
 - **A sheet's swipe down throws away the edit.** Cause: its Cancel is the root's
   `navigationBack` control (`id="back"`, as the examples name it), which a swipe down and
   the agent's `back` press, and this Cancel reverts. Fix: when a swipe down keeps the
