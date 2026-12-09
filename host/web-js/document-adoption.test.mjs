@@ -111,7 +111,7 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
     let anchored = true;
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
-      if (path === '/' && !anchored) return new Response(html('').replaceAll('<!---->', ''), { headers: { 'content-type': 'text/html' } });
+      if (path === '/' && !anchored) return new Response(html('').replace(/<!--(?:a[01]|\/a|e(?:! | [^>]*)?|\/e|r|\/r)?-->/g, ''), { headers: { 'content-type': 'text/html' } });
       return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
     } });
     const browser = await suiteBrowser();
@@ -834,4 +834,151 @@ chromeTest('a legacy raw string key cannot take the place of a different escaped
       await page.waitForFunction(() => document.querySelector('[data-testid="selected"]').textContent === '%2D', null, { timeout: 10000 });
     } finally { await browser.close(); server.stop(true); }
   });
+}, 240000);
+
+const SERVED_BOUNDARIES = `routes nav
+  home "/" render=build activate=idle
+
+shape Viewport
+  width: number
+
+component Page
+  resource viewport = exactViewport() as shape Viewport
+  state picked = ""
+  derive compact = viewport.width < 600
+  derive items = compact ? ["a", "b"] : []
+  derive left = compact ? ["x", "y"] : ["x"]
+  derive right = compact ? ["z"] : ["y", "z"]
+  derive order = compact ? ["A", "B"] : ["B", "A"]
+  action pick(item: string)
+    picked = item
+  view
+    column testId="page"
+      column testId="emptied"
+        for item in items key=item
+          text item
+      column testId="adjacent"
+        for item in left key=item
+          text \`L:\${item}\`
+        for item in right key=item
+          text \`R:\${item}\`
+      column testId="reordered"
+        for item in order key=item
+          button item press=pick(item)
+      column testId="arm-box"
+        if compact
+          text "yes" testId="arm"
+        else
+          text "no" testId="arm"
+      column testId="no-else-box"
+        if not compact
+          text "wide" testId="no-else"
+        text "after" testId="after-no-else"
+      text picked testId="picked"
+      input type="text" value="" testId="draft"
+      input type="file" testId="file"
+`;
+
+chromeTest('Bun and Rust renderers emit identical served boundary markers and refuse mismatched lists and arms', async () => {
+  const markersOf = html => html.match(/<!--(?:a[01]|\/a|e(?:! | [^>]*)?|\/e|r|\/r)-->/g) ?? [];
+  const seen = {};
+  for (const how of ['js', 'rust']) {
+    await renderedPages(SERVED_BOUNDARIES, async (_, html, dist) => {
+      seen[how] = markersOf(html(''));
+      expect(seen[how]).toEqual([
+        '<!--e s1:a s1:b-->', '<!--/e-->',
+        '<!--e s1:x s1:y-->', '<!--/e-->',
+        '<!--e s1:z-->', '<!--/e-->',
+        '<!--e s1:A s1:B-->', '<!--/e-->',
+        '<!--a0-->', '<!--/a-->',
+        '<!--a1-->', '<!--/a-->',
+      ]);
+      const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+        const path = new URL(req.url).pathname;
+        return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+      } });
+      const browser = await suiteBrowser();
+      try {
+        // Matching viewport: adopts node-for-node with zero anchor writes, keeping draft and file input.
+        const matching = await browser.newPage({ viewport: { width: 390, height: 600 } });
+        await matching.addInitScript(watch);
+        await matching.addInitScript(() => {
+          document.addEventListener('readystatechange', () => {
+            if (document.readyState !== 'interactive') return;
+            const draft = document.querySelector('[data-testid="draft"]');
+            const file = document.querySelector('[data-testid="file"]');
+            draft.focus();
+            draft.value = 'kept-draft';
+            draft.setSelectionRange(2, 6);
+            const dt = new DataTransfer();
+            dt.items.add(new File(['ok'], 'kept.txt', { type: 'text/plain' }));
+            file.files = dt.files;
+            globalThis.served = {
+              rows: [...document.querySelector('[data-testid="emptied"]').children],
+              arm: document.querySelector('[data-testid="arm"]'),
+              draft,
+              file,
+            };
+          });
+        });
+        await matching.goto(server.url.href);
+        await matching.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+        expect([how, await matching.evaluate(() => ({
+          adopted: exact.journal.some(l => l.endsWith('adopted the document')),
+          anchorsWritten: __writes['+<!---->'] ?? 0,
+          rowsKept: served.rows.map(el => el.isConnected),
+          armKept: served.arm.isConnected,
+          draftKept: served.draft.isConnected && served.draft.value === 'kept-draft'
+            && served.draft.selectionStart === 2 && served.draft.selectionEnd === 6,
+          fileKept: served.file.isConnected && served.file.files[0]?.name === 'kept.txt',
+        }))]).toEqual([how, {
+          adopted: true,
+          anchorsWritten: 0,
+          rowsKept: [true, true],
+          armKept: true,
+          draftKept: true,
+          fileKept: true,
+        }]);
+        await matching.close();
+
+        // Differing viewport: emptied list leaves zero rows, adjacent/reordered lists and flipped arm rebuild cleanly.
+        const wider = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+        await wider.addInitScript(() => {
+          document.addEventListener('readystatechange', () => {
+            if (document.readyState !== 'interactive') return;
+            globalThis.servedArm = document.querySelector('[data-testid="arm"]');
+            globalThis.servedA = document.querySelector('[data-testid="reordered"] button');
+            servedA.click();
+          });
+        });
+        await wider.goto(server.url.href);
+        await wider.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+        expect([how, await wider.evaluate(() => ({
+          abandoned: exact.journal.some(l => l.includes('adoption abandoned')),
+          dropped: exact.journal.some(l => l.includes('document: an early click was dropped')),
+          emptied: [...document.querySelector('[data-testid="emptied"]').children].map(el => el.textContent),
+          adjacent: [...document.querySelector('[data-testid="adjacent"]').children].map(el => el.textContent),
+          reordered: [...document.querySelector('[data-testid="reordered"]').children].map(el => el.textContent),
+          armText: document.querySelector('[data-testid="arm"]').textContent,
+          armReplaced: !servedArm.isConnected,
+          noElseOrder: [...document.querySelector('[data-testid="no-else-box"]').children].map(el => el.textContent),
+          picked: document.querySelector('[data-testid="picked"]').textContent,
+        }))]).toEqual([how, {
+          abandoned: true,
+          dropped: true,
+          emptied: [],
+          adjacent: ['L:x', 'R:y', 'R:z'],
+          reordered: ['B', 'A'],
+          armText: 'no',
+          armReplaced: true,
+          noElseOrder: ['wide', 'after'],
+          picked: '',
+        }]);
+        await wider.getByRole('button', { name: 'A', exact: true }).click();
+        await wider.waitForFunction(() => document.querySelector('[data-testid="picked"]').textContent === 'A', null, { timeout: 10000 });
+        await wider.close();
+      } finally { await browser.close(); server.stop(true); }
+    }, {}, {}, how);
+  }
+  expect(seen.js).toEqual(seen.rust);
 }, 240000);

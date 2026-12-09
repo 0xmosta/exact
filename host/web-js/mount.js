@@ -42,7 +42,7 @@ import {
   Origin,
 } from './rt.js';
 import { clock, agentMode } from './clock.js';
-import { at, mark, passed, Mismatch } from './tree.js';
+import { at, mark, passed, isBoundary, Mismatch } from './tree.js';
 import { Leave, exiting } from './pieces.js';
 import { Resources } from './resources.js';
 import { conforms } from './shape.js';
@@ -106,17 +106,23 @@ export function adoptRow(w, f) {
  * the innermost active head (document.js, as runner/src/head.rs). The node is an empty comment, as a region's anchor
  * is: an element there would be a child to every rule of the page's sheet that counts children. Adopting, it is the
  * comment the page serves at the head's place. */
+let HeadsMounted = 0;
 export function hd(p, fields) {
   const t = Adopt ? mark(p) : p.appendChild(document.createComment(''));
   t.$exactTree = true;
+  HeadsMounted++;
+  onEnd(() => HeadsMounted--);
   onEnd(head(t, fields, effect, After));
 }
-function range(p) {
-  if (Adopt) return [mark(p), null];
+function range(p, expect) {
+  if (Adopt) {
+    const a = mark(p, expect);
+    return [a, null, a.data !== ''];
+  }
   const a = document.createComment(''),
     b = document.createComment('');
   p.append(a, b);
-  return [a, b];
+  return [a, b, false];
 }
 function leave(n) {
   Portals?.rescue(n);
@@ -147,9 +153,9 @@ function build(b, f, own) {
   return s;
 }
 /** A region's first arm while adopting: built in place, then its end anchor. */
-function adoptArm(p, f, own) {
+function adoptArm(p, f, own, marked) {
   const s = f ? scope(() => f(p), own) : null;
-  return [s, mark(p)];
+  return [s, mark(p, marked ? '/a' : undefined)];
 }
 // An owning task can refuse a new instance. Prepare its detached subtree during
 // settlement, before any existing scope or DOM range is replaced. Null until the
@@ -197,7 +203,8 @@ function preparedView(view, own, parent) {
 // (direct runtime tests), omitted `sh` stays conservative (`1`, any name).
 export function sharedRegions() { Link.sharedRegions = true; }
 function armRegion(p, subject, a0, a1, matched, sh) {
-  let [a, b] = range(p), own = Owner, arm = -1, s = null;
+  let [a, b, marked] = range(p, 'a'), own = Owner, arm = -1, s = null;
+  if (!Adopt && globalThis.__exactRender) { a.data = 'a1'; b.data = '/a'; }
   const guard = globalThis.__exactRender ? memo(subject) : null;
   if (guard) subject = guard;
   const bound = matched ? sig(null) : null;
@@ -239,10 +246,18 @@ function armRegion(p, subject, a0, a1, matched, sh) {
   };
   effect(() => {
     const next = ready?.(), want = next ? next.want : choose();
-    if (want === arm) return;
+    if (b && want === arm) return;
     arm = want;
-    if (!b) return untracked(() => { [s, b] = adoptArm(p, viewFor(want), own); currentScope(); });
+    if (!b) return untracked(() => {
+      if (marked) {
+        const expected = want === 0 ? 'a0' : 'a1';
+        if (a.data !== expected) throw new Mismatch(`adoption: expected region arm ${expected}, found ${a.data}`);
+      }
+      [s, b] = adoptArm(p, viewFor(want), own, marked);
+      currentScope();
+    });
     untracked(() => {
+      if (globalThis.__exactRender) a.data = want === 0 ? 'a0' : 'a1';
       if (s) end(s);
       clear(a, b);
       if (next?.made) {
@@ -292,8 +307,9 @@ export function each(p, list, key, row, pure, _region, sh) {
   row = presentRows(row, list, key);
   const guard = globalThis.__exactRender ? memo(list) : null;
   if (guard) list = guard;
-  let [a, b] = range(p),
+  let [a, b, marked] = range(p, 'e'),
     own = Owner;
+  if (!Adopt && globalThis.__exactRender) { a.data = 'e'; b.data = '/e'; }
   let rows = new Map(),
     single = false,
     order = null,
@@ -347,8 +363,21 @@ export function each(p, list, key, row, pure, _region, sh) {
       const next = new Map(),
         gone = new Map(rows),
         seen = new Map();
+      let adoptedKeys = null;
+      if (!b && marked) {
+        adoptedKeys = items.map((_, i) => {
+          const k = rowKey(keyAt(i), next, seen);
+          next.set(k, null);
+          return k;
+        });
+        next.clear();
+        const expected = eachOpen(adoptedKeys);
+        if (a.data !== expected || expected.startsWith('e!')) {
+          throw new Mismatch("adoption: a list's document does not match its items");
+        }
+      }
       items.forEach((item, i) => {
-        const k = rowKey(keyAt(i), next, seen);
+        const k = adoptedKeys ? adoptedKeys[i] : rowKey(keyAt(i), next, seen);
         const inputs = guard ? [guard.n, ...(keyInputs?.[i] ?? [])] : null;
         if (k.startsWith('d')) journal.push(`each: repeated key ${k}`);
         let r = rows.get(k) ?? pending.get(k);
@@ -362,28 +391,39 @@ export function each(p, list, key, row, pure, _region, sh) {
         } else if (!b) {
           // Adopting: the row's elements are in place, in item order.
           r = { k, item: sig(item), index: sig(i) };
-          AdoptedLists.add(p);
+          if (!marked && Booting) AdoptedLists.add(p);
           if (single && i && performance.now() > AdoptBy) {
             // Past the adoption's budget, a row of one element waits for a
             // slice (`lazy`); a press on it or a change to its list adopts it first.
             let e = at(p);
-            while (e && e.nodeType !== 1) e = e.nextSibling;
+            while (e && (e.nodeType !== 1 || passed(e))) {
+              if (isBoundary(e)) throw new Mismatch(`adoption: expected a row, found <!--${e.data}-->`);
+              e = e.nextSibling;
+            }
             if (!e) throw new Mismatch(`adoption: expected a row, found nothing`);
             p.$n = e.nextSibling;
             r.start = r.end = e;
             lazy([p, r, row, own, (waiting ??= new Set())]);
           } else {
-            const next = at(p),
-              last = next ? next.previousSibling : p.lastChild;
+            let next = at(p);
+            while (next && passed(next)) next = next.nextSibling;
+            const last = next ? next.previousSibling : p.lastChild;
             // A served row of anything but one element begins at its own anchor.
-            const served = next?.nodeType === 8 ? mark(p) : null;
+            const served = marked
+              ? (next?.nodeType === 8 && next.data === 'r' ? mark(p, 'r') : null)
+              : (next?.nodeType === 8 && !isBoundary(next) ? mark(p) : null);
+            if (marked && !served && next && isBoundary(next)) {
+              throw new Mismatch(`adoption: expected a row, found <!--${next.data}-->`);
+            }
             r.s = buildRow(p, r, row, own, false, inputs);
             // A row of one element is that element, as a fresh build keeps it
             // (a region at its top would have put its own anchors beside it).
             const first = last ? last.nextSibling : p.firstChild;
-            if (served) [r.start, r.end] = [served, mark(p)];
+            if (served) [r.start, r.end] = [served, mark(p, marked ? '/r' : undefined)];
             else if (first && first.nodeType === 1 && first.nextSibling === at(p)) r.start = r.end = first;
-            else {
+            else if (marked) {
+              throw new Mismatch("adoption: a row's document does not match its shape");
+            } else {
               r.start = document.createComment('');
               p.insertBefore(r.start, first ?? at(p));
               r.end = mark(p);
@@ -404,8 +444,8 @@ export function each(p, list, key, row, pure, _region, sh) {
           // have put its own anchors beside it); any other is bracketed.
           if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
           else {
-            r.start = document.createComment('');
-            r.end = document.createComment('');
+            r.start = document.createComment(globalThis.__exactRender ? 'r' : '');
+            r.end = document.createComment(globalThis.__exactRender ? '/r' : '');
             frag.prepend(r.start);
             frag.append(r.end);
           }
@@ -430,6 +470,7 @@ export function each(p, list, key, row, pure, _region, sh) {
       // before its own row update runs.
       const parent = b?.parentNode ?? result.parent;
       const list = (order = [...next.values()]);
+      if (globalThis.__exactRender && b) a.data = eachOpen(list.map(r => r.k));
       for (let i = 0; i < list.length; i++) list[i].at = i;
       // Every row goes and the region is all its parent holds: emptied at once, but not where the parent holds a modal
       // route, which may leave (navigation.js `sheetLeaves`).
@@ -510,7 +551,7 @@ export function each(p, list, key, row, pure, _region, sh) {
       rows = next;
       Paint?.list(parent);
       if (b) Hooks.virtualRowChanged?.(parent);
-      b ??= mark(p);
+      b ??= mark(p, marked ? '/e' : undefined);
     });
   }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting?.size }); // for shared.js
 }
@@ -554,6 +595,21 @@ function buildRow(p, r, row, own, prepared, inputs) {
     row(p, r.item, r.index, r.k);
   }, own, prepared);
 }
+function servedRowKey(k) {
+  const [, repeat, kind, value] = /^(?:d(\d+):)?(string|number|boolean):([\s\S]*)$/.exec(k);
+  if (kind === 'string' && !value.isWellFormed()) return null;
+  return servedKeyText(kind === 'string' ? value : kind === 'number' ? Number(value) : value === 'true', Number(repeat ?? 0));
+}
+function eachOpen(keys) {
+  if (!keys.length) return 'e';
+  const out = [];
+  for (const k of keys) {
+    const s = servedRowKey(k);
+    if (s === null) return `e! ${keys.length}`;
+    out.push(s);
+  }
+  return 'e ' + out.join(' ');
+}
 /** The served keys of the rows around the scope being built, outermost first; null where one has none. A row's scope
  * holds its key while a page is rendered or adopted (`buildRow`, list.js `createRow`). */
 function rowKeys() {
@@ -562,9 +618,7 @@ function rowKeys() {
     if (s.$row) {
       keys.push(s.$row.wrapper.getAttribute('data-listitemkey'));
     } else if (s.$eachKey !== undefined) {
-      const [, repeat, kind, value] = /^(?:d(\d+):)?(string|number|boolean):([\s\S]*)$/.exec(s.$eachKey);
-      if (kind === 'string' && !value.isWellFormed()) return null;
-      keys.push(servedKeyText(kind === 'string' ? value : kind === 'number' ? Number(value) : value === 'true', Number(repeat ?? 0)));
+      keys.push(servedRowKey(s.$eachKey));
     }
   }
   return keys.includes(null) ? null : keys.reverse();
@@ -820,6 +874,7 @@ export function mount(f, after, defer) {
             if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
           }
           if (adopting) Portals?.claimed();
+          else if (checkpoint().afresh && !HeadsMounted) Documents?.resetHead?.();
           built = true;
         },
         adopting ? 'adopt' : 'boot',
@@ -847,6 +902,7 @@ export function mount(f, after, defer) {
         commit(() => {
           startLate();
           buildView();
+          if (!HeadsMounted) Documents?.resetHead?.();
           built = true;
         }, 'boot'),
       );

@@ -42,7 +42,7 @@ use trapped::Evaluated;
 
 use crate::bridge;
 use crate::vm::{self, Env, Frame, RowSlots, Trap};
-pub use anchors::Anchors;
+pub use anchors::{Anchor, Anchors};
 use children::{update_all, Children};
 use deps::{Bits, Reads, Seen};
 pub(crate) use deps::{Deps, Reads as DepReads};

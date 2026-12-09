@@ -127,10 +127,10 @@ chromeTest('both renderers serve a page with portal placed alike, and it is adop
         dock: ['Dock', 'a', 'b', 'docked', 'row-a', 'row-b'],
         later: ['Later', 'to-later'],
         held: ['body', 'parked-a', 'parked-b', 'parked-head'],
-        home: [expect.stringMatching(/^portal \d+$/), '', '', expect.stringMatching(/^portal \d+ s1:a$/),
-          expect.stringMatching(/^portal \d+ s1:a$/), '', '', expect.stringMatching(/^portal \d+ s1:b$/),
-          expect.stringMatching(/^portal \d+ s1:b$/), '', '', '', '', expect.stringMatching(/^portal \d+ s1:a$/), 'stays-a', '',
-          '', expect.stringMatching(/^portal \d+ s1:b$/), 'stays-b', '', '', expect.stringMatching(/^portal \d+$/)],
+        home: [expect.stringMatching(/^portal \d+$/), 'e s1:a s1:b', 'r', expect.stringMatching(/^portal \d+ s1:a$/),
+          expect.stringMatching(/^portal \d+ s1:a$/), '/r', 'r', expect.stringMatching(/^portal \d+ s1:b$/),
+          expect.stringMatching(/^portal \d+ s1:b$/), '/r', '/e', 'e s1:a s1:b', 'r', expect.stringMatching(/^portal \d+ s1:a$/), 'stays-a', '/r',
+          'r', expect.stringMatching(/^portal \d+ s1:b$/), 'stays-b', '/r', '/e', expect.stringMatching(/^portal \d+$/)],
         stays: [expect.stringMatching(/^portal \d+ s1:a$/), expect.stringMatching(/^portal \d+ s1:b$/)],
         marked: 0,
       };
@@ -175,7 +175,7 @@ chromeTest('both renderers serve a page with portal placed alike, and it is adop
         await rebuilt.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null, null, { timeout: 10000 });
         const afresh = await rebuilt.evaluate(() => ({ rebuilt: __served.every(e => !e.isConnected), holders: document.querySelectorAll('[data-exact-portals]').length }));
         expect([how, name, afresh, await rebuilt.evaluate(placed)]).toEqual([how, name, { rebuilt: true, holders: 1 },
-          { ...want, home: want.home.map(n => (typeof n === 'string' ? n : 'portal')), stays: ['portal', 'portal'] }]);
+          { ...want, home: want.home.map(n => (typeof n !== 'string' ? 'portal' : /^(?:e |\/e|r|\/r)/.test(n) ? '' : n)), stays: ['portal', 'portal'] }]);
         await rebuilt.close();
       }
     } finally {
@@ -630,10 +630,10 @@ for (const engine of ['firefox', 'webkit']) {
           dock: ['Dock', 'a', 'b', 'docked', 'row-a', 'row-b'],
           later: ['Later', 'to-later'],
           held: ['body', 'parked-a', 'parked-b', 'parked-head'],
-          home: [expect.stringMatching(/^portal \d+$/), '', '', expect.stringMatching(/^portal \d+ s1:a$/),
-            expect.stringMatching(/^portal \d+ s1:a$/), '', '', expect.stringMatching(/^portal \d+ s1:b$/),
-            expect.stringMatching(/^portal \d+ s1:b$/), '', '', '', '', expect.stringMatching(/^portal \d+ s1:a$/), 'stays-a', '',
-            '', expect.stringMatching(/^portal \d+ s1:b$/), 'stays-b', '', '', expect.stringMatching(/^portal \d+$/)],
+          home: [expect.stringMatching(/^portal \d+$/), 'e s1:a s1:b', 'r', expect.stringMatching(/^portal \d+ s1:a$/),
+            expect.stringMatching(/^portal \d+ s1:a$/), '/r', 'r', expect.stringMatching(/^portal \d+ s1:b$/),
+            expect.stringMatching(/^portal \d+ s1:b$/), '/r', '/e', 'e s1:a s1:b', 'r', expect.stringMatching(/^portal \d+ s1:a$/), 'stays-a', '/r',
+            'r', expect.stringMatching(/^portal \d+ s1:b$/), 'stays-b', '/r', '/e', expect.stringMatching(/^portal \d+$/)],
           stays: [expect.stringMatching(/^portal \d+ s1:a$/), expect.stringMatching(/^portal \d+ s1:b$/)],
           marked: 0,
         };
@@ -648,7 +648,7 @@ for (const engine of ['firefox', 'webkit']) {
         await rebuilt.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null, null, { timeout: 10000 });
         const afresh = await rebuilt.evaluate(() => ({ rebuilt: __served.every(e => !e.isConnected), holders: document.querySelectorAll('[data-exact-portals]').length }));
         expect([engine, afresh, await rebuilt.evaluate(placed)]).toEqual([engine, { rebuilt: true, holders: 1 },
-          { ...want, home: want.home.map(n => (typeof n === 'string' ? n : 'portal')), stays: ['portal', 'portal'] }]);
+          { ...want, home: want.home.map(n => (typeof n !== 'string' ? 'portal' : /^(?:e |\/e|r|\/r)/.test(n) ? '' : n)), stays: ['portal', 'portal'] }]);
         await rebuilt.close();
       } finally {
         release?.();

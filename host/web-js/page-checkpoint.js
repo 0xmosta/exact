@@ -9,7 +9,35 @@ import { say } from './rt.js';
 import { canonical, documentPath } from './route-pattern.js';
 import { clock, agentMode } from './clock.js';
 
-documents({ read, early, hear, keep });
+documents({ read, early, hear, keep, resetHead });
+
+/** When an abandoned or fresh boot mounts no `head`, clear tags a server-only `head` left behind. */
+function resetHead() {
+  const head = typeof document === 'object' && document.head;
+  if (!head) return;
+  const own = [...head.querySelectorAll('[data-exact-head]')];
+  if (own.length) {
+    const name = head.querySelector('meta[property="og:site_name"]')?.content;
+    if (name && document.title !== name) document.title = name;
+    const canonical = head.querySelector('link[rel="canonical"][data-exact-head]')?.getAttribute('href');
+    for (const e of own) {
+      const k = e.getAttribute('name') ?? e.getAttribute('property') ?? e.getAttribute('rel');
+      if (k === 'og:title' || k === 'twitter:title') { if (name && e.content !== name) e.content = name; }
+      else if (k === 'twitter:card') { if (e.content !== 'summary') e.content = 'summary'; }
+      else if (k === 'og:url' && canonical && e.content === canonical) e.remove();
+      else if (k !== 'og:type' && k !== 'og:site_name' && k !== 'og:url') e.remove();
+    }
+  }
+  const theme = head.querySelector('meta[name="theme-color"][data-exact-theme="head"]');
+  if (theme) {
+    theme.remove();
+    for (const e of head.querySelectorAll('meta[name="theme-color"][data-exact-media]')) {
+      const media = e.getAttribute('data-exact-media');
+      e.removeAttribute('data-exact-media');
+      if (media) e.setAttribute('media', media); else e.removeAttribute('media');
+    }
+  }
+}
 
 /** The checkpoint keeps the render time and each resource's source and answers. List elements look first at `next`.
  * Owned answers are indexed by instance path. A page rendered at another location, or whose named answers did not

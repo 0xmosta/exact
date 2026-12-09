@@ -97,3 +97,35 @@ pub(super) fn served_key_text(key: &Value, duplicate: u32) -> Option<String> {
     debug_assert!(!out.contains("--") && !out.ends_with('-') && !out.contains(['<', '>', ' ']));
     Some(out)
 }
+
+/// Serialize one served region anchor comment (LLP 1048.000 D6).
+pub(super) fn write_anchor(out: &mut String, anchor: &exact_runner::Anchor) {
+    match anchor {
+        exact_runner::Anchor::Empty => out.push_str("<!---->"),
+        exact_runner::Anchor::ArmOpen(arm) => {
+            out.push_str(if *arm == 0 { "<!--a0-->" } else { "<!--a1-->" });
+        }
+        exact_runner::Anchor::ArmClose => out.push_str("<!--/a-->"),
+        exact_runner::Anchor::EachOpen(keys) => {
+            if keys.is_empty() {
+                out.push_str("<!--e-->");
+                return;
+            }
+            let start = out.len();
+            out.push_str("<!--e");
+            for (key, dup) in keys {
+                let Some(token) = served_key_text(key, *dup) else {
+                    out.truncate(start);
+                    exact_num::push_text!(out, "<!--e! {}-->", keys.len());
+                    return;
+                };
+                out.push(' ');
+                out.push_str(&token);
+            }
+            out.push_str("-->");
+        }
+        exact_runner::Anchor::EachClose => out.push_str("<!--/e-->"),
+        exact_runner::Anchor::RowOpen => out.push_str("<!--r-->"),
+        exact_runner::Anchor::RowClose => out.push_str("<!--/r-->"),
+    }
+}

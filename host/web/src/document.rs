@@ -775,7 +775,7 @@ impl<S: Source> Walk<'_, '_, S> {
         if node.node_type.is_metadata() {
             // The page's `<head>`, never an element (as the live host). The JavaScript runtime keeps its place
             // in the tree with an empty comment (mount.js `hd`), which its document carries.
-            self.anchor(|_| 1);
+            self.anchor(|_| &[exact_runner::Anchor::Empty]);
             return Ok(());
         }
         let refuse = |reason: &str| DocumentError {
@@ -1249,9 +1249,12 @@ impl<S: Source> Walk<'_, '_, S> {
     }
 
     /// The comments at one place among a parent's children ([`Writing::anchors`]): region anchors, or a head's.
-    fn anchor(&mut self, count: impl Fn(&exact_runner::Anchors) -> u32) {
-        let count = self.tables.and(self.anchors.as_ref()).map_or(0, count);
-        (0..count).for_each(|_| self.out.push_str("<!---->"));
+    fn anchor(&mut self, list: impl Fn(&exact_runner::Anchors) -> &[exact_runner::Anchor]) {
+        if let (Some(_), Some(anchors)) = (self.tables, self.anchors.as_ref()) {
+            for anchor in list(anchors) {
+                crate::document_keys::write_anchor(&mut self.out, anchor);
+            }
+        }
     }
 
     /// Hand the sink what has been written since, once it is a chunk.

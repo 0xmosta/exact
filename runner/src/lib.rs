@@ -143,7 +143,7 @@ pub use fold::{fold_accents_bounded, AccentFold};
 pub use format::formatting;
 pub use head::Head;
 pub use instance::{
-    Anchors, DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, BROWSER_LISTS, LISTS,
+    Anchor, Anchors, DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, BROWSER_LISTS, LISTS,
 };
 pub use list_api::{set_bootstrap_extent, set_lead_scale};
 pub use list_api::{

@@ -101,6 +101,11 @@ export const servedMovers = on => (Served = on);
 export const adoptNext = e => (Claimed = e);
 /** Whether a cursor that looks for a comment passes over `n`: a text's own value, or a served `portal` element. */
 export const passed = n => n.nodeType === 3 || (Served && n.$served);
+// Exact served boundary comments (LLP 1048.000 D6): region arms, keyed lists,
+// bracketed rows, and portal placeholders. Element adoption and unmarked
+// anchor lookups refuse to cross or claim them.
+export const isBoundary = n =>
+  n.nodeType === 8 && /^(?:a[01]|\/a|e(?:! | |$)|\/e|r|\/r|portal(?: |$))/.test(n.data);
 function adopt(p, tag, cls, attrs, ns) {
   let e = Claimed;
   if (e) {
@@ -109,7 +114,10 @@ function adopt(p, tag, cls, attrs, ns) {
       throw new Mismatch(`adoption: a \`portal\` declares <${tag}>, its served element is <${e.localName}> in ${e.namespaceURI}`);
   } else {
     e = at(p);
-    while (e && (e.nodeType !== 1 || (Served && e.$served))) e = e.nextSibling;
+    while (e && (e.nodeType !== 1 || (Served && e.$served))) {
+      if (isBoundary(e)) throw new Mismatch(`adoption: expected <${tag}>, found <!--${e.data}-->`);
+      e = e.nextSibling;
+    }
     const shell = e;
     if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
     if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
@@ -161,15 +169,39 @@ function adopt(p, tag, cls, attrs, ns) {
   Paint?.list(e);
   return e;
 }
-// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
-// served without. The cursor ends after the anchor either way, so a region's two ends are two comments.
-export function mark(p) {
+// A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a legacy
+// page served without. Marked regions (`a0`/`a1`/`/a`, `e`/`/e`, `r`/`/r`) are matched strictly and never crossed.
+export function mark(p, expect) {
   let n = at(p);
   // A served text's own value comes before the regions it holds.
   while (n && passed(n)) n = n.nextSibling;
-  const served = n?.nodeType === 8;
-  p.$n = served ? n.nextSibling : n;
-  return served ? n : p.insertBefore(document.createComment(''), n);
+  const comment = n?.nodeType === 8;
+  if (expect === '/a' || expect === '/e' || expect === 'r' || expect === '/r') {
+    if (!comment || n.data !== expect) {
+      const found = comment ? `<!--${n.data}-->` : n ? `<${n.localName}>` : 'nothing';
+      throw new Mismatch(`adoption: expected <!--${expect}-->, found ${found}`);
+    }
+    p.$n = n.nextSibling;
+    return n;
+  }
+  if (comment) {
+    const d = n.data;
+    if (d !== '') {
+      const ok =
+        expect === 'a' ? d === 'a0' || d === 'a1'
+        : expect === 'e' ? d === 'e' || d.startsWith('e ') || d.startsWith('e! ')
+        : false;
+      if (!ok) {
+        if (isBoundary(n)) throw new Mismatch(`adoption: unexpected boundary <!--${d}-->`);
+        p.$n = n;
+        return p.insertBefore(document.createComment(''), n);
+      }
+    }
+    p.$n = n.nextSibling;
+    return n;
+  }
+  p.$n = n;
+  return p.insertBefore(document.createComment(''), n);
 }
 // Present means true: a bound `autofocus` false is no attribute (rows.rs writes the static one so).
 const BOOL =

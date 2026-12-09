@@ -95,17 +95,17 @@ fn the_render_host_serves_a_mover_where_it_is_shown_and_a_placeholder_where_it_i
     // follows its placeholder. The hidden ones are in the holder that follows
     // the root.
     let want = concat!(
-        r#"<div><div id="dock"><div></div><!----><div></div><div></div><!---->"#,
+        r#"<div><div id="dock"><div></div><!--e s1:a s1:b--><div></div><div></div><!--/e-->"#,
         r#"<div data-testid="docked" data-exact-portal="5"><div></div></div>"#,
         r#"<div data-testid="row-a" data-exact-portal="9 s1:a"><div></div></div>"#,
         r#"<div data-testid="row-b" data-exact-portal="9 s1:b"><div></div></div></div>"#,
         r#"<div id="home"><!--portal 5-->"#,
-        r#"<!----><!----><!--portal 7 s1:a--><!--portal 9 s1:a--><!---->"#,
-        r#"<!----><!--portal 7 s1:b--><!--portal 9 s1:b--><!----><!---->"#,
-        r#"<!----><!----><!--portal 11 s1:a-->"#,
-        r#"<div data-testid="stays-a" data-exact-portal="11 s1:a"><div></div></div><!---->"#,
-        r#"<!----><!--portal 11 s1:b-->"#,
-        r#"<div data-testid="stays-b" data-exact-portal="11 s1:b"><div></div></div><!----><!---->"#,
+        r#"<!--e s1:a s1:b--><!--r--><!--portal 7 s1:a--><!--portal 9 s1:a--><!--/r-->"#,
+        r#"<!--r--><!--portal 7 s1:b--><!--portal 9 s1:b--><!--/r--><!--/e-->"#,
+        r#"<!--e s1:a s1:b--><!--r--><!--portal 11 s1:a-->"#,
+        r#"<div data-testid="stays-a" data-exact-portal="11 s1:a"><div></div></div><!--/r-->"#,
+        r#"<!--r--><!--portal 11 s1:b-->"#,
+        r#"<div data-testid="stays-b" data-exact-portal="11 s1:b"><div></div></div><!--/r--><!--/e-->"#,
         r#"</div></div>"#,
     );
     let held = concat!(
@@ -153,8 +153,8 @@ fn a_root_a_list_child_and_a_mover_placed_in_its_own_parent_are_served_as_portal
         r#"<div data-testid="own" data-exact-portal="3" data-exact-portal-press></div></div>"#,
         r#"<div><div><div></div></div><div><!--portal 8-->"#,
         r#"<div data-testid="item" data-exact-portal="8"></div></div>"#,
-        r#"<!----><div><!--portal 9 s1:x-->"#,
-        r#"<div data-testid="row" data-exact-portal="9 s1:x"></div></div><!---->"#,
+        r#"<!--e s1:x--><div><!--portal 9 s1:x-->"#,
+        r#"<div data-testid="row" data-exact-portal="9 s1:x"></div></div><!--/e-->"#,
         r#"</div></div>"#,
     );
     assert_eq!(skeleton(&page.root), want, "{}", page.root);

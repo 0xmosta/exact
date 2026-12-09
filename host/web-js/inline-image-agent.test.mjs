@@ -25,7 +25,7 @@ async function drive(view, read, render = 'none', anchors = true) {
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const path = new URL(req.url).pathname, file = Bun.file(resolve(dist, /\.\w+$/.test(path) ? path.slice(1) : `.${path}/index.html`));
       if (!await file.exists()) return new Response('not found', { status: 404 });
-      return anchors || !file.name.endsWith('index.html') ? new Response(file) : new Response((await file.text()).replaceAll('<!---->', ''), { headers: { 'content-type': 'text/html' } });
+      return anchors || !file.name.endsWith('index.html') ? new Response(file) : new Response((await file.text()).replace(/<!--(?:a[01]|\/a|e(?:! | [^>]*)?|\/e|r|\/r)?-->/g, ''), { headers: { 'content-type': 'text/html' } });
     } });
     browser = await open({ host: 'web', url: server.url.href });
     const nodes = async () => { const t = await browser.tree(); return t.nodes ?? t; };
