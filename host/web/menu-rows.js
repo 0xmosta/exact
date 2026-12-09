@@ -14,7 +14,7 @@
 // dialog, a menu or a popover (host/web-js/build.mjs `dialogs.flag`). A page
 // rendered ahead loads either when it activates, so a menu may already be
 // open.
-import { inertAncestor, knowsPopoverOpen, live, navigation, openPopover, popoverSource, routeInactive, menuItemSelector, syncMenuItem } from "./navigation.js";
+import { inertAncestor, knowsPopoverOpen, live, navigation, openPopover, popoverSource, routeInactive, menuItemSelector, menuRowFocusable, syncMenuItem } from "./navigation.js";
 
 // Written false on the JS target when the plan has no menu, tablist or chooser (glue.mjs `stageHostGlue`, LLP 1047.002 D4.2).
 const ROVING = true;
@@ -206,11 +206,17 @@ function menuRows() {
         if (!claim.isTop() || at !== claim.invoker || contains(menu, at)) return;
         state.before = claim.invoker;
       } else if (contains(menu, at) || ![document.body, state.before, state.source].includes(at)) return;
-      const items = [...Element.prototype.querySelectorAll.call(menu, 'button, a[href], [role^="menuitem"]')];
-      const eligible = el => Element.prototype.closest.call(el, '[role="menu"]') === menu && usable(el);
-      const row = ROVING && claim?.end === -1 ? items.findLast(eligible) : items.find(eligible);
+      const items = Element.prototype.querySelectorAll.call(menu, 'button, a[href], [role^="menuitem"]');
+      const eligible = el => Element.prototype.closest.call(el, '[role="menu"]') === menu && usable(el) && menuRowFocusable(el);
+      const rev = ROVING && claim?.end === -1;
+      let row = null;
+      for (let i = rev ? items.length - 1 : 0; rev ? i >= 0 : i < items.length; i += rev ? -1 : 1) {
+        const candidate = items[i];
+        if (!eligible(candidate)) continue;
+        candidate.focus({ preventScroll: true });
+        if (document.activeElement !== at) { row = candidate; break; }
+      }
       if (row) {
-        row.focus({ preventScroll: true });
         if (ROVING && claim && document.activeElement === row) claim.reveal(menu, row);
         Element.prototype.toggleAttribute.call(menu, "data-exact-quiet", !(ROVING && claim) && state.quiet && document.activeElement === row && matches(row, "button[data-button-style]"));
       } else {

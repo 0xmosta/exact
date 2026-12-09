@@ -1,6 +1,6 @@
 // Declared `aria-keyshortcuts` matching, layer selection, and WAI-ARIA radio-group keyboard handling for input-glue.js.
 // Tree-shaken when `SHORTCUTS` or `RADIO_GROUPS` is rewritten false on the JS target (left-out.test.mjs).
-import { clickFromInput, inertAncestor, knowsPopoverOpen, openLayers, openPopover, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
+import { clickFromInput, inertAncestor, knowsPopoverOpen, menuRowFocusable, openLayers, openPopover, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
 
 const shortcutKeys = /* @__PURE__ */ new Set([
   "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert",
@@ -324,4 +324,50 @@ export function openMenuButton(root, event, ready = () => true) {
   pendingMenuKey = after;
   addEventListener("keydown", after);
   return true;
+}
+
+/** Moves menu focus with real pointer movement (ignoring layout-induced `pointerover` beneath a parked cursor),
+ * and returns focus to what held it before when the pointer leaves the menu's rows. */
+export function watchMenuHover(root, topMenu) {
+  const ROW = 'button, a[href], [role^="menuitem"]';
+  const elementOf = n => (n instanceof Element ? n : n?.parentElement ?? null);
+  let focusBefore = null, lastPoint = null, pendingMenus = new WeakSet();
+  const stationary = e => lastPoint !== null && e.clientX === lastPoint[0] && e.clientY === lastPoint[1];
+  const focusRow = target => {
+    const row = elementOf(target)?.closest(ROW), menu = row && row.closest(MENUS);
+    if (!menu || menu !== topMenu(root) || !radioUsable(row) || !menuRowFocusable(row)) return;
+    menu.removeAttribute("data-exact-quiet");
+    if (document.activeElement !== row) row.focus({ preventScroll: true, focusVisible: false });
+  };
+  addEventListener("pointerdown", e => { if (e.pointerType !== "touch") lastPoint = [e.clientX, e.clientY]; }, true);
+  addEventListener("pointermove", e => {
+    if (e.pointerType === "touch" || stationary(e)) return;
+    lastPoint = [e.clientX, e.clientY];
+    pendingMenus = new WeakSet();
+    if (root.contains(elementOf(e.target))) focusRow(e.target);
+  }, true);
+  root.addEventListener("beforetoggle", e => {
+    if (e.newState === "open" && e.target?.matches?.(MENUS)) pendingMenus.add(e.target);
+    else if (e.newState === "closed") pendingMenus.delete(e.target);
+  }, true);
+  root.addEventListener("focusin", e => {
+    const menu = e.target.closest?.(MENUS);
+    if (menu && !menu.contains(e.relatedTarget)) focusBefore = e.relatedTarget;
+  }, true);
+  root.addEventListener("pointerover", e => {
+    if (e.pointerType === "touch" || stationary(e)) return;
+    const row = elementOf(e.target)?.closest(ROW), menu = row && row.closest(MENUS);
+    if (!menu || pendingMenus.has(menu)) return;
+    lastPoint = [e.clientX, e.clientY];
+    focusRow(e.target);
+  }, true);
+  root.addEventListener("pointerout", e => {
+    if (e.pointerType === "touch") return;
+    const row = elementOf(e.target)?.closest(ROW), menu = row && row.closest(MENUS);
+    if (!menu || (pendingMenus.has(menu) && (!lastPoint || stationary(e))) || row !== document.activeElement
+      || elementOf(e.relatedTarget)?.closest(ROW)?.closest(MENUS) === menu) return;
+    if (focusBefore?.isConnected && focusBefore !== document.body) focusBefore.focus({ preventScroll: true, focusVisible: false });
+    else row.blur();
+    focusBefore = null;
+  }, true);
 }

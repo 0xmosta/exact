@@ -180,9 +180,8 @@ async function drive(s, target, openFresh) {
   await click('right-click', 'vanish', 'gone;', target === 'wasm');
   // A `dblclick` action's `preventDefault()` (Messages' `select` is bound to both) prevents what was already prevented.
   await click('double-click', 'claims', 'double;', true);
-  // A container's disabled attribute suppresses neither its context action nor its popover. The wasm host does not
-  // run the action yet (QUEUE), so the controls are the JS target's.
-  const controls = target === 'JS' ? ['check', 'switch', 'radio', 'range', 'date', 'time'] : [];
+  // A container's disabled attribute suppresses neither its context action nor its popover on either target.
+  const controls = ['check', 'switch', 'radio', 'range', 'date', 'time'];
   for (const id of controls) await click('right-click', id, 'row;', false);
   // A Control-click is the Mac's secondary click, which Chrome sends as `contextmenu` there (the range's own down
   // moves its value first, as Chrome's does).
@@ -551,4 +550,51 @@ check('wasm popover and focus commands preserve authored order', async () => {
     }, { navigation, commands, dispatch });
     expect(result).toEqual(['first', 'trigger']);
   } finally { await browser.close(); }
+}, 60000);
+
+check('wasm input-glue mouse delivers contextmenu, dblclick and wheel on a disabled container while keeping disabled refusal on drops and form controls', async () => {
+  const browser = await suiteBrowser();
+  const server = createServer((req, res) => {
+    const name = req.url.slice(1);
+    const allowed = ['input-glue.js', 'navigation.js', 'shortcut-keys.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js', 'grant-admission.js'];
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><div id="exact-root"><div id="box" disabled style="width:80px;height:40px"></div><button id="btn" disabled>Off</button></div>');
+      return;
+    }
+    if (!allowed.includes(name)) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    res.end(readFileSync(resolve(ROOT, 'host/web', name)));
+  });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const got = await page.evaluate(async () => {
+      const { createInputHandlers } = await import('/input-glue.js');
+      const root = document.getElementById('exact-root');
+      const box = document.getElementById('box'), btn = document.getElementById('btn');
+      const handlers = createInputHandlers({ root, views: new Map(), retiredViews: new WeakSet(), ready: () => true, inertAncestor: () => false, editMenu: () => false, dispatch() {} });
+      const fired = [];
+      const fire = (kind) => { fired.push(kind); return true; };
+      for (const el of [box, btn]) {
+        for (const kind of ['contextmenu', 'dblclick', 'wheel']) {
+          el.addEventListener(kind, e => handlers.mouse(el, kind, e, fire));
+        }
+      }
+      box.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      box.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      box.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 40, bubbles: true, cancelable: true }));
+      handlers.mouse(box, 'dragenter', { target: box, clientX: 0, clientY: 0, exactLine: '0,0', exactTypes: [] }, fire);
+      handlers.mouse(box, 'drop', { target: box, clientX: 0, clientY: 0, preventDefault() {}, stopPropagation() {}, dataTransfer: { types: [], items: [], files: [] } }, fire);
+      btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      btn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      btn.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 40, bubbles: true, cancelable: true }));
+      return fired;
+    });
+    expect(got).toEqual([10, 11, 37]);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 }, 60000);

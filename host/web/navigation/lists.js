@@ -138,6 +138,14 @@ const itemRoles = new Map([
 ]);
 // Menu rows without a role of their own take the role of the platform menu's items (LLP 1021).
 export const menuItemSelector = "button, a[href], [data-exact-menuitem]";
+const FOCUSABLE_MENU_NATIVE = 'button, a[href], area[href], input:not([type="hidden"]), select, textarea, details > summary:first-of-type, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"])';
+/** Whether a menu row can receive programmatic focus (HTML §6.6.3): natively focusable or carrying a valid integer `tabindex`. */
+export const menuRowFocusable = (el) => {
+  if (!el) return false;
+  if (matchesEl(el, FOCUSABLE_MENU_NATIVE)) return true;
+  const ti = getAttr(el, "tabindex");
+  return ti !== null && /^\s*[+-]?\d+/.test(ti);
+};
 const menuItemMark = "data-exact-menuitem";
 const nativeMenuItem = el => el.matches("button, a[href]");
 function parentElementOf(node) {

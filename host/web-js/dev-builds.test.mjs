@@ -988,14 +988,14 @@ test.skipIf(process.platform === 'win32')('an inspect request retries when the s
     [ "$1" = inspect-table ] || exit 1
     printf '{"plan":"%s","marker":"${marker}"}' "$(/bin/cat "$2")" > "$3"
   `, { mode: 0o755 });
-  const launched = [], inspections = new Set();
+  const launched = [], readers = new Set();
   try {
     writeReader(kept, 'kept');
     writeReader(debug, 'debug');
     const inspectTable = runInNewContext(current + reader + '\ninspectTable', {
       app: { target: dir }, root: dir, stopping: false, process, resolve, readFileSync, rmSync,
       performance: { now: () => 1 }, ownTool: join(dir, 'host-dev'), tool: { path: kept, ready: true },
-      buildTool() {}, inspections, launch, webCompiler: () => launch(debug),
+      buildTool() {}, readers, launch, webCompiler: () => launch(debug),
       webCompilerFrom: () => ({ path: existsSync(kept) ? kept : debug }),
       spawn(cmd, args, options) { launched.push(cmd); return spawn(cmd, args, options); },
     });
@@ -1013,7 +1013,7 @@ test.skipIf(process.platform === 'win32')('an inspect request retries when the s
     rmSync(debug);
     expect(await inspect('third')).toBeNull();
     expect(launched.slice(3)).toEqual([debug, debug]);
-    expect(inspections.size).toBe(0);
+    expect(readers.size).toBe(0);
     writeReader(debug, 'debug');
     expect(await inspect('third')).toBe('debug');
   } finally { rmSync(dir, { recursive: true, force: true }); }

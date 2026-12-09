@@ -1421,7 +1421,7 @@ test('a dialog-only production build leaves out ROVING and omits menu-button arr
     const leftOut = JSON.parse(readPlainFile(resolve(dist, '.gen', 'left-out.json'), 'utf8'));
     expect(leftOut).toContain('ROVING');
     const js = readdirSync(dist).filter(f => f.endsWith('.js')).map(f => readPlainFile(resolve(dist, f), 'utf8')).join('\n');
-    for (const token of ['openMenuButton', 'popoverTargetElement', 'commandForElement', 'revealInMenu', 'linearTransform', 'trackingToggle', 'pendingMenuKey', 'menuArrow']) {
+    for (const token of ['openMenuButton', 'popoverTargetElement', 'commandForElement', 'revealInMenu', 'linearTransform', 'trackingToggle', 'pendingMenuKey', 'menuArrow', 'watchMenuHover']) {
       expect(js.includes(token), token).toBe(false);
     }
   } finally {

@@ -62,7 +62,7 @@ const page = `<!doctype html>
 async function inChrome(test) {
   const server = createServer((req, res) => {
     if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); return; }
-    const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js'].find(name => req.url === '/' + name);
+    const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js', 'input-glue.js', 'shortcut-keys.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js'].find(name => req.url === '/' + name);
     if (!file) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(readFileSync(resolve(WEB, file)));
   });
@@ -545,4 +545,91 @@ check('a popover whose own show hides its source stays open until that source is
   await evaluate(`document.getElementById('tip').showPopover({ source: document.getElementById('opener') }); document.getElementById('opener').style.display = 'none';`);
   await until(shown, []);
   await evaluate(`document.getElementById('opener').removeAttribute('style')`);
+}), 60000);
+
+check('menu arrows and menuFocus skip non-focusable menuitem rows and ignore layout-induced pointerover beneath a stationary cursor', () => inChrome(async (evaluate, press, until, enter, call) => {
+  await evaluate(`(async () => {
+    const { createInputHandlers } = await import('/input-glue.js');
+    const root = document.createElement('div');
+    root.id = 'exact-root';
+    root.innerHTML = \`
+      <button id="nf-btn" popovertarget="nf-menu" style="position:fixed;top:16px;left:16px">Menu</button>
+      <div id="nf-menu" popover="auto" role="menu" style="position:fixed;inset:auto;top:60px;left:16px;margin:0;padding:4px;display:flex;flex-direction:column;gap:4px">
+        <span id="nf-head" role="menuitem">Header</span>
+        <button id="nf-a" data-button-style="plain">Alpha</button>
+        <button id="nf-b" data-button-style="plain">Beta</button>
+        <button id="nf-c" data-button-style="plain">Gamma</button>
+        <span id="nf-tail" role="menuitem">Footer</span>
+      </div>
+      <button id="static-btn" popovertarget="static-menu" style="position:fixed;top:16px;left:120px">Static</button>
+      <div id="static-menu" popover="auto" role="menu" style="position:fixed;inset:auto;top:60px;left:120px;margin:0;padding:4px">
+        <span id="static-only" role="menuitem">Read-only</span>
+      </div>\`;
+    document.body.append(root);
+    createInputHandlers({ root, views: new Map(), retiredViews: new WeakSet(), ready: () => true, inertAncestor: () => false, editMenu: () => false, dispatch() {} });
+  })()`);
+  const frames = () => evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const sendKey = async (key, code, vk, extra = {}) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' ? extra : {}) });
+    }
+    await frames();
+  };
+
+  // 1) Non-focusable menuitem rows at start/end are skipped on ArrowUp/ArrowDown opening, roveArrow entry/wrapping, and type-ahead.
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 599, y: 599 });
+  await evaluate(`document.getElementById('nf-btn').focus()`);
+  await sendKey('ArrowUp', 'ArrowUp', 38);
+  expect(await evaluate(`[document.getElementById('nf-menu').matches(':popover-open'), document.activeElement.id]`)).toEqual([true, 'nf-c']);
+  await sendKey('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-a');
+  await sendKey('ArrowUp', 'ArrowUp', 38);
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-c');
+  await sendKey('f', 'KeyF', 70, { text: 'f' });
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-c');
+  await sendKey('Escape', 'Escape', 27);
+
+  // Quiet pointer-opened menu: ArrowUp enters at last focusable row (skipping nf-tail) and clears data-exact-quiet.
+  await press('nf-btn');
+  await frames();
+  expect(await evaluate(`document.getElementById('nf-menu').hasAttribute('data-exact-quiet')`)).toBe(true);
+  await sendKey('ArrowUp', 'ArrowUp', 38);
+  expect(await evaluate(`[document.activeElement.id, document.getElementById('nf-menu').hasAttribute('data-exact-quiet')]`)).toEqual(['nf-c', false]);
+  await sendKey('Escape', 'Escape', 27);
+
+  // A menu whose only rows are non-focusable focuses the menu container itself instead of leaving focus on the invoker.
+  await evaluate(`document.getElementById('static-btn').focus()`);
+  await sendKey('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`[document.getElementById('static-menu').matches(':popover-open'), document.activeElement.id]`)).toEqual([true, 'static-menu']);
+  await sendKey('Escape', 'Escape', 27);
+
+  // 2) Opening a menu by Enter, Space, ArrowDown or ArrowUp beneath a parked stationary cursor does not steal focus to the row under the cursor.
+  await evaluate(`document.getElementById('nf-menu').showPopover({ source: document.getElementById('nf-btn') })`);
+  const middleBox = await evaluate(`(() => { const r = document.getElementById('nf-b').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+  await evaluate(`document.getElementById('nf-menu').hidePopover()`);
+  await frames();
+  // Park the pointer directly over where #nf-b will open.
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: middleBox.x, y: middleBox.y });
+  await frames();
+  for (const [key, code, vk, extra, expected] of [
+    ['Enter', 'Enter', 13, { text: '\r' }, 'nf-a'],
+    [' ', 'Space', 32, { text: ' ' }, 'nf-a'],
+    ['ArrowDown', 'ArrowDown', 40, {}, 'nf-a'],
+    ['ArrowUp', 'ArrowUp', 38, {}, 'nf-c'],
+  ]) {
+    await evaluate(`document.getElementById('nf-btn').focus()`);
+    await sendKey(key, code, vk, extra);
+    expect(await evaluate(`[document.getElementById('nf-menu').matches(':popover-open'), document.activeElement.id]`)).toEqual([true, expected]);
+    await sendKey('Escape', 'Escape', 27);
+  }
+  // Real pointer movement over #nf-b after opening moves focus to #nf-b, and moving off returns focus to #nf-btn.
+  await evaluate(`document.getElementById('nf-btn').focus()`);
+  await sendKey('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-a');
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: middleBox.x + 2, y: middleBox.y });
+  await frames();
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-b');
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 599, y: 599 });
+  await frames();
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-btn');
 }), 60000);
