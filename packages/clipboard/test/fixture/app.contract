@@ -41,6 +41,8 @@ component Fixture
         text "Paste at caret"
       button press=paste testId="paste"
         text "Paste"
+      button press=copy("read-image") testId="paste-image"
+        text "Paste image"
       button press=openURL -exact-menu="view" aria-keyshortcuts="Meta+Shift+V" testId="open-url"
         text "Open URL from clipboard"
       button press=copy("pair") testId="read-pair"

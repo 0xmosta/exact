@@ -221,7 +221,7 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         "has", "changeCount" -> probe(name, args, cause.request, reply)
         "write", "writeText" -> writer.later(name, args, cause.request, reply)
         "writeSupport" -> reply(writeSupport())
-        else -> read(name, cause.request, reply)
+        else -> read(name, args, cause.request, reply)
     }
     override fun cancel(request: Int) {
         pending.remove(request)?.invoke()
@@ -466,19 +466,21 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         if (answer != null) return reply(answer)
         deferEmpty(a, type, request ?: Any(), reply)
     }
-    private fun read(name: String, request: Int?, reply: (JSONObject) -> Unit) {
+    private fun read(name: String, args: JSONObject, request: Int?, reply: (JSONObject) -> Unit) {
         if (name != "read" && name != "readText") return reply(JSONObject().put("error", "NotSupportedError"))
         val first = name == "readText"
+        val want = if (first) ReadSelection(text = true, image = false)
+            else readSelection(args) ?: return reply(refused("TypeError", "types must be a list of MIME type strings"))
         val activity = context.activity ?: return reply(denied())
         val view = activity.window.decorView
         if (!view.hasWindowFocus()) return reply(denied())
         if (AgentClipboard.active) {
-            val clip = AgentClipboard.text?.let { ClipData.newPlainText(null, it) }
+            val clip = if (want.text) AgentClipboard.text?.let { ClipData.newPlainText(null, it) } else null
             return reply(TextItems(clip, first).answer())
         }
         val clip = try {
             val board = activity.getSystemService(ClipboardManager::class.java)
-            fun offered() = board.primaryClipDescription?.let { !first || offersText(it) } == true
+            fun offered() = (want.text || want.image) && board.primaryClipDescription?.let { !first || offersText(it) } == true
             if (!offered()) null else board.primaryClip.also {
                 if (it == null && offered()) return reply(denied())
             }
@@ -501,7 +503,7 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
             reply(it)
         }
         if (!first) {
-            val read = ItemRead(context, view, clip, complete)
+            val read = ItemRead(context, view, clip, want, complete)
             if (request != null) pending[request] = read::cancel
             read.start()
             return
@@ -512,6 +514,26 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         if (request != null) pending[request] = read::cancel
         read.start(context.application)
     }
+}
+
+internal data class ReadSelection(val text: Boolean, val image: Boolean) {
+    companion object {
+        val ALL = ReadSelection(text = true, image = true)
+    }
+}
+
+internal fun readSelection(args: JSONObject): ReadSelection? {
+    if (!args.has("types")) return ReadSelection.ALL
+    val raw = args.opt("types")
+    if (raw !is JSONArray) return null
+    var text = false
+    var image = false
+    for (i in 0 until raw.length()) {
+        val value = raw.get(i) as? String ?: return null
+        if (value == "text/plain") text = true
+        else if (value == "image/png") image = true
+    }
+    return ReadSelection(text = text, image = image)
 }
 
 internal fun offersText(description: ClipDescription?) = description != null &&

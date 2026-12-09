@@ -25,7 +25,10 @@ with `NotSupportedError`.
 
 A Paste button sends a mutation whose data source declares `clipboard.read`.
 Call `await readText()` for the first plain-text item or `await read()` for the
-list of items. Each item has `types` and `getType(type)`. On Android, the
+list of items. Pass `{ types: ["image/png"] }` or `{ types: ["text/plain"] }`
+to `read(options)` to fetch only those MIME types; unrequested types are not
+read or counted against the size budgets, and items with none of the requested
+types are omitted. Each item has `types` and `getType(type)`. On Android, the
 window needs input focus or the read rejects with `NotAllowedError`. For an
 image copied from another app’s content provider, `await item.getType("image/png")`
 returns a sanitized PNG under `app:/tmp/`. One item can also carry

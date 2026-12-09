@@ -53,8 +53,9 @@ const sources: Sources = {
           return await native.later({ representation: 'text/html' }) as { text: string };
         }
         case 'token': return { text: await changeCount() };
-        case 'read': {
-          const items = await read();
+        case 'read':
+        case 'read-image': {
+          const items = await (kind === 'read-image' ? read({ types: ['image/png'] }) : read());
           const parts = [];
           for (const item of items) {
             for (const type of item.types) {

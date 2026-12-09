@@ -3809,7 +3809,8 @@ column key=move paste=pasteAt(selected) copy=copyCells cut=cutCells
 ```
 
 A Paste button or menu command can send a mutation whose data code calls
-`readText()` or `read()` from `@exact/clipboard` on macOS, iOS, Android and the web.
+`readText()` or `read(options?)` from `@exact/clipboard` on macOS, iOS, Android and the web
+(pass `{ types: ["image/png"] }` or `{ types: ["text/plain"] }` to read only those types).
 Android requires window focus and supplies `text/plain` and `image/png`.
 Declare `clipboard.read` in the data source's grants. A mount, tool, wake or
 headless session rejects with `NotAllowedError` and `person-required`.

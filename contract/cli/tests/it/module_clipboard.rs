@@ -199,9 +199,136 @@ fn probes_use_their_own_foreground_grant_without_input() {
     );
 
     let (_app, mut r, calls) = boot("read", "clipboard.read");
-    assert_eq!(data_call(&mut r, read)["message"], "person-required");
+    assert_eq!(
+        data_call(&mut r, read.clone())["message"],
+        "person-required"
+    );
+    let read_png = json!({
+        "extension": "clipboard",
+        "send": "read",
+        "args": { "types": ["image/png"] }
+    });
+    assert_eq!(data_call(&mut r, read_png)["message"], "person-required");
     assert_eq!(data_call(&mut r, has)["error"], "NotAllowedError");
     assert!(calls.lock().unwrap().is_empty());
+}
+
+struct ReadOnPress;
+impl exact_runner::DataSource for ReadOnPress {
+    fn query(
+        &mut self,
+        source: &str,
+        _: &[exact_runner::Value],
+    ) -> Result<exact_runner::Value, exact_runner::DataError> {
+        Err(exact_runner::DataError::UnknownSource(source.into()))
+    }
+    fn answer(
+        &mut self,
+        _: &mut exact_runner::Store,
+        source: &str,
+        _: &[exact_runner::Value],
+    ) -> Result<exact_runner::Answer, exact_runner::DataError> {
+        if source != "readImage" {
+            return Err(exact_runner::DataError::UnknownSource(source.into()));
+        }
+        let body = json!({
+            "extension": "clipboard",
+            "send": "read",
+            "args": { "types": ["image/png"] }
+        })
+        .to_string()
+        .into_bytes();
+        Ok(exact_runner::Answer::Later(exact_runner::Request::native(
+            body,
+        )))
+    }
+    fn grants(&self) -> &str {
+        "clipboard.read"
+    }
+}
+
+#[test]
+fn read_types_forwards_option_after_input_and_refuses_unsupported_targets() {
+    let app = App::new("read-types");
+    std::fs::write(
+        app.0.join("app.contract"),
+        r#"use ClipboardItem from "@exact/clipboard"
+
+component App
+  mutation got as shape string
+  action pasteImage
+    send got = readImage()
+  view
+    button press=pasteImage testId="paste-image"
+      text "Paste image"
+"#,
+    )
+    .unwrap();
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut r = Runner::boot(
+        plan,
+        boxed(ReadOnPress),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let seen: Calls = Arc::default();
+    let log = seen.clone();
+    r.native_slot()
+        .host(Some(Arc::new(move |body: Vec<u8>, reply: Reply| {
+            let v: Json = serde_json::from_slice(&body).unwrap();
+            if v["send"].is_string() {
+                log.lock().unwrap().push(v);
+            }
+            reply.send(Outcome::Response(Response {
+                status: 200,
+                headers: Vec::new(),
+                body: b"[]".to_vec(),
+            }));
+        })));
+    r.bind_extensions(&[], &["clipboard"]);
+    let button = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("paste-image")[0])
+        .unwrap()
+        .id;
+
+    for target in ["windows", "linux", "tvos", "macos", "ios", "android", "web"] {
+        r.set_module_target(target);
+        r.dispatch(button, exact_runner::Event::Press).unwrap();
+        let pending = r.take_requests();
+        assert_eq!(pending.len(), 1, "{target}: press should queue mutation");
+        let Dispatch::Run(work) = r.native_work(&pending[0].request) else {
+            panic!("{target}: module call must dispatch");
+        };
+        let outcome = match work {
+            Work::HttpResponse(_) => panic!("unexpected HTTP work"),
+            Work::Now(work) => work(),
+            Work::Later(work) => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                work(Reply::new(move |o| tx.send(o).unwrap()));
+                rx.recv().unwrap()
+            }
+        };
+        let Outcome::Response(Response { body, .. }) = outcome else {
+            panic!("{target}: expected response");
+        };
+        let answer: Json = serde_json::from_slice(&body).unwrap();
+        if matches!(target, "macos" | "ios" | "android" | "web") {
+            assert_eq!(answer, json!([]), "{target}");
+        } else {
+            assert_eq!(answer["error"], "NotSupportedError", "{target}: {answer}");
+        }
+    }
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    for entry in seen.iter() {
+        assert_eq!(entry["send"], "read");
+        assert_eq!(entry["args"], json!({ "types": ["image/png"] }));
+    }
 }
 
 struct OnVisible;

@@ -62,8 +62,9 @@
     {
       "send": "read",
       "contract": false,
-      "params": [],
-      "options": {},
+      "options": {
+        "types": "option<string[]>"
+      },
       "answers": "ClipboardItem[]",
       "origin": "input",
       "grants": ["clipboard.read"],

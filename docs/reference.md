@@ -7866,7 +7866,9 @@ the `clipboard.read` grant, `await readText()` returns plain text (up to
 1 MiB of UTF-8), or an empty string when there is none. On Apple platforms and Android it takes
 the first item with plain text. Android rejects with
 `NotAllowedError` if the window lacks input focus. iOS controls permission to paste from another app. `await read()`
-returns clipboard items. Inspect `item.types` and call
+returns clipboard items, and `await read({ types })` restricts the read to the listed MIME types
+(`"text/plain"`, `"image/png"`), skipping unrequested representations and omitting items that hold none of them.
+Inspect `item.types` and call
 `await item.getType("text/plain")` for text. On Apple platforms, Android and the web,
 `await item.getType("image/png")` returns a temporary `app:/tmp/` PNG path. The host sanitizes each image within
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary

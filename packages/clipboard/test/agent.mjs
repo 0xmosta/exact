@@ -86,7 +86,7 @@ for (const host of hosts.length ? hosts : ['web']) {
         }
       }
       if (kind === 'both') {
-        if (landed) for (const [id, expected] of [['paste', 'https://example.com/red.png | png 137 80'], ['open-url', 'https://example.com/red.png'], ['read-pair', 'https://example.com/red.png | https://example.com/red.png']]) {
+        if (landed) for (const [id, expected] of [['paste', 'https://example.com/red.png | png 137 80'], ['paste-image', 'png 137 80'], ['open-url', 'https://example.com/red.png'], ['read-pair', 'https://example.com/red.png | https://example.com/red.png']]) {
           await s.tap(id);
           await s.clock('data');
           const seen = (await texts(s)).wrote;

@@ -101,16 +101,24 @@ test('Windows sends the path and text as one item through the generated binding'
   expect(sent[0].args.data).toEqual([{ 'image/png': 'app:/tmp/capture.png', 'text/plain': 'caption' }]);
 });
 
-test('read returns ClipboardItems, omits absent representations and rejects a missing type', async () => {
+test('read returns ClipboardItems, forwards optional types, omits absent representations and rejects a missing type', async () => {
   const { read, ClipboardItem } = await load('web');
   const before = globalThis.__exact_module;
-  globalThis.__exact_module = () => Promise.resolve([{ 'image/png': null, 'text/plain': 'pasted' }]);
+  globalThis.__exact_module = (body) => {
+    sent.push(body);
+    return Promise.resolve([{ 'image/png': null, 'text/plain': 'pasted' }]);
+  };
   try {
     const [item] = await read();
     expect(item).toBeInstanceOf(ClipboardItem);
     expect(item.types).toEqual(['text/plain']);
     expect(await item.getType('text/plain')).toBe('pasted');
     expect(await outcome(item.getType('image/png'))).toBe('NotFoundError');
+    await read({ types: ['image/png'] });
+    expect(sent.map(({ send, args }) => [send, args])).toEqual([
+      ['read', {}],
+      ['read', { types: ['image/png'] }],
+    ]);
   } finally { globalThis.__exact_module = before; }
 });
 
