@@ -124,7 +124,7 @@ private struct TabBarFace: Equatable {
             guard let face = tab.face, face.fits, let symbol = face.symbol, let title = face.title else { return nil }
             self.symbol = symbol
             self.title = title
-            label = tab.props["accessibilityLabel"] ?? title
+            label = tab.authoredLabel ?? face.accessibleTitle ?? ""
             tint = tab.ownTintColor("accent_color")
             return
         }
@@ -138,7 +138,7 @@ private struct TabBarFace: Equatable {
         let spoken = paragraph.spokenContent
         self.symbol = image.faceSymbol ?? ""
         self.title = title
-        label = tab.props["accessibilityLabel"] ?? (spoken.isEmpty ? title : spoken)
+        label = tab.authoredLabel ?? spoken
         tint = image.ownColor("text_color") == nil ? nil : image.ownTintColor("text_color")
     }
 }

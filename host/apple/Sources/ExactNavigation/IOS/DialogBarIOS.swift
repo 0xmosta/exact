@@ -149,12 +149,20 @@ extension NavigationHost {
                 BarBadgeOverlay.invalidate(in: nav.navigationBar, prepare: (leading + trailing).contains { ($0 as? BadgeBarItem)?.paintBadge != nil })
             }
         }
+        let drawnTitle = shape.group?.hasSpokenDifference == true
         if #available(iOS 26.0, *) {
-            let subtitle = shape.group?.subtitle
+            let subtitle = drawnTitle ? nil : shape.group?.subtitle
             if subtitle != bar.subtitle {
                 if item.subtitle == bar.subtitle { item.subtitle = subtitle }
                 bar.subtitle = subtitle
             }
+        }
+        if drawnTitle, let group = shape.group {
+            let view = (item.titleView as? HeaderTitleView) ?? HeaderTitleView(host: self)
+            view.update(group, title: shape.title, ink: shape.heading?.ownUIColor("text_color") ?? .label)
+            if item.titleView !== view { item.titleView = view }
+        } else if item.titleView is HeaderTitleView {
+            item.titleView = nil
         }
         // The dialog's accent is its bar's tint, as a route's is (`showBar`); nil, the sheet's.
         if bar.tint !== dialog.ownAccent {

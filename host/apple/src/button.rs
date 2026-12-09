@@ -35,6 +35,10 @@ pub(crate) fn face_json_named(
         Some(t) => quote(t, &mut json),
         None => json.push_str("null"),
     }
+    if let Some(spoken) = &face.spoken_title {
+        json.push_str(",\"spokenTitle\":");
+        quote(spoken, &mut json);
+    }
     json.push_str(",\"symbol\":");
     // An SF Symbol's own name, or a role's Apple name (LLP 1035.004.000);
     // a role with none is "", as `symbolName` is: a symbol that draws no
@@ -628,6 +632,84 @@ mod tests {
             serde_json::json!([255, 255, 255, 255])
         );
     }
+
+    #[test]
+    fn aria_hidden_inline_runs_split_drawn_and_spoken_button_face_titles_and_badges() {
+        let plan = contract::compile(
+            r##"component App
+  view
+    column
+      button appearance="auto" testId="plain"
+        text "Save"
+      button testId="partial"
+        text
+          text "Save "
+          text aria-hidden="true" "(⌘S)"
+      button testId="all-hidden"
+        text
+          text aria-hidden="true" "Decorative"
+      row role="tablist"
+        button role="tab" aria-controls="p1" testId="badged"
+          text
+            text "Inbox"
+            text aria-hidden="true" " (new)"
+          column background-color="#ff3b30"
+            text
+              text "3"
+              text aria-hidden="true" " unread"
+        button role="tab" aria-controls="p2" testId="hidden-badge"
+          text "Alerts"
+          column background-color="#ff3b30"
+            text
+              text aria-hidden="true" "!"
+      column id="p1" role="tabpanel"
+        text "One"
+      column id="p2" role="tabpanel"
+        text "Two"
+"##,
+        )
+        .unwrap();
+        let (host, _) = crate::Host::boot(
+            &plan.encode(),
+            NoData,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            400.0,
+            600.0,
+        )
+        .unwrap();
+        let kernel = host.runner().kernel();
+        let read_face = |test_id: &str| -> serde_json::Value {
+            let key = kernel.find_by_test_id(test_id)[0];
+            let id = kernel.node_by_key(key).unwrap().id;
+            let face = kernel.press_face(id);
+            let rows = kernel.button_face_style(id);
+            serde_json::from_str(&face_json(face.as_ref(), rows.as_ref(), None)).unwrap()
+        };
+
+        let plain = read_face("plain");
+        assert_eq!(plain["title"], "Save");
+        assert!(plain.get("spokenTitle").is_none(), "{plain}");
+
+        let partial = read_face("partial");
+        assert_eq!(partial["title"], "Save (⌘S)");
+        assert_eq!(partial["spokenTitle"], "Save");
+
+        let all_hidden = read_face("all-hidden");
+        assert_eq!(all_hidden["title"], "Decorative");
+        assert_eq!(all_hidden["spokenTitle"], "");
+
+        let badged = read_face("badged");
+        assert_eq!(badged["title"], "Inbox (new)");
+        assert_eq!(badged["spokenTitle"], "Inbox");
+        assert_eq!(badged["badge"], "3 unread");
+        assert_eq!(badged["itemBadge"]["text"], "3 unread");
+        assert_eq!(badged["itemBadge"]["accessibilityText"], "3");
+
+        let hidden_badge = read_face("hidden-badge");
+        assert_eq!(hidden_badge["badge"], "!");
+        assert!(hidden_badge["itemBadge"]["accessibilityText"].is_null());
+    }
+
     struct NoData;
     impl exact_runner::DataSource for NoData {
         fn query(

@@ -50,7 +50,12 @@ extension NodeView {
             if let text = props["text"] { return text }
             // A native button's children are its face, not views (LLP 1069.011 D5),
             // read from the kernel, current on its first batch (LLP 1069.011.000 D1).
-            if isNativeButton { return face?.title ?? "" }
+            if isNativeButton {
+                switch reading {
+                case .drawn, .unshown: return face?.title ?? ""
+                case .spoken: return face?.accessibleTitle ?? ""
+                }
+            }
             if isParagraph {
                 switch reading {
                 case .drawn: return drawnParagraphText

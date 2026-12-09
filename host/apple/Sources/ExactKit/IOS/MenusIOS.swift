@@ -276,7 +276,7 @@ package final class MenuHost {
                 let button = overlay(of: v, menu: false) ?? InvokerButton(type: .custom)
                 (button as? InvokerButton)?.invoker = v
                 button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                button.accessibilityLabel = v.props["accessibilityLabel"] ?? title(of: v)
+                button.accessibilityLabel = v.accessibleName
                 button.accessibilityIdentifier = v.props["testId"] ?? v.props["id"]
                 button.isEnabled = !v.disabled
                 if v.disabled || v.ariaUnavailable { button.accessibilityTraits.insert(.notEnabled) }
@@ -318,7 +318,7 @@ package final class MenuHost {
             (button as? InvokerButton)?.invoker = v
             button.frame = v.bounds
             button.preferredMenuElementOrder = Self.order(v.props["menuOrder"])
-            button.accessibilityLabel = v.props["accessibilityLabel"] ?? title(of: v)
+            button.accessibilityLabel = v.accessibleName
             button.accessibilityIdentifier = v.props["testId"] ?? v.props["id"]
             button.isEnabled = !v.disabled
             if v.disabled || v.ariaUnavailable { button.accessibilityTraits.insert(.notEnabled) }

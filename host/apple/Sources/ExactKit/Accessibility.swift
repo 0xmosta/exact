@@ -854,11 +854,11 @@ extension Presenter {
             if node.isNativeButton {
                 #if os(macOS)
                 guard let button = controls.controls[node.id] as? NativeButtonMac else { continue }
-                let name = node.authoredLabel ?? button.written?.face.title
+                let name = node.authoredLabel ?? button.written?.face.accessibleTitle
                 if button.accessibilityLabel() != name { button.setAccessibilityLabel(name) }
                 #else
                 guard let button = controls.controls[node.id] as? NativeButtonIOS else { continue }
-                let name = node.authoredLabel ?? button.written?.face.title
+                let name = node.authoredLabel ?? button.written?.face.accessibleTitle
                 if button.accessibilityLabel != name { button.accessibilityLabel = name }
                 #endif
                 // Keep the configuration guard current without rewriting the

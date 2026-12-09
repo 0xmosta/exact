@@ -21,7 +21,10 @@ import ExactKit
 struct HeaderTitle: Equatable {
     let id: UInt32, testId: String?
     let heading: NodeView
-    let titleLabel: String?
+    /// Spoken title: authored label, else the heading's spoken words without `aria-hidden` runs.
+    let titleLabel: String
+    /// Whether the heading's or subtitle's spoken text differs from what is drawn.
+    let hasSpokenDifference: Bool
     /// The projected font for equality; the view resolves unsaid metrics
     /// again in its own traits when Dynamic Type changes.
     let font: UIFont?
@@ -293,15 +296,18 @@ struct HeaderTitle: Equatable {
             allOpacityNodes.append(node)
         }
         let tracksOpacity = allOpacityNodes.contains { $0.wrote("opacity") || $0.wrote("animation") || $0.presentedOpacity < 0.999 }
+        let spokenHeading = heading.spokenContent
+        let titleLabel = heading.authoredLabel ?? spokenHeading
+        let hasSpokenDifference = titleLabel != heading.drawnContent || (!subtitle.isEmpty && spoken != subtitle)
         // A wrapper around the heading alone adds nothing to the title unless
-        // it or its heading tracks opacity (LLP 1075.003 §9.10).
-        guard tap != nil || avatar != nil || pill != nil || !subtitle.isEmpty || !titleGlyphs.isEmpty || tracksOpacity else { return nil }
+        // it or its heading tracks opacity or separates drawn and spoken text (LLP 1075.003 §9.10).
+        guard tap != nil || avatar != nil || pill != nil || !subtitle.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || hasSpokenDifference else { return nil }
         id = group.id
         testId = group.props["testId"]
         self.family = family
         self.heading = heading
-        let spokenHeading = heading.spokenContent
-        titleLabel = heading.authoredLabel ?? (spokenHeading.isEmpty ? nil : spokenHeading)
+        self.titleLabel = titleLabel
+        self.hasSpokenDifference = hasSpokenDifference
         font = heading.authoredTitleFont(over: .preferredFont(forTextStyle: .headline, compatibleWith: heading.traitCollection))
         accent = heading.ownColor("text_color")?.tintAlpha == nil ? nil : heading.accent(below: barOwner)
         self.avatar = avatar
@@ -310,7 +316,7 @@ struct HeaderTitle: Equatable {
         self.placed = placed
         self.glyphs = glyphs
         self.titleGlyphs = titleGlyphs
-        self.spoken = spoken.isEmpty ? subtitle : spoken
+        self.spoken = spoken
         self.rtl = rtl
         self.tap = tap?.id
         ariaUnavailable = tap?.ariaUnavailable ?? false
@@ -330,13 +336,13 @@ struct HeaderTitle: Equatable {
     var drawn: Bool {
         var subtitled = false
         if #available(iOS 26.0, *) { subtitled = true }
-        return avatar != nil || pill != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || !subtitled
+        return avatar != nil || pill != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || hasSpokenDifference || !subtitled
     }
 
     /// Everything the title is drawn and named from but `accent`: what a route's projection compares.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
-        return "\(id):\(avatar?.source ?? ""):\(pill?.source ?? ""):\(titleLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(ariaUnavailable):\(disabled):\(inert):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
+        return "\(id):\(avatar?.source ?? ""):\(pill?.source ?? ""):\(titleLabel):\(subtitle):\(spoken):\(hasSpokenDifference):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(ariaUnavailable):\(disabled):\(inert):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
     }
     static func == (a: HeaderTitle, b: HeaderTitle) -> Bool {
         a.source == b.source && a.font == b.font && a.family == b.family && a.accent === b.accent
@@ -579,9 +585,10 @@ final class HeaderTitleView: UIControl {
         if avatar.alpha != avatarAlpha { avatar.alpha = avatarAlpha }
         if title.alpha != titleAlpha { title.alpha = titleAlpha }
         if subtitle.alpha != subtitleAlpha { subtitle.alpha = subtitleAlpha }
-        // A title too faint to see, or one whose press is inert, is no
+        // A title too faint to see, inert, or with nothing spoken and no press is no
         // element, and neither are the labels it is drawn with.
-        let accessible = visibleOpacity >= 0.01 && opacityGroup?.inert != true
+        let hasSpoken = opacityGroup.map { $0.tap != nil || !$0.titleLabel.isEmpty || !$0.spoken.isEmpty } ?? true
+        let accessible = visibleOpacity >= 0.01 && opacityGroup?.inert != true && hasSpoken
         if isAccessibilityElement != accessible { isAccessibilityElement = accessible }
         if accessibilityElementsHidden == accessible { accessibilityElementsHidden = !accessible }
     }
@@ -714,8 +721,8 @@ final class HeaderTitleView: UIControl {
         // `aria-disabled` announces unavailability without stopping the press;
         // `disabled` and `inert` block it (`docs/contract-for-agents.md`).
         isEnabled = group.tap != nil && !group.disabled && !group.inert
-        accessibilityLabel = group.titleLabel ?? text
-        accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
+        accessibilityLabel = group.titleLabel
+        accessibilityValue = group.spoken.isEmpty ? nil : group.spoken
         accessibilityTraits = group.tap == nil ? .header
             : group.ariaUnavailable || group.disabled || group.inert ? [.button, .notEnabled] : .button
         accessibilityIdentifier = group.testId

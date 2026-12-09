@@ -536,6 +536,10 @@ pub struct PressFace {
     /// Its first `text` child's text, processed by its effective `white-space`
     /// style; none when empty.
     pub title: Option<String>,
+    /// Spoken title when an `aria-hidden` run makes what is spoken differ from
+    /// `title` (including `Some("")` when every word is `aria-hidden`). `None`
+    /// when identical to `title`.
+    pub spoken_title: Option<String>,
     /// The second text, the platform's semantic subtitle (LLP 1069.011.001 D3).
     pub subtitle: Option<String>,
     /// Axis and child order resolved to the platform's image placement.

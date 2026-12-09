@@ -216,6 +216,16 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         savedTitle = base
         appliedTitle = title(over: base)
         if window.title != appliedTitle { window.title = appliedTitle }
+        let spoken = spokenTitle(over: base)
+        if window.accessibilityTitle() != spoken { window.setAccessibilityTitle(spoken) }
+    }
+
+    /// Spoken label of a toolbar button: authored label, else its spoken title/content
+    /// without `aria-hidden` runs (empty when every word is `aria-hidden`).
+    static func spokenLabel(of node: NodeView, face: ButtonFace?) -> String {
+        if let authored = node.authoredLabel { return authored }
+        if let face { return face.accessibleTitle ?? "" }
+        return node.spokenContent
     }
 
     /// The window's title while the toolbar is its own: a declared
@@ -226,6 +236,14 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     private func title(over base: String) -> String {
         if let heading { return text(heading) }
         if headTitle == nil, let title = header?.title, !title.isEmpty { return title }
+        return base
+    }
+
+    private func spokenTitle(over base: String) -> String {
+        if let heading { return heading.accessibleName }
+        if headTitle == nil, let heading = header?.heading, let title = header?.title, !title.isEmpty {
+            return heading.accessibleName
+        }
         return base
     }
 
@@ -293,6 +311,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         if let window, let old, window.toolbar === old {
             window.toolbar = nil
             if window.title == appliedTitle { window.title = savedTitle }
+            window.setAccessibilityTitle(nil)
             if window.subtitle == appliedSubtitle { window.subtitle = savedSubtitle }
         }
         items.removeAll(); symbols.removeAll(); order.removeAll(); owner = nil; heading = nil
@@ -741,12 +760,19 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
                 view.image = face.image
                 view.imageScaling = .scaleNone
                 view.setFrameSize(view.image!.size)
-                view.setAccessibilityElement(true)
-                view.setAccessibilityRole(.group)
-                view.setAccessibilitySubrole(.init(rawValue: "AXApplicationStatus"))
-                view.setAccessibilityIdentifier(node.props["testId"])
-                view.setAccessibilityLabel(node.authoredLabel ?? node.spokenContent)
-                item.label = node.authoredLabel ?? text(node)
+                let spoken = (node.authoredLabel ?? node.spokenContent).trimmingCharacters(in: .whitespacesAndNewlines)
+                let exposed = !node.accessibilityHiddenByProp && !spoken.isEmpty
+                view.setAccessibilityElement(exposed)
+                view.setAccessibilityHidden(!exposed)
+                if exposed {
+                    view.setAccessibilityRole(.group)
+                    view.setAccessibilitySubrole(.init(rawValue: "AXApplicationStatus"))
+                    view.setAccessibilityIdentifier(node.props["testId"])
+                    view.setAccessibilityLabel(spoken)
+                } else {
+                    view.setAccessibilityLabel(nil)
+                }
+                item.label = spoken
                 item.view = view; item.target = nil; item.action = nil; item.autovalidates = false
                 items[node.id] = item
                 continue
@@ -775,7 +801,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             }
             // A native button's children are its face, not views (LLP 1069.011.000 D1, D2).
             let face = node.isNativeButton ? node.face : nil
-            let label = node.props["accessibilityLabel"] ?? face?.title ?? text(node)
+            let label = Self.spokenLabel(of: node, face: face)
             if item.label != label { item.label = label; item.paletteLabel = label; item.toolTip = label }
             let image = children(node).first { $0.kind == "image" }
             // Standard toolbar items own their image sizing, tint and glass.
@@ -885,6 +911,8 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         if subtitleChanged { window.subtitle = appliedSubtitle }
         appliedTitle = title(over: savedTitle)
         if window.title != appliedTitle { window.title = appliedTitle }
+        let spokenWindowTitle = spokenTitle(over: savedTitle)
+        if window.accessibilityTitle() != spokenWindowTitle { window.setAccessibilityTitle(spokenWindowTitle) }
         let content = contentSize, attaching = window.toolbar !== toolbar
         if attaching { window.toolbar = toolbar }
         if installing || attaching || subtitleChanged { onChange?() }
@@ -1069,10 +1097,47 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         for (object, id) in accessibilityItems {
             guard let node = presenter.views[id] else { continue }
             let identifier = node.props["testId"]
-            if let element = object as? NSAccessibilityProtocol { element.setAccessibilityIdentifier(identifier) }
-            guard let item = items[id], let child = object as? NSAccessibilityProtocol else { continue }
-            let enabled = item.isEnabled && !node.ariaUnavailable
-            if child.isAccessibilityEnabled() != enabled { child.setAccessibilityEnabled(enabled) }
+            if let element = object as? NSAccessibilityProtocol {
+                element.setAccessibilityIdentifier(identifier)
+            } else if let element = object as? NSAccessibilityElement {
+                element.setAccessibilityIdentifier(identifier)
+            }
+            if let item = items[id], let child = object as? NSAccessibilityProtocol {
+                let enabled = item.isEnabled && !node.ariaUnavailable
+                if child.isAccessibilityEnabled() != enabled { child.setAccessibilityEnabled(enabled) }
+                if item.view == nil {
+                    let spoken = Self.spokenLabel(of: node, face: node.isNativeButton ? node.face : nil)
+                    if child.accessibilityLabel() != spoken { child.setAccessibilityLabel(spoken) }
+                    if spoken != item.title, child.accessibilityTitle() != spoken { child.setAccessibilityTitle(spoken) }
+                }
+            } else if segments.tabs.contains(id) {
+                let spoken = node.segmentName
+                if let element = object as? NSAccessibilityProtocol {
+                    if element.accessibilityLabel() != spoken { element.setAccessibilityLabel(spoken) }
+                    if spoken != node.drawnContent, element.accessibilityTitle() != spoken { element.setAccessibilityTitle(spoken) }
+                } else if let element = object as? NSAccessibilityElement {
+                    if element.accessibilityLabel() != spoken { element.setAccessibilityLabel(spoken) }
+                    if spoken != node.drawnContent, element.accessibilityTitle() != spoken { element.setAccessibilityTitle(spoken) }
+                }
+            }
+        }
+        guard let window else { return }
+        let spokenTitle = spokenTitle(over: savedTitle)
+        if let titleElement = window.accessibilityTitleUIElement() as? NSAccessibilityProtocol {
+            let label: String? = spokenTitle != appliedTitle ? spokenTitle : nil
+            if titleElement.accessibilityLabel() != label { titleElement.setAccessibilityLabel(label) }
+        }
+        if let subtitleNode = header?.subtitle, !appliedSubtitle.isEmpty {
+            let spokenSub = subtitleNode.accessibleName
+            if spokenSub != appliedSubtitle,
+               let titleElement = window.accessibilityTitleUIElement() as AnyObject? {
+                for case let element as NSAccessibilityProtocol in window.accessibilityChildren() ?? []
+                    where (element as AnyObject) !== titleElement
+                        && element.accessibilityRole() == .staticText
+                        && (element.accessibilityValue() as? String) == appliedSubtitle {
+                    if element.accessibilityLabel() != spokenSub { element.setAccessibilityLabel(spokenSub) }
+                }
+            }
         }
     }
     @objc private func performBack(_ item: NSToolbarItem) {

@@ -697,7 +697,7 @@ extension NavigationHost {
         let traits = tabController.flatMap { $0.tabBar.window == nil ? nil : $0.tabBar.traitCollection }
             ?? presenter.session?.view?.traitCollection ?? UITraitCollection.current
         let points = FaceSymbol.tabBarPoints(traits)
-        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.rasterOriginal)|\(face.title)|\(face.barTitle)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
+        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.rasterOriginal)|\(face.title)|\(face.barTitle)|\(face.spokenTitle)|\(face.spokenBadge ?? "")|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
         var changedItems: [UITabBarItem] = []
         for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
             changedItems.append(nav.tabBarItem)
@@ -741,7 +741,7 @@ extension NavigationHost {
             nav.title = face.title
             let barTitle = face.drawnTitle(glyph: glyph != nil)
             item.title = barTitle.isEmpty ? nil : barTitle
-            item.accessibilityLabel = face.barTitle.isEmpty && !face.title.isEmpty ? face.title : nil
+            item.accessibilityLabel = face.accessibilityLabel
             item.image = glyph
             item.selectedImage = glyph
             item.accessibilityIdentifier = ids[index]
@@ -758,7 +758,7 @@ extension NavigationHost {
             let had = tabItems.indices.contains(index) && !tabItems[index].hasSuffix("|")
             if face.badge != nil || had { item.badgeValue = face.badge }
             writeBuiltTab(index, item: item, title: barTitle,
-                          accessibilityLabel: face.barTitle.isEmpty && !face.title.isEmpty ? face.title : nil,
+                          accessibilityLabel: face.accessibilityLabel,
                           sidebar: tabController.map(Self.drawsSidebar) ?? false,
                           springload: face.springload)
         }

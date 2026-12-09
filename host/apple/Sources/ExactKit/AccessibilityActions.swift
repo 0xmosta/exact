@@ -260,7 +260,7 @@ extension NodeView {
             // A live-region, dialog or region role as WebKit serves it (Core-AAM): a
             // group whose subrole is the role, named only by its author, a
             // paragraph's words its children (`textAccessibilityChildren`).
-            setAccessibilityElement(true)
+            setAccessibilityElement(!(isParagraph && allWordsAriaHidden))
             if accessibilityRole() != .group { setAccessibilityRole(.group) }
             if accessibilitySubrole() != subrole { setAccessibilitySubrole(subrole) }
             let hadValue = isParagraph && accessibilityValue() != nil

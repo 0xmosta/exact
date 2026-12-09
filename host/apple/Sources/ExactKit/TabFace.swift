@@ -19,9 +19,11 @@ package struct TabFace: Equatable {
     package let base: String?, title: String, disabled: Bool, accessibilityDisabled: Bool
     /// The title the bar draws under its glyph: the tab's own text; none where an
     /// image-only tab is named by `aria-label`, so UIKit centres the glyph alone;
-    /// or, with no glyph at all, the name, which is all the tab has. `title`
-    /// stays the name assistive technology speaks.
+    /// or, with no glyph at all, the name, which is all the tab has.
     package let barTitle: String
+    /// The spoken title for assistive technology: authored label, else the tab's
+    /// spoken words without `aria-hidden` inline runs (may be empty).
+    package let spokenTitle: String
     /// A child image's bundled raster (`app:/…` or a bundle-relative name)
     /// where the tab has no symbol: drawn as the item's template glyph.
     package let raster: String?
@@ -31,6 +33,8 @@ package struct TabFace: Equatable {
     /// A filled box holding a text among the tab's children: the item's
     /// badge (LLP 1075.003 §9.9), as the web paints it on the tab.
     package let badge: String?
+    /// Spoken text of `badge` without `aria-hidden` runs, or `nil` when hidden.
+    package let spokenBadge: String?
     /// An svg-only icon's token name (`icon.reply`) where the face says it:
     /// the agent's name for a path `base`.
     package let icon: String?
@@ -38,14 +42,21 @@ package struct TabFace: Equatable {
     package let springload: Bool
     package init(_ tab: NodeView) {
         var icon: String?, raster: String?, original = false
-        var symbol: String?, label = tab.props["accessibilityLabel"] ?? "", drawn: String?, badges: [String] = []
+        var symbol: String?, label = tab.props["accessibilityLabel"] ?? "", drawn: String?, spoken: String? = tab.authoredLabel
+        var badges: [(drawn: String, spoken: String?)] = []
         if tab.isNativeButton, let face = tab.face {
             // A native button's children are its face (LLP 1069.011.000 D1).
             symbol = face.symbol
             icon = face.symbolIcon
-            if let title = face.title, !title.isEmpty { label = title; drawn = title }
+            if let title = face.title, !title.isEmpty {
+                label = title; drawn = title
+                if spoken == nil { spoken = face.accessibleTitle }
+            }
             // Its children are its face and draw no views: the kernel reads its badge.
-            if let badge = face.badge { badges.append(badge) }
+            if let badge = face.badge {
+                let badgeSpoken = face.itemBadge != nil ? face.itemBadge?.accessibilityText : badge
+                badges.append((badge, badgeSpoken))
+            }
         }
         for child in tab.childNodes {
             if child.kind == "image", let name = child.faceSymbol { symbol = name }
@@ -53,11 +64,15 @@ package struct TabFace: Equatable {
                 raster = source
                 original = child.style["symbol_rendering"]?.string == "multicolor"
             }
-            else if child.isParagraph, !child.drawnContent.isEmpty { label = child.drawnContent; drawn = child.drawnContent }
-            else if let text = Self.badgeText(child) { badges.append(text) }
+            else if child.isParagraph, !child.drawnContent.isEmpty {
+                label = child.drawnContent; drawn = child.drawnContent
+                if spoken == nil { spoken = child.spokenContent }
+            }
+            else if let found = Self.badgeText(child) { badges.append(found) }
         }
         // One badge box, or none: two are not a badge.
-        self.badge = badges.count == 1 ? badges[0] : nil
+        self.badge = badges.count == 1 ? badges[0].drawn : nil
+        self.spokenBadge = badges.count == 1 ? badges[0].spoken : nil
         self.icon = icon
         self.raster = symbol == nil ? raster : nil
         self.rasterOriginal = symbol == nil && original
@@ -65,6 +80,7 @@ package struct TabFace: Equatable {
         title = label
         // Only a tab with a glyph draws no title; a text-only tab has nothing else to show.
         barTitle = drawn ?? (base != nil || raster != nil ? "" : label)
+        spokenTitle = spoken ?? label
         disabled = tab.disabled
         accessibilityDisabled = tab.ariaUnavailable
         springload = tab.props["springload"] == "true" && !tab.disabled && !tab.inert
@@ -72,6 +88,13 @@ package struct TabFace: Equatable {
     /// The title the bar draws: `barTitle` once its glyph is there, else the
     /// name it holds, so a glyph that failed to load does not leave it blank.
     package func drawnTitle(glyph: Bool) -> String { glyph ? barTitle : title }
+    /// Accessibility label for a `UITabBarItem` or `UITab`: non-nil whenever the
+    /// spoken name differs from what the bar draws (an image-only tab with a label,
+    /// an authored label, or an `aria-hidden` inline run, including `""`).
+    package var accessibilityLabel: String? {
+        if barTitle.isEmpty { return spokenTitle.isEmpty ? nil : spokenTitle }
+        return spokenTitle == barTitle ? nil : spokenTitle
+    }
     /// `symbol` without a `.fill` ending (`base`); a path token as it is.
     package static func base(_ symbol: String) -> String {
         symbol.hasSuffix(".fill") && !FaceSymbol.isCustom(symbol) ? String(symbol.dropLast(5)) : symbol
@@ -106,14 +129,27 @@ package struct TabFace: Equatable {
     /// A shown box with a visible fill whose only child (views and flat
     /// leaves alike) is one shown, non-empty text: that text. A pill around
     /// a symbol and a label is not, nor a transparent box or text.
-    private static func badgeText(_ box: NodeView) -> String? {
+    private static func badgeText(_ box: NodeView) -> (drawn: String, spoken: String?)? {
         let shown = { (v: NodeView) in !v.isHidden && v.style["display"]?.string != "none" && v.shownAlpha > 0 }
         guard !box.isParagraph, box.kind != "image", shown(box),
               let fill = box.channels("background_color"), fill[3] > 0, !box.holdsFlatLeaves else { return nil }
         let children = box.childNodes
         guard children.count == 1, let text = children.first, text.isParagraph, shown(text),
               !text.drawnContent.isEmpty else { return nil }
-        return text.drawnContent
+        let spoken: String?
+        if box.props["accessibilityElementsHidden"] == "true" {
+            spoken = nil
+        } else if let label = box.authoredLabel {
+            spoken = label
+        } else if text.props["accessibilityElementsHidden"] == "true" {
+            spoken = nil
+        } else if let label = text.authoredLabel {
+            spoken = label
+        } else {
+            let words = text.spokenContent.trimmingCharacters(in: .whitespacesAndNewlines)
+            spoken = words.isEmpty ? nil : words
+        }
+        return (text.drawnContent, spoken)
     }
 }
 

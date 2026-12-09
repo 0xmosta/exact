@@ -195,7 +195,7 @@ extension NavigationHost {
                 #endif
                 let title = face.map { $0.drawnTitle(glyph: nav.tabBarItem.image != nil) } ?? nav.title ?? ""
                 writeBuiltTab(index, item: nav.tabBarItem, title: title,
-                              accessibilityLabel: face.flatMap { $0.barTitle.isEmpty && !$0.title.isEmpty ? $0.title : nil },
+                              accessibilityLabel: face?.accessibilityLabel,
                               sidebar: sidebar, springload: face?.springload ?? false)
             }
             container.setTabs(made, animated: false)
@@ -242,7 +242,7 @@ extension NavigationHost {
             guard let item = tabStacks[tabs.panels[index].id]?.tabBarItem else { continue }
             let face = TabFace(tabs.tabs[index])
             writeBuiltTab(index, item: item, title: face.drawnTitle(glyph: item.image != nil),
-                          accessibilityLabel: face.barTitle.isEmpty && !face.title.isEmpty ? face.title : nil,
+                          accessibilityLabel: face.accessibilityLabel,
                           sidebar: mode == .tabSidebar, springload: face.springload)
         }
         presenter.session?.log("navigation: the tabs are \(mode == .tabSidebar ? "a sidebar on a regular width" : "a tab bar") now")
@@ -726,7 +726,7 @@ extension NavigationHost {
             #endif
             let title = face.map { $0.drawnTitle(glyph: nav.tabBarItem.image != nil) } ?? nav.title ?? ""
             writeBuiltTab(index, item: nav.tabBarItem, title: title,
-                          accessibilityLabel: face.flatMap { $0.barTitle.isEmpty && !$0.title.isEmpty ? $0.title : nil },
+                          accessibilityLabel: face?.accessibilityLabel,
                           sidebar: tabController.map(Self.drawsSidebar) ?? false,
                           springload: face?.springload ?? false)
         }

@@ -236,14 +236,43 @@ impl NodeArena {
         }
     }
 
+    /// Whether `leaf` or any ancestor up to and including `root` has `aria-hidden="true"`.
+    fn aria_hidden_within(&self, mut leaf: u32, root: u32) -> bool {
+        loop {
+            if self.props(leaf).bool(PropId::AccessibilityElementsHidden) == Some(true) {
+                return true;
+            }
+            if leaf == root {
+                return false;
+            }
+            let Some(parent) = self.parent(leaf) else {
+                return false;
+            };
+            leaf = parent;
+        }
+    }
+
     /// [`crate::NodeRef::read_runs`] of the paragraph at `slot`.
     pub(crate) fn read_runs(&self, slot: u32) -> Vec<Cow<'_, str>> {
+        self.collect_runs(slot, false)
+    }
+
+    /// Spoken words of the paragraph at `slot`: [`Self::read_runs`] with every
+    /// `aria-hidden` run (or run inside an `aria-hidden` ancestor) omitted.
+    pub(crate) fn spoken_runs(&self, slot: u32) -> Vec<Cow<'_, str>> {
+        self.collect_runs(slot, true)
+    }
+
+    fn collect_runs(&self, slot: u32, omit_aria_hidden: bool) -> Vec<Cow<'_, str>> {
         let (mut runs, mut leaves) = (Vec::new(), Vec::new());
         self.text_runs(slot, &mut runs);
         self.text_leaves(slot, &mut leaves);
         runs.into_iter()
             .zip(leaves)
             .map(|(run, leaf)| {
+                if omit_aria_hidden && self.aria_hidden_within(leaf, slot) {
+                    return "".into();
+                }
                 if run.inline.is_none() {
                     return run.text;
                 }

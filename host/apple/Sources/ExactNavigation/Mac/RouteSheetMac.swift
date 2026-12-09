@@ -145,13 +145,31 @@ final class RouteChromeLine: NSView {
     }
 }
 
+/// A sheet button's cell: exposes the spoken label when it differs from the drawn title.
+private final class RouteChromeButtonCell: NSButtonCell {
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if let button = controlView as? RouteChromeButton,
+           let spoken = button.spokenLabel, spoken != button.title,
+           attribute == .title || attribute == .description {
+            return spoken
+        }
+        return super.accessibilityAttributeValue(attribute)
+    }
+}
+
 /// A sheet's own push button. It is a Tab stop as Keyboard Navigation has
 /// an `NSButton`, by the setting the session reads (a drive's or a test's
 /// stands in for the person's, KeyViewLoopMac.swift).
 final class RouteChromeButton: NSButton, InspectionOwned {
+    override class var cellClass: AnyClass? { get { RouteChromeButtonCell.self } set {} }
+    var spokenLabel: String?
     var inspectionViewId: UInt32? { tag > 0 ? UInt32(exactly: tag) : nil }
     override var acceptsFirstResponder: Bool { KeyboardNavigation.on && isEnabled }
     override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    override func accessibilityTitle() -> String? {
+        if let spokenLabel, spokenLabel != title { return spokenLabel }
+        return super.accessibilityTitle()
+    }
 }
 
 /// The title row's label, which shows the heading the sheet takes out of its header: the heading's element
@@ -161,7 +179,11 @@ final class RouteChromeButton: NSButton, InspectionOwned {
 final class RouteChromeTitle: NSTextField, InspectionOwned {
     weak var heading: NodeView?
     var inspectionViewId: UInt32? { heading?.id }
+    override func isAccessibilityElement() -> Bool {
+        heading.map { !$0.accessibleName.isEmpty } ?? super.isAccessibilityElement()
+    }
     override func accessibilityLabel() -> String? { heading?.accessibleName ?? super.accessibilityLabel() }
+    override func accessibilityValue() -> String? { heading?.accessibleName ?? super.accessibilityValue() }
 }
 
 /// A modal route's sheet, as its window's content: the title row, the
@@ -417,7 +439,9 @@ extension DialogHost {
         reportRouteCovers()
         // The sheet's window is named as its title row says, for whoever asks AppKit (VoiceOver, the Window menu).
         let name = header?.title ?? ""
+        let spokenTitle = header?.heading?.accessibleName ?? name
         if sheet.window.title != name { sheet.window.title = name }
+        if sheet.window.accessibilityTitle() != spokenTitle { sheet.window.setAccessibilityTitle(spokenTitle) }
         let row = { (node: NodeView?) in node.map { (SheetHeader.words(of: $0), $0.id, !$0.disabled) } }
         chrome.onBack = { [weak presenter] in _ = presenter?.navigationHost.goBack() }
         let back = entry.route && entry.dialog.props["navigationBar"] != "none" && entry.routeBase !== entry.dialog && presenter.navigationHost.backOffered
@@ -428,7 +452,12 @@ extension DialogHost {
         let changed = chrome.show(title: header?.title, font: font, back: back, cancel: back ? nil : row(header?.cancel), confirm: row(header?.confirm),
                                   escapes: entry.route && dismissalOwner(of: entry.dialog).props["closedby"] != "none")
         chrome.title.heading = header?.heading
-        chrome.cancel.setAccessibilityIdentifier(back ? nil : header?.cancel?.props["testId"])
+        let cancelNode = back ? nil : header?.cancel
+        (chrome.cancel as? RouteChromeButton)?.spokenLabel = cancelNode?.accessibleName
+        chrome.cancel.setAccessibilityLabel(cancelNode?.accessibleName)
+        chrome.cancel.setAccessibilityIdentifier(cancelNode?.props["testId"])
+        (chrome.confirm as? RouteChromeButton)?.spokenLabel = header?.confirm?.accessibleName
+        chrome.confirm.setAccessibilityLabel(header?.confirm?.accessibleName)
         chrome.confirm.setAccessibilityIdentifier(header?.confirm?.props["testId"])
         guard fits, changed else { return }
         // Its rows take another height: the content's maximum and the window's size follow.

@@ -208,6 +208,7 @@ package final class NativeButtonIOS: UIButton {
                 && enabled == other.enabled && traits == other.traits && padding == other.padding else { return false }
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
+            face.spokenTitle = nil; theirs.spokenTitle = nil
             if ignoringTitle { face.title = nil; theirs.title = nil }
             if face.rows.button["written"] != nil { face.rows.button["written"] = nil }
             if theirs.rows.button["written"] != nil { theirs.rows.button["written"] = nil }
@@ -491,7 +492,7 @@ extension ControlHost {
         let written = NativeButtonIOS.Written(
             face: face, active: NativeButtonState(owner), raster: owner.raster?.id ?? 0, accent: accent, tint: owner.carriedTint,
             destructive: destructive, enabled: !owner.disabled,
-            label: owner.authoredLabel ?? face.title, testId: owner.props["testId"],
+            label: owner.authoredLabel ?? face.accessibleTitle, testId: owner.props["testId"],
             // A checked radio is selected, as Safari's VoiceOver reads one (`setAccessibilityChecked`).
             // `aria-current` (not `false`) too: UIKit has no current (theme2 2026-10-22 06:40).
             selected: owner.props["accessibilitySelected"] == "true" || owner.props["accessibilityCurrent"].map { !["", "false"].contains($0) } == true
