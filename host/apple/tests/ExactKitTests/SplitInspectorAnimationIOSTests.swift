@@ -281,6 +281,22 @@ extension SplitIOSTests {
         }
     }
 
+    /// The bar's Back tapped while the inspector's column still slides in is a Back like any other: UIKit delivers the
+    /// tap, the router goes back past the notes and their info, and the columns follow once the slide ends (LLP 1127 D15)
+    func testTheBarsBackWhileTheInspectorSlidesInGoesBackPastBoth() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let (session, agent, split) = try inspectedNotes(settled: false)
+        let navigation = session.presenter.navigationHost, visits = navigation.shownKeys
+        let book = try XCTUnwrap(split.detail.viewControllers.first)
+        XCTAssertNotNil(split.controller.transitionCoordinator, "the inspector's column is still sliding in")
+        try pressBarBack(of: split)
+        until("the notes and their info are gone, and the router follows") {
+            split.detail.topViewController === book && split.inspecting == nil && navigation.shownKeys == Array(visits.prefix(2))
+                && !agent.nativeInFlight()
+        }
+    }
+
     /// Presses the Back UIKit draws in the detail's bar through UIKit's control dispatch, as a tap does.
     private func pressBarBack(of split: SplitIOS) throws {
         split.detail.navigationBar.layoutIfNeeded()
@@ -290,8 +306,9 @@ extension SplitIOSTests {
 
     /// The expanded split at the Duo's open width: the book in the detail,
     /// its notes over it, and the notes' info in the inspector's column.
+    /// `settled` false returns as the inspector's column begins to slide in.
     @available(iOS 26.0, *)
-    func inspectedNotes() throws -> (ExactSession, Agent, SplitIOS) {
+    func inspectedNotes(settled: Bool = true) throws -> (ExactSession, Agent, SplitIOS) {
         let session = try boot(size: CGSize(width: 951, height: 669))
         let navigation = session.presenter.navigationHost, agent = Agent(session: session)
         until("a split") { navigation.split != nil && !agent.nativeInFlight() }
@@ -303,7 +320,9 @@ extension SplitIOSTests {
         XCTAssertNil(agent.tap(["id": Int(try node(session, "notes-a").id)])["error"])
         until("the notes are pushed") { split.shown.count == 3 && !agent.nativeInFlight() }
         XCTAssertNil(agent.tap(["id": Int(try node(session, "notes-info-a").id)])["error"])
-        until("the notes' info is in the inspector's column") { split.inspecting != nil && split.controller.transitionCoordinator == nil && !agent.nativeInFlight() }
+        until("the notes' info is in the inspector's column") {
+            split.inspecting != nil && (!settled || split.controller.transitionCoordinator == nil && !agent.nativeInFlight())
+        }
         return (session, agent, split)
     }
 }

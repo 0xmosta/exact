@@ -356,17 +356,19 @@ extension NavigationHost {
     /// Defers one main-queue turn (matching `BarPress`) so UIKit finishes button
     /// dispatch before Exact runs the authored Back action or root `navigate`,
     /// letting the app refuse, open confirmation UI, redirect, or pop cleanly.
+    /// A tap UIKit delivers is a Back, whatever is moving: the router takes it
+    /// and the stacks follow once the move ends (LLP 1127 D15).
     private func backActionTriggered(from route: RouteController) {
-        guard !syncing, !changing, !presenter.modalHost.inTransition, !backActionPending else { return }
+        // Drop a second tap before the first's Back has run: with UIKit's own Back it would land in the pop the first
+        // began, which ignores it (LLP 1127 D9)
+        guard !backActionPending else { return }
         backActionPending = true
         presenter.enqueueBarWork { [weak self, weak presenter = livePresenter, weak route] in
-            guard let self, let presenter else { return }
+            guard let self, presenter != nil else { return }
             self.backActionPending = false
-            guard let route,
-                  !self.syncing, !self.changing, !presenter.modalHost.inTransition,
-                  let nav = route.navigationController,
-                  nav.topViewController === route,
-                  self.follows(nav) else { return }
+            // Drop the Back of a route no longer on top of a stack the router follows: a pop, a push or a sheet took
+            // its place in the turn, and UIKit's Back is only ever its top item's
+            guard let route, let nav = route.navigationController, nav.topViewController === route, self.follows(nav) else { return }
             self.invokeBack(from: route.node)
         }
     }
@@ -1249,8 +1251,11 @@ extension NavigationHost {
 extension NavigationHost {
     /// Whether the Siri Remote's Menu goes back: a route to pop and a Back control.
     var menuGoesBack: Bool { (navigation?.viewControllers.count ?? 0) > 1 && canInvokeBack }
+    /// Menu presses the active route's Back while a route can pop (LLP 1008 §9, the Siri Remote), while something moves
+    /// too: tvOS's own stack, pressed during its pop, pops again once that pop ends (measured). The router takes it, and
+    /// the stack follows once the move ends.
     func menuBack() {
-        guard menuGoesBack, !changing else { return }
+        guard menuGoesBack else { return }
         goBack()
     }
 }

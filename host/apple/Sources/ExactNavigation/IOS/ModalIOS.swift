@@ -610,8 +610,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         return !refusesDismissal(of: layer.route) || layer.route.handlers.contains("cancel")
     }
     func dismissByBackdrop(_ id: UInt32) {
-        guard let layer = layers.last, layer.route.id == id, layer.route.props["closedby"] == "any",
-              !inTransition else { return }
+        // The touch began only while nothing moved (`canDismissByBackdrop`). Drop the tap of a sheet that left or that
+        // another covered during the press: it has no backdrop left to tap, and `sheetBack` refuses a route the router left
+        guard let layer = layers.last, layer.route.id == id, layer.route.props["closedby"] == "any" else { return }
         if let refused = dismissalRefusal(of: layer.route) {
             notifyDismissalRefused(for: layer.route, reason: refused)
             return
