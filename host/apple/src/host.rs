@@ -365,6 +365,7 @@ pub struct Host<D: DataSource> {
     data_activated: bool,
     /// The source's activation, run ahead of `activate_data` by `prepare_data`.
     source_prepared: Option<Result<(), String>>,
+    source_held_for_activation: bool,
     /// The data source's last activation failed: nothing activates it again
     /// for this runner.
     pub(crate) activation_failed: bool,
@@ -781,6 +782,7 @@ impl<D: DataSource> Host<D> {
             now_ms: 0.0,
             data_activated: false,
             source_prepared: None,
+            source_held_for_activation: false,
             activation_failed: false,
             store_refresh_pending,
             store_activation_pending: false,

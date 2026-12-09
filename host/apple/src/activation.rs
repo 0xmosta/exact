@@ -46,8 +46,9 @@ impl<D: DataSource> Host<D> {
         }
         let answered = self.runner.data_ref().ready();
         let prepared = Self::activate_source(self.runner.data()).map_err(|e| format!("{e:?}"));
-        if !answered && prepared.is_ok() {
+        if !answered && prepared.is_ok() && self.runner.data_ref().ready() {
             self.runner.hold_source();
+            self.source_held_for_activation = true;
         }
         self.source_prepared = Some(prepared);
     }
@@ -87,11 +88,18 @@ impl<D: DataSource> Host<D> {
             }
             Ok(true) => {}
         }
-        let activated = match self.source_prepared.take() {
-            Some(prepared) => prepared,
-            None => Self::activate_source(self.runner.data()).map_err(|e| format!("{e:?}")),
+        let (activated, deferred) = match self.source_prepared.take() {
+            Some(prepared) => (prepared, self.source_held_for_activation),
+            None => {
+                let answered = self.runner.data_ref().ready();
+                let activated =
+                    Self::activate_source(self.runner.data()).map_err(|e| format!("{e:?}"));
+                let deferred = !answered && activated.is_ok() && self.runner.data_ref().ready();
+                (activated, deferred)
+            }
         };
         if let Err(error) = activated {
+            self.source_held_for_activation = false;
             self.activation_failed = true;
             return self.commit(&[], Some(format!("activate data: {error}")));
         }
@@ -115,10 +123,18 @@ impl<D: DataSource> Host<D> {
         // including the mutations queued before first pixel.
         let receipt = match self.runner.data_ready_after_store(changed) {
             Ok(receipt) => {
+                self.source_held_for_activation = false;
                 self.store_activation_pending = !self.runner.data_ref().ready();
                 receipt
             }
             Err(refused) => {
+                // Only a session with a shared store retries `data_ready_after_store`
+                // through `refresh_store_after`; re-hold a deferred source until that
+                // retry succeeds, and never hold a session that will not retry.
+                self.source_held_for_activation = deferred && self.secrets.is_some();
+                if self.source_held_for_activation {
+                    self.runner.hold_source();
+                }
                 error = Some(format!("data ready: {refused:?}"));
                 None
             }
@@ -157,11 +173,15 @@ impl<D: DataSource> Host<D> {
         match result {
             Ok(receipt) => {
                 self.store_read_finished(read);
+                self.source_held_for_activation = false;
                 self.store_activation_pending = !self.runner.data_ref().ready();
                 self.store_commit(receipt, None, true)
             }
             Err(error) => {
                 self.store_refresh_pending = true;
+                if self.store_activation_pending && self.source_held_for_activation {
+                    self.runner.hold_source();
+                }
                 self.store_commit(None, Some(format!("store changed: {error:?}")), false)
             }
         }

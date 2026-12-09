@@ -581,6 +581,7 @@ extension NodeView {
            pressPaint.shift.from == 0, pressPaint.shift.to == 0, !pressPaint.shift.moves,
            stickyOffset == .zero, arrangeShift == .zero,
            listMatrix == nil, frameGeometryTransform == nil, !layerOwnsTransform,
+           !standsInSpace,
            presenter?.glassGroups.groups.count ?? 0 == 0,
            presenter?.subsystemTracked.contains(id) != true,
            presenter?.reorders.lifts(id) != true {
