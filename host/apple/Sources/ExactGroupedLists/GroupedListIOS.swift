@@ -386,6 +386,9 @@ final class GroupedListHost: GroupedLists {
     /// the hidden authored scroll, whose offset moves nothing on screen.
     func reveal(_ id: UInt32, port: (UIScrollView) -> CGRect) -> Bool? {
         if let (list, row) = list(drawing: id) { return list.reveal(row.view, inner: nil, port: port(list.collection)) }
+        #if os(iOS)
+        if let node = presenter.views[id], let (list, row) = reorderRow(for: node) { return list.reveal(row.view, inner: nil, port: port(list.collection)) }
+        #endif
         guard let node = presenter.views[id] else { return nil }
         var at: UIView? = node
         while let view = at {
@@ -404,6 +407,9 @@ final class GroupedListHost: GroupedLists {
     /// that port or the accessory is not shown; nil for any node this host
     /// does not draw, which the ordinary aim takes.
     func shown(_ node: NodeView) -> GroupedAim? {
+        #if os(iOS)
+        if let grip = shownGrip(node) { return grip }
+        #endif
         guard let (list, row) = list(drawing: node.id) else { return nil }
         guard let cell = list.cell(row.view), list.collection.bounds.intersects(cell.frame) else {
             return .refused("its cell is outside the list's port; scroll it into view first")
@@ -427,12 +433,14 @@ final class GroupedListHost: GroupedLists {
         }
         guard let cell = at as? GroupedCell, let row = cell.row else { return nil }
         #if os(tvOS)
-        let part = control == nil ? "cell" : "detail"
+        let part = control == nil ? "cell" : "detail", target = control != nil ? cell.target : nil
         #else
-        let part = control == nil ? "cell" : control is UISwitch ? "switch" : "detail"
+        let isReorder = control != nil && control === cell.drawnReorderControl
+        let part = control == nil ? "cell" : control is UISwitch ? "switch" : isReorder ? "reorder" : "detail"
+        let target = isReorder ? cell.grip?.id : (control != nil ? cell.target : nil)
         #endif
         var found: [String: Any] = ["row": Int(row), "part": part]
-        if control != nil, let target = cell.target { found["target"] = Int(target) }
+        if let target { found["target"] = Int(target) }
         return found
     }
 
@@ -1002,7 +1010,10 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// A standard row has a native frame even when its original view is hidden
     /// or its cell is offscreen. A carried descendant keeps its own exact box.
     func projectedRect(for node: NodeView) -> CGRect? {
-        if let row = rows.values.first(where: { $0.accessoryView == node.id || (!$0.custom && $0.target == node.id) }) {
+        if let row = rows.values.first(where: { $0.accessoryView == node.id || $0.replacedGrip == node.id || (!$0.custom && $0.target == node.id) }) {
+            #if os(iOS)
+            if row.replacedGrip == node.id, let cell = cell(row.view) as? GroupedCell, let control = cell.drawnReorderControl { return control.convert(control.bounds, to: collection) }
+            #endif
             if let control = accessory(row.view) { return control.convert(control.bounds, to: collection) }
             return source.indexPath(for: row.view).flatMap { collection.layoutAttributesForItem(at: $0)?.frame }
         }

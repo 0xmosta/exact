@@ -444,8 +444,37 @@ extension Agent {
                 }
             }
         }
+        // A grip a grouped list projects (`reorderFor`) is where UIKit draws its
+        // row's reorder control; the authored grip is hidden and has no box.
+        for (id, node) in presenter.views where node.props["reorderFor"] != nil && boxes[id] == nil {
+            if case .view(let control, _)? = presenter.groupedLists?.shown(node) {
+                boxes[id] = BarLayoutBox(control, nil, "UICollectionViewListCell reorder control")
+            }
+        }
         #endif
         return boxes
+    }
+
+    /// Why a grouped list's projected reorder grip has no on-screen box now, or nil.
+    func unavailableGroupedGrip(_ node: NodeView) -> String? {
+        #if os(iOS)
+        guard node.props["reorderFor"] != nil, case .refused(let why)? = presenter.groupedLists?.shown(node) else { return nil }
+        return why
+        #else
+        return nil
+        #endif
+    }
+
+    /// Report an off-screen or unshown grouped-list reorder grip as unavailable in `layout <id>`
+    /// rather than exposing the hidden `0×0` authored box.
+    func applyUnavailableGroupedGrip(to node: inout [String: Any], native: inout [String: Any], for v: NodeView) {
+        guard let why = unavailableGroupedGrip(v) else { return }
+        let vp = presenter.viewport
+        node["space"] = ["unavailable": why, "capture": ["scale": Agent.r2(vp.window?.screen.scale ?? vp.traitCollection.displayScale)]]
+        node["visible"] = ["hidden": true, "inert": v.disabled || v.inert, "inViewport": false, "clipped": true]
+        node.removeValue(forKey: "geometry")
+        node.removeValue(forKey: "radii")
+        native["view"] = "UICollectionViewListCell reorder control"
     }
 
     #if os(iOS)
@@ -518,6 +547,7 @@ extension Agent {
                 nodes.append(["id": Int(id), "presentation": "native-confirmation", "geometry": "unavailable"])
                 continue
             }
+            if bars[id] == nil, unavailableGroupedGrip(v) != nil { continue }
             let nativeAction = presenter.swipeActions.ownsAction(id)
             let actionView = presenter.swipeActions.actionView(id)
             // A bar's segment is where UIKit draws it.

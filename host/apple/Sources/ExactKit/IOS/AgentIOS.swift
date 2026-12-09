@@ -441,7 +441,7 @@ extension Agent {
             native["view"] = drawn.name
             native["accessibilityLabel"] = drawn.view.accessibilityLabel
             if let editor = drawn.view as? UITextField { native["firstResponder"] = editor.isFirstResponder }
-        }
+        } else { applyUnavailableGroupedGrip(to: &node, native: &native, for: v) }
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
         return node
