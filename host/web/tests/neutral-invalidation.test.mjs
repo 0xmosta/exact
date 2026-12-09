@@ -358,7 +358,7 @@ engineTest.webkit('DOM mutations avoid WebKit :has() invalidation stalls while p
 
     // Narrow semantics and DOM mutation speed (with both narrow tab-bar and sheet rules active).
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.setContent(`<!doctype html><html><head><style>${sheet}</style></head><body><div id="exact-root" style="--exact-safe-area-inset-bottom:20px">
+    await page.setContent(`<!doctype html><html><head><style>${sheet}</style></head><body><div id="exact-root" style="--exact-safe-area-inset-bottom:20px;--exact-grouped-separator:rgb(128, 128, 128)">
       <div id="tab-nav" navigationKey="1" navigationBack="back">
         <div id="above-bar">Panel</div>
         <div role="tablist"><button role="tab" aria-controls="p1" data-button-style="bordered">Tab</button></div>
@@ -431,16 +431,10 @@ engineTest.webkit('DOM mutations avoid WebKit :has() invalidation stalls while p
     expect(narrow.listMs).toBeLessThan(100);
     expect(narrow.modalMs).toBeLessThan(150);
 
-    // Route + modal sheet pruned as a page without tablists, menus or grouped separators ships (#3648):
-    // O(N^2) modal dialog-frame `:has(> :first-child ~ :not(...) ~ :not(...))` rules previously stalled WebKit >120 ms
-    // on 2,400-row flat sibling insertions into either a page route or a modal sheet.
-    const routeModalSheet = await page.evaluate(() =>
-      [...document.querySelector('style').sheet.cssRules]
-        .map(r => r.cssText)
-        .filter(t => !t.includes('data-groupedrowseparator') && !t.includes('role="tablist"') && !t.includes('role="menu"'))
-        .join('\n')
-    );
-    await page.setContent(`<!doctype html><html><head><style>${routeModalSheet}</style></head><body><div id="exact-root">
+    // Full unpruned stylesheet (all grouped-separator, tablist, menu, and dialog rules active):
+    // 2,400-row flat sibling clear + append into either a route or a modal sheet must avoid O(N^2) WebKit `:has()` stalls
+    // (previously >300 ms across dialog, grouped-row, narrow tab-bar, and nested menu rules).
+    await page.setContent(`<!doctype html><html><head><style>${sheet}</style></head><body><div id="exact-root">
       <div id="plain-nav" navigationKey="1" navigationBack="back">
         <div id="plain-route" navigationKey="1"><main id="plain-main"><div id="flat-route"></div></main></div>
       </div>
@@ -476,8 +470,72 @@ engineTest.webkit('DOM mutations avoid WebKit :has() invalidation stalls while p
       const flatSheetMs = median(() => { flatModal.textContent = ''; flatModal.appendChild(buildRows(2400)); });
       return { flatPageMs, flatSheetMs };
     });
-    expect(flat.flatPageMs).toBeLessThan(40);
-    expect(flat.flatSheetMs).toBeLessThan(40);
+    expect(flat.flatPageMs).toBeLessThan(60);
+    expect(flat.flatSheetMs).toBeLessThan(60);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`grouped separators, narrow unplaced tab bar, and menu checkmarks match without O(N^2) :has() (${engine})`, async () => {
+  const browser = await suiteBrowser(engine);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+  const page = await context.newPage();
+  try {
+    await page.setContent(`<!doctype html><html><head><style>${sheet}</style></head><body><div id="exact-root" style="--exact-safe-area-inset-bottom:20px;--exact-grouped-separator:rgb(128, 128, 128)">
+      <div id="card1">
+        <div id="g1" data-groupedrowseparator>Row 1</div>
+        <div id="g2" data-groupedrowseparator>Row 2</div>
+        <div id="g3" data-groupedrowseparator data-exact-hidden style="display:none">Hidden</div>
+      </div>
+      <div id="card2">
+        <div id="h1" data-groupedrowseparator>Row 1</div>
+        <div id="h2" data-groupedrowseparator data-exact-hidden style="display:none">Hidden</div>
+        <div id="h3">Trailing sibling</div>
+      </div>
+      <div id="nav-ok" navigationKey="1" navigationBack="back">
+        <div id="above-ok">Panel</div>
+        <div id="tl-ok" role="tablist"><button role="tab" aria-controls="p1" data-button-style="bordered">Tab</button></div>
+        <dialog></dialog>
+      </div>
+      <div id="nav-after" navigationKey="1" navigationBack="back">
+        <div id="above-after">Panel</div>
+        <div id="tl-after" role="tablist"><button role="tab" aria-controls="p1" data-button-style="bordered">Tab</button></div>
+        <div>Footer</div>
+      </div>
+      <div id="nav-two" navigationKey="1" navigationBack="back">
+        <div role="tablist"><button role="tab" data-button-style="bordered">Seg</button></div>
+        <div id="above-two">Panel</div>
+        <div id="tl-two" role="tablist"><button role="tab" aria-controls="p1" data-button-style="bordered">Tab</button></div>
+      </div>
+      <div role="menu">
+        <button id="m1" data-button-style="plain" aria-checked="true">Checked</button>
+        <div data-exact-list-item><button id="m2" data-button-style="plain" aria-checked="false">Unchecked</button></div>
+        <div data-exact-list-item><button id="m3" aria-checked="true"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><span data-exact-text>Raster</span></button></div>
+        <button id="m4"><div>Custom</div></button>
+      </div>
+    </div></body></html>`);
+
+    const got = await page.evaluate(() => {
+      const hasSep = id => getComputedStyle(document.getElementById(id)).backgroundImage.includes('linear-gradient');
+      const inset = id => getComputedStyle(document.getElementById(id)).getPropertyValue('--exact-safe-area-inset-bottom').trim();
+      const after = id => {
+        const s = getComputedStyle(document.getElementById(id), '::after');
+        return [s.content, s.backgroundColor !== 'rgba(0, 0, 0, 0)'];
+      };
+      return {
+        card1: [hasSep('g1'), hasSep('g2'), hasSep('g3')],
+        card2: [hasSep('h1'), hasSep('h2')],
+        insets: [inset('above-ok'), inset('above-after'), inset('above-two')],
+        menu: ['m1', 'm2', 'm3', 'm4'].map(after),
+      };
+    });
+    expect(got).toEqual({
+      card1: [true, false, false],
+      card2: [true, false],
+      insets: ['0px', '20px', '20px'],
+      menu: [['""', true], ['""', false], ['""', true], ['none', false]],
+    });
   } finally {
     await browser.close();
   }
