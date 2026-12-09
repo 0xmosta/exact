@@ -226,6 +226,18 @@ impl<'a> NodeRef<'a> {
                 .any(|start| start.mask.has(id))
     }
 
+    /// The row `id` supplied by the highest-priority platform start at this
+    /// node, or `None` when no start applies or `id` was explicitly written.
+    pub fn start_row<T>(&self, id: StyleId, read: impl FnOnce(&StyleProps) -> T) -> Option<T> {
+        if self.style.written.has(id) {
+            return None;
+        }
+        self.arena
+            .style_starts(self.slot)
+            .find(|start| start.mask.has(id))
+            .map(read)
+    }
+
     /// Whether an author declaration chooses this row, including an explicit
     /// CSS clear that inherits or uses the initial value (LLP 1115.000 D2).
     /// `style.written` is this node's declarations alone; an inherited row

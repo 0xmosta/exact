@@ -392,10 +392,7 @@ fn a_readouts_bar_type_is_sent_with_its_layout() {
     k.set_host_block(readout, Some(block)).unwrap();
     let mut batch = Batch::new();
     host.layout(&mut batch).unwrap();
-    host.runner
-        .kernel_mut()
-        .set_bar_item(readout, true)
-        .unwrap();
+    host.runner.set_bar_item(readout, true).unwrap();
     let mut batch = Batch::new();
     host.layout(&mut batch).unwrap();
     let batch = host.finish(batch, None);
@@ -516,5 +513,73 @@ fn a_bar_readouts_paint_transition_starts_from_its_current_scheme() {
         last_text_color(&reclaimed),
         Some(serde_json::json!([128, 128, 128, 255])),
         "re-sent row drops the stale mid-transition colour: {reclaimed}"
+    );
+}
+
+#[test]
+fn claiming_a_moving_bar_item_through_covers_ends_its_font_transition_at_once() {
+    let source = r#"component App
+  state heavy = false
+  action toggle
+    heavy = !heavy
+  view
+    column font-weight=(heavy ? 700 : 300) font-stretch=(heavy ? "125%" : "75%")
+      header testId="head"
+        text "Status" testId="readout" transition="font-weight 400ms linear, font-stretch 400ms linear"
+"#;
+    let mut host = boot(source);
+    let (head, readout) = {
+        let k = host.runner.kernel();
+        let id = |name: &str| k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id;
+        (id("head"), id("readout"))
+    };
+    let mut env = host.runner.kernel().env();
+    env.bar_item_font = Some(exact_kernel::ControlFont {
+        family: "system-ui".into(),
+        family_id: 0,
+        size: 17.0,
+        weight: 500,
+        style: exact_kernel::FontStyle::Normal,
+    });
+    let k = host.runner.kernel_mut();
+    k.set_env(env).unwrap();
+    k.set_host_cover(head, Some(exact_kernel::HostCover::Bar))
+        .unwrap();
+    let block = exact_kernel::HostBlock {
+        tactic: Default::default(),
+        width: exact_kernel::BlockAxis::AtMost(300.0),
+        height: exact_kernel::BlockAxis::AtMost(44.0),
+    };
+    k.set_host_block(readout, Some(block)).unwrap();
+    let mut batch = Batch::new();
+    host.layout(&mut batch).unwrap();
+    host.runner.act("toggle", vec![]).unwrap();
+    host.runner.advance(100.0).unwrap();
+    assert_eq!(
+        host.runner
+            .kernel()
+            .node(readout)
+            .unwrap()
+            .computed_row(exact_kernel::StyleId::FontWeight, |s| s.font_weight),
+        400
+    );
+    let owners = crate::host::covers::OwnerReports {
+        bar_items: vec![(readout, true)],
+        ..Default::default()
+    };
+    let (err, owed) = host.blocks_into(&[], &[], owners);
+    assert!(err.is_none(), "{err:?}");
+    assert!(owed);
+    assert!(!host.runner.wants_frames());
+    let mut batch = Batch::new();
+    host.layout(&mut batch).unwrap();
+    let batch = host.finish(batch, None);
+    let styled = batch
+        .split("{\"op\"")
+        .find(|op| op.contains(&format!("\"id\":{readout},")) && op.contains("\"style\""))
+        .unwrap_or_else(|| panic!("{readout} is sent again: {batch}"));
+    assert!(
+        styled.contains("\"font_weight\":500"),
+        "bar weight immediately after claim: {batch}"
     );
 }

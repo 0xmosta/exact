@@ -391,6 +391,7 @@ impl<D: DataSource> Host<D> {
             if block.is_none() {
                 self.fit_states.remove(&view);
                 self.fit_carries.remove(&view);
+                let _ = self.runner.set_bar_item(view, false);
                 let _ = self.runner.kernel_mut().set_fit_unsettled(view, false);
             }
             match self.runner.kernel_mut().set_host_block(view, block) {
@@ -419,7 +420,7 @@ impl<D: DataSource> Host<D> {
             if refused.contains(&view) {
                 continue;
             }
-            match self.runner.kernel_mut().set_bar_item(view, item) {
+            match self.runner.set_bar_item(view, item) {
                 Ok(changed) => owed |= changed,
                 Err(e) => drop(error.get_or_insert(format!("bar item: {e:?}"))),
             }

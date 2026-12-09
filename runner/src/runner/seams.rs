@@ -263,6 +263,15 @@ pub trait TextAxes<D: DataSource> {
     fn tick(&self, _: &mut Runner<D>) -> Result<Option<CommitReceipt>, RunnerError> {
         Ok(None)
     }
+    /// Claim or release `view` as a navigation bar item (`Runner::set_bar_item`).
+    fn set_bar_item(
+        &self,
+        r: &mut Runner<D>,
+        view: exact_kernel::ViewId,
+        item: bool,
+    ) -> Result<bool, RunnerError> {
+        Ok(r.kernel.set_bar_item(view, item)?)
+    }
 }
 
 /// No font-axis motion: [`TextAxes`]' provided methods.

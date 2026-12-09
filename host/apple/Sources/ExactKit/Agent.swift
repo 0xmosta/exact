@@ -525,70 +525,7 @@ public final class Agent {
             let reply = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? ["error": "unreadable logs"]
             emit(session.canvases.decorate(req, reply))
         case "state":
-            // The runner's state, in its own order, then what this host
-            // observes for the session (LLP 1035.002 D2): the focus, the
-            // keyboard and the navigation — observations, never a second
-            // model, appended by text so the runner's order is kept.
-            var forward = req
-            forward.removeValue(forKey: "session")
-            let json = (try? JSONSerialization.data(withJSONObject: forward)).map { String(decoding: $0, as: UTF8.self) } ?? line
-            presenter.reportOrientationLock() // the scene's orientation now, after a turn
-            var reply = session.agent(json)
-            var nativeSections = stateSections()
-            nativeSections["frameHealthUI"] = session.frameHealth.uiReply()
-            nativeSections["observation"] = session.executionObservation()
-            for (key, value) in Agent.hostState?() ?? [:] { nativeSections[key] = value }
-            nativeSections["decorations"] = presenter.views.values.sorted { $0.id < $1.id }.compactMap { node -> [String: Any]? in
-                guard let decorations = (node.textArea as? TextArea)?.decorations else { return nil }
-                return ["id": Int(node.id), "applied": decorations.state]
-            }
-            // A Markdown editor's inline atoms, each pill's frame from its node's top left (LLP 1045.000 D9).
-            nativeSections["atoms"] = presenter.views.values.sorted { $0.id < $1.id }.flatMap { node -> [[String: Any]] in
-                guard let field = node.textArea as? TextArea, let storage = field.textStorage as NSAttributedString? else { return [] }
-                return field.atomFrames().map { range, atom, frame in
-                    let box = field.convert(frame, to: node)
-                    return ["id": Int(node.id), "kind": atom.kind, "source": (storage.string as NSString).substring(with: range), "start": range.location,
-                            "end": NSMaxRange(range), "label": atom.label, "frame": [box.minX, box.minY, box.width, box.height].map(Agent.r2)]
-                }
-            }
-            nativeSections["presence"] = presenter.presenceObservation()
-            nativeSections["observe"] = ExactLaunch.shared.report(for: session)
-            nativeSections["media"] = presenter.views.compactMap { id, view in view.video.map { ["id": id, "state": $0.state()] as [String: Any] } }
-            nativeSections["mediaSession"] = mediaSessionState() // LLP 1098 D10
-            // LLP 1035.006.000 D6: each tip, as TipKit has it, and whether it shows.
-            nativeSections["tips"] = ["linked": TipLink.installed != nil, "tips": TipLink.installed?.state(owner: presenter) ?? []] as [String: Any]
-            nativeSections["storage"] = session.appFileStorage()
-            // The runner's report of the last replacement, with what a waiting one waits for (LLP 1029.000.002 D9).
-            // This section comes after the runner's, so a reader takes it.
-            let pending = session.app.replacements.reason
-            let report = (try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])?["replacement"] as? [String: Any]
-            nativeSections["replacement"] = report == nil && pending == nil ? NSNull() : (report ?? [:]).merging(["pending": pending ?? NSNull()]) { $1 }
-            var raster = session.rasters?.diagnostics ?? [:]
-            raster["encodedResolverBytes"] = session.app.resolver.encodedCacheBytes
-            raster["encodedHTTPCache"] = session.rasters?.encodedHTTPCache
-            raster["animated"] = ImageLink.animated?.diagnostics
-            nativeSections["raster"] = raster
-            #if os(macOS)
-            nativeSections["contentRegion"] = session.regions.diagnostics
-            nativeSections["readerParagraphs"] = session.text.readerParagraphs.values.map(\.diagnostics)
-            #endif
-            nativeSections = session.canvases.decorate(req, nativeSections)
-            // A session that plays fills in its output (LLP 1096 D10); under the agent none plays.
-            if !ExactEnv.agentMode, let output = Agent.encodeReply(session.sound.state) {
-                reply = reply.replacingOccurrences(of: "\"output\":\"agent\"", with: "\"output\":" + String(decoding: output, as: UTF8.self))
-            }
-            if reply.hasSuffix("}"), !reply.hasPrefix("{\"error\"") {
-                guard let sections = Agent.encodeReply(nativeSections) else {
-                    Agent.raw("{\"error\":\"unencodable reply\"}")
-                    return
-                }
-                let tail = String(decoding: sections, as: UTF8.self)
-                if tail.count > 2 {
-                    reply.removeLast()
-                    reply += (reply == "{" ? "" : ",") + tail.dropFirst()
-                }
-            }
-            Agent.raw(reply)
+            Agent.raw(stateReply(for: req, line: line))
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls, timed, and what their code recorded.
         case "perf" where req["hatches"] as? Bool == true:
             emit(session.hatchPerf())
@@ -713,6 +650,71 @@ public final class Agent {
     }
 
     /// One JSON line out.
+    /// The runner's state, in its own order, with this host's observations
+    /// appended and masked against live password fields (LLP 1035.002 D2, LLP 1156.001 D6).
+    func stateReply(for req: [String: Any], line: String = "") -> String {
+        var forward = req
+        forward.removeValue(forKey: "session")
+        let json = (try? JSONSerialization.data(withJSONObject: forward)).map { String(decoding: $0, as: UTF8.self) } ?? line
+        presenter.reportOrientationLock() // the scene's orientation now, after a turn
+        var reply = session.agent(json)
+        var nativeSections = stateSections()
+        nativeSections["frameHealthUI"] = session.frameHealth.uiReply()
+        nativeSections["observation"] = session.executionObservation()
+        for (key, value) in Agent.hostState?() ?? [:] { nativeSections[key] = value }
+        nativeSections["decorations"] = presenter.views.values.sorted { $0.id < $1.id }.compactMap { node -> [String: Any]? in
+            guard let decorations = (node.textArea as? TextArea)?.decorations else { return nil }
+            return ["id": Int(node.id), "applied": decorations.state]
+        }
+        // A Markdown editor's inline atoms, each pill's frame from its node's top left (LLP 1045.000 D9).
+        nativeSections["atoms"] = presenter.views.values.sorted { $0.id < $1.id }.flatMap { node -> [[String: Any]] in
+            guard let field = node.textArea as? TextArea, let storage = field.textStorage as NSAttributedString? else { return [] }
+            return field.atomFrames().map { range, atom, frame in
+                let box = field.convert(frame, to: node)
+                return ["id": Int(node.id), "kind": atom.kind, "source": (storage.string as NSString).substring(with: range), "start": range.location,
+                        "end": NSMaxRange(range), "label": atom.label, "frame": [box.minX, box.minY, box.width, box.height].map(Agent.r2)]
+            }
+        }
+        nativeSections["presence"] = presenter.presenceObservation()
+        nativeSections["observe"] = ExactLaunch.shared.report(for: session)
+        nativeSections["media"] = presenter.views.compactMap { id, view in view.video.map { ["id": id, "state": $0.state()] as [String: Any] } }
+        nativeSections["mediaSession"] = mediaSessionState() // LLP 1098 D10
+        // LLP 1035.006.000 D6: each tip, as TipKit has it, and whether it shows.
+        nativeSections["tips"] = ["linked": TipLink.installed != nil, "tips": TipLink.installed?.state(owner: presenter) ?? []] as [String: Any]
+        nativeSections["storage"] = session.appFileStorage()
+        // The runner's report of the last replacement, with what a waiting one waits for (LLP 1029.000.002 D9).
+        // This section comes after the runner's, so a reader takes it.
+        let pending = session.app.replacements.reason
+        let report = (try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])?["replacement"] as? [String: Any]
+        nativeSections["replacement"] = report == nil && pending == nil ? NSNull() : (report ?? [:]).merging(["pending": pending ?? NSNull()]) { $1 }
+        var raster = session.rasters?.diagnostics ?? [:]
+        raster["encodedResolverBytes"] = session.app.resolver.encodedCacheBytes
+        raster["encodedHTTPCache"] = session.rasters?.encodedHTTPCache
+        raster["animated"] = ImageLink.animated?.diagnostics
+        nativeSections["raster"] = raster
+        #if os(macOS)
+        nativeSections["contentRegion"] = session.regions.diagnostics
+        nativeSections["readerParagraphs"] = session.text.readerParagraphs.values.map(\.diagnostics)
+        #endif
+        nativeSections = session.canvases.decorate(req, nativeSections)
+        // A session that plays fills in its output (LLP 1096 D10); under the agent none plays.
+        if !ExactEnv.agentMode, let output = Agent.encodeReply(session.sound.state) {
+            reply = reply.replacingOccurrences(of: "\"output\":\"agent\"", with: "\"output\":" + String(decoding: output, as: UTF8.self))
+        }
+        if reply.hasSuffix("}"), !reply.hasPrefix("{\"error\"") {
+            guard let sections = Agent.encodeReply(nativeSections) else {
+                return "{\"error\":\"unencodable reply\"}"
+            }
+            let rawTail = String(decoding: sections, as: UTF8.self)
+            let tail = req["reveal"] as? Bool == true ? rawTail : session.maskStateSections(rawTail)
+            if tail.count > 2 {
+                reply.removeLast()
+                reply += (reply == "{" ? "" : ",") + tail.dropFirst()
+            }
+        }
+        return reply
+    }
+
     static func raw(_ json: String) {
         out.write(Data((json + "\n").utf8))
     }

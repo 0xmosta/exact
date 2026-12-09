@@ -117,6 +117,9 @@ impl<D: DataSource> Host<D> {
 
     /// The runner's `state`, with the kernel's provisional layouts.
     pub fn state_reply(&self, request: &str) -> String {
+        if exact_runner::agent::has_mask_payload(request) {
+            return exact_runner::agent::mask_state_request(&self.runner, request);
+        }
         let reply = exact_runner::agent::state_with(&self.runner, request);
         let mut reply = exact_runner::agent::tagged(&self.runner, reply);
         if reply.ends_with('}') {
@@ -285,5 +288,28 @@ mod tests {
         assert_eq!(spacer["axis"], "x");
         assert_eq!(spacer["gap"], 8.0);
         assert_eq!(spacer["extent"], (64 * omitted - 8) as f64);
+    }
+
+    #[test]
+    fn state_reply_masks_host_sections_payload() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    column
+      input type="password" value="pa\nss"
+      input type="password" value="bound-secret"
+"#,
+        )
+        .unwrap()
+        .encode();
+        let measurer = Box::new(MonospaceMeasurer::default());
+        let (host, _) = Host::boot(&plan, NoData, measurer, 320.0, 240.0).unwrap();
+        let reply = host.state_reply(
+            r#"{"passwords":["hunter2"],"mask":{"window":{"title":"hunter2"},"bound":"bound-secret","displayed":"pass","other":"visible"}}"#,
+        );
+        assert_eq!(
+            reply,
+            r#"{"window":{"title":"•••"},"bound":"•••","displayed":"•••","other":"visible"}"#
+        );
     }
 }

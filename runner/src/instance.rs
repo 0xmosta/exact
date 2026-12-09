@@ -276,6 +276,8 @@ pub struct Ids {
     pub(crate) tabs: tabs::Tabs, // tab panels waiting for their first selection (tabs.rs)
     /// Viewport width crossed a `Plan.media` breakpoint since the last commit (LLP 1048.003 D3).
     pub(crate) media_changed: bool,
+    /// Display scale moved a display-dependent length (`-exact-hairline` or snapped border): invalidate cached collection extents on this commit.
+    pub(crate) scale_changed: bool,
     /// `Plan.media` rules are evaluated by the page's stylesheet (`data-exact-media`), not overlaid inline.
     pub(crate) defer_media: bool,
 }
@@ -289,6 +291,7 @@ pub(crate) struct IdsCheckpoint {
     theme: theme::ThemeIndex,
     tabs: tabs::Tabs,
     media_changed: bool,
+    scale_changed: bool,
 }
 
 impl Ids {
@@ -300,6 +303,7 @@ impl Ids {
             theme: self.theme.clone(),
             tabs: self.tabs.clone(),
             media_changed: self.media_changed,
+            scale_changed: self.scale_changed,
         }
     }
 
@@ -310,6 +314,7 @@ impl Ids {
         self.theme = saved.theme;
         self.tabs = saved.tabs;
         self.media_changed = saved.media_changed;
+        self.scale_changed = saved.scale_changed;
     }
 
     fn fresh(&mut self) -> Result<ViewId, InstanceError> {
@@ -546,10 +551,10 @@ pub struct Update<'a> {
     /// 1048.004): bindings are evaluated and kept, and no style or prop op
     /// is built. The document is written from the tree ([`Tree::document`]).
     pub discard: bool,
-    /// A discarded update changed a text row (`StyleMask::TEXT`), which a
-    /// kept update would have written as a style op: what tells a list its
-    /// rows' typography changed ([`Tree::update`]).
-    text_styled: bool,
+    /// A discarded update changed a text row (`StyleMask::TEXT`), or the display
+    /// scale moved a display-dependent length: invalidate cached collection
+    /// extents and restore scroll anchors in [`Tree::update`].
+    invalidate_extents: bool,
     /// The views of list rows rebound to another item (LLP 1078), every one
     /// a fresh mount to motion and to the host: the commit's receipt names
     /// them `renewed`.
@@ -590,6 +595,7 @@ impl<'a> Update<'a> {
             ..Default::default()
         };
         let media_changed = std::mem::take(&mut ids.media_changed);
+        let invalidate_extents = std::mem::take(&mut ids.scale_changed);
         Update {
             initializer_facts: None,
             env,
@@ -613,7 +619,7 @@ impl<'a> Update<'a> {
             notes: Vec::new(),
             refused: Vec::new(),
             discard: false,
-            text_styled: false,
+            invalidate_extents,
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: false,
@@ -1070,7 +1076,7 @@ impl NodeInst {
                     && exact_kernel::StyleId::from_bit(binding.id as u32)
                         .is_some_and(|style| exact_kernel::StyleMask::TEXT.has(style))
                 {
-                    u.text_styled = true;
+                    u.invalidate_extents = true;
                 }
                 if let Some(slot) = slot {
                     self.set_emitted(slot, Some(value));
@@ -1352,7 +1358,7 @@ impl Tree {
         }
         self.open_tabs(u)?;
         if self.has_collections
-            && (u.text_styled
+            && (u.invalidate_extents
                 || u.ops.iter().any(|op| {
                     let (id, mask) = match op {
                         Op::SetStyle { id, patch } => (id, &patch.mask),

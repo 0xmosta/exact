@@ -365,34 +365,52 @@ function agentReply(request) {
       case "state": {
         // Each live password input's text, which the runner masks in its reply: typed text no binding holds is the DOM's.
         const passwords = [];
+        const secrets = new Set();
         for (const el of views.values()) {
+          if (!(el instanceof HTMLInputElement && el.type === "password")) continue;
           // Match the TextEncoder conversion of the input event's text at the wasm boundary.
-          if (el instanceof HTMLInputElement && el.type === "password" && el.value) passwords.push(el.value.toWellFormed());
+          if (el.value) {
+            const v = el.value.toWellFormed();
+            passwords.push(v);
+            secrets.add(el.value);
+            secrets.add(v);
+          }
+          if (el.exactValue) {
+            const bound = String(el.exactValue);
+            secrets.add(bound);
+            const displayed = bound.replace(/\r|\n/g, "");
+            if (displayed) secrets.add(displayed);
+          }
         }
-        const st = ask({ ...request, passwords });
+        const { mask: _mask, ...clean } = request;
+        const st = ask({ ...clean, passwords });
         if (st.error) {
           return st;
         }
-        st.presence = presence.live?.observation() ?? [];
+        const sections = {};
+        sections.presence = presence.live?.observation() ?? [];
         // The runner's report of the last replacement, with what a waiting one waits for (LLP 1029.000.002 D9).
         const pending = replacements.pending;
-        st.replacement = st.replacement || pending ? { ...st.replacement, pending } : null;
-        for (const stream of st.streams ?? []) {
-          const controller = byTicket.get(stream.ticket);
-          if (controller?.grant) stream.grant = controller.grant;
-          if (controller?.retrying) {
-            const { attempt, at, error } = controller.retrying;
-            stream.retrying = { attempt, inMs: Math.max(0, Math.round(at - performance.now())), error };
+        sections.replacement = st.replacement || pending ? { ...st.replacement, pending } : null;
+        if (st.streams?.length) {
+          for (const stream of st.streams) {
+            const controller = byTicket.get(stream.ticket);
+            if (controller?.grant) stream.grant = controller.grant;
+            if (controller?.retrying) {
+              const { attempt, at, error } = controller.retrying;
+              stream.retrying = { attempt, inMs: Math.max(0, Math.round(at - performance.now())), error };
+            }
           }
+          sections.streams = st.streams;
         }
         /* a long poll's backoff (LLP 1016.000 D8), which only the page sees */ const faults = globalThis.__exactFaults?.entries?.filter((f) => f.family !== "source");
         if (faults?.length) {
-          st.faults = [...(st.faults ?? []), ...faults];
+          sections.faults = [...(st.faults ?? []), ...faults];
         }
         // The requests `answer fetch` fixtures matched (#3518), kept here by faults.js.
         const fetches = globalThis.exact?.faults?.fetchesJson(request.reveal === true);
         if (fetches?.length) {
-          st.fetches = fetches;
+          sections.fetches = fetches;
         }
         // LLP 1103 D3 (faults.js keeps the table there)
         const r2 = (x) => Math.round(x * 100) / 100;
@@ -406,7 +424,7 @@ function agentReply(request) {
         };
         const active = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
         const editor = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active?.exactMarkup ? idOf(active) : null;
-        st.media = [...views].filter(([, el]) => el instanceof HTMLMediaElement).map(([id, el]) => ({
+        sections.media = [...views].filter(([, el]) => el instanceof HTMLMediaElement).map(([id, el]) => ({
           id,
           state: {
             currentTime: el.currentTime,
@@ -426,7 +444,7 @@ function agentReply(request) {
             renderer: el.constructor.name
           }
         }));
-        st.mediaSession = globalThis.exact.mediaSession?.state(idOf) ?? {
+        sections.mediaSession = globalThis.exact.mediaSession?.state(idOf) ?? {
           owner: null,
           claimants: [],
           actions: [],
@@ -434,7 +452,7 @@ function agentReply(request) {
           published: "none"
         };
         // LLP 1098 D10: none until a media element loads its glue
-        st.focus = {
+        sections.focus = {
           logical: active ? idOf(active) : null,
           editor,
           responder: active ? active.localName : null,
@@ -442,43 +460,43 @@ function agentReply(request) {
         };
         const overlap = keyboardInset();
         const policy = document.querySelector("[interactiveWidget]")?.getAttribute("interactiveWidget") ?? "resizes-visual";
-        st.keyboard = {
+        sections.keyboard = {
           visible: overlap > 0,
           overlap: r2(overlap),
           policy,
           interactive: false
         };
-        st.atoms = globalThis.exact.atoms?.state(idOf) ?? [];
+        sections.atoms = globalThis.exact.atoms?.state(idOf) ?? [];
         // LLP 1045.000 D9 (atoms.js)
-        st.decorations = globalThis.exact.decorations?.state(views) ?? [];
-        st.navigation = navigation.observation(root);
-        st.window = { title: document.title };
+        sections.decorations = globalThis.exact.decorations?.state(views) ?? [];
+        sections.navigation = navigation.observation(root);
+        sections.window = { title: document.title };
         if (host.page) {
-          st.adopted = host.page.adopted === true;
+          sections.adopted = host.page.adopted === true;
         }
         if (st.sounds && host.soundOut) {
-          st.sounds.output = host.soundOut.state();
+          sections.sounds = { ...st.sounds, output: host.soundOut.state() };
         }
         if (st.midi && host.midiOut) {
-          st.midi.output = host.midiOut.state();
+          sections.midi = { ...st.midi, output: host.midiOut.state() };
         }
         // LLP 1048.000 D6; LLP 1096 D10 (a page that plays)
         const wake = globalThis.exact.wakeLockGlue;
         if (wake) {
           const by = wake.holders(root).map(idOf);
-          st.wakelock = {
+          sections.wakelock = {
             held: by.length > 0,
             by
           };
         }
         const orient = globalThis.exact.orientationLockGlue;
         if (orient) {
-          st.orientationlock = orient.state(root, idOf);
+          sections.orientationlock = orient.state(root, idOf);
         }
         // LLP 1125 D11: what this page shows holds it (a split's list beside its detail, the routes under a sheet), which the runner cannot see; the JS target's agent.js reads the same
         // The drive's app storage (trivia F7): none unless it names a scratch store, as storage-environment.js's `storageKey`.
         const store = new URL(performance.getEntriesByType?.("navigation")[0]?.name ?? location.href).searchParams.get("storage");
-        st.storage = store == null ? {
+        sections.storage = store == null ? {
           available: false,
           code: "agent",
           message: "storage is unavailable in agent mode unless the drive names a scratch store (--storage <name>)"
@@ -486,6 +504,12 @@ function agentReply(request) {
           available: true,
           store
         };
+        if (request.reveal !== true && secrets.size) {
+          const hide = (v) => typeof v === "string" ? (secrets.has(v) ? "•••" : v) : Array.isArray(v) ? v.map(hide) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x)])) : v;
+          Object.assign(st, hide(sections));
+        } else {
+          Object.assign(st, sections);
+        }
         return st;
       }
       case "layout": {

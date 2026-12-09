@@ -221,3 +221,28 @@ this.agent = agent; this.ready = agentInputReady;`, context);
   expect(context.agent({ op: 'layout' })).toEqual({ op: 'layout' });
   expect(loads).toEqual([['./agent-input.js', 'agentInput']]);
 });
+
+test('the wasm agent state masks host-appended window.title and storage.store against live passwords', () => {
+  const f = fixture();
+  f.views.set(2, Object.assign(new f.HTMLInputElement(), { type: 'password', value: 'hunter2' }));
+  f.views.set(3, Object.assign(new f.HTMLInputElement(), { type: 'password', value: 'pass', exactValue: 'pa\nss' }));
+  f.document.title = 'hunter2';
+  f.location.href = 'http://127.0.0.1/?storage=pass';
+  f.performance.getEntriesByType = () => [{ name: 'http://127.0.0.1/?storage=pass' }];
+  f.ask = () => ({ slots: {} });
+
+  const masked = f.exact.agent({ op: 'state' });
+  expect(masked.window.title).toBe('•••');
+  expect(masked.storage.store).toBe('•••');
+
+  const revealed = f.exact.agent({ op: 'state', reveal: true });
+  expect(revealed.window.title).toBe('hunter2');
+  expect(revealed.storage.store).toBe('pass');
+
+  f.document.title = 'visible';
+  f.location.href = 'http://127.0.0.1/?storage=scratch';
+  f.performance.getEntriesByType = () => [{ name: 'http://127.0.0.1/?storage=scratch' }];
+  const plain = f.exact.agent({ op: 'state' });
+  expect(plain.window.title).toBe('visible');
+  expect(plain.storage.store).toBe('scratch');
+});
