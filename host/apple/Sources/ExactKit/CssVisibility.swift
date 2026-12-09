@@ -145,18 +145,16 @@ extension NodeView {
         #endif
     }
 
-    /// The glyph under `point` (this view's coordinates) belongs to an inline
-    /// run whose computed visibility is `visible`. The host sends that
-    /// computed value on the run.
+    /// Whether an eligible inline run (visible, `pointer-events != none`)
+    /// covers `point` in this paragraph (glyphs or hit slop).
     func inlineRunShows(at point: CGPoint) -> Bool {
-        guard isParagraph, let run = inlineTarget(at: point) else { return false }
-        return !run.run(dark: drawsDark).hidden
+        isParagraph && inlineTarget(at: point) != nil
     }
 
     #if os(macOS)
     /// `pointer-events: none`, this box's own hit while it is `visibility: hidden` or `collapse`,
     /// or a click in a cover-only strip that holds reached descendants alone (LLP 1123 D13). A
-    /// descendant node, and a visible inline run inside `ownBox`, are not refused.
+    /// descendant node, and an eligible inline run, are not refused.
     func refusesOwnHit(_ hit: NSView, local: CGPoint) -> Bool {
         let events = style["pointer_events"]?.string == "none"
         let outsideOwn = hasCoverPastOwn && !ownBox.contains(local)
@@ -165,8 +163,8 @@ extension NodeView {
         var owner: NSView? = hit
         while let view = owner, !(view is NodeView) { owner = view.superview }
         guard owner === self else { return false }
-        if !outsideOwn, kind == "svg", presenter?.svg?.hits(id, at: local) == true { return false }
-        return events || outsideOwn || !inlineRunShows(at: local)
+        if !outsideOwn, (kind == "svg" && presenter?.svg?.hits(id, at: local) == true) || inlineRunShows(at: local) { return false }
+        return true
     }
     #endif
 }

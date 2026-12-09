@@ -636,6 +636,10 @@ extension NodeView {
     }
 
     func inlineRects(_ run: InlineText) -> [CGRect] {
+        inlineFragmentRects(run, clipToFragment: false)
+    }
+
+    func inlineFragmentRects(_ run: InlineText, clipToFragment: Bool) -> [CGRect] {
         guard let text else { return [] }
         let spec = paragraphSpec()
         // Source ranges precede whitespace collapse and inserted hyphens.
@@ -647,7 +651,48 @@ extension NodeView {
             .flatMap { spec.runs.indices.contains($0) ? spec.roomPast($0) : nil } : nil
         return shapedRects(start, end, empty: run.range.length == 0, font: text.font(run.run(dark: drawsDark).scaled(fit)) as CTFont,
                            reach: (r.backgroundBefore, r.backgroundAfter, r.backgroundAbove, r.backgroundBelow), past: past ?? 0,
-                           boxId: run.id, boxClone: r.boxDecorationBreakClone)
+                           boxId: run.id, boxClone: r.boxDecorationBreakClone, clipToFragment: clipToFragment)
+    }
+
+    /// `run`'s per-line boxes clipped to their column fragments and grown by
+    /// its `-exact-hit-slop` (matches `PaintedInline::slop_run_at`).
+    func inlineSlopRects(_ run: InlineText) -> [CGRect] {
+        guard run.hasHitSlop else { return [] }
+        return inlineFragmentRects(run, clipToFragment: true).compactMap { rect in
+            let grown = run.hitSlop.grow(rect)
+            return grown.width > 0 && grown.height > 0 ? grown : nil
+        }
+    }
+
+    /// `run`'s hit area: its slop-grown fragments when it has slop, else its line boxes.
+    func inlineHitRects(_ run: InlineText) -> [CGRect] {
+        run.hasHitSlop ? inlineSlopRects(run) : inlineFragmentRects(run, clipToFragment: true)
+    }
+
+    /// Outer hit bounds of eligible inline runs' hit slop in this paragraph,
+    /// clipped to `ownBox` when the paragraph clips its overflow.
+    var inlineHitSlopBounds: CGRect? {
+        guard isParagraph, hasInlineHitSlop else { return nil }
+        var union = CGRect.null
+        for run in inlineText where run.hasHitSlop && isInlinePointerTarget(run) {
+            for rect in inlineSlopRects(run) { union = union.union(rect) }
+        }
+        guard !union.isNull else { return nil }
+        if clipsOwnOverflow {
+            union = union.intersection(ownBox)
+            guard !union.isNull, !union.isEmpty else { return nil }
+        }
+        return union
+    }
+
+    /// Whether `point` lies inside any eligible inline run's hit slop in this paragraph.
+    func inlineSlopContains(_ point: CGPoint) -> Bool {
+        guard isParagraph, hasInlineHitSlop else { return false }
+        if clipsOwnOverflow && !ownBox.contains(point) { return false }
+        for run in inlineText where run.hasHitSlop && isInlinePointerTarget(run) {
+            if inlineSlopRects(run).contains(where: { $0.contains(point) }) { return true }
+        }
+        return false
     }
 
     /// The fragments of the shaped text `start..<end` as the paragraph lays it
@@ -660,7 +705,7 @@ extension NodeView {
     /// character before it.
     func shapedRects(_ start: Int, _ end: Int, empty: Bool, font: CTFont, line onlyLine: Int? = nil,
                      reach: (before: CGFloat, after: CGFloat, above: CGFloat, below: CGFloat)? = nil, past: CGFloat = 0,
-                     boxId: UInt32 = 0, boxClone: Bool = false) -> [CGRect] {
+                     boxId: UInt32 = 0, boxClone: Bool = false, clipToFragment: Bool = false) -> [CGRect] {
         guard let paragraph = paragraphLayout() else { return [] }
         let spec = paragraphSpec(), box = paragraphBox()
         let (ascent, descent) = CSSLineBox.content(font, scale: paragraph.lineScale)
@@ -711,6 +756,21 @@ extension NodeView {
                 if let fragments = columnRecord?.fragments, !fragments.isEmpty {
                     guard let fragment = fragments.first(where: { $0.lines.contains(index) }) else { return nil }
                     rect = rect.offsetBy(dx: fragment.dx, dy: fragment.dy)
+                    if clipToFragment {
+                        // Preserve in-clip zero-width insertion rects until after slop growth.
+                        let clip = fragment.rect
+                        guard clip.width > 0, clip.height > 0 else { return nil }
+                        let y0 = max(rect.minY, clip.minY), y1 = min(rect.maxY, clip.maxY)
+                        guard y1 > y0 else { return nil }
+                        if rect.width == 0 {
+                            guard rect.minX >= clip.minX, rect.minX <= clip.maxX else { return nil }
+                            rect = CGRect(x: rect.minX, y: y0, width: 0, height: y1 - y0)
+                        } else {
+                            let x0 = max(rect.minX, clip.minX), x1 = min(rect.maxX, clip.maxX)
+                            guard x1 > x0 else { return nil }
+                            rect = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+                        }
+                    }
                 }
                 return rect
             }

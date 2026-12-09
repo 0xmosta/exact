@@ -3967,7 +3967,13 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:Overflow",
-      "layout": true
+      "layout": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "clipsOverflowX",
+        "word": "visible",
+        "negated": true
+      }
     },
     {
       "bit": 34,
@@ -3976,7 +3982,13 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:Overflow",
-      "layout": true
+      "layout": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "clipsOverflowY",
+        "word": "visible",
+        "negated": true
+      }
     },
     {
       "bit": 35,
@@ -4870,7 +4882,11 @@
       "terminal": "admit",
       "codec": "enum:PointerEvents",
       "inherited": true,
-      "_comment": "@ref LLP 1055.000 D17: SVG 2 pointer-events on SVG elements (auto is visiblePainted)."
+      "_comment": "@ref LLP 1055.000 D17: SVG 2 pointer-events on SVG elements (auto is visiblePainted).",
+      "appleInline": {
+        "read": "string",
+        "member": "pointerEvents"
+      }
     },
     {
       "bit": 128,
@@ -5728,7 +5744,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "Not CSS (Charlie, 2026-11-10; issues/20261021-scroll-drag-events-and-hit-slop.md): how far past its top border edge the node takes a pointer, as React Native's `hitSlop` and a UIKit `point(inside:with:)` override do. A nonnegative length; no percentage. Layout, paint and accessibility never see it. A box that clips its overflow clips its own slop, as an `overflow` ancestor does, and where boxes overlap the front one still takes the pointer, slop and all."
+      "_comment": "Not CSS (Charlie, 2026-11-10; issues/20261021-scroll-drag-events-and-hit-slop.md): how far past its top border edge the node takes a pointer, as React Native's `hitSlop` and a UIKit `point(inside:with:)` override do. A nonnegative length; no percentage. Layout, paint and accessibility never see it. A box that clips its overflow clips its own slop, as an `overflow` ancestor does, and where boxes overlap the front one still takes the pointer, slop and all.",
+      "appleInline": {
+        "read": "slop",
+        "index": 0
+      }
     },
     {
       "bit": 229,
@@ -5737,7 +5757,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The right side of `hit_slop_top`'s slop."
+      "_comment": "The right side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 1
+      }
     },
     {
       "bit": 230,
@@ -5746,7 +5770,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The bottom side of `hit_slop_top`'s slop."
+      "_comment": "The bottom side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 2
+      }
     },
     {
       "bit": 231,
@@ -5755,7 +5783,11 @@
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The left side of `hit_slop_top`'s slop."
+      "_comment": "The left side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 3
+      }
     },
     {
       "bit": 232,

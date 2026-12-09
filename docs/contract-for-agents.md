@@ -7821,7 +7821,6 @@ set at a tall `line-height` takes a tap in the space between lines. A run with s
 front of the runs without it, as the web's positioned slop does, so it takes a tap on a
 plain neighbour's glyphs. Where two runs' slop overlaps, the later run takes the tap; to
 send a tap between lines to the nearer line, keep the vertical slop within half the gap.
-iOS and macOS do not apply slop to inline runs yet.
 
 Haptics are already there (LLP 1077 D14). `-exact-press-haptic` (`selection`,
 `impact-light|medium|heavy|soft|rigid`) plays at touch-down without a round

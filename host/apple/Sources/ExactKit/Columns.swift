@@ -120,10 +120,10 @@ extension NodeView {
         return mapped
     }
 
-    /// Whether a point in this view's space hits a fragmented box: only
-    /// inside a fragment, never in its union's gap (LLP 1093 D8).
+    /// Whether a point in this view's space hits a fragmented box: inside a
+    /// fragment, or inside an inline run's hit slop reaching past its fragment.
     func fragmentHit(_ point: CGPoint) -> Bool {
-        columnRecord?.fragments.isEmpty != false || paragraphPoint(point) != nil
+        columnRecord?.fragments.isEmpty != false || paragraphPoint(point) != nil || inlineSlopContains(point)
     }
 
     #if os(macOS)

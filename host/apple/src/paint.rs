@@ -489,6 +489,42 @@ mod tests {
         assert_eq!(run("hidden"), None);
         assert_eq!(run("after").unwrap()["props"]["inlineEdges"], "4 0");
     }
+
+    /// Inline `-exact-hit-slop` and `pointer-events` reach the paragraph op,
+    /// and a state update to an inline run's hit slop re-emits the paragraph.
+    #[test]
+    fn an_inline_runs_hit_slop_and_pointer_events_reach_its_paragraph() {
+        let (mut host, boot) = opacity_host(
+            "component App\n  state wide = false\n  action toggle\n    wide = !wide\n  view\n    column\n      button \"Toggle\" testId=\"toggle\" press=toggle\n      text pointer-events=\"none\"\n        text \"Plain \" testId=\"plain\"\n        text \"Tap\" testId=\"slopped\" pointer-events=\"auto\" -exact-hit-slop=(wide ? \"14px 8px\" : \"6px 4px\")\n",
+        );
+        let plain_id = test_view(&host, "plain");
+        let slopped_id = test_view(&host, "slopped");
+        let toggle_id = test_view(&host, "toggle");
+        let run_style = |batch: &str, id: ViewId| -> Option<serde_json::Value> {
+            let ops: serde_json::Value = serde_json::from_str(batch).unwrap();
+            let ops = ops.get("ops").unwrap_or(&ops).as_array().unwrap();
+            ops.iter()
+                .filter(|op| op["op"] == "paragraph")
+                .flat_map(|op| op["runs"].as_array().unwrap())
+                .find(|r| r["id"] == id)
+                .map(|r| r["style"].clone())
+        };
+        let plain = run_style(&boot, plain_id).expect("plain run emitted");
+        assert_eq!(plain["pointer_events"], "none");
+        let initial = run_style(&boot, slopped_id).expect("slopped run emitted");
+        assert_eq!(initial["pointer_events"], "auto");
+        assert_eq!(initial["hit_slop_top"], 6);
+        assert_eq!(initial["hit_slop_right"], 4);
+        assert_eq!(initial["hit_slop_bottom"], 6);
+        assert_eq!(initial["hit_slop_left"], 4);
+
+        let after = host.dispatch_at(toggle_id, Event::Press, 16.0);
+        let updated = run_style(&after, slopped_id).expect("paragraph re-emits on hit slop change");
+        assert_eq!(updated["hit_slop_top"], 14);
+        assert_eq!(updated["hit_slop_right"], 8);
+        assert_eq!(updated["hit_slop_bottom"], 14);
+        assert_eq!(updated["hit_slop_left"], 8);
+    }
 }
 
 #[cfg(test)]
