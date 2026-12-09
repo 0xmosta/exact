@@ -674,7 +674,15 @@ final class KeyboardFormIOSTests: XCTestCase {
         list4.more.scrollTerms = ScrollTerms(pinnedDepth: 0)
         list4.writeTerms()
 
-        let drainMain = { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        // A blur releases the room on a later turn of the main queue (`textFieldDidEndEditing`,
+        // `textViewDidEndEditing`): wait for it, within a bound, as `waitFor` does for a session
+        func released(_ what: String, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(10)
+            while (list1.extras?.pinnedRoom ?? 0) > 0.5, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
+            XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, what, line: line)
+        }
         p.keyboardInset = 0
         p.keyboardTop = 300
 
@@ -686,8 +694,7 @@ final class KeyboardFormIOSTests: XCTestCase {
         XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
         tf1.resignFirstResponder()
         input1.textFieldDidEndEditing(tf1)
-        drainMain()
-        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "UITextField blur releases room while keyboard stays up")
+        released("UITextField blur releases room while keyboard stays up")
 
         let tv1 = try XCTUnwrap(area1.textArea)
         XCTAssertTrue(tv1.becomeFirstResponder())
@@ -696,8 +703,7 @@ final class KeyboardFormIOSTests: XCTestCase {
         XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 68, accuracy: 0.5)
         tv1.resignFirstResponder()
         area1.textViewDidEndEditing(tv1)
-        drainMain()
-        XCTAssertEqual(list1.extras?.pinnedRoom ?? 0, 0, accuracy: 0.5, "UITextView blur releases room while keyboard stays up")
+        released("UITextView blur releases room while keyboard stays up")
 
         // revealFocusedEditor with nil editor releases held room.
         p.reveal(input1)
