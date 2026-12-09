@@ -742,16 +742,24 @@ async function relay([serial, id, vars, encodedLease]) {
   finally { cleanup(); }
 }
 
-/** The SHA-256 of what an ELF64 file loads: its PT_LOAD segments' bytes, past the ELF header. AGP strips a
+/** ELF32 (`armeabi-v7a`) or ELF64 program-header layout, selected by `EI_CLASS`. */
+function elfLayout(elf) {
+  if (elf[4] === 1) return { header: 52, headers: elf.readUInt32LE(0x1C), size: elf.readUInt16LE(0x2A), count: elf.readUInt16LE(0x2C),
+    offset: at => elf.readUInt32LE(at + 0x04), filesz: at => elf.readUInt32LE(at + 0x10), align: at => elf.readUInt32LE(at + 0x1C) };
+  return { header: 64, headers: Number(elf.readBigUInt64LE(0x20)), size: elf.readUInt16LE(0x36), count: elf.readUInt16LE(0x38),
+    offset: at => Number(elf.readBigUInt64LE(at + 0x08)), filesz: at => Number(elf.readBigUInt64LE(at + 0x20)), align: at => Number(elf.readBigUInt64LE(at + 0x30)) };
+}
+
+/** The SHA-256 of what an ELF file loads: its PT_LOAD segments' bytes, past the ELF header. AGP strips a
  * packaged library's debug symbols, which rewrites the header and nothing a segment holds, so this is the same
  * for the library a build staged and the one its APK holds, and differs for another build's (LLP 1159.002 D2). */
 export function loadedImage(elf) {
-  const headers = Number(elf.readBigUInt64LE(0x20)), size = elf.readUInt16LE(0x36), hash = createHash('sha256');
-  for (let i = 0, count = elf.readUInt16LE(0x38); i < count; i++) {
-    const at = headers + i * size;
+  const e = elfLayout(elf), hash = createHash('sha256');
+  for (let i = 0; i < e.count; i++) {
+    const at = e.headers + i * e.size;
     if (elf.readUInt32LE(at) !== 1) continue;
-    const offset = Number(elf.readBigUInt64LE(at + 0x08));
-    hash.update(elf.subarray(Math.max(offset, 64), offset + Number(elf.readBigUInt64LE(at + 0x20))));
+    const offset = e.offset(at);
+    hash.update(elf.subarray(Math.max(offset, e.header), offset + e.filesz(at)));
   }
   return hash.digest('hex');
 }
@@ -782,12 +790,12 @@ export function keptLibrary(staged, packaged, dirs, name = "libexactcanvas.so") 
   return `the APK holds ${held ? `a ${name} that is not the one this build made (${held.slice(0, 12)} in the APK, ${made.slice(0, 12)} staged, by what each loads)` : `no ${name}`}. Gradle kept an earlier build's: delete ${dirs.join(' and ')} and build again`;
 }
 
-/** The smallest alignment of an ELF64 file's PT_LOAD segments (its program headers' p_align). */
+/** The smallest alignment of an ELF file's PT_LOAD segments (its program headers' p_align). */
 export function loadAlignment(path) {
-  const elf = readFileSync(path), headers = Number(elf.readBigUInt64LE(0x20)), size = elf.readUInt16LE(0x36);
+  const elf = readFileSync(path), e = elfLayout(elf);
   let least = Infinity;
-  for (let i = 0, count = elf.readUInt16LE(0x38); i < count; i++) {
-    if (elf.readUInt32LE(headers + i * size) === 1) least = Math.min(least, Number(elf.readBigUInt64LE(headers + i * size + 0x30)));
+  for (let i = 0; i < e.count; i++) {
+    if (elf.readUInt32LE(e.headers + i * e.size) === 1) least = Math.min(least, e.align(e.headers + i * e.size));
   }
   return least;
 }
@@ -1440,7 +1448,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     try { fix = hermesBundle(target).fix; }
     catch (error) {
       if (error.message !== `hermes-lean-sys has no pinned bundle for ${target}`) throw error;
-      fix = `set HERMES_LEAN_SYS_DIR_${target.replaceAll('-', '_')} to a validated bundle directory`;
+      fix = `no pinned bundle is published for ${target}; set HERMES_LEAN_SYS_DIR_${target.replaceAll('-', '_')} to a validated bundle directory (Rust-data apps need no Hermes bundle)`;
     }
     console.error(`${app.name}'s TypeScript needs the ${target} Hermes bundle: ${fix}`);
     process.exit(1);

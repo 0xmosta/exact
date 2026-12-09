@@ -233,7 +233,8 @@ fn write_atomic_unix(
     let leaf_c = c_component(leaf)?;
     // Refuse replacing an existing symlink or directory at the target leaf.
     if let Ok(stat) = fstatat_unix(&dir, leaf) {
-        let kind = stat.st_mode & libc::S_IFMT;
+        #[allow(clippy::unnecessary_cast)]
+        let kind = (stat.st_mode as libc::mode_t) & libc::S_IFMT;
         if kind == libc::S_IFLNK {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,

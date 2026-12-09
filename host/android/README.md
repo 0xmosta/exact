@@ -89,13 +89,15 @@ and the build warns before Gradle starts. Set `JAVA_HOME` to a fixed JDK: 17.0.1
 The warning does not change JVM options or disappear when you set a JIT workaround. After Gradle fails, a matching
 `hs_err_pid*.log` in its working directory is named; check its date, since it may belong to an earlier run.
 
-`--abis x86_64` builds for an Intel emulator; `--abis arm64-v8a,x86_64`
-packages both architectures. The default remains `arm64-v8a`, including release
+`--abis x86_64` builds for an Intel emulator, `--abis armeabi-v7a` builds for
+32-bit ARM phones, and comma-separated lists (for example `--abis arm64-v8a,x86_64`)
+package multiple architectures. The default remains `arm64-v8a`, including release
 builds. Install the selected Rust targets for the pinned toolchain first.
 Each ABI gets its own app library, GPU modules and sound arm, with 16 KB alignment.
 TypeScript apps need a Hermes bundle for each selected ABI. The pinned v6 release
-supplies Android arm64 only. Until an x86_64 bundle is published, set
-`HERMES_LEAN_SYS_DIR_x86_64_linux_android` to a complete x86_64 Android bundle.
+supplies Android arm64 only (Rust-data apps need no Hermes bundle). For other ABIs,
+set `HERMES_LEAN_SYS_DIR_<target>` (for example `HERMES_LEAN_SYS_DIR_x86_64_linux_android`
+or `HERMES_LEAN_SYS_DIR_armv7_linux_androideabi`) to a complete Android bundle.
 The resolver validates its receipt, ICU archives and filters, and bytecode version
 against the pinned host compiler. An arm64 or host bundle cannot substitute for it.
 

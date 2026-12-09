@@ -1261,7 +1261,7 @@ export function claimLive(text) {
 }
 export { cargoLibraryTarget } from './cargo-dep-info.mjs';
 export const cargoProductClaims = (app, target, units) => [...new Set(units.map(unit =>
-  resolve(app.target, target.endsWith('-linux-android') ? '.android-cargo-locks' : '.apple-cargo-locks', target, `lib${unit.name.replace(/-/g, '_')}.lock`)))].sort();
+  resolve(app.target, /-linux-android(eabi)?$/.test(target) ? '.android-cargo-locks' : '.apple-cargo-locks', target, `lib${unit.name.replace(/-/g, '_')}.lock`)))].sort();
 
 /** `CARGO_RESOLVER_LOCKFILE_PATH` in `env`, else null: the lock Cargo resolves against in place of the workspace's, relative to the app's workspace, where `buildCommand` runs it. Cargo refuses an empty one. */
 const lockOverride = env => env.CARGO_RESOLVER_LOCKFILE_PATH ?? null;

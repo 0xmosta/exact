@@ -114,7 +114,10 @@ pub(super) fn monotonic_ns() -> i64 {
     unsafe {
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t);
     }
-    t.tv_sec * 1_000_000_000 + t.tv_nsec
+    // `time_t` and `c_long` are 32-bit on 32-bit Android (`armv7-linux-androideabi`).
+    #[allow(clippy::useless_conversion)]
+    let ns = i64::from(t.tv_sec) * 1_000_000_000 + i64::from(t.tv_nsec);
+    ns
 }
 
 /// An atrace section for the rest of a scope.

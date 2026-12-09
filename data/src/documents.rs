@@ -597,7 +597,10 @@ fn open_traverse_dir(parent: &File, part: &str) -> std::io::Result<File> {
 #[cfg(unix)]
 fn size_of_stat(stat: &libc::stat, selected_file: bool) -> std::io::Result<Size> {
     use std::io::ErrorKind;
-    match stat.st_mode & libc::S_IFMT {
+    // `st_mode` is `u32` on 32-bit bionic while `mode_t` and `S_IF*` are `u16`.
+    #[allow(clippy::unnecessary_cast)]
+    let kind = (stat.st_mode as libc::mode_t) & libc::S_IFMT;
+    match kind {
         libc::S_IFLNK => Err(ErrorKind::PermissionDenied.into()),
         libc::S_IFREG => Ok(Size {
             bytes: u64::try_from(stat.st_size).map_err(|_| ErrorKind::InvalidData)?,

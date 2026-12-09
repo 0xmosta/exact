@@ -1430,7 +1430,8 @@ test('Android compilers and GPU bakes use the requested x86_64 ABI', async () =>
   const { androidAbis, androidHermesDir } = await import('./android-abi.mjs');
   expect(androidAbis()).toEqual(['arm64-v8a']);
   expect(androidAbis('arm64-v8a,x86_64,x86_64')).toEqual(['arm64-v8a', 'x86_64']);
-  expect(() => androidAbis('armeabi-v7a')).toThrow('--abis');
+  expect(androidAbis('armeabi-v7a')).toEqual(['armeabi-v7a']);
+  expect(() => androidAbis('mips')).toThrow('--abis');
   const noCargo = resolve(tmpdir(), 'exact-no-hermes-cargo');
   expect(androidHermesDir({ HERMES_LEAN_SYS_DIR: '/host', CARGO_HOME: noCargo }, '/arm64', 'x86_64-linux-android')).toBeNull();
   expect(androidHermesDir({ HERMES_LEAN_SYS_DIR_x86_64_linux_android: '/intel' }, '/arm64', 'x86_64-linux-android')).toBe('/intel');
