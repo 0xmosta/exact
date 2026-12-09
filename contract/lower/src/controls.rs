@@ -734,7 +734,10 @@ pub(crate) fn native_row(id: StyleId) -> bool {
 /// The motion a native button may carry: its opacity and transforms.
 pub(crate) fn native_motion(p: exact_motion::Property) -> bool {
     use exact_motion::Property as P;
-    matches!(p, P::Opacity | P::Translate | P::Scale | P::Rotate)
+    matches!(
+        p,
+        P::Opacity | P::Translate | P::Scale | P::Rotate | P::Transform
+    )
 }
 
 /// Whether a value can be empty: a blank literal, `none`, or an arm of a

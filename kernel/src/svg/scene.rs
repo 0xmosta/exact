@@ -56,6 +56,11 @@ pub trait Present {
     fn filter(&self, _key: NodeKey) -> Option<exact_motion::FilterValue> {
         None
     }
+    /// The presented 2D `transform` matrix of `key` while a transition or
+    /// `@keyframes` move it (LLP 1055.000 D5); `[0.0; 6]` when singular.
+    fn transform(&self, _key: NodeKey) -> Option<[f32; 6]> {
+        None
+    }
 }
 
 impl<F: Fn(NodeKey, Property) -> Option<Value>> Present for F {
@@ -664,7 +669,10 @@ impl<'k> Resolver<'k, '_> {
         let scale = self
             .value(key, Property::Scale)
             .map_or((style.scale.x, style.scale.y), |v| (v.x as f32, v.y as f32));
-        let matrix = style.transform.matrix();
+        let matrix = self
+            .presented
+            .transform(key)
+            .unwrap_or_else(|| style.transform.matrix());
         // An animated element keeps its transform (its origin) even at the
         // identity: a host that plays the animation itself needs somewhere
         // to play it (Apple's transform pair, LLP 1055.001).

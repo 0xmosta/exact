@@ -272,7 +272,11 @@ pub enum TransformFn {
     Scale(f32, f32),
     /// `rotate(a)` in degrees, or SVG's `rotate(a cx cy)`.
     Rotate(f32, f32, f32),
-    /// `skewX(a)`, `skewY(a)`, `skew(ax, ay)`, in degrees.
+    /// `skewX(a)`, in degrees.
+    SkewX(f32),
+    /// `skewY(a)`, in degrees.
+    SkewY(f32),
+    /// `skew(ax, ay)`, in degrees.
     Skew(f32, f32),
 }
 
@@ -297,6 +301,8 @@ impl TransformFn {
                 let ((s, c), cx, cy) = (sin_cos_deg(f64::from(a)), f64::from(cx), f64::from(cy));
                 [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]
             }
+            TransformFn::SkewX(ax) => [1.0, 0.0, t(ax), 1.0, 0.0, 0.0],
+            TransformFn::SkewY(ay) => [1.0, t(ay), 0.0, 1.0, 0.0, 0.0],
             TransformFn::Skew(ax, ay) => [1.0, t(ay), t(ax), 1.0, 0.0, 0.0],
         }
     }
@@ -391,8 +397,8 @@ impl TransformList {
                     n(-cx),
                     n(-cy)
                 ),
-                TransformFn::Skew(ax, 0.0) => format!("skewX({}deg)", n(ax)),
-                TransformFn::Skew(0.0, ay) => format!("skewY({}deg)", n(ay)),
+                TransformFn::SkewX(ax) => format!("skewX({}deg)", n(ax)),
+                TransformFn::SkewY(ay) => format!("skewY({}deg)", n(ay)),
                 TransformFn::Skew(ax, ay) => format!("skew({}deg, {}deg)", n(ax), n(ay)),
             })
             .collect();
@@ -419,6 +425,33 @@ impl TransformList {
     /// Whether every number is finite.
     pub fn is_finite(&self) -> bool {
         self.matrix().iter().all(|v| v.is_finite())
+    }
+
+    /// As an `exact-motion` [`exact_motion::TransformValue`], preserving CSS
+    /// Transforms 1 §10.1 primitive distinctions (`skewX`, `skewY`, `skew`).
+    /// SVG's 3-argument `rotate(a cx cy)` expands to its three CSS functions,
+    /// matching [`TransformList::css`].
+    pub fn to_motion(&self) -> exact_motion::TransformValue {
+        use exact_motion::TransformFn as M;
+        let mut out = Vec::with_capacity(self.0.len());
+        for f in &self.0 {
+            match *f {
+                TransformFn::Matrix(m) => out.push(M::Matrix(m.map(f64::from))),
+                TransformFn::Translate(x, y) => out.push(M::Translate(f64::from(x), f64::from(y))),
+                TransformFn::Scale(x, y) => out.push(M::Scale(f64::from(x), f64::from(y))),
+                TransformFn::Rotate(a, 0.0, 0.0) => out.push(M::Rotate(f64::from(a))),
+                TransformFn::Rotate(a, cx, cy) => {
+                    let (cx, cy) = (f64::from(cx), f64::from(cy));
+                    out.push(M::Translate(cx, cy));
+                    out.push(M::Rotate(f64::from(a)));
+                    out.push(M::Translate(-cx, -cy));
+                }
+                TransformFn::SkewX(ax) => out.push(M::SkewX(f64::from(ax))),
+                TransformFn::SkewY(ay) => out.push(M::SkewY(f64::from(ay))),
+                TransformFn::Skew(ax, ay) => out.push(M::Skew(f64::from(ax), f64::from(ay))),
+            }
+        }
+        exact_motion::TransformValue(out)
     }
 }
 
@@ -447,8 +480,8 @@ fn function(name: &str, args: &[&str]) -> Option<TransformFn> {
         ("scaley", 1) => TransformFn::Scale(1.0, num(args[0])?),
         ("rotate", 1) => TransformFn::Rotate(ang(args[0])?, 0.0, 0.0),
         ("rotate", 3) => TransformFn::Rotate(ang(args[0])?, num(args[1])?, num(args[2])?),
-        ("skewx", 1) => TransformFn::Skew(ang(args[0])?, 0.0),
-        ("skewy", 1) => TransformFn::Skew(0.0, ang(args[0])?),
+        ("skewx", 1) => TransformFn::SkewX(ang(args[0])?),
+        ("skewy", 1) => TransformFn::SkewY(ang(args[0])?),
         ("skew", 1) => TransformFn::Skew(ang(args[0])?, 0.0),
         ("skew", 2) => TransformFn::Skew(ang(args[0])?, ang(args[1])?),
         _ => return None,

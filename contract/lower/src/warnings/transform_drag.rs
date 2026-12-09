@@ -249,7 +249,9 @@ impl StaticStyle {
         if unknown.has(StyleId::Translate) {
             this.nonzero_relative_translate = false;
         }
-        let boxed = crate::box_transform::lower(tag, false, rows).ok().flatten();
+        let boxed = crate::box_transform::lower(tag, false, rows, &[])
+            .ok()
+            .flatten();
         let attrs = boxed.as_deref().unwrap_or(rows);
         for attr in attrs {
             if contract_syntax::state::state_of(&attr.name).is_some()

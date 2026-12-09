@@ -153,6 +153,10 @@ impl Engine {
             Property::D => self.paths.get(&node).is_some_and(|t| t.target != t.end),
             Property::Filter => self.filters.get(&node).is_some_and(|t| t.target != t.end),
             Property::ClipPath => self.clips.get(&node).is_some_and(|t| t.target != t.end),
+            Property::Transform => self
+                .transforms
+                .get(&node)
+                .is_some_and(|t| t.target != t.end),
             _ => false,
         };
         if diverged {

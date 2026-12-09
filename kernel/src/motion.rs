@@ -147,6 +147,11 @@ pub struct MotionSync {
     /// `None` for an SVG element, `url()`, or a box that is not rendered,
     /// which forgets what moved it.
     pub clips: Vec<(u64, Option<exact_motion::ClipValue>, bool)>,
+    /// Each synced node's `transform` (LLP 1055.000 D5), `none` included, and
+    /// whether the node is new to the engine (created, renewed or booted):
+    /// `None` while the node is not rendered, which cancels an active
+    /// transition (CSS Transitions 2 §3).
+    pub transforms: Vec<(u64, Option<exact_motion::TransformValue>, bool)>,
 }
 
 impl MotionSync {
@@ -222,6 +227,10 @@ impl MotionSync {
             .chain((self.clips.iter()).filter_map(|(node, clip, _)| {
                 clip.as_ref().filter(|c| !c.is_none()).map(|_| *node)
             }))
+            .chain(
+                (self.transforms.iter())
+                    .filter_map(|(node, t, _)| t.as_ref().filter(|t| !t.is_none()).map(|_| *node)),
+            )
             .collect();
         moving.sort_unstable();
         moving
@@ -323,6 +332,9 @@ impl MotionSync {
         }
         for (node, clip, new) in &self.clips {
             engine.observe_clip(*node, clip.clone(), *new);
+        }
+        for (node, transform, new) in &self.transforms {
+            engine.observe_transform(*node, transform.clone(), *new);
         }
         Ok(())
     }
@@ -981,6 +993,8 @@ impl Kernel {
                         velocity: None,
                     });
                 }
+                sync.transforms
+                    .push((motion_node(d.key), self.transform_value(&d), false));
             }
             stack.extend(d.children().into_iter().map(|c| (c, reparented)));
         }
@@ -1095,6 +1109,17 @@ impl Kernel {
         }
         let clip = node.style.rare.clip_path.motion()?;
         self.rendered(node.key.index).then_some(clip)
+    }
+
+    /// A node's `transform` as a transition or `@keyframes` move it
+    /// (LLP 1055.000 D5): its function list (`none` included) while rendered,
+    /// `None` while hidden or detached (CSS Transitions 2 §3).
+    fn transform_value(
+        &self,
+        node: &crate::kernel::NodeRef<'_>,
+    ) -> Option<exact_motion::TransformValue> {
+        self.rendered(node.key.index)
+            .then(|| node.style.transform.to_motion())
     }
 
     /// Whether `slot` renders: no `display: none` on it or an ancestor, and a
@@ -1285,6 +1310,7 @@ impl Kernel {
             let filter = filter_value(&node.style.filter);
             sync.filters.push((id, filter, new));
             sync.clips.push((id, self.clip_value(&node), new));
+            sync.transforms.push((id, self.transform_value(&node), new));
             if node.node_type.is_svg_shape() {
                 let targets = self.svg_targets(*key);
                 // A geometry row that is not a length now (a percentage)

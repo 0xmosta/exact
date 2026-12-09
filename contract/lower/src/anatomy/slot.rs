@@ -334,6 +334,7 @@ fn chain_rows(
     out: &mut Vec<LowerError>,
 ) -> Option<Vec<(String, Vec<Row>)>> {
     let chain = placement(c, out)?;
+    let transform_kfs = crate::box_transform::keyframe_names_from_decls(&file.keyframes);
     let mut in_svg = false;
     Some(
         chain
@@ -398,9 +399,12 @@ fn chain_rows(
                 for a in &combined {
                     if !svg && contract_syntax::media::base_attr(&a.name) == "transform" {
                         if a.name == "transform" {
-                            if let Some(rewritten) =
-                                crate::box_transform::rewrite_rows(&combined, a)
-                            {
+                            if let Some(rewritten) = crate::box_transform::rewrite_rows(
+                                tag,
+                                &combined,
+                                a,
+                                &transform_kfs,
+                            ) {
                                 rewritten.iter().for_each(&mut push_attr);
                                 continue;
                             }

@@ -371,6 +371,7 @@ mod tips;
 mod tool_calls;
 mod top_layer_inheritance;
 mod transform_binding;
+mod transform_motion;
 mod transient_resources;
 mod trim;
 mod typescript;

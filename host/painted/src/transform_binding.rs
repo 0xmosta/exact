@@ -117,6 +117,7 @@ impl<D: DataSource> Host<D> {
             if p.rotate != 0.
                 || p.transform.is_some()
                 || self.engine.is_active(node, Property::Rotate)
+                || self.engine.is_active(node, Property::Transform)
             {
                 return false;
             }

@@ -25,6 +25,7 @@ struct ScrollState {
     collections: HashMap<ViewId, (NodeKey, exact_runner::ListAxis, f64, Option<ViewId>)>,
     scroll_claims: HashMap<NodeKey, crate::safe_area::ScrollClaim>,
     presented: BTreeMap<ViewId, Presented>,
+    presented_transforms: BTreeMap<ViewId, Option<exact_kernel::svg::transform::BoxTransform>>,
     transformed_presented: BTreeSet<ViewId>,
     region: Option<RegionScroll>,
     display_attached: bool,
@@ -60,6 +61,7 @@ impl Default for ScrollState {
             collections: HashMap::new(),
             scroll_claims: HashMap::new(),
             presented: BTreeMap::new(),
+            presented_transforms: BTreeMap::new(),
             transformed_presented: BTreeSet::new(),
             region: None,
             display_attached: false,
@@ -400,11 +402,15 @@ fn resolve_scroll_bounds(
             return Presented::IDENTITY;
         };
         let mut shown = match state.presented.get(&id).copied() {
-            Some(mut cached) => {
-                cached.transform = Presented::box_transform(n.node_type, n.style);
-                cached
-            }
+            Some(cached) => cached,
             None => Presented::from_node(&n),
+        };
+        shown.transform = if n.node_type.is_svg_element() {
+            None
+        } else if let Some(&override_tf) = state.presented_transforms.get(&id) {
+            override_tf
+        } else {
+            Presented::box_transform(n.node_type, n.style)
         };
         shown.scroll = state.scroll_claims.get(&n.key).copied();
         shown
@@ -496,6 +502,23 @@ impl<D: DataSource> Presenter<D> {
             state
                 .transformed_presented
                 .clone_from(self.host.transformed_presented());
+            state.presented_transforms.clear();
+            let kernel = self.host.kernel();
+            for &id in self.host.transformed_presented() {
+                if let Some(n) = kernel.node(id) {
+                    if !n.node_type.is_svg_element()
+                        && self
+                            .host
+                            .engine()
+                            .presented_transform(exact_kernel::motion::motion_node(n.key))
+                            .is_some()
+                    {
+                        state
+                            .presented_transforms
+                            .insert(id, self.host.presented_box_transform(&n));
+                    }
+                }
+            }
         }
         let safe_area_gen = self.host.safe_area.generation();
         if state.safe_area_gen != safe_area_gen {

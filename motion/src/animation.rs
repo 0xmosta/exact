@@ -113,6 +113,8 @@ impl FillMode {
 pub enum ListValue {
     /// A box's `clip-path` (LLP 1003.003 D2, D4).
     Clip(crate::clip::ClipValue),
+    /// A 2D CSS `transform` list (LLP 1055.000 D5).
+    Transform(crate::transform::TransformValue),
 }
 
 impl ListValue {
@@ -120,6 +122,7 @@ impl ListValue {
     pub fn property(&self) -> Property {
         match self {
             ListValue::Clip(_) => Property::ClipPath,
+            ListValue::Transform(_) => Property::Transform,
         }
     }
 
@@ -127,6 +130,7 @@ impl ListValue {
     pub fn validate_keyframe(&self) -> Result<(), AnimationError> {
         match self {
             ListValue::Clip(c) => c.validate_keyframe(),
+            ListValue::Transform(t) => t.validate_keyframe(),
         }
     }
 
@@ -134,6 +138,7 @@ impl ListValue {
     pub fn to_css(&self) -> String {
         match self {
             ListValue::Clip(c) => c.to_css(),
+            ListValue::Transform(t) => t.to_css(),
         }
     }
 
@@ -141,6 +146,15 @@ impl ListValue {
     pub fn as_clip(&self) -> Option<&crate::clip::ClipValue> {
         match self {
             ListValue::Clip(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// The inner [`crate::transform::TransformValue`], if this is a `transform`.
+    pub fn as_transform(&self) -> Option<&crate::transform::TransformValue> {
+        match self {
+            ListValue::Transform(t) => Some(t),
+            _ => None,
         }
     }
 }
@@ -284,6 +298,8 @@ pub enum AnimationError {
     InvalidClip,
     /// A keyframe's `visibility` is not `visible`, `hidden` or `collapse`.
     InvalidVisibility,
+    /// A `transform` list in a keyframe exceeded [`crate::MAX_TRANSFORM_FUNCTIONS`].
+    TooManyTransformFunctions,
     /// An animation reached an artifact that does not link CSS animations
     /// ([`crate::link_animations`]); its plan is refused at boot (LLP 1047 D6).
     Unlinked,
@@ -348,8 +364,13 @@ impl std::fmt::Display for AnimationError {
             AnimationError::InvalidClip => f.write_str(
                 "a keyframe `clip-path` is a basic shape with nonnegative radii, or a path that begins with a move",
             ),
-            AnimationError::InvalidVisibility => f.write_str(
-                "a keyframe `visibility` is `visible`, `hidden` or `collapse`",
+            AnimationError::InvalidVisibility => {
+                f.write_str("a keyframe `visibility` is `visible`, `hidden` or `collapse`")
+            }
+            AnimationError::TooManyTransformFunctions => write!(
+                f,
+                "a keyframe `transform` holds at most {} functions",
+                crate::MAX_TRANSFORM_FUNCTIONS
             ),
             AnimationError::Unlinked => {
                 f.write_str("CSS animations are not linked into this artifact (LLP 1047 D6)")
@@ -982,6 +1003,22 @@ impl Animation {
             ListValue::as_clip,
             crate::clip::ClipValue::interpolable,
             crate::clip::ClipValue::lerp,
+        )
+    }
+
+    /// Sample 2D `transform` at local time `t` over `underlying`, or `None`
+    /// when this animation does not affect `transform` then.
+    pub fn sample_transform(
+        &self,
+        t: f64,
+        underlying: &crate::transform::TransformValue,
+    ) -> Option<crate::transform::TransformValue> {
+        self.sample_list(
+            t,
+            underlying,
+            ListValue::as_transform,
+            crate::transform::TransformValue::interpolable,
+            crate::transform::TransformValue::lerp,
         )
     }
 }

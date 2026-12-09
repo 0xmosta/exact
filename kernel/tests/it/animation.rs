@@ -802,3 +802,178 @@ fn svg_scene_respects_animated_visibility_and_child_override() {
         "explicit visibility=visible overrides hidden parent"
     );
 }
+
+/// `transform` keyframes (LLP 1055.000 D5) travel under tag 32 with a typed
+/// 2D function list, and `transition` carries `transform` under code 33:
+/// every function kind round-trips, and counts past the bound, unknown kinds,
+/// or non-finite arguments are refused at wire decode.
+#[test]
+fn transform_keyframes_and_transitions_round_trip_and_refuse_malformed() {
+    use exact_kernel::DecodeError;
+    use exact_motion::{Property, Transitions, MAX_TRANSFORM_FUNCTIONS};
+    exact_kernel::style::link_all();
+
+    let tr = Transitions::parse("transform 250ms ease-out, opacity 500ms linear").unwrap();
+    let mut w = Writer::new();
+    w.transitions(&tr);
+    let tr_bytes = w.into_vec();
+    let decoded = Reader::new(&tr_bytes).transitions().unwrap();
+    assert_eq!(decoded, tr);
+    assert!(decoded.matching(Property::Transform).is_some());
+
+    let row = |frames: &str| {
+        let rule = Keyframes::parse(frames).unwrap();
+        let mut row = Animations::parse("k 1s linear").unwrap();
+        assert!(row.resolve(|_| Some(&rule)).is_empty());
+        row
+    };
+    for transform in [
+        "none",
+        "skewX(-3deg) scaleY(1.125)",
+        "translate(10px, -20px) rotate(45deg) scale(2, 0.5) skewY(12deg) skew(5deg, -8deg)",
+        "matrix(1, 0.25, -0.5, 1.5, 12, -8)",
+    ] {
+        let row = row(&format!(
+            "from{{transform:none}}to{{transform:{transform};opacity:0.5}}"
+        ));
+        assert_eq!(through_the_wire(&row), row, "{transform}");
+    }
+    let awning = row("from{transform:none}to{transform:skewX(-3deg) scaleY(1.06)}");
+    assert_eq!(
+        through_the_wire(&awning).0[0].keyframes.css(),
+        awning.0[0].keyframes.css()
+    );
+
+    // Bytes up to tag 32 for `to{transform:none}`.
+    let prefix = {
+        let mut w = Writer::new();
+        w.animations(&row("to{transform:none}"));
+        let mut bytes = w.into_vec();
+        assert_eq!(bytes.pop(), Some(0), "len 0, `none`");
+        assert_eq!(bytes.last(), Some(&32), "tag 32, `transform`");
+        bytes
+    };
+    let read = |payload: &[u8]| Reader::new(&[&prefix[..], payload].concat()).animations();
+    assert!(read(&[0]).is_ok());
+    let f32s = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let refused = [
+        (
+            vec![(MAX_TRANSFORM_FUNCTIONS + 1) as u8],
+            "count past bound",
+        ),
+        (vec![1, 7], "unknown function kind 7"),
+        (
+            [&[1, 3][..], &f32s(&[f32::NAN])].concat(),
+            "non-finite rotate arg",
+        ),
+        (
+            [&[1, 4][..], &f32s(&[f32::INFINITY])].concat(),
+            "infinite skewX arg",
+        ),
+        (
+            [&[1, 0][..], &f32s(&[1., 0., 0., 1., f32::NEG_INFINITY, 0.])].concat(),
+            "infinite matrix arg",
+        ),
+    ];
+    for (payload, why) in refused {
+        assert_eq!(read(&payload), Err(DecodeError::BadAnimation), "{why}");
+    }
+}
+
+/// `Kernel::motion_sync` drives `transform` transitions, cancels them when an
+/// ancestor hides the node, and updates stacking via `paint_order`.
+#[test]
+fn transform_motion_sync_transitions_and_cancels_on_hide() {
+    use exact_kernel::motion::motion_node;
+    use exact_motion::{Engine, Property, TransformFn, TransformValue};
+    exact_kernel::style::link_all();
+
+    let mut k = Kernel::with_monospace();
+    let mut e = Engine::new();
+    let mut p_init = StyleProps::default();
+    p_init
+        .set_dynamic(
+            StyleId::Transition,
+            &StyleValue::Text("transform 1s linear".into()),
+        )
+        .unwrap();
+    let r1 = k
+        .apply(
+            0,
+            1,
+            &[
+                Op::CreateView {
+                    id: 1,
+                    node_type: NodeType::View,
+                },
+                Op::CreateView {
+                    id: 2,
+                    node_type: NodeType::View,
+                },
+                Op::AttachRoot { id: 1 },
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![2],
+                },
+                Op::SetStyle {
+                    id: 2,
+                    patch: Box::new(p_init),
+                },
+            ],
+        )
+        .unwrap();
+    k.motion_sync(&r1).apply(&mut e).unwrap();
+    let node = motion_node(k.node(2).unwrap().key);
+    assert!(
+        exact_kernel::paint_order::own(k.arena(), k.node(2).unwrap().key.index).stacks,
+        "transition: transform stacks at rest (LLP 1083.000 D3)"
+    );
+
+    // Move `transform` from `none` to `skewX(-4deg) scaleY(1.25)`.
+    let mut p_move = StyleProps::default();
+    p_move
+        .set_dynamic(
+            StyleId::Transform,
+            &StyleValue::Text("skewX(-4deg) scaleY(1.25)".into()),
+        )
+        .unwrap();
+    let r2 = k
+        .apply(
+            0,
+            2,
+            &[Op::SetStyle {
+                id: 2,
+                patch: Box::new(p_move),
+            }],
+        )
+        .unwrap();
+    k.motion_sync(&r2).apply(&mut e).unwrap();
+    assert!(e.is_active(node, Property::Transform));
+    e.advance(0.5).unwrap();
+    let _ = e.frame();
+    assert_eq!(
+        e.presented_transform(node),
+        Some(TransformValue(vec![
+            TransformFn::SkewX(-2.0),
+            TransformFn::Scale(1.0, 1.125),
+        ]))
+    );
+
+    // Hiding the parent cancels the active transform transition.
+    let mut hide = StyleProps::default();
+    hide.set_dynamic(StyleId::Display, &StyleValue::Text("none".into()))
+        .unwrap();
+    let r3 = k
+        .apply(
+            0,
+            3,
+            &[Op::SetStyle {
+                id: 1,
+                patch: Box::new(hide),
+            }],
+        )
+        .unwrap();
+    k.motion_sync(&r3).apply(&mut e).unwrap();
+    assert!(!e.is_active(node, Property::Transform));
+    assert_eq!(e.presented_transform(node), None);
+}

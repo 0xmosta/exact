@@ -39,6 +39,14 @@ pub(super) fn playable(
     let turns = props
         .iter()
         .any(|p| matches!(p, Property::Translate | Property::Scale | Property::Rotate));
+    let node_id = exact_kernel::motion::motion_node(n.key);
+    if props.contains(&Property::Transform)
+        || (turns
+            && (engine.is_active(node_id, Property::Transform)
+                || engine.presented_transform(node_id).is_some()))
+    {
+        return false;
+    }
     if (!svg || turns) && exact_kernel::motion::rotation_needs_sampling(s)
         || !svg && s.translate_z != 0.0
     {
@@ -80,7 +88,7 @@ pub(super) fn playable(
                     .value(node, Property::Scale)
                     .is_some_and(|v| v.x != v.y));
     if spins
-        && match ancestor_shape(kernel, n) {
+        && match ancestor_shape(kernel, engine, n) {
             Shape::Upright => false,
             Shape::Turned => stretches,
             Shape::Other => true,
@@ -175,33 +183,58 @@ fn shape(style: &exact_kernel::StyleProps) -> Shape {
     list.map_or(shape(own), |list| shape(own).max(shape(list)))
 }
 
-fn ancestor_shape(kernel: &exact_kernel::Kernel, n: &exact_kernel::NodeRef<'_>) -> Shape {
+fn ancestor_shape(
+    kernel: &exact_kernel::Kernel,
+    engine: &exact_motion::Engine,
+    n: &exact_kernel::NodeRef<'_>,
+) -> Shape {
     ancestors(kernel, n)
         .filter(|a| !a.node_type.is_svg_element())
-        .map(|a| shape(a.style))
+        .map(|a| {
+            let aid = node_u64(a.key);
+            if engine.is_active(aid, Property::Transform)
+                || engine.presented_transform(aid).is_some()
+            {
+                Shape::Other
+            } else {
+                shape(a.style)
+            }
+        })
         .max()
         .unwrap_or(Shape::Upright)
 }
 
-/// Active `rotate` or `scale` transitions on `n` that keep a held `translate`
-/// play off the reader under a non-upright ancestor until they finish.
+/// Active `rotate`, `scale`, or `transform` transitions on `n` (or an ancestor
+/// `transform` transition) that keep a held `translate` play off the reader
+/// until they finish.
 pub(super) fn awaited_transform<'k>(
     kernel: &'k exact_kernel::Kernel,
     engine: &'k exact_motion::Engine,
     n: &exact_kernel::NodeRef<'k>,
 ) -> impl Iterator<Item = (u64, Property)> + 'k {
     let own = node_u64(n.key);
-    let shape = ancestor_shape(kernel, n);
+    let shape = ancestor_shape(kernel, engine, n);
     let watch_rotate =
         shape == Shape::Other && engine.transition_ends(own, Property::Rotate).is_some();
     let watch_scale =
         shape != Shape::Upright && engine.transition_ends(own, Property::Scale).is_some();
-    [
+    let watch_own_tf = engine.transition_ends(own, Property::Transform).is_some();
+    let own_watches = [
         watch_rotate.then_some((own, Property::Rotate)),
         watch_scale.then_some((own, Property::Scale)),
+        watch_own_tf.then_some((own, Property::Transform)),
     ]
     .into_iter()
-    .flatten()
+    .flatten();
+    let around_tf = ancestors(kernel, n)
+        .filter(|a| !a.node_type.is_svg_element())
+        .filter_map(move |a| {
+            let aid = node_u64(a.key);
+            engine
+                .transition_ends(aid, Property::Transform)
+                .map(|_| (aid, Property::Transform))
+        });
+    own_watches.chain(around_tf)
 }
 
 /// Whether a box around `n` draws it where the Canvas recorder opens no

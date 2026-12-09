@@ -352,6 +352,7 @@ impl Read {
     ) -> Read {
         let constants = typing.constants(&file.fns);
         let keyframes = crate::keyframes::scan_keyframes(file, &constants, motion_tokens);
+        let transform_kfs = crate::box_transform::keyframe_names_from_summaries(&keyframes);
         let kf_lookup = |name: &str| keyframes.get(name).cloned();
         let whole_literals = super::WholeLiterals::collect_file(file);
         let mut literals: Vec<(String, Span, bool)> = Vec::new();
@@ -503,7 +504,8 @@ impl Read {
                     let combined = class_own
                         .iter()
                         .chain(own.iter().filter(|r| r.name != "class"));
-                    if let Some((pos, mode)) = crate::box_transform::find_in(tag, in_svg, combined)
+                    if let Some((pos, mode)) =
+                        crate::box_transform::find_in(tag, in_svg, combined, &transform_kfs)
                     {
                         let chosen = if pos < class_own.len() {
                             class_box_transform = Some((pos, mode));

@@ -70,6 +70,51 @@ final class AgentHeldMotionTests: XCTestCase {
         try assertTile([237, 230, 255], "with no motion")
     }
 
+    /// An animated 2D `transform` (`skewX` + `scaleY`) is sampled per frame on
+    /// the agent's held clock: `layout`, `sample`, and native hit testing all
+    /// agree with the sheared parallelogram at t = 0, midpoint, and rest (`none`).
+    @MainActor
+    func testAnimatedBoxTransformSamplesMatrixHitsAndAgentLayout() throws {
+        try showMotion()
+        let slant = try view("slant")
+        let parent = try XCTUnwrap(slant.superview)
+        // t = 0: skewX(20deg) scaleY(1.2) about (0, 0) on 100x60 at (200, 280).
+        let b0 = try box("slant")
+        XCTAssertEqual(b0.height, 72.0, accuracy: 0.5, "scaleY(1.2) at t = 0")
+        XCTAssertEqual(b0.width, 100.0 + 72.0 * tan(20.0 * .pi / 180.0), accuracy: 0.8, "skewX(20deg) width at t = 0")
+
+        // t = 210ms (midpoint): skewX(10deg) scaleY(1.1) -> height 66, shear shift at dy=60 is 60*tan(10deg) ~= 10.58.
+        try clock(210)
+        let bMid = try box("slant")
+        XCTAssertEqual(bMid.height, 66.0, accuracy: 0.5, "scaleY(1.1) at midpoint")
+        XCTAssertEqual(bMid.width, 100.0 + 66.0 * tan(10.0 * .pi / 180.0), accuracy: 0.8, "skewX(10deg) width at midpoint")
+        try assertPixel(at: CGPoint(x: 306, y: 340), [37, 99, 235], "inside sheared overhang at midpoint")
+        try assertPixel(at: CGPoint(x: 204, y: 340), [255, 255, 255], "outside left slanted edge at midpoint")
+        #if os(iOS)
+        XCTAssertTrue(parent.hitTest(CGPoint(x: 306, y: 340), with: nil) === slant, "iOS hits sheared overhang")
+        XCTAssertFalse(parent.hitTest(CGPoint(x: 204, y: 340), with: nil) === slant, "iOS misses outside left slanted edge")
+        #else
+        let hitAt: (CGFloat, CGFloat) -> NSView? = { x, y in
+            parent.hitTest(parent.superview!.convert(NSPoint(x: x, y: y), from: parent))
+        }
+        XCTAssertTrue(hitAt(306, 340) === slant, "macOS hits sheared overhang")
+        XCTAssertFalse(hitAt(204, 340) === slant, "macOS misses outside left slanted edge")
+        #endif
+
+        // t = 700ms (ended at `none`): upright 100x60 at (200, 280).
+        try clock(700)
+        let bEnd = try box("slant")
+        XCTAssertEqual(bEnd.width, 100.0, accuracy: 0.5, "upright width at rest")
+        XCTAssertEqual(bEnd.height, 60.0, accuracy: 0.5, "upright height at rest")
+        #if os(iOS)
+        XCTAssertFalse(parent.hitTest(CGPoint(x: 306, y: 335), with: nil) === slant, "iOS misses former overhang at rest")
+        XCTAssertTrue(parent.hitTest(CGPoint(x: 204, y: 335), with: nil) === slant, "iOS hits upright left edge at rest")
+        #else
+        XCTAssertFalse(hitAt(306, 335) === slant, "macOS misses former overhang at rest")
+        XCTAssertTrue(hitAt(204, 335) === slant, "macOS hits upright left edge at rest")
+        #endif
+    }
+
     /// A platform view's own paused animation is not Contract motion: a read writes no model of its layer, which
     /// would tell its observers of a value it never had.
     @MainActor

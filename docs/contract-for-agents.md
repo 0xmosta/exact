@@ -10085,17 +10085,22 @@ A box also takes CSS `transform` as a 2D function list (at most 32 of `matrix`,
 and angles, comma-separated arguments, no percentage in `translate`, no 3D functions,
 no three-argument `rotate`). It composes after the box's individual `translate`,
 `rotate` and `scale` rows about `transform-origin`: `T(origin) · translate · rotate ·
-scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). At rest it
-draws on the web, iOS, tvOS, macOS, Linux, Windows and Android (on macOS an `iframe`, and
-a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw
-upright; on Android a text field draws and takes touches with its box, but its selection
-handles, magnifier and accessibility bounds stay at the box's upright corner). Animating
-`transform` in `keyframes` or `transition` is not built yet; use `translate`, `rotate` and
-`scale` for animated transforms.
+scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). It draws and
+animates in `keyframes`, `transition`, and `animation-timeline` on the web, iOS, tvOS,
+macOS, Linux, Windows and Android (on macOS an `iframe`, and a glass in a `glassGroup`,
+keep the list's translation, rotation and scale and draw upright; on Android a text field
+draws and takes touches with its box, but its selection handles, magnifier and
+accessibility bounds stay at the box's upright corner). In `keyframes` and `transition`,
+matching primitives interpolate linearly (keeping `skewX`, `skewY` and `skew` distinct),
+`none` and shorter prefixes pad with identity functions when no `matrix()` remains,
+mismatched suffixes decompose via 2D matrix decomposition, and a singular mismatched
+suffix flips discretely at 50% in `keyframes` and starts no transition in `transition`
+(CSS Transforms 1 §10, 2 §8). Route-picture `::view-transition-*` parts still take only
+`opacity`, `translate`, `scale` and `rotate`.
 
-Transitions animate translate/scale/rotate/opacity, `visibility` (a change to `visible`
-flips at the start, a change to `hidden` at the end, gating painting, hit testing and
-accessibility on every host; `hidden` ↔ `collapse` snaps), box paint (color,
+Transitions animate translate/scale/rotate/transform/opacity, `visibility` (a change to
+`visible` flips at the start, a change to `hidden` at the end, gating painting, hit
+testing and accessibility on every host; `hidden` ↔ `collapse` snaps), box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry
 and pixel heights. `@keyframes` also animates `visibility`. On Apple, numeric `height` transitions work with either
 `box-sizing`, without `interpolate-size="allow-keywords"`. An `auto` endpoint

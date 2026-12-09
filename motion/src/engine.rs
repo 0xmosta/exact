@@ -347,6 +347,11 @@ pub struct Engine {
     // `Property::ClipPath` slot, and `@keyframes` read the clip as their
     // missing ends (D4).
     clips: BTreeMap<u64, path::Track<crate::clip::ClipValue>>,
+    // Each node's 2D CSS `transform` other than a settled `none`, and its
+    // transition's ends (LLP 1055.000 D5); the progress is the node's
+    // `Property::Transform` slot, and `@keyframes` read the list as their
+    // missing ends.
+    transforms: BTreeMap<u64, path::Track<crate::transform::TransformValue>>,
     // While true, running transitions present their targets without moving the
     // clock or retiring curves, for a picture or check at rest (LLP 1116.003 D8).
     picture_hold: bool,
@@ -508,6 +513,7 @@ impl Engine {
             && !self.paths.contains_key(&node)
             && !self.filters.contains_key(&node)
             && !self.clips.contains_key(&node)
+            && !self.transforms.contains_key(&node)
             && !self.timelines.names(node)
             && !self.clocks.names(node)
             && none(&self.running)
@@ -529,6 +535,7 @@ impl Engine {
         self.paths.remove(&node);
         self.filters.remove(&node);
         self.clips.remove(&node);
+        self.transforms.remove(&node);
         // A forgotten node's lists present no row ([`Engine::frame`])
         for p in Property::LIST {
             self.dirty.remove(&(node, p));
@@ -570,6 +577,9 @@ impl Engine {
         }
         if property == Property::ClipPath {
             self.clips.remove(&node);
+        }
+        if property == Property::Transform {
+            self.transforms.remove(&node);
         }
         self.dirty.remove(&(node, property));
         self.running.remove(&(node, property));

@@ -777,7 +777,7 @@ impl<D: DataSource> Presenter<D> {
                 node.layout_position(),
                 PositionType::Absolute | PositionType::Fixed
             )
-            || !node.style.transform.0.is_empty()
+            || self.host.presented(id).transform.is_some()
             || self.is_pinned(id)
         {
             return None;

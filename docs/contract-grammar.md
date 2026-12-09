@@ -166,7 +166,11 @@ and the later value wins. Where they differ, the animation ends on the last
 block at 100%, as in Chrome. Lowering checks whether keyframe properties
 are animatable and constant-call values can be evaluated at compilation. A
 keyframe takes every property `transition` names but `height`, `d` and
-`filter` (`lower-keyframe-property`). Keyframes that move `clip-path` play on
+`filter` (`lower-keyframe-property`); `transform` takes CSS's 2D box grammar
+(at most 32 functions, no 3D functions, no percentages in `translate`, and no
+SVG three-argument `rotate`), plays on boxes and `animation-timeline`, and is
+refused on a route's `::view-transition-*` part (`lower-route-part`). Keyframes
+that move `clip-path` play on
 a box; an SVG element (`lower-animation-target`), a route's
 `::view-transition-*` part (`lower-route-part`) and an `animation-timeline`
 (`lower-timeline-row`) refuse them. An SVG element and an

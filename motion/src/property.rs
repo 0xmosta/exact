@@ -41,8 +41,10 @@
 //! [`Value`]: the engine's `d` slot holds a transition's progress, 0 to 1,
 //! and the paths at its two ends live beside it ([`crate::path`]).
 //! `filter` is the same (LLP 1003.002): its slot holds a progress, and the
-//! two lists at its ends are [`crate::filter::FilterValue`]s. So is a box's
-//! `clip-path` (LLP 1003.003), whose values are [`crate::clip::ClipValue`]s.
+//! two lists at its ends are [`crate::filter::FilterValue`]s. So are a box's
+//! `clip-path` (LLP 1003.003), whose values are [`crate::clip::ClipValue`]s,
+//! and 2D CSS `transform` (LLP 1055.000 D5), whose values are
+//! [`crate::transform::TransformValue`]s.
 //! A keyframe carries such a value beside its [`Value`]s
 //! ([`crate::animation::Keyframe::lists`]).
 //!
@@ -131,6 +133,11 @@ pub enum Property {
     /// next; the clips are [`crate::clip::ClipValue`]s the engine keeps beside it,
     /// and keyframes carry them in [`crate::animation::Keyframe::lists`].
     ClipPath = 31,
+    /// CSS 2D `transform` function list (LLP 1055.000 D5). Its slot's value is
+    /// a running transition's progress from one list to the next; the lists are
+    /// [`crate::transform::TransformValue`]s the engine keeps beside it, and
+    /// keyframes carry them in [`crate::animation::Keyframe::lists`].
+    Transform = 32,
 }
 
 /// One row of [`SPECS`].
@@ -234,6 +241,7 @@ const SPECS: [Spec; Property::SLOTS] = [
     list(Property::D, "d", false),
     list(Property::Filter, "filter", false),
     list(Property::ClipPath, "clip-path", true),
+    list(Property::Transform, "transform", true),
 ];
 
 const _: () = {
@@ -303,12 +311,17 @@ impl Property {
 
     /// How many properties the engine has slots for: [`Property::ALL`], then
     /// [`Property::Layout`], then [`Property::LIST`].
-    pub const SLOTS: usize = Property::COUNT + 4;
+    pub const SLOTS: usize = Property::COUNT + 5;
 
     /// The properties whose values live beside a slot that holds a progress:
-    /// a path's `d` (LLP 1055.000 D15), `filter` (LLP 1003.002) and a box's
-    /// `clip-path` (LLP 1003.003).
-    pub const LIST: [Property; 3] = [Property::D, Property::Filter, Property::ClipPath];
+    /// a path's `d` (LLP 1055.000 D15), `filter` (LLP 1003.002), a box's
+    /// `clip-path` (LLP 1003.003), and 2D `transform` (LLP 1055.000 D5).
+    pub const LIST: [Property; 4] = [
+        Property::D,
+        Property::Filter,
+        Property::ClipPath,
+        Property::Transform,
+    ];
 
     /// The paint properties: repainted, never laid out. A native host's
     /// paint pass owns them (LLP 1062 D2): CSS's box colours and

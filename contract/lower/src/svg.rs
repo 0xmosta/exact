@@ -413,7 +413,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, clip-path, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function (LLP 1055.000 D6, D15; LLP 1062 D9; LLP 1019 §13 D10; LLP 1003.003 D4)",
+                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, transform, clip-path, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function (LLP 1055.000 D5, D6, D15; LLP 1062 D9; LLP 1019 §13 D10; LLP 1003.003 D4)",
                                 a.name
                             ),
                             span: a.span,
@@ -465,6 +465,26 @@ impl Lowerer<'_> {
                             });
                             continue;
                         }
+                    };
+                    let value = if a.name == "transform" {
+                        match crate::box_transform::validate_literal(&value) {
+                            Ok(normalized) => normalized.unwrap_or(value),
+                            Err(clause) => {
+                                ok = false;
+                                errors.push(LowerError {
+                                    id: "lower-keyframes",
+                                    message: format!(
+                                        "`transform=\"{value}\"` in `keyframes {}`: {}; here {clause}",
+                                        decl.name,
+                                        crate::vocab::BOX_TRANSFORM_REFUSAL
+                                    ),
+                                    span: a.span,
+                                });
+                                continue;
+                            }
+                        }
+                    } else {
+                        value
                     };
                     let hint = crate::style_names::renamed_token(&value, rows)
                         .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))

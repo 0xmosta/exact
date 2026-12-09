@@ -18,6 +18,7 @@ mod played;
 mod presence;
 mod schedule;
 mod spring;
+mod transform;
 mod transform_hold;
 mod uikit;
 mod visibility;

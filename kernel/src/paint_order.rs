@@ -170,7 +170,14 @@ fn stacking_property(p: exact_motion::Property) -> bool {
     use exact_motion::Property as P;
     matches!(
         p,
-        P::Translate | P::Scale | P::Rotate | P::Opacity | P::Layout | P::Filter | P::ClipPath
+        P::Translate
+            | P::Scale
+            | P::Rotate
+            | P::Transform
+            | P::Opacity
+            | P::Layout
+            | P::Filter
+            | P::ClipPath
     )
 }
 

@@ -460,7 +460,10 @@ impl<D: DataSource> Host<D> {
                 continue;
             };
             if Property::PAINT.contains(&p.property)
-                || matches!(p.property, Property::Filter | Property::ClipPath)
+                || matches!(
+                    p.property,
+                    Property::Filter | Property::ClipPath | Property::Transform
+                )
             {
                 // @ref LLP 1055.000 D6 — an `svg`'s scene shows its colours;
                 // a box's are its style, re-sent with the presented values,

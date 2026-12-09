@@ -705,14 +705,16 @@ impl<D: DataSource> Host<D> {
         }
         let env = self.runner.kernel().env_of(id);
         let held_vis = self.initial_shown_visibility(&node);
-        let (style, _skipped) = match (hold_press, held_vis) {
-            (Some(pt), _) => style::style_json_holding_press(&node, &env, pt),
-            (None, Some(v)) => {
+        let held_tf = self.engine.presented_transform(motion_node(node.key));
+        let (style, _skipped) = match hold_press {
+            Some(pt) => style::style_json_holding_press(&node, &env, pt),
+            None if held_vis.is_some() || held_tf.is_some() => {
                 let mut shown = style::Shown::default();
-                shown.visibility = Some(v);
+                shown.visibility = held_vis;
+                shown.transform = held_tf;
                 style::style_json_presented(&node, &env, &shown)
             }
-            (None, None) => style::style_json_for(&node, &env),
+            None => style::style_json_for(&node, &env),
         };
         if held_vis.is_some() {
             self.paint.visibilities.insert(id);

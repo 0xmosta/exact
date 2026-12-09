@@ -96,6 +96,7 @@ impl<D: DataSource> Host<D> {
             .engine
             .presented_visibility(node)
             .map(|x| exact_kernel::motion::visibility_from_value(exact_motion::Value::scalar(x)));
+        shown.transform = self.engine.presented_transform(node);
         shown
     }
 
@@ -489,3 +490,7 @@ mod tests {
         assert_eq!(run("after").unwrap()["props"]["inlineEdges"], "4 0");
     }
 }
+
+#[cfg(test)]
+#[path = "transform_motion_tests.rs"]
+mod transform_motion_tests;

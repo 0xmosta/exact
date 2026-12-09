@@ -819,12 +819,11 @@ impl<D: DataSource> Host<D> {
             return Presented::IDENTITY;
         };
         let mut shown = match self.presented.get(&id).copied() {
-            Some(mut cached) => {
-                cached.transform = Presented::box_transform(node.node_type, node.style);
-                cached
-            }
+            Some(cached) => cached,
             None => Presented::from_node(&node),
         };
+        shown.transform = self.presented_box_transform(&node);
+        shown.svg_transform = self.presented_svg_transform(&node);
         // The node's own appearance, if it has one: a `color-scheme` it sets
         // (LLP 1034 §8), else a report for its view (LLP 1062 D4). The
         // painter carries it to the subtree, and the session's to the rest.

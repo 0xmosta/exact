@@ -35,8 +35,8 @@ mod flow_tests;
 mod kept;
 #[cfg(test)]
 mod negative_rows;
-use kept::kept_geometry;
 pub use kept::Shown;
+use kept::{clip_json, kept_geometry};
 
 /// `thickness` with a percentage resolved to points against `font_size`, the
 /// decorating box's own (CSS Text Decoration 4 §2.4); any other unchanged.
@@ -1044,9 +1044,12 @@ pub fn restyle_presented(last: &str, env: &Env, shown: &Shown, own: bool) -> Str
     let taken: Vec<_> = over.iter().map(|e| key(e)).collect();
     // A colour the motion now paints is no longer the system colour it was
     // (LLP 1077 D13): its row leaves `system_colors`, the others stay.
+    let drop_transform = shown.transform.is_some();
     let kept = entries(if last.is_empty() { "{}" } else { last })
         .into_iter()
-        .filter(|e| !taken.contains(&key(e)))
+        .filter(|e| {
+            !taken.contains(&key(e)) && !(drop_transform && e.starts_with("\"transform\":"))
+        })
         .filter_map(|e| {
             match e
                 .strip_prefix("\"system_colors\":{")
@@ -1064,6 +1067,9 @@ pub fn restyle_presented(last: &str, env: &Env, shown: &Shown, own: bool) -> Str
         });
     let over = over.into_iter().map(str::to_string);
     let mut rows: Vec<String> = kept.chain(over).collect();
+    if let Some(t) = shown.transform.as_ref().filter(|t| !t.is_none()) {
+        rows.push(format!("\"transform\":{}", kept::transform_matrix_json(t)));
+    }
     if own && shown.get(Property::Color).is_some() {
         match rows.iter_mut().find(|e| e.starts_with("\"written\":[")) {
             Some(w) if !w.contains("\"text_color\"") => {
@@ -1232,9 +1238,12 @@ fn style_json_shown(
         .union(computed.written.minus(*UNWRITTEN_SENTINELS));
     // An SVG child element's `transform` belongs to its SVG scene (LLP 1055 D4),
     // while an outer `svg` viewport transforms its box like any other element.
-    if node.node_type.is_svg_element() {
+    // When `shown.transform` overrides the box's transform, suppress the static row.
+    if node.node_type.is_svg_element() || shown.transform.is_some() {
         computed.mask.clear(StyleId::Transform);
-        computed.written.clear(StyleId::Transform);
+        if node.node_type.is_svg_element() {
+            computed.written.clear(StyleId::Transform);
+        }
     }
     computed.mask.set(StyleId::TextColor);
     // `normal` is the surrounding scheme, which a view has when it is sent
@@ -1399,6 +1408,15 @@ fn style_json_shown(
             }
         }
     }
+    if !node.node_type.is_svg_element() {
+        if let Some(t) = shown.transform.as_ref().filter(|t| !t.is_none()) {
+            if !first {
+                json.push(',');
+            }
+            json.push_str("\"transform\":");
+            json.push_str(&kept::transform_matrix_json(t));
+        }
+    }
     json.push('}');
     (json, skipped)
 }
@@ -1441,35 +1459,4 @@ pub fn num(n: f32) -> String {
     let mut s = String::new();
     push_num(&mut s, n);
     s
-}
-
-/// A clip path as the host reads it (`ClipGeometry`): a basic shape's name and
-/// its length pairs [px, percent], which the host resolves at the box's size,
-/// or a path's absolute commands; with its fill rule.
-fn clip_json(p: &exact_kernel::clip::ClipPath, out: &mut String) {
-    let rule = match p.rule() {
-        exact_kernel::FillRule::Evenodd => "evenodd",
-        exact_kernel::FillRule::Nonzero => "nonzero",
-    };
-    if let Some((shape, values)) = p.shape_data() {
-        let values = values.iter().map(|n| num(*n)).collect::<Vec<_>>().join(",");
-        let _ = write!(
-            out,
-            "{{\"shape\":\"{shape}\",\"values\":[{values}],\"rule\":\"{rule}\"}}"
-        );
-        return;
-    }
-    let commands: Vec<_> = p
-        .commands()
-        .iter()
-        .map(|(command, values)| {
-            let values = values.iter().map(|n| num(*n)).collect::<Vec<_>>().join(",");
-            format!("[\"{command}\",[{values}]]")
-        })
-        .collect();
-    let _ = write!(
-        out,
-        "{{\"rule\":\"{rule}\",\"commands\":[{}]}}",
-        commands.join(",")
-    );
 }

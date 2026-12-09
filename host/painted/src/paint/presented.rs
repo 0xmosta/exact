@@ -36,6 +36,9 @@ pub struct Presented {
     /// The box's CSS `transform` row matrix and carried factor singularity
     /// (CSS Transforms 1 §6, 2 §6.1; LLP 1055.000 D5); `None` when unset.
     pub transform: Option<exact_kernel::svg::transform::BoxTransform>,
+    /// An SVG element's presented 2D `transform` matrix while a transition or
+    /// `@keyframes` move it (`[0.0; 6]` when singular); `None` paints the row.
+    pub svg_transform: Option<[f32; 6]>,
     /// Zero to one.
     pub opacity: f32,
     /// Presented `visibility` while a transition or animation owns it; `None` uses the committed row.
@@ -78,6 +81,7 @@ impl Presented {
         rotate: 0.0,
         rotate_axis: exact_kernel::style::space::RotateAxis([0.0, 0.0, 1.0]),
         transform: None,
+        svg_transform: None,
         opacity: 1.0,
         visibility: None,
         svg: [None; 8],
@@ -146,6 +150,7 @@ impl Presented {
             rotate,
             rotate_axis,
             transform: Self::box_transform(node_type, s),
+            svg_transform: None,
             opacity: s.opacity,
             visibility: None,
             svg: [None; 8],

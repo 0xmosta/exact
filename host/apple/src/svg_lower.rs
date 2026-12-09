@@ -533,6 +533,7 @@ pub(crate) fn eligibility(
                 _ => false,
             };
         let sampled = if paired
+            || props.contains(&Property::Transform)
             || (props.contains(&Property::Rotate) && exact_kernel::motion::rotation_needs_sampling(n.style))
             || instant
             // Core Animation plays each animation over the model value: an
@@ -562,7 +563,7 @@ pub(crate) fn eligibility(
         {
             true
         } else if boxed && !svg {
-            !box_eligible(kernel, &n, &props, interactive)
+            !box_eligible(kernel, engine, &n, &props, interactive)
         } else if n.node_type.is_svg_shape()
             && (served(exact_kernel::StyleId::Fill) || served(exact_kernel::StyleId::Stroke))
         {
@@ -772,7 +773,7 @@ fn playable(
     match p {
         Property::Opacity => !in_glass_group(kernel, &n) && !in_header(kernel, &n),
         Property::Translate | Property::Scale | Property::Rotate => {
-            box_eligible(kernel, &n, &[p], interactive)
+            box_eligible(kernel, engine, &n, &[p], interactive)
                 && (p != Property::Rotate
                     || engine
                         .transition_ends(key, p)
@@ -1128,7 +1129,7 @@ pub(crate) fn resample(
             || (svg && in_picture(kernel, engine, &n, live))
             || (props.contains(&Property::Opacity)
                 && (in_glass_group(kernel, &n) || in_header(kernel, &n)))
-            || (!svg && !box_eligible(kernel, &n, &props, interactive))
+            || (!svg && !box_eligible(kernel, engine, &n, &props, interactive))
         {
             engine.set_node_sampled(node, true);
             switched.push(n.id);
@@ -1224,6 +1225,7 @@ fn in_picture(kernel: &Kernel, engine: &Engine, n: &exact_kernel::NodeRef<'_>, l
 /// colour as CSS does (see [`eligibility`]).
 fn box_eligible(
     kernel: &Kernel,
+    engine: &Engine,
     n: &exact_kernel::NodeRef<'_>,
     props: &[Property],
     interactive: &dyn Fn(exact_kernel::ViewId) -> bool,
@@ -1236,12 +1238,15 @@ fn box_eligible(
     if turns && cfg!(target_os = "macos") && !s.backdrop_filter.is_none() {
         return false;
     }
+    let key = exact_kernel::motion::motion_node(n.key);
     // Core Animation's key paths compose translate, rotate and scale and
     // nothing after: a `transform` list's matrix (LLP 1055.000 D5) and the
     // content-box anchor its `transform-box` can give are lost.
     if turns
         && (exact_kernel::motion::rotation_needs_sampling(s)
             || !s.transform.0.is_empty()
+            || engine.is_active(key, Property::Transform)
+            || engine.presented_transform(key).is_some()
             || n.layout_position() == exact_kernel::PositionType::Sticky
             || !s.transform_origin.centred()
             || !s.rare.layout_transition.0.is_empty()

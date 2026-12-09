@@ -648,6 +648,15 @@ impl exact_kernel::svg::scene::Present for Sampled<'_> {
     fn filter(&self, key: NodeKey) -> Option<exact_motion::FilterValue> {
         self.0.presented_filter(motion_node(key))
     }
+    fn transform(&self, key: NodeKey) -> Option<[f32; 6]> {
+        self.0.presented_transform(motion_node(key)).map(|t| {
+            if t.is_singular() {
+                [0.0; 6]
+            } else {
+                t.matrix_f32()
+            }
+        })
+    }
 }
 
 /// How an item is written: as itself, or as a piece of a marked shape

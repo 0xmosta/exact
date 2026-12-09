@@ -832,7 +832,7 @@ fn length(value: &str) -> Option<f64> {
     exact_num::parse_f64(n.trim()).ok()
 }
 
-/// Parse one list-valued keyframe declaration (`clip-path`).
+/// Parse one list-valued keyframe declaration (`clip-path`, `transform`).
 fn keyframe_list(property: Property, value: &str) -> Result<ListValue, ParseError> {
     let bad = || {
         ParseError::BadValue(format!(
@@ -843,6 +843,9 @@ fn keyframe_list(property: Property, value: &str) -> Result<ListValue, ParseErro
     match property {
         Property::ClipPath => crate::clip::ClipValue::parse(value)
             .map(ListValue::Clip)
+            .ok_or_else(bad),
+        Property::Transform => crate::transform::TransformValue::parse(value)
+            .map(ListValue::Transform)
             .ok_or_else(bad),
         _ => Err(bad()),
     }

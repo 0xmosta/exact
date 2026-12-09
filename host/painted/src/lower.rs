@@ -1470,7 +1470,12 @@ fn has_active_transform_motion(
     played.get(&node).is_some_and(|t| {
         t.iter()
             .any(|(p, _)| matches!(p, Property::Translate | Property::Scale | Property::Rotate))
-    }) || [Property::Translate, Property::Scale, Property::Rotate]
-        .into_iter()
-        .any(|p| engine.is_active(node, p))
+    }) || [
+        Property::Translate,
+        Property::Scale,
+        Property::Rotate,
+        Property::Transform,
+    ]
+    .into_iter()
+    .any(|p| engine.is_active(node, p))
 }

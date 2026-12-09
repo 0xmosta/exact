@@ -5,8 +5,9 @@ use exact_kernel::{BoxSizing, NodeRef, NodeType, PropId, StyleId, StyleMask};
 use exact_motion::Property;
 
 /// Presented paint over the rows while it moves (LLP 1055.000 D6, LLP
-/// 1062): one slot per [`Property::PAINT`], and the `filter`, `clip-path`, or
-/// `visibility` a transition or animation moves; `None` shows the row.
+/// 1062): one slot per [`Property::PAINT`], and the `filter`, `clip-path`,
+/// `visibility`, or 2D `transform` a transition or animation moves; `None`
+/// shows the row.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     paint: [Option<exact_motion::Value>; Property::PAINT.len()],
@@ -16,6 +17,8 @@ pub struct Shown {
     pub clip: Option<exact_kernel::clip::ClipPath>,
     /// The presented `visibility` while a transition or animation owns it.
     pub visibility: Option<exact_kernel::Visibility>,
+    /// The presented 2D `transform` the engine samples (LLP 1055.000 D5).
+    pub transform: Option<exact_motion::TransformValue>,
 }
 
 impl Shown {
@@ -31,6 +34,7 @@ impl Shown {
             || self.filter.is_some()
             || self.clip.is_some()
             || self.visibility.is_some()
+            || self.transform.is_some()
     }
 
     /// Set one paint property's presented value.
@@ -100,4 +104,66 @@ pub(super) fn kept_geometry(node: &NodeRef<'_>) -> StyleMask {
         return authored.union(node.style.written.intersect(size));
     }
     authored
+}
+
+/// A clip path as the host reads it (`ClipGeometry`): a basic shape's name and
+/// its length pairs [px, percent], which the host resolves at the box's size,
+/// or a path's absolute commands; with its fill rule.
+pub(super) fn clip_json(p: &exact_kernel::clip::ClipPath, out: &mut String) {
+    use std::fmt::Write;
+    let rule = match p.rule() {
+        exact_kernel::FillRule::Evenodd => "evenodd",
+        exact_kernel::FillRule::Nonzero => "nonzero",
+    };
+    if let Some((shape, values)) = p.shape_data() {
+        let values = values
+            .iter()
+            .map(|n| super::num(*n))
+            .collect::<Vec<_>>()
+            .join(",");
+        let _ = write!(
+            out,
+            "{{\"shape\":\"{shape}\",\"values\":[{values}],\"rule\":\"{rule}\"}}"
+        );
+        return;
+    }
+    let commands: Vec<_> = p
+        .commands()
+        .iter()
+        .map(|(command, values)| {
+            let values = values
+                .iter()
+                .map(|n| super::num(*n))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("[\"{command}\",[{values}]]")
+        })
+        .collect();
+    let _ = write!(
+        out,
+        "{{\"rule\":\"{rule}\",\"commands\":[{}]}}",
+        commands.join(",")
+    );
+}
+
+/// A presented 2D CSS `transform` as `[a,b,c,d,e,f]` in `f64`, or the zero
+/// matrix when singular (CSS Transforms 1 §6, LLP 1055.000 D5).
+pub(super) fn transform_matrix_json(t: &exact_motion::TransformValue) -> String {
+    use std::fmt::Write;
+    let m = if t.is_singular() {
+        [0.0; 6]
+    } else {
+        t.matrix_f64()
+    };
+    debug_assert!(m.iter().all(|v| v.is_finite()), "{m:?}");
+    let mut out = String::with_capacity(48);
+    out.push('[');
+    for (i, v) in m.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{v}");
+    }
+    out.push(']');
+    out
 }

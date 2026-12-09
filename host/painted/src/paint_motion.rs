@@ -47,6 +47,54 @@ impl<D: DataSource> Host<D> {
         exact_kernel::clip::ClipPath::from_motion(&clip)
     }
 
+    /// A node's `transform` while a transition or `@keyframes` move it
+    /// (LLP 1055.000 D5); `None` paints the row.
+    pub fn presented_transform(&self, id: ViewId) -> Option<exact_motion::TransformValue> {
+        let key = self.runner.kernel().node(id)?.key;
+        self.engine.presented_transform(motion_node(key))
+    }
+
+    /// A box's presented CSS `transform` matrix: the motion engine's while a
+    /// transition or `@keyframes` move it, else the committed style row.
+    pub(crate) fn presented_box_transform(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+    ) -> Option<exact_kernel::svg::transform::BoxTransform> {
+        if node.node_type.is_svg_element() {
+            return None;
+        }
+        if let Some(t) = self.engine.presented_transform(motion_node(node.key)) {
+            if t.is_none() {
+                return None;
+            }
+            return Some(exact_kernel::svg::transform::BoxTransform {
+                matrix: t.matrix_f64(),
+                singular: t.is_singular(),
+            });
+        }
+        crate::paint::Presented::box_transform(node.node_type, node.style)
+    }
+
+    /// An SVG element's presented 2D `transform` matrix while a transition or
+    /// `@keyframes` move it (`[0.0; 6]` when singular); `None` paints the row.
+    pub(crate) fn presented_svg_transform(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+    ) -> Option<[f32; 6]> {
+        if !node.node_type.is_svg_element() {
+            return None;
+        }
+        self.engine
+            .presented_transform(motion_node(node.key))
+            .map(|t| {
+                if t.is_singular() {
+                    [0.0; 6]
+                } else {
+                    t.matrix_f32()
+                }
+            })
+    }
+
     /// Adopt a commit's paint, after its `motion_sync` set the rows.
     pub(super) fn sync_paint(&mut self, receipt: &CommitReceipt) {
         let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
@@ -396,11 +444,25 @@ impl<D: DataSource> Host<D> {
             if p.property == Property::Height || self.presents_nothing(view, &p) {
                 continue;
             }
-            // A path's `d`, a `filter`, and a box's `clip-path` are read from
-            // the engine where they are painted.
+            // A path's `d`, a `filter`, a box's `clip-path`, and a `transform`
+            // are read from the engine where they are painted.
             if p.property.is_list() {
                 presented_changed = true;
                 self.row_dirty.moving(key);
+                if p.property == Property::Transform {
+                    let has_tf = self.engine.presented_transform(p.node).is_some();
+                    let entry_tf = self.presented.get(&view).is_some_and(|entry| {
+                        entry.scale != (1., 1.)
+                            || entry.translate != (0., 0.)
+                            || entry.translate_percent != (0., 0.)
+                            || entry.rotate != 0.
+                    });
+                    if has_tf || entry_tf {
+                        self.transformed_presented.insert(view);
+                    } else {
+                        self.transformed_presented.remove(&view);
+                    }
+                }
                 continue;
             }
             if Property::PAINT.contains(&p.property) {
@@ -443,10 +505,12 @@ impl<D: DataSource> Host<D> {
                 p.property,
                 Property::Translate | Property::Scale | Property::Rotate
             ) {
+                let has_tf = self.engine.presented_transform(p.node).is_some();
                 if entry.scale == (1., 1.)
                     && entry.translate == (0., 0.)
                     && entry.translate_percent == (0., 0.)
                     && entry.rotate == 0.
+                    && !has_tf
                 {
                     self.transformed_presented.remove(&view);
                 } else {

@@ -946,3 +946,112 @@ fn reflected_3d_image_with_hidden_backface_stays_visible_in_reveal_walk() {
         "rotateY(180deg) + 2D reflection with hidden backface must be culled in reveal_walk: {ids:?}"
     );
 }
+
+#[test]
+fn animated_skew_and_scale_box_paints_and_hits_at_midpoint() {
+    let source = r##"keyframes slant
+  from transform="none"
+  to transform="skewX(20deg) scaleY(1.2)"
+
+component App
+  state hits = 0
+  action hit
+    hits = hits + 1
+  view
+    column width=300 height=200 padding=40 background-color="#ffffff"
+      box testId="skew" width=120 height=60 background-color="#2563eb" transform-origin="0 0" animation="slant 1s linear both" press=hit
+      text testId="hits" `hits: ${hits}`
+"##;
+    let mut p = boot_raster(source, (300., 200.));
+    let _ = p.frame();
+    // Advance to t = 500ms: skewX(10deg) scaleY(1.1) about (0, 0).
+    p.advance(500.);
+    let pixmap = p.frame();
+
+    let blue_span = |y: u32| {
+        let mut lo = None;
+        let mut hi = 0;
+        for x in 0..pixmap.width() {
+            let [r, _, b, _] = pixel(&pixmap, x, y);
+            if b > 180 && r < 100 {
+                lo.get_or_insert(x);
+                hi = x;
+            }
+        }
+        (lo.unwrap(), hi)
+    };
+    // At t = 0.5, scaleY = 1.1 makes box height 66 (y in [40, 106]), and skewX(10deg)
+    // shifts row y = 40 + dy right by dy * tan(10deg) ~= dy * 0.1763.
+    // At y = 100 (dy = 60): x in [40 + 10.58, 160 + 10.58] = [51, 170].
+    let (lo, hi) = blue_span(100);
+    assert!((50..=52).contains(&lo), "expected left edge ~51, got {lo}");
+    assert!(
+        (169..=171).contains(&hi),
+        "expected right edge ~170, got {hi}"
+    );
+
+    // Outside left sheared edge at y = 100 (x = 46) misses; inside right overhang (x = 166) hits.
+    tap(&mut p, 46., 100., 500.);
+    assert_eq!(text_of(&p, "hits"), "hits: 0");
+    tap(&mut p, 166., 100., 500.);
+    assert_eq!(text_of(&p, "hits"), "hits: 1");
+
+    // Advance to t = 1000ms: full skewX(20deg) scaleY(1.2), height 72 (y in [40, 112]).
+    p.advance(1000.);
+    let pixmap_end = p.frame();
+    let [r, _, b, _] = pixel(&pixmap_end, 178, 108);
+    assert!(
+        b > 180 && r < 100,
+        "full skewX(20deg) scaleY(1.2) reaches (178, 108)"
+    );
+}
+
+#[test]
+fn transition_box_transform_interpolates_and_clears_to_none() {
+    let source = r##"component App
+  state open = false
+  action toggle
+    open = !open
+  view
+    column width=300 height=200 padding=40 background-color="#ffffff"
+      box testId="card" width=120 height=60 background-color="#2563eb" transform-origin="0 0" transform=(open ? "skewX(20deg)" : "none") transition="transform 1s linear" press=toggle
+"##;
+    let mut p = boot_raster(source, (300., 200.));
+    let _ = p.frame();
+    let card_id = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("card")[0]).unwrap().id
+    };
+    assert!(p.host().presented(card_id).transform.is_none());
+
+    // Tap to start transition from `none` to `skewX(20deg)` (`pointer_up` fires at t = 16ms).
+    tap(&mut p, 80., 60., 0.);
+    let _ = p.frame();
+    p.advance(516.);
+    let _ = p.frame();
+    let mid = p
+        .host()
+        .presented(card_id)
+        .transform
+        .expect("midpoint transform");
+    let expected_c = (10.0_f64.to_radians()).tan();
+    assert!(
+        (mid.matrix[2] - expected_c).abs() < 1e-4,
+        "midpoint skewX(10deg) c={}, got {}",
+        expected_c,
+        mid.matrix[2]
+    );
+    assert!(!mid.singular);
+
+    // Finish at t = 1016ms, then toggle back to `none` (`pointer_up` at 1032ms).
+    p.advance(1016.);
+    let _ = p.frame();
+    tap(&mut p, 100., 60., 1016.);
+    let _ = p.frame();
+    p.advance(2032.);
+    let _ = p.frame();
+    assert!(
+        p.host().presented(card_id).transform.is_none(),
+        "transition back to none clears presented box transform"
+    );
+}
