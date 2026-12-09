@@ -46,6 +46,7 @@ function ensureWorker(root, env, hasMounts) {
   worker = child;
   workerTag = tag;
   buf = '';
+  child.stdin.on('error', () => {});
   child.stdout.on('data', chunk => {
     if (worker !== child) return;
     buf += chunk.toString('utf8');
@@ -179,19 +180,19 @@ export function resetBuildWorker() {
 /** Watch Cargo source roots without opening redundant per-file watchers for
  * files already inside a watched directory root, grouping uncovered files by
  * parent directory so macOS FSEvents/kqueue stays bounded. */
-export function createCargoWatcher({ packages, watchers, watch, changed, skipped, compilerInput }) {
+export function createCargoWatcher({ packages, watchers, watch, changed, skipped, compilerInput, exists = existsSync }) {
   const dirs = [];
   const files = new Map();
   const watchDir = (dir, at) => {
     const key = `cargo-dir:${dir}:${at}`;
-    if (packages.has(key) || !existsSync(at)) return;
+    if (packages.has(key) || !exists(at)) return;
     packages.add(key);
     dirs.push([dir, at]);
     const notify = changed(dir, skipped, true, null, at);
     watchers.push(watch(at, { recursive: true }, (event, name) => {
       const path = resolve(dir, name ?? '');
       if (/(?:^|[\\/])\.exact[\\/]shells(?:[\\/]|$)/.test(path)) return;
-      if (name && !compilerInput(path) && !existsSync(path)) return;
+      if (name && !compilerInput(path) && !exists(path)) return;
       notify(event, name);
     }));
   };
@@ -203,7 +204,7 @@ export function createCargoWatcher({ packages, watchers, watch, changed, skipped
     const key = `cargo-files:${dir}:${at}`;
     let names = files.get(key);
     if (names) { names.add(base); return; }
-    if (!existsSync(at)) return;
+    if (!exists(at)) return;
     names = new Set([base]);
     files.set(key, names);
     const notify = changed(dir, skipped, true, null, at);
@@ -212,7 +213,7 @@ export function createCargoWatcher({ packages, watchers, watch, changed, skipped
       if (!names.has(name)) return;
       const path = resolve(dir, name);
       if (/(?:^|[\\/])\.exact[\\/]shells(?:[\\/]|$)/.test(path)) return;
-      if (!compilerInput(path) && !existsSync(path)) return;
+      if (!compilerInput(path) && !exists(path)) return;
       notify(event, name);
     }));
   };

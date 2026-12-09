@@ -546,10 +546,12 @@ test('onFocus follows replaced Markdown editor and onClipboard stores original-e
     };
     let focused = 0;
     onFocus(textarea, 'focus', () => { focused++; }, (t, fn) => textarea.addEventListener(t, fn));
-    listeners.focus[0]();
+    listeners.focus[0]({ target: {} });
+    expect(focused).toBe(0);
+    listeners.focus[0]({ target: textarea });
     expect(focused).toBe(1);
     textarea._exactEditor.isConnected = false;
-    listeners.focus[0]();
+    listeners.focus[0]({ target: textarea });
     expect(focused).toBe(1);
 
     let pastedText = null, stopped = false;
