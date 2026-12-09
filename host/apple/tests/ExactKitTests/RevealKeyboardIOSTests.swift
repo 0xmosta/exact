@@ -61,20 +61,25 @@ final class RevealKeyboardIOSTests: XCTestCase {
         return v.convert(CGPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil).y
     }
 
-    func testARevealDoesNotLoseAOnePixelCorrectionAfterRounding() throws {
+    /// A field the port shows whole does not move, however close it is to the port's end, as in a UIKit table; one
+    /// the port covers moves by the least that shows it with eight points of air, on the device's pixel grid.
+    func testARevealLeavesAShownFieldAndMovesACoveredOneOnThePixelGrid() throws {
         let (session, window) = session("reveal-one-pixel", widget: "overlays-content", scroller: true)
         defer { window.isHidden = true; session.destroy() }
         let p = session.presenter, scroll = try XCTUnwrap(p.views[2]?.scroll)
         scroll.traitOverrides.displayScale = 2
         scroll.updateTraitsIfNeeded()
         XCTAssertEqual(scroll.traitCollection.displayScale, 2)
-        // The field ends at 740; its eight-point clearance ends at 748.
-        // A port ending at 747.4 therefore asks for 0.6 points, one pixel rounded.
+        // The field ends at 740, and a port ending at 747.4 shows it whole
         scroll.contentInset.bottom = 52.6
         scroll.contentOffset = .zero
         let field = try XCTUnwrap(p.views[3])
         p.reveal(field, rect: field.bounds)
-        XCTAssertEqual(scroll.contentOffset.y, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(scroll.contentOffset.y, 0, accuracy: 1e-6, "a field shown whole stays where it is")
+        // A port ending at 739.4 covers 0.6 points of it: those and the air are 8.6 points, 8.5 on the 2x grid
+        scroll.contentInset.bottom = 60.6
+        p.reveal(field, rect: field.bounds)
+        XCTAssertEqual(scroll.contentOffset.y, 8.5, accuracy: 1e-6, "a covered field moves by the least, with its air")
     }
 
     func testRevealScrollsAnActionUnderTheKeyboardAboveItUnderResizesVisual() throws {

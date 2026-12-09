@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 556,
+      "ceiling": 555,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -264,7 +264,6 @@
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: (sv.superview as? NodeView",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: cur as? NodeView",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: list.superview as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/LayoutHitsIOS.swift: hit as? NodeView",
         "host/apple/Sources/ExactKit/IOS/LayoutHitsIOS.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/LiftTargetIOS.swift: view as? NodeView",
@@ -580,7 +579,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 536,
+      "ceiling": 532,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -820,16 +819,12 @@
         "host/apple/Sources/ExactKit/IOS/InspectIOS.swift: while let v = at { if v.isHidden || v.alpha < 0.01 || (v as? NodeView)?.drawnBySurface == true { return false }; at = v.superview }",
         "host/apple/Sources/ExactKit/IOS/InvokersIOS.swift: at = presenter.listenerParent(of: view) ?? view.superview",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: (sv.superview as? NodeView).flatMap { $0.scrollView === sv ? $0 : nil }",
-        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: at = view.superview",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: guard let cell = at as? UICollectionViewCell, let list = cell.superview as? UICollectionView,",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: let owner = list.superview as? NodeView, let path = list.indexPath(for: cell) else { return nil }",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: v = cur.superview",
-        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: var group: NodeView?, at = node.superview",
-        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: var v: UIView? = node.superview, nearest = true",
+        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: var v: UIView? = node.superview",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: while let view = at, !(view is UICollectionViewCell && view.superview is GroupedScroller) { at = view.superview }",
         "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: while let view = at, !(view is UICollectionViewCell && view.superview is GroupedScroller) { at = view.superview }",
-        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: while let view = at, view.superview !== list { at = view.superview }",
-        "host/apple/Sources/ExactKit/IOS/KeyboardAvoidanceIOS.swift: while let view = at, view.superview !== list { at = view.superview }",
         "host/apple/Sources/ExactKit/IOS/LayoutHitsIOS.swift: at = view.superview",
         "host/apple/Sources/ExactKit/IOS/ListRowsIOS.swift: up = next === u ? u.superview : next",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: ancestor = presenter?.eventParent(of: view) ?? view.superview",

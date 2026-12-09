@@ -85,10 +85,9 @@ extension NodeView {
         }
         applyFieldDirection() // a `direction` that came while it composed
         applyFieldDecoration()
-        // The edit's `input` ran: the field and what follows it are shown
-        // again, as a browser scrolls a field into view as it is typed into,
-        // so a hint the edit put under the field is not left under the keys
-        // (water-tracker's custom amount, LLP 1116.003 D2.1).
+        // The edit's `input` ran: the field is shown again, as a browser
+        // scrolls a field being typed into back into view, and as UIKit's list
+        // keeps a row the edit grew above the keys (LLP 1116.003 D2.1).
         if let p = presenter, p.keyboardInset > 0 || p.keyboardShownForEditor, p.editor === self {
             if ExactEnv.agentFreezes { p.reveal(self) } else { UIView.animate(withDuration: 0.25) { p.reveal(self) } }
         }
