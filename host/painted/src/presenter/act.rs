@@ -21,7 +21,7 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.may_open_act() {
             return f(self);
         }
-        if let Some(error) = self.settle(now_ms) {
+        if let Some(error) = self.settling(|p| p.settle(now_ms)) {
             self.host.log(error);
         }
         self.host.open_act();
@@ -193,7 +193,7 @@ impl<D: DataSource> Presenter<D> {
     /// dispatches among it, lands first through the presenter's own path with the commands it
     /// issues, and the end follows their effects.
     fn end_act(&mut self, now_ms: f64) {
-        let settled = self.settle(now_ms);
+        let settled = self.settling(|p| p.settle(now_ms));
         // (on a live clock the act's commits sample later times, and the end follows the last)
         let now_ms = now_ms.max(self.host.runner().now_ms());
         self.collections_end_act();
@@ -204,7 +204,7 @@ impl<D: DataSource> Presenter<D> {
         if let Some((mut advanced, ended)) = closed {
             loop {
                 let again = advanced.needs_apply && !ended.load(Ordering::Relaxed);
-                error = error.or(self.apply_advance(now_ms, advanced));
+                error = error.or(self.settling(|p| p.apply_advance(now_ms, advanced)));
                 self.run_commands_now();
                 if !again {
                     break;
@@ -218,6 +218,15 @@ impl<D: DataSource> Presenter<D> {
         if let Some(error) = settled.or(error).or(after) {
             self.host.log(error);
         }
+    }
+
+    /// Run `f`, which advances the runner around an act's input, leaving an advance that commits nothing for
+    /// the `after_commit` every act ends with: each one finished is a whole pass of refinement and layout.
+    fn settling<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.host.acts.settling, true);
+        let out = f(self);
+        self.host.acts.settling = was;
+        out
     }
 
     /// Advance to `now_ms`, then land what the work since made due, until nothing waits that is

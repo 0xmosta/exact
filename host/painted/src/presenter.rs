@@ -468,6 +468,9 @@ pub struct Presenter<D: DataSource> {
     fragment_seen: u64,
     fragment_anchor: Option<(ViewId, u64)>,
     person_scrolls: u64,
+    /// The commits finished, for a test that counts the work an input costs.
+    #[cfg(test)]
+    finished_commits: usize,
     /// Smooth element reveals under way (`glide.rs`).
     glides: glide::Glides,
     /// Zoomable scroll containers' zooms and the double tap (`zoom.rs`).
@@ -831,6 +834,8 @@ impl<D: DataSource> Presenter<D> {
             fragment_seen: 0,
             fragment_anchor: None,
             person_scrolls: 0,
+            #[cfg(test)]
+            finished_commits: 0,
             glides: Default::default(),
             zooms: Default::default(),
             focus_start: None,
@@ -998,6 +1003,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn finish_commit(&mut self) -> Option<String> {
+        #[cfg(test)]
+        {
+            self.finished_commits += 1;
+        }
         self.host.acts.sync_dispatch += 1;
         let error = self.service_commit();
         self.drag_committed();

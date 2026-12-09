@@ -18,6 +18,9 @@ pub(crate) struct Acts {
     marked: bool,
     open: bool,
     renewing: bool,
+    /// Whether the presenter settles what waits around an act's input: an advance that commits nothing is
+    /// then left for the act's end to finish.
+    pub(crate) settling: bool,
     /// The end of the last act or change, while the runner still holds it.
     held_end: Option<Arc<AtomicBool>>,
     /// Synchronous commit/recovery servicing depth: dispatch directly without running due timers.

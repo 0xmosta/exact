@@ -1412,3 +1412,23 @@ fn scroll_end_at_the_group_boundary_completes_once() {
     assert_eq!(p.group_edge(), None);
     assert_eq!(p.host.runner().slot("ends"), Some(&AppValue::Number(1.)));
 }
+
+#[test]
+fn a_dropped_rows_landing_that_ended_lets_go_of_it_before_an_act() {
+    let mut p = board();
+    p.host.mark_inputs();
+    let b2 = centre(&mut p, "grip-b2");
+    let target = (b2.0, b2.1 - 10.);
+    carry(&mut p, "a1", target, 0.);
+    assert!(p.pointer_up(target.0, target.1, 30.).unwrap());
+    let end = p.group_settles_at().expect("landing spring");
+    // The lists' own passes, owed since the drop, would finish a commit too
+    while p.collection.pending() {
+        assert!(p.refine_collections().is_none());
+    }
+    assert!(p.group.is_some(), "it lands");
+    let held = p.person(end + 1., |p| {
+        (p.group.is_some(), p.collection_interaction().is_some())
+    });
+    assert_eq!(held, (false, false));
+}

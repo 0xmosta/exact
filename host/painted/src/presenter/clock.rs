@@ -233,16 +233,46 @@ impl<D: DataSource> Presenter<D> {
         release_overdue: bool,
     ) -> (Option<String>, bool, bool) {
         let (needs_apply, focus_yield) = (advanced.needs_apply, self.host.has_focus_yield());
+        let committed = !advanced.receipts.is_empty() || advanced.error.is_some();
         let (e, paint) = self.host.advanced(advanced);
         self.dirty |= paint || extra_dirty;
-        if release_overdue {
-            self.release_overdue();
-        }
-        let after = self.finish_commit();
+        let released = release_overdue && self.release_overdue();
+        let idle = self.host.acts.settling
+            && !committed
+            && !paint
+            && !extra_dirty
+            && !released
+            && !focus_yield
+            && self.focus_state.pending.is_none()
+            && !self.owes_before_input();
+        let after = if idle {
+            // A sequence's own wake queues sounds with no commit.
+            self.host.drain_outputs();
+            None
+        } else {
+            self.finish_commit()
+        };
         if focus_yield || self.focus_state.pending.is_some() {
             self.finish_removed_commit();
         }
         (e.or(after), needs_apply, focus_yield)
+    }
+
+    /// Whether a commit's finish has something to do that the next input can observe, though no
+    /// commit landed: hand out the runner's work, ask again what waits parked, report a list's
+    /// rest, deliver what came into view, move the focus, or step a drag.
+    fn owes_before_input(&mut self) -> bool {
+        self.host.runner().has_host_work()
+            || !self.parked.is_empty()
+            || self.collection.pending() && !self.collection.hold
+            || !self.host.runner_mut().intersect_due().is_empty()
+            || self.host.flights.landed
+            || self.autofocus_waits()
+            || self
+                .focus
+                .is_some_and(|id| self.focus_fixup(id) || self.in_hidden_mover(id))
+            || (self.group.is_some() || self.arrange.is_some())
+            || self.drag_over_window()
     }
 
     fn finish_advance_tail(&mut self) -> Option<String> {

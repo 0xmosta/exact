@@ -105,6 +105,8 @@ impl<D: DataSource> Presenter<D> {
             clock_generation: _,
             ime_epoch: _,
             person_scrolls: _,
+            #[cfg(test)]
+                finished_commits: _,
             // Replaced by the next frame's paint.
             boxes: _,
             boxes_page: _,

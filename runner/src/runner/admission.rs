@@ -224,6 +224,19 @@ impl<D: DataSource> Runner<D> {
         !self.module_aborts.is_empty()
     }
 
+    /// Whether work waits for the host to take it: requests, waits and commands it runs, sockets'
+    /// sends and failures, and fetches it lets go. An advance can leave some with no receipt, as
+    /// an answer's timer coming due does.
+    pub fn has_host_work(&self) -> bool {
+        !self.requests.is_empty()
+            || !self.commands.is_empty()
+            || self.has_woken()
+            || !self.sockets.is_empty()
+            || !self.failed_sockets.is_empty()
+            || !self.explicit_aborts.is_empty()
+            || self.has_module_aborts()
+    }
+
     /// The tickets answered aborted since the last take: the host cancels
     /// each request, whatever its method (a running one's transport is
     /// aborted, a queued one is dropped unsent), as a browser does.

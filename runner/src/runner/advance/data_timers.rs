@@ -306,6 +306,11 @@ impl<D: DataSource> Runner<D> {
         true
     }
 
+    /// Whether a wake came due since the last take.
+    pub(in crate::runner) fn has_woken(&self) -> bool {
+        !self.clock.data.woken.is_empty()
+    }
+
     /// The wakes due since the last take, each asked again.
     pub(in crate::runner) fn take_woken(&mut self) -> Vec<(u64, Dispatch)> {
         (self.clock.data.woken.drain(..))

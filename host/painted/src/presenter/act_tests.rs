@@ -4,6 +4,9 @@ use super::*;
 use exact_kernel::ViewId;
 use exact_plan::Value;
 
+#[path = "act_settle_tests.rs"]
+mod settle;
+
 /// `hero` is one wider than it last read, so every delivery moves it again; a press arms a
 /// timer that widens another box.
 const GROWING: &str = "shape Rect
