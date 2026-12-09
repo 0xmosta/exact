@@ -35,6 +35,7 @@ mod nested_header;
 mod owner_env;
 mod parts;
 mod roles;
+mod route_flex;
 mod route_untitled;
 mod routeless_header;
 mod rows;
@@ -229,6 +230,7 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let (mut seen_buttons, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
     let mut owned = BTreeSet::new();
+    let mut seen_route_flex = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
     let mut role_cache = crate::alert_role::RoleCache::default();
     let mut undeclared = Vec::new();
@@ -357,6 +359,14 @@ pub(crate) fn with_text_styles(
                     &headers,
                     &checked.file.styles,
                     &mut owned,
+                    &mut out,
+                );
+                route_flex::check(
+                    tag,
+                    attrs,
+                    &checked.file.styles,
+                    span,
+                    &mut seen_route_flex,
                     &mut out,
                 );
             }

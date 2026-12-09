@@ -22,6 +22,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-header-routeless"
         | "lower-header-no-bar"
         | "lower-route-untitled"
+        | "lower-route-flex"
         | "lower-head-before-header"
         | "lower-env-in-owner"
         | "lower-value-moves-reader"

@@ -720,6 +720,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   route's in-flow overflow: an ancestor's or the document's stops at a clip or a
   native block, and never moves content that stays in the route's box out of its
   padding. A fitting layout clears suppression.
+- **A `navigationKey` route scrolls on the web but expands to content height and stops
+  scrolling on Android, iOS, macOS, Linux, or Windows.** Cause: the route relies on
+  in-flow flex sizing (such as `position="relative" flex=1 min-height=0`) without
+  `position="absolute"` or a definite `height`. Native hosts lay each active route out
+  in its own block containing block, where `flex` and `flex-grow` with `height: auto`
+  have no effect, while the web still lays it out inside the parent flex container.
+  Fix: write `position="absolute" inset=0` or a definite `height` (such as
+  `height="100%"`) on the route. **Diagnosed:** the compiler warns (`lower-route-flex`).
 - **The root screen has no native bar, and the log says `navigationKey "0" matches no
   route`.** Cause: the list route is keyed by a name (`navigationKey="items"`, as the
   `list-detail` and `rest` patterns key it) while the root names the visit,
