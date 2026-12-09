@@ -697,6 +697,8 @@ export function input() {
       // the stack as it stands, for the focus to follow (LLP 1115.000 D4.2)
       Input.arrive();
       Input.replayShortcuts?.(x.keys?.() ?? []);
+      const menuKeys = x.menuKeys?.() ?? [];
+      Input.replayMenuKeys?.(menuKeys);
     }), err => say(`input: ${err.message}`)).finally(() => inflight.n--));
 }
 // A view leaving with its exit animation stays where it was until it ends

@@ -1130,7 +1130,22 @@ check('ArrowDown and ArrowUp on a menu button open the menu at its first and las
         item.dataset.testid = id; item.textContent = id; item.style.cssText = 'display:block;width:80px;height:25px;' + extra;
         rot45Pop.append(item);
       }
-      root.append(btn, pop, leadBtn, leadPop, hidBtn, hidPop, rotBtn, rotPop, tyBtn, tyPop, rot45Btn, rot45Pop);
+      const mkPersp = (id, tid, left, popCss, boxId, boxCss, pref) => {
+        const b = document.createElement('button'), p = document.createElement('div'), box = document.createElement('div');
+        b.setAttribute('popovertarget', id); b.dataset.testid = tid; b.textContent = tid; b.style.cssText = 'position:absolute;top:1480px;left:' + left + 'px';
+        p.id = id; p.setAttribute('popover', 'auto'); p.setAttribute('role', 'menu');
+        p.style.cssText = 'position:absolute;inset:auto;top:1520px;left:' + left + 'px;margin:0;padding:0;border:0;' + popCss;
+        if (boxId) box.id = boxId; box.style.cssText = boxCss;
+        for (let i = 1; i <= 15; i++) {
+          const item = document.createElement('button');
+          item.dataset.testid = pref + i; item.textContent = pref + i; item.style.cssText = 'display:block;width:100%;height:30px;margin:0;padding:0;border:0';
+          box.append(item);
+        }
+        p.append(box); return [b, p];
+      };
+      root.append(btn, pop, leadBtn, leadPop, hidBtn, hidPop, rotBtn, rotPop, tyBtn, tyPop, rot45Btn, rot45Pop,
+        ...mkPersp('m-scroll-persp', 'scroll-persp-btn', 340, 'perspective:400px;overflow:visible', 'm-scroll-persp-box', 'width:120px;height:60px;overflow-y:auto;translate:0 0 -400px', 'mp-'),
+        ...mkPersp('m-scroll-persp-in', 'scroll-persp-in-btn', 470, 'width:120px;height:60px;overflow-y:auto;perspective:400px', '', 'translate:0 0 -400px', 'mpi-'));
     })()`);
     await evaluate('window.scrollTo(0, 1440); document.querySelector("[data-testid=scroll-btn]").focus({ preventScroll: true })');
     await sendKey('ArrowUp');
@@ -1160,26 +1175,29 @@ check('ArrowDown and ArrowUp on a menu button open the menu at its first and las
     expect(scrollDown).toMatchObject({ scrollY: 1440, focused: 'msl-23', visible: true });
     expect(scrollDown.scrollTop).toBeGreaterThan(0);
     await sendKey('Escape');
-    // Overflow:hidden (programmatic scroll container), rotated overflow:auto menus, and transformed rows reveal the focused row in container coordinates without scrolling the page.
-    for (const [btnId, menuId, want] of [
-      ['scroll-hidden-btn', 'm-scroll-hidden', 'msh-5'],
-      ['scroll-rot-btn', 'm-scroll-rot', 'msr-5'],
-      ['scroll-ty-btn', 'm-scroll-ty', 'mty-2'],
-      ['scroll-rot45-btn', 'm-scroll-rot45', 'mr45-2'],
+    // Overflow:hidden (programmatic scroll container), rotated, transformed, and perspective-projected menu scrollers reveal the focused row in container coordinates without scrolling the page.
+    for (const [btnId, scrollerId, want, wantScrollTop] of [
+      ['scroll-hidden-btn', 'm-scroll-hidden', 'msh-5', null],
+      ['scroll-rot-btn', 'm-scroll-rot', 'msr-5', null],
+      ['scroll-ty-btn', 'm-scroll-ty', 'mty-2', null],
+      ['scroll-rot45-btn', 'm-scroll-rot45', 'mr45-2', null],
+      ['scroll-persp-btn', 'm-scroll-persp-box', 'mp-15', 390],
+      ['scroll-persp-in-btn', 'm-scroll-persp-in', 'mpi-15', 360],
     ]) {
       await evaluate(`window.scrollTo(0, 1440); document.querySelector("[data-testid=${btnId}]").focus({ preventScroll: true })`);
       await sendKey('ArrowUp');
       const revealed = await evaluate(`(() => {
-        const m = document.getElementById(${JSON.stringify(menuId)}), a = document.activeElement, mr = m.getBoundingClientRect(), ir = a.getBoundingClientRect();
+        const m = document.getElementById(${JSON.stringify(scrollerId)}), a = document.activeElement, mr = m.getBoundingClientRect(), ir = a.getBoundingClientRect();
         return {
           scrollY: Math.round(window.scrollY),
           focused: a?.dataset?.testid ?? null,
-          scrollTop: m.scrollTop,
+          scrollTop: Math.round(m.scrollTop),
           visible: ir.left >= mr.left - 0.5 && ir.right <= mr.right + 0.5 && ir.top >= mr.top - 0.5 && ir.bottom <= mr.bottom + 0.5,
         };
       })()`);
-      expect(revealed, menuId).toMatchObject({ scrollY: 1440, focused: want, visible: true });
-      expect(revealed.scrollTop, menuId).toBeGreaterThan(0);
+      expect(revealed, scrollerId).toMatchObject({ scrollY: 1440, focused: want, visible: true });
+      if (wantScrollTop !== null) expect(revealed.scrollTop, scrollerId).toBe(wantScrollTop);
+      else expect(revealed.scrollTop, scrollerId).toBeGreaterThan(0);
       await sendKey('Escape');
     }
     await evaluate('window.scrollTo(0, 0); document.body.style.height = ""');

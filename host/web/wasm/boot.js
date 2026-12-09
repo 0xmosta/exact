@@ -165,6 +165,7 @@ function activateData() {
     collections.dataReady();
     root.dataset.moduleReady = "true";
     inputOpen();
+    if (host.pendingMenuKeys?.length && host.inputHandlers) host.inputHandlers.replayMenuKeys?.(host.pendingMenuKeys.splice(0));
     if (pageNative) {
       loadPageNative().then((native) => native.drain()).catch((error) => log(`native: ${error}`));
     }
@@ -793,6 +794,13 @@ export async function main() {
         documents: () => documentsGlue()
       });
       if (host.hasDropTarget) host.inputHandlers.guardDrop?.(root.ownerDocument ?? globalThis.document);
+      const replayMenu = items => {
+        if (!items?.length) return;
+        if (host.inputReady && host.inputHandlers) host.inputHandlers.replayMenuKeys?.(items);
+        else (host.pendingMenuKeys ??= []).push(...items);
+      };
+      replayMenu(globalThis.exact.menuKeys?.(replayMenu) ?? []);
+      if (host.pendingMenuKeys?.length && host.inputReady) host.inputHandlers.replayMenuKeys?.(host.pendingMenuKeys.splice(0));
     }).then(() => host.inputHandlers.arrive()).catch(console.error);
     // the stack as it stands, for the focus to follow (LLP 1115.000 D4.2)
     try {
