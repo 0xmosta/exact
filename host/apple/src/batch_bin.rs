@@ -676,6 +676,9 @@ impl BinOpsBuf {
             if !c.fixed.is_empty() {
                 f2 |= 1 << 3;
             }
+            if c.window.as_ref().is_some_and(|w| w.visible_range.is_some()) {
+                f2 |= 1 << 4;
+            }
             self.buf.push(f1);
             self.buf.push(f2);
             if let Some(parent) = c.parent {
@@ -699,6 +702,11 @@ impl BinOpsBuf {
                 self.buf.push(w.mask);
                 push_f64(&mut self.buf, w.lead_seconds);
                 push_f64(&mut self.buf, w.max_lead);
+                if let Some(vr) = w.visible_range {
+                    push_f64(&mut self.buf, vr[0]);
+                    push_f64(&mut self.buf, vr[1]);
+                    self.buf.push(w.visible_range_mask);
+                }
             }
             if !c.fixed.is_empty() {
                 push_var_u32(&mut self.buf, c.fixed.len() as u32);

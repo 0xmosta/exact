@@ -3270,7 +3270,12 @@ The list's `reachstart` and `reachend` fire when its content edges (the lead's
 start and the trail's end, when present) come within `reach-margin` of the port
 (one port by default),
 and further ahead while a fling travels toward it; page from them rather than from
-`scroll` (`docs/reference.md`, "Intersection visibility"). A `scroll-start="end"` list
+`scroll` (`docs/reference.md`, "Intersection visibility"). Its `visiblerangechange`
+reports `(start: number, end: number)`, the half-open 0-based row range intersecting
+the visible viewport (`rows.slice(start, end)`, or `(0, 0)` when empty or no row
+intersects), excluding overscan, `keep-mounted` rows and fixed lead/trail content;
+it fires once when the list first has a port and thereafter only when `(start, end)`
+changes, so scrolling inside one row fires nothing. A `scroll-start="end"` list
 fires no `reachstart` while it is still opening at its end; a short list whose settled
 height leaves its first row within `reach-margin` of the port fires it once, after the
 opening settles. A page of rows that lands at the start (new rows before the old first row,
@@ -7902,7 +7907,7 @@ orientation. The path may be direct or run through a branch, a `display` or a cl
 hides the node, a `for` key, a derive, a resource, state, a mutation, a child's prop, or
 an action that runs without the person: a task's, a sequence's `ended=`, that of an event
 the person does not make, such as an image's `load`, or that of a layout event (`resize`,
-`intersect`, `reachstart`, `reachend`, `transformgeometry`), which runs on the fact
+`intersect`, `reachstart`, `reachend`, `visiblerangechange`, `transformgeometry`), which runs on the fact
 whenever the view reads one. An action the person runs, by a press, a key, a scroll or
 focus, may read a fact, as a UIKit app chooses a popover or a sheet by its width when a
 button is pressed: it runs once per event, so it cannot feed back. A fact may decide

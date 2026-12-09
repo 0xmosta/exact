@@ -17,6 +17,8 @@ pub(in crate::presenter) use ack::Origin;
 mod tests;
 #[cfg(test)]
 mod virtual_ack_tests;
+#[cfg(test)]
+mod visible_range_tests;
 
 const PASSES: usize = 2;
 

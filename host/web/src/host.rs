@@ -1350,7 +1350,12 @@ impl<D: DataSource> Host<D> {
         element::router_press(&mut props, self.runner.press_writes_router(id));
         let handlers: Vec<&str> = kinds
             .iter()
-            .filter(|e| !matches!(e, EventKind::Reachstart | EventKind::Reachend))
+            .filter(|e| {
+                !matches!(
+                    e,
+                    EventKind::Reachstart | EventKind::Reachend | EventKind::Visiblerangechange
+                )
+            })
             .map(|e| e.name())
             .collect();
         let pairs: Vec<(&str, String)> =

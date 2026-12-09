@@ -59,6 +59,7 @@ mod collection_into_view_wait;
 mod collection_nest;
 mod collection_reuse;
 mod collection_start;
+mod collection_visible_range;
 mod color_scheme;
 mod color_spaces;
 mod compose;

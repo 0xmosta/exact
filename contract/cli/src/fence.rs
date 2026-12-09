@@ -213,6 +213,7 @@ const LAYOUT_EVENTS: &[&str] = &[
     "intersect",
     "reachstart",
     "reachend",
+    "visiblerangechange",
     "transformgeometry",
 ];
 

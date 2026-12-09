@@ -544,6 +544,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "intersect" => AttrTarget::Handler("intersect"),
         "intersect-margin" => AttrTarget::Prop(p("intersectMargin")),
         "reachend" => AttrTarget::Handler("reachend"),
+        "visiblerangechange" => AttrTarget::Handler("visiblerangechange"),
         "swiperight" | "swipeleft" | "swipe" | "swipe-direction" => swipe::attr(name)?,
         "refresh" => AttrTarget::Handler("refresh"),
         "scroll" => AttrTarget::Handler("scroll"),

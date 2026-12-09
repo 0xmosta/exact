@@ -1277,7 +1277,7 @@ impl Em<'_> {
             let _ = write!(self.out, "{on}({e});");
         }
         self.wrap_flow(i, &e, scope)?;
-        let mut edges = ["0".to_string(), "0".to_string()];
+        let mut edges = ["0".to_string(), "0".to_string(), "0".to_string()];
         for h in row.handlers.iter() {
             let h = plan.handler(h);
             if let Some((name, types)) = crate::events::declared(plan, h) {
@@ -1402,9 +1402,10 @@ impl Em<'_> {
                 | EventKind::Heightrelease
                 | EventKind::Transformgeometry
                 | EventKind::Transformrelease => self.motion = true,
-                EventKind::Reachstart | EventKind::Reachend if virtualized => {}
-                EventKind::Reachstart | EventKind::Reachend => {
-                    return Err(contract::collection_edge_refusal(h.event.name()))
+                e if Self::list_event_slot(e).is_some() => {
+                    if !virtualized {
+                        return Err(Self::list_event_refusal(e));
+                    }
                 }
                 EventKind::Reorderdrop if !virtualized => {
                     self.list = true;
@@ -1444,9 +1445,9 @@ impl Em<'_> {
                 let _ = write!(self.out, "{nav}({handler});");
                 continue;
             }
-            // A list's edges are the runner's, from its window (list.js).
-            if matches!(h.event, EventKind::Reachstart | EventKind::Reachend) {
-                edges[(h.event == EventKind::Reachend) as usize] = handler;
+            // A list's edges and visible range are the runner's, from its window (list.js).
+            if let Some(slot) = Self::list_event_slot(h.event) {
+                edges[slot] = handler;
                 continue;
             }
             // The event family's binder (rt.js), imported only where a plan binds it.

@@ -94,10 +94,13 @@ use crate::FORMAT_DIGEST;
 /// rebuilds for them.
 /// The `sqrt` and `exp` roster entries (`Math.sqrt`, `Math.exp`; LLP 1017.003
 /// §Refused, expo/exact#2786): every plan-reading host rebuilds for them.
+/// `EventKind::Visiblerangechange` reports the half-open `[start, end)` row
+/// range intersecting a virtualized list's viewport (LLP 1010,
+/// expo/exact#3127): every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0x7e2e_143b_b485_2117;
+    const PINNED: u64 = 0x4ea6_3226_8a6d_d3cb;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

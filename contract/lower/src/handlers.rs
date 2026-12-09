@@ -230,6 +230,7 @@ impl Lowerer<'_> {
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
+                | "visiblerangechange"
         ) && self.types.components[0].actions[ai][args.len()..]
             .iter()
             .any(|ty| *ty != Ty::Number)

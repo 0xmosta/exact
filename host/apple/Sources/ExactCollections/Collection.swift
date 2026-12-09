@@ -820,6 +820,7 @@ final class CollectionHost: ListHosting {
               && covers(id, ahead: CGFloat(ahead))),
               !window.owesReveal(offset: top, port: facts.portMain, extent: entry.snapshot.extent),
               !window.owesEdge(offset: top, port: facts.portMain, velocity: speed),
+              !window.owesVisibleRange(offset: facts.offset, port: facts.portMain, extent: entry.snapshot.extent, paddingStart: facts.paddingStart, paddingEnd: facts.paddingEnd),
               !window.owesRetirement(offset: top, port: facts.portMain, moving: entry.travelled, reach: CollectionFacts.reach)
         else { return false }
         // A reversal can bring an owed retirement back inside its band.
@@ -897,7 +898,8 @@ final class CollectionHost: ListHosting {
                 if covers(view), let window = entry.snapshot.window {
                     let speed = motion?(view) ?? 0
                     if window.owesReveal(offset: facts.offset, port: facts.portMain, extent: entry.snapshot.extent)
-                        || window.owesEdge(offset: facts.offset, port: facts.portMain, velocity: speed) {
+                        || window.owesEdge(offset: facts.offset, port: facts.portMain, velocity: speed)
+                        || window.owesVisibleRange(offset: facts.offset, port: facts.portMain, extent: entry.snapshot.extent, paddingStart: facts.paddingStart, paddingEnd: facts.paddingEnd) {
                         if deferIfOwnerBusy() {
                             dirty.insert(view)
                             retireOwed[view] = 0

@@ -9369,6 +9369,15 @@ the edge is the lead's start or the trail's end. An empty data collection fires
 neither event. A plain list lays out all its children and has no collection window;
 the Contract compiler refuses either handler there, on every target.
 
+`visiblerangechange` also belongs only to `list virtualized=true` with one direct
+keyed `for`. Its action receives `(start: number, end: number)`, the half-open
+0-based range of rows in the `for` that intersect the list's visible viewport
+(`rows.slice(start, end)`), excluding overscan, `keep-mounted` rows and fixed
+lead/trail content. It fires once when the list first has a port (`(0, 0)` when
+empty or when no data row intersects the viewport), then only when `(start, end)`
+changes on scroll, resize, row measurement or data change; scrolling within one
+row calls nothing.
+
 In a list with no fixed content, a loading or start-of-thread notice can be
 one more item of the `for`'s list, put first by a `derive`. The `for`'s root
 draws it by its key, and `reachstart` watches that edge row. For a notice in

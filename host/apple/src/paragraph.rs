@@ -1269,7 +1269,10 @@ pub(super) fn handler_name(e: EventKind) -> Option<&'static str> {
     match e {
         // The runner raises these itself, after collection feedback and
         // after layout: nothing for the presenter to listen for.
-        EventKind::Reachstart | EventKind::Reachend | EventKind::Resize => None,
+        EventKind::Reachstart
+        | EventKind::Reachend
+        | EventKind::Visiblerangechange
+        | EventKind::Resize => None,
         _ => Some(e.name()),
     }
 }

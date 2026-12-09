@@ -737,6 +737,7 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
             h.event,
             EventKind::Reachstart
                 | EventKind::Reachend
+                | EventKind::Visiblerangechange
                 | EventKind::Reorderdrop
                 | EventKind::Reordertargetchange
         )

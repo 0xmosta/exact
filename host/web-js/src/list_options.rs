@@ -3,11 +3,27 @@
 use super::{style, value_js, Em};
 use crate::code::{self, Scope};
 use exact_kernel::{PropId, StyleId};
-use exact_plan::{BindingKind, NodesId};
+use exact_plan::{BindingKind, EventKind, NodesId};
 use exact_runner::instance::Input;
 use std::fmt::Write as _;
 
 impl Em<'_> {
+    pub(super) fn list_event_slot(event: EventKind) -> Option<usize> {
+        match event {
+            EventKind::Reachstart => Some(0),
+            EventKind::Reachend => Some(1),
+            EventKind::Visiblerangechange => Some(2),
+            _ => None,
+        }
+    }
+
+    pub(super) fn list_event_refusal(event: EventKind) -> String {
+        match event {
+            EventKind::Visiblerangechange => contract::collection_visible_range_refusal().into(),
+            _ => contract::collection_edge_refusal(event.name()),
+        }
+    }
+
     pub(super) fn virtualized(&self, i: u32) -> Result<bool, String> {
         let plan = self.plan;
         let row = plan.node(NodesId(i));
@@ -43,7 +59,7 @@ impl Em<'_> {
         i: u32,
         parent: &str,
         scope: &Scope,
-        edges: &[String; 2],
+        edges: &[String; 3],
     ) -> Result<(), String> {
         let (split, region) = self.collection_region(i)?;
         let children = self.sites.of_node(i);
@@ -175,7 +191,7 @@ impl Em<'_> {
         &mut self,
         i: u32,
         scope: &Scope,
-        edges: &[String; 2],
+        edges: &[String; 3],
     ) -> Result<String, String> {
         let plan = self.plan;
         let (mut ph, mut pw) = (Vec::new(), Vec::new());
@@ -277,11 +293,12 @@ impl Em<'_> {
         }
         let site = scope.operand(format!("\"{i}\""));
         Ok(format!(
-            "{{x:{x},ph:[{}],pw:[{}],est:{est},gap:{gap},init:{init},atEnd:{at_end},follow:{follow},alignEnd:{align_end},manual:{manual},reach:{reach},keep:{keep},start:{},end:{},site:{site},animations:{}}}",
+            "{{x:{x},ph:[{}],pw:[{}],est:{est},gap:{gap},init:{init},atEnd:{at_end},follow:{follow},alignEnd:{align_end},manual:{manual},reach:{reach},keep:{keep},start:{},end:{},range:{},site:{site},animations:{}}}",
             ph.join(","),
             pw.join(","),
             edges[0],
             edges[1],
+            edges[2],
             !plan.keyframes.is_empty()
         ))
     }

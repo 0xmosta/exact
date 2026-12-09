@@ -388,7 +388,7 @@ fn check_tasks(c: &Component) -> Vec<AnalyzeError> {
 
 /// The handler attributes (the web's events, LLP 1005 §3): `press`,
 /// `change`, `input`, `hover`, `focus`, `blur`, `key`, `submit`, `load`, `message`.
-pub const HANDLERS: [&str; 97] = [
+pub const HANDLERS: [&str; 98] = [
     "press",
     "change",
     "input",
@@ -534,6 +534,7 @@ pub const HANDLERS: [&str; 97] = [
     "reordertargetchange",
     "reachstart",
     "reachend",
+    "visiblerangechange",
     // The element resize event, ResizeObserver's: an action given to
     // `resize`, whose string is CSS's property ([`is_handler`]).
     "resize",
@@ -588,7 +589,8 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
         "pinch" | "pinchrelease" => 3,
         "transformgeometry" => 4,
         "transformrelease" => 6,
-        "scroll" | "pan" | "panrelease" | "heightrelease" | "reorderdrop" | "resize" => 2,
+        "scroll" | "pan" | "panrelease" | "heightrelease" | "reorderdrop" | "resize"
+        | "visiblerangechange" => 2,
         _ => usize::from(handler_payload(attr).is_some()),
     };
     // Then the event's record, the action's to take or leave.
@@ -773,6 +775,7 @@ fn check_handler(
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
+                | "visiblerangechange"
         ) && params[given..].iter().any(|ty| *ty != Ty::Number)
         {
             return err(

@@ -816,6 +816,7 @@ pub(crate) fn handler_attr(name: &str) -> bool {
             | "refresh"
             | "reachstart"
             | "reachend"
+            | "visiblerangechange"
             | "scroll"
             | "scrollend"
             | "scrolldragstart"
@@ -1051,9 +1052,8 @@ fn refine_params_from_view(
                             // A drag's numbers and a drop's keys, as
                             // analysis's `handler_arity` counts them
                             // (LLP 1057 §1.1).
-                            "scroll" | "pan" | "panrelease" | "heightrelease" | "resize" => {
-                                vec![Ty::Number, Ty::Number]
-                            }
+                            "scroll" | "pan" | "panrelease" | "heightrelease" | "resize"
+                            | "visiblerangechange" => vec![Ty::Number, Ty::Number],
                             "pinch" | "pinchrelease" => vec![Ty::Number; 3],
                             "transformgeometry" => vec![Ty::Number; 4],
                             "transformrelease" => vec![Ty::Number; 6],

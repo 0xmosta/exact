@@ -3,13 +3,17 @@
 use exact_kernel::ViewId;
 use exact_plan::bytes::{Reader, Writer};
 
-/// Candidates from one accepted geometry report. The second edge may run only
-/// after a pure no-op first action. State changes defer it until settlement.
+/// Candidates from one accepted geometry report: a changed visible row range
+/// and/or reached list edges. The second edge may run only after a pure no-op
+/// first action; state changes defer it until settlement.
 pub struct CollectionEdges {
-    /// The edge reached first.
-    pub first: exact_plan::EventKind,
+    /// The edge reached first, if any.
+    pub first: Option<exact_plan::EventKind>,
     /// Whether `reachend` follows when the first edge's action changes nothing.
     pub end_after_noop: bool,
+    /// New visible row range `(start, end)`, paired with the prior delivered
+    /// range so a covered route or refused action can restore it.
+    pub visible_range: Option<(Option<(usize, usize)>, (usize, usize))>,
 }
 
 /// A mounted item's measured main-axis extent: a data wrapper's border
@@ -227,6 +231,11 @@ pub struct CollectionWindow {
     pub lead_seconds: f64,
     /// Maximum additional edge lead, in points.
     pub max_lead: f64,
+    /// Quiet offset bounds for `visiblerangechange`: while the clamped port
+    /// offset stays inside this interval, the visible row range is unchanged.
+    pub visible_range: Option<[f64; 2]>,
+    /// Bit 0: strict lower bound (`>` vs `>=`); bit 1: strict upper bound (`<` vs `<=`).
+    pub visible_range_mask: u8,
 }
 
 /// Current O(mounted rows) host metadata, separate from the ordinary kernel ops.
@@ -530,13 +539,24 @@ pub fn snapshots_json(snapshots: &[CollectionSnapshot]) -> String {
             write!(out, "\"lastRequest\":{},", c.request).unwrap();
         }
         if let Some(w) = &c.window {
-            write!(out, "\"window\":{{\"built\":[{},{}],\"retire\":[{},{}],\"reveal\":[{},{}],\"edges\":[{},{}],\"margin\":[{},{}],\"mask\":{},\"leadSeconds\":{},\"maxLead\":{}}},",
+            write!(out, "\"window\":{{\"built\":[{},{}],\"retire\":[{},{}],\"reveal\":[{},{}],\"edges\":[{},{}],\"margin\":[{},{}],\"mask\":{},\"leadSeconds\":{},\"maxLead\":{}",
                 exact_num::Shortest(w.built[0]), exact_num::Shortest(w.built[1]),
                 exact_num::Shortest(w.retire[0]), exact_num::Shortest(w.retire[1]),
                 exact_num::Shortest(w.reveal[0]), exact_num::Shortest(w.reveal[1]),
                 exact_num::Shortest(w.edges[0]), exact_num::Shortest(w.edges[1]),
                 exact_num::Shortest(w.margin[0]), exact_num::Shortest(w.margin[1]),
                 w.mask, exact_num::Shortest(w.lead_seconds), exact_num::Shortest(w.max_lead)).unwrap();
+            if let Some(range) = w.visible_range {
+                write!(
+                    out,
+                    ",\"visibleRange\":[{},{}],\"visibleRangeMask\":{}",
+                    exact_num::Shortest(range[0]),
+                    exact_num::Shortest(range[1]),
+                    w.visible_range_mask
+                )
+                .unwrap();
+            }
+            out.push_str("},");
         }
         if !c.fixed.is_empty() {
             out.push_str("\"fixed\":[");

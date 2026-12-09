@@ -1137,6 +1137,9 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
     if matches!(name, "reachstart" | "reachend") {
         doc["note"] = vocab::collection_edge_refusal(name).into();
     }
+    if name == "visiblerangechange" {
+        doc["note"] = notes::note(name).unwrap().into();
+    }
     doc
 }
 

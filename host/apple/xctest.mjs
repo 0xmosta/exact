@@ -303,6 +303,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['split-grid', 'SPLIT_GRID'],
     ['split-ground', 'SPLIT_GROUND'],
     ['search-levels', 'SEARCH_LEVELS'],
+    ['visible-range', 'VISIBLE_RANGE'],
   ];
   for (const [name, key] of fixtures) {
     contract([resolve(root, `scripts/fixtures/${name}.contract`), '-o', env[`${prefix}_${key}_PLAN`] = resolve(dir, `${name}.plan`)]);

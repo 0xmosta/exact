@@ -7,6 +7,7 @@ import { collectionKey, resolveKey, installReveals } from './list-reveal.js';
 import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison, passed } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
+import { owesVisibleRange, collectEvents, deliverEvents } from "./list-visible.js";
 import { listKeyText as keyText, servedKeyText } from './served-keys.js';
 
 const loads = {};
@@ -355,10 +356,10 @@ class Collection {
     const sizes = (o.x ? o.pw : o.ph).filter(n => typeof n === "number" && isFinite(n) && n > 0);
     this.port = sizes.length ? Math.min(...sizes) : null;
     this.bootstrap = o.init ?? Math.max(1, Math.min(BOOTSTRAP_ROWS, Math.min(Math.ceil(BOOTSTRAP_ROWS * ESTIMATED / this.est), o.inRow && this.port ? Math.ceil(this.port / this.est) + 1 : Infinity)));
-    Object.assign(this, { items: [], idents: [], keys: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], slackSpacer: null, leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
+    Object.assign(this, { items: [], idents: [], keys: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], slackSpacer: null, leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, dataGen: 0, nextEpoch: 0,
       zeros: new Set(), geometry: null, correction: null, endSent: NaN, followEnd: false, alignEnd: !o.x && !!read(o.alignEnd), edgeArmed: [true, true], edgeFired: [null, null], startOwed: false, startAsked: false, pending: false, parent: null,
       kept: new Map(), manual: !!o.manual, restored: false, restoredAt: null, startOffset: 0, inner: [], target: null, scrolling: false, animating: false, portUnknown: false, request: 0, status: null, preview: null, atEnd: !!o.atEnd, opensAtEnd: !!o.atEnd, endTravel: 0, keepKeys: [],
-      held: null });
+      held: null, onVisibleRange: o.range || null, lastVisibleRange: null, visibleRangePending: false });
     this.edges = [o.start, o.end]; this.reach = reachMargin(o.reach);
   }
   syncFixedAX() {
@@ -395,7 +396,7 @@ class Collection {
       revision: this.revision, scrollSequence: g ? g.scroll_sequence : 0, count: this.index.len, totalExtent: this.index.total,
       ...(this.fixed ? { fixed: this.fixedItems() } : {}),
       rows: this.mounted.map(m => ({ view: m.view, root: m.root, index: m.position, start: this.index.prefix(m.position), size: Math.max(0, this.index.h[m.position] - this.gap), epoch: m.epoch, measured: this.index.measured(this.index.order[m.position]) })),
-      pending: this.pending || (this.atEnd && this.index.len > 0) || this.portUnknown || (!!this.target && !this.requestWaits()), correction: this.correction }; // opening, an admitted request, or an unknown port owes another report (into_view.rs `asks_report`)
+      pending: this.pending || this.visibleRangePending || (this.atEnd && this.index.len > 0) || this.portUnknown || (!!this.target && !this.requestWaits()), correction: this.correction }; // opening, an admitted request, or an unknown port owes another report (into_view.rs `asks_report`)
   }
   scrollAnchor() {
     const horizontal = this.axis === "x", i = this.index;
@@ -428,7 +429,7 @@ class Collection {
     // unanswered.
     const answered = this.startAsked && (keysMoved || items.some((item, i) => !eq(item, this.items[i])));
     const positions = resetMeasurements ? [] : this.changedPositions(items, idents), total = this.index.total;
-    if (rekeyed) { this.index.replace(idents); this.idents = idents; this.keys = keys; this.dups = dups; }
+    if (rekeyed) { this.index.replace(idents); this.idents = idents; this.keys = keys; this.dups = dups; this.dataGen++; }
     anchor = this.endListAnchor(old, anchor, bottom);
     anchor = this.committedAnchor?.(anchor, dropAnchor) ?? anchor;
     const moved = rekeyed || positions.length > 0;
@@ -468,6 +469,7 @@ class Collection {
     this.hold(total, correction);
     // Build visible rows now and let the controller fill new overscan within its frame budget
     try { this.realize(false, { limit: 0 }); } catch (e) { this.unhold(); throw e; } finally { this.instant = false; }
+    this.visibleRangePending = owesVisibleRange(this, find, prefixT);
     const now = this.snapshot();
     if (!previous || previous !== JSON.stringify(now)) this.revision++;
     // The rows' own effects have written their roots' styles by then.
@@ -509,6 +511,7 @@ class Collection {
     if (this.portUnknown) this.correction = null; else this.restore(anchor);
     this.hold(total, correction);
     this.realize(false, { limit: 0 });
+    this.visibleRangePending = owesVisibleRange(this, find, prefixT);
     this.revision++;
   }
   /** An update or resize that leaves the list a new correction keeps, past its rows, the extent the list had, until
@@ -789,6 +792,7 @@ class Collection {
       else this.index.invalidateRow(m.key);
     }
     if (!changed) return false;
+    this.visibleRangePending = owesVisibleRange(this, find, prefixT);
     this.emit(); this.revision++;
     // A hidden wrapper's root shown again changes no layout a report would see: its style is watched instead.
     this.shownAgain?.disconnect();
@@ -1023,6 +1027,7 @@ class Collection {
     // The inner part needs the outer row's realized window (into_view.rs `begin_inner`).
     if (inner) { if (this.target) this.target.inner = null; inner.begin(); }
     this.settleStart();
+    this.visibleRangePending = false;
     const now = this.snapshot();
     now.scrollSequence = previous.scrollSequence;
     const slackChanged = Math.abs((this.slackSpacer?.size ?? 0) - prevSlack) > 0.01;
@@ -1052,7 +1057,7 @@ class Collection {
       const m = this.mounted[byView.get(r.view)], key = this.index.order[m.position];
       return this.index.token(key) === m.token && !(noise(this.index, key, m.position, r.size) && (r.size === 0) === this.zeros.has(key));
     };
-    if (f.measurements.some(remeasures) || this.restoredAt || this.atEnd || (this.target && !(this.scrolling && fill.scrolling && !fill.gesture)) || this.pending || this.correction || !this.dims(f) || Math.abs((this.slackSpacer?.size ?? 0) - underflowSlack(this)) > 0.01) return undefined;
+    if (f.measurements.some(remeasures) || this.restoredAt || this.atEnd || (this.target && !(this.scrolling && fill.scrolling && !fill.gesture)) || this.pending || this.visibleRangePending || this.correction || !this.dims(f) || Math.abs((this.slackSpacer?.size ?? 0) - underflowSlack(this)) > 0.01) return undefined;
     const a = this.index.anchor(f.offset, g.port_main, this.followEnd);
     if (!atTarget(a, this.index.restoreAnchor(a, g.port_main), f.offset, this.endSent)) return undefined;
     const pins = this.pins();
@@ -1229,9 +1234,8 @@ class Collection {
     }
     const ready = [0, 1].map(i => reached[i] && this.edgeArmed[i] && !!this.edges[i] && !(i === 0 && this.atEnd));
     const i = ready.indexOf(true);
-    if (i < 0) return null;
-    this.disarm(i);
-    return { first: i, endAfterNoop: ready[0] && ready[1] };
+    const edge = i < 0 ? null : (this.disarm(i), { first: i, endAfterNoop: ready[0] && ready[1] });
+    return collectEvents(this, edge, find, prefixT);
   }
 }
 
@@ -1393,7 +1397,7 @@ function wake() {
 function release() {
   for (const c of Held) {
     if (!Lists.has(c.view)) Held.delete(c);
-    else if (!inactive(c.el)) { Held.delete(c); for (const m of c.mounted) m.epoch = ++c.nextEpoch; c.revision++; }
+    else if (!inactive(c.el)) { Held.delete(c); c.visibleRangePending = owesVisibleRange(c, find, prefixT); for (const m of c.mounted) m.epoch = ++c.nextEpoch; c.revision++; }
   }
 }
 // Lists whose kept rows changed in a commit that left their data alone.
@@ -1469,27 +1473,5 @@ function report(bytes, f, fill) {
   return true;
 }
 function edges(c, edge) {
-  let endAfterNoop = edge.endAfterNoop;
-  // @ref LLP 1010 — a list on a route its stack keeps covered is hidden and
-  // inert: its edge waits, armed, for the route to show (runner/collection.rs).
-  if (inactive(c.el)) {
-    c.rearm(edge.first);
-    if (!Held.has(c)) { Held.add(c); journal.push(`t=${clock.now} ${edge.first ? "reachend" : "reachstart"} view ${c.view} waits: its list is on a covered route; it is offered when the route shows`); }
-    return;
-  }
-  for (const [position, i] of [[0, edge.first], [1, 1]]) {
-    if (position === 1 && (!endAfterNoop || !c.edgeArmed[1])) break;
-    if (position === 1) c.disarm(1);
-    if (i === 1 && Deferred.some(d => d[0] === c)) { c.edgeArmed[1] = true; break; }
-    const before = rev(), since = ticket();
-    const ok = c.edges[i]();
-    if (ok === false) { c.rearm(i); break; }
-    if (position === 0 && edge.endAfterNoop && rev() !== before) {
-      endAfterNoop = false;
-      const targets = [...Resources, ...Mutations].filter(t => (t.ticket ? [t.ticket] : t.tickets ?? []).some(k => k.id > since)); // a parallel mutation's sends too
-      for (let k = Deferred.length - 1; k >= 0; k--) if (Deferred[k][0] === c) Deferred.splice(k, 1);
-      Deferred.push([c, targets]);
-      wake();
-    }
-  }
+  deliverEvents(c, edge, { inactive, Held, Lists, Deferred, Resources, Mutations, journal, clock, rev, ticket, wake, publish });
 }

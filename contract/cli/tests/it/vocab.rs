@@ -503,6 +503,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("keyboardgeometrychange", "view", "done"),
         ("reachstart", "view", "done"),
         ("reachend", "view", "done"),
+        ("visiblerangechange", "view", "pair"),
         ("text-transform", "input", "\"uppercase\""),
         ("transform", "view", "\"rotate(45 10 10)\""),
         ("selectionchange", "view", "done"),
@@ -550,11 +551,12 @@ fn contextual_attributes_are_refused_elsewhere() {
     assert_eq!(listed, tested, "every CONTEXTUAL entry needs a case");
     for (name, tag, val) in cases.iter().chain([&("robots", "view", "\"x\"")]) {
         let source = format!(
-            "component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  view\n    {tag} {name}={val}\n"
+            "component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  action pair(s: number, e: number)\n    let z = s + e\n  view\n    {tag} {name}={val}\n"
         );
         let error = contract::compile(&source).unwrap_err();
         let id = match *name {
             "reachstart" | "reachend" => "lower-collection-edge",
+            "visiblerangechange" => "lower-list-virtualized",
             "historyswipe" => "lower-navigate-root",
             "keyboardgeometrychange" => "lower-keyboardgeometrychange-root",
             "-exact-control-size" => "lower-button-style-attr",

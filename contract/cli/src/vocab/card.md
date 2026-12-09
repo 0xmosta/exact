@@ -62,7 +62,7 @@ select | value disabled | change
 option | value
 time | datetime format
 progress | value max start end
-list | listStyle appearance virtualized refreshing scroll-start | reachstart reachend refresh
+list | listStyle appearance virtualized refreshing scroll-start | reachstart reachend visiblerangechange refresh
 scroll | scrollTop scrollZoom navigationScroll keyboardDismissMode | scroll scrollend
 dialog | closedby | cancel close
 
@@ -187,7 +187,7 @@ test "a pick survives a relaunch"
   expect text "n" == "1"
 ```
 ### composing a screen
-One focal point. Use parts, a filled button and live header search. See `grouped-form`. Nest buttons under `EmptyState`.
+One focal point; use parts, filled buttons, header search (`grouped-form`), buttons in `EmptyState`.
 ```contract
 use SummaryCard from "exact:content"
 column gap=16 padding=16

@@ -245,6 +245,13 @@ impl Lowerer<'_> {
                     edge.span,
                 );
             }
+            if let Some(range) = attrs.iter().find(|a| a.name == "visiblerangechange") {
+                return err(
+                    "lower-list-virtualized",
+                    super::vocab::collection_visible_range_refusal(),
+                    range.span,
+                );
+            }
         }
         if let Some(margin) = literal(attrs, "reach-margin") {
             reach_margin(margin, virtualized)?;

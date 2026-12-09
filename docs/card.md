@@ -75,7 +75,7 @@ select: value disabled; on change
 option "…": value
 time: datetime format
 progress: value max start end
-list: listStyle appearance virtualized refreshing scroll-start; on reachstart reachend refresh
+list: listStyle appearance virtualized refreshing scroll-start; on reachstart reachend visiblerangechange refresh
 scroll: scrollTop scrollZoom navigationScroll keyboardDismissMode; on scroll scrollend
 dialog: closedby; on cancel close
 

@@ -3012,7 +3012,7 @@ its `href` without reaching an ancestor's `press` handler.
 | One `Picked[]`, then optionally an `InputEvent` | `change`, `input` on `type="file"` |
 | One `MarkdownSelection` | `select` on a `textarea` with Markdown or atoms |
 | One `InputEvent` | `select` on a text field or any other `textarea` ([form controls](#form-controls-radio-inputevent-setselectionrange)) |
-| Two numbers | `pan`, `panrelease`, `heightrelease` |
+| Two numbers | `pan`, `panrelease`, `heightrelease`; `visiblerangechange` on `list virtualized=true` (half-open `[start, end)` row indices intersecting the visible viewport; `(0, 0)` when empty) |
 | Three numbers | `pinch`, `pinchrelease` (scale, viewport x, viewport y) |
 | A string, an `option<string>`, then optionally a `ReorderEvent` | `reorderdrop`, on a vertical `list virtualized=true` or a grouped settings list, whose reorder rows are keyed by strings: the dragged row's key, then the key it lands before (`none` at the end); an action taking one more parameter also hears `ReorderEvent { from, to }`, the two lists' `id`s (equal within one list; LLP 1094 D2) |
 | Four numbers | `transformgeometry` |

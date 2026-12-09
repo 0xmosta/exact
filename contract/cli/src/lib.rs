@@ -109,7 +109,7 @@ pub(crate) fn observed_read_to_string(path: &Path) -> std::io::Result<String> {
     observe_file(path);
     std::fs::read_to_string(path)
 }
-pub use contract_lower::vocab::collection_edge_refusal;
+pub use contract_lower::vocab::{collection_edge_refusal, collection_visible_range_refusal};
 use contract_lower::{Profile, SourceOutput};
 pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
