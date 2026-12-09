@@ -38,6 +38,23 @@ final class RasterRevealIOSTests: XCTestCase {
         return window
     }
 
+    /// Runs `body` where a press's handler runs: in the event dispatch of one of UIKit's updates of `view`, with a
+    /// whole allowance before the update's deadline. Before iOS 18 the host reads no update, and `body` runs at once.
+    private func inAnUpdate(of view: UIView, _ body: @escaping () -> Void) {
+        guard #available(iOS 18, *) else { body(); return }
+        var done = false
+        let link = UIUpdateLink(view: view)
+        link.addAction(to: .beforeEventDispatch) { link, info in
+            guard !done, info.completionDeadlineTime - CACurrentMediaTime() > 1.5 * RevealCoordinator.allowanceSeconds else { return }
+            link.isEnabled = false
+            body()
+            done = true
+        }
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
+        waitFor("one of UIKit's updates") { done }
+    }
+
     private func mountBatch(id: UInt32, source: String, decoding: String?, size: Int = 48, hidden: Bool = false) -> Batch {
         var props: [String: Any] = ["imageSource": source]
         if let decoding { props["decoding"] = decoding }
@@ -73,8 +90,10 @@ final class RasterRevealIOSTests: XCTestCase {
         let appPath = try makeAppPNG(in: dir, name: "thumb-\(UUID().uuidString).png", width: 64, height: 64)
 
         // Discrete input (key) revealing a `decoding="sync"` image waits up to 4 ms and lands pixels in the same frame.
-        session.withRevealSource(.key) {
-            session.applyNow(mountBatch(id: 10, source: appPath, decoding: "sync", size: 48))
+        inAnUpdate(of: presenter.viewport) {
+            session.withRevealSource(.key) {
+                session.applyNow(self.mountBatch(id: 10, source: appPath, decoding: "sync", size: 48))
+            }
         }
         let view = try XCTUnwrap(presenter.views[10])
         XCTAssertNotNil(view.raster, "discrete-input reveal should wait for small sync thumbnail in the same frame")
@@ -122,9 +141,11 @@ final class RasterRevealIOSTests: XCTestCase {
         let p2 = try makeAppPNG(in: dir, name: "b-\(UUID().uuidString).png", width: 64, height: 64)
 
         // Exhaust the current frame's allowance before the second change in the same frame.
-        _ = loader.reveal.armAllowance(now: CACurrentMediaTime() - 0.010, for: presenter.viewport)
-        session.withRevealSource(.press) {
-            session.applyNow(mountBatch(id: 20, source: p1, decoding: "sync", size: 48))
+        inAnUpdate(of: presenter.viewport) {
+            _ = loader.reveal.armAllowance(now: CACurrentMediaTime() - 0.010, for: presenter.viewport)
+            session.withRevealSource(.press) {
+                session.applyNow(self.mountBatch(id: 20, source: p1, decoding: "sync", size: 48))
+            }
         }
         let diag1 = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
         XCTAssertEqual(diag1["waits"] as? Int, 0, "spent frame allowance skips waiting")
@@ -133,19 +154,18 @@ final class RasterRevealIOSTests: XCTestCase {
 
         // Next frame submission resets allowance; a carried projection arms that frame's fresh allowance.
         loader.reveal.resetFrameAllowance()
-        loader.reveal.beginOrTakeOverReveal(.key)
-        session.applyNow(mountBatch(id: 21, source: p2, decoding: "sync", size: 48))
-        let root = try XCTUnwrap(presenter.views[21])
-        loader.presentProjection(root, in: session)
-        XCTAssertNotNil(root.raster, "expanded projection on next display tick arms fresh allowance and lands sync pixels")
+        inAnUpdate(of: presenter.viewport) {
+            loader.reveal.beginOrTakeOverReveal(.key)
+            session.applyNow(self.mountBatch(id: 21, source: p2, decoding: "sync", size: 48))
+            if let root = presenter.views[21] { loader.presentProjection(root, in: session) }
+        }
+        XCTAssertNotNil(presenter.views[21]?.raster, "expanded projection on next display tick arms fresh allowance and lands sync pixels")
     }
 
-    /// The frame an allowance belongs to is UIKit's UI update. While one is scheduled, a main-queue turn before its
-    /// commit submits nothing, so the allowance stands; the commit ends it, also when the allowance was armed
-    /// within the update, as a touch's handler arms it; and an allowance armed with less than 4 ms to the update's
-    /// deadline stops there. Between updates, a turn that changes nothing asks UIKit for no update, and its
-    /// allowance ends with it.
-    func testTheAllowanceBelongsToUIKitsUpdate() throws {
+    /// An allowance armed while UIKit has an update scheduled or running is that update's. A main-queue turn before
+    /// the update's commit and a later phase of the update share it; the commit ends it, also when it was armed
+    /// within the update, as a press's handler arms it; and it stops at the update's deadline, after the commit too.
+    func testAnUpdatesRevealsShareItsAllowanceUntilItsCommit() throws {
         guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateInfo needs iOS 18") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit runs UI updates for a scene's windows") }
         ExactImages.install()
@@ -155,60 +175,154 @@ final class RasterRevealIOSTests: XCTestCase {
         defer { session.destroy(); window.isHidden = true }
         let reveal = try XCTUnwrap(session.rasters as? RasterLoader).reveal
         let viewport = presenter.viewport
+        // Arming times behind every update, so that only a deadline a case aims at can stop an allowance
+        let past = CACurrentMediaTime() - 10, whole = RevealCoordinator.allowanceSeconds
         var commits = 0
-        var stood: Bool?, fresh: Double?, stops: (deadline: Double, near: Double, far: Double)?, next: Double?
+        var first: Double?, acrossTurn: Bool?, acrossPhases: Bool?, afterCommit: (end: Double, armed: Bool)?
+        var stops: (deadline: Double, near: Double, far: Double)?, inEvents: Double?, afterItsCommit: (end: Double, armed: Bool)?
+        var committed: (deadline: Double, near: Double)?
         let updates = UIUpdateLink(view: viewport)
         updates.addAction(to: .afterUpdateScheduled) { _, _ in
-            guard stood == nil else { return }
+            guard acrossTurn == nil else { return }
             reveal.resetFrameAllowance()
-            let armed = reveal.armAllowance(now: 100, for: viewport), before = commits
+            let armed = reveal.armAllowance(now: past + 1, for: viewport).end, before = commits
+            first = armed
             DispatchQueue.main.async {
                 // An update scheduled late commits before this turn: the next one decides
-                guard stood == nil, commits == before else { return }
-                stood = reveal.armAllowance(now: 200, for: viewport) == armed
+                guard acrossTurn == nil, commits == before else { return }
+                let later = reveal.armAllowance(now: past + 2, for: viewport)
+                acrossTurn = later.end == armed && !later.armed
             }
         }
         updates.addAction(to: .afterEventDispatch) { _, info in
-            guard fresh != nil, stops == nil else { return }
+            guard afterCommit != nil, stops == nil else { return }
             let deadline = info.completionDeadlineTime
             reveal.resetFrameAllowance()
-            let near = reveal.armAllowance(now: deadline - 0.001, for: viewport)
+            let near = reveal.armAllowance(now: deadline - 0.001, for: viewport).end
             reveal.resetFrameAllowance()
-            stops = (deadline, near, reveal.armAllowance(now: deadline - 0.010, for: viewport))
+            let far = reveal.armAllowance(now: deadline - 0.010, for: viewport).end
+            stops = (deadline, near, far)
+            reveal.resetFrameAllowance()
+            inEvents = reveal.armAllowance(now: past + 5, for: viewport).end
+        }
+        updates.addAction(to: .beforeCATransactionCommit) { _, _ in
+            guard acrossTurn != nil, acrossPhases == nil, let first else { return }
+            let later = reveal.armAllowance(now: past + 3, for: viewport)
+            acrossPhases = later.end == first && !later.armed
         }
         updates.addAction(to: .afterCATransactionCommit) { _, _ in commits += 1 }
-        updates.addAction(to: .afterUpdateComplete) { _, _ in
-            if stops != nil, next == nil { next = reveal.armAllowance(now: 400, for: viewport) }
-            if stood != nil, fresh == nil { fresh = reveal.armAllowance(now: 300, for: viewport) }
+        updates.addAction(to: .afterUpdateComplete) { _, info in
+            if inEvents != nil, afterItsCommit == nil {
+                afterItsCommit = reveal.armAllowance(now: past + 6, for: viewport)
+                reveal.resetFrameAllowance()
+                committed = (info.completionDeadlineTime, reveal.armAllowance(now: info.completionDeadlineTime - 0.001, for: viewport).end)
+            }
+            if acrossPhases != nil, afterCommit == nil { afterCommit = reveal.armAllowance(now: past + 4, for: viewport) }
         }
         updates.requiresContinuousUpdates = true
         updates.isEnabled = true
         defer { updates.isEnabled = false }
-        waitFor("UIKit's updates") { next != nil }
-        XCTAssertEqual(stood, true, "a main-queue turn before the commit ends no allowance")
-        XCTAssertEqual(fresh, 300 + RevealCoordinator.allowanceSeconds, "the commit ended the allowance armed before it")
+        waitFor("UIKit's updates") { committed != nil }
+        XCTAssertEqual(acrossTurn, true, "a main-queue turn before the scheduled update's commit shares its allowance")
+        XCTAssertEqual(acrossPhases, true, "and so does a later phase of the update")
+        XCTAssertEqual(afterCommit?.armed, true, "the commit ended it")
+        XCTAssertEqual(afterCommit?.end, past + 4 + whole)
         let s = try XCTUnwrap(stops)
         XCTAssertEqual(s.near, s.deadline, "an allowance armed 1 ms before the update's deadline stops at it")
-        XCTAssertEqual(s.far, s.deadline - 0.010 + RevealCoordinator.allowanceSeconds, "one armed 10 ms before it lasts its 4 ms")
-        XCTAssertEqual(next, 400 + RevealCoordinator.allowanceSeconds, "the update's commit ended the allowance armed in its event phase")
+        XCTAssertEqual(s.far, s.deadline - 0.010 + whole, "one armed 10 ms before it lasts its 4 ms")
+        XCTAssertEqual(inEvents, past + 5 + whole)
+        XCTAssertEqual(afterItsCommit?.armed, true, "the update's commit ended the allowance armed in its event phase")
+        XCTAssertEqual(committed?.near, committed?.deadline, "after its commit the update's deadline still stops an allowance")
+    }
 
-        updates.requiresContinuousUpdates = false
-        var ended: Bool?
-        func armBetweenUpdates() {
+    /// An allowance armed between updates has no deadline and stands until UIKit commits. A later turn between
+    /// updates shares it, and so does an update it runs into, whose commit ends it. An update that began after it
+    /// ran out has its own, since the earlier wait took none of that update's time, but not its own counts.
+    func testAnAllowanceArmedBetweenUpdatesStandsUntilUIKitCommits() throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateInfo needs iOS 18") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit runs UI updates for a scene's windows") }
+        ExactImages.install()
+        let session = ExactApp.shared.makeSession(label: "d6-reveal-between")
+        let presenter = session.presenter
+        let window = show(presenter, in: scene)
+        defer { session.destroy(); window.isHidden = true }
+        let reveal = try XCTUnwrap(session.rasters as? RasterLoader).reveal
+        let viewport = presenter.viewport
+        let past = CACurrentMediaTime() - 10, whole = RevealCoordinator.allowanceSeconds
+        var commits = 0
+        /// What the next update's event dispatch and its end do, set by a turn between updates
+        var inNextUpdate: (() -> Void)?, atItsEnd: (() -> Void)?
+        let updates = UIUpdateLink(view: viewport)
+        updates.addAction(to: .beforeEventDispatch) { _, _ in inNextUpdate?(); inNextUpdate = nil }
+        updates.addAction(to: .afterCATransactionCommit) { _, _ in commits += 1 }
+        updates.addAction(to: .afterUpdateComplete) { link, _ in
+            guard inNextUpdate == nil, let end = atItsEnd else { return }
+            atItsEnd = nil
+            link.requiresContinuousUpdates = false
+            end()
+        }
+        updates.isEnabled = true
+        defer { updates.isEnabled = false }
+        /// Runs `arm` in a main-queue turn between updates and `later` in a turn after it, then `inUpdate` in the event
+        /// dispatch of the first update after them and `atEnd` as that update ends. It starts over when an update
+        /// came in between.
+        func betweenUpdates(_ arm: @escaping () -> Void, later: @escaping () -> Void = {}, inUpdate: @escaping () -> Void, atEnd: @escaping () -> Void) {
+            func again() { betweenUpdates(arm, later: later, inUpdate: inUpdate, atEnd: atEnd) }
             DispatchQueue.main.async {
-                guard UIUpdateInfo.current(for: viewport) == nil else { armBetweenUpdates(); return }
+                guard UIUpdateInfo.current(for: viewport) == nil else { again(); return }
                 reveal.resetFrameAllowance()
-                let armed = reveal.armAllowance(now: 500, for: viewport), before = commits
+                arm()
+                let before = commits
                 DispatchQueue.main.async {
-                    // An update of the scene since the arming keeps or ends the allowance itself: the next try decides
-                    guard UIUpdateInfo.current(for: viewport) == nil, commits == before else { armBetweenUpdates(); return }
-                    ended = reveal.armAllowance(now: 600, for: viewport) != armed
+                    guard UIUpdateInfo.current(for: viewport) == nil, commits == before else { again(); return }
+                    later()
+                    inNextUpdate = {
+                        guard commits == before else { atItsEnd = nil; updates.requiresContinuousUpdates = false; again(); return }
+                        inUpdate()
+                    }
+                    atItsEnd = atEnd
+                    updates.requiresContinuousUpdates = true
                 }
             }
         }
-        armBetweenUpdates()
-        waitFor("a turn between UIKit's updates") { ended != nil }
-        XCTAssertEqual(ended, true, "between updates, a turn that changes nothing ends its allowance")
+
+        var ranOut: Double?, laterTurn: Bool?, itsOwn: (end: Double, armed: Bool)?, done = false
+        var counted: Int?, countedAfterCommit: Int?
+        betweenUpdates({
+            ranOut = reveal.armAllowance(now: past + 1, for: viewport).end
+            reveal.frameWaitedPictures = 3
+        }, later: {
+            let later = reveal.armAllowance(now: past + 2, for: viewport)
+            laterTurn = later.end == ranOut && !later.armed
+        }, inUpdate: {
+            itsOwn = reveal.armAllowance(now: past + 3, for: viewport)
+            counted = reveal.frameWaitedPictures
+        }, atEnd: {
+            countedAfterCommit = reveal.frameWaitedPictures
+            done = true
+        })
+        waitFor("an update after an allowance that ran out") { done }
+        XCTAssertEqual(ranOut, past + 1 + whole, "no deadline is known between updates")
+        XCTAssertEqual(laterTurn, true, "a later main-queue turn between updates shares the allowance")
+        XCTAssertEqual(itsOwn?.armed, true, "an update that began after the allowance ran out has its own")
+        XCTAssertEqual(itsOwn?.end, past + 3 + whole)
+        XCTAssertEqual(counted, 3, "the pictures waited for stay counted until the commit")
+        XCTAssertEqual(countedAfterCommit, 0)
+
+        var running: Double?, shared: (end: Double, armed: Bool)?, afterCommit: (end: Double, armed: Bool)?
+        done = false
+        betweenUpdates({
+            running = reveal.armAllowance(now: CACurrentMediaTime() + 10, for: viewport).end
+        }, inUpdate: {
+            shared = reveal.armAllowance(now: past + 4, for: viewport)
+        }, atEnd: {
+            afterCommit = reveal.armAllowance(now: past + 5, for: viewport)
+            done = true
+        })
+        waitFor("an update an allowance runs into") { done }
+        XCTAssertEqual(shared?.armed, false, "an update the allowance runs into shares it")
+        XCTAssertEqual(shared?.end, running)
+        XCTAssertEqual(afterCommit?.armed, true, "and that update's commit ended it")
     }
 
     func testScrollCancelsUnpresentedRevealAndCapRejectsSeventeenthPicture() throws {
@@ -262,8 +376,10 @@ final class RasterRevealIOSTests: XCTestCase {
             for _ in 0..<max(n, 32) { gate.signal() }
         }
         loader.reveal.resetFrameAllowance()
-        session.withRevealSource(.press) {
-            session.applyNow(wireBatch(ops))
+        inAnUpdate(of: presenter.viewport) {
+            session.withRevealSource(.press) {
+                session.applyNow(wireBatch(ops))
+            }
         }
         let diag = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
         XCTAssertEqual(diag["waits"] as? Int, 1, "bounded reveal wait should run once")
@@ -376,8 +492,10 @@ final class RasterRevealIOSTests: XCTestCase {
         }
 
         loader.reveal.resetFrameAllowance()
-        session.withRevealSource(.press) {
-            session.applyNow(wireBatch(revealOps))
+        inAnUpdate(of: presenter.viewport) {
+            session.withRevealSource(.press) {
+                session.applyNow(wireBatch(revealOps))
+            }
         }
 
         let sharedNew = try XCTUnwrap(presenter.views[300])

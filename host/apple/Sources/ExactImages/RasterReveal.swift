@@ -39,13 +39,13 @@ final class RevealCoordinator {
     /// reveal/affected pass, held until their normal wake reconcile turn.
     var stagedReady: [UInt64: NativeRasterLease] = [:]
 
-    /// Unsubmitted-frame allowance state. Armed once on the first check that
-    /// can delay this frame's publication (before any scoped layout), shared
-    /// across takeovers in the same frame, and cleared once the frame submits.
-    private var allowanceEnd: Double?
+    /// The frame's allowance, armed on the first check that can delay the frame's publication, before any scoped
+    /// layout, and shared by every reveal and takeover in the frame: when it ends and, on iOS and tvOS 18, the
+    /// `modelTime` of the UI update it was armed in, nil between updates.
+    private var allowance: (end: Double, update: Double?)?
     /// The `UIUpdateLink` that ends the allowance when UIKit commits (iOS and tvOS 18)
     private var commitLink: AnyObject?
-    private var turnCheckQueued = false
+    private var turnEndQueued = false
     var frameWaitedPictures = 0
     var frameOutputPixels: UInt64 = 0
 
@@ -105,19 +105,21 @@ final class RevealCoordinator {
         carriedSource = nil
     }
 
-    /// Arms the frame's one allowance unless it is armed: 4 ms from `now`, or up to the frame's deadline if that
-    /// is nearer (LLP 1145 D6). On iOS and tvOS 18 the frame is the UI update that commits what `view` shows.
-    func armAllowance(now: Double, for view: RevealPlatformView) -> Double {
-        if let allowanceEnd { return allowanceEnd }
-        let limit = min(now + Self.allowanceSeconds, updateDeadline(for: view) ?? .infinity)
-        allowanceEnd = limit
+    /// Arms the frame's one allowance unless one stands: 4 ms from `now`, or up to the frame's deadline if that is
+    /// nearer (LLP 1145 D6, "The frame on Apple"). `armed` says whether this call armed it. An allowance armed in
+    /// place of one that does not stand keeps the frame's counts of pictures and pixels, which end with the commit.
+    func armAllowance(now: Double, for view: RevealPlatformView) -> (end: Double, armed: Bool) {
+        let update = currentUpdate(for: view)
+        if let allowance, stands(allowance, in: update) { return (allowance.end, false) }
+        let end = min(now + Self.allowanceSeconds, update?.deadline ?? .infinity)
+        allowance = (end, update?.model)
         endWithTheFrame(of: view)
-        return limit
+        return (end, true)
     }
 
-    /// The frame was submitted, or none was asked for: the next one has its own allowance.
+    /// Ends the allowance and the frame's counts: the next frame has its own.
     func resetFrameAllowance() {
-        allowanceEnd = nil
+        allowance = nil
         frameWaitedPictures = 0
         frameOutputPixels = 0
         #if os(iOS) || os(tvOS)
@@ -125,50 +127,52 @@ final class RevealCoordinator {
         #endif
     }
 
-    /// The deadline of the UI update of `view` that is scheduled or running (iOS and tvOS 18).
-    /// [`UIUpdateInfo`](https://developer.apple.com/documentation/uikit/uiupdateinfo) answers from an update's
-    /// scheduling to its end, and with nothing between updates.
-    private func updateDeadline(for view: RevealPlatformView) -> Double? {
+    /// Whether a reveal shares `allowance` while `update` is scheduled or running (nil: between updates). In an update
+    /// it shares one armed in that update and one that ends after the update's model time; any other ran out before
+    /// this update's time began and took none of it. Between updates it shares one armed between updates, which
+    /// stands until UIKit commits.
+    private func stands(_ allowance: (end: Double, update: Double?), in update: (model: Double, deadline: Double)?) -> Bool {
+        guard let update else { return allowance.update == nil }
+        return allowance.update == update.model || allowance.end > update.model
+    }
+
+    /// The `modelTime` and `completionDeadlineTime` of the UI update of `view` that is scheduled or running, on iOS
+    /// and tvOS 18. [`UIUpdateInfo`](https://developer.apple.com/documentation/uikit/uiupdateinfo) answers from an
+    /// update's scheduling to its end and is nil between updates. After the update's commit its deadline is about
+    /// when the next update begins, so a wait that stops there delays no update.
+    private func currentUpdate(for view: RevealPlatformView) -> (model: Double, deadline: Double)? {
         #if os(iOS) || os(tvOS)
-        if #available(iOS 18, tvOS 18, *) { return UIUpdateInfo.current(for: view)?.completionDeadlineTime }
+        if #available(iOS 18, tvOS 18, *), let info = UIUpdateInfo.current(for: view) {
+            return (info.modelTime, info.completionDeadlineTime)
+        }
         #endif
         return nil
     }
 
-    /// Ends the allowance with its frame. On iOS and tvOS 18 that is when UIKit commits an update of `view`. No
-    /// commit follows work that changes nothing that shows, since UIKit then schedules no update, so the allowance
-    /// also ends at the main queue's next turn if no update is scheduled by then. Before 18 and on macOS, where
-    /// the host hears of no commit, that turn always ends it.
+    /// Ends the allowance with its frame. On iOS and tvOS 18 UIKit's next commit of `view` ends it: the link is
+    /// enabled only until then and asks UIKit for no update. Before 18 and on macOS the host hears of no commit, and
+    /// the allowance ends at the main queue's next turn, which can come before the commit.
     private func endWithTheFrame(of view: RevealPlatformView) {
         #if os(iOS) || os(tvOS)
-        if #available(iOS 18, tvOS 18, *) { endAtTheCommit(of: view) }
+        if #available(iOS 18, tvOS 18, *) {
+            if commitLink == nil {
+                let link = UIUpdateLink(view: view)
+                link.addAction(to: .afterCATransactionCommit) { [weak self] _, _ in self?.resetFrameAllowance() }
+                commitLink = link
+            }
+            (commitLink as? UIUpdateLink)?.isEnabled = true
+            return
+        }
         #endif
-        // Queue one check at a time: it judges whatever allowance stands when it runs
-        guard !turnCheckQueued else { return }
-        turnCheckQueued = true
-        DispatchQueue.main.async { [weak self, weak view] in
+        // Queue one block at a time: it runs after this turn and ends whatever allowance stands then
+        guard !turnEndQueued else { return }
+        turnEndQueued = true
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            turnCheckQueued = false
-            if let view, updateDeadline(for: view) != nil { return }
+            turnEndQueued = false
             resetFrameAllowance()
         }
     }
-
-    #if os(iOS) || os(tvOS)
-    /// Has UIKit's next commit of `view` end the allowance. The link is enabled only until then, and asks UIKit
-    /// for no update.
-    @available(iOS 18, tvOS 18, *)
-    private func endAtTheCommit(of view: UIView) {
-        if commitLink == nil {
-            let link = UIUpdateLink(view: view)
-            for phase in [UIUpdateActionPhase.afterCATransactionCommit, .afterLowLatencyCATransactionCommit] {
-                link.addAction(to: phase) { [weak self] _, _ in self?.resetFrameAllowance() }
-            }
-            commitLink = link
-        }
-        (commitLink as? UIUpdateLink)?.isEnabled = true
-    }
-    #endif
 
     func recordWait(ms: Double, waited: Int, landed: Int) {
         waits += 1
@@ -462,10 +466,13 @@ extension RasterLoader {
                                settled: inout [(view: NodeView, generation: Int?, failure: String?)],
                                tookFor: inout Presenter?) {
         let now = CACurrentMediaTime()
-        let deadline = reveal.armAllowance(now: now, for: session.presenter.viewport)
+        let allowance = reveal.armAllowance(now: now, for: session.presenter.viewport)
+        let deadline = allowance.end
         if now >= deadline {
+            // An allowance armed just now with no time in it stopped at an update's deadline that has passed
+            let reason = allowance.armed ? "deadline passed" : "allowance spent"
             for view in initialSyncViews where view.raster == nil {
-                reveal.recordMiss(view: view.id, reason: "allowance spent", session: session)
+                reveal.recordMiss(view: view.id, reason: reason, session: session)
             }
             reveal.clearCarriedReveal()
             return
