@@ -16,12 +16,18 @@ import UIKit
 /// the display delivers, which must not be the clock's own callbacks or
 /// change with the rate the clock asks for.
 /// It asks for the highest rate any user is asking for. Users tick in the
-/// order they gave (`Order`), the session's frame first.
+/// order they gave (`Order`): an aligned fill, then the session's frame.
 package final class FrameClock: NSObject {
     package static let shared = FrameClock()
 
-    /// Aligned fills land first; a correction moves the port before the reveal and the pump read it.
-    package enum Order: Int { case fillAlign, session, offsetDriver, navigationReveal, scroll, heavyLeaves, svgFilter, resizeGrip, stage, nativeResize, keysCover, hoverFollow }
+    /// A user's raw value is its bit in `asking`, which Frame Health reports from bit 40 of a row's flags
+    /// (`docs/contract-for-agents.md`), so a new user goes last. Users tick in this order, a correction moving the
+    /// port before the reveal and the pump read it, after an aligned fill, which lands first.
+    package enum Order: Int {
+        case session, offsetDriver, navigationReveal, scroll, heavyLeaves, svgFilter, resizeGrip, stage, nativeResize, keysCover, hoverFollow, fillAlign
+        /// Where the user ticks in a frame
+        var turn: Int { self == .fillAlign ? -1 : rawValue }
+    }
 
     private final class User {
         weak var owner: AnyObject?
@@ -121,7 +127,7 @@ package final class FrameClock: NSObject {
     /// ask anew, during it; one dropped before its turn does not tick.
     func fire(_ link: CADisplayLink) {
         RevealFrameClock.shared.noteDeadline(link.targetTimestamp)
-        let order = self.order ?? users.sorted { ($0.value.order.rawValue, $0.key.hashValue) < ($1.value.order.rawValue, $1.key.hashValue) }.map(\.key)
+        let order = self.order ?? users.sorted { ($0.value.order.turn, $0.key.hashValue) < ($1.value.order.turn, $1.key.hashValue) }.map(\.key)
         self.order = order
         for key in order {
             guard let user = users[key], user.owner != nil else { continue }
