@@ -1117,7 +1117,8 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "clock" ( "settle" | "data" | "+" NUMBER [ "real" ] | NUMBER ) NL
               | "clock" "held" { IDENT } [ NUMBER ( "s" | "ms" ) ] NL
                                                      (* real time, the clock frozen, until held requests reply *)
-              | "clock" "until" "state" IDENT { "." ( IDENT | NUMBER ) } "==" scalar "within" NUMBER NL
+              | "clock" "until" "state" [ "." ] state-path
+                  "==" ( scalar | "[" [ scalar { "," scalar } ] "]" ) "within" NUMBER NL
                                                      (* real time, the clock frozen, until it holds *)
               | "resize" NUMBER "x" NUMBER NL        (* the window, mid-test: 800x600 *)
               | "prefer" IDENT { "." IDENT } ( IDENT | STRING ) NL
@@ -1943,7 +1944,10 @@ reads a list's item count; a missing field fails
 naming the fields there. A leading dot (`expect state.badge == 3`,
 `expect state.notifications.0.title == "Ready"`) reads a record of the `state`
 reply itself instead of the app's own state, with the same comparisons against a
-literal (never `state <path>` on the right). The expected value uses the expression grammar's literals:
+literal (never `state <path>` on the right); `clock until state.badge == 3
+within 100` waits on such a record too (`==` only, against a string, a number,
+`true`, `false`, `null` or a list of them). For `expect state`, the expected
+value uses the expression grammar's literals:
 numbers, including negatives (`== -3`), strings, bools, `none`, `some(literal)`,
 lists (`["a", "b"]`, `[[1, -2], []]`), and shapes with literal fields
 (`Point(x=1, y=-2)`). Lists and shapes may span lines and keep a trailing comma.
