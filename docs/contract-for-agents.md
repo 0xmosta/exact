@@ -7870,9 +7870,10 @@ field or type absent from the installed binary is refused and requires a new
 binary).
 
 `exactViewport().displayMode` reads the current CSS display mode on the web.
-macOS and Windows report `fullscreen` while the window is in full screen,
-`window-controls-overlay` when the overlay is enabled, and `standalone`
-otherwise. Other native hosts report `standalone`. Declare the string on the
+macOS, Windows and desktop Linux report `fullscreen` while the window is in
+full screen, macOS and Windows report `window-controls-overlay` when the
+overlay is enabled, and each reports `standalone` otherwise. Other native hosts
+report `standalone`. Declare the string on the
 resource's shape. `state.device.displayMode`
 reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
@@ -7883,17 +7884,18 @@ or on the web the document's root element (`document.fullscreenElement ===
 document.documentElement`) — holds the full screen `exitFullscreen()` leaves.
 A `video` or any other element in full screen leaves it `false`, as do the
 browser's own full screen (such as F11) and `prefer display-mode fullscreen`.
-`state.device.fullscreen` reports it too. Reported on the web and macOS; iOS,
-tvOS and other native hosts report `false` for now. On macOS it is the window's
+`state.device.fullscreen` reports it too. Reported on the web, macOS, Windows
+and desktop Linux windows; iOS, tvOS, Android, headless and DRM hosts report
+`false`. On macOS it is the window's
 `.fullScreen` style mask, read at mount and at
 `didEnterFullScreen`/`didExitFullScreen`, and `prefer display-mode` leaves it
 alone. On the web, entering or leaving full screen delivers `resize` and
 `fullscreenchange` as the browser's two events, in whichever order the engine
 sends them, and Exact commits each without delay (LLP 1039 D2, D7) — so an app
 must not assume `fullscreen` and the viewport's size change in the same commit
-on the web. On Windows, and in the windows Exact's Mac app opens, they change in
-one commit; a Mac app that puts Exact's view in a window of its own gets the
-new size first.
+on the web. On Windows and desktop Linux, and in the windows Exact's Mac app
+opens, they change in one commit; a Mac app that puts Exact's view in a window
+of its own gets the new size first.
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
@@ -8452,7 +8454,8 @@ shows. `projectId` is the app's EAS project ID, the ID that
 `extra.eas.projectId` holds for EAS builds. Observe has parts for Apple
 platforms, Android, Linux and the web, and none for Windows: an app that
 declares Windows or builds for it stops with `app.json launch: observe has no
-windows launch part`. These settings are optional:
+windows launch part`. The watch app (`app.json` `watch`) links no launch parts,
+so it sends no Observe data. These settings are optional:
 
 - `endpoint`: the server that receives the data. The default is
   `https://o.expo.dev`.
@@ -8517,8 +8520,8 @@ An action sends the app's own data with these commands:
   the attributes before it. The severity is `trace`, `debug`, `info` (the
   default), `warn`, `error` or `fatal`.
 - `observeAttributes(Attributes(...))` sets the attributes that each later
-  event, feedback and metric carries. Each call replaces the whole set; it
-  does not add to it.
+  event, feedback and metric carries, except `expo.updates.download_time` on
+  Apple platforms. Each call replaces the whole set; it does not add to it.
 - `observeError(message, type)` reports an error. Only the message is
   necessary. An error does not carry the attributes that `observeAttributes`
   set.
