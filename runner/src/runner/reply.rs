@@ -285,6 +285,12 @@ impl<D: DataSource> Runner<D> {
         self.log_outcome(&what, &result, was_poisoned);
         match (self.kept_landing.take(), handles, &result) {
             (Some(kept), handles, Ok(_)) => self.kept_stands(kept, target, handles),
+            (_, Some(handles), Err(e))
+                if e.is_held_at_once()
+                    && self.pending.get(ticket).is_some_and(|p| p.kept.is_some()) =>
+            {
+                self.kept_handles.push((ticket, handles));
+            }
             (_, Some(handles), Err(_)) => self.dispose(handles, "its commit was refused"),
             _ => {}
         }
@@ -297,8 +303,9 @@ impl<D: DataSource> Runner<D> {
             // took trapped in a derive. The failure is in the journal (above);
             // what the host needs now is the commit that takes the target out
             // of `pending`. Admission refusal alone cannot restart a source
-            // whose earlier turns may have written.
-            if self.holds(ticket) {
+            // whose earlier turns may have written. A held at-once refusal
+            // belongs to the hold, not this reader, so propagate it directly.
+            if self.holds(ticket) && !e.is_held_at_once() {
                 // Its own turn over its budget: asked again (`overrun.rs`).
                 if self.hold_overrun_reply(ticket, target, e) {
                     return Ok(None);
@@ -381,7 +388,13 @@ impl<D: DataSource> Runner<D> {
             self.log(sockets::refused(&crate::SocketOrigin::Mapper(name), &why));
         }
         if let (Err(e), true) = (&result, self.holds(ticket)) {
-            return self.release_failed_as_asked(ticket, target, crate::failure::Failure::of(e));
+            if !e.is_held_at_once() {
+                return self.release_failed_as_asked(
+                    ticket,
+                    target,
+                    crate::failure::Failure::of(e),
+                );
+            }
         }
         result.map(Some)
     }

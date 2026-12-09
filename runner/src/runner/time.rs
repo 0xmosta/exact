@@ -1075,9 +1075,9 @@ impl<D: DataSource> Runner<D> {
         // A refusal of a scripted answer's commit fails its readers and lets
         // go the asks it superseded (`Runner::commit_asks`): no reply can end
         // them, so they would otherwise stay pending.
-        if answered {
+        let owed: Vec<usize> = if answered {
             let settled = self.settled.as_ref();
-            let owed: Vec<usize> = which
+            which
                 .iter()
                 .copied()
                 .filter(|&i| {
@@ -1090,11 +1090,15 @@ impl<D: DataSource> Runner<D> {
                             settled.and_then(|s| s.resource_args(i)).unwrap_or(&[]),
                         )
                 })
-                .collect();
-            self.owe(&owed);
-        }
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Each reader asks again under its own last ask's origin (LLP 1133.002 D12).
-        self.reasking(|r| r.commit_asks(which, "changed", None, &waiting).map(Some))
+        self.reasking(|r| {
+            r.commit_asks(which, "changed", None, &waiting, &owed)
+                .map(Some)
+        })
     }
 
     pub(super) fn time_answer(&self, i: usize) -> Result<Value, DataError> {

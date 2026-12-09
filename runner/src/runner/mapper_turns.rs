@@ -357,7 +357,9 @@ impl<D: DataSource> Runner<D> {
         self.arm_next(result.is_ok());
         self.log_outcome(&what, &result, was_poisoned);
         if let (Err(e), true) = (&result, self.holds(stream)) {
-            return self.release_failed_as_asked(stream, target, Failure::of(e));
+            if !e.is_held_at_once() {
+                return self.release_failed_as_asked(stream, target, Failure::of(e));
+            }
         }
         result.map(Some)
     }

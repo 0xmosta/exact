@@ -554,3 +554,116 @@ component App
         vt.text(false)
     );
 }
+
+/// `blur()` clears the focused terminal control and `blur(id)` clears it only
+/// when that node holds focus, dispatching `blur` and preserving command order.
+#[test]
+fn blur_commands_clear_matching_focus_and_dispatch_blur() {
+    let source = r#"component App
+  state a = ""
+  state b = ""
+  state log = ""
+  state rebound = false
+  action editA(value)
+    a = value
+  action editB(value)
+    b = value
+  action onBlurA
+    log = log + "A;"
+    if rebound
+      focus("second")
+  action onBlurB
+    log = log + "B;"
+  action blurAny
+    blur()
+  action blurFirst
+    blur("first")
+  action blurSecond
+    blur("second")
+  action blurMissing
+    blur("missing")
+  action focusFirst
+    focus("first")
+  action focusSecond
+    focus("second")
+  action focusThenBlur
+    focus("first")
+    blur("first")
+  action blurThenFocus
+    blur("first")
+    focus("second")
+  action enableRebound
+    rebound = true
+  view
+    column
+      input id="first" testId="first" value=a input=editA blur=onBlurA
+      input id="second" testId="second" value=b input=editB blur=onBlurB
+      text `a:${a} b:${b} log:${log}`
+"#;
+    let plan = contract::compile_terminal(source).expect("compiles");
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 60, 8).expect("boots");
+    let mut vt = Vt::new(&mut host);
+    vt.render(&mut host);
+    let first = host.by_test_id("first").expect("first");
+    let text = |h: &mut Host<()>| h.frame().grid.text();
+
+    host.focus(Some(first));
+    keys(&mut host, &mut vt, &[Key::Char('a')]);
+    // Non-matching and unknown ids are silent no-ops.
+    host.act("blurSecond");
+    host.act("blurMissing");
+    keys(&mut host, &mut vt, &[Key::Char('b')]);
+    assert!(
+        text(&mut host).contains("a:ab b: log:"),
+        "{}",
+        text(&mut host)
+    );
+
+    // Matching `blur(id)` clears focus and dispatches `blur`.
+    host.act("blurFirst");
+    keys(&mut host, &mut vt, &[Key::Char('c')]);
+    assert!(
+        text(&mut host).contains("a:ab b: log:A;"),
+        "{}",
+        text(&mut host)
+    );
+
+    // Bare `blur()` clears whichever control holds focus.
+    host.act("focusSecond");
+    keys(&mut host, &mut vt, &[Key::Char('x')]);
+    host.act("blurAny");
+    keys(&mut host, &mut vt, &[Key::Char('y')]);
+    assert!(
+        text(&mut host).contains("a:ab b:x log:A;B;"),
+        "{}",
+        text(&mut host)
+    );
+
+    // Commands run in authored order: focus -> blur leaves unfocused, blur -> focus moves focus.
+    host.act("focusThenBlur");
+    keys(&mut host, &mut vt, &[Key::Char('z')]);
+    assert!(
+        text(&mut host).contains("a:ab b:x log:A;B;A;"),
+        "{}",
+        text(&mut host)
+    );
+    host.act("focusFirst");
+    host.act("blurThenFocus");
+    keys(&mut host, &mut vt, &[Key::Char('w')]);
+    assert!(
+        text(&mut host).contains("a:ab b:xw log:A;B;A;A;"),
+        "{}",
+        text(&mut host)
+    );
+
+    // A `focus()` issued inside `blur`'s handler stands (`focusFirst` blurs `second` first).
+    host.act("focusFirst");
+    host.act("enableRebound");
+    host.act("blurFirst");
+    keys(&mut host, &mut vt, &[Key::Char('r')]);
+    assert!(
+        text(&mut host).contains("a:ab b:xwr log:A;B;A;A;B;A;"),
+        "{}",
+        text(&mut host)
+    );
+}

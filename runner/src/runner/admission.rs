@@ -36,7 +36,7 @@ impl<D: DataSource> Runner<D> {
         which: Vec<usize>,
         what: &str,
     ) -> Result<CommitReceipt, RunnerError> {
-        self.commit_asks(which, what, None, &[])
+        self.commit_asks(which, what, None, &[], &[])
     }
 
     pub(super) fn commit_asks(
@@ -45,10 +45,12 @@ impl<D: DataSource> Runner<D> {
         what: &str,
         kept: Option<(usize, bool)>,
         waiting: &[usize],
+        owed: &[usize],
     ) -> Result<CommitReceipt, RunnerError> {
         let what = format!("{what} ({} asked again)", which.len());
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
+        self.owe(owed);
         self.refresh_next.extend(which);
         self.refresh_next.sort_unstable();
         self.refresh_next.dedup();
@@ -64,7 +66,12 @@ impl<D: DataSource> Runner<D> {
         self.arm_next(result.is_ok());
         self.log_outcome(&what, &result, was_poisoned);
         match result {
-            Err(e) if !self.poisoned && (kept.is_some() || !self.reconciling.is_empty()) => {
+            Err(e)
+                if !self.poisoned
+                    && !e.is_held_at_once()
+                    && (kept.is_some() || !owed.is_empty() || !self.reconciling.is_empty()) =>
+            {
+                self.owe(owed);
                 if let Some((i, _)) = kept {
                     self.owe(&[i]);
                 }
@@ -517,7 +524,7 @@ impl<D: DataSource> Runner<D> {
         if again.untraced {
             self.note_untraced_ask(i);
         }
-        match self.commit_asks(vec![i], "a kept read", Some((i, again.refresh)), &[]) {
+        match self.commit_asks(vec![i], "a kept read", Some((i, again.refresh)), &[], &[]) {
             Ok(next) => Ok(super::owned::merged(landed, next)),
             // Even publication of the follow-up's failure can be refused. Its
             // journal reports that refusal; the host still needs the kept reply.
