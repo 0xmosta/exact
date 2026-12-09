@@ -214,7 +214,8 @@ impl<D: DataSource> Runner<D> {
         }
         let mut seen = Vec::new();
         for owner in owners {
-            for &site in &owner.storage.borrow().tasks {
+            let tasks: Vec<u32> = owner.storage.borrow().tasks.clone();
+            for site in tasks {
                 let held = (first..self.timers.len()).find(|&i| {
                     self.timers[i].site == site as usize
                         && self.timers[i]

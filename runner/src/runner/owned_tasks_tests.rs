@@ -809,3 +809,51 @@ component Child
         r.refresh_next
     );
 }
+
+#[test]
+fn owned_task_gate_and_key_may_read_cached_child_derive() {
+    let src = r#"component App
+  state open = false
+  action show
+    open = true
+  view
+    column
+      button press=show testId="show"
+        text "Show"
+      if open
+        Detail(active=true)
+
+component Detail
+  props
+    active: bool
+  state ticks = 0
+  derive shouldPoll = active and ticks == 0
+  derive pollKey = `${ticks}:${shouldPoll}`
+  task poll when shouldPoll key=pollKey
+    after(50, bump)
+  action bump
+    ticks = ticks + 1
+  view
+    text `${ticks}` testId="ticks"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Data::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("show", vec![]).unwrap();
+    let armed = r.timers.iter().any(|t| t.owner.is_some() && t.armed);
+    assert!(
+        armed,
+        "child task gated on cached derive should arm without borrowing panic"
+    );
+    r.advance(60.0).unwrap();
+    let kernel = r.kernel();
+    let key = kernel.find_first_by_test_id("ticks").unwrap();
+    let node = kernel.node_by_key(key).unwrap();
+    assert_eq!(node.props.str(exact_kernel::PropId::Text), Some("1"));
+}
