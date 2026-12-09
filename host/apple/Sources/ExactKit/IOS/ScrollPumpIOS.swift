@@ -560,13 +560,15 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         if scrollerMoves { syncScreenRefreshInterval() }
         let now = clock()
         guard now - lastSlice >= refreshInterval * 0.8 else { return }
-        lastSlice = now
         let deadline = now + sliceBudget
-        if !p.collections.fillPending.isEmpty {
+        var ranRows = false
+        if !p.collections.fillPending.isEmpty, !p.collections.waitingForOwner {
             let post = Presenter.signpostLog.signpostsEnabled ? Presenter.signposts.beginInterval("pump-collection") : nil
             let rows = HostPhases.shared.measure(.rows) { fillCollections(deadline: deadline) }
             if let post { Presenter.signposts.endInterval("pump-collection", post, "rows=\(rows)") }
+            ranRows = rows > 0 || !p.collections.waitingForOwner
         }
+        if ranRows || textPending { lastSlice = now }
         refreshText(deadline: deadline)
         // One image decode at a time while a list travels fast.
         updateRasterTravel()

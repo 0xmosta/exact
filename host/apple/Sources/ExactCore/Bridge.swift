@@ -771,7 +771,7 @@ package final class Runtime {
     /// What UIKit covers of list `view`'s port at its start and end, on the
     /// owner before the reports after it, not waited for.
     package func listCovered(_ view: UInt32, start: Double, end: Double) {
-        Owner.shared.post { [self] in
+        Owner.shared.post(isFill: true) { [self] in
             guard !destroyed, let covered = CoreExports.listCovered else { return }
             covered(rt, view, start, end)
         }
@@ -779,7 +779,7 @@ package final class Runtime {
     /// A build-only report on the owner, not waited for (LLP 1072 §3):
     /// `done` runs on the owner with the decoded batch.
     package func collectionFeedbackAsync(_ bytes: Data, now: Double, done: @escaping (RuntimeCompletion) -> Void) {
-        post(done: done) { [self] _ in
+        post(isFill: true, done: done) { [self] _ in
             guard let feedback = CoreExports.collectionFeedback else { return Runtime.noFeedback }
             let n = write(bytes)
             #if DEBUG

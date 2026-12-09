@@ -107,11 +107,12 @@ extension ExactSession {
     public func drainFill() {
         while true {
             while stage != nil { finishStage() }
-            guard !landing, ownerInFlight || hasPublished() || !pending.isEmpty else { return }
+            guard !landing, ownerInFlight || hasPublished() || !pending.isEmpty || presenter.collections.waitingForOwner else { return }
             Owner.shared.sync {}
-            let hadWork = hasPublished() || !pending.isEmpty
+            let hadWork = hasPublished() || !pending.isEmpty || presenter.collections.waitingForOwner
             landFill()
-            if stage == nil, !hasPublished(), pending.isEmpty, !(ownerInFlight && hadWork) { return }
+            if presenter.collections.waitingForOwner { presenter.collections.resumeAfterOwnerIdle() }
+            if stage == nil, !hasPublished(), pending.isEmpty, !presenter.collections.waitingForOwner, !(ownerInFlight && hadWork) { return }
         }
     }
 
