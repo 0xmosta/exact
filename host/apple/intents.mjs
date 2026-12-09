@@ -85,6 +85,8 @@ import Foundation${faces.some(f => Object.values(f.face.parameters ?? {}).some(p
 enum ExactDoor {
     struct Refusal: Error, CustomLocalizedStringResourceConvertible {
         let message: String
+        /// True when the tool's own \`fails when\` fired (not a refusal, timeout, or commit failure).
+        var failed = false
         var localizedStringResource: LocalizedStringResource { "\\(message)" }
     }
 
@@ -102,8 +104,14 @@ enum ExactDoor {
             NotificationCenter.default.post(name: Notification.Name("exact.tools.cancel"), object: body)
         }
         guard answer["outcome"] as? String == "ok" else {
-            let message = answer["message"] as? String ?? ""
-            throw Refusal(message: message.isEmpty ? "\\(tool): \\(answer["outcome"] as? String ?? "failed")" : message)
+            let outcome = answer["outcome"] as? String ?? "failed"
+            let reason = answer["reason"] as? String ?? ""
+            let toolFailed = outcome == "failed" && reason.isEmpty
+            // A tool that failed (\`fails when\`) says why in what it returns; its words beat the door's generic sentence.
+            let rawSaid = toolFailed ? answer["value"] as? String ?? "" : ""
+            let said = rawSaid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : rawSaid
+            let message = said.isEmpty ? answer["message"] as? String ?? "" : said
+            throw Refusal(message: message.isEmpty ? "\\(tool): \\(outcome)" : message, failed: toolFailed)
         }
         return answer
     }
@@ -169,8 +177,8 @@ struct Open${T}: OpenIntent {
   for (const { signature, face } of faces) {
     const T = typeName(signature.name);
     const params = signature.parameters.map(([name, planType]) => ({ name, ...swiftType(planType, face.parameters?.[name]), title: face.parameters?.[name]?.title ?? name,
-      description: face.parameters?.[name]?.description, accept: face.parameters?.[name]?.accept?.map(fileUTI) }));
-    const fields = params.map(p => `    @Parameter(title: ${literal(p.title)}${p.description ? `, description: ${literal(p.description)}` : ''}${p.type === 'IntentFile' ? `, supportedContentTypes: [${p.accept.map(m => `UTType(importedAs: ${literal(m)})`).join(', ')}]` : ''}) var ${p.name}: ${p.type}${p.optional ? '?' : ''}`).join('\n');
+      description: face.parameters?.[name]?.description, prompt: face.parameters?.[name]?.prompt, accept: face.parameters?.[name]?.accept?.map(fileUTI) }));
+    const fields = params.map(p => `    @Parameter(title: ${literal(p.title)}${p.description ? `, description: ${literal(p.description)}` : ''}${p.type === 'IntentFile' ? `, supportedContentTypes: [${p.accept.map(m => `UTType(importedAs: ${literal(m)})`).join(', ')}]` : ''}${p.prompt ? `, requestValueDialog: IntentDialog(${literal(p.prompt)})` : ''}) var ${p.name}: ${p.type}${p.optional ? '?' : ''}`).join('\n');
     const names = new Set(params.map(p => p.name));
     for (const p of params.filter(p => p.type === 'IntentFile')) {
       let name = `${p.name}Path`;
@@ -179,16 +187,23 @@ struct Open${T}: OpenIntent {
     }
     const value = (p) => p.type === 'IntentFile' ? p.imported : p.entity ? `self.${p.name}${p.optional ? '?' : ''}.id` : `self.${p.name}`;
     const args = params.length ? `[${params.map(p => `${literal(p.name)}: ${p.optional ? `${value(p)} as Any? ?? NSNull()` : value(p)}`).join(', ')}]` : '[:]';
+    // A tool that returns a string speaks it (ProvidesDialog) and hands it on to Shortcuts (ReturnsValue<String>).
+    const says = signature.returns === 'string', opensOnFailure = !!face.apple?.openOnFailure;
+    const call = `try await ExactDoor.call(${literal(signature.name)}, ${args}, digest: ${literal(face.digest ?? '')})`;
+    const runCall = opensOnFailure
+      ? `${says ? '        let answer: [String: Any]\n' : ''}        do {\n            ${says ? 'answer =' : '_ ='} ${call}\n        } catch let refusal as ExactDoor.Refusal where refusal.failed {\n            throw needsToContinueInForegroundError("\\(refusal.message)")\n        }\n`
+      : `        ${says ? 'let answer' : '_'} = ${call}\n`;
+    const reply = says
+      ? `        let said = answer["value"] as? String ?? ""\n        return .result(value: said, dialog: "\\(said)")\n`
+      : `        return .result()\n`;
     out.push(`
-struct ${T}: AppIntent {
+struct ${T}: ${opensOnFailure ? 'AppIntent, ForegroundContinuableIntent' : 'AppIntent'} {
     static let title: LocalizedStringResource = ${literal(face.title ?? signature.name)}
     static let description = IntentDescription(${literal(signature.description)})
     static let authenticationPolicy: IntentAuthenticationPolicy = ${authentication(face.apple?.authentication)}
 ${fields}
-    @MainActor func perform() async throws -> some IntentResult {
-${signature.consequence === 'destroys' ? '        try await requestConfirmation()\n' : ''}${params.filter(p => p.type === 'IntentFile').map(p => `        let ${p.imported} = try await ExactDoor.IntentFiles.importFile(self.${p.name}, accept: [${p.accept.map(literal).join(', ')}])\n`).join('')}        _ = try await ExactDoor.call(${literal(signature.name)}, ${args}, digest: ${literal(face.digest ?? '')})
-        return .result()
-    }
+    @MainActor func perform() async throws -> ${says ? 'some IntentResult & ReturnsValue<String> & ProvidesDialog' : 'some IntentResult'} {
+${signature.consequence === 'destroys' ? '        try await requestConfirmation()\n' : ''}${params.filter(p => p.type === 'IntentFile').map(p => `        let ${p.imported} = try await ExactDoor.IntentFiles.importFile(self.${p.name}, accept: [${p.accept.map(literal).join(', ')}])\n`).join('')}${runCall}${reply}    }
 }
 `);
   }

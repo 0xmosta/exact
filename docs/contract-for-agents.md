@@ -2971,6 +2971,15 @@ that names `apple`, `android` or `web` takes and returns only strings, numbers,
 bools and enums, else `intents-face-type`; a face that names only `mcp` keeps the
 plan's types. No host serves the `mcp` door yet.
 
+**On Apple**, a faced tool whose `returns` is `string` speaks the returned
+string (`ProvidesDialog`) and passes it as the action's output
+(`ReturnsValue<String>`). When `fails when` fires, the door speaks the tool's
+non-empty returned string instead of the generic uncertainty message. A
+parameter's `prompt` sets Siri's `requestValueDialog`, `apple.systemImage` sets
+the App Shortcut's SF Symbol (default `"app"`), and `apple.openOnFailure: true`
+conforms the intent to `ForegroundContinuableIntent` so a `fails when` failure
+offers to open the app.
+
 **On the web**, each faced tool is registered with `document.modelContext`:
 
 - `readOnlyHint` for a `reads` tool whose reach (its action, the actions
