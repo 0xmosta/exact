@@ -119,6 +119,9 @@ package final class Presenter {
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
     var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
+    /// The CSS `scrollLeft` of each scroller whose frame took a new size (`placeScrollFrame`), until the scroller's next fit
+    /// or the end of the next `flushScrollFits`, whichever comes first
+    var leftBeforeFrame: [UInt32: CGFloat] = [:]
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = []

@@ -528,8 +528,7 @@ extension NodeView {
         guard state.oldReach != reach || sv.frame != scrollFrame else { return }
         moveOrPlace {
             let place = {
-                let nextFrame = self.scrollFrame
-                if sv.frame != nextFrame { sv.frame = nextFrame }
+                self.placeScrollFrame(sv, self.scrollFrame)
                 self.syncScrollCorner()
                 self.fitScroll()
             }
@@ -723,7 +722,7 @@ extension NodeView {
     private func placeScroll(_ sv: UIScrollView) {
         guard sv.frame != scrollFrame else { return }
         moveOrPlace {
-            sv.frame = scrollFrame
+            placeScrollFrame(sv, scrollFrame)
             syncScrollCorner()
             fitScroll()
         }

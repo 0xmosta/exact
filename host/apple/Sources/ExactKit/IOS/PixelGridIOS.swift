@@ -236,7 +236,7 @@ extension Presenter {
         // placed by its list once the batch's ops stand (`GroupedListView.mount`), and at once outside a batch.
         let native = applying ? nil : v.scrollView
         if applying, v.extras?.scrollTerms != nil, v.scrollView != nil { owners.write(v.id) }
-        else if let sv = v.scroll ?? native { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
+        else if let sv = v.scroll ?? native { v.placeScrollFrame(sv, v.scrollFrame) }
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
         if v.field != nil { v.layoutField() }
         if v.textArea != nil { v.layoutTextArea() }

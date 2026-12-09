@@ -1293,9 +1293,15 @@ final class ScrollInsetsIOSTests: XCTestCase {
         // Force a stray out-of-bounds offset (`0` when range is `[-320, -320]`): card sits 320 pt under the sidebar.
         stripSV.bounds.origin.x = 0
         XCTAssertEqual(winX(card), 28, accuracy: 0.5)
-        // Re-writing unchanged terms (`before == now`) must still clamp X and put the card back at `safeMinX + 28`.
+        // Re-writing unchanged terms (`before == now`) must still clamp X and put the card back at `safeMinX + 28`,
+        // and nothing keeps the stray offset: a range that grows later leaves the card at its start.
         XCTAssertTrue(stripNode.writeTerms())
         XCTAssertEqual(winX(card), safeMinX + 28, accuracy: 0.5, "writer clamps stray out-of-bounds X even when insets did not change")
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": Double(safeMinX), "y": 60.0, "w": 150.0, "h": 180.0]]))
+        root.view.layoutIfNeeded()
+        XCTAssertGreaterThan(stripSV.contentSize.width + stripSV.adjustedContentInset.right - stripSV.bounds.width,
+                             -stripSV.adjustedContentInset.left + 10, "the range grows")
+        XCTAssertEqual(winX(card), safeMinX + 28, accuracy: 0.5, "a range that grows after the correction leaves the card at its start")
 
         // GroupedCollectionView under `scrollsToTop()` (`toTopBegan != nil`) keeps its Y hold while stray X clamps.
         let groupedNode = NodeView(id: 90, kind: "list", presenter: p)
