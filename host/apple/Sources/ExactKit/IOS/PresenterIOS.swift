@@ -1243,8 +1243,8 @@ package final class Presenter {
         let controlNamed = batch.controlReads.map { touchedAndAbove(Array($0.keys)) } ?? []
         let named = ((groupedLists == nil && !menusNeedSync) ? reshaped : touchedAndAbove(reshapedIDs)).union(controlNamed)
         // Finish controls and frames before UIKit synchronously lays out the destination.
-        if navigation.syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
-        ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
+        let syncOwed = navigation.syncOwed; if syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
+        ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly, syncOwed: syncOwed) }
         #if os(iOS)
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
         if #available(iOS 27.1, *), !rowFill { arrangements.sync() }

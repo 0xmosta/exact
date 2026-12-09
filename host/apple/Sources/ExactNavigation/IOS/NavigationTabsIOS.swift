@@ -1319,8 +1319,8 @@ extension NavigationHost {
     /// presentations inherit, the authored tablist's covers, and, while the
     /// tab bar shows an accessory or the tablist names one, its pass once the
     /// batch ends.
-    func batchApplied(_ batch: Batch, rowsOnly: Bool) {
-        if !rowsOnly || syncOwed { sync(batch) }
+    func batchApplied(_ batch: Batch, rowsOnly: Bool, syncOwed owed: Bool) {
+        if !rowsOnly || owed { sync(batch) }
         else if batch.ops.isEmpty, !leaveToTabsChange({ $0.layout = true }) {
             // Page facts can carry no ops after UIKit sized an inactive owner; a change of UIKit's tabs lays the
             // container out at its end

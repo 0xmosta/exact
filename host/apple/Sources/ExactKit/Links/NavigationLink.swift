@@ -398,7 +398,8 @@ package protocol NavigationHosting: AnyObject {
     func prepare(_ batch: Batch, rowsOnly: Bool)
     func installInitialOwner(_ batch: Batch)
     var syncOwed: Bool { get }
-    func batchApplied(_ batch: Batch, rowsOnly: Bool)
+    /// `syncOwed` is the presenter's read of it after the batch's ops.
+    func batchApplied(_ batch: Batch, rowsOnly: Bool, syncOwed: Bool)
     func reset(clearFocus: Bool)
     func rebooting()
     func retheme()
@@ -799,8 +800,8 @@ package final class NoNavigation: NavigationHosting {
     /// A sync stays owed until one has run in a window: a rows-only batch
     /// takes no shortcut before then, or while the view is out of its window.
     package var syncOwed: Bool { windowless || !settled }
-    package func batchApplied(_ batch: Batch, rowsOnly: Bool) {
-        if !rowsOnly || syncOwed { sync() } else if batch.ops.isEmpty { fitOwner() }
+    package func batchApplied(_ batch: Batch, rowsOnly: Bool, syncOwed owed: Bool) {
+        if !rowsOnly || owed { sync() } else if batch.ops.isEmpty { fitOwner() }
         presenter.modals.inheritFromAncestors()
         if ExactEnv.authoredChrome, !syncing { fitOwner() }
     }

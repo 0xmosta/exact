@@ -113,9 +113,10 @@ extension Presenter {
               batch.controlReads == nil, !batch.controls,
               batch.error == nil, batch.wakelock == nil, batch.orientation == nil,
               !batch.layoutProvisional, batch.input == nil,
+              // Test the batch's own terms first: `syncOwed` asks UIKit for transition coordinators
+              batch.ops.allSatisfy({ $0.op == .present }),
               !pageGeometryOwed, !navigation.syncOwed,
-              !Presenter.animationMayBeOpen,
-              batch.ops.allSatisfy({ $0.op == .present }) else { return false }
+              !Presenter.animationMayBeOpen else { return false }
         for op in batch.ops where flats.isFlat(op.id) && op.property != "opacity" { return false }
         let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply") : nil
         let phase = HostPhases.shared.begin(.apply)

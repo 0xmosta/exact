@@ -1242,10 +1242,11 @@ extension Presenter {
         }
         modalViews.removeAllObjects()
         for view in winners { modalViews.add(view) }
-        guard !navigation.inTransition, !modals.inTransition else { return }
         let innermost = winners.max { (ancestors($0).count, $0.id) < (ancestors($1).count, $1.id) }
         let key = innermost.map { (id: $0.id, incarnation: $0.incarnation) }
-        guard key?.id != announcedModal?.id || key?.incarnation != announcedModal?.incarnation else { return }
+        // Compare first: most batches change no modal, and `inTransition` asks UIKit for transition coordinators
+        guard key?.id != announcedModal?.id || key?.incarnation != announcedModal?.incarnation,
+              !navigation.inTransition, !modals.inTransition else { return }
         announcedModal = key
         // nil: VoiceOver picks the first element it can reach, inside the modal while there is one.
         Self.postScreenChanged(nil)

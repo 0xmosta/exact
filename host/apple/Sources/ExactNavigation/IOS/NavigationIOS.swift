@@ -274,11 +274,12 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
-    /// A deferred projection, a removed owner or UIKit's disagreement with
-    /// the router still owes a sync, even for a batch that only fills list rows.
+    /// A deferred projection, a removed owner or UIKit's disagreement with the router still owes a sync, even for a
+    /// batch that only fills list rows. The coordinator terms cover `changing`'s push or pop, which is on a presented
+    /// stack, a split column or `primaryNavigation`: reading `changing` too would ask UIKit for them again.
     var syncOwed: Bool {
-        if heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || changing || holdsAgentTargets || windowless
-            || nativeMove == .ownerRemoved || !settled || splitAskOwed
+        if heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+            || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
             || presentedNavigations.contains(where: { $0.transitionCoordinator != nil }) { return true }
         if nativeMove == .transition {
@@ -1118,7 +1119,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// More's pop to its list. A transition on a stack off screen does not
     /// count: a tab tapped in the turn of its pop leaves the coordinator
     /// there until the tab shows again (LLP 1075.003 §9.16), and a write to
-    /// that stack waits for it (`writable`).
+    /// that stack waits for it (`writable`). Each read asks UIKit for transition coordinators, which it finds by
+    /// searching a controller's ancestors: test `changing` after cheaper terms.
     var changing: Bool {
         navigation.map { $0.viewIfLoaded?.window != nil && pushOrPop(on: $0) != nil } ?? false || hasSelectedRouteInFlight
             || split.map { $0.inTransition && $0.controller.viewIfLoaded?.window != nil } ?? false

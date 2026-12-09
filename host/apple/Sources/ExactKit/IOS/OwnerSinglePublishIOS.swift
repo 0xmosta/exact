@@ -255,7 +255,7 @@ extension OwnerBlocks {
               awaiting.isEmpty, !revealOwed, !ownerWritesDirty, !hasTouchedNativeTerms,
               !presenter.modals.inTransition, presenter.modals.routes.isEmpty,
               !presenter.dialogs.inTransition, presenter.dialogs.containingBlocks.isEmpty,
-              !presenter.navigation.changing, !presenter.navigation.transitioning else { return false }
+              !presenter.navigation.transitioning else { return false }
         #if os(iOS)
         if samplesOwners, presenter.modals.hasClearedFitUnsettled || presenter.dialogs.hasClearedFitUnsettled {
             return false
