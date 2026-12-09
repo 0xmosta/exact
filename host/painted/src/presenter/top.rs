@@ -757,9 +757,6 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// A person chose row `index`: the surface closes, then the row's
-    /// `press` runs (an alert's cancel has none), then the menu it opens,
-    /// where it opens one, takes the first one's place.
     /// A point of the open surface's own space in the page's, where its
     /// row's `MouseEvent` has `clientX`/`clientY` (LLP 1021 D2).
     /// Its frame is in the window's pixels, the rest in points.
@@ -788,11 +785,14 @@ impl<D: DataSource> Presenter<D> {
         let Some(row) = open.plan.rows().nth(index).filter(|r| r.enabled).cloned() else {
             return;
         };
-        let (invoker, point, menu) = (open.invoker, open.point, open.key);
+        let (invoker, point, menu, serial) = (open.invoker, open.point, open.key, open.serial);
         let status = self.top.status.clone().filter(|_| open.detached);
         self.top.exited |= status.is_some() && row.node == EXIT;
         let key = self.host.kernel().node(row.node).map(|node| node.key);
-        self.close_surface(now_ms);
+        let keeps = !row.cancel && self.keeps_open(row.node);
+        if !keeps {
+            self.close_surface(now_ms);
+        }
         if self
             .host
             .runner()
@@ -808,7 +808,24 @@ impl<D: DataSource> Presenter<D> {
         }
         // What the surviving row opens once its `press` has run, as HTML
         // resolves a button's invocation after its listeners: a submenu, or
-        // a dialog by `show-modal`, in the menu's place.
+        // a dialog by `show-modal`, in the menu's place. A kept row whose
+        // `press` gave it an invocation closes the menu then, if the commit
+        // has not closed it already.
+        let kernel = self.host.kernel();
+        if keeps {
+            let row = key.and_then(|key| kernel.node_by_key(key));
+            if row.is_none_or(|row| exact_kernel::Invocation::of(kernel, &row).is_none()) {
+                return;
+            }
+            if self
+                .top
+                .open
+                .as_ref()
+                .is_some_and(|open| open.serial == serial)
+            {
+                self.close_shape_surface(now_ms, true);
+            }
+        }
         let kernel = self.host.kernel();
         let opens = (key.and_then(|key| kernel.node_by_key(key)))
             .filter(|row| row.props.bool(PropId::Disabled) != Some(true))
@@ -1423,3 +1440,7 @@ mod invocation_tests;
 #[cfg(test)]
 #[path = "top_section_tests.rs"]
 mod section_tests;
+
+#[cfg(test)]
+#[path = "top_keep_tests.rs"]
+mod keep_tests;

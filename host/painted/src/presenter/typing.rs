@@ -775,6 +775,15 @@ impl<D: DataSource> Presenter<D> {
         if repeat && code == "Select" && self.page_inert() {
             return;
         }
+        // A held Enter or Space chooses a menu's row once, as on Android,
+        // also where the row keeps the menu open.
+        if repeat
+            && matches!(name, "Enter" | " ")
+            && (self.top.open.as_ref()).is_some_and(|open| open.kind == top::SurfaceKind::Menu)
+            && !self.surface_leaves_keys()
+        {
+            return;
+        }
         if self.back_key(name) && self.live_select_list_owner().is_some() {
             if !repeat {
                 self.dismiss_select_or_hint(now_ms);

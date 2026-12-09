@@ -7047,10 +7047,12 @@ updates the open menu in place: its checks, titles and subtitles, rows that come
 and an open submenu's header. Two UIKit limits apply on iOS: a row that hides only its
 submenu closes the whole menu, and a bar button's menu closes when the button's image
 changes. A long-press menu that a hardware keyboard's menu key opens is an edit menu,
-which UIKit cannot update, so it closes at every pick. The web already keeps a menu open
-until a row hides it. macOS, tvOS, Android,
-Linux and Windows close the menu at every pick, and it shows the new checks when it
-opens again.
+which UIKit cannot update, so it closes at every pick. Android and Linux also keep the
+menu open and redraw it after each pick. There a row whose `commandfor` or `popovertarget`
+invokes a popover or dialog closes the menu, also when its `press` has just set it. A Linux status
+item's menu is drawn by the desktop and closes at every pick.
+The web already keeps a menu open until a row hides it. macOS, tvOS and Windows close the
+menu at every pick, and it shows the new checks when it opens again.
 
 #### Ask Siri
 
