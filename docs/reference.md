@@ -8731,6 +8731,78 @@ pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
 `Value::Number`, `Value::str`, `Value::Bool` and `Value::list` are the rest.
 
+### Slow answers
+
+A Rust source's `answer` and `parse` (and their `_for` forms; a mutation's `send` is an
+`answer`) run on the runner's thread, which the app's frames and input wait on, and
+nothing else runs there until each returns. Unlike a TypeScript turn, a linked Rust call
+has no time budget and is never refused for its length. A development build on a native
+host times each resource or mutation `answer` and `parse` call after boot, and journals
+one that held the thread past 100 ms, a TypeScript turn's default budget, in exact-js's
+words for such a turn (`agent … logs` reads it):
+
+```
+a data turn held the UI thread 152 ms: `rows`
+```
+
+A production build times nothing, and neither build times a tool's handler or a
+snapshot refresh. Work that can take that long belongs on the host's I/O worker:
+`answer` returns a continuation, `continuation` hands the host the work, and what the
+work returns reaches `parse` as the outcome:
+
+```rust
+use exact_runner::{Answer, DataError, DataSource, HostWork, Outcome, Request, Store, Value};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Rows {
+    next: u64,
+    // What each handed-out continuation will work on. A `Value` is not `Send`.
+    asked: HashMap<u64, String>,
+}
+
+impl HostWork for Rows {}
+
+impl DataSource for Rows {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::Unavailable(format!("`{source}` answers on the host's worker")))
+    }
+
+    fn answer(&mut self, _: &mut Store, _: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let filter = args.first().and_then(Value::as_str).unwrap_or_default();
+        self.next += 1;
+        self.asked.insert(self.next, filter.to_owned());
+        Ok(Answer::Later(Request::continuation::<Self>(self.next)))
+    }
+
+    // Called on the runner's thread; the closure runs on the host's I/O worker, owns what
+    // it needs, and holds no `Store`.
+    fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+        let filter = self.asked.remove(&token)?;
+        Some(Box::new(move || Outcome::Storage(build_rows(&filter))))
+    }
+
+    // A refused commit never dispatches the continuation it handed out.
+    fn discard(&mut self, token: u64) {
+        self.asked.remove(&token);
+    }
+
+    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        match outcome {
+            Outcome::Storage(bytes) => Ok(Answer::Now(decode_rows(&bytes)?)),
+            other => Err(DataError::Unavailable(format!("{other:?}"))),
+        }
+    }
+}
+```
+
+`parse` runs on the runner's thread again, so keep it to decoding. Continuations stay in
+order on one lane unless one opts out with `.independent(…)`
+([What a data module can use](#what-a-data-module-can-use)). Only a native host's linked
+source hands them out: a replaced module (after a Rust edit in development, or a Rust
+update) and the web refuse them, and there a source chains host requests instead
+([recipe](recipes/web-rust-data.md)).
+
 ### GPU device requirements
 
 A package declares `gpu.limits.required` and `gpu.limits.optional` as objects of

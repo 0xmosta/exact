@@ -341,6 +341,28 @@ pub(super) fn failed_now(name: &str, why: &str) -> String {
     text!("resource {} failed: {}", name, why)
 }
 
+/// Past this, a call into the data source held the UI thread: a TypeScript
+/// turn's default budget (exact-js `DEFAULT_BUDGET_MS`).
+pub(super) const HELD_MS: f64 = 100.0;
+/// How exact-js begins its line for a TypeScript turn that held the UI
+/// thread (`turn.rs`), which [`held`] begins with too.
+pub(super) const HELD: &str = "a data turn held the UI thread";
+
+/// A call into the data source that held the UI thread for `ms`.
+pub(super) fn held(ms: f64, source: &str) -> String {
+    text!("{} {} ms: `{}`", HELD, ms.round() as u64, source)
+}
+
+/// Whether a module's journal `line` is exact-js's for a turn of `source`
+/// that held the UI thread, which it hands over as a runtime line:
+/// ``console: a data turn held the UI thread 150 ms (0 ms of its own): `rows` ``.
+pub(super) fn says_held(line: &str, source: &str) -> bool {
+    (line.strip_prefix("console: "))
+        .filter(|line| line.starts_with(HELD))
+        .and_then(|line| line.strip_suffix('`')?.strip_suffix(source))
+        .is_some_and(|line| line.ends_with(": `"))
+}
+
 /// A resource a turn over its budget refused, asked again (`overrun.rs`).
 pub(super) fn overrun_reask(name: &str, why: &str, after_ms: f64, nth: usize, of: usize) -> String {
     text!(

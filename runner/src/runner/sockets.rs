@@ -176,7 +176,7 @@ impl<D: DataSource> Runner<D> {
             _ => crate::SocketCall::None,
         };
         self.store.set_socket_call(call);
-        let parsed = self.with_source_store(p.call, |r| {
+        let parsed = self.source_turn(p.call, &p.source, |r| {
             r.data.parse_fetch_for(
                 p.target,
                 p.fetch,
