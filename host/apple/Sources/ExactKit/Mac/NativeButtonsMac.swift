@@ -649,9 +649,15 @@ extension Presenter {
         onPress?(id)
     }
 
-    func dispatchButtonAncestor(_ source: NodeView, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
-        let point = click.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.locationInWindow : nil }
-        guard let listener = buttonPressListener(above: source, at: point) else { return }
+    func dispatchButtonAncestor(_ source: NodeView, fromNativeMenu: Bool = false, bubbled: Bool = false, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
+        let eventPoint = (click ?? nativeClick).flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? NodeView.point($0, in: source.window) : nil } ?? at
+        let centre: CGPoint? = eventPoint != nil || !source.isNativeButton || fromNativeMenu || bubbled
+            || source.window == nil || source.bounds.isEmpty || source.isHiddenOrHasHiddenAncestor
+            || toolbar.contains(source) || segments.shown(source) != nil
+            || sidebar.shows(source) != nil || dataTables.shows(source) != nil
+            ? nil
+            : source.drawnPoint(NSPoint(x: source.bounds.midX, y: source.bounds.midY))
+        guard let listener = buttonPressListener(above: source, at: eventPoint ?? centre, pointer: eventPoint != nil) else { return }
         dispatchPress(listener.id, held: held, click: click, nativeClick: nativeClick, at: at, input: input)
     }
 }

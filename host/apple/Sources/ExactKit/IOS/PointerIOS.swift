@@ -42,7 +42,7 @@ extension Presenter {
         // A link takes its press, followed or not: no `press` above it hears
         if let original, let url = original.defaultLink {
             if original.activateLink(url, bubbled: bubbled) { return }
-        } else { dispatchPressHandler(id, from: original) }
+        } else { dispatchPressHandler(id, from: original, at: at, bubbled: bubbled) }
         if let original, views[id] === original { menus.invoke(original, bubbled: bubbled) }
     }
     /// Touches whose `pointerdown` retired or rebound the hit node or closed an

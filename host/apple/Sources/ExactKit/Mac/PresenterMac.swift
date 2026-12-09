@@ -899,7 +899,7 @@ package final class Presenter {
             return
         }
         // A link takes its press, whether it is followed, follows nothing or invokes: no `press` above it hears
-        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, held: held, click: click, nativeClick: nativeClick, at: at, input: input) } }
+        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled, held: held, click: click, nativeClick: nativeClick, at: at, input: input) } }
         else if (command == nil && popover == nil) || node.handlers.contains("press") { dispatchPress(id, held: held, click: click, nativeClick: nativeClick, at: at, input: input) }
         guard views[node.id] === node else { return }
         guard node !== menus.invocationOwner else { return }

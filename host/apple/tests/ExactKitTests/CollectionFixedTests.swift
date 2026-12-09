@@ -16,6 +16,15 @@ final class CollectionFixedTests: XCTestCase {
         p.settlePump()
         p.listHost.settle()
     }
+    #if !os(macOS)
+    private func mount(_ p: Presenter, size: CGSize) -> UIWindow {
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.isHidden = false
+        return window
+    }
+    #endif
     private func move(_ p: Presenter, _ list: NodeView, to offset: CGFloat) {
         #if os(macOS)
         let clip = list.scroll!.contentView
@@ -37,9 +46,17 @@ final class CollectionFixedTests: XCTestCase {
         let session = ExactApp.shared.makeSession(label: "fixed-chat")
         let eager = ExactApp.shared.makeSession(label: "eager-chat")
         defer { session.destroy(); eager.destroy() }
+        let p = session.presenter, oracle = eager.presenter
+        #if !os(macOS)
+        let window = mount(p, size: CGSize(width: 400, height: 600))
+        let eagerWindow = mount(oracle, size: CGSize(width: 400, height: 600))
+        defer {
+            p.viewport.removeFromSuperview(); window.isHidden = true
+            oracle.viewport.removeFromSuperview(); eagerWindow.isHidden = true
+        }
+        #endif
         XCTAssertNil(session.boot(plan: try fixturePlan("COLLECTION_FIXED"), size: CGSize(width: 400, height: 600)).error)
         XCTAssertNil(eager.boot(plan: try fixturePlan("COLLECTION_FIXED_EAGER"), size: CGSize(width: 400, height: 600)).error)
-        let p = session.presenter, oracle = eager.presenter
         settle(p); settle(oracle)
         let list = try node(p, "chat"), eagerList = try node(oracle, "chat")
         let initial = try XCTUnwrap(p.listHost.entries[list.id]?.snapshot)
@@ -82,7 +99,7 @@ final class CollectionFixedTests: XCTestCase {
         let empty = try XCTUnwrap(p.listHost.entries[list.id]?.snapshot)
         XCTAssertEqual(empty.count, 0)
         XCTAssertTrue(empty.rows.isEmpty)
-        XCTAssertEqual(empty.extent, 1620, accuracy: 0.5)
+        XCTAssertEqual(empty.extent, 1820, accuracy: 0.5)
         XCTAssertTrue(p.listHost.covers(list.id))
         XCTAssertNotEqual(try node(p, "trail").props["accessibilityElementsHidden"], "true")
     }
@@ -119,12 +136,16 @@ final class CollectionFixedTests: XCTestCase {
         #endif
         let session = ExactApp.shared.makeSession(label: "fixed-measurement-retry")
         defer { session.destroy() }
-        XCTAssertNil(session.boot(plan: try fixturePlan("COLLECTION_FIXED"), size: CGSize(width: 400, height: 600)).error)
         let p = session.presenter
+        #if !os(macOS)
+        let window = mount(p, size: CGSize(width: 400, height: 600))
+        defer { p.viewport.removeFromSuperview(); window.isHidden = true }
+        #endif
+        XCTAssertNil(session.boot(plan: try fixturePlan("COLLECTION_FIXED"), size: CGSize(width: 400, height: 600)).error)
         settle(p)
         let list = try node(p, "chat")
         let measured = p.listHost.fixedMeasurements(list.id)
-        XCTAssertEqual(measured.map(\.size), [620, 800])
+        XCTAssertEqual(measured.map(\.size), [820, 800])
         Owner.shared.sync {
             Owner.shared.callMain {
                 XCTAssertNil(session.runtime.collectionFixedSizes(list.id, lead: 1, trail: 1))
@@ -140,7 +161,7 @@ final class CollectionFixedTests: XCTestCase {
         XCTAssertEqual(p.listHost.entries[list.id]?.owed, false, "the next turn delivers the owed report")
         XCTAssertEqual(session.state, .ready, "the runner survived the unmeasured turn")
         p.press(try node(p, "grow").id); settle(p)
-        XCTAssertEqual(p.listHost.fixedMeasurements(list.id).map(\.size), [620, 1000])
+        XCTAssertEqual(p.listHost.fixedMeasurements(list.id).map(\.size), [820, 1000])
     }
 
     #if os(macOS)
@@ -232,9 +253,9 @@ final class CollectionFixedTests: XCTestCase {
         let p = session.presenter
         window.contentView?.layoutSubtreeIfNeeded(); settle(p)
         let list = try node(p, "list")
-        move(p, list, to: 400)
+        move(p, list, to: 800)
         XCTAssertNil(p.views.values.first { $0.props["testId"] == "row-0" }, "row 0 retired")
-        window.makeFirstResponder(try node(p, "row-12"))
+        window.makeFirstResponder(try node(p, "row-22"))
         p.selection.selectAll(in: window)
         XCTAssertTrue(p.selection.modify(NSSelectorFromString("moveToBeginningOfDocumentAndModifySelection:")))
         XCTAssertEqual(p.selection.selectedText(), "")

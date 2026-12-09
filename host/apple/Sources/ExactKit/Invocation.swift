@@ -189,16 +189,27 @@ extension Presenter {
         return nil
     }
 
-    func dispatchPressHandler(_ id: UInt32, from original: NodeView?) {
+    func dispatchPressHandler(_ id: UInt32, from original: NodeView?, at point: CGPoint? = nil, bubbled: Bool = false) {
         if let original, original.isButton, !original.handlers.contains("press") {
-            if let listener = buttonPressListener(above: original) { onPress?(listener.id) }
+            let check = point ?? (bubbled ? nil : buttonAncestorCentre(of: original))
+            if let listener = buttonPressListener(above: original, at: check, pointer: point != nil) { onPress?(listener.id) }
         } else { onPress?(id) }
+    }
+
+    private func buttonAncestorCentre(of source: NodeView) -> CGPoint? {
+        #if os(macOS)
+        return nil
+        #else
+        guard source.isNativeButton, source.window != nil, !source.bounds.isEmpty, !source.isHiddenOrHiddenAncestor,
+              segments.control(of: source.id) == nil else { return nil }
+        return source.drawnPoint(CGPoint(x: source.bounds.midX, y: source.bounds.midY))
+        #endif
     }
 
     /// A button's click reaches a handler above it even when the button owns
     /// its invocation, through a `portal` mover's declaration (LLP 1013.002
     /// D1). Invocation ownership stays with the originating button.
-    func buttonPressListener(above source: NodeView, at point: CGPoint? = nil) -> NodeView? {
+    func buttonPressListener(above source: NodeView, at point: CGPoint? = nil, pointer: Bool = false) -> NodeView? {
         var child: KeyPlatformView = source, crossed = false, declared = false
         func parent(of view: KeyPlatformView) -> KeyPlatformView? {
             if let parent = declaredParent(of: view) { declared = true; return parent }
@@ -215,7 +226,14 @@ extension Presenter {
             // Past a declaration, inertness is the shown tree's, which the hit read (LLP 1013.002 D1).
             guard !node.disabled, declared || !node.authoredInert else { return nil }
             if node.handlers.contains("press") {
-                if let point, !crossed, !node.bounds.contains(node.local(point)) { return nil }
+                if let point, !crossed {
+                    #if os(macOS)
+                    let inside = pointer ? node.pressInside(point) : node.bounds.contains(node.local(point))
+                    #else
+                    let inside = pointer ? node.pressInside(at: point) : node.bounds.contains(node.local(point))
+                    #endif
+                    if !inside { return nil }
+                }
                 return node
             }
         }
