@@ -185,6 +185,7 @@ pub(crate) fn emit(
             "forgetState",
             "fieldControlSize",
             "documentScrollBy",
+            "svgShapeFocus",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -1040,6 +1041,11 @@ fn artifact_graph(
         && exact_runner::uses::runs_document_scroll_by(plan)
     {
         requires.insert("documentScrollBy".into(), json!(true));
+    }
+    if (matches!(platform, "linux" | "windows" | "android") || target.contains("android"))
+        && exact_runner::uses::svg_element_uses_focus(plan)
+    {
+        requires.insert("svgShapeFocus".into(), json!(true));
     }
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));

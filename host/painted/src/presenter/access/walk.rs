@@ -186,7 +186,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Whether `node` and what is under it are left out: hidden, inert, in a
     /// shared-element flight, not displayed or `aria-hidden`.
-    fn access_excluded(&self, node: &NodeRef<'_>) -> bool {
+    pub(super) fn access_excluded(&self, node: &NodeRef<'_>) -> bool {
         let (hidden, inert) = self.host.route_visibility(node.id);
         hidden
             || inert
@@ -335,6 +335,10 @@ impl<D: DataSource> Presenter<D> {
                 };
                 scope.parent = own;
                 scope.inside = true;
+                if node.node_type == NodeType::Svg {
+                    self.access_svg_elements(b, &node, scope);
+                    return;
+                }
             } else if Self::drags(&node)
                 && self.lifts()
                 && !matches!(
@@ -435,6 +439,8 @@ impl<D: DataSource> Presenter<D> {
                 }
                 if text {
                     self.access_inline_controls(b, &node, scope);
+                } else if node.node_type == NodeType::Svg {
+                    self.access_svg_elements(b, &node, scope);
                 }
                 return;
             } else if let Some(now) =

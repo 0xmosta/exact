@@ -7,7 +7,8 @@
 //! `keyframes Name` lowers to one plan row of CSS text; `animation` and its
 //! longhands lower to one `animation` row per node, composed here; an SVG
 //! element may sit only in an `svg` or `g`, takes only what applies to it,
-//! and handles `press` and `hover` on rendering elements (LLP 1055.000 D17).
+//! and handles `press`, `hover`, `focus`, `blur` and `tabindex` on rendering
+//! elements (LLP 1055.000 D17).
 
 use crate::{err, tags, values, LowerError, Lowerer};
 use contract_syntax::{Attr, BinOp, Expr, File, Span, TemplatePart};

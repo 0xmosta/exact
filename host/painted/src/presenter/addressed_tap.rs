@@ -374,6 +374,25 @@ impl<D: DataSource> Presenter<D> {
             }
             return inline_frags[0].1;
         }
+        if self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| n.node_type.is_svg_element())
+        {
+            let (vw, vh) = self.viewport;
+            let in_vp = |x: f32, y: f32| x >= 0. && y >= 0. && x < vw && y < vh;
+            let (cx, cy) = b.center();
+            if in_vp(cx, cy) && self.lands_in(id, cx, cy, mode, cover) {
+                return (cx, cy);
+            }
+            for (px, py) in aim_points(b.rect, (cx, cy)) {
+                if in_vp(px, py) && b.contains(px, py) && self.lands_in(id, px, py, mode, cover) {
+                    return (px, py);
+                }
+            }
+            return (cx, cy);
+        }
         crate::paint::tap_point(self.host.kernel(), b).unwrap_or_else(|| b.center())
     }
 

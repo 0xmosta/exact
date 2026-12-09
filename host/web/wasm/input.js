@@ -650,7 +650,8 @@ export function attach(el, id, handlers) {
         if (views.get(id) === el && !retiredViews.has(el) && host.inputReady) sendEnd();
       });
     } else if (kind === "focus" || kind === "blur") {
-      on(kind, () => {
+      on(kind, (e) => {
+        if (e.target !== el) return;
         const dispatch = () => send(host.wasm.exact_dispatch(id, kind === "focus" ? 4 : 5, 0, now()));
         kind === "blur" ? focus.blur(el, dispatch) : dispatch();
       });

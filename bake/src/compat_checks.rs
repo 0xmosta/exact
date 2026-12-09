@@ -37,21 +37,31 @@ pub(crate) fn check_control_size<'a>(
     errs.is_empty().then_some(()).ok_or_else(|| errs.join("\n"))
 }
 
-/// Refuses a plan that runs `scrollBy(x, y)` for a host that does not run it
-/// (LLP 1010 §6.5).
+/// Refuses a plan that uses a command or SVG interaction this host does not
+/// run yet (`scrollBy(x, y)` on watchOS, LLP 1010 §6.5; SVG shape `focus`,
+/// `blur` and `tabindex` on Apple hosts, LLP 1055.000 D17).
 pub(crate) fn refuse_unrun_commands<'a>(
     plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
     platform: &str,
     target: &str,
 ) -> Result<(), String> {
-    if (platform == "watchos" || target.contains("watchos"))
-        && plans
-            .into_iter()
-            .any(exact_runner::uses::runs_document_scroll_by)
-    {
-        return Err("`scrollBy(x, y)` is unavailable on watchOS".into());
+    let watch = platform == "watchos" || target.contains("watchos");
+    let apple = matches!(platform, "ios" | "macos" | "tvos" | "watchos" | "apple")
+        || target.contains("watchos")
+        || target.contains("tvos");
+    let (mut scroll, mut svg_focus) = (false, false);
+    for plan in plans {
+        scroll |= watch && exact_runner::uses::runs_document_scroll_by(plan);
+        svg_focus |= apple && exact_runner::uses::svg_element_uses_focus(plan);
     }
-    Ok(())
+    let mut errs = Vec::new();
+    if scroll {
+        errs.push("`scrollBy(x, y)` is unavailable on watchOS");
+    }
+    if svg_focus {
+        errs.push("`focus`, `blur` and `tabindex` on SVG elements are not implemented on Apple hosts yet (LLP 1055.000 D17)");
+    }
+    errs.is_empty().then_some(()).ok_or_else(|| errs.join("\n"))
 }
 
 /// Whether a plan that ships lists the input kinds that admit a name (LLP 1133.002 D14). Each

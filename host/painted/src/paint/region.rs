@@ -1201,7 +1201,14 @@ impl<'a> Replay<'a> {
                             }
                         }
                         Payload::Svg(s) => {
-                            painter.paint_svg(s, n.clips(), n.paint.content_shape(g), parent);
+                            let focus = painter.svg_focus_target(walk);
+                            painter.paint_svg(
+                                s,
+                                n.clips(),
+                                n.paint.content_shape(g),
+                                parent,
+                                focus,
+                            );
                         }
                         Payload::Text(p, inline, commands) => {
                             let origin = (g.content.0 - sx, g.content.1 - sy);

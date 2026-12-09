@@ -45,7 +45,7 @@ mod roles;
 pub use roles::implicit_role;
 #[path = "template.rs"]
 pub mod template;
-use element::{css_style, host_css, in_button, props_for, svg_props, tag_for};
+use element::{css_style, host_css, in_button, props_for, svg_authored_id, svg_props, tag_for};
 #[path = "height_drag.rs"]
 mod height_drag;
 pub use height_drag::HeightDragBinding;
@@ -1345,6 +1345,7 @@ impl<D: DataSource> Host<D> {
                 (props, self.paint_css(&node, css))
             }
         };
+        svg_authored_id(&node, &mut props);
         self.image_hints(id, node.node_type, &mut props);
         element::router_press(&mut props, self.runner.press_writes_router(id));
         let handlers: Vec<&str> = kinds
@@ -1399,6 +1400,7 @@ impl<D: DataSource> Host<D> {
             .zip(crate::link::linked().materials)
             .and_then(|(name, material)| (material.1)(name));
         let mut props = props_for(&node, self.page_protocol);
+        svg_authored_id(&node, &mut props);
         self.image_hints(id, node.node_type, &mut props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {

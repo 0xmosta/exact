@@ -18,7 +18,7 @@ use std::fmt;
 mod apple;
 mod value_flow;
 pub use apple::{
-    apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid,
+    apple_grant_uses, apple_uses, data_url, image_sources, lays_out_grid, svg_element_uses_focus,
     uses_focus_prevent_scroll, ImageSource,
 };
 pub(crate) use value_flow::str_can_be;

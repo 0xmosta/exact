@@ -217,7 +217,7 @@ export function planGraph(tool, app, plan, compat, env, entries, entryName) {
       icons.push(...(entry.appleIcons ?? []));
       const req = entry.artifacts[0].requires;
       const copied = {};
-      for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace', 'viewportFullscreen', 'eventRecordFields', 'compositionEvents', 'dropAcceptEndings', 'unbakedSourceFallbacks', 'listedInput', 'forgetState', 'fieldControlSize', 'documentScrollBy']) {
+      for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace', 'viewportFullscreen', 'eventRecordFields', 'compositionEvents', 'dropAcceptEndings', 'unbakedSourceFallbacks', 'listedInput', 'forgetState', 'fieldControlSize', 'documentScrollBy', 'svgShapeFocus']) {
         if (req[key] !== undefined) copied[key] = req[key];
       }
       const androidWidget = app.manifest?.widgets?.some(w => w.kind === kind && w.families?.some(f => f.startsWith('system')));

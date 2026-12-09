@@ -502,6 +502,14 @@ impl<D: DataSource> Presenter<D> {
         if !crate::paint::paints(kernel, id, None) {
             return Some("not rendered");
         }
+        if kernel
+            .node(id)
+            .is_some_and(|n| n.node_type.is_svg_element())
+        {
+            if let Some(reason) = self.svg_focus_refusal(id) {
+                return Some(reason);
+            }
+        }
         // Paint starts at an open alert's root, independently of its page
         // ancestors. Every inherited eligibility check ends there too.
         let mut at = kernel.node(id);

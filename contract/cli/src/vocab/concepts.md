@@ -1920,6 +1920,11 @@ component App
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
   `image` source too.
+- Rendering SVG elements (all except definitions, filter primitives and `tspan`) take `press`
+  and `hover` everywhere, plus `focus`, `blur` and `tabindex` on the web, Linux, Windows and
+  Android (refused on Apple manifests with `lower-svg-focus-host` until Apple lands; Enter and
+  Space activate `press=` on a focused shape, and painted hosts draw a shape-shaped focus ring
+  and per-shape accessibility elements).
 - A `foreignObject` draws on the web only; on every host, place a box over the `svg`.
 
 More: apps/svg-gallery/app.contract (each element and attribute, drawn alike on every host but `foreignObject`)

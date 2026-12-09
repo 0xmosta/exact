@@ -21,6 +21,17 @@ pub fn attribute_rows(t: NodeType) -> &'static [(exact_kernel::StyleId, &'static
     }
 }
 
+/// Preserve the authored `id` of a live SVG element on `data-exact-id` after
+/// [`svg_props`] rewrites its DOM `id` for reference isolation (LLP 1055.000 D3),
+/// so `focus(id)` and `blur(id)` match the authored name.
+pub(crate) fn svg_authored_id(node: &NodeRef<'_>, out: &mut SortedMap<String, String>) {
+    if node.node_type.is_svg_element() {
+        if let Some(authored) = node.props.str(PropId::Id) {
+            out.insert("data-exact-id".into(), authored.into());
+        }
+    }
+}
+
 /// An SVG element's references and attribute rows as the page takes them:
 /// its `id` rewritten to its DOM id, `href` to its target's, and the rows
 /// of [`attribute_rows`] as attributes.

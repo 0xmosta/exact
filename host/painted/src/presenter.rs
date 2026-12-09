@@ -103,6 +103,9 @@ mod replace;
 #[cfg(test)]
 mod save_tests;
 mod select;
+mod svg_focus;
+#[cfg(test)]
+mod svg_focus_tests;
 mod svg_hit;
 mod tabs;
 #[cfg(windows)]
@@ -1268,6 +1271,7 @@ impl<D: DataSource> Presenter<D> {
             .cloned()
             .or_else(|| {
                 self.inline_box(id)
+                    .or_else(|| self.svg_box(id))
                     .filter(|_| self.display.allows(self.host.kernel(), id))
             })
     }

@@ -163,3 +163,85 @@ fn platform_compatibility_checks_focus_prevent_scroll() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn svg_shape_focus_refuses_apple_and_versions_painted_cohorts() {
+    let dir = app("svg-shape-focus");
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["host"] =
+        serde_json::json!({"web": {}, "linux": {}, "windows": {}, "android": {}});
+    manifest.json["deploy"]["store"] = serde_json::json!({"windows": "0"});
+    std::fs::write(
+        dir.join("app.json"),
+        serde_json::to_vec(&manifest.json).unwrap(),
+    )
+    .unwrap();
+    let manifest = Manifest::read(&dir).unwrap();
+    let plain = "component App\n  action go\n    let x = 0\n  view\n    svg width=40 height=40 tabindex=0 focus=go blur=go\n      path d=\"M0 0 L20 20\" press=go\n";
+    std::fs::write(dir.join("app.contract"), plain).unwrap();
+    let plain_linux = compatibility_id(
+        &dir,
+        "linux",
+        "x86_64-unknown-linux-gnu",
+        &manifest,
+        Some(""),
+        false,
+    )
+    .unwrap();
+    assert!(plain_linux.inputs.get("svgShapeFocus").is_none());
+    for (platform, target) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios-sim"),
+        ("ios", "aarch64-apple-tvos-sim"),
+    ] {
+        compatibility_id(&dir, platform, target, &manifest, Some(""), false)
+            .unwrap_or_else(|e| panic!("{platform}/{target} should accept root svg focus: {e}"));
+    }
+
+    for (label, shape_attr) in [
+        ("focus", "focus=go"),
+        ("blur", "blur=go"),
+        ("tabindex", "tabindex=0"),
+    ] {
+        let src = format!(
+            "component App\n  action go\n    let x = 0\n  view\n    svg width=40 height=40\n      path d=\"M0 0 L20 20\" {shape_attr}\n"
+        );
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        for (platform, target) in [
+            ("macos", "aarch64-apple-darwin"),
+            ("ios", "aarch64-apple-ios-sim"),
+            ("ios", "aarch64-apple-tvos-sim"),
+            ("ios", "aarch64-apple-watchos-sim"),
+        ] {
+            let err =
+                compatibility_id(&dir, platform, target, &manifest, Some(""), false).unwrap_err();
+            assert!(
+                err.contains("SVG elements") && err.contains("Apple hosts"),
+                "{label} {platform}/{target}: {err}"
+            );
+        }
+        for (platform, target) in [
+            ("linux", "x86_64-unknown-linux-gnu"),
+            ("windows", "x86_64-pc-windows-msvc"),
+            ("android", "aarch64-linux-android"),
+        ] {
+            let compat = compatibility_id(&dir, platform, target, &manifest, Some(""), false)
+                .unwrap_or_else(|e| panic!("{label} {platform}/{target}: {e}"));
+            assert_eq!(compat.inputs["svgShapeFocus"], serde_json::json!(true));
+            if platform == "linux" {
+                assert_ne!(compat.id, plain_linux.id);
+            }
+        }
+        let web = compatibility_id(
+            &dir,
+            "web",
+            "wasm32-unknown-unknown",
+            &manifest,
+            Some(""),
+            false,
+        )
+        .unwrap();
+        assert!(web.inputs.get("svgShapeFocus").is_none());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

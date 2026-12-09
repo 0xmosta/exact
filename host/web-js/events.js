@@ -758,12 +758,12 @@ export const onDragSource = (e, kind, f, l) => {
   });
 };
 // Normal blur commits before focusout chooses its DOM path. Flush callbacks run before post-flush focus commands or
-// autofocus; retired owners never dispatch teardown blur.
+// autofocus; retired owners never dispatch teardown blur. Ignore SVG `<use>` shadow copies (`ev.target !== e`).
 export const onFocus = (e, kind, f, l) => {
   queueFocus(f);
   const own = Owner,
     run = () => (e.isConnected || !!e._exactEditor?.isConnected) && !own?.gone && withEvent(null, null, f);
-  return l(kind, () => (Flushing || Publishing ? FocusQueue.push(run) : run()));
+  return l(kind, ev => ev.target === e && (Flushing || Publishing ? FocusQueue.push(run) : run()));
 };
 // the nearest handler hears the ClipboardEvent record, a paste's files as Picked records (files.js); the default (a
 // field's own paste) proceeds unless it calls preventDefault() (#125)

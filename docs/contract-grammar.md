@@ -4528,7 +4528,13 @@ negative value is focusable but skipped by Tab, a handler's element included
 An inert or `display: none` element is never focusable, nor is a disabled `button`,
 `input`, `textarea` or control. `disabled` means nothing on a box, as on a `<div>` in
 Chrome: `box tabindex=0 disabled=true` is still a Tab stop, and so is a `link` with
-an `href` (the web's `<a>`, which `disabled` does not touch). Tab and Shift-Tab walk
+an `href` (the web's `<a>`, which `disabled` does not touch). Rendering SVG
+elements (all SVG elements except definitions, filter primitives and `tspan`)
+also take `tabindex`, `focus` and `blur` on the web, Linux, Windows and Android
+(LLP 1055.000 D17): Tab order, `focus(id)`, Enter/Space activation of `press=`,
+shape-shaped focus rings and per-shape accessibility elements work there; Apple
+manifests refuse shape `focus`, `blur` and `tabindex` (`lower-svg-focus-host`)
+until the Apple slice lands. Tab and Shift-Tab walk
 and wrap on the web, macOS, iPadOS's hardware keyboard and Linux; tvOS's remote skips a
 negative value and keeps UIKit's geometric order.
 

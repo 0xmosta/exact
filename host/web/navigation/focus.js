@@ -26,6 +26,7 @@ const nodeTypeGetter = typeof Node === "function" ? propGetter(Node.prototype, "
 const elemLocalName = typeof Element === "function" ? propGetter(Element.prototype, "localName") : null;
 const elemShadowRoot = typeof Element === "function" ? propGetter(Element.prototype, "shadowRoot") : null;
 const elemId = typeof Element === "function" ? propGetter(Element.prototype, "id") : null;
+const elemGetAttribute = typeof Element === "function" ? Element.prototype.getAttribute : null;
 
 // Read DOM properties through prototypes so named controls inside `<form>` cannot shadow them.
 function readNode(getter, obj, prop) {
@@ -46,6 +47,15 @@ const localNameOf = el => {
 };
 const shadowRootOf = el => readNode(elemShadowRoot, el, "shadowRoot") ?? null;
 const idOf = el => {
+  let exact = null;
+  if (el) {
+    if (elemGetAttribute) {
+      try { exact = elemGetAttribute.call(el, "data-exact-id"); } catch {}
+    } else if (typeof el.getAttribute === "function") {
+      exact = el.getAttribute("data-exact-id");
+    }
+  }
+  if (typeof exact === "string" && exact) return exact;
   const id = readNode(elemId, el, "id");
   return typeof id === "string" ? id : "";
 };
@@ -563,19 +573,24 @@ export function focusPreventedScroll(el) {
   flushDetached(state);
   return doc.activeElement === el && focused(state) === el && state.focused.prevent;
 }
+function invokeClick(target) {
+  if (typeof target.click === "function") return target.click();
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+}
+
 export function clickFromInput(target, trusted, sample) {
   if (!trusted) {
-    if (!sample) return target.click();
+    if (!sample) return invokeClick(target);
     let copy;
     const remember = event => { copy = event; replayedPresses.set(copy, sample); };
     target.addEventListener('click', remember, { capture: true, once: true });
-    try { return target.click(); }
+    try { return invokeClick(target); }
     finally {
       target.removeEventListener('click', remember, true);
       if (copy) replayedPresses.delete(copy);
     }
   }
-  if (target.matches(':disabled')) return target.click();
+  if (target.matches(':disabled')) return invokeClick(target);
   // Focus and the browser's default action see the same replay click as before.
   const click = new PointerEvent('click', {
     bubbles: true, cancelable: true, composed: true, pointerId: -1,

@@ -414,6 +414,22 @@ pub fn uses_focus_prevent_scroll(plan: &Plan) -> bool {
     uses
 }
 
+/// Whether any SVG child element binds `tabindex` or handles `focus`/`blur`
+/// (LLP 1055.000 D17).
+pub fn svg_element_uses_focus(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|row| {
+        NodeType::from_wire(row.node_type).is_some_and(NodeType::is_svg_element)
+            && (row
+                .handlers
+                .iter()
+                .any(|h| matches!(plan.handler(h).event, EventKind::Focus | EventKind::Blur))
+                || row.bindings.iter().any(|b| {
+                    let b = plan.binding(b);
+                    b.kind == BindingKind::Prop && b.id == PropId::TabIndex as u16
+                }))
+    })
+}
+
 /// Whether a binding's value can be one `used` accepts: follows literal
 /// branches and counts any non-literal computation as matching.
 fn can_be(plan: &Plan, binding: &BindingsRow, used: impl Fn(&str) -> bool) -> bool {

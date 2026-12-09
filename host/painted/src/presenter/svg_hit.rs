@@ -223,7 +223,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The scene an `svg` is hit against: its presented values, with
     /// reader-lowered geometry sampled now.
-    fn hit_scene(
+    pub(super) fn hit_scene(
         &self,
         node: &exact_kernel::NodeRef<'_>,
         content: Rect4,

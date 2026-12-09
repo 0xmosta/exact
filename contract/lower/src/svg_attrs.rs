@@ -1,46 +1,57 @@
-//! SVG element attribute admission and named refusals (LLP 1055.000 D17).
+//! SVG element attribute admission, named refusals, and staged host checks
+//! (LLP 1055.000 D17).
 
 use crate::{err, svg, tags, LowerError};
-use contract_syntax::Attr;
+use contract_syntax::{Attr, Span};
 use std::borrow::Cow;
 
 const DEFS: &str =
     "defs linearGradient radialGradient stop symbol clipPath marker mask pattern filter";
 
 /// Decide an attribute on an SVG element (`tag`) that `svg::owners` does not
-/// claim: admit it, or refuse it with its named diagnostic (`lower-svg-attr`).
+/// claim: admit it (subject to staged host support), or refuse it with its
+/// named diagnostic (`lower-svg-attr`).
 pub(crate) fn check(tag: &str, a: &Attr) -> Result<(), LowerError> {
     debug_assert!(svg::is_element(tag) || matches!(tag, "svg" | "text"));
     debug_assert!(svg::owners(&a.name).is_none());
     let fe = svg::FE.contains(&tag);
-    // @ref LLP 1055.000 D17 — rendering elements handle `press` and `hover`.
-    let ptr = matches!(
+    // @ref LLP 1055.000 D17 — rendering elements handle `press`, `hover`,
+    // `focus` and `blur`, and take `tabindex`.
+    let event = matches!(
         tags::attr(&a.name),
-        Some(tags::AttrTarget::Handler("press" | "hover"))
+        Some(tags::AttrTarget::Handler(
+            "press" | "hover" | "focus" | "blur"
+        ))
     );
+    let tabindex = a.name == "tabindex";
+    let renders = !fe && tag != "tspan" && !DEFS.split(' ').any(|d| d == tag);
     let sized =
         matches!(
             tag,
             "rect" | "svg" | "use" | "mask" | "pattern" | "foreignObject" | "filter"
         ) || (fe && !tag.starts_with("feFunc") && !tag.ends_with("Light") && tag != "feMergeNode");
     let admitted = svg::shared(&a.name)
-        || (ptr && !fe && tag != "tspan" && !DEFS.split(' ').any(|d| d == tag))
+        || ((event || tabindex) && renders)
         || (sized && matches!(a.name.as_str(), "width" | "height"))
         || (matches!(tag, "use" | "linearGradient" | "radialGradient" | "pattern")
             && a.name == "href")
         || (tag == "svg" && matches!(a.name.as_str(), "overflow" | "overflow-x" | "overflow-y"))
         || (fe && (svg::is_length_prop(&a.name) || a.name == "type"));
     if admitted {
-        return Ok(());
+        return check_focus_host(&a.name, a.span);
     }
     let why: Cow<'static, str> = match a.name.as_str() {
-        _ if ptr && tag == "tspan" => format!(
+        _ if event && tag == "tspan" => format!(
             "a `tspan` is a text run inside `text` and handles no events of its own (LLP 1055.000 D17). Put `{}` on its parent `text` or the `svg`",
             a.name
         )
         .into(),
-        _ if ptr => "a definition handles no events: it renders only where it is referenced (LLP 1055.000 D17)".into(),
-        "focus" | "blur" | "tabindex" => "a shape takes no focus yet. That stage (a per-shape accessibility element, a visible ring, the keyboard's press) is owed to LLP 1055.000 D17. Today, give a box beside the drawing, such as a legend row, the same action".into(),
+        _ if tabindex && tag == "tspan" => {
+            "a `tspan` is a text run inside `text` and takes no focus of its own (LLP 1055.000 D17). Put `tabindex` on its parent `text` or the `svg`"
+                .into()
+        }
+        _ if event => "a definition handles no events: it renders only where it is referenced (LLP 1055.000 D17)".into(),
+        _ if tabindex => "a definition takes no focus: it renders only where it is referenced (LLP 1055.000 D17)".into(),
         n if n == "role" || n.starts_with("aria-") => "a shape is not an accessibility element yet (owed to LLP 1055.000 D17). Today, name the drawing on its `svg` and give each part a row outside it".into(),
         _ if matches!(tags::attr_valued(&a.name, &a.value), Some(tags::AttrTarget::Handler(_))) => {
             handler_refusal(&a.name)
@@ -58,7 +69,7 @@ pub(crate) fn check(tag: &str, a: &Attr) -> Result<(), LowerError> {
 /// Refusal for a handler other than `press`, `hover`, `focus`, `blur`: suggest
 /// the outer `svg` only when `svg` accepts that handler.
 fn handler_refusal(event: &str) -> Cow<'static, str> {
-    const LATER: &str = "an SVG element takes `press` and `hover`; its other handlers are a later stage (LLP 1055.000 D17)";
+    const LATER: &str = "an SVG element takes `press`, `hover`, `focus` and `blur`; its other handlers are a later stage (LLP 1055.000 D17)";
     match event {
         "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "dblclick"
         | "contextmenu" | "wheel" | "focusin" | "focusout" | "key" | "keycapture" | "keyup"
@@ -80,4 +91,28 @@ fn handler_refusal(event: &str) -> Cow<'static, str> {
         "submit" => "it belongs to `input`".into(),
         _ => "it does not apply to an SVG element".into(),
     }
+}
+
+/// Staged refusal while Apple hosts lack shape `focus`, `blur` and `tabindex`
+/// (LLP 1055.000 D17); deleted when the Apple slice lands.
+fn check_focus_host(attr: &str, span: Span) -> Result<(), LowerError> {
+    if !matches!(attr, "focus" | "blur" | "tabindex") {
+        return Ok(());
+    }
+    let targets: Vec<_> = crate::icons::shipped()
+        .into_iter()
+        .filter(|t| matches!(t.name.as_str(), "ios" | "macos" | "tvos" | "watchos"))
+        .map(|t| t.described())
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    err(
+        "lower-svg-focus-host",
+        format!(
+            "`{attr}` on an SVG element is not implemented on {} yet (LLP 1055.000 D17). It works on the web, Linux, Windows and Android, and `{attr}` on the `svg` works on Apple hosts",
+            targets.join(", "),
+        ),
+        span,
+    )
 }

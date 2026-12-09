@@ -22,8 +22,8 @@ pub use semantic::{
     as_popover_position, attr_value, attributes_by_data, image_decoding, omits_empty, tab_stop,
     tags_by_data,
 };
-pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
+pub(super) use svg::{svg_authored_id, svg_props};
 
 /// How a projection finds the element an SVG reference names: the kernel's
 /// `resolve_id`, or a tree's own (LLP 1055.000 D3). The answer is the view

@@ -688,12 +688,15 @@ impl<D: DataSource> Presenter<D> {
     /// stop needs ([`Self::tabbable`]).
     pub(super) fn shown_boxes(&mut self) -> BTreeSet<ViewId> {
         self.boxes();
-        self.boxes
+        let mut shown: BTreeSet<ViewId> = self
+            .boxes
             .iter()
             .filter(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0)
             .filter(|b| self.display.allows(self.host.kernel(), b.id))
             .map(|b| b.id)
-            .collect()
+            .collect();
+        self.collect_shown_svg_elements(&mut shown);
+        shown
     }
 
     /// A key from the display's keyboard: a character, Enter, or Backspace.

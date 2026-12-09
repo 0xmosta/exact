@@ -502,7 +502,17 @@ export function applyProps(el, set, clear, adopting = false) {
       writeDraggable(el, null);
       continue;
     }
-    if (name === "tabindex") el.exactAuthoredTabIndex = null;
+    if (name === "tabindex") {
+      el.exactAuthoredTabIndex = null;
+      if (
+        el.exactHandlers?.some((k) => ["focus", "blur", "press"].includes(k)) &&
+        !el.matches("input, button, select, textarea, a[href], summary") &&
+        !el.exactMarkup
+      ) {
+        el.tabIndex = 0;
+        continue;
+      }
+    }
     if (name === "aria-labelledby") el.exactAuthoredLabelledBy = null;
     if (el instanceof HTMLIFrameElement && name === "src") {
       appFrameSource(el, null);

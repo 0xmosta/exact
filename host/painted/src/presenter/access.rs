@@ -49,6 +49,7 @@ mod menu;
 mod scroll;
 pub use scroll::NodeRange;
 mod surface;
+mod svg;
 mod walk;
 
 pub use surface::PopupAccess;

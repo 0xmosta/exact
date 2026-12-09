@@ -1105,7 +1105,8 @@ impl<D: DataSource> Presenter<D> {
                 .iter()
                 .find(|b| b.id == id)
                 .cloned()
-                .or_else(|| self.inline_box(id)),
+                .or_else(|| self.inline_box(id))
+                .or_else(|| self.svg_box(id)),
         }
     }
 

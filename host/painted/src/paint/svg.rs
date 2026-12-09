@@ -20,6 +20,8 @@ use vello::kurbo::{self, Affine, BezPath, PathEl, Stroke, StrokeOpts};
 mod filter_tests;
 #[path = "island.rs"]
 mod island;
+#[path = "svg_focus.rs"]
+pub(crate) mod svg_focus;
 #[cfg(test)]
 #[path = "symbol_tests.rs"]
 mod symbol_tests;
@@ -643,7 +645,8 @@ impl Painter {
                 stack.extend(children);
             }
         }
-        self.paint_svg(&scene, clips, content, ts);
+        let focus = self.svg_focus_target(walk);
+        self.paint_svg(&scene, clips, content, ts, focus);
         self.svg_layers.clear();
     }
 
@@ -665,7 +668,13 @@ impl Painter {
         painter.viewport = css;
         painter.backend.begin(css.0, css.1, scale);
         let rect: Rect4 = (0.0, 0.0, css.0, css.1);
-        painter.paint_svg(scene, scene.clip, Shape::rect(rect), Transform::identity());
+        painter.paint_svg(
+            scene,
+            scene.clip,
+            Shape::rect(rect),
+            Transform::identity(),
+            None,
+        );
         painter.backend.finish()
     }
 
@@ -697,6 +706,7 @@ impl Painter {
         clips: bool,
         content: Shape,
         ts: Transform,
+        focus: Option<(exact_kernel::ViewId, [u8; 4])>,
     ) {
         if scene.view.is_none() {
             return;
@@ -745,7 +755,7 @@ impl Painter {
                     return None;
                 }
                 self.island(rect, |p, shift| {
-                    p.paint_svg(scene, clips, content, shift.pre_concat(ts));
+                    p.paint_svg(scene, clips, content, shift.pre_concat(ts), focus);
                 })
                 .map(|pixels| (rect, pixels))
             }) {
@@ -766,6 +776,9 @@ impl Painter {
         ));
         for item in &scene.items {
             self.svg_item(item, space, origin);
+        }
+        if let Some(target) = focus {
+            self.paint_svg_focus(scene, target, origin);
         }
         self.svg_clip = prev_clip;
         if clips {

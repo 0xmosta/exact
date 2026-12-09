@@ -135,7 +135,20 @@ const setInert = (el, on) => {
 };
 export const liveById = (id, root = document) => {
   const el = document.getElementById(id);
-  return !el ? null : live(el) && root.contains(el) ? el : [...root.querySelectorAll("[id]")].find((n) => n.id === id && live(n)) ?? null;
+  if (el && live(el) && root.contains(el)) return el;
+  if (el && root.querySelectorAll) {
+    const hit = [...root.querySelectorAll("[id]")].find((n) => n.id === id && live(n));
+    if (hit) return hit;
+  }
+  if (typeof id !== "string" || !id || !root.querySelectorAll) return null;
+  // SVG elements rewrite their DOM `id` to isolate references and keep the authored name on `data-exact-id` (LLP 1055.000 D3).
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    for (const n of root.querySelectorAll(`[data-exact-id="${CSS.escape(id)}"]`)) {
+      if (live(n)) return n;
+    }
+    return null;
+  }
+  return [...root.querySelectorAll("[data-exact-id]")].find((n) => n.getAttribute("data-exact-id") === id && live(n)) ?? null;
 };
 // a command by id means the live element: one leaving keeps its ids for its own references
 const inactive = new WeakSet();
