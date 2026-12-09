@@ -2,7 +2,7 @@ import { host, loadAfterPaint, localAssetURL, agentMode, launchURL, now, collect
 import { send, applyBatch, settleGeometry } from "./commit.js";
 import { navigation, shortcutKeyboard, launchLocation, launchVisits, reportTime, reportPlace, preferences, updateCode, orientationCode, anyInputCode, foldBits, appRootFontSize, releaseAssets, afterPaint, grantOrigins, modalLayers, inertAncestor, editMenu } from "../navigation.js";
 import { setInputReady, within } from "./input.js";
-import { pageEntries, storeName, wellFormed } from "../navigation/store.js";
+import { pageEntries, statePrefix, storeName, wellFormed } from "../navigation/store.js";
 import { startClock } from "./flow.js";
 import { forgetList } from "./views.js";
 import { engagement } from "../engagement.js";
@@ -679,7 +679,7 @@ export async function main() {
   setInputReady(false);
   // Every data executor activates after the baked first pixel.
   if (agentKeepsStore) {
-    if (agentMode) globalThis.__exactSeedStored?.("exact.state.", "exact.secret.");
+    if (agentMode) globalThis.__exactSeedStored?.(statePrefix(), "exact.secret.");
     // Another tab's write or `forget`, or another frame's in this tab's `sessionStorage` (LLP 1018 D2): the area as it
     // is now, not the event's value, so two tabs that write at once end on the value the store holds, and the key the
     // event names, whose slot takes the store's value even when it looks unchanged. Before the first boot there is

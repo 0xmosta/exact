@@ -1361,9 +1361,11 @@ export const data = {
  * "exact.<kind>.@<digest>/<name>", its app's own on the origin the dev server's apps share (LLP 1116.004 D8).
  * The durable store's kind is "secret" (LLP 1018). */
 export const Kept = kind => `exact.${kind}.${DEVELOPMENT_STORE ? `@${DEVELOPMENT_STORE}/` : ''}`;
-// Release builds bind the same prefix for persisted slots, the kept scheme, and the kept locale.
+// Release builds bind the same prefixes for persisted state, kept scheme, kept locale, and kept secrets.
 const RELEASE_STATE = null;
+const RELEASE_SECRET = null;
 export const statePrefix = () => RELEASE_STATE ?? Kept("state");
+export const secretPrefix = () => RELEASE_SECRET ?? Kept("secret");
 export const Store = {
   map: new Map(),
   writes: [],

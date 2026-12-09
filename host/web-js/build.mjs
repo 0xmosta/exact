@@ -29,7 +29,7 @@ import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
-import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentStatePrefix, localImports, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
+import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
 import { targetsWeb } from '../../scripts/app-cli.mjs';
@@ -344,9 +344,9 @@ if (production) vgen.write('resources.js', vgen.read('resources.js').replace("im
 // Specialize the URL boundaries only. Root builds keep the ordinary runtime's bytes.
 if (siteBase !== '/') vgen.applySiteBase(siteBase, runtime);
 const mediaHashes = plan.includes('assets/') ? collectMediaAssetHashes(plan, assets, parsedPlan()) : null;
-const releasePrefix = production ? releaseStatePrefix(resolvedAppId) : null;
+const releasePrefix = production ? releaseStatePrefix(resolvedAppId) : null, releaseSecret = production ? releaseSecretPrefix(resolvedAppId) : null, releaseAuthReturn = production ? releaseAuthReturnKey(resolvedAppId) : null;
 vgen.bindConstants([['document.js', 'ORIGIN', manifest.app?.origin], ['elements.js', 'ASSET_HASHES', mediaHashes],
-  ['rt.js', 'RELEASE_STATE', releasePrefix]]);
+  ['rt.js', 'RELEASE_STATE', releasePrefix], ['rt.js', 'RELEASE_SECRET', releaseSecret]]);
 // The live table's runtime is the dev loop's build's alone.
 if (!devReload) vgen.write('modes.js', withoutDev(hostSrc(resolve(here, 'modes.js'))));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
@@ -625,8 +625,8 @@ vgen.write('main.js', [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, statePrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
-  ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), Kept('secret'), ${JSON.stringify(plainSecretNames)});`] : []),
+  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, statePrefix, secretPrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), secretPrefix(), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(runtimeAppId)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
   ...(production ? [] : ["import { develop } from './perf.js';"]),
@@ -741,6 +741,7 @@ const unusedNav = unusedOf('navigation.flag'), unusedInput = unusedOf('input.fla
 writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedNav, ...unusedInput]));
 // The web host's own pieces the runtime loads (glue.mjs).
 vgen.stageHostGlue([...unusedInput, ...unusedNav.includes('NAV_ROOTS') ? ['NAV_ROOTS'] : []]);
+vgen.bindConstants([['auth-glue.js', 'RELEASE_AUTH_RETURN', releaseAuthReturn]]);
 // The input piece imports the dialog glue for the wasm host; this page imports it where the plan has a dialog (main.js,
 // above).
 {
@@ -1275,16 +1276,16 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 }
 
 // The host bootstrap can restore appearance while the app module waits for activation.
-const headStatePrefix = releasePrefix ?? developmentStatePrefix(developmentStoreName(resolvedAppId)), schemeKey = headStatePrefix + '#scheme';
+const headStatePrefix = releasePrefix ?? developmentStatePrefix(developmentStoreName(resolvedAppId)), headSecretPrefix = releaseSecret ?? developmentSecretPrefix(developmentStoreName(resolvedAppId)), schemeKey = headStatePrefix + '#scheme';
 const schemeMeta = schemeHead(choosesScheme ? schemeKey : null, { development: !production });
 // A development build admits agent mode (LLP 1069.007 D2) and says so before the title, which both renderers keep: the capture script, the same
 // text in every build, starts a page that waits for the reader under `?agent` only then, and connects the page module the head names (`exact-native`).
 const agentMeta = production ? '' : '<meta name="exact-agent" content="admitted">\n';
 const attr = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-const [persistedApp, persistedWindow] = persisted;
-// Rendered pages waiting for interaction wake when any declared persisted slot is stored (LLP 1048.003 D5, LLP 1116 D5).
-const stateMeta = persistedApp.length || persistedWindow.length
-  ? `<meta name="exact-state" content="${attr(headStatePrefix)}"${persistedApp.length ? ` data-app="${attr(persistedApp.join(' '))}"` : ''}${persistedWindow.length ? ` data-window="${attr(persistedWindow.join(' '))}"` : ''}>\n`
+const [persistedApp, persistedWindow] = persisted, hasSecrets = secretNames.length > 0;
+// Rendered pages waiting for interaction wake when any declared persisted slot or kept secret is stored (LLP 1048.003 D5, LLP 1116 D5).
+const stateMeta = persistedApp.length || persistedWindow.length || hasSecrets
+  ? `<meta name="exact-state" content="${attr(headStatePrefix)}"${persistedApp.length ? ` data-app="${attr(persistedApp.join(' '))}"` : ''}${persistedWindow.length ? ` data-window="${attr(persistedWindow.join(' '))}"` : ''}${hasSecrets ? ` data-secret="${attr(headSecretPrefix)}"` : ''}>\n`
   : '';
 // The manifest's favicons and Apple touch icon, else the shell's default favicon (LLP 1163 D7).
 const icon = rewriteHtmlHrefAssets(webIconLinks(manifest, appDir, shell.match(/<link rel="icon"[^>]*>/)[0]), assets);
@@ -1490,7 +1491,7 @@ if (auth) {
   }
   mkdirSync(dirname(resolve(out, authCallback.slice(1))), { recursive: true });
   writeFileSync(resolve(out, authCallback.slice(1)), page.replace('./callback.js', `./${basename(authCallback)}.js`));
-  writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), hostCopy('host/web/auth-callback.js'));
+  writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), (code => releaseAuthReturn ? code.replace('const RELEASE_AUTH_RETURN = null;', () => `const RELEASE_AUTH_RETURN = ${JSON.stringify(releaseAuthReturn)};`) : code)(hostCopy('host/web/auth-callback.js')));
 }
 const builtBytes = statSync(resolve(out, contentFiles['app.js'])).size;
 console.log(`${out}: ${contentFiles['app.js']} ${builtBytes} B, built`);

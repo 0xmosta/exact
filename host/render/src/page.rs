@@ -56,7 +56,15 @@ pub(crate) fn page_at(
     } else {
         ""
     };
-    let state_meta = persisted_state_meta("exact.state.", &rendered.persisted_state);
+    let state_prefix = shell
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("<meta name=\"exact-state\" content=\"")?
+                .split('"')
+                .next()
+        })
+        .unwrap_or("exact.state.");
+    let state_meta = persisted_state_meta(state_prefix, &rendered.persisted_state);
     let mut html = shell.replace(&scheme_head, "");
     for prefix in ["<meta name=\"exact-scheme\"", "<meta name=\"exact-state\""] {
         if let Some(meta) = shell.lines().find(|line| line.starts_with(prefix)) {

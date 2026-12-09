@@ -1,12 +1,29 @@
 export const WINDOW_STATE = "exact.state.#window.";
 
+// Release Wasm builds bind `EXACT_RELEASE_STATE` (`exact.app/<id>/state.`) via Rolldown define so persisted state,
+// window state, scheme, and locale are app-scoped in browser storage while runner wire names stay `exact.state.*`.
+export const statePrefix = () =>
+  typeof EXACT_RELEASE_STATE === "string" && EXACT_RELEASE_STATE ? EXACT_RELEASE_STATE : "exact.state.";
+
 // The runner's name for key `key` of `localStorage` (the app's persisted states and kept secrets) or, `windowScoped`,
 // of `sessionStorage` (its `persist window` states); null for a key that is not the runner's there.
-export function storeName(key, windowScoped) {
+export function storeName(
+  key,
+  windowScoped,
+  prefix = typeof EXACT_RELEASE_STATE === "string" && EXACT_RELEASE_STATE ? EXACT_RELEASE_STATE : "exact.state.",
+) {
   if (typeof key !== "string") return null;
-  if (windowScoped) return key.startsWith(WINDOW_STATE) ? key : null;
-  const name = key.startsWith("exact.secret.") ? key.slice("exact.secret.".length) : key.startsWith("exact.state.") ? key : null;
-  return name?.startsWith(WINDOW_STATE) ? null : name;
+  const windowPrefix = prefix + "#window.";
+  if (windowScoped) return key.startsWith(windowPrefix) ? WINDOW_STATE + key.slice(windowPrefix.length) : null;
+  if (key.startsWith("exact.secret.")) {
+    const name = key.slice("exact.secret.".length);
+    return name.startsWith(WINDOW_STATE) ? null : name;
+  }
+  if (key.startsWith(prefix)) {
+    const rest = key.slice(prefix.length);
+    return rest.startsWith("#window.") ? null : "exact.state." + rest;
+  }
+  return null;
 }
 
 // `text` as the runner reads it in JSON (src/abi/store.rs `page_snapshot`): each lone surrogate, which serde_json
@@ -17,10 +34,10 @@ export const wellFormed = (text) =>
 // What `localStorage` or, `windowScoped`, `sessionStorage` holds for the runner as `[name, value]` pairs, with each
 // write still `owed` (`pageStore`) in place of what the area holds (LLP 1018 D2, D6), each `wellFormed`. Throws when
 // the area cannot be read.
-export function pageEntries(windowScoped, owed = []) {
+export function pageEntries(windowScoped, owed = [], prefix) {
   const area = windowScoped ? sessionStorage : localStorage, entries = new Map();
   for (let i = 0; i < area.length; i++) {
-    const key = area.key(i), name = storeName(key, windowScoped), value = name == null ? null : area.getItem(key);
+    const key = area.key(i), name = storeName(key, windowScoped, prefix), value = name == null ? null : area.getItem(key);
     if (value != null) entries.set(name, value);
   }
   for (const [name, value] of owed) value == null ? entries.delete(name) : entries.set(name, value);
@@ -28,8 +45,15 @@ export function pageEntries(windowScoped, owed = []) {
 }
 
 // A store write in the page (LLP 1018 D6, LLP 1116 D5, LLP 1027 D4): a secret or state the quota refuses sets the kept answers aside, a cache the runner bounds together, and is tried once more, the kept answers put back if it fails again; a kept answer it refuses leaves the older one, which the next launch may still match, and is said.
-export function storeInPage(storage, name, value, warn = console.warn) {
-  const key = name.startsWith("exact.state.") ? name : "exact.secret." + name, write = () => value == null ? storage.removeItem(key) : storage.setItem(key, value);
+export function storeInPage(
+  storage,
+  name,
+  value,
+  warn = console.warn,
+  prefix = typeof EXACT_RELEASE_STATE === "string" && EXACT_RELEASE_STATE ? EXACT_RELEASE_STATE : "exact.state.",
+) {
+  const key = name.startsWith("exact.state.") ? prefix + name.slice("exact.state.".length) : "exact.secret." + name,
+    write = () => value == null ? storage.removeItem(key) : storage.setItem(key, value);
   try {
     try {
       write();
@@ -58,8 +82,15 @@ export function storeInPage(storage, name, value, warn = console.warn) {
   }
   return true;
 }
-/** Failed writes retry under the shared lease, against their original durable value. */ export function pageStore(load, storage = name => name.startsWith(WINDOW_STATE) ? sessionStorage : localStorage, warn = console.warn, locks = globalThis.navigator?.locks) {
+/** Failed writes retry under the shared lease, against their original durable value. */ export function pageStore(
+  load,
+  storage = name => name.startsWith(WINDOW_STATE) ? sessionStorage : localStorage,
+  warn = console.warn,
+  locks = globalThis.navigator?.locks,
+  prefix = typeof EXACT_RELEASE_STATE === "string" && EXACT_RELEASE_STATE ? EXACT_RELEASE_STATE : "exact.state.",
+) {
   const pending = new Map();
+  const storageKey = name => name.startsWith("exact.state.") ? prefix + name.slice("exact.state.".length) : "exact.secret." + name;
   return {
     discard(name) {
       pending.delete(name);
@@ -81,7 +112,7 @@ export function storeInPage(storage, name, value, warn = console.warn) {
       const owed = [];
       for (const [name, entry] of pending) {
         if (name.startsWith(WINDOW_STATE) !== windowScoped || !Object.hasOwn(entry, "before")) continue;
-        const key = name.startsWith("exact.state.") ? name : "exact.secret." + name;
+        const key = storageKey(name);
         if (storage(name).getItem(key) === entry.before) owed.push([name, entry.value]);
         else pending.delete(name);
       }
@@ -96,7 +127,7 @@ export function storeInPage(storage, name, value, warn = console.warn) {
     flush() {
       const jobs = [];
       for (const [name, entry] of pending) {
-        const key = name.startsWith("exact.state.") ? name : "exact.secret." + name, live = () => pending.get(name) === entry;
+        const key = storageKey(name), live = () => pending.get(name) === entry;
         const report = (...line) => {
           if (!entry.warned) {
             entry.warned = true;
@@ -118,7 +149,7 @@ export function storeInPage(storage, name, value, warn = console.warn) {
               return;
             }
             entry.before = before;
-            if (storeInPage(disk, name, entry.value, report)) {
+            if (storeInPage(disk, name, entry.value, report, prefix)) {
               pending.delete(name);
             }
           } catch (e) {

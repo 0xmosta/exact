@@ -332,12 +332,13 @@ function documentBoot(options) {
     // The server is anonymous. Kept device secrets and persisted state must still restore without a click.
     const stateMeta = document.head?.querySelector('meta[name="exact-state"]');
     const statePrefix = stateMeta?.content ?? "";
+    const secretPrefix = stateMeta?.dataset.secret ?? "exact.secret.";
     const appSlots = statePrefix && stateMeta.dataset.app ? stateMeta.dataset.app.split(" ") : [];
     const windowSlots = statePrefix && stateMeta.dataset.window ? stateMeta.dataset.window.split(" ") : [];
     let hasKept = false;
     try {
       const store = globalThis.localStorage;
-      for (let i = 0; i < store.length; i++) if (store.key(i)?.startsWith("exact.secret.")) { hasKept = true; break; }
+      for (let i = 0; i < store.length; i++) if (store.key(i)?.startsWith(secretPrefix)) { hasKept = true; break; }
       if (!hasKept) hasKept = appSlots.some(k => store.getItem(statePrefix + k) != null);
     } catch {}
     if (!hasKept && windowSlots.length) {

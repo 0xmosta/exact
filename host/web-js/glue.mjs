@@ -35,6 +35,21 @@ export const developmentStatePrefix = digest => {
   return `exact.state.@${digest}/`;
 };
 
+export const releaseSecretPrefix = appId => {
+  if (typeof appId !== 'string' || !appId) throw new Error('releaseSecretPrefix requires a non-empty app ID');
+  return `exact.app/${encodeURIComponent(appId)}/secret.`;
+};
+
+export const developmentSecretPrefix = digest => {
+  if (typeof digest !== 'string' || !digest) throw new Error('developmentSecretPrefix requires a non-empty digest');
+  return `exact.secret.@${digest}/`;
+};
+
+export const releaseAuthReturnKey = appId => {
+  if (typeof appId !== 'string' || !appId) throw new Error('releaseAuthReturnKey requires a non-empty app ID');
+  return `exact.app/${encodeURIComponent(appId)}/auth.return`;
+};
+
 export function bindRuntimeConstants(dir, bindings) {
   for (const [file, name, value] of bindings) {
     if (!value) continue;
@@ -181,14 +196,14 @@ export async function bundleModuleGlue(root, file, { production, minify = true }
 
 /** Bundle one host entry; the wasm glue keeps navigation as its other shipped module. `unused`: the navigation
  * behaviours the page leaves out (navigation.flag; LLP 1047.002 D2.1). */
-export async function bundleHostModule(root, name, { grants = false, production = false, unused = [], packageViews = false, hrefBase = '/' } = {}) {
+export async function bundleHostModule(root, name, { grants = false, production = false, unused = [], packageViews = false, hrefBase = '/', releaseState = null } = {}) {
   const web = resolve(root, 'host/web');
   const externals = name === 'glue.js' ? ['navigation.js'] : name === 'gpu-glue.js' ? ['gpu-jobs.js', 'picker-glue.js'] : grants ? ['grant-admission.js'] : [];
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
   const bundle = await rolldown({
     input: resolve(web, name),
     tsconfig: false,
-    transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}), EXACT_HREF_BASE: JSON.stringify(hrefBase) } },
+    transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}), EXACT_HREF_BASE: JSON.stringify(hrefBase), EXACT_RELEASE_STATE: JSON.stringify(releaseState) } },
     treeshake: name === 'gpu-glue.js' || name === 'gpu-modules.js',
     optimization: { inlineConst: false },
     plugins: [{
@@ -214,12 +229,12 @@ export async function bundleHostModule(root, name, { grants = false, production 
 }
 
 /** Build the host files consumed by the wasm build, servers and bare-plan fixtures. */
-export async function buildHostGlue(root, { production = false, packageViews = false, out = resolve(root, 'target/web-host') } = {}) {
+export async function buildHostGlue(root, { production = false, packageViews = false, out = resolve(root, 'target/web-host'), releaseState = null } = {}) {
   mkdirSync(out, { recursive: true });
   const stage = mkdtempSync(resolve(out, '.build-'));
   try {
     for (const name of HOST_ENTRIES) {
-      writeFileSync(resolve(stage, name), await bundleHostModule(root, name, { production, packageViews }));
+      writeFileSync(resolve(stage, name), await bundleHostModule(root, name, { production, packageViews, releaseState }));
     }
     // The shipped grant-admission.js asks navigation.js for every name: one it lacks unlinks each importer at run time.
     const names = Object.keys(await import(resolve(root, 'host/web/grant-admission.js')));

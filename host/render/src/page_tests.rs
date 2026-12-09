@@ -324,4 +324,22 @@ fn wasm_page_emits_exact_state_meta_only_for_persisted_slots() {
         ),
         "{with_state}"
     );
+
+    let scoped_shell = shell.replace(
+        "<title>Exact</title>\n",
+        "<meta name=\"exact-state\" content=\"exact.app/com.exact.alpha/state.\">\n<title>Exact</title>\n",
+    );
+    let scoped_state = page(&scoped_shell, &rendered).unwrap();
+    assert!(
+        scoped_state.contains(
+            "<meta name=\"exact-state\" content=\"exact.app/com.exact.alpha/state.\" data-app=\"tone\" data-window=\"draft\">\n"
+        ),
+        "{scoped_state}"
+    );
+    rendered.persisted_state = (Vec::new(), Vec::new());
+    let scoped_plain = page(&scoped_shell, &rendered).unwrap();
+    assert!(
+        !scoped_plain.contains("meta name=\"exact-state\""),
+        "{scoped_plain}"
+    );
 }
