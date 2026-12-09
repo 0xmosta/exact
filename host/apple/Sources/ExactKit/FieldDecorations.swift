@@ -816,12 +816,11 @@ extension NSTextFieldCell {
     }
 }
 
-/// A password's own line (`fieldDrawnLines`) while it is edited. AppKit edits a password in a secure
-/// editor of its own, never the session's `FieldEditor`, whose `draw(_:)` lines an input's text; so this
-/// view, over that editor's text and in its coordinates, lines the bullets it lays out, again at each
-/// change of its text.
+/// A single-line input's own decoration line (`fieldDrawnLines`) while it is edited. Drawn as an
+/// overlay over both the session's `FieldEditor` (keeping `FieldEditor` without a `draw(_:)` override
+/// so AppKit stays on TextKit 2) and AppKit's secure password editor, updating on every text edit.
 final class EditorLinesView: NSView {
-    /// The password's node, whose line it draws.
+    /// The input's node, whose line it draws.
     weak var owner: NodeView?
     private var observer: NSObjectProtocol?
     override var isFlipped: Bool { true }

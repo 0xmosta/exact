@@ -155,7 +155,7 @@ extension NodeView {
     /// `n` in `f`'s place, which `install` puts it in, keeping the editing
     /// and its selection.
     func replaceField(_ f: NSTextField, with n: NSTextField, install: () -> Void) {
-        if let editor = f.currentEditor() as? NSTextView, !(editor is FieldEditor) {
+        if let editor = f.currentEditor() as? NSTextView {
             editor.showEditorLines(of: nil)
         }
         let selection = editingEditor.map { presenter?.fieldSelections.current(self) ?? FieldSelection($0.selectedRange()) }
@@ -287,7 +287,7 @@ extension NodeView {
     /// `controlTextDidChange`, and undo/redo catch up).
     func applyFieldEditorDecoration(to editor: NSTextView) {
         guard !editor.hasMarkedText() else { return }
-        if drawsFieldLines { editor.needsDisplay = true }
+        editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil)
         let wanted = fieldDecorationAttributes(currentColor: fieldInk)
         fieldHadDecoration = !wanted.isEmpty
         let typingMatches = Self.sameFieldDecoration(editor.typingAttributes, wanted)
@@ -311,9 +311,9 @@ extension NodeView {
     func styleFieldEditor(_ editor: NSTextView) {
         editor.insertionPointColor = caretColor
         editor.drawAntialiased(drawsAntialiased)
-        editor.needsDisplay = true // it draws a line of the field's own (`fieldDrawnLines`) in `draw(_:)`
-        // AppKit's secure editor draws none: a view over its text does (`EditorLinesView`).
-        if !(editor is FieldEditor) { editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil) }
+        // Custom decoration lines draw in `EditorLinesView` over both the session's
+        // `FieldEditor` (preserving TextKit 2) and AppKit's secure field editor.
+        editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil)
         if !editor.hasMarkedText() {
             if isNativeTextControl {
                 let selected = editor.selectedRange()

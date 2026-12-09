@@ -612,7 +612,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// The view is gone: no load in flight may report for it.
     func forget() {
         presenter?.fieldSelections.retireComposition(self)
-        if let editor = field?.currentEditor() as? NSTextView, !(editor is FieldEditor) { editor.showEditorLines(of: nil) }
+        if let editor = field?.currentEditor() as? NSTextView { editor.showEditorLines(of: nil) }
         springLoadingHighlight = .none
         if let sv = scroll { detachScroll(sv) }
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)

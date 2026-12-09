@@ -1308,10 +1308,8 @@ final class FieldEditor: NSTextView {
     private var undoObservers: [NSObjectProtocol] = []
     deinit { undoObservers.forEach(NotificationCenter.default.removeObserver) }
     var owner: NodeView? { (delegate as? NSTextField)?.delegate as? NodeView }
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if !string.isEmpty, let owner, let lines = owner.fieldDrawnLines(currentColor: owner.fieldInk) { drawFieldLines(lines) }
-    }
+    // Keep `FieldEditor` without a `draw(_:)` override so AppKit retains TextKit 2
+    // (`textLayoutManager != nil`); custom field decoration lines draw in `EditorLinesView`.
     override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard owner?.props["type"]?.lowercased() == "number" else {
             return super.readSelection(from: pasteboard, type: type)
