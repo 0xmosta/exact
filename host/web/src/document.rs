@@ -1337,6 +1337,10 @@ impl<S: Source> Walk<'_, '_, S> {
         // At a paragraph's start; inside a list item's block.
         let (mut start, mut block) = (true, false);
         for piece in markup_pieces(json).map_err(refuse)? {
+            if piece.flags & 128 != 0 {
+                escape(&mut self.out, &piece.text, false).map_err(|why| refuse(why.into()))?;
+                continue;
+            }
             let link = piece.flags & 8 != 0 && !piece.href.is_empty() && navigable(&piece.href);
             if link && self.links > 0 {
                 return Err(refuse("a Markdown link inside a link".into()));

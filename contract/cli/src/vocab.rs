@@ -937,8 +937,8 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 
 /// Where an attribute is admitted, if not on every tag.
 fn only_on(name: &str) -> Option<&'static str> {
-    if name == "atoms" || name == "atomFaces" {
-        return Some("a `text` or `textarea` with `markup=\"markdown\"`: `atoms` lists the `atom` kinds it recognizes, `atomFaces` the app's `AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel)` records by each atom's source, a face's colours over its kind's, its direction over its line's and its `ariaLabel` over its label as the accessible name; web, macOS and iOS draw pills, Linux, Windows and Android the source (LLP 1045.000)");
+    if matches!(name, "atoms" | "atomFaces" | "atompress") {
+        return Some("a `text` or `textarea`: `atoms` lists the `atom` kinds it recognizes and `atomFaces` supplies faces by source and `atompress` handles a press. On the web, omit `markup=\"markdown\"` for pills in literal text. With Markdown, web, macOS and iOS draw pills, and Linux, Windows and Android show the source in the editor (LLP 1045.000)");
     }
     if name == "paragraphDirs" {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");

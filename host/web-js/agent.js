@@ -158,7 +158,7 @@ export function install(exact, { passive = false } = {}) {
   // A paragraph text flows around shapes is its fragments on the page; the
   // tree is its own text and runs (flow.js keeps them).
   const flowed = el => el.$flow && el.querySelector(':scope > [data-flow-fragment]');
-  const kids = el => el.getAttribute('markup') === 'markdown' ? [] : flowed(el) ? el.$flow.kids : viewChildren(el).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
+  const kids = el => (el.getAttribute('markup') === 'markdown' || el.hasAttribute('data-atoms')) ? [] : flowed(el) ? el.$flow.kids : viewChildren(el).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
   // A head is no element: its node is the comment mount.js `hd` keeps at its place, a `Head` among the views where
   // it stands, as the runner's tree has it. It takes an id of the views' and is no view: `views` holds elements.
   const under = el => { const heads = [...el.childNodes].filter(c => c.nodeType === 8 && c.$exactTree); return heads.length ? [...kids(el), ...heads].sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1) : kids(el); };
@@ -166,7 +166,7 @@ export function install(exact, { passive = false } = {}) {
   // A text's inline runs are text nodes too (the runner's tree; element.rs
   // marks only the paragraph `data-exact-text`).
   // (A flowed paragraph's runs are held off the page: runs too.)
-  const run = el => !el.isConnected || el.parentElement?.hasAttribute('data-exact-text') && el.parentElement.getAttribute('markup') !== 'markdown';
+  const run = el => !el.isConnected || el.parentElement?.hasAttribute('data-exact-text') && el.parentElement.getAttribute('markup') !== 'markdown' && !el.parentElement.hasAttribute('data-atoms');
   // An SVG element's node type, by element.rs's tags (a nested `svg` is a viewport).
   const SVG = { svg: 'Svg', g: 'SvgGroup', path: 'SvgPath', polyline: 'SvgPolyline', polygon: 'SvgPolygon', circle: 'SvgCircle', line: 'SvgLine', rect: 'SvgRect', ellipse: 'SvgEllipse', defs: 'SvgDefs', linearGradient: 'SvgLinearGradient', radialGradient: 'SvgRadialGradient', stop: 'SvgStop', use: 'SvgUse', symbol: 'SvgSymbol', clipPath: 'SvgClipPath', text: 'SvgText', tspan: 'SvgTSpan', marker: 'SvgMarker', mask: 'SvgMask', pattern: 'SvgPattern', foreignObject: 'SvgForeignObject', filter: 'SvgFilter' };
   const svg = el => el.localName === 'svg' && el.parentElement?.namespaceURI === el.namespaceURI ? 'SvgViewport' : SVG[el.localName] ?? (el.localName.startsWith('fe') ? 'SvgFe' : 'View');

@@ -884,7 +884,7 @@ if (buildLocations.length && renderAt) {
   // demand a publisher receipt for an updater nothing publishes).
   // With what its bake watches named (`bakeWatchEnv`), as every baking build: unset, the dev loop's every rebuild
   // reran its build script and relinked it.
-  const renderEnv = { ...buildEnv, ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target, EXACT_UPDATE_TRUST: 'development' };
+  const renderEnv = { ...buildEnv, ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target, EXACT_UPDATE_TRUST: 'development', EXACT_WEB_RENDER_TOOL: '1' };
   delete renderEnv.EXACT_BAKE_OUTPUT;
   delete renderEnv.EXACT_BAKE_SNAPSHOT;
   const rendered = spawnSync('cargo', ['run', '-q', '-p', renderCrate, '--bin', renderBin, '--', '--plan', planOut,

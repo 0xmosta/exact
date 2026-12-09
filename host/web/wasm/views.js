@@ -321,7 +321,7 @@ export function blurDisabledFocus() {
   blurring = true;
   try {
     for (const el of host.disabledFocus.keys()) {
-      if (el === document.activeElement && el.matches(":disabled")) {
+      if (el === document.activeElement && (el.matches(":disabled") || el.hasAttribute("disabled"))) {
         el.blur();
       }
     }
@@ -345,7 +345,7 @@ export function syncMarkup(el, ariaDisabledAuthored = false) {
   } else if (el instanceof HTMLTextAreaElement && el.hasAttribute("data-decorations")) {
     loadDecorations(el);
   }
-  if (!(el instanceof HTMLTextAreaElement) || el.getAttribute("markup") !== "markdown" || markupPending.has(el)) {
+  if (!(el instanceof HTMLTextAreaElement) || (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms")) || markupPending.has(el)) {
     return;
   }
   markupPending.add(el);
@@ -356,7 +356,7 @@ export function syncMarkup(el, ariaDisabledAuthored = false) {
     }
     // Keep the native marked range until its final input has committed.
     markupPending.delete(el);
-    if (!live(el) || el.getAttribute("markup") !== "markdown") {
+    if (!live(el) || (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms"))) {
       return;
     }
     install(el, {
@@ -366,6 +366,7 @@ export function syncMarkup(el, ariaDisabledAuthored = false) {
         from?.exactDrop?.retire();
         from?.exactUnload?.abort();
         from?.exactIntersect?.();
+        from?.exactComposeClear?.();
         views.set(id, node);
         attach(node, id, el.exactHandlers);
         // A moved field's editor is moved in its place, and its events go through the field's declaration.

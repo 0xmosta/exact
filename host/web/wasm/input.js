@@ -500,7 +500,10 @@ export function attach(el, id, handlers) {
             send(host.wasm.exact_dispatch(id, k === "compositionstart" ? 74 : 75, writeIn(value), now()));
           }
         },
-        release: () => composing.has(el) && heldEnded(),
+        release: () => {
+          if (composing.has(el)) heldEnded();
+          el.exactMarkup?.releaseComposition?.();
+        },
       });
       el.exactComposeClear = () => {
         s.clear();

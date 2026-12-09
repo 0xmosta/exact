@@ -1431,7 +1431,7 @@ if (pages.length && how === 'rust') {
   // repository has its own, LLP 1153 D1.4): the development profile, which the Linux host an agent drives shares.
   const renderApp = resolveApp(appDir);
   const r = spawnSync('cargo', ['run', ...injectedProfiles(renderApp), '--profile', 'host-dev', '-q', '-p', `${app}-${renderAt}`, '--bin', bin, '--', '--plan', plan, '--name', manifest.name, ...(manifest.app?.origin ? ['--origin', manifest.app.origin] : []), '--shell', resolve(out, 'index.html'), '--build'],
-    { cwd: renderApp.workspace, encoding: 'utf8', maxBuffer: 256 << 20, env: cargoEnvironment({ ...process.env, TZ: 'UTC', CARGO_TARGET_DIR: renderApp.target, EXACT_UPDATE_TRUST: 'development' }) });
+    { cwd: renderApp.workspace, encoding: 'utf8', maxBuffer: 256 << 20, env: cargoEnvironment({ ...process.env, TZ: 'UTC', CARGO_TARGET_DIR: renderApp.target, EXACT_UPDATE_TRUST: 'development', EXACT_WEB_RENDER_TOOL: '1' }) });
   let docs;
   try { docs = renderEntryPages(bin, r); } catch (e) { console.error(e.message); exit(1); }
   const files = buildPageFiles(out, docs, routes);

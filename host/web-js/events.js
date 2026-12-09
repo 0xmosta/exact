@@ -351,12 +351,15 @@ export const onComposition = (e, kind, f) => {
   if (!s) {
     s = e.$compose = compositionSession(e, {
       has: k => !!s[k],
-      live: () => e.isConnected,
+      live: () => (e._exactEditor ?? e).isConnected,
       deliver: (k, value) => {
-        const h = s[k], run = () => e.isConnected && !h[1]?.gone && withEvent(null, null, () => h[0](value));
+        const h = s[k], run = () => (e._exactEditor ?? e).isConnected && !h[1]?.gone && withEvent(null, null, () => h[0](value));
         if (h) (Flushing || Publishing) ? FocusQueue.push(run) : run();
       },
-      release: () => releaseHeld(e),
+      release: () => {
+        releaseHeld(e);
+        e.$markup?.releaseComposition?.();
+      },
     });
   }
   const own = Owner;

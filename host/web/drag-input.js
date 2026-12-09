@@ -78,7 +78,7 @@ function initDropGuard() {
     for (let p = parent; p; p = parentElOf(p)) {
       if (isView(p)) {
         if (p.exactMarkup != null) return MARKUP_EDITOR_TAGS.has(tag);
-        if (getAttr(p, 'markup') === 'markdown') return MARKUP_READER_TAGS.has(tag);
+        if (getAttr(p, 'markup') === 'markdown' || hasAttr(p, 'data-atoms')) return MARKUP_READER_TAGS.has(tag);
         return false;
       }
       if (hasAttr(p, 'data-flow-fragment') || hasAttr(p, 'data-gpu-refusal')) return true;

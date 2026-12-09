@@ -721,9 +721,9 @@ impl<D: DataSource> Links<D> {
 /// document form `scrollBy(x, y)`, `compositionstart`/`compositionend`, and
 /// written ARIA positions, table row numbers, and SVG shape `focus`/`blur`/`tabindex`
 /// on watchOS (LLP 1010 §6.5, #2787, LLP 1166.001 D3, LLP 1055.000 D17), box-built
-/// grid row numbers on every Apple host, and `-exact-control-size` on `input
-/// type="file"` or `input type="color"` (LLP 1069.011.001 D8), which a development
-/// loop's generation brings without
+/// grid row numbers and plain atoms (LLP 1045.000 D3) on every Apple host, and
+/// `-exact-control-size` on `input type="file"` or `input type="color"`
+/// (LLP 1069.011.001 D8), which a development loop's generation brings without
 /// the bake that refuses them.
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
     let scroll = (cfg!(target_os = "watchos") && exact_runner::uses::runs_document_scroll_by(plan))
@@ -759,6 +759,8 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
                 list.join(", ")
             )
         });
+    let atoms = exact_runner::uses::uses_plain_atoms(plan)
+        .then(|| "`atoms` without `markup=\"markdown\"` is unavailable on Apple hosts".to_string());
     let file_size = exact_runner::uses::file_input_uses_control_size(plan).then(|| {
         "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts".to_string()
     });
@@ -775,6 +777,7 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
         .chain(composition)
         .chain(numbers)
         .chain(watch_numbers)
+        .chain(atoms)
         .chain(file_size)
         .chain(color_size)
         .chain(svg_focus)
@@ -1178,6 +1181,26 @@ mod tests {
             matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.starts_with("`aria-rowcount`, `aria-rowindex` are unavailable on Apple hosts: a native host presents only a real `table`") && !why.contains("scrollBy(x, y)")),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn plain_atoms_are_refused_at_apple_boot() {
+        let source = "atom mention prefix=\"@\"\ncomponent A\n  view\n    textarea value=\"@ada \" atoms=\"mention\"\n";
+        let plan = contract::compile(source).unwrap().encode();
+        let refused = crate::Host::boot(
+            &plan,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .map(|_| ());
+        assert!(
+            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("`atoms`")),
+            "{refused:?}"
+        );
+        let markdown = source.replace("atoms=", "markup=\"markdown\" atoms=");
+        assert!(check_supported(&contract::compile(&markdown).unwrap()).is_ok());
     }
 
     #[test]

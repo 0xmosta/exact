@@ -111,3 +111,11 @@ impl Map {
         (i64::from(p) + delta).max(0) as u32
     }
 }
+
+/// The length of `text` without trailing white space.
+pub(crate) fn trimmed(text: &[u16]) -> usize {
+    let s = utf8(text);
+    s.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+        .encode_utf16()
+        .count()
+}

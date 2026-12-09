@@ -101,6 +101,10 @@
   /* Native text fields keep the UA's chrome and content-box sizing, with
      the common reset's inherited typography (LLP 1104 D4, D8). */
   #exact-root [data-native] { all: revert; display: block; font: inherit; letter-spacing: inherit; color: inherit; }
+  /* Plain atom textareas mount as a contentEditable div: restore scrolling, row height and WebKit editability past `all: revert`. */
+  #exact-root :where(div.exact-plain-atom-editor)[data-native] { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; height: calc(var(--exact-atom-rows, 2) * 1lh); }
+  #exact-root :where(div.exact-plain-atom-editor)[data-native][contenteditable="true"] { -webkit-user-modify: read-write; }
+  :where(#exact-root div.exact-plain-atom-editor[rows]) { height: calc(var(--exact-atom-rows) * 1lh); }
   #exact-root [data-native]:disabled { color: revert; }
   /* A formatted live time's children are its fallback text, hidden while it formats. */
   #exact-root time[data-time-shown] > * { display: none !important; }
@@ -344,7 +348,7 @@
      the same way (LLP 1116.001 D1); the browser keeps its picker and icon.
      This leading is not a kernel start. The conditional shell property is
      invalid without an inherited said marker, letting a bare text style fill it. */
-  #exact-root input[data-native], #exact-root textarea[data-native] { border: 1px solid; border-radius: calc(8px * var(--exact-curve-reach)); corner-shape: var(--exact-curve); }
+  #exact-root input[data-native], #exact-root :is(textarea, div:where(.exact-plain-atom-editor))[data-native] { border: 1px solid; border-radius: calc(8px * var(--exact-curve-reach)); corner-shape: var(--exact-curve); }
   /* Both targets mark native fields after resolving classes and appearance; bare search fields keep only the author's clear control. */
   #exact-root input[type="search"]:not([data-native])::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
   #exact-root select:not([multiple]) { appearance: none; font: inherit; letter-spacing: inherit; color: inherit; line-height: var(--exact-control-line-height); --exact-control-line-height: 2.125; --exact-shell-line-height: var(--exact-said-line-height) var(--exact-control-line-height); padding-block: 0; padding-inline: .75em 2em; border: 1px solid; border-radius: calc(8px * var(--exact-curve-reach)); corner-shape: var(--exact-curve); background: linear-gradient(45deg, #0000 50%, var(--exact-secondary-label) 50%) right calc(.75em + 4px) center / 4px 4px no-repeat, linear-gradient(135deg, var(--exact-secondary-label) 50%, #0000 50%) right .75em center / 4px 4px no-repeat, transparent; }
@@ -373,8 +377,8 @@
      draw in their focus colour as `auto`. Only the lines the page draws: an
      authored border or outline wins, and a bare field (`appearance="none"`)
      draws none. */
-  #exact-root :is(input[data-native], textarea[data-native], input[data-exact-field], select:not([multiple]))[aria-invalid="true"] { border-color: var(--exact-system-red); }
-  #exact-root :is(input[data-native], textarea[data-native], input[data-exact-field], select:not([multiple]))[aria-invalid="true"]:focus-visible { outline: 2px solid var(--exact-system-red); outline-offset: 0; }
+  #exact-root :is(input[data-native], :is(textarea, div:where(.exact-plain-atom-editor))[data-native], input[data-exact-field], select:not([multiple]))[aria-invalid="true"] { border-color: var(--exact-system-red); }
+  #exact-root :is(input[data-native], :is(textarea, div:where(.exact-plain-atom-editor))[data-native], input[data-exact-field], select:not([multiple]))[aria-invalid="true"]:focus-visible { outline: 2px solid var(--exact-system-red); outline-offset: 0; }
   /* An indeterminate progress (LLP 1069.001, amended 2026-10-07): HTML's draws a bar, so the page draws the
      platform's spinner instead, the one deliberate divergence from the web's own control: an arc fading to `color`
      in a circle at the shorter side of the content box, centred, a turn a second (UIActivityIndicatorView's period).

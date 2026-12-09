@@ -34,7 +34,7 @@ export function readerSources(paths, resources) {
   }
   return out;
 }
-export function markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }) {
+export function markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }, plain = false) {
   let first = adopting() && e.childElementCount > 0 && !e.querySelector('[data-exact-atom]');
   let rendered = first, generation = 0;
   const draw = (v, pieces, k) => {
@@ -60,7 +60,7 @@ export function markdownText(e, f, prepared, { effect, inflight, adopting, rende
       .then(([parse]) => {
         if (current !== generation || e.$source !== v) { return; }
         const atoms = e.getAttribute('data-atoms') ?? '', faces = e.getAttribute('data-atom-faces') ?? '';
-        draw(v, parse(v, atoms, faces), key(v, atoms, faces));
+        draw(v, parse(v, atoms, faces, plain), key(v, atoms, faces));
       })
       .catch(() => {
         if (current !== generation || e.$source !== v) { return; }
@@ -93,11 +93,11 @@ async function markdown() {
     return r.arrayBuffer();
   });
   const made = await WebAssembly.instantiate(bytes, {}), x = (made.instance ?? made).exports;
-  return (source, atoms, faces) => {
+  return (source, atoms, faces, plain = false) => {
     const enc = new TextEncoder(), s = enc.encode(source), a = enc.encode(atoms), f = enc.encode(faces), b = new Uint8Array(s.length + a.length + f.length), p = x.alloc(b.length);
     b.set(s); b.set(a, s.length); b.set(f, s.length + a.length);
     new Uint8Array(x.memory.buffer, p, b.length).set(b);
-    const n = x.pieces(p, b.length, a.length, f.length);
+    const n = x.pieces(p, b.length, a.length, f.length, plain);
     return new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.output(), n));
   };
 }

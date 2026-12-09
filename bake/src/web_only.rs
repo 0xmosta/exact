@@ -8,9 +8,9 @@ const WATCH_ARIA_NUMBERS_REFUSAL: &str =
 
 /// Refuses by name, on a target that cannot honour them, composition
 /// handlers (refused on watchOS and non-GUI targets), box-built grid row
-/// numbers (non-web), and written ARIA positions or table row counts on
-/// watchOS (LLP 1166.001 D3); returns whether the plans bind a web-only grid
-/// row number.
+/// numbers (non-web), written ARIA positions or table row counts on watchOS
+/// (LLP 1166.001 D3), and atoms in literal text (LLP 1045.000); returns
+/// whether the plans bind a web-only grid row number.
 pub(crate) fn check<'a>(
     app: &Path,
     platform: Option<&str>,
@@ -37,7 +37,13 @@ pub(crate) fn check<'a>(
         BTreeMap::<_, BTreeSet<_>>::new(),
         BTreeSet::new(),
     );
+    // A renderer can target the build machine and still present on the web.
+    let native_atoms = platform
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| !target.starts_with("wasm32-"), |p| p != "web");
+    let mut plain_atoms = false;
     for p in plans {
+        plain_atoms |= native_atoms && exact_runner::uses::uses_plain_atoms(p);
         let hs = p.handlers.iter().filter(|_| do_comp);
         let c = hs.filter(|h| matches!(h.event, Compositionend | Compositionstart));
         comp.extend(c.map(|h| h.event.name()));
@@ -54,7 +60,7 @@ pub(crate) fn check<'a>(
     if let (false, Some(p)) = (comp.is_empty(), comp_p) {
         errs.push(format!("{app}: {p} does not support {}", join(&comp)));
     }
-    if non_web && (has_web_only || !watch_numbers.is_empty()) {
+    if (non_web && (has_web_only || !watch_numbers.is_empty())) || plain_atoms {
         let hosts = [
             "tvos", "watchos", "android", "ios", "macos", "darwin", "windows", "linux",
         ];
@@ -67,7 +73,12 @@ pub(crate) fn check<'a>(
             .map(|p| if p == "darwin" { "macos" } else { p })
             .or_else(|| (!target.is_empty()).then_some(target))
             .unwrap_or("non-web target");
-        for (why, names) in &numbers {
+        if plain_atoms {
+            errs.push(format!(
+                "{app}: {who} does not support `atoms` without `markup=\"markdown\"`"
+            ));
+        }
+        for (why, names) in numbers.iter().filter(|_| non_web) {
             errs.push(format!(
                 "{app}: {who} does not support {}: {why}",
                 join(names)

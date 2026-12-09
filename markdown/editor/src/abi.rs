@@ -62,9 +62,9 @@ pub extern "C" fn mde_input(len: u32) -> *mut u16 {
     })
 }
 
-/// A new, empty editor's handle.
+/// A new, empty editor's handle, with literal source when `plain_atoms` is set.
 #[no_mangle]
-pub extern "C" fn mde_new() -> u32 {
+pub extern "C" fn mde_new(plain_atoms: bool) -> u32 {
     ABI.with(|abi| {
         let editors = &mut abi.borrow_mut().editors;
         let free = editors
@@ -74,7 +74,11 @@ pub extern "C" fn mde_new() -> u32 {
         if free == editors.len() {
             editors.push(None);
         }
-        editors[free] = Some(Editor::new());
+        editors[free] = Some(if plain_atoms {
+            Editor::plain_atoms()
+        } else {
+            Editor::new()
+        });
         free as u32
     })
 }
@@ -181,14 +185,6 @@ pub extern "C" fn mde_before_input(
 #[no_mangle]
 pub extern "C" fn mde_move(h: u32, from: u32, to: u32, at: u32, len: u32, now: f64) -> u32 {
     with(h, len, |e, text| bits(e.move_text(from, to, at, text, now)))
-}
-
-/// The platform changed the text to the input itself.
-#[no_mangle]
-pub extern "C" fn mde_reconcile(h: u32, len: u32, sel_from: u32, sel_to: u32, now: f64) -> u32 {
-    with(h, len, |e, text| {
-        bits(e.reconcile(text, pair(sel_from, sel_to), now))
-    })
 }
 
 /// The platform changed only `from..to`; input carries its replacement.

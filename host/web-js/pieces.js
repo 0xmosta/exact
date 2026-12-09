@@ -599,6 +599,8 @@ export function mde(e) {
             'input',
             'beforeinput',
             'selectionchange',
+            'compositionstart',
+            'compositionend',
             'change',
             'focus',
             'blur',
@@ -611,14 +613,25 @@ export function mde(e) {
             n.addEventListener(
               t,
               ev => {
-                const forwarded = new ev.constructor(t, ev);
+                // Omit legacy `keyCode` (except IME 229): WebKit treats a forwarded Backspace `keyCode: 8` as browser Back.
+                const forwarded =
+                  t === 'keydown'
+                    ? new KeyboardEvent(t, {
+                        key: ev.key, code: ev.code, location: ev.location,
+                        ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, altKey: ev.altKey, metaKey: ev.metaKey,
+                        repeat: ev.repeat, isComposing: ev.isComposing,
+                        keyCode: ev.keyCode === 229 ? 229 : 0,
+                        bubbles: ev.bubbles, cancelable: ev.cancelable, composed: ev.composed,
+                      })
+                    : new ev.constructor(t, ev);
                 forwarded.$stopped = ev.$stopped;
                 if (ev.defaultPrevented) forwarded.preventDefault();
                 if (!e.dispatchEvent(forwarded)) ev.preventDefault();
                 if (forwarded.$stopped) ev.$stopped = true;
               },
-              // before the editor applies its own key default
-              t === 'keydown',
+              // `keydown` before the editor's key default; `compositionend` in capture so
+              // `compositionSession` arms before the editor reconciles its committing input.
+              t === 'keydown' || t === 'compositionend',
             );
           // Forward clipboard events with the original trusted ClipboardEvent so
           // live clipboardData items/files survive and stopPropagation/preventDefault

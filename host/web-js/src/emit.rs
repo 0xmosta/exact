@@ -96,14 +96,14 @@ pub struct Output {
     /// Build routes as JSON: locations (including the not-found page), or
     /// enumeration records with the route's name, pattern, source and arguments.
     pub pages: String,
-    /// Whether a node renders Markdown (the page fetches `markdown.wasm`).
+    /// Whether a reader needs `markdown.wasm` for Markdown or atoms.
     pub markdown: bool,
     /// The Canvas 2D surfaces nodes name (the page loads their engine,
     /// `canvas2d.js`, and the data module draws them).
     pub canvas2d: std::collections::BTreeSet<String>,
     /// Whether the plan uses motion (the page fetches `motion.wasm`).
     pub motion: bool,
-    /// Whether a text field is a Markdown editor (`markup-editor.wasm`).
+    /// Whether a textarea needs `markup-editor.wasm`.
     pub editor: bool,
     /// Whether a node has a `wrap-flow` row (`textflow.wasm`).
     pub flow: bool,
@@ -1110,13 +1110,14 @@ impl Em<'_> {
             let v = if v == "true" { "!0" } else { "!1" };
             let _ = write!(self.out, "{e}.checked={e}.$checked={v};");
         }
-        // A `markup="markdown"` text builds its pieces (LLP 1045 D3).
+        // A text with Markdown or atoms builds its pieces (LLP 1045 D3).
         let markdown = node_type == NodeType::Text
             && row.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == BindingKind::Prop
-                    && b.id == PropId::Markup as u16
-                    && matches!(style::literal(plan, plan.code(b.expr)), Some(v) if v.as_str() == Some("markdown"))
+                    && (b.id == PropId::Atoms as u16
+                        || b.id == PropId::Markup as u16
+                            && matches!(style::literal(plan, plan.code(b.expr)), Some(v) if v.as_str() == Some("markdown")))
             });
         if markdown {
             self.markdown = true;

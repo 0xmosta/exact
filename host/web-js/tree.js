@@ -278,7 +278,7 @@ function writeValue(e, v, replace) {
       'compositionstart',
       () => {
         clearTimeout(HeldTask.get(e));
-        if (e.ownerDocument.activeElement === e) Composing.add(e);
+        if (e.ownerDocument.activeElement === (e._exactEditor ?? e)) Composing.add(e);
       },
       true,
     );
@@ -507,8 +507,8 @@ export function controlValue(e, f) {
   P(e, 'value', f);
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
-export function md(e, f, prepared) {
-  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup });
+export function md(e, f, prepared, plain = false) {
+  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }, plain);
 }
 /** Views by id, one id space for the agent and the GPU module (the web
  * host's `exact.views`): an element gets an id when either first asks. */

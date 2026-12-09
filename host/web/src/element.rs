@@ -791,21 +791,25 @@ pub(crate) fn props_of_with_protocol(
     {
         out.insert("data-exact-text".into(), String::new());
     }
-    // A `markup="markdown"` text node paints its source as pieces the page
-    // builds into spans (LLP 1045 D3, D4): the same expansion the native
-    // hosts measure and paint, as one JSON value, never as HTML. Markdown is
-    // a linked capability (LLP 1047 D3): boot admitted this plan only if the
-    // artifact links it.
+    // The browser builds a text node's Markdown or atom pieces into DOM
+    // from JSON (LLP 1045 D4). Boot requires the linked renderer (LLP 1047 D3).
+    let plain = node.props.str(PropId::Markup) != Some("markdown");
+    let atoms = node.props.str(PropId::Atoms);
     let markup = (node.node_type == NodeType::Text
-        && node.props.str(PropId::Markup) == Some("markdown")
-        && !node.is_inline_run())
+        && if plain {
+            atoms.is_some()
+        } else {
+            !node.is_inline_run()
+        })
     .then_some(crate::link::linked().markup)
     .flatten();
     // LLP 1045.000 D2: the faces with their paint as the CSS a pill takes.
     let faces = crate::css::atom_faces(node.props.str(PropId::AtomFaces).unwrap_or(""));
     if let (Some(pieces), Some(source)) = (markup, node.props.str(PropId::Text)) {
-        let atoms = node.props.str(PropId::Atoms).unwrap_or("");
-        out.insert("markupPieces".into(), pieces(source, atoms, &faces));
+        out.insert(
+            "markupPieces".into(),
+            pieces(source, atoms.unwrap_or(""), &faces, plain),
+        );
     }
     for (id, value) in node.props.iter() {
         if markup.is_some() && id == PropId::Text {
@@ -850,7 +854,7 @@ pub(crate) fn props_of_with_protocol(
             PropId::Markup => "markup",
             PropId::Decorations => "data-decorations",
             PropId::DecorationStyles => "data-decoration-styles",
-            // LLP 1045.000: a Markdown node's atom kinds, paint and faces.
+            // LLP 1045.000: an atom reader or editor's kinds, paint and faces.
             PropId::Atoms => "data-atoms",
             PropId::AtomStyles => "data-atom-styles",
             PropId::AtomFaces => "data-atom-faces",

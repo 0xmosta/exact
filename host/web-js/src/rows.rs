@@ -1005,9 +1005,8 @@ impl Em<'_> {
         Ok(())
     }
 
-    /// A Markdown text field is the web host's own editor (LLP 1045 D5:
-    /// markup-editor.js over its wasm), which replaces it once loaded; a
-    /// plain one with `decorations` keeps its textarea and is painted.
+    /// The editor replaces a textarea with Markdown or atoms on mount
+    /// (LLP 1045 D5). A field with `decorations` keeps its textarea.
     pub(super) fn editor(&mut self, i: u32, element: &str, e: &str) -> Result<(), String> {
         let plan = self.plan;
         let row = &plan.node(NodesId(i));
@@ -1027,18 +1026,24 @@ impl Em<'_> {
                 let decorate = self.uses.rt("decorate");
                 let _ = write!(self.out, "{decorate}({e});");
             }
-            match markup.map(|b| style::literal(plan, plan.code(b.expr))) {
-                Some(Some(v)) if v.as_str() == Some("markdown") => {
-                    self.editor = true;
-                    let mde = self.uses.rt("mde");
-                    let _ = write!(self.out, "{mde}({e});");
-                }
+            let markdown = match markup.map(|b| style::literal(plan, plan.code(b.expr))) {
+                Some(Some(v)) => v.as_str() == Some("markdown"),
                 Some(None) => {
                     return Err(format!(
                         "node {i}: a dynamic `markup` on a text field is not in the JS target"
                     ))
                 }
-                _ => {}
+                None => false,
+            };
+            let atoms = row
+                .bindings
+                .iter()
+                .map(|b| plan.binding(b))
+                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Atoms as u16);
+            if markdown || atoms {
+                self.editor = true;
+                let mde = self.uses.rt("mde");
+                let _ = write!(self.out, "{mde}({e});");
             }
         }
         Ok(())

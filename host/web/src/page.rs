@@ -264,7 +264,7 @@ pub fn route_title(src: &impl Source, roots: &[ViewId]) -> Option<String> {
             if let Some(json) = props.get("markupPieces").filter(|_| children.is_empty()) {
                 for piece in super::markup_pieces(json).ok()? {
                     // Markdown line breaks are `<br>`s, which add no textContent.
-                    if piece.flags & 32 != 0 {
+                    if piece.flags & (32 | 128) != 0 {
                         text.push_str(&piece.text);
                     } else {
                         text.extend(piece.text.chars().filter(|&c| c != '\n'));

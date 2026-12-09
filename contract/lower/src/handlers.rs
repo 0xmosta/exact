@@ -147,7 +147,9 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        if matches!(event, "compositionstart" | "compositionend") && control != Some("field") {
+        if matches!(event, "compositionstart" | "compositionend")
+            && !matches!(control, Some("field" | "atoms"))
+        {
             return err(
                 "lower-attr-tag",
                 format!("`{event}` requires a plain text input or textarea"),

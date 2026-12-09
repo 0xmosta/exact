@@ -352,3 +352,73 @@ fn plain_copy_of_a_selection_reads_it_as_the_whole_source_does() {
     // Part of an atom copies its label: the reader sees one pill.
     assert_eq!(copy(s, "for", "@a", &a), "for Ada Lovelace");
 }
+
+#[test]
+fn plain_atom_forms_are_recognized_without_markdown_context() {
+    let source = "🐈 `[**quote**](cite:1)`\n```\n@ada [file](./report) \n```\n[site](/elsewhere) [broken\nlabel](cite:2)";
+    let atoms = Atoms::parse(
+        r#"[{"name":"cite","link":"cite:"},{"name":"file","link":"relative"},{"name":"mention","prefix":"@"}]"#,
+        r#"[{"source":"@ada","label":"Ada"},{"source":"[file](./report)","label":"Report"}]"#,
+    );
+    let styled = crate::style_atoms(source, &atoms);
+    assert!(styled.spans.is_empty() && styled.links.is_empty() && styled.paragraphs.is_empty());
+    assert_eq!(
+        styled
+            .atoms
+            .iter()
+            .map(|a| (a.source.as_str(), a.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("[**quote**](cite:1)", "**quote**"),
+            ("@ada", "Ada"),
+            ("[file](./report)", "Report")
+        ]
+    );
+    assert_eq!(styled.atoms[0].range.start, 4);
+    let text: String = crate::atom_pieces(source, &atoms)
+        .into_iter()
+        .map(|piece| piece.text)
+        .collect();
+    assert_eq!(
+        text,
+        "🐈 `**quote**`\n```\nAda Report \n```\n[site](/elsewhere) [broken\nlabel](cite:2)"
+    );
+}
+
+#[test]
+fn nested_plain_links_take_the_winning_spans_and_literal_labels() {
+    let atoms = Atoms::parse(
+        r#"[{"name":"cite","link":"cite:"},{"name":"file","link":"relative"}]"#,
+        r#"[{"source":"[outer [inner](cite:1)](./file)","label":"Outer"}]"#,
+    );
+    let label = format!("{}innermost{}", "[".repeat(1023), "](cite:1)".repeat(1023));
+    let source = format!("[{label}](cite:2) [outer [inner](cite:1)](./file) ");
+    let styled = crate::style_atoms(&source, &atoms);
+    assert_eq!(
+        styled
+            .atoms
+            .iter()
+            .map(|a| a.label.as_str())
+            .collect::<Vec<_>>(),
+        [label.as_str(), "inner"]
+    );
+    assert_eq!(styled.atoms[0].href, "cite:2");
+
+    let dest = format!("{}cite:1{}", "[x](cite:".repeat(4096), ")".repeat(4096));
+    let source = format!("[outer](cite:{dest})");
+    let styled = crate::style_atoms(&source, &atoms);
+    assert_eq!(styled.atoms.len(), 1);
+    assert_eq!(styled.atoms[0].source, source);
+    assert_eq!(styled.atoms[0].href, format!("cite:{dest}"));
+}
+
+#[test]
+fn plain_link_atoms_leave_an_ordinary_backslash_visible() {
+    let atoms = Atoms::parse(r#"[{"name":"cite","link":"cite:"}]"#, "[]");
+    let source = r"\[A\] label](cite\:1\(2\))";
+    let styled = crate::style_atoms(source, &atoms);
+    assert_eq!(styled.atoms.len(), 1);
+    assert_eq!(styled.atoms[0].source, &source[1..]);
+    assert_eq!(styled.atoms[0].href, "cite:1(2)");
+    assert!(style_with(source, None, &atoms).atoms.is_empty());
+}

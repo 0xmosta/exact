@@ -779,14 +779,14 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 { let mut v = Vec::<u8>::with_cap
 /// # Safety: \`ptr\` holds \`len\` UTF-8 bytes from \`alloc\`: the source, then
 /// \`atoms\` bytes of its \`atoms\` JSON and \`faces\` of its \`atomFaces\`.
 #[no_mangle]
-pub unsafe extern "C" fn pieces(ptr: *mut u8, len: usize, atoms: usize, faces: usize) -> usize {
+pub unsafe extern "C" fn pieces(ptr: *mut u8, len: usize, atoms: usize, faces: usize, plain: bool) -> usize {
     let all = std::slice::from_raw_parts(ptr, len);
     let (source, rest) = all.split_at(len - atoms - faces);
     let (atoms, faces) = rest.split_at(atoms);
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let (source, atoms, faces) = (text(source), text(atoms), text(faces));
     drop(Vec::from_raw_parts(ptr, len, len));
-    OUT = exact_web_capabilities::markdown::pieces(&source, &atoms, &faces).into_bytes();
+    OUT = exact_web_capabilities::markdown::pieces(&source, &atoms, &faces, plain).into_bytes();
     #[allow(static_mut_refs)]
     OUT.len()
 }

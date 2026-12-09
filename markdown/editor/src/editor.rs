@@ -10,7 +10,7 @@ use exact_markdown as md;
 use md::{Range, Styled};
 
 use crate::projection::Projection;
-use crate::text::{self, clean, splice, utf16, utf8, Map, Rep};
+use crate::text::{self, clean, splice, trimmed, utf16, utf8, Map, Rep};
 
 /// A host input event, by its `beforeinput` input type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +194,7 @@ struct Edit16 {
 /// One editor: its source, selection, pending formats and history.
 pub struct Editor {
     source: Vec<u16>,
+    markdown: bool,
     utf8: String,
     pub(crate) styled: Styled,
     pub(crate) proj: Projection,
@@ -227,7 +228,17 @@ impl Default for Editor {
 impl Editor {
     /// An empty editor.
     pub fn new() -> Self {
+        Self::with_markdown(true)
+    }
+
+    /// An empty editor with literal text and inline atoms.
+    pub fn plain_atoms() -> Self {
+        Self::with_markdown(false)
+    }
+
+    fn with_markdown(markdown: bool) -> Self {
         let mut editor = Self {
+            markdown,
             source: Vec::new(),
             utf8: String::new(),
             styled: Styled::default(),
@@ -267,35 +278,6 @@ impl Editor {
     /// The selection, in source code units, start before end.
     pub fn selection(&self) -> (u32, u32) {
         self.sel
-    }
-
-    /// The source with every hidden code unit removed and each atom as its
-    /// label: what a person reads.
-    pub fn visible_text(&self) -> String {
-        // Hidden clusters drop out; each atom is its label. Neither overlaps
-        // the other, and both are sorted.
-        let mut skips: Vec<(u32, u32, Option<&str>)> = self
-            .proj
-            .clusters
-            .iter()
-            .map(|&(a, b)| (a, b, None))
-            .collect();
-        skips.extend(
-            self.styled
-                .atoms
-                .iter()
-                .map(|a| (a.range.start, a.range.end, Some(a.label.as_str()))),
-        );
-        skips.sort_by_key(|k| k.0);
-        let mut out = String::new();
-        let mut at = 0;
-        for (a, b, label) in skips {
-            out.push_str(&utf8(&self.source[at as usize..a as usize]));
-            out.push_str(label.unwrap_or(""));
-            at = b;
-        }
-        out.push_str(&utf8(&self.source[at as usize..]));
-        out
     }
 
     /// The atoms the styler recognized, in source order.
@@ -372,7 +354,11 @@ impl Editor {
 
     /// The plain text of the source's `from..to`, each atom its label (⌘⇧C).
     pub fn plain(&self, from: u32, to: u32) -> String {
-        md::plain_range(&self.utf8, Range::new(from, to), &self.atoms)
+        if self.markdown {
+            md::plain_range(&self.utf8, Range::new(from, to), &self.atoms)
+        } else {
+            self.plain_atom_labels(self.clamp((from, to)))
+        }
     }
 
     /// An input method begins composing (LLP 1045.000 D5): over a range that
@@ -424,7 +410,11 @@ impl Editor {
 
     fn restyle(&mut self) {
         self.utf8 = utf8(&self.source);
-        self.styled = md::style_with(&self.utf8, None, &self.atoms);
+        self.styled = if self.markdown {
+            md::style_with(&self.utf8, None, &self.atoms)
+        } else {
+            md::style_atoms(&self.utf8, &self.atoms)
+        };
         self.proj = Projection::new(&self.source, &self.styled);
     }
 
@@ -554,8 +544,8 @@ impl Editor {
     }
 
     /// Move a dragged range to `at`, all in the original source coordinates.
-    /// The platform supplies the dropped text; deletion and insertion share
-    /// one undo step and the same hidden-syntax cleanup.
+    /// Deletion and insertion share one undo step. A plain move keeps the
+    /// source even when the platform's drag payload omits a pill.
     pub fn move_text(&mut self, from: u32, to: u32, at: u32, text: &[u16], now: f64) -> Change {
         self.now = now;
         let (from, to) = self.proj.outward(self.clamp((from, to)));
@@ -577,12 +567,16 @@ impl Editor {
         let mut moved = Self {
             source: removed.result,
             atoms: self.atoms.clone(),
-            ..Self::new()
+            ..Self::with_markdown(self.markdown)
         };
         moved.restyle();
         moved.set_selection(at, at);
         let (at, _) = moved.selection();
-        moved.insert(&clean(text), at, at);
+        if self.markdown {
+            moved.insert(&clean(text), at, at);
+        } else {
+            moved.insert(&self.source[from as usize..to as usize], at, at);
+        }
         self.commit(moved.source, moved.sel, moved.sticky.is_some(), Kind::Edit)
     }
 
@@ -811,6 +805,9 @@ impl Editor {
             "redo" => return self.redo(),
             _ => {}
         }
+        if !self.markdown {
+            return Change::default();
+        }
         if let Some(format) = Format::named(name).filter(|_| from == to) {
             if self.continuation.is_some() {
                 let active = self.facts().formats;
@@ -887,7 +884,11 @@ impl Editor {
     /// The selection's formats for a toolbar, pending formats applied.
     pub fn facts(&self) -> Facts {
         let sel = self.continuation.map_or(self.sel, |(a, _)| (a, a));
-        let s = md::selection(&self.utf8, Range::new(sel.0, sel.1));
+        let s = if self.markdown {
+            md::selection(&self.utf8, Range::new(sel.0, sel.1))
+        } else {
+            md::Selection::literal()
+        };
         let mut formats: Vec<&str> = s.formats.split_whitespace().collect();
         for (format, on) in self.pending() {
             formats.retain(|f| *f != format.name());
@@ -1102,6 +1103,9 @@ impl Editor {
 
     /// A shared edit command against the current source.
     fn edit(&self, name: &str, argument: &str, (a, b): (u32, u32)) -> Option<Edit16> {
+        if !self.markdown {
+            return None;
+        }
         let command = md::wire::command(name, argument)?;
         let range = Range::new(a, b);
         if md::selection(&self.utf8, range)
@@ -1467,6 +1471,9 @@ impl Editor {
     /// Return: continue or end a list or quote. At a caret before hidden
     /// closers, try after them too, and keep whichever leaves no orphans.
     fn newline(&mut self, from: u32, to: u32) -> Change {
+        if !self.markdown {
+            return self.commit_reps(vec![(from, to, vec![10])], from, false, Kind::Edit);
+        }
         let mut positions = vec![(from, to)];
         let c = self.proj.cluster(from);
         if from == to && c.1 > from {
@@ -1488,12 +1495,4 @@ impl Editor {
         }
         Change::default()
     }
-}
-
-/// The length of `text` without trailing white space.
-fn trimmed(text: &[u16]) -> usize {
-    let s = utf8(text);
-    s.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
-        .encode_utf16()
-        .count()
 }

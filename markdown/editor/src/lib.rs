@@ -10,8 +10,8 @@
 //! here, once, for every host.
 //!
 //! Optional by construction: nothing below the hosts depends on this crate,
-//! and the web ships it as its own wasm (`abi`), fetched only when a Markdown
-//! textarea mounts. Offsets are UTF-16 code units, as in `exact-markdown`.
+//! and the web ships it as its own wasm (`abi`), fetched when a textarea with
+//! Markdown or atoms mounts. Offsets are UTF-16 code units, as in `exact-markdown`.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]

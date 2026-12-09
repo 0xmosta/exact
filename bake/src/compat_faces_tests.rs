@@ -1204,3 +1204,53 @@ fn linux_receipt_embeds_host_linux_window() {
     assert_eq!(compat.embedded["window"]["keepRunning"], true);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn plain_atoms_are_web_only_at_bake_and_update() {
+    let dir = app("plain-atoms");
+    let source = dir.join("app.contract");
+    let plain =
+        "atom mention prefix=\"@\"\ncomponent App\n  view\n    text \"@ada \" atoms=\"mention\"\n";
+    let markdown = plain.replace("atoms=", "markup=\"markdown\" atoms=");
+    let manifest = Manifest::read(&dir).unwrap();
+    let id = |platform, target| {
+        super::compatibility_id(&dir, platform, target, &manifest, Some(""), false)
+    };
+    std::fs::write(&source, &markdown).unwrap();
+    let native = id("macos", "aarch64-apple-darwin").unwrap();
+    let web = id("web", "wasm32-unknown-unknown").unwrap();
+    std::fs::write(&source, plain).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let bytes = plan.encode();
+    for (platform, target) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+        ("tvos", "aarch64-apple-tvos"),
+        ("watchos", "aarch64-apple-watchos"),
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-msvc"),
+        ("android", "aarch64-linux-android"),
+    ] {
+        let marker = |error: &str| error.contains("`atoms`") && error.contains(platform);
+        if platform == "macos" {
+            let Err(error) = id(platform, target) else {
+                panic!("native bake admitted plain atoms");
+            };
+            assert!(marker(&error), "{error}");
+            let error =
+                crate::receipt::plan_graph(&bytes, &native.inputs, target, &dir).unwrap_err();
+            assert!(marker(&error), "{error}");
+        } else {
+            let error = crate::web_only::check(&dir, Some(platform), target, [&plan]).unwrap_err();
+            assert!(marker(&error), "{error}");
+        }
+    }
+    for target in [
+        "wasm32-unknown-unknown",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ] {
+        id("web", target).unwrap();
+        crate::receipt::plan_graph(&bytes, &web.inputs, target, &dir).unwrap();
+    }
+}

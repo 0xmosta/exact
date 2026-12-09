@@ -1973,7 +1973,7 @@
       "name": "atoms",
       "kind": "str",
       "measure": true,
-      "_comment": "@ref LLP 1045.000 D1, D3: the inline atom kinds a `markup=\"markdown\"` text or textarea recognizes, the compiler's table of the `atom` declarations its `atoms` names, as JSON `[{name, link | prefix, role}]` (`link` a scheme with its colon, or `relative`). Not an authored value."
+      "_comment": "@ref LLP 1045.000 D1, D3: the inline atom kinds a `text` or `textarea` with `atoms` recognizes. The compiler encodes its declarations as JSON `[{name, link | prefix, role}]`, with `link` either a scheme with its colon or `relative`. Not an authored value."
     },
     {
       "id": 287,

@@ -2133,7 +2133,7 @@ says. Every roster function has a row and an example, and each example written
 | `t("key", name=value, …)` | Localized string; validates tables/placeholders | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only. Reports `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` in CSS pixels, as `scroll=` does. On the web (JS and wasm), painted hosts (Linux, Windows, Android) and Apple hosts (macOS, iOS, tvOS), mounted, visible scrollports answer even when their content fits. These include `scroll`, `scroll document=true`, `list`, boxes with `overflow` set to `auto`, `scroll` or `hidden`, textareas, Markdown editors and single-line text inputs, plus scrolling listbox `select` controls on the web. Virtualized lists report their measured and estimated extent without mounting more rows. On painted hosts, that extent includes overflow from authored transforms on mounted row content. Reorder previews leave the range unchanged. With a display attached on painted hosts, the acknowledged picture determines which boxes have a scrollport and supplies its dimensions and scroll range. A `resize=` action reads the layout that triggered it. Missing, hidden or leaving elements and boxes without a scrollport answer `none`, as do platform-hosted single-line text inputs on Apple, Android and Windows RichEdit. The terminal always answers `none`. | In an action, compare `scrollHeight` with `clientHeight` to detect vertical overflow before the first scroll. |
-| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's UTF-16 range as `Range.getBoundingClientRect()` (on a `text markup="markdown"`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, or with no host reader ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
+| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's UTF-16 range as `Range.getBoundingClientRect()` (on a `text` with `atoms`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, or with no host reader ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root); motion in flight counts at its end (a `height` transition's end value, a layout transition's laid-out box); `unavailable` before the first layout, for an id no element has, for a box with no single size (an inline run, `display: none`) and, on the web, under a `keyframes` animation of a font axis in or above it; `frame` is the laid-out box | `measure("note").height`, in an action, is the note's natural height |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
@@ -2747,7 +2747,7 @@ and Android, which show the source, ignore it
 
 ### Inline atoms: `atom`, `atoms`, `atomFaces`, `atompress`
 
-An atom is a span of a Markdown source that the editor and the reader show as
+An atom is a span of source text that the editor and the reader show as
 one pill: a label that is not its source, an optional icon, a tooltip
 (LLP 1045.000). A caret cannot stand
 inside it, a selection takes it whole, Backspace at its end (Delete at its start)
@@ -2803,10 +2803,21 @@ component Composer
       outline-offset="-2px"
       border-radius="6px"
   ```
-- `atoms="a b"` on a `text` or `textarea` with `markup="markdown"` lists the
-  kinds it recognizes (`lower-atom-field`, `lower-atom-unknown`); two kinds with
-  one scheme, a shared prefix character, or both relative are refused
-  (`lower-atom-duplicate`).
+- `atoms="a b"` on a `text` or `textarea` lists the kinds it recognizes
+  (`lower-atom-field`, `lower-atom-unknown`). Two kinds with one scheme,
+  a shared prefix character, or both relative are refused
+  (`lower-atom-duplicate`). On the web, omit `markup="markdown"` or write
+  `markup="none"` for a plain field with pills. The declared forms still
+  match, including bracketed links with a declared scheme or relative kind.
+  All other text is literal, so `*word*` keeps its asterisks, `# heading`
+  stays text, and Return inserts only a newline. A plain textarea with atoms
+  counts UTF-16 source units for `maxlength` and sends `change` with the source
+  and selection when an edit commits on blur. Its `select` takes
+  `MarkdownSelection`, whose `atom` is the source of the selected pill and
+  whose `unavailable` lists all format commands. Selection offsets in a
+  plain reader count the pill's source in UTF-16 units. A plain textarea
+  takes either `atoms` or `decorations`. Native hosts require
+  `markup="markdown"` with `atoms`.
 - `atomFaces` takes `AtomFace(source, label, icon, title, color,
   backgroundColor, direction, ariaLabel)` records, keyed by an atom's whole source: equal
   source is one atom, and new text is a new key. An empty label is a link's text
@@ -2848,7 +2859,7 @@ component Composer
   KB of text, or 16 KB in 256 runs or more, a Markdown text being one run per
   piece.
 
-The web, macOS and iOS draw atoms in the editor and the reader (on Apple the
+With Markdown, the web, macOS and iOS draw atoms in the editor and the reader (on Apple the
 reader's pill draws icons, but no border, ring or `:hover` paint, and UIKit's smart
 delete takes one of the two spaces an atom's deletion leaves). In the editor,
 VoiceOver on macOS and iOS reads an atom's accessible name in place and its
@@ -2989,7 +3000,7 @@ its `href` without reaching an ancestor's `press` handler.
 | One number | `timeupdate`, `durationchange` |
 | One number, then optionally an `InputEvent` | `change`, `input` on `type="range"` |
 | One `Picked[]`, then optionally an `InputEvent` | `change`, `input` on `type="file"` |
-| One `MarkdownSelection` | `select` on the Markdown editor (`textarea markup="markdown"`) |
+| One `MarkdownSelection` | `select` on a `textarea` with Markdown or atoms |
 | One `InputEvent` | `select` on a text field or any other `textarea` ([form controls](#form-controls-radio-inputevent-setselectionrange)) |
 | Two numbers | `pan`, `panrelease`, `heightrelease` |
 | Three numbers | `pinch`, `pinchrelease` (scale, viewport x, viewport y) |
