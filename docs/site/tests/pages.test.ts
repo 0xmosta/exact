@@ -223,6 +223,16 @@ test("a root script and style sheet, named by their content, are cached for a ye
   expect(await cacheControlOf('assets/scrollbar.css')).toBeNull();
 });
 
+test('prose mentioning exactStream does not bundle ts-stream or iframe CSS into the docs build', async () => {
+  const routes = await Bun.file(resolve(site, 'dist.pages/routes.json')).json();
+  const files: string[] = Object.values(routes.files);
+  const entry = await Bun.file(resolve(site, 'dist.pages', routes.files['app.js'])).text();
+  const css = await Bun.file(resolve(site, 'dist.pages', routes.files['style.css'])).text();
+  expect(files.some(f => f.startsWith('ts-stream-'))).toBe(false);
+  expect(entry).not.toContain('ts-stream-');
+  expect(css).not.toContain('#exact-root iframe');
+});
+
 test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog answers at /.well-known/ard.json and /.well-known/ai-catalog.json with the same entries, each at a URL on the site', async () => {
   const [ard, catalog] = await Promise.all(['/.well-known/ard.json', '/.well-known/ai-catalog.json'].map(path => fetch(origin + path)));
   expect([ard.status, ard.headers.get('Content-Type'), catalog.status, catalog.headers.get('Content-Type')]).toEqual([200, 'application/ai-catalog+json', 200, 'application/ai-catalog+json']);

@@ -114,7 +114,7 @@ test('a page has the stream reader only where a module spells exactStream, and r
     const build = (out, args) => {
       const result = spawnSync(process.execPath, ['host/web-js/build.mjs', 'stream-names', '--out', out, '--render', 'none', ...args], { cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
       expect(result.status, result.stdout + result.stderr).toBe(0);
-      return { out, entry: readFileSync(resolve(out, builtFile(out, 'app.js')), 'utf8'), reader: readdirSync(out).some(f => f.startsWith('ts-stream-')) };
+      return { out, entry: readFileSync(resolve(out, builtFile(out, 'app.js')), 'utf8'), css: readFileSync(resolve(out, builtFile(out, 'style.css')), 'utf8'), reader: readdirSync(out).some(f => f.startsWith('ts-stream-')) };
     };
     // What the page built in `out` says, at its own origin.
     const said = async ({ out }) => {
@@ -132,9 +132,12 @@ test('a page has the stream reader only where a module spells exactStream, and r
     };
     // No grant admits the URL.
     const url = JSON.stringify('http://127.0.0.1:1/events');
-    // A name made at run time.
-    writeFileSync(resolve(dir, 'app.ts'), `export const grants = '';
+    // A name made at run time beside an imported data module mentioning `exactStream` in prose and code strings.
+    writeFileSync(resolve(dir, 'prose.ts'), 'export default { text: "exactStream", code: "fetch(u, { exactStream: f })" };\n');
+    writeFileSync(resolve(dir, 'app.ts'), `import prose from './prose';
+export const grants = '';
 export const answer = async () => {
+  void prose.text;
   try { await fetch(${url}, { ['exact' + 'Stream']: (e: any) => e.type } as RequestInit); return 'answered'; }
   catch (error) { return String(error); }
 };
@@ -144,6 +147,7 @@ export const answer = async () => {
       expect(unnamed.reader, args.join()).toBe(false);
       expect(unnamed.entry).not.toContain('ts-stream');
       expect(unnamed.entry).not.toContain(UPLOADS);
+      expect(unnamed.css).not.toContain('#exact-root iframe');
       expect(await said(unnamed)).toStartWith('TypeError: fetch() with exactStream: no module app.ts reaches spells exactStream');
     }
     // The name spelled only in a module app.ts imports.
