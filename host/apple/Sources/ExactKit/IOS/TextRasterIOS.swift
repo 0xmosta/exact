@@ -589,7 +589,7 @@ final class TextRasterizer {
 extension NodeView {
     /// Moving an ancestor under a canvas changes how every paragraph beneath it paints.
     static func textRasterAncestryChanged(_ root: UIView) {
-        guard canvasOverlays.count > 0 else { return }
+        guard hasCanvasOverlays else { return }
         visitParagraphs(in: [root]) { node in node.presenter?.noteOwedText(node) }
     }
     var canRasterText: Bool { !Capture.capturing && usesTextRaster }

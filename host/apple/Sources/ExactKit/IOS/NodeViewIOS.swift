@@ -349,7 +349,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         set {
             let oldValue = placementHidden
             if newValue || extras != nil { more.placementHidden = newValue }
-            if newValue { Self.placedViews.add(self) }
+            setPlacedTracked(placement != nil || newValue)
             if placementHidden && !oldValue { more.hiddenBeforePlacement = hiddenByHost }
             if placementHidden { isHidden = true }
             else if oldValue { isHidden = extras?.hiddenBeforePlacement ?? false }
@@ -701,10 +701,12 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         #endif
         destroyEmbedded()
         web = nil
+        untrackCanvasOverlay(); setPlacedTracked(false)
         presenter = nil
     }
 
     deinit {
+        untrackCanvasOverlay(); setPlacedTracked(false)
         if clipboardListening { presenter?.clipboardHandlerCount -= 1 }
         if isRegionBar { Self.releaseRegionBar() }
     }
@@ -731,7 +733,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             o.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             addSubview(o)
             overlay = o
-            Self.canvasOverlays.add(o)
+            trackCanvasOverlay(o)
         }
         if kind == "textarea" { makeTextArea() }
         if kind == "input" { if presenter.fieldsWaiting.contains(id) { fieldWaits = true } else { makeField() } }

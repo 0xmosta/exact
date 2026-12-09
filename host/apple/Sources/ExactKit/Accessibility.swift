@@ -355,12 +355,14 @@ extension NodeView {
         if target === self {
             // The host owns these values on the node; native controls still
             // read their cell's values below.
-            // Help is written at the first sync even when nil, or AppKit serves
-            // the tooltip as help. Required is AppKit's false on a new view and
-            // nothing else writes it, so it is written only once it differs.
+            // Help is written only when non-nil, changed, or a tooltip is set
+            // (AppKit otherwise serves a tooltip as AXHelp, and defaults to nil
+            // when no tooltip exists). Required is AppKit's false on a new view.
             var last = lastAccessibilityWrite
             if !last.formInitialized || last.enabled != enabled { setAccessibilityEnabled(enabled); last.enabled = enabled }
-            if !last.formInitialized || last.help != description { setAccessibilityHelp(description); last.help = description }
+            if (hasToolTip && !last.helpInitialized) || last.help != description {
+                setAccessibilityHelp(description); last.help = description; last.helpInitialized = true
+            }
             if last.required != required { setAccessibilityRequired(required); last.required = required }
             last.formInitialized = true
             lastAccessibilityWrite = last

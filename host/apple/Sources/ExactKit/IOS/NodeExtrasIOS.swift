@@ -585,7 +585,7 @@ extension NodeView {
         get { extras?.placement }
         set {
             if newValue != nil || extras != nil { more.placement = newValue }
-            if newValue != nil { Self.placedViews.add(self) }
+            setPlacedTracked(newValue != nil || placementHidden)
             (layer as? NodeLayer)?.drawnElsewhere = newValue != nil
         }
     }

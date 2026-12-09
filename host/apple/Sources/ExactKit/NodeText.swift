@@ -132,6 +132,9 @@ extension NodeView {
 
     /// Whether an in-flow ancestor above `self` propagates a text decoration line.
     var hasDecoratedInFlowAncestor: Bool {
+        #if os(macOS)
+        guard presenter?.decoratedNodeCount ?? 1 > 0 else { return false }
+        #endif
         var box: NodeView = self
         while let parent = box.nodeSuperview {
             if let lines = parent.style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" { return true }

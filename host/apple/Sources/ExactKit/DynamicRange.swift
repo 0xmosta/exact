@@ -252,6 +252,14 @@ extension NodeView {
     /// at whatever headroom other layers raised the display to.
     func applyColorRanges(drawing: Bool = false) {
         let limit = style["dynamic_range_limit"]?.string
+        #if os(macOS)
+        // Plain SDR views need no CALayer ObjC range reads on every draw.
+        if drawing, !hadHDRColorRange, limit == nil, !hasBoxPaint, shadowCaster == nil, insetCaster == nil,
+           !hasSvgScene, textRasterOverflowLayer == nil, boxExtension == nil, textRaster == nil,
+           (!isParagraph || paragraphHeadroom(drawing: true) <= 1) {
+            return
+        }
+        #endif
         #if os(iOS) || os(tvOS)
         let own: CALayer? = layer
         let ink = textRasterLayer
@@ -260,6 +268,9 @@ extension NodeView {
         let ink = textRasterOverflowLayer
         #endif
         let (headroom, extended) = drawnRange(drawing: drawing)
+        #if os(macOS)
+        hadHDRColorRange = headroom > 1 || extended || limit != nil
+        #endif
         if own?.applyDrawnRange(headroom: headroom, extended: extended, limit: limit) == true {
             #if os(iOS) || os(tvOS)
             setNeedsDisplay()

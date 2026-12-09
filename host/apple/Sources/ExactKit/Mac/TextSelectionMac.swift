@@ -12,6 +12,7 @@ package final class TextSelection {
     private var focusIndex = 0
     private var dragged = false
     private var shown: [NodeView]?
+    private var shownTops: [ObjectIdentifier] = []
     private var paragraphContainers: Set<UInt32> = []
     private var ordered: [NodeView]?
     private var indices: [UInt32: Int] = [:]
@@ -43,9 +44,29 @@ package final class TextSelection {
     var menuText: SelectionMenuText?
 
     func structureChanged() {
-        shown = nil; ordered = nil
+        shown = nil; shownTops.removeAll(keepingCapacity: true); ordered = nil
         indices.removeAll(keepingCapacity: true)
         positions.removeAll(keepingCapacity: true)
+        refreshLogicalListSelection()
+    }
+
+    /// A renew-only or non-visibility style batch keeps the same shown
+    /// paragraph views whenever the presented root list is unchanged,
+    /// avoiding a full view-tree walk on every row renew.
+    func renewsChanged(orderChanged: Bool) {
+        if shown != nil && tops.map(ObjectIdentifier.init) != shownTops {
+            structureChanged()
+            return
+        }
+        if orderChanged {
+            ordered = nil
+            indices.removeAll(keepingCapacity: true)
+        }
+        positions.removeAll(keepingCapacity: true)
+        refreshLogicalListSelection()
+    }
+
+    private func refreshLogicalListSelection() {
         if allListText {
             if let list, presenter?.views[list.id] === list {
                 if let snapshot = presenter?.collections.snapshot(list.id) {
@@ -142,7 +163,9 @@ package final class TextSelection {
         var result: [NodeView] = []
         var seen: Set<UInt32> = []
         paragraphContainers.removeAll(keepingCapacity: true)
-        for top in tops {
+        let currentTops = tops
+        shownTops = currentTops.map(ObjectIdentifier.init)
+        for top in currentTops {
             texts(in: top, containing: { self.paragraphContainers.insert($0.id) }) {
                 if seen.insert($0.id).inserted { result.append($0) }
             }
@@ -376,7 +399,7 @@ package final class TextSelection {
 
     /// The document is replaced: drop cached walks, selection ranges, and gesture state without firing events.
     func reset() {
-        shown = nil; ordered = nil
+        shown = nil; shownTops.removeAll(); ordered = nil
         paragraphContainers.removeAll()
         indices.removeAll()
         positions.removeAll()
@@ -953,7 +976,7 @@ package final class TextSelection {
     /// Text that is not selectable but holds `user-select: all` runs has
     /// those runs alone: from the first the selection reaches to the last.
     func range(_ node: NodeView) -> NSRange? {
-        guard !node.cssVisibilityHidden, !node.inert else { return nil }
+        guard isActive, !node.cssVisibilityHidden, !node.inert else { return nil }
         if node.textSelectable { return spanned(node) }
         let wholes = node.inlineText.filter(\.selectsAll)
         guard !wholes.isEmpty, let found = spanned(node), found.length > 0 else { return nil }

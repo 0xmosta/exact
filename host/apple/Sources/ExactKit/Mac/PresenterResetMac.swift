@@ -67,6 +67,7 @@ extension Presenter {
             planDragTypes = nil
             loggedDropRuleProps.removeAll()
             dragIndex.reset()
+            decoratedNodeCount = 0; accentNodeCount = 0; symbolNodeCount = 0
             SpringLoadMac.reset(of: self)
             toolbar.reset() // its header's cover goes with `covers.reset()` below, untold
             navigation.reset()

@@ -38,6 +38,33 @@ extension NodeView {
     /// acts on, with no side effect, so `wantsUpdateLayer` can ask it.
     var boxNeedsDraw: Bool { hasBoxPaint && boxPlan.drawn }
 
+    /// Repainting a layer-backed box on a window move is only needed when
+    /// the backing scale or dark appearance differs from the last paint.
+    func syncWindowPaintCache(_ win: NSWindow) {
+        guard layerBoxEligible && hasBoxPaint else { return }
+        let scale = win.backingScaleFactor, dark = drawsDark
+        if layerPaintCache == nil || lastPaintScale != scale || lastPaintDark != dark {
+            lastPaintScale = scale; lastPaintDark = dark
+            layerPaintCache = nil; needsDisplay = true
+        }
+    }
+
+    /// Skip redundant text and box invalidation when AppKit notifies a view
+    /// moved between superviews within the same window at unchanged scale and
+    /// color space (such as a rebound table row moving into a new cell).
+    func backingPropertiesChanged() -> Bool {
+        guard let win = window else { return lastBackingProps.scale == 0 }
+        let scale = win.backingScaleFactor * (presenter?.viewport.magnification ?? 1)
+        let layerScale = layer?.contentsScale ?? 0
+        let colorSpace = win.colorSpace
+        if lastBackingProps.scale > 0, lastBackingProps.scale == scale,
+           lastBackingProps.layerScale == layerScale, lastBackingProps.colorSpace == colorSpace {
+            return false
+        }
+        lastBackingProps = (scale, layerScale, colorSpace)
+        return true
+    }
+
     /// Paint only `draw(_:)` makes (outside a capture).
     var drawsPaint: Bool {
         if let cached = layerPaintCache { return cached }

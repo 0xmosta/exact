@@ -128,7 +128,7 @@ extension Presenter {
         let listens = !dragIndex.listenerNodes.isEmpty
         let hovers = listens && !dragIndex.hoverNodes.isEmpty
         if hovers { FileDrag.hovering.add(self) } else if FileDrag.hovering.count > 0 { FileDrag.hovering.remove(self) }
-        guard listens || dragDestinations else { return }
+        guard listens || dragDestinations || !dragIndex.registeredNodes.isEmpty else { return }
 
         if listens && planDragTypes == nil,
            let types = session?.runtime.command(["command": "dragTypes"])["types"] as? [String] {
@@ -157,17 +157,26 @@ extension Presenter {
         let typesChanged = desiredTypes != registeredDragTypes || listens != dragDestinations
         dragDestinations = listens
         registeredDragTypes = desiredTypes
-        var clips: [DropClipView] = []
-        if let rootClip = viewport.contentView as? DropClipView { clips.append(rootClip) }
-        for id in scrollers {
-            if let clip = views[id]?.scroll?.contentView as? DropClipView { clips.append(clip) }
+        if let rootClip = viewport.contentView as? DropClipView {
+            rootClip.presenter = self
+            rootClip.registeredTypes = desiredTypes
         }
-        for clip in clips + dataTables.clips {
+        for id in scrollers {
+            if let clip = views[id]?.scroll?.contentView as? DropClipView {
+                clip.presenter = self
+                clip.registeredTypes = desiredTypes
+            }
+        }
+        for clip in dataTables.clips {
             clip.presenter = self
             clip.registeredTypes = desiredTypes
         }
         for id in dragIndex.listenerNodes.union(dragIndex.registeredNodes) {
-            views[id]?.syncDropTypes(types: desiredTypes)
+            if let view = views[id] {
+                view.syncDropTypes(types: desiredTypes)
+            } else {
+                dragIndex.registeredNodes.remove(id)
+            }
         }
         sidebar.syncDragTypes(desiredTypes)
         if listens || typesChanged { FileDrag.owe() }

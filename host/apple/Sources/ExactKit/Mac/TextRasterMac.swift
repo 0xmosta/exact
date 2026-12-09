@@ -333,20 +333,21 @@ extension NodeView {
     var inKeptRow: Bool {
         guard presenter?.hasRenewedLists == true else { return false }
         if let kept = keptRowCache, kept.epoch == NodeView.mountEpoch { return kept.kept }
-        var kept = false, node = self, steps = 0
-        var seen: Set<ObjectIdentifier>?
-        // A stale parent can name a descendant: the walk ends where it began.
+        var kept = false, node = self, fast: NodeView? = mountParent
+        // A stale parent can name a descendant: Floyd's cycle guard ends without heap allocation.
         while let parent = node.mountParent {
-            steps += 1
-            if steps > 16 {
-                if seen == nil { seen = [ObjectIdentifier(self), ObjectIdentifier(node)] }
-                if seen!.insert(ObjectIdentifier(parent)).inserted == false { break }
-            }
             if parent.kind == "list" {
                 kept = node.renewals > 0 && presenter?.collections.owns(parent.id) == true
                 break
             }
             node = parent
+            if let f = fast?.mountParent {
+                if f === node { break }
+                fast = f.mountParent
+                if fast === node { break }
+            } else {
+                fast = nil
+            }
         }
         keptRowCache = (NodeView.mountEpoch, kept)
         return kept
@@ -362,13 +363,25 @@ extension NodeView {
         // on every text refresh, where the walk to the window that
         // `pixelScale` takes was the costliest question.
         let scale = window.map { $0.backingScaleFactor * (presenter?.viewport.magnification ?? 1) } ?? 2
-        guard bounds.width * bounds.height * scale * scale < (inKeptRow ? TextRasterizer.minPixelsInList : TextRasterizer.minPixels) else { return false }
-        return !(isParagraph && paragraphHeadroom(drawing: true) > 1)
+        if let cached = textSmallCache,
+           cached.size == bounds.size, cached.scale == scale,
+           cached.mount == NodeView.mountEpoch, cached.style == textStyleEpoch {
+            return cached.small
+        }
+        let small: Bool
+        if bounds.width * bounds.height * scale * scale < (inKeptRow ? TextRasterizer.minPixelsInList : TextRasterizer.minPixels) {
+            small = !(isParagraph && paragraphHeadroom(drawing: true) > 1)
+        } else {
+            small = false
+        }
+        textSmallCache = (bounds.size, scale, NodeView.mountEpoch, textStyleEpoch, small)
+        return small
     }
 
     /// Whether the pump still owes this paragraph pixels.
     var needsTextRaster: Bool {
         if textRasterFailed, textRasterKey != nil, textRasterNamespaceCurrent { return false }
+        if textRaster == nil, textRasterOverflowLayer == nil, !NodeView.hasCanvasOverlays, textIsSmall { return false }
         return !textRasterReady || textRasterKey == nil || textRasterPending || !textRasterNamespaceCurrent
     }
 

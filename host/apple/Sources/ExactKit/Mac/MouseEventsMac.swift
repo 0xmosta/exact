@@ -581,6 +581,8 @@ extension NodeView {
         } else if !registeredDraggedTypes.isEmpty {
             unregisterDraggedTypes()
             presenter?.dragIndex.registeredNodes.remove(id)
+        } else {
+            presenter?.dragIndex.registeredNodes.remove(id)
         }
     }
 

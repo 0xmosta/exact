@@ -254,11 +254,8 @@ extension CollectionHost {
             case .roots:
                 for entry in entries.values { entry.rowsChanged = true }
             case .frame, .create, .style, .props, .present, .renew, .destroy, .children:
-                for (id, entry) in entries where !entry.rowsChanged {
-                    if id == op.id || entry.snapshot.rows.contains(where: { $0.view == op.id }) {
-                        entry.rowsChanged = true
-                    }
-                }
+                if let entry = entries[op.id] { entry.rowsChanged = true }
+                if let owner = rowOwner[op.id] { entries[owner]?.rowsChanged = true }
             case .content, .fieldContent:
                 entries[op.id]?.rowsChanged = true
             default: break
@@ -278,18 +275,91 @@ extension CollectionHost {
         guard let entry = entries[id], entry.rowsChanged else { return }
         guard isAttached(id) else {
             entry.rowsUnacknowledged = true
+            entry.rowsSizeMismatch = true
             return
         }
         let horizontal = entry.snapshot.horizontal
-        var unacked = false, incomplete = false
+        var unacked = false, mismatch = false, incomplete = false
         for row in entry.snapshot.rows {
             guard presenter?.views[row.view] != nil else { incomplete = true; continue }
             guard let s = size(row.view, horizontal: horizontal), s.isFinite, s >= 0 else { continue }
             let m = CollectionMeasurement(view: row.view, epoch: row.epoch, size: s)
-            if !Self.acknowledges(row, m) { unacked = true; break }
+            if !Self.acknowledges(row, m) {
+                unacked = true
+                if let height = row.size {
+                    if (height == 0) != (s == 0) || abs(height - s) > 0.01 { mismatch = true; break }
+                } else {
+                    mismatch = true; break
+                }
+            }
         }
         entry.rowsUnacknowledged = unacked
+        entry.rowsSizeMismatch = mismatch
         entry.rowsChanged = incomplete
+    }
+
+    func updateMacWindow(_ entry: Entry, _ snapshot: CollectionSnapshot) {
+        if let w = snapshot.window {
+            entry.lastWindow = (w, snapshot.count, snapshot.extent)
+        } else if !snapshot.fixed.isEmpty || snapshot.correction != nil || snapshot.underWay
+                    || entry.lastWindow.map({ $0.count != snapshot.count || $0.extent != snapshot.extent }) == true {
+            entry.lastWindow = nil
+        }
+    }
+
+    /// During active macOS travel, the runner clears `snapshot.window` until
+    /// newly built or rebound rows have their heights acknowledged. When every
+    /// unmeasured row already matches the size the runner holds and mounted
+    /// rows cover the port plus lead within the retirement horizon, stay quiet
+    /// until more rows are actually needed instead of round-tripping every step.
+    func quietMacUnmeasured(_ id: UInt32, entry: Entry, facts: CollectionFacts, requiringLead: Bool) -> Bool {
+        let top = max(0, facts.offset)
+        guard entry.travelled,
+              entry.rowsUnacknowledged, !entry.rowsSizeMismatch, !entry.rowsChanged,
+              let saved = entry.lastWindow,
+              saved.count == entry.snapshot.count, saved.extent == entry.snapshot.extent,
+              entry.snapshot.fixed.isEmpty, entry.snapshot.correction == nil, !entry.snapshot.underWay,
+              saved.window.mask == 0,
+              !saved.window.owesReveal(offset: top, port: facts.portMain, extent: entry.snapshot.extent),
+              let firstIdx = entry.snapshot.rows.first?.index, let lastIdx = entry.snapshot.rows.last?.index,
+              firstIdx >= 0, lastIdx - firstIdx + 1 == entry.snapshot.rows.count,
+              entry.snapshot.rows.allSatisfy({ ($0.size ?? 0) > 0 }),
+              let cover = preparedCover(id),
+              let scroll = presenter?.views[id]?.scroll else { return false }
+        let horizontal = entry.snapshot.horizontal
+        let speed = motion?(id) ?? 0
+        let ahead = CGFloat(speed * (presenter?.leadTime(id) ?? 0))
+        let port = scroll.contentView.bounds, whole = scroll.documentView?.bounds ?? port
+        if requiringLead {
+            if horizontal {
+                let lo = max(whole.minX, port.minX + min(0, ahead))
+                let hi = min(whole.maxX, port.maxX + max(0, ahead))
+                guard cover.minX <= lo + 0.5 && cover.maxX >= hi - 0.5 else { return false }
+            } else {
+                let lo = max(whole.minY, port.minY + min(0, ahead))
+                let hi = min(whole.maxY, port.maxY + max(0, ahead))
+                guard cover.minY <= lo + 0.5 && cover.maxY >= hi - 0.5 else { return false }
+            }
+        }
+        let far = CGFloat(max(facts.portMain * (CollectionFacts.retirementReach(moving: true) ?? 1), facts.portMain + saved.window.maxLead))
+        if horizontal {
+            if cover.minX < port.minX - far || cover.maxX > port.maxX + far { return false }
+        } else {
+            if cover.minY < port.minY - far || cover.maxY > port.maxY + far { return false }
+        }
+        return true
+    }
+
+    func settleMacQuietIfCovered(_ id: UInt32, entry: Entry) -> Bool {
+        guard let facts = geometry(id), quiet(id, facts: facts, ignoringDirty: true) else { return false }
+        if facts.offset != entry.lastFacts?.offset || entry.cursor.sequence != entry.lastSequence {
+            presenter?.session?.runtime.noteCollectionScroll(id, revision: entry.snapshot.revision,
+                sequence: entry.cursor.sequence, offset: facts.offset)
+        }
+        dirty.remove(id)
+        fillPending.remove(id)
+        shiftedUncovered.remove(id)
+        return true
     }
     /// Rows past the cover the port will need once it has travelled `ahead`
     /// points (negative: toward the start), at the mounted rows' mean size.

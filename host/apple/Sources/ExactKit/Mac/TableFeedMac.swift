@@ -346,8 +346,9 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let id: UInt32
     private weak var presenter: Presenter?
     private weak var list: NodeView?
-    /// The mounted rows, by index.
+    /// The mounted rows, by index, and an index map by view id for O(1) lookup.
     private(set) package var rows: [Row] = []
+    private var rowsByView: [UInt32: Int] = [:]
     private var count = 0
     /// The children of a list the runner does not window, as its last
     /// `children` op named them: each with a box in the flow is a row, and
@@ -523,7 +524,10 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
         return nil
     }
-    func row(of node: NodeView) -> Row? { rows.first { $0.node === node } }
+    func row(of node: NodeView) -> Row? {
+        guard let i = rowsByView[node.id], i < rows.count, rows[i].node === node else { return nil }
+        return rows[i]
+    }
     /// The mounted row a view is in, itself or anything inside it.
     func row(holding view: NSView) -> Row? {
         var at: NSView? = view
@@ -702,6 +706,8 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
             next[i].height = max(Self.least, end - top)
         }
         rows = next
+        rowsByView.removeAll(keepingCapacity: true)
+        for (i, row) in next.enumerated() { rowsByView[row.node.id] = i }
         held = Set(next.map(\.node.id))
 
         /// The commonest height among the mounted rows, and how many have it.
