@@ -404,8 +404,19 @@ function traversal() {
   }
   return pop?.ua;
 }
+const rowIndex = fn => fn?.n ? fn.n.v : typeof fn === "function" ? fn() : -1;
+const splitOracle = {
+  triple: el => rowIndex(el?.$st) === 0,
+  middle: el => {
+    const m = el?.$sm;
+    if (!m || rowIndex(m[0]) !== 1) return false;
+    const r = RouterSlot?.n?.v, s = r && isValid(r) ? stack_(r) : null;
+    return !!s && s.length >= 2 && s[0][1] === m[2] && s[1][1] === m[1];
+  },
+};
 export function router(slot, history) {
   RouterSlot = slot; Assigned.n = slot.n; useRouterValidation(routerValid);
+  history.setSplitOracle?.(splitOracle);
   navigationRoots(history, traversal, hostBack, hostGo, routeMatches); After.push(afterCommit); waitFor(arrived); project(slot.n?.v);
   // The page's place as it shows another visit, taken before the tree changes (document-scroll.js `sampleBefore`), read only
   // when the router has a new value, which its commit has checked (rt.js `routerValid`)

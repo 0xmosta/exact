@@ -361,6 +361,11 @@ impl SiteIndex {
         self.data.deps.row_dependencies(region.0 as usize)
     }
 
+    /// Paired three-column split root and middle sites (LLP 1127 D1).
+    pub fn split_middle_sites(&self, plan: &Plan) -> super::tabs::SplitMiddleSites {
+        super::tabs::split_middle_sites(plan, &self.data.deps)
+    }
+
     /// Whether `name` is a type or family token that varies by an app axis.
     pub(super) fn varying_type(&self, name: &str) -> bool {
         (self.data.varying_type)

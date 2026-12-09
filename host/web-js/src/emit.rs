@@ -1071,6 +1071,7 @@ impl Em<'_> {
             );
         }
         self.control_site(scope, i, &e);
+        self.mark_split(i, &e, scope);
         // Its children go in the zoom's layer.
         let zoomable = exact_runner::uses::zoomable(plan, NodesId(i));
         let parent_of_children = if zoomable {

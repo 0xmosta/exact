@@ -1077,6 +1077,22 @@ export function traversed(id, kind, payload, traversal) {
   return JSON.parse(readOut(host.wasm.exact_dispatch_traversal(id, kind, len, writeIn(payload + JSON.stringify(traversal)) - len, now())));
 }
 // the runner's own `go` (LLP 1115.000 D4.3): Forward, and a link to a route (input-glue.js)
+const splitViewId = (el) => {
+  const raw = el?.dataset?.view;
+  if (raw == null) return null;
+  const id = Number(raw);
+  return views.get(id) === el ? id : null;
+};
+navigation.setSplitOracle?.({
+  triple: (el) => {
+    const id = splitViewId(el);
+    return id !== null && host.wasm?.exact_stack_split_triple?.(id) === 1;
+  },
+  middle: (el) => {
+    const id = splitViewId(el);
+    return id !== null && host.wasm?.exact_stack_split_middle?.(id) === 1;
+  },
+});
 navigation.connect(root, navigate, log, (id, traversal) => {
   if (host.inputReady) {
     applyBatch(JSON.parse(readOut(host.wasm.exact_host_back(id, traversal?.delivery ?? -1, now()))));

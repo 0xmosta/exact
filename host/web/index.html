@@ -281,6 +281,7 @@
   }
   #exact-root :is([data-exact-split], [data-exact-split-empty], [data-exact-split-placeholder]) { --exact-split-move: 0px; }
   #exact-root [data-exact-split="list"] { inset-inline-end: auto !important; box-sizing: border-box !important; width: calc(var(--exact-split, 320px) + var(--exact-split-move)) !important; }
+  #exact-root [data-exact-split="middle"] { inset-inline-start: calc(var(--exact-split, 320px) + var(--exact-split-move)) !important; inset-inline-end: auto !important; box-sizing: border-box !important; width: var(--exact-split-middle, 320px) !important; }
   #exact-root [data-exact-split="detail"] { inset-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)) !important; }
   #exact-root [data-exact-split="detail"][data-exact-split-inspector] { inset-inline-end: var(--exact-split-inspector, 320px) !important; }
   /* The inspector's width is the rule's own, so it holds when a commit's style write drops the copy navigation.js wrote

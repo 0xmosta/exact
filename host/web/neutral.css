@@ -456,9 +456,9 @@
   @media (any-hover: hover) { :where(html:not([data-exact-input="touch"])) { #exact-root :is([role="tablist"][data-exact-sidebar-tabs], [role="tablist"][data-exact-sidebar-tabs] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([aria-selected="true"]):hover { background-color: var(--exact-quaternary-fill); } } }
   /* A sidebar row's badge: after its title, centred on the row. */
   :where(#exact-root :is([role="tablist"][data-exact-sidebar-tabs], [role="tablist"][data-exact-sidebar-tabs] > :where([data-exact-list-item])) > button[role="tab"][aria-controls][data-button-style] > :not(img, [data-exact-text])) { grid-area: auto; grid-row: 1; grid-column: -1; align-self: center; margin-inline-start: .3125rem; }
-  /* A split's list column: a 1 px line at its inline end, the shown row on the neutral fill. */
-  #exact-root [data-exact-split="list"] { box-shadow: none; border-inline-end: 1px solid var(--exact-separator); }
-  #exact-root [data-exact-split="list"] [data-exact-split-row] { background-color: var(--exact-tertiary-fill); box-shadow: -64px 0 0 var(--exact-tertiary-fill); background-image: none; }
+  /* A split's leading columns: a 1 px line at the inline end, the shown row on the neutral fill. */
+  #exact-root :is([data-exact-split="list"], [data-exact-split="middle"]) { box-shadow: none; border-inline-end: 1px solid var(--exact-separator); }
+  #exact-root :is([data-exact-split="list"], [data-exact-split="middle"]) [data-exact-split-row] { background-color: var(--exact-tertiary-fill); box-shadow: -64px 0 0 var(--exact-tertiary-fill); background-image: none; }
 
   /* A route's `header` is a plain bar: the page's ground, opaque, over a 1 px line, in the label's ink whatever the
      page's `color` (its own, written, wins). Its title is the route's heading at its level's size; nothing collapses.

@@ -379,12 +379,13 @@ impl Em<'_> {
         Ok((format!("({item},{index})=>{key}"), pure))
     }
 
-    pub(super) fn each_frame(&self) -> Frame {
+    pub(super) fn each_frame(&self, region: exact_plan::RegionsId) -> Frame {
         Frame {
             item: Some("i".into()),
             index: Some("x".into()),
             bound: None,
             depth: self.mount_templates.scope_depth + 1,
+            region: Some(region),
         }
     }
 
@@ -402,7 +403,7 @@ impl Em<'_> {
         let arm = plan.regions[r as usize].arms.start;
         let mut inner = scope.clone();
         inner.capture = true;
-        inner.frames.push(self.each_frame());
+        inner.frames.push(self.each_frame(exact_plan::RegionsId(r)));
         let (key, pure) = self.each_key(r, &inner)?;
         let row_depth = self.mount_templates.scope_depth + 1;
         let item = code::binder_decl(row_depth, "i", "");

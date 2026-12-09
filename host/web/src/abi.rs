@@ -1220,6 +1220,18 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow().route_matches(len as usize))
         }
 
+        /// Whether `view` is the root route of a three-column split (LLP 1127 D1).
+        #[no_mangle]
+        pub extern "C" fn exact_stack_split_triple(view: u32) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().stack_split_triple(view))
+        }
+
+        /// Whether `view` is the middle column of a three-column split (LLP 1127 D1).
+        #[no_mangle]
+        pub extern "C" fn exact_stack_split_middle(view: u32) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().stack_split_middle(view))
+        }
+
         /// A request's outcome (LLP 1016 D2): `kind` 0 response / 1 network /
         /// 2 refused / 3 unsupported / 4 aborted / 5 storage / 6 captured
         /// surface / 7 restored surface; the input buffer holds

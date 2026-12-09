@@ -376,8 +376,9 @@ function toOpenRoutes(preparing = false, overrides = null, leaving = null) {
     const shown = routes.findIndex(r => read(r, "navigationKey") === key);
     const sheet = overPage(routes[shown]);
     const beneath = routes.findLastIndex((r, j) => j < shown && !overPage(r));
-    const split = read(e, "navigationSplit") === "split";
-    if (rIdx === shown || (sheet && rIdx >= beneath && rIdx < shown) || (split && rIdx < shown)) open.push(e);
+    const split = read(e, "navigationSplit");
+    const asksSplit = split === "split" || /^[1-9]\d{0,5}$/.test(split ?? "");
+    if (rIdx === shown || (sheet && rIdx >= beneath && rIdx < shown) || (asksSplit && rIdx < shown)) open.push(e);
   }
   return open;
 }

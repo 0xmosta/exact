@@ -240,10 +240,23 @@ fn arm_spans(plan: &Plan) -> Vec<(u32, u32)> {
 
 /// Paired three-column split sites, each stored once (LLP 1127 D1): roots by site with
 /// their stack loop, and middles with their loop, route and root route.
-pub(crate) type SplitMiddleSites = (
+pub type SplitMiddleSites = (
     Vec<(NodesId, RegionsId)>,
     HashMap<NodesId, (RegionsId, StrId, StrId)>,
 );
+
+/// Whether `plan` declares a router and a non-tab child route under a non-tab
+/// parentless root, the precondition for [`split_middle_sites`] (LLP 1127 D1).
+pub fn may_have_split_middle(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && plan.routes.iter().any(|r| {
+            r.parent.is_some_and(|p| {
+                let p = plan.route(p);
+                !r.tab && p.parent.is_none() && !p.tab
+            })
+        })
+}
+
 pub(crate) fn split_middle_sites(plan: &Plan, deps: &Deps) -> SplitMiddleSites {
     use exact_plan::{Opcode as O, Stdlib};
     use {std::iter::successors, Input::*, PropId::*};

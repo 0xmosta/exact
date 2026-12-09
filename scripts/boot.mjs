@@ -50,6 +50,7 @@ const MODULES = {
     'host/web/navigation/scroll.js',
     'host/web/navigation/selection.js',
     'host/web/navigation/sheet-stack.js',
+    'host/web/navigation/split.js',
     'host/web/navigation/split-motion.js',
     'host/web/navigation/store.js',
     'host/web/navigation/symbol.js',

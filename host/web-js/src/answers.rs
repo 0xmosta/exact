@@ -25,6 +25,8 @@ struct StatusSites {
 pub(super) struct Answers<'a> {
     plan: &'a Plan,
     dependencies: Option<SiteIndex>,
+    /// Three-column split root and middle sites (`exact_runner::instance::tabs::split_middle_sites`).
+    split_middles: Option<exact_runner::instance::tabs::SplitMiddleSites>,
     /// Whether a type or family token varies by an app axis (`rows.rs`).
     pub varying: bool,
     /// Whether the plan has modes on the web ([`crate::modes::active`]).
@@ -60,6 +62,7 @@ impl<'a> Answers<'a> {
         Answers {
             plan,
             dependencies: None,
+            split_middles: None,
             varying: plan.theme.iter().any(|r| {
                 r.slices.len > 0
                     && matches!(crate::measures::kind(r), Some(Kind::Type | Kind::Family))
@@ -85,6 +88,22 @@ impl<'a> Answers<'a> {
         self.dependencies
             .get_or_insert_with(|| SiteIndex::new(self.plan))
             .row_dependencies(RegionsId(region))
+    }
+
+    /// Paired three-column split sites, computed once per emission (LLP 1127 D1).
+    pub fn split_middles(&mut self) -> &exact_runner::instance::tabs::SplitMiddleSites {
+        let plan = self.plan;
+        if self.split_middles.is_none() {
+            let sites = if exact_runner::instance::tabs::may_have_split_middle(plan) {
+                self.dependencies
+                    .get_or_insert_with(|| SiteIndex::new(plan))
+                    .split_middle_sites(plan)
+            } else {
+                Default::default()
+            };
+            self.split_middles = Some(sites);
+        }
+        self.split_middles.as_ref().unwrap()
     }
 
     pub fn status_owner(&self, node: u32) -> bool {

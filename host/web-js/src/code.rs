@@ -93,6 +93,15 @@ impl Scope {
         }
     }
 
+    pub(crate) fn each_index(&self, region: exact_plan::RegionsId) -> Option<String> {
+        let f = self
+            .frames
+            .iter()
+            .rev()
+            .find(|f| f.region == Some(region))?;
+        Some(self.frame_binding(f.index.as_deref()?, f.depth))
+    }
+
     pub(crate) fn status_owner(&self, node: u32) -> String {
         match self.status_owners.get(&node) {
             Some((name, depth)) if self.capture && *depth > 0 => lexical_operand(name, *depth),
@@ -140,6 +149,8 @@ pub struct Frame {
     pub bound: Option<String>,
     /// Lexical scope depth declaring this frame's bindings (`templates.rs`), or 0 when local.
     pub depth: usize,
+    /// Enclosing `each` region, for matching stack loops (`navigation::split_marker`).
+    pub region: Option<exact_plan::RegionsId>,
 }
 
 /// A step from a resource's value toward a text it shows: a record's field, or every element of the list a `for` row
