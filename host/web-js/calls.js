@@ -131,7 +131,9 @@ export function tools(table) {
     // transition defers has already landed its writes and answers true.
     let landed;
     const run = Origin.as ? f => Origin.as(Origin.callCause(current.id), f) : f => Invocation.run(current.id, f);
-    try { landed = run(() => action()(...values)); } catch { landed = false; }
+    const prevHidden = Origin.dispatchingHidden;
+    Origin.dispatchingHidden = current.cold && current.hidden;
+    try { landed = run(() => action()(...values)); } catch { landed = false; } finally { Origin.dispatchingHidden = prevHidden; }
     if (landed === false) { end("failed", "uncertain", "refused-commit"); return; }
   };
   const complete = () => {
@@ -194,11 +196,16 @@ export function tools(table) {
 
   // ---- D4a's command rules hold for all work a call starts, even after the call ends (LLP 1133.023 D7a).
   Origin.callLive = id => !!current && current.id === id && !current.cancelled && (current.dispatched == null || clock.now < current.dispatched + BOUND);
+  Origin.callSkipped = (name, cause) => {
+    if (!SKIPPED.has(name)) return;
+    const c = cause && typeof cause === "object" ? cause : { id: Invocation.id, owner: Invocation.id };
+    if (current && (current.id === c.id || current.id === c.owner)) current.skipped.push(name);
+  };
   Origin.callRefuses = (name, cause) => {
     const c = cause && typeof cause === "object" ? cause : { call: cause === "tool" || !!Invocation.id, id: Invocation.id, owner: Invocation.id };
     if (!c.call || RUN.has(name)) return false;
     if (SKIPPED.has(name)) {
-      if (current && (current.id === c.id || current.id === c.owner)) current.skipped.push(name);
+      Origin.callSkipped(name, c);
       say(`${name}: skipped in a tool call`);
     } else say(`${name}: refused: in a tool call`);
     return true;
@@ -219,7 +226,7 @@ export function tools(table) {
     }
     let args = req.args ?? {};
     if (typeof args === "string") try { args = JSON.parse(args); } catch { args = null; }
-    const c = { id: ++ids, name: req.tool, args, door: req.door ?? "agent", digest: req.digest ?? null, cold: !!req.cold, arrived: clock.now,
+    const c = { id: ++ids, name: req.tool, args, door: req.door ?? "agent", digest: req.digest ?? null, cold: !!req.cold, hidden: !!req.hidden, arrived: clock.now,
       dispatched: null, skipped: [], cancelled: false, done };
     say(`tool:system:${c.door} ${c.name}: arrived`);
     waiting.push(c);

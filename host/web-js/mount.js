@@ -44,7 +44,7 @@ import {
   startLate,
   Origin,
 } from './rt.js';
-import { clock, agentMode } from './clock.js';
+import { clock, agentMode, agentColdCall } from './clock.js';
 import { at, mark, passed, isBoundary, Mismatch } from './tree.js';
 import { Leave, exiting } from './pieces.js';
 import { Resources } from './resources.js';
@@ -1007,7 +1007,7 @@ export function mount(f, after, defer) {
   // rendered at another location or without its named answers.
   if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
-  const bootCause = Origin.current ?? Origin.cause();
+  const bootCause = Origin.current ?? (agentColdCall() ? Origin.modelTool() : Origin.cause());
   // End the view if its commit is refused after `scope` returns (the list check below, settlement, or its tree
   // update), before rollback settles and flushes; a throw inside `f` ends its scope in `scope`.
   const buildView = () => {

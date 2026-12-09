@@ -407,7 +407,16 @@ package final class Runtime {
     package func setLaunchModes(flatNodes: Bool, markInputs: Bool = false) {
         let mask: UInt32 = (flatNodes ? 1 : 0) | (markInputs ? 4 : 0)
         Owner.shared.syncOrLater {
-            let bits = mask | (self.launchModes & 8)
+            let bits = mask | (self.launchModes & (8 | 16 | 32))
+            self.launchModes = bits
+            _ = exact_launch_modes(self.rt, bits)
+        }
+    }
+    /// Marks the next cold background boot for a tool call (16), control press (32), or none (0) (LLP 1133.023 D7a).
+    package func setColdEntry(_ coldBits: UInt32) {
+        let masked = coldBits & (16 | 32)
+        Owner.shared.syncOrLater {
+            let bits = (self.launchModes & ~(16 | 32)) | masked
             self.launchModes = bits
             _ = exact_launch_modes(self.rt, bits)
         }

@@ -15,6 +15,7 @@ use std::os::unix::fs::symlink as symlink_dir;
 use std::os::windows::fs::symlink_dir;
 use std::path::{Path, PathBuf};
 
+mod hidden;
 mod input;
 mod pointer;
 

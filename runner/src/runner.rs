@@ -1075,8 +1075,8 @@ impl<D: DataSource> Runner<D> {
             activities: activities::Activities::default(),
             extensions: module_seam::ModuleState(seams.modules.state()),
             listed,
-            // Boot is the app's (LLP 1133.023 D7a), until `booted` below.
-            origins: provenance::Origins::booting(),
+            // Boot is the app's, or the cold background entry that started it (LLP 1133.023 D7a).
+            origins: provenance::Origins::booting_for(crate::time::launch_cold_entry()),
             processes: Default::default(),
             wakes: Default::default(),
             calls: Default::default(),

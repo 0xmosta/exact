@@ -40,6 +40,8 @@ function agentLaunchURL() {
 /** Whether the agent drives this page (or a render does): the clock is then the driver's. The admission is asked
  * here too, so a release build's is a constant and its entry keeps no `agentLaunchURL`. */
 export const agentMode = () => !!globalThis.__exactRender || (AGENT_ADMITTED && !!agentLaunchURL());
+/** Whether the agent launched this page for a cold tool call (LLP 1133.023 D7a). */
+export const agentColdCall = () => !globalThis.__exactRender && AGENT_ADMITTED && agentLaunchURL()?.searchParams.get('coldCall') === '1';
 /** The launch seed under a loopback agent drive, or -1 (LLP 1069.005 D2b). */
 export function agentSeed() {
   if (globalThis.__exactRender) return -1;
@@ -416,10 +418,16 @@ const NO_CAUSE = mkCause('device', 0, false, { none: true });
 const MODEL_TOOL = mkCause('tool', 0, false);
 const defaultNow = () => (Origin.current ?? PERSON).origin;
 const isLive = id => !!id && (!!Origin.callLive?.(id) || !!Origin.wakeLive?.(id));
+const showsWindow = (name, args) =>
+  name === 'focus' || name === 'reload'
+    ? !args?.length || args[0] == null
+    : name === 'panel' || name === 'relaunch' || name === 'openDevTools';
+const hiddenShowReason = c => (Origin.has(c, 'tool') ? 'tool call' : c.backgroundAction ? 'background action' : null);
 export const Origin = {
   least: (a, b) => ((ORIGIN_RANK[b] ?? 0) < (ORIGIN_RANK[a] ?? 0) ? b : a),
   current: null,
   input: false,
+  dispatchingHidden: false,
   toolCauses: new Set(),
   now: defaultNow,
   person: (input = false) => (input ? PERSON_INPUT : PERSON),
@@ -469,10 +477,12 @@ export const Origin = {
       none: false,
     });
   },
-  pageShown: () =>
-    (clock.agent
-      ? (globalThis.exact?.page?.read?.()['visibility-state'] ?? globalThis.document?.visibilityState)
-      : globalThis.document?.visibilityState) !== 'hidden',
+  pageShown: () => {
+    const state = clock.agent
+      ? (globalThis.exact?.page?.read?.()['visibility-state'] ?? (agentColdCall() ? 'hidden' : globalThis.document?.visibilityState))
+      : globalThis.document?.visibilityState;
+    return state !== 'hidden';
+  },
   cause() {
     if (Origin.now !== defaultNow) return Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input);
     if (Origin.current) return Origin.current;
@@ -524,6 +534,14 @@ export const Origin = {
   },
   refused(name, from, args) {
     const c = Origin.from(from);
+    if ((!Origin.pageShown() || Origin.dispatchingHidden) && showsWindow(name, args)) {
+      const reason = hiddenShowReason(c);
+      if (reason) {
+        if (c.call) Origin.callSkipped?.(name, c);
+        say(`${name}: refused: hidden page (${reason})`);
+        return true;
+      }
+    }
     if (c.call && Origin.callRefuses?.(name, c)) return true;
     if ((Origin.has(c, 'wake') || Origin.has(c, 'action')) && Origin.wakeRefuses?.(name, c, args)) return true;
     return false;

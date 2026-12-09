@@ -54,6 +54,7 @@ export function agentPage(address, { facts, storage, env }) {
   if (env?.EXACT_AUTH_FIXTURE) set.push(['authFixture', env.EXACT_AUTH_FIXTURE]);
   if (storage !== undefined) set.push(['storage', storage]);
   if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') set.push(['hatches', 'off']);
+  if (env?.EXACT_AGENT_COLD_CALL === '1') set.push(['coldCall', '1']);
   address.search = editQuery(address.search, set.map(([key]) => key), set);
   address.href = withFaults(address.href, facts.failFetch); return address;
 }

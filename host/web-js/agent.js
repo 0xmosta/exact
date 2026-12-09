@@ -825,7 +825,7 @@ export function install(exact, { passive = false } = {}) {
       case 'call': return exact.calls ? exact.calls.call(req) : { error: 'call: this app declares no tool' };
       case 'called': return exact.calls ? exact.calls.called(req.id) : { error: 'called: this app declares no tool' };
       case 'cancel': return exact.calls ? exact.calls.cancel(req.id) : { error: 'cancel: this app declares no tool' };
-      case 'launchEntry': if (req.launch === 'call' && exact.calls) { const [, tool, args] = String(req.entry ?? '').trim().match(/^(\S+)\s*(.*)$/s) ?? []; return { ...exact.calls.call({ tool, args: args || '{}', door: req.door ?? 'agent', cold: true }), cold: true }; }
+      case 'launchEntry': if (req.launch === 'call' && exact.calls) { const [, tool, args] = String(req.entry ?? '').trim().match(/^(\S+)\s*(.*)$/s) ?? []; return { ...exact.calls.call({ tool, args: args || '{}', door: req.door ?? 'agent', cold: true, hidden: true }), cold: true }; }
         return exact.extensions?.launch ? exact.extensions.launch(req) : { error: `--${req.launch}: this app reads no module` }; // LLP 1133.004 §7
       case 'keyboard': {
         if (req.await != null) return { error: 'await keyboard: web has no keyboard resting samples; use `keyboard height <points>` to drive keyboard geometry changes' };

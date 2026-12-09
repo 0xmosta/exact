@@ -1207,6 +1207,7 @@ public final class ExactTracks {
         var changed = false
         for (key, old) in bindings where old.fact != next[key.tag]?[key.id]?[key.prop] {
             old.cause.revoke()
+            slots[key]?.presentation?.show(nil)
             bindings[key] = nil
             changed = true
         }
@@ -1266,6 +1267,7 @@ public final class ExactTracks {
         bindings.removeAll()
         for slot in slots.values { slot.retire()?.cancel() }
         slots.removeAll()
+        entries.removeAll()
     }
 
     /// The first matching presentation subscribes. Replacing it only changes where the node draws its reader.
@@ -1314,18 +1316,23 @@ public final class ExactTracks {
     }
 
     public init() {}
-    public func add(_ entry: ExactTrackEntry) { entries[entry.id] = entry }
+    public func add(_ entry: ExactTrackEntry) {
+        guard !ended else { return }
+        entries[entry.id] = entry
+    }
     public func lookup(_ id: String) -> ExactTrackEntry? { entries[id] }
     public func remove(_ id: String) { entries[id] = nil }
     public var all: [ExactTrackEntry] { Array(entries.values) }
     /// `consumer` joins track `id`, through its owner.
     public func subscribe(_ id: String, _ consumer: ExactTrackConsumer, start: Bool, origin: String = "app") throws -> ExactSubscription {
+        guard !ended else { throw ExactTrackError("NotFoundError") }
         applyBindings()
         guard let entry = entries[id], let owner = entry.owner else { throw ExactTrackError("NotFoundError") }
         return try owner.subscribe(id, consumer, start: start, cause: ExactTrackCause(origin))
     }
     /// `observer` watches track `id`, through its owner, taking no lease.
     public func observe(_ id: String, _ observer: ExactTrackConsumer) throws -> ExactSubscription {
+        guard !ended else { throw ExactTrackError("NotFoundError") }
         applyBindings()
         guard let entry = entries[id], let owner = entry.owner else { throw ExactTrackError("NotFoundError") }
         return try owner.observe(id, observer)

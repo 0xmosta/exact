@@ -107,6 +107,7 @@ impl<D: DataSource> Bridge<D> {
                 }
             }
         }
+        self.launch_facts.cold_entry = None;
         self.replace_host(host, batch)
     }
 
@@ -411,6 +412,7 @@ impl<D: DataSource> Bridge<D> {
                     self.launch_facts.claims = None;
                 }
                 let batch = self.replace_host(host, batch);
+                self.launch_facts.cold_entry = None;
                 self.launch_layout.clear_geometry();
                 self.parked.clear();
                 Ok(batch)

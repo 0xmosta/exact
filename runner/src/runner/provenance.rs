@@ -169,10 +169,12 @@ impl Causes {
 }
 
 impl Origins {
-    /// A booting runner's: boot is the app's.
-    pub(in crate::runner) fn booting() -> Origins {
+    /// A booting runner's: the app's, or the cold background entry that
+    /// started the session before the entry itself is delivered (LLP 1133.023
+    /// D7a).
+    pub(in crate::runner) fn booting_for(cold: Option<crate::time::ColdEntry>) -> Origins {
         Origins {
-            current: Some(Cause::boot()),
+            current: Some(cold.map_or_else(Cause::boot, Cause::cold_boot)),
             booting: true,
             ..Default::default()
         }
@@ -294,6 +296,20 @@ impl Cause {
         Cause {
             independent: true,
             ..Cause::person()
+        }
+    }
+
+    /// A cold background boot for a tool call or control press before the call
+    /// itself is delivered (LLP 1133.023 D7a): keeps boot lineage, holds no
+    /// invocation grants, and refuses window-showing commands while hidden.
+    pub(in crate::runner) const fn cold_boot(entry: crate::time::ColdEntry) -> Cause {
+        let base = match entry {
+            crate::time::ColdEntry::ToolCall => Cause::model_tool(),
+            crate::time::ColdEntry::BackgroundAction => Cause::background_action(0),
+        };
+        Cause {
+            independent: true,
+            ..base
         }
     }
 

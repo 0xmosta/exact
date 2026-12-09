@@ -974,7 +974,10 @@ impl<D: DataSource> Runner<D> {
                 continue;
             };
             let open = &self.extensions.declared.registrations[at];
-            installed |= open.installed == Some(true);
+            if open.installed == Some(false) {
+                continue;
+            }
+            installed = true;
             press |= tap["event"] == event;
             heard = Some(heard.map_or(open.cause, |h| self.join_causes(h, open.cause)));
         }

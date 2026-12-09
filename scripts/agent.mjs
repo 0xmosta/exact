@@ -575,6 +575,7 @@ export async function main(argv, injected = {}) {
           ...(flags.display !== undefined ? { EXACT_AGENT_DISPLAY: flags.display } : {}),
           ...(fresh ? { EXACT_AGENT_STORAGE_FRESH: '1' } : {}),
           ...(flags.login ? { EXACT_LOGIN_LAUNCH: flags.login } : {}),
+          ...(flags.launchEntries?.some(e => e.launch === 'call') ? { EXACT_AGENT_COLD_CALL: '1' } : {}),
         },
         plan: flags.plan,
         ...(flags.noCache ? { noCache: true } : {}),
