@@ -359,6 +359,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// under the pointer.
     static var hitInert: [ObjectIdentifier: Bool]?
     static var hitDepth = 0
+    /// Runs `body` with the ancestor walk's answers kept, as a hit test keeps them, for a pass over
+    /// many nodes that changes nothing that decides whether one is inert.
+    static func askingInertOnce<T>(_ body: () -> T) -> T {
+        let outermost = hitInert == nil
+        if outermost { hitInert = [:] }
+        defer { if outermost { hitInert = nil } }
+        return body()
+    }
     /// `aria-hidden` on this node or an ancestor: off the accessibility tree.
     var accessibilityHiddenByProp: Bool {
         sequence(first: self as NSView, next: { self.presenter?.authoredSuperview(of: $0) ?? $0.superview }).contains { ($0 as? NodeView)?.props["accessibilityElementsHidden"] == "true" }

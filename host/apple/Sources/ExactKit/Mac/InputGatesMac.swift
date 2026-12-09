@@ -86,10 +86,10 @@ package final class InputGates {
     /// from (`Presenter.tabStart`). `aria-hidden` takes a node out of the
     /// accessibility tree only, and the focus stays, as in Chrome.
     func refresh(_ nodes: [NodeView]) {
-        // Nothing below changes what makes a node inert: the ancestors' answers are asked once, as a hit test asks them.
-        let outermost = NodeView.hitInert == nil
-        if outermost { NodeView.hitInert = [:] }
-        defer { if outermost { NodeView.hitInert = nil } }
+        // Nothing below changes what makes a node inert.
+        NodeView.askingInertOnce { refreshEach(nodes) }
+    }
+    private func refreshEach(_ nodes: [NodeView]) {
         for node in nodes {
             let inert = node.inert
             if node.setCursorInert(inert) { presenter.noteCursorRects(node) }
