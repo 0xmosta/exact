@@ -150,6 +150,7 @@ package final class NativeButtonIOS: UIButton {
         didSet { refreshActiveState() }
     }
     package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        owner?.presenter?.focusByKeyboard = false
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
@@ -400,6 +401,7 @@ extension NodeView {
     /// the window point a touch lifted at (none from a key or VoiceOver).
     func activateNative(at lifted: CGPoint? = nil, input: PressInput? = nil) {
         guard let presenter, !disabled, !inert else { return }
+        if lifted != nil { presenter.focusByKeyboard = false }
         // A button with its own press takes the action UIKit sent for its touch-up, which tolerates a lift a little past
         // its bounds, so it is tested at its centre; the lift point tests an ancestor
         let centre = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)

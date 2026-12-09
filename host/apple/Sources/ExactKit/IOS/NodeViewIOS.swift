@@ -535,18 +535,19 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     @objc func focusNextNode() { presenter?.moveFocus(backward: false) }
     @objc func focusPreviousNode() { presenter?.moveFocus(backward: true) }
-    /// The keyboard moved the focus here (Tab, an arrow in a radio group), or a focus it
-    /// moved comes back (`MenuFocus`, `CarriedFocus`): its ring, unless a `focus` handler
-    /// has already sent the focus on (`Presenter.focusElement`).
-    func keyboardFocused() { if isFirstResponder { showFocusRing(true) } }
+    /// The keyboard moved the focus here (Tab, an arrow in a radio group, or an action's
+    /// `focus()` while a hardware keyboard drives), or a focus it moved comes back (`MenuFocus`,
+    /// `CarriedFocus`, `GlassGroups.moving`, a closed dialog sheet): its ring, unless a `focus`
+    /// handler has already sent the focus on (`Presenter.focusElement`).
+    package func keyboardFocused() { if isFirstResponder { showFocusRing(true) } }
     /// The ring a keyboard-focused control shows, as the web's `:focus-visible`
-    /// and AppKit's focus ring do: drawn when Tab moved the focus here, never
+    /// and AppKit's focus ring do: drawn when the keyboard drives focus, never
     /// for a touch; feeds `:focus-visible` looks and `updateFocusRing()` (`NativeFieldsIOS.swift`).
     func showFocusRing(_ shown: Bool) {
-        focusVisible = shown
-        lookState(focus: shown)
-        updateFocusRing()
+        if focusVisible != shown { focusVisible = shown } else { updateFocusRing() }
     }
+    override var hasKeyboardFocusRing: Bool { focusVisible }
+    override func restoreKeyboardFocusRing() { keyboardFocused() }
     package override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         #if os(tvOS)
         if remoteSelect(presses, down: true) { return }
@@ -1207,7 +1208,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if textArea != nil { styleTextArea() }
         if field != nil { applyFieldStyle() }
         if focusRing != nil || focusVisible || pressPaint.focusShown || holds("focus-visible"),
-           old["appearance"] != s["appearance"] || old["outline_style"] != s["outline_style"] || old["outline_width"] != s["outline_width"] || old["outline_color"] != s["outline_color"] || old["outline_offset"] != s["outline_offset"] || old["text_color"] != s["text_color"] {
+           old["appearance"] != s["appearance"] || old["outline_style"] != s["outline_style"] || old["outline_width"] != s["outline_width"] || old["outline_color"] != s["outline_color"] || old["outline_offset"] != s["outline_offset"] || old["text_color"] != s["text_color"]
+           || old["accent_color"] != s["accent_color"] || old["tint_adjustment"] != s["tint_adjustment"]
+           || BorderPaint.cornersChanged(from: old, to: s) {
             updateFocusRing() // LLP 1104 D6, LLP 1121 D8
         }
         if s["transform_origin"] != origin || s["transform_box"] != old["transform_box"] || s["transform"] != old["transform"] { applyTransform() }

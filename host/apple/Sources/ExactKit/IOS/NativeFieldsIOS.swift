@@ -2,6 +2,11 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
+extension UIView {
+    @objc var hasKeyboardFocusRing: Bool { false }
+    @objc func restoreKeyboardFocusRing() {}
+}
+
 extension NodeView {
     /// CSS `outline-style: none` (LLP 1104 D6): Exact's ring stays off a
     /// focused button, pressable or `tabindex` box, whose author draws the

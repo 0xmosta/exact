@@ -666,9 +666,10 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         package var frame: CGRect
         var usedBlock: CGSize?
         @NodeRef var source: NodeView? = nil
-        /// What held the keyboard's focus when it opened, and its node incarnation.
+        /// What held the keyboard's focus when it opened, its node incarnation, and whether its ring showed.
         weak var previous: UIView?
         @NodeRef var previousNode: NodeView? = nil
+        let previousRinged: Bool
         @NodeRef var focused: NodeView? = nil
         let controller: DialogSheetController
         /// What UIKit presents: a sheet's navigation controller, else the controller.
@@ -691,8 +692,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         /// The dismissal of a sheet closed while UIKit was still presenting
         /// it, which UIKit would drop: run when the presentation ends.
         var afterPresenting: (() -> Void)?
-        package init(_ dialog: NodeView, source: NodeView?, previous: UIView?, previousNode: NodeView?, controller: DialogSheetController) {
-            self.dialog = dialog; self.source = source; self.previous = previous; self.previousNode = previousNode; self.controller = controller
+        package init(_ dialog: NodeView, source: NodeView?, previous: UIView?, previousNode: NodeView?, previousRinged: Bool = false, controller: DialogSheetController) {
+            self.dialog = dialog; self.source = source; self.previous = previous; self.previousNode = previousNode; self.previousRinged = previousRinged; self.controller = controller
             presented = controller
             incarnation = dialog.incarnation
             parent = dialog.superview
@@ -858,8 +859,9 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         // editing on the page ends its editing, and takes it back at the close.
         let previousNode: NodeView? = old == nil ? presenter.focusedNode : old?.previousNode
         let previous: UIView? = old == nil ? previousNode.map { $0.textArea ?? $0.field ?? $0 } : (previousNode != nil ? old?.previous : nil)
+        let previousRinged = old == nil ? previousNode?.focusVisible == true : old?.previousRinged == true
         let controller = DialogSheetController(host: self, topLayer: DialogShape.paintsOwnSurface(dialog))
-        let entry = Entry(dialog, source: sourceRef.wrappedValue, previous: previous, previousNode: previousNode, controller: controller)
+        let entry = Entry(dialog, source: sourceRef.wrappedValue, previous: previous, previousNode: previousNode, previousRinged: previousRinged, controller: controller)
         let under: UIView = top?.viewIfLoaded ?? presenter.modals.coordinateView ?? presenter.session?.view ?? presenter.viewport
         entry.under = under
         entry.underHidden = under.accessibilityElementsHidden
@@ -1037,7 +1039,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         guard let presenter else { return }
         // Unless the closing action sent the keyboard somewhere itself.
         if restoreFocus, let node = entry.previousNode, live(node), let previous = entry.previous, previous.window != nil, presenter.focusedNode == nil {
-            previous.becomeFirstResponder()
+            if previous.becomeFirstResponder(), entry.previousRinged { node.keyboardFocused() }
         }
         presenter.syncAccessibility()
         // VoiceOver goes back to what opened it, as a closed dialog's focus does.

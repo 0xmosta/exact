@@ -24,6 +24,7 @@ extension Presenter {
             WakeLockLink.hold?(self, false) // the new host's first batch says it again
             rootTabs = [:] // the new host's first batch says them again
             releaseOrientationLock()
+            focusByKeyboard = false
             focusEvents.reset(); TipLink.installed?.withdraw(owner: self)
             // Every hatched node ends first, its view and platform object there.
             elements.reset(); deferredPresses.reset()

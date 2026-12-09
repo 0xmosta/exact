@@ -112,13 +112,15 @@ final class GlassGroups {
         }
         let held = root.window == nil ? nil : focused(root)
         let range = (held as? UITextInput)?.selectedTextRange
+        let ringed = held?.hasKeyboardFocusRing == true
         // The authored parent stays: a press held in a moved child goes on
         // (`NodeView.didMoveToSuperview`, `pressResponder`).
         NodeView.containerMoves += 1
         move()
         NodeView.containerMoves -= 1
-        if let held, !held.isFirstResponder, held.window != nil, held.becomeFirstResponder(), let range {
-            (held as? UITextInput)?.selectedTextRange = range
+        if let held, !held.isFirstResponder, held.window != nil, held.becomeFirstResponder() {
+            if ringed { held.restoreKeyboardFocusRing() }
+            if let range { (held as? UITextInput)?.selectedTextRange = range }
         }
         #else
         guard let window = root.window else { return move() }

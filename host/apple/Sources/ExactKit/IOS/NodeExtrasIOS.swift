@@ -638,7 +638,15 @@ extension NodeView {
         }
     }
     var focusRing: CAShapeLayer? { get { extras?.focusRing } set { if newValue != nil || extras != nil { more.focusRing = newValue } } }
-    var focusVisible: Bool { get { extras?.focusVisible ?? false } set { if newValue || extras != nil { more.focusVisible = newValue } } }
+    package var focusVisible: Bool {
+        get { extras?.focusVisible ?? false }
+        set {
+            guard newValue != focusVisible else { return }
+            if newValue || extras != nil { more.focusVisible = newValue }
+            lookState(focus: newValue)
+            updateFocusRing()
+        }
+    }
     var scrollEventQueued: Bool { get { extras?.scrollEventQueued ?? false } set { if newValue || extras != nil { more.scrollEventQueued = newValue } } }
     var lastScrollEvent: [Double] { get { extras?.lastScrollEvent ?? [] } set { if !newValue.isEmpty || extras != nil { more.lastScrollEvent = newValue } } }
     var dispatchingScrollEvent: Bool { get { extras?.dispatchingScrollEvent ?? false } set { if newValue || extras != nil { more.dispatchingScrollEvent = newValue } } }

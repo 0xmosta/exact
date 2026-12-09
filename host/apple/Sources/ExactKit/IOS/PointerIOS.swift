@@ -32,6 +32,7 @@ extension UITouch {
 extension Presenter {
     /// `at`: touch point in window; `input`: touch or agent press input, nil for eventless presses.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, input: PressInput? = nil, bubbled: Bool = false) {
+        if at != nil { focusByKeyboard = false }
         fieldSelections.flush(); navigation.finishBootOwner()
         let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
         defer { finishActivation?() }
@@ -196,6 +197,8 @@ final class PointerRecognizer: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
+        node?.presenter?.focusByKeyboard = false
+        relay?.presenter?.focusByKeyboard = false
         // Held touches that ended unseen go first.
         releaseEnded()
         let initialHits: [ObjectIdentifier: HeldNode] = touches.count > 1 ? Dictionary(uniqueKeysWithValues: touches.compactMap { t in
@@ -851,6 +854,7 @@ extension NodeView {
     // bubbles. A pan cancels it (the scroll view's `canCancelContentTouches`):
     // scroll always wins.
     package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        presenter?.focusByKeyboard = false
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
