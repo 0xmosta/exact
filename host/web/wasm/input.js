@@ -1,5 +1,5 @@
 import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType, moveDialogExitLast } from "../navigation.js";
 import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce, pasteFiles } from '../load-once.js';
@@ -565,13 +565,13 @@ export function attach(el, id, handlers) {
       "dragover",
       "dragleave"
     ].includes(kind)) {
-      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.menu` alone unless queued behind an existing hold (LLP 1021 §5.1)
+      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.prevented` alone unless queued behind an existing hold (LLP 1021 §5.1)
       const fire = (n, line, e) => {
         const outer = host.keyEvent;
         host.keyEvent = n === 10 ? null : e;
         try {
           const { batch, queued } = sendBatch(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
-          if (n === 10 && (queued || batch.menu !== "open")) e.preventDefault();
+          if (n === 10 && (queued || batch.prevented !== false)) e.preventDefault();
         } finally {
           host.keyEvent = outer;
         }
@@ -707,6 +707,38 @@ export function attach(el, id, handlers) {
         }
       });
       el.addEventListener(kind, (e) => focusPath(e, kind));
+    } else if (kind === "cancel" && el.localName === "dialog") {
+      // The dialog's own `cancel` runs its action inside the browser's dispatch, and the action's `preventDefault()`
+      // cancels it, which keeps the dialog open while the event is cancelable (LLP 1021 §4). The work due by then runs
+      // first, here, each batch applied where the runner yields for one (a `change()` task), so the runner need not
+      // hold the action past this dispatch; all of it runs under no event, so none of it prevents this event or a later
+      // one. A descendant's (a file input's) bubbles here and refuses nothing.
+      on(kind, (e) => {
+        const outer = host.keyEvent;
+        let at = now();
+        host.keyEvent = null;
+        try {
+          for (let yields = 0; ;) {
+            const before = at, { batch } = sendBatch(host.wasm.exact_advance(at, 0));
+            if (typeof batch.clock === "number" && batch.clock > at) at = batch.clock;
+            if (batch.error) break;
+            const due = typeof batch.timers === "number" && batch.timers <= at;
+            if (!batch.needsApply && !(due && at > before)) break;
+            // The runner's own bound on the work one advance runs (`TIMER_FIRE_LIMIT`)
+            if (++yields === 4096) {
+              log("a dialog's cancel: the work due before it yielded 4096 times, so its action waits behind the rest and cannot keep the dialog open");
+              break;
+            }
+          }
+          if (!el.isConnected || views.get(id) !== el || retiredViews.has(el)) return;
+          sendBatch(host.wasm.exact_dispatch(id, 27, 0, at), (b) => {
+            if (e.target === el && b.prevented === true) e.preventDefault();
+          });
+        } finally {
+          host.keyEvent = outer;
+        }
+      });
+      moveDialogExitLast(el);
     } else if (kind === "close") {
       on(kind, () => send(host.wasm.exact_dispatch(id, 49, 0, now())));
     } else if (kind === "scrollend") {

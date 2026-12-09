@@ -99,6 +99,11 @@ pub mod event {
     pub const DISMISSED: i32 = 8;
     /// The shell could not make the window.
     pub const REFUSED: i32 = 9;
+    /// A press on the backdrop outside an alert's window, which the shell
+    /// sends whatever flags it was told: a close request while the
+    /// dialog's `closedby` is `any`, which its `cancel` may refuse, so the
+    /// shell leaves its window open.
+    pub const OUTSIDE: i32 = 10;
     /// Enter, on a hardware keyboard.
     pub const ENTER: i32 = 16;
     /// Tab, and Shift+Tab.
@@ -721,13 +726,24 @@ impl<D: DataSource> Presenter<D> {
 
     /// HTML's cancel is sent only for a person's close request, before close.
     pub(super) fn dialog_close_prevented(&mut self, id: ViewId, now: f64) -> bool {
+        let at = self.drain_due_for_cancel(now);
+        if self.host.kernel().node(id).is_none() || self.host.runner().is_poisoned() {
+            return false;
+        }
+        let sync = self.host.acts.sync_dispatch > 0;
         let from = self.commands.len();
-        let error = self.host.dispatch_at(id, Event::Cancel, now);
+        let error = self.host.dispatch_at(id, Event::Cancel, at);
+        let arrival = self.host.runner().take_arrival_prevented();
         if let Some(error) = error.or(self.after_commit()) {
             self.host.log(error);
         }
         self.commands.retain(|c| c.name != "stopPropagation");
-        self.prevented_since(from)
+        let prevented = self.prevented_since(from);
+        if sync {
+            prevented
+        } else {
+            arrival.unwrap_or(false)
+        }
     }
 
     /// A person chose row `index`: the surface closes, then the row's

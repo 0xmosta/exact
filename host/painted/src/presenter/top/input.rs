@@ -76,6 +76,11 @@ impl<D: DataSource> Presenter<D> {
                     }
                 }
             }
+            event::OUTSIDE => {
+                if self.surface_outside() {
+                    self.dismiss_shape_surface(now_ms);
+                }
+            }
             event::REFUSED => {
                 self.host.log(format!(
                     "the top layer's surface {serial} was refused: the shell could not make its window"

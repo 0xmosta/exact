@@ -277,6 +277,35 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// Drain overdue work up to `now_ms` before a dialog's `cancel` action, even under
+    /// `defer_recovery`, advancing the cutoff as a live clock moves so `Event::Cancel` runs
+    /// directly rather than being held behind a due `change()` task.
+    pub(super) fn drain_due_for_cancel(&mut self, now_ms: f64) -> f64 {
+        let mut cutoff = now_ms.max(self.host.now());
+        if !cutoff.is_finite() {
+            return cutoff;
+        }
+        let done = self.step_budgeted(|p| {
+            let before = cutoff;
+            if !p.host.runner().timer_due_ms().is_some_and(|d| d <= cutoff) {
+                return Some(());
+            }
+            let (error, yielded) = p.not_the_persons(|p| p.advance_yielding(cutoff));
+            let failed = error.is_some();
+            if let Some(error) = error {
+                p.host.log(error);
+            }
+            cutoff = cutoff.max(p.host.now());
+            let more = yielded
+                || (cutoff > before && p.host.runner().timer_due_ms().is_some_and(|d| d <= cutoff));
+            (!more || failed || p.host.runner().is_poisoned()).then_some(())
+        });
+        if done.is_none() {
+            self.host.log(Self::fire_limit_error());
+        }
+        cutoff
+    }
+
     /// A key's target is the focus left by the preceding input and any due timers.
     pub(super) fn advance_before_key(&mut self, now_ms: f64) {
         if !self.focus_blocked()

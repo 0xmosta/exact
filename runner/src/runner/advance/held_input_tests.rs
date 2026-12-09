@@ -471,3 +471,71 @@ fn a_live_clock_hidden_wake_parks_a_zero_delay_answer_timer_until_it_ends() {
         "the parked answer timer must release once the hidden wake ends"
     );
 }
+
+/// An arriving dialog `cancel` tells the host whether its own dispatch called
+/// `preventDefault()`, which keeps the dialog open (LLP 1021 §4). Due work's
+/// `preventDefault()` is not the cancel's, and a `cancel` held behind a due
+/// `change()` task answers nothing, neither then nor when it later runs.
+#[test]
+fn an_arriving_cancel_tells_whether_its_own_dispatch_prevented() {
+    const SOURCE: &str = r#"component App
+  state refuse = true
+  state timed = 0
+  state armed = 0
+  state log = ""
+  action asked
+    log = `${log}cancel;`
+    if refuse
+      preventDefault()
+  action allow
+    refuse = false
+  action time
+    timed = timed + 1
+  action sneak
+    log = `${log}sneak;`
+    preventDefault()
+  action arm
+    armed = armed + 1
+  action changed
+    log = `${log}changed;`
+  task late when timed > 0 key=timed
+    after(5, sneak)
+  task watch when armed > 0 key=armed
+    change(changed)
+  view
+    dialog testId="d" cancel=asked
+      text "Draft"
+"#;
+    let plan = contract::compile(SOURCE).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Undrained,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let dialog = {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id("d")[0]).unwrap().id
+    };
+    assert!(r.dispatch_at(dialog, Event::Cancel, 10.).error.is_none());
+    assert_eq!(r.take_arrival_prevented(), Some(true));
+    assert_eq!(r.take_arrival_prevented(), None, "told once");
+    r.act("allow", vec![]).unwrap();
+    r.dispatch_at(dialog, Event::Cancel, 20.);
+    assert_eq!(r.take_arrival_prevented(), Some(false));
+    r.act("time", vec![]).unwrap();
+    r.dispatch_at(dialog, Event::Cancel, 30.);
+    assert_eq!(r.take_arrival_prevented(), Some(false), "the timer's own");
+    r.act("arm", vec![]).unwrap();
+    assert!(r.dispatch_at(dialog, Event::Cancel, 40.).needs_apply);
+    assert_eq!(r.take_arrival_prevented(), None, "held");
+    assert!(!r.advance_timed(40.).needs_apply);
+    assert_eq!(r.take_arrival_prevented(), None, "run late");
+    let log = r.slot("log").and_then(|v| v.as_str().map(str::to_owned));
+    assert_eq!(
+        log.as_deref(),
+        Some("cancel;cancel;sneak;cancel;changed;cancel;")
+    );
+}

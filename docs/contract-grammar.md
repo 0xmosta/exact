@@ -3007,14 +3007,14 @@ resetting the session does not fire `close`.
 
 A dialog's `cancel=action` runs on a user close request (Escape, Back, or a
 backdrop press under `closedby="any"`); `close(id)` and `command="close"` fire no
-`cancel`. On the web's JS target, `cancel` runs before dismissal, and calling
-`preventDefault()` synchronously inside `cancel` (or an action it calls) cancels
-the browser's `cancel` event and keeps the dialog open when that event is
-cancelable. Support on other hosts is stated as each is finished: Linux and
-Windows already honour `preventDefault()` on authored modals when no earlier work
-is due, whereas macOS, iOS, tvOS, Android, Terminal and the web's wasm target do
-not keep the dialog open (UIKit alerts and action sheets on iOS and tvOS already
-dismiss before queuing `cancel`). Under HTML's
+`cancel`. On the web, Linux, Windows and Android, `cancel` runs before
+dismissal, and calling `preventDefault()` synchronously inside `cancel` (or an
+action it calls) keeps the dialog open; on the web it cancels the browser's
+`cancel` event, which keeps the dialog open when that event is cancelable. A
+`cancel` action that calls `close(id)` closes the dialog once, with one `close`.
+macOS, iOS, tvOS and Terminal do not keep the dialog open yet (UIKit alerts and
+action sheets on iOS and tvOS already dismiss before queuing `cancel`). Under
+HTML's
 [close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure),
 a refusal consumes the window's history-action activation and Escape grants none,
 so a second Escape with no click or typed input between fires a noncancelable

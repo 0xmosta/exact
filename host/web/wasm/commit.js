@@ -1492,7 +1492,7 @@ export function settleGeometry(mode = 0) {
   } finally { settling = false; }
 }
 export const send = (len) => sendBatch(len).timers;
-export function sendBatch(len) {
+export function sendBatch(len, before) {
   host.sending++;
-  try { return applyBatch(JSON.parse(readOut(len))); } finally { host.sending--; }
+  try { const b = JSON.parse(readOut(len)); before?.(b); return applyBatch(b); } finally { host.sending--; }
 }

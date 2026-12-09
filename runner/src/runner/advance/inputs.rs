@@ -56,10 +56,11 @@ impl<D: DataSource> Runner<D> {
         self.hold_input(Input::Navigation(input), now_ms)
     }
 
-    /// Whether the last arriving `contextmenu` dispatch prevented its default (`None` if it was
-    /// queued behind due work or no `contextmenu` arrived). Consumed once by the host batch.
-    pub fn take_contextmenu_prevented(&self) -> Option<bool> {
-        self.clock.contextmenu_prevented.take()
+    /// Whether the last arriving `contextmenu` or `cancel` dispatch prevented its default, which
+    /// the host decides once that dispatch has run (LLP 1021 §4, §5.1): `None` if it was queued
+    /// behind due work, refused, or another event arrived. Consumed once by the host batch.
+    pub fn take_arrival_prevented(&self) -> Option<bool> {
+        self.clock.arrival_prevented.take()
     }
 
     fn next_held_seq(&mut self) -> u64 {
@@ -75,7 +76,7 @@ impl<D: DataSource> Runner<D> {
         // gives: where it stopped, or a live clock's fresh sample.
         // Due work that stops first, at a change action's yield, leaves it at the
         // queue's front until a later cutoff passes it again.
-        self.clock.contextmenu_prevented.set(None);
+        self.clock.arrival_prevented.set(None);
         if at.is_nan() {
             if let Input::Event(_, _, Some(committed)) | Input::Complete(Some(committed)) = input {
                 committed(InputCommit::Refused);
@@ -239,14 +240,17 @@ impl<D: DataSource> Runner<D> {
             let due = std::mem::replace(&mut self.clock.due, false);
             let ran: Result<Option<CommitReceipt>, RunnerError> = match held.input {
                 Input::Event(view, event, committed) => {
-                    let is_menu = Some(held.seq) == arriving
-                        && matches!(event.bare(), Event::Contextmenu | Event::ContextmenuAt(_));
+                    let answers = Some(held.seq) == arriving
+                        && matches!(
+                            event.bare(),
+                            Event::Contextmenu | Event::ContextmenuAt(_) | Event::Cancel
+                        );
                     let start = self.commands.len();
                     // Clear what earlier commits opened so the event is told only of its own
                     self.take_router_opened();
                     let result = self.dispatch(view, event);
                     let opened = self.take_router_opened();
-                    if is_menu {
+                    if answers {
                         let prevented = if result.is_ok() {
                             debug_assert!(start <= self.commands.len());
                             self.commands[start..]
@@ -255,7 +259,7 @@ impl<D: DataSource> Runner<D> {
                         } else {
                             false
                         };
-                        self.clock.contextmenu_prevented.set(Some(prevented));
+                        self.clock.arrival_prevented.set(Some(prevented));
                     }
                     if let Some(committed) = committed {
                         committed(match result {

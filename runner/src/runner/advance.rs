@@ -140,10 +140,11 @@ pub(super) struct Clock {
     /// Inputs waiting on the work due by their arrival (`inputs.rs`)
     held: std::collections::VecDeque<inputs::Held>,
     fire_budget: Option<usize>,
-    /// Monotonic id for held inputs so an arriving `contextmenu` knows its own dispatch.
+    /// Monotonic id for held inputs so an arriving event knows its own dispatch.
     pub(super) next_held_seq: u64,
-    /// Whether the arriving `contextmenu` dispatch prevented its default (`None` when queued or not `contextmenu`).
-    pub(super) contextmenu_prevented: std::cell::Cell<Option<bool>>,
+    /// Whether the arriving `contextmenu` or `cancel` dispatch prevented its default (`None` when
+    /// queued, refused or another event).
+    pub(super) arrival_prevented: std::cell::Cell<Option<bool>>,
     /// The Back or Forward the event being dispatched answers
     /// (`Event::Traversal`), which its own action takes (LLP 1038 §3, a
     /// traversal's `go`)
@@ -644,7 +645,7 @@ impl<D: DataSource> Runner<D> {
     /// before it, and what the wakes can deliver is delivered after. No
     /// timer fires while a wake runs unseen.
     fn advance_within(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
-        self.clock.contextmenu_prevented.set(None);
+        self.clock.arrival_prevented.set(None);
         let mut sources = Vec::new();
         if !self.poisoned
             && self.announced.has_source()
