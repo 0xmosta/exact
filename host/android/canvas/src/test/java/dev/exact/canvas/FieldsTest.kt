@@ -1112,5 +1112,103 @@ class FieldsTest {
             assertEquals("composes $composes", listOf("compose:1:false:seedに") + next, ComposingHost.events)
         }
     }
+
+    @Implements(android.view.inputmethod.InputMethodManager::class)
+    class DeferredImm : org.robolectric.shadows.ShadowInputMethodManager() {
+        companion object {
+            var refuseNext = 0
+            var shows = 0
+        }
+
+        @Implementation
+        override fun showSoftInput(view: View?, flags: Int): Boolean {
+            shows++
+            if (refuseNext > 0) {
+                refuseNext--
+                return false
+            }
+            return super.showSoftInput(view, flags)
+        }
+    }
+
+    @Config(shadows = [ScrollTouchTest.Host::class])
+    @Test fun focusOpensKeyboardThroughFieldAndRetriesAfterAttachAndWindowFocus() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val imm = activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        val shadowImm = org.robolectric.Shadows.shadowOf(imm)
+
+        // Focus requested while detached keeps its pending keyboard until the view attaches to a focused window.
+        val detached = Fields(activity)
+        detached.told(statement(listOf(Told(1, 0f, 0f, 200f, 48f, 1, value = ""))))
+        detached.focus(1, keyboard = true)
+        assertFalse("detached focus does not drop keyboard before attach", shadowImm.isSoftInputVisible)
+
+        activity.setContentView(detached)
+        // Attaching to an already-focused window must open the keyboard once child FieldText attaches,
+        // without requiring a separate onWindowFocusChanged(true) callback.
+        ShadowLooper.idleMainLooper()
+        assertTrue("field keeps focus on attach", detached.text(1)!!.isFocused)
+        assertTrue("pending keyboard opens after child attaches", shadowImm.isSoftInputVisible)
+
+        // leaving() clears pending focus and prevents onWindowFocusChanged(true) from replaying it while away.
+        detached.blur()
+        val leaving = Fields(activity)
+        leaving.told(statement(listOf(Told(1, 0f, 0f, 200f, 48f, 1, value = ""))))
+        leaving.focus(1, keyboard = true)
+        leaving.leaving()
+        activity.setContentView(leaving)
+        leaving.onWindowFocusChanged(true)
+        ShadowLooper.idleMainLooper()
+        assertFalse("leaving() prevented window focus from replaying wanted keyboard", shadowImm.isSoftInputVisible)
+    }
+
+    @Config(shadows = [ScrollTouchTest.Host::class, DeferredImm::class])
+    @Test fun focusRetriesShowSoftInputOnNextTurnAndBlurCancelsTheRetry() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fields = Fields(activity)
+        activity.setContentView(fields)
+        fields.told(statement(listOf(Told(1, 0f, 0f, 200f, 48f, 1, value = ""))))
+        val imm = activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        val shadowImm = org.robolectric.Shadows.shadowOf(imm)
+
+        DeferredImm.shows = 0
+        DeferredImm.refuseNext = 1
+        fields.focus(1, keyboard = true)
+        assertTrue(fields.text(1)!!.isFocused)
+        assertFalse("refused showSoftInput waits for the next looper turn", shadowImm.isSoftInputVisible)
+        ShadowLooper.idleMainLooper()
+        assertTrue("posted retry opens the keyboard once the field is served", shadowImm.isSoftInputVisible)
+        assertEquals(2, DeferredImm.shows)
+
+        // Blurring before the retry runs cancels it so the keyboard stays hidden.
+        fields.blur()
+        DeferredImm.shows = 0
+        DeferredImm.refuseNext = 1
+        fields.focus(1, keyboard = true)
+        fields.blur()
+        ShadowLooper.idleMainLooper()
+        assertFalse("blur cancelled the pending showSoftInput retry", shadowImm.isSoftInputVisible)
+        assertEquals(1, DeferredImm.shows)
+
+        // Requesting focus for a not-yet-told field cancels a pending showSoftInput retry for the previous field.
+        fields.blur()
+        DeferredImm.shows = 0
+        DeferredImm.refuseNext = 1
+        fields.focus(1, keyboard = true)
+        fields.focus(99, keyboard = true)
+        ShadowLooper.idleMainLooper()
+        assertFalse("focus(missing) cancelled prior field's pending retry", shadowImm.isSoftInputVisible)
+        assertEquals(1, DeferredImm.shows)
+
+        // If both immediate and posted attempts were refused before window focus arrived, window focus retries.
+        DeferredImm.shows = 0
+        DeferredImm.refuseNext = 2
+        fields.focus(1, keyboard = true)
+        ShadowLooper.idleMainLooper()
+        assertFalse("still waiting for window focus", shadowImm.isSoftInputVisible)
+        fields.onWindowFocusChanged(true)
+        assertTrue("window focus opens pending keyboard", shadowImm.isSoftInputVisible)
+        assertEquals(3, DeferredImm.shows)
+    }
 }
 
