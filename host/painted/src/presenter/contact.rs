@@ -573,11 +573,11 @@ impl<D: DataSource> Presenter<D> {
         // A hatch observes after this dispatch, and claims nothing
         // (LLP 1075.003.000.001 §2.2.2); so for a move, an up and a cancel.
         // Under an open surface of the top layer the page takes no touch.
-        if self.top_takes_pointer(x, y, false, now_ms) || self.alert_pointer(x, y, now_ms) {
+        if self.top_takes_pointer(x, y, false, now_ms) || self.alert_pointer_down(x, y, now_ms) {
             return Ok(false);
         }
         if self.stage_down(x, y, now_ms, event_ms, click) {
-            self.cancel_before_chrome(now_ms, 1)?;
+            self.cancel_before_chrome(now_ms, 1 | 8)?;
             return Ok(true);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);
@@ -892,11 +892,13 @@ impl<D: DataSource> Presenter<D> {
         }
         // A sheet's scrim, or its drag once past the slop (`stage/touch.rs`).
         if self.stage_move(x, y, now_ms, event_ms, slop) {
+            self.clear_popover_down(self.pointer_kind);
             return Ok(true);
         }
         if self.overlay_at(2, (x, y), None, now_ms) || self.scrollbar_pointer(2, x, y) {
             return Ok(true);
         }
+        self.popover_move_check((x, y), slop);
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Move, x, y);
         let hover = self.pointer_can_hover();
         let moved = self.pointer_moved((x, y), (now_ms, event_ms), hover, slop);
@@ -1252,10 +1254,15 @@ impl<D: DataSource> Presenter<D> {
         self.pointers.cancelled &= !bit;
         self.pointers.held_mask[3] &= !k.bit();
         self.brush.ripples.input(now_ms);
-        if self.stage_up(x, y, now_ms, event_ms)
-            || self.overlay_at(1, (x, y), None, now_ms)
-            || self.scrollbar_pointer(1, x, y)
-        {
+        if self.stage_up(x, y, now_ms, event_ms) {
+            self.alert_pointer_up(x, y, now_ms, true, false);
+            if self.agent_contact.kind() == Some(k) {
+                self.agent_contact = crate::agent::contact::AgentContact::None;
+            }
+            return Ok(true);
+        }
+        if self.overlay_at(1, (x, y), None, now_ms) || self.scrollbar_pointer(1, x, y) {
+            self.clear_popover_down(k);
             if self.agent_contact.kind() == Some(k) {
                 self.agent_contact = crate::agent::contact::AgentContact::None;
             }
@@ -1286,6 +1293,7 @@ impl<D: DataSource> Presenter<D> {
         result
     }
     pub(super) fn disarm_plain_press(&mut self) {
+        self.clear_popover_down(self.pointer_kind);
         if let Some(contact) = &mut self.contact {
             contact.press_cancelled |= !contact.press_activates;
         }
@@ -1300,6 +1308,7 @@ impl<D: DataSource> Presenter<D> {
         // DOM's order: the node's `pointerup`, then any click.
         if self.pointers.primary.0 == self.pointer_kind {
             if let Some(error) = self.pointer_lifted(Some((x, y)), now_ms) {
+                self.clear_popover_down(self.pointer_kind);
                 return Err(error);
             }
         }
@@ -1307,7 +1316,9 @@ impl<D: DataSource> Presenter<D> {
         // A pen lift is a contact sample. Only a separate proximity move can start hover.
         let hover = self.pointer_kind == PointerKind::Mouse;
         if self.contact.is_none() {
+            let completed = !self.popover_dragged(x, y);
             self.end_range_drag();
+            self.alert_pointer_up(x, y, now_ms, completed, false);
             return self
                 .hover_at(hover.then_some((x, y)), now_ms)
                 .map_or(Ok(false), Err);
@@ -1332,10 +1343,19 @@ impl<D: DataSource> Presenter<D> {
             }
         };
         // A range's `change` precedes the click, as HTML's does.
+        let dragged = self.popover_dragged(x, y);
         self.end_range_drag();
         let Some(contact) = self.contact.take() else {
+            self.alert_pointer_up(x, y, now_ms, false, false);
             return Ok(false);
         };
+        self.alert_pointer_up(
+            x,
+            y,
+            now_ms,
+            !dragged && contact.is_plain_tap(),
+            contact.is_canvas(),
+        );
         if let Some(canvas) = contact.canvas {
             return Ok(self.canvas_pointer(canvas, "up", 0, x, y, now_ms));
         }

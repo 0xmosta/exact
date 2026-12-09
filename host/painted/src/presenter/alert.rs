@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 #[path = "alert_anchor.rs"]
 mod anchor_probe;
 mod hint;
+pub(in crate::presenter) use hint::PopoverDown;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
@@ -479,6 +480,7 @@ impl<D: DataSource> Presenter<D> {
                 self.host.log(e);
             }
         }
+        self.top.popover_down = None;
         self.queue_toggle(key, true);
         self.report_top_layer();
         self.back_changed();
@@ -1224,27 +1226,6 @@ impl<D: DataSource> Presenter<D> {
                 PopoverKind::of(&n).is_some_and(|kind| kind != PopoverKind::Manual)
             }
         })
-    }
-    pub(super) fn alert_pointer(&mut self, x: f32, y: f32, now: f64) -> bool {
-        let Some(top) = self.dismissible_alert() else {
-            return false;
-        };
-        let (top_key, top_modal) = (top.key, top.modal);
-        let hit = self.hit(x, y);
-        if top_modal {
-            if hit.is_some_and(|id| self.open_holds_key(top_key, id)) {
-                return false;
-            }
-            if self.alert_light_dismiss() {
-                self.alert_close_request(now);
-            }
-            return true;
-        }
-        let target = hit.and_then(|id| self.popover_hit(id, false, 0, true));
-        if self.alert_light_dismiss() {
-            self.close_popovers_until(target, now);
-        }
-        self.alert_inert() && !hit.is_some_and(|id| self.alert_holds(id))
     }
     /// Every open top-layer box's root and placement, in open order, split into
     /// those painted below and above the open non-modal shell surface `over`,

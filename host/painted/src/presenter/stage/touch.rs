@@ -641,9 +641,9 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// A down lets go of any contact before it, but keeps the drag
-    /// `stage_down` began for this one.
+    /// `stage_down` and pending popover light-dismiss began for this one.
     pub(in crate::presenter) fn cancel_before_down(&mut self, now: f64) -> Result<(), String> {
-        self.cancel_before_chrome(now, 1)
+        self.cancel_before_chrome(now, 1 | 8)
     }
 
     pub(in crate::presenter) fn stage_cancel(&mut self, now: f64) {

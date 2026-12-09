@@ -4,6 +4,16 @@
 //! or painted select list (LLP 1021 D2).
 use super::*;
 
+/// Pending non-modal popover light-dismiss state captured on `pointerdown`,
+/// applied only on a completed tap at `pointerup` (HTML's "light dismiss
+/// open popovers" / Chromium, expo/exact#3179).
+#[derive(Clone, Copy)]
+pub(in crate::presenter) struct PopoverDown {
+    owner: PointerKind,
+    origin: (f32, f32),
+    target: Option<(NodeKey, PopoverKind)>,
+}
+
 impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn has_hint_popover(&self) -> bool {
         self.alerts
@@ -369,5 +379,124 @@ impl<D: DataSource> Presenter<D> {
             Some(hint.map_or((key, PopoverKind::Auto), |k| (k, PopoverKind::Hint)))
         };
         self.close_popovers_until(target, now)
+    }
+
+    /// Record pointer-down target for non-modal popover light dismiss so
+    /// dismissal waits for a completed tap on pointer-up rather than firing on
+    /// finger-down (which would break scrolling beneath the popover). Modal
+    /// dialogs still block the inert page and handle `closedby="any"` on down.
+    pub(in crate::presenter) fn alert_pointer_down(&mut self, x: f32, y: f32, now: f64) -> bool {
+        self.top.popover_down = None;
+        let Some(top) = self.dismissible_alert() else {
+            return false;
+        };
+        let (top_key, top_modal) = (top.key, top.modal);
+        let hit = self.hit(x, y);
+        if top_modal {
+            if hit.is_some_and(|id| self.open_holds_key(top_key, id)) {
+                return false;
+            }
+            if self.alert_light_dismiss() {
+                self.alert_close_request(now);
+            }
+            return true;
+        }
+        if self.alert_light_dismiss() {
+            let target = hit.and_then(|id| self.popover_hit(id, false, 0, true));
+            self.top.popover_down = Some(PopoverDown {
+                owner: self.pointer_kind,
+                origin: (x, y),
+                target,
+            });
+        }
+        self.alert_inert() && !hit.is_some_and(|id| self.alert_holds(id))
+    }
+
+    /// Immediate single-point light dismiss for an atomic addressed agent tap.
+    pub(in crate::presenter) fn alert_light_dismiss_at(&mut self, x: f32, y: f32, now: f64) {
+        self.top.popover_down = None;
+        if self.dismissible_alert().is_none_or(|a| a.modal) || !self.alert_light_dismiss() {
+            return;
+        }
+        let target = self
+            .hit(x, y)
+            .and_then(|id| self.popover_hit(id, false, 0, true));
+        self.close_popovers_until(target, now);
+    }
+
+    /// Disarm pending popover light dismiss once a direct touch/pen moves past
+    /// touch slop so a scroll or drag never dismisses the popover on lift.
+    pub(in crate::presenter) fn popover_move_check(
+        &mut self,
+        at: (f32, f32),
+        slop: super::contact::crossing::Slop,
+    ) {
+        let Some(down) = self.top.popover_down else {
+            return;
+        };
+        if down.owner != self.pointer_kind || down.owner == PointerKind::Mouse {
+            return;
+        }
+        if matches!(slop, super::contact::crossing::Slop::ReaderUnowned)
+            || slop.at(down.origin, at, self.slop).is_some()
+        {
+            self.top.popover_down = None;
+        }
+    }
+
+    pub(in crate::presenter) fn clear_popover_down(&mut self, owner: PointerKind) {
+        if self.top.popover_down.is_some_and(|d| d.owner == owner) {
+            self.top.popover_down = None;
+        }
+    }
+
+    pub(in crate::presenter) fn popover_dragged(&self, x: f32, y: f32) -> bool {
+        self.mouse_selection.moved
+            || self
+                .field_drag
+                .as_ref()
+                .is_some_and(|drag| drag.moved((x, y)))
+            || self.range_drag_moved((x, y))
+    }
+
+    /// Complete non-modal popover light dismiss on `pointerup` when the contact
+    /// finished as a tap (not cancelled or turned into a scroll/drag) and down
+    /// and up agree on the topmost clicked popover (HTML's `sameTarget`).
+    pub(in crate::presenter) fn alert_pointer_up(
+        &mut self,
+        x: f32,
+        y: f32,
+        now: f64,
+        completed: bool,
+        canvas: bool,
+    ) {
+        let Some(down) = self
+            .top
+            .popover_down
+            .filter(|d| d.owner == self.pointer_kind)
+        else {
+            return;
+        };
+        self.top.popover_down = None;
+        if !completed {
+            return;
+        }
+        let check_slop = canvas
+            || (down.owner != PointerKind::Mouse
+                && !(self.reader.lifting_touch && self.contact_is_direct()));
+        if check_slop
+            && super::contact::crossing::Crossing::of(down.origin, &[(x, y)], self.slop).is_some()
+        {
+            return;
+        }
+        if self.dismissible_alert().is_none_or(|a| a.modal) || !self.alert_light_dismiss() {
+            return;
+        }
+        let up_target = self
+            .hit(x, y)
+            .and_then(|id| self.popover_hit(id, false, 0, true));
+        if down.target == up_target {
+            self.close_popovers_until(up_target, now);
+        }
     }
 }

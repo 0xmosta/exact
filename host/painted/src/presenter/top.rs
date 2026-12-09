@@ -244,6 +244,8 @@ pub(super) struct State {
     aside: Option<present::Aside>,
     /// Its Exit was chosen, and the host has not yet taken it.
     exited: bool,
+    /// Pending non-modal popover light-dismiss state captured on `pointerdown`.
+    pub(in crate::presenter) popover_down: Option<alert::PopoverDown>,
 }
 
 /// The open surface, for a driver and a test.
@@ -370,6 +372,7 @@ impl<D: DataSource> Presenter<D> {
         self.top.overlay.pressed = None;
         self.clear_painted_menu_pointer();
         self.top.aside = None;
+        self.top.popover_down = None;
         if self.top.open.take().is_some() {
             self.surface_changed();
         }
@@ -405,12 +408,12 @@ impl<D: DataSource> Presenter<D> {
             _ => SurfaceOpen::Popover,
         };
         let targets = RefCell::new(BTreeMap::new());
-        self.surface_plan_with(pop, mode == SurfaceOpen::Modal, &|key| {
+        self.surface_plan_with(pop, mode, &|key| {
             *targets.borrow_mut().entry(key).or_insert_with(|| {
                 let target = self.host.kernel().node_by_key(key);
                 let plan = target
                     .filter(|target| self.shell_presents(target.id, opens))
-                    .and_then(|target| self.surface_shape(target.id));
+                    .and_then(|target| self.surface_shape(target.id, opens));
                 matches!(plan, Some(Plan::Menu { .. }))
             })
         })
@@ -430,8 +433,8 @@ impl<D: DataSource> Presenter<D> {
     /// `pop`'s shape as a popover, whatever its `popover` state, for a
     /// reader of no row's [`shape::Opens::menu`]: no target is read, and
     /// each `menu` is false.
-    fn surface_shape(&self, pop: ViewId) -> Option<Plan> {
-        self.surface_plan_with(pop, false, &|_| false)
+    fn surface_shape(&self, pop: ViewId, mode: SurfaceOpen) -> Option<Plan> {
+        self.surface_plan_with(pop, mode, &|_| false)
     }
 
     /// [`Self::surface_plan`], asking `is_menu` whether a row's target is a
@@ -440,16 +443,26 @@ impl<D: DataSource> Presenter<D> {
     fn surface_plan_with(
         &self,
         pop: ViewId,
-        modal: bool,
+        mode: SurfaceOpen,
         is_menu: &dyn Fn(NodeKey) -> bool,
     ) -> Option<Plan> {
         if self.is_select(pop) {
             return self.select_plan(pop);
         }
+        let modal = mode == SurfaceOpen::Modal;
         let runner = self.host.runner();
         let pressed = |id: ViewId| runner.handlers_of(id).contains(&EventKind::Press);
         let kernel = self.host.kernel();
         let plan = shape::alert(kernel, pop, &pressed, modal).or_else(|| {
+            // An author-painted popover without a menu/listbox role opens as
+            // the author's card in the page even when its children are buttons
+            // (LLP 1035.001 D11, expo/exact#3179).
+            if mode != SurfaceOpen::Status
+                && self.painted_surface(Some(pop), false)
+                && !self.menu_role(Some(pop))
+            {
+                return None;
+            }
             if self.top.overlay.enabled {
                 let role = kernel.node(pop)?.props.str(PropId::AccessibilityRole);
                 let menu = role == Some("menu")

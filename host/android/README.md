@@ -1021,7 +1021,7 @@ tree, so it is written twice; it belongs in shared Rust.
   28 dp corners, 24 dp padding, 280 to 560 dp wide and 24 dp from the window's sides; the `aria-label` (else the first
   line) as its headline, the rest as supporting text; text buttons at the trailing edge, the cancel first and then
   the actions as written, on a second line where they do not fit one; a `destructive` action in the error role.
-- *A menu*: a popover that is no confirmation, each `button` row with a `press` an item. Opened by a button's
+- *A menu*: a popover that is no confirmation whose rows are `button` items (with `hr` dividers, `role="group"` sections of buttons, and on `role="menu"` an optional leading plain `text` or `aria-labelledby` heading), either unpainted or carrying `role="menu"` / `role="listbox"`. Opened by a button's
   `popovertarget`, or by holding a node that names it with `contextPopover` (its `contextmenu` runs first). Material's
   menu: `surfaceContainer`, 4 dp corners, 3 dp of elevation (the window's own shadow), 112 to 280 dp wide. Rows start at 48 dp and grow with the subtitle,
   in body-medium and on-surface-variant. A checked row keeps its symbol leading and shows its check trailing, or shows
@@ -1035,12 +1035,12 @@ tree, so it is written twice; it belongs in shared Rust.
   closes it on a tap outside its box, a field in it is the reader's `EditText` like any other (it rides above the
   keyboard), and the focus returns to its invoker when it closes.
 - *A `hint` or `manual` popover* (including a computed `popover` word outside HTML's four keywords) is painted as an in-page overlay (`alert.rs`, LLP 1021 D2) rather than a `PopupWindow` or `Dialog`, except a `<select>` shown in either state while no other window is up, whose options open in the `PopupWindow`. One window is up at a time: a menu, a select list or an alert opened while a `manual` select's list is up hides that list, which stays open and comes back when the other closes. Hardware Escape (`Surfaces.ESCAPE`) and system Back dismiss a newer `hint` before an open shell menu or select list. A shell menu or select list's `PopupWindow` is focusable and touch-modal, a window above the activity canvas the hint is painted in: a hint that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page. It dismisses a menu or a select's own list. At the list of a `<select>` shown in the `manual` state it does nothing, so the page beside that list, which Linux and Windows leave live, takes no touch and its fields no text (`Fields.covered`) until an option is chosen or `hidePopover` closes it; Back goes to the page. Making the page beside it live (`PopupWindow.setTouchModal`, a popup that leaves the focus to the page) is left to an Android lane.
-- *A non-menu `auto` popover whose author painted its surface* (its own `background-color` or `background-image`, not shaped
-  as an alert or menu) opens the same way in the page's top layer (`alert.rs`, LLP 1035.001 D11, #3179): laid out as
-  written, with no scrim and a live page beneath; Back, Escape and a press outside close it
-  (the outside press still reaches what is under it), and a block `anchor()` inset places it against the element that
+- *An `auto` popover whose author painted its surface* (its own `background-color` or `background-image`, without
+  `role="menu"` or `role="listbox"`, or not shaped as an alert or menu) opens the same way in the page's top layer (`alert.rs`, LLP 1035.001 D11, #3179): laid out as
+  written, with no scrim and a live page beneath; Back, Escape and a completed tap outside close it
+  (starting a scroll or drag leaves it open, and a completed outside tap still reaches what is under it), and a block `anchor()` inset places it against the element that
   opened it (LLP 1021 D2). Showing one while a confirmation or modal dialog is open is refused in the journal and the
-  alert or dialog stays open; its `toggle` handler runs first, so rows that handler mounts make it a native menu, which
+  alert or dialog stays open; a `role="menu"` or `role="listbox"` popover's `toggle` handler runs first, so rows that handler mounts make it a native menu, which
   opens.
 - Anything else (a chooser with no text, a sheet, a `dialog` its author lays out on the platform's surface, an unpainted
   `auto` popover that is no menu) is refused in the journal, and nothing opens.

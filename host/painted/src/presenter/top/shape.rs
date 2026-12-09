@@ -12,8 +12,8 @@
 //! `button` row with a `press` is an item (its title, its symbol, whether it
 //! is destructive, disabled or checked), a row that opens another menu is
 //! that menu's opener, a `role="group"` row is a section of its own items
-//! headed by its `aria-label`, and any other row is a separator (`hr`), as
-//! `MenuItemsIOS.swift`'s `items(of:)` reads it.
+//! headed by its `aria-label`, an `hr` row is a separator, and any other row
+//! keeps the popover from being a menu, as Apple's `MenuShape.swift` rules.
 //!
 //! The rule itself, what counts as an alert and what its words are, is the
 //! kernel's (`exact_kernel::confirmation`), which lowering and the Apple
@@ -494,7 +494,7 @@ pub fn menu(
             .filter(|id| {
                 kernel.node(*id).is_some_and(|n| {
                     if n.props.bool(PropId::ContextPreview) == Some(true)
-                        || n.props.str(PropId::Popover).is_some()
+                        || is_popover_only(kernel, &n, 0)
                     {
                         return false;
                     }
@@ -557,7 +557,9 @@ pub fn menu(
         let Some(node) = kernel.node(id) else {
             continue;
         };
-        if is_section(&node) {
+        if is_divider(&node) {
+            rule(&mut entries);
+        } else if is_section(&node) {
             // A section holds button rows only. Anything else in it, a
             // field or another group, keeps the popover from being a menu,
             // so it is painted as written, as Apple's `menuShaped` rules.
@@ -575,10 +577,12 @@ pub fn menu(
             }
             entries.extend(items);
             entries.push(Entry::Separator);
-        } else if let Some(row) = item(id) {
-            entries.push(Entry::Item(row));
+        } else if is_button(&node) {
+            if let Some(row) = item(id) {
+                entries.push(Entry::Item(row));
+            }
         } else {
-            rule(&mut entries);
+            return None;
         }
     }
     if entries.last() == Some(&Entry::Separator) {
@@ -589,6 +593,34 @@ pub fn menu(
         .iter()
         .any(|e| matches!(e, Entry::Item(_)))
         .then_some(Plan::Menu { entries, surface })
+}
+
+fn is_divider(node: &NodeRef<'_>) -> bool {
+    node.props.str(PropId::SemanticTag) == Some("hr")
+}
+
+/// Whether `node` is a nested popover or a plain container whose only children
+/// are nested popovers (such as an `inert` wrapper around a menu tooltip):
+/// closed popovers contribute no flow content, so it is no menu row.
+fn is_popover_only(kernel: &Kernel, node: &NodeRef<'_>, depth: u8) -> bool {
+    if node.props.str(PropId::Popover).is_some() {
+        return true;
+    }
+    if depth >= 8
+        || node.node_type != NodeType::View
+        || is_button(node)
+        || is_divider(node)
+        || is_section(node)
+    {
+        return false;
+    }
+    let children = node.children();
+    !children.is_empty()
+        && children.into_iter().all(|id| {
+            kernel
+                .node(id)
+                .is_some_and(|c| is_popover_only(kernel, &c, depth + 1))
+        })
 }
 
 fn is_menu_role(node: &NodeRef<'_>) -> bool {

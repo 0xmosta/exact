@@ -401,9 +401,10 @@ fn leading_text_and_labelledby_title_a_role_menu_on_painted_hosts() {
         lines(&p, "labelled"),
         Some(vec!["# Workspace".into(), "Switch".into()])
     );
-    // Role-less popover and interactive leading text do not emit a menu header.
-    assert_eq!(lines(&p, "plain"), Some(vec!["OK".into()]));
-    assert_eq!(lines(&p, "interactive"), Some(vec!["OK".into()]));
+    // Role-less popover with text and interactive leading text are not menu-shaped
+    // (parity with Apple's `MenuShape.swift`).
+    assert_eq!(lines(&p, "plain"), None);
+    assert_eq!(lines(&p, "interactive"), None);
     // Heading-only menu with no items is not a Plan::Menu.
     assert_eq!(lines(&p, "text-only"), None);
 

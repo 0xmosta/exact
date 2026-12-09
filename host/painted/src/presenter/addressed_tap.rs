@@ -266,9 +266,9 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         // Landing outside an open popover dismisses it first, as a person's
-        // press there does (HTML's light dismiss); the press goes on.
+        // completed tap there does (HTML's light dismiss); the press goes on.
         if self.dismissible_alert().is_some_and(|a| !a.modal) {
-            self.alert_pointer(x, y, now);
+            self.alert_light_dismiss_at(x, y, now);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);
         // The pointer's `pointerdown` and `pointerup` there before the press,

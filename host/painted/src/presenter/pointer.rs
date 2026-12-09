@@ -797,9 +797,9 @@ impl<D: DataSource> Presenter<D> {
         let buttons = primary | after as u8;
         let mut prevented = false;
         let error = if self.pointer_held.is_none() && before == 0 && after != 0 {
-            // Any button's press outside a popover light-dismisses it (HTML).
+            // Any button's press outside a popover light-dismisses it on release (HTML).
             if self.dismissible_alert().is_some_and(|a| !a.modal) {
-                self.alert_pointer(x, y, now_ms);
+                self.alert_pointer_down(x, y, now_ms);
             }
             self.pointer_pressed_with(x, y, after as u8, now_ms)
         } else if self.pointer_held.is_some() && buttons == 0 {
@@ -809,10 +809,14 @@ impl<D: DataSource> Presenter<D> {
                 Some(dom_button((before & !after) as u8)),
                 now_ms,
             );
+            self.alert_pointer_up(x, y, now_ms, true, false);
             error
         } else {
             if self.pointer_held.is_some() {
                 self.pointer_buttons = buttons;
+            }
+            if before != 0 && buttons == 0 {
+                self.alert_pointer_up(x, y, now_ms, true, false);
             }
             None
         };
