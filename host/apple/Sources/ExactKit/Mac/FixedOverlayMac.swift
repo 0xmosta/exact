@@ -42,7 +42,7 @@ package final class FixedOverlay {
         init(_ view: NodeView) { self.view = view }
     }
 
-    nonisolated(unsafe) private static let states = NSMapTable<Presenter, FixedOverlay>.weakToStrongObjects()
+    nonisolated(unsafe) private static let states = NSMapTable<Presenter, FixedOverlay>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
 
     package static func of(_ presenter: Presenter) -> FixedOverlay {
         if let existing = states.object(forKey: presenter) { return existing }

@@ -689,8 +689,9 @@ private final class ShareSessionState {
     }
 }
 
-/// Weak-key table mapping each `ExactSession` to its own share claim state (main-thread only).
-nonisolated(unsafe) private let shareSessionStates = NSMapTable<ExactSession, ShareSessionState>.weakToStrongObjects()
+/// Weak-key table mapping each `ExactSession` to its own share claim state (main-thread only), keyed by identity: an
+/// object key would be hashed with `-hash`, which for a Swift class first asks the runtime whether it is `Hashable`.
+nonisolated(unsafe) private let shareSessionStates = NSMapTable<ExactSession, ShareSessionState>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
 
 extension ExactSession {
     private var shareState: ShareSessionState {

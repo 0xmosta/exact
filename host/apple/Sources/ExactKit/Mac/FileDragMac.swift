@@ -122,7 +122,7 @@ enum FileDrag {
     /// The presenter the drag was last reported over, whose view leaving its window ends it (`left`), over a gap in it too
     nonisolated(unsafe) private static weak var owner: Presenter?
     /// The presenters with a node that hears `dragover` or declares `dropAccept`, `dropReject` or `springload`, for which a frame looks again at a drag held still
-    nonisolated(unsafe) static let hovering = NSHashTable<Presenter>.weakObjects()
+    nonisolated(unsafe) static let hovering = NSHashTable<Presenter>(options: [.weakMemory, .objectPointerPersonality])
     /// The paths, text, link and custom items of the agent's drag held over the window, which a `dragenter` of the same
     /// moves (LLP 1094.000 D18)
     nonisolated(unsafe) static var agentPayload: [[UInt8]]?

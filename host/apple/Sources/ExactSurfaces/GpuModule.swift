@@ -214,7 +214,7 @@ final class GpuModule {
     var landed: WantsFn?
     typealias AcquiredFn = @convention(c) () -> Void
     typealias OnAcquireFn = @convention(c) (AcquiredFn?) -> Void
-    let canvases = NSHashTable<CanvasesHost>.weakObjects()
+    let canvases = NSHashTable<CanvasesHost>(options: [.weakMemory, .objectPointerPersonality])
     private var recovering = false
     private var deviceObserver: NSObjectProtocol?
     typealias DeviceIDFn = @convention(c) () -> UInt64
