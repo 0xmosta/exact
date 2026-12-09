@@ -3699,7 +3699,9 @@ right the `id="back"` control (Cancel) and then the one prominent button
 (`buttonStyle="filled"` or `"bordered-prominent"`), which answers Return.
 Anything else in the header (a search field, a menu's button) stays in it, at
 the top of the sheet. Escape and ⌘. go back as the `id="back"` control does;
-`closedby` is a dialog's. A heading inside a pressable keeps the route painted
+`closedby` is a dialog's, and when a dismissal attempt is refused (`closedby="none"`
+or a disabled Back control) the route's `cancel=action` runs while the sheet stays
+open, so an edit sheet can ask to save or discard with `showModal`. A heading inside a pressable keeps the route painted
 in the window, and `logs` says so. A `dialog`'s first-child `header` is its
 sheet's rows the same way (LLP 1141.004 D6), the button that closes the dialog
 (`command="close"`) as the Cancel; Escape stays the dialog's close request,
@@ -3905,7 +3907,11 @@ browser Back and Forward jumps return to that visit and the app bar's Back steps
 to the entry beneath rather than pushing one, while unpaired entries (missing key,
 mismatched tab, or before a fragment split) deliver by location (games, on the wasm
 target, launch with the URL's chain alone). A declared but disabled
-control refuses them, as does `closedby="none"` on a sheet. Where the app's own Back and
+control refuses them, as does `closedby="none"` on a sheet; when a presented
+route refuses a user dismissal attempt (swipe down on iOS, Escape/⌘. on macOS,
+scrim tap, downward drag, or refused Back on Android, or Escape, outside click,
+or Back on the web), the route's `cancel=action` runs while the sheet stays open
+so the app can open an `alertdialog` over it. Where the app's own Back and
 Forward go less far than its router (a palette open over the page, a history capped at
 so many visits), bind the root's `navigationHistory` to the ways it offers now (`"back
 forward"`, the default, `"back"`, `"forward"` or `"none"`): on the Mac a way withheld is

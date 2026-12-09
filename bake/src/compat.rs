@@ -426,6 +426,14 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["dialogCancelPreventDefault"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    // Older native binaries do not dispatch `cancel` on presented routes when a dismissal is refused.
+    if platform != "web"
+        && !target.contains("watchos")
+        && shipped().any(routes::binds_modal_route_cancel)
+    {
+        compat.inputs["modalRouteCancel"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);

@@ -46,7 +46,7 @@ enum Back {
     /// The runner's `back` of the router, from this visit.
     Pop(u64),
     /// The route declares a Back control that does not resolve.
-    Refused,
+    Refused(ViewId),
 }
 
 /// The open Exact layers and the selected sheet, if the route presents one.
@@ -187,7 +187,7 @@ impl<D: DataSource> Presenter<D> {
             .location_beneath(visit)
             .filter(|location| !location.is_empty())?;
         if !declared.is_empty() {
-            return Some(Back::Refused);
+            return Some(Back::Refused(route));
         }
         let hears = (self.host.runner().handlers_of(root)).contains(&EventKind::Navigate);
         Some(match hears {
@@ -390,7 +390,7 @@ impl<D: DataSource> Presenter<D> {
                           popover, or a `cancel` handler prevented the close";
             ("dialog", stayed_open.then_some(reason))
         } else if let Some(back) = self.back() {
-            let refused = matches!(back, Back::Refused);
+            let refused = matches!(back, Back::Refused(_));
             self.system_back(now_ms);
             (
                 "route",
@@ -514,16 +514,54 @@ impl<D: DataSource> Presenter<D> {
                 Ok(_) => p.after_commit(),
                 Err(error) => Some(error),
             }),
-            Back::Refused => Some(
-                "system Back refused: the route's navigationBack control is disabled or has no press handler"
-                    .into(),
-            ),
+            Back::Refused(route) => {
+                self.host.log(
+                    "system Back refused: the route's navigationBack control is disabled or has no press handler",
+                );
+                self.dispatch_modal_route_cancel(route, now_ms);
+                None
+            }
         };
         if let Some(error) = error {
             self.host.log(error);
         }
         self.stage_back_done(now_ms);
         true
+    }
+
+    /// The selected route when its declared Back control currently refuses Back.
+    pub(super) fn route_back_refused(&self) -> Option<ViewId> {
+        match self.back() {
+            Some(Back::Refused(route)) => Some(route),
+            _ => None,
+        }
+    }
+
+    /// Dispatches `Event::Cancel` on a presented route (`modal`, `popover`,
+    /// `fullscreen`) whose dismissal attempt was refused.
+    pub(super) fn dispatch_modal_route_cancel(&mut self, route: ViewId, now_ms: f64) {
+        let presented = self.host.kernel().node(route).is_some_and(|n| {
+            matches!(
+                n.props.str(PropId::NavigationPresentation),
+                Some("modal" | "popover" | "fullscreen")
+            )
+        });
+        if !presented
+            || !self
+                .host
+                .runner()
+                .handlers_of(route)
+                .contains(&EventKind::Cancel)
+        {
+            return;
+        }
+        let error = self
+            .host
+            .dispatch_at(route, Event::Cancel, now_ms)
+            .or_else(|| self.after_commit());
+        if let Some(error) = error {
+            self.host.log(error);
+        }
     }
 
     /// The platform's Forward (LLP 1115.000 D5.5): to the location Back

@@ -337,7 +337,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let top = top.clamp(highest, lowest);
         if let Some(velocity) = release {
-            self.settle_sheet(modal, top, velocity, now);
+            self.settle_sheet(modal, top, velocity, true, now);
         } else if let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) {
             sheet.top = Glide::still(top);
             sheet.reader_dragging = true;
@@ -611,8 +611,12 @@ impl<D: DataSource> Presenter<D> {
                     let (left, width) = self.sheet_span();
                     y < top || x < left || x >= left + width
                 });
-                if closes && outside {
-                    self.dismiss_sheet(modal, now);
+                if outside {
+                    if closes {
+                        self.dismiss_sheet(modal, now);
+                    } else {
+                        self.refuse_modal_dismissal(modal, "its closedby is \"none\"", now);
+                    }
                 }
                 true
             }
@@ -628,6 +632,7 @@ impl<D: DataSource> Presenter<D> {
                     modal,
                     top,
                     velocity.estimate(sampled_ms / 1000.).x as f32,
+                    true,
                     now,
                 );
                 true
@@ -651,21 +656,80 @@ impl<D: DataSource> Presenter<D> {
                 top,
                 moving: true,
                 ..
-            }) => self.settle_sheet(modal, top, 0.0, now),
+            }) => self.settle_sheet(modal, top, 0.0, false, now),
             _ => {}
+        }
+    }
+
+    fn refuse_modal_dismissal(&mut self, modal: NodeKey, reason: &str, now: f64) {
+        self.host.log(format!("modal dismissal refused: {reason}"));
+        if let Some(id) = self.host.kernel().node_by_key(modal).map(|n| n.id) {
+            self.dispatch_modal_route_cancel(id, now);
+        }
+    }
+
+    fn sheet_target(
+        heights: &[f32],
+        viewport_h: f32,
+        top: f32,
+        velocity: f32,
+        leaves: bool,
+    ) -> f32 {
+        let mut rests: Vec<f32> = heights.iter().map(|d| viewport_h - d).collect();
+        if leaves {
+            rests.push(viewport_h);
+        }
+        rests.sort_by(f32::total_cmp);
+        let nearest = || {
+            (rests.iter().copied())
+                .min_by(|a, b| (a - top).abs().total_cmp(&(b - top).abs()))
+                .unwrap_or(viewport_h)
+        };
+        if velocity > FLING {
+            rests
+                .iter()
+                .copied()
+                .find(|r| *r > top + 1.0)
+                .unwrap_or_else(nearest)
+        } else if velocity < -FLING {
+            (rests.iter().rev().copied())
+                .find(|r| *r < top - 1.0)
+                .unwrap_or(rests[0])
+        } else {
+            nearest()
         }
     }
 
     /// A sheet let go at `top` moving at `velocity`: it rests on a detent,
     /// or, past its lowest toward the window's edge, goes Back. A sheet its
     /// route then keeps comes back from `top` to its nearest detent.
-    fn settle_sheet(&mut self, modal: NodeKey, top: f32, velocity: f32, now: f64) {
+    fn settle_sheet(
+        &mut self,
+        modal: NodeKey,
+        top: f32,
+        velocity: f32,
+        attempt_dismiss: bool,
+        now: f64,
+    ) {
         let closes = (self.host.kernel().node_by_key(modal))
             .is_some_and(|n| n.props.str(PropId::Closedby) != Some("none"));
+        let refused_drag = attempt_dismiss
+            && !closes
+            && self
+                .stage
+                .sheets
+                .iter()
+                .find(|s| s.modal == modal)
+                .is_some_and(|s| {
+                    Self::sheet_target(&s.heights, self.viewport.1, top, velocity, true)
+                        >= self.viewport.1 - 0.5
+                });
         if self.rest_sheet(modal, top, velocity, closes, now) {
             self.dismiss_sheet(modal, now);
             // From the time the Backs' dispatches left the clock at, as the exit is taken.
             self.rest_sheet(modal, top, 0.0, false, now.max(self.host.now()));
+        } else if refused_drag {
+            self.refuse_modal_dismissal(modal, "its closedby is \"none\"", now);
         }
     }
 
@@ -687,29 +751,7 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         sheet.reader_dragging = false;
-        let mut rests: Vec<f32> = sheet.heights.iter().map(|d| h - d).collect();
-        if leaves {
-            rests.push(h);
-        }
-        rests.sort_by(f32::total_cmp);
-        let nearest = || {
-            (rests.iter().copied())
-                .min_by(|a, b| (a - top).abs().total_cmp(&(b - top).abs()))
-                .unwrap_or(h)
-        };
-        let target = if velocity > FLING {
-            rests
-                .iter()
-                .copied()
-                .find(|r| *r > top + 1.0)
-                .unwrap_or_else(nearest)
-        } else if velocity < -FLING {
-            (rests.iter().rev().copied())
-                .find(|r| *r < top - 1.0)
-                .unwrap_or(rests[0])
-        } else {
-            nearest()
-        };
+        let target = Self::sheet_target(&sheet.heights, h, top, velocity, leaves);
         if leaves && target >= h - 0.5 {
             sheet.top = Glide::still(top);
             return true;
@@ -810,7 +852,16 @@ impl<D: DataSource> Presenter<D> {
         let mut left = routes;
         while left > 0 {
             let before = selected(self);
+            let refused_route = self.route_back_refused();
             if !self.system_back(now) {
+                break;
+            }
+            if let Some(refused) = refused_route {
+                if let Some(modal_id) = self.host.kernel().node_by_key(modal).map(|n| n.id) {
+                    if modal_id != refused {
+                        self.dispatch_modal_route_cancel(modal_id, now);
+                    }
+                }
                 break;
             }
             let held = (self.stage.seen.iter())

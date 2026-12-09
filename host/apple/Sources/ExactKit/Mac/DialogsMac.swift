@@ -593,7 +593,10 @@ package final class DialogHost {
         // Composition owns Escape and Tab until the input method commits it.
         if (dialog.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
         if Self.isCloseRequest(event) {
-            if event.type == .keyDown, !event.isARepeat, dismissalOwner(of: dialog).props["closedby"] != "none" { dismiss(dialog) }
+            if event.type == .keyDown, !event.isARepeat,
+               entry(ofRoute: dialog) != nil || dismissalOwner(of: dialog).props["closedby"] != "none" {
+                dismiss(dialog)
+            }
             return true
         }
         // Return is the default button's, when the dialog has one (LLP 1115.000 D7.3).
@@ -646,10 +649,7 @@ package final class DialogHost {
             close(dialog)
             return true
         }
-        if let refused = presenter?.navigation.dismiss(dialog) {
-            presenter?.session?.log("modal dismissal refused: \(refused)")
-            return false
-        }
+        guard let navigation = presenter?.navigation, navigation.dismiss(dialog) == nil else { return false }
         return true
     }
     var observation: [String: Any]? {

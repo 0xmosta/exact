@@ -143,7 +143,7 @@ export function on(e, kind, f, bind, recordPrefix) {
   // The runner's dispatch_at fires what is due at the event's time first (a focus's `then` before the input); a refusal
   // still lets the event run.
   let received;
-  const ends = kind === 'close' || kind === 'scrollend' || (kind === 'cancel' && e.localName === 'dialog'),
+  const ends = kind === 'close' || kind === 'scrollend' || kind === 'cancel',
     pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
     alive = ends || pointer || kind === 'press' || kind === 'beforeinput' || kind === 'pointermove'
       || kind === 'contextmenu' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
@@ -225,8 +225,10 @@ export function on(e, kind, f, bind, recordPrefix) {
     if (kind === 'message') return;
   }
   if (e.localName === 'iframe' && kind === 'error') return l(kind, ev => f(ev.detail ?? 'iframe did not load'));
-  // picture-in-picture.js: the failure's reason
-  return bind ? bind(e, kind, f, l) : l(kind, kind === 'pictureinpictureerror' ? ev => f(ev.detail) : () => f());
+  // picture-in-picture.js: the failure's reason; a modal route's `cancel` ignores bubbling descendant cancels (file inputs).
+  return bind
+    ? bind(e, kind, f, l)
+    : l(kind, kind === 'pictureinpictureerror' ? ev => f(ev.detail) : kind === 'cancel' && e.localName !== 'dialog' ? ev => { if (ev.target === e) f(); } : () => f());
 }
 // Each event family's binder, passed to `on` by the generated module only where its plan binds that family
 // (emit.rs `binder`), so a plan carries only the families it hears; any other event is a plain listener.
@@ -519,7 +521,7 @@ export const onUnload = (e, kind, f, l) => {
 // event (LLP 1021 §4). A descendant's `cancel` (a file input's) runs under no event; one dispatched while another commit
 // is writing joins that commit under no event in `commit()`.
 export const onCancel = (e, kind, f, l) => {
-  if (e.localName !== 'dialog') return l(kind, () => f());
+  if (e.localName !== 'dialog') return l(kind, ev => { if (ev.target === e) f(); });
   const own = Owner;
   l(kind, ev => {
     if (ev.target !== e) return f();

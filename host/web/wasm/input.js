@@ -741,6 +741,10 @@ export function attach(el, id, handlers) {
       moveDialogExitLast(el);
     } else if (kind === "close") {
       on(kind, () => send(host.wasm.exact_dispatch(id, 49, 0, now())));
+    } else if (kind === "cancel") {
+      on(kind, (e) => {
+        if (e.target === el) send(host.wasm.exact_dispatch(id, 27, 0, now()));
+      });
     } else if (kind === "scrollend") {
       const sendEnd = () => send(host.wasm.exact_dispatch(id, 51, 0, now()));
       on(kind, () => { if (!pageScroller(el)) sendEnd(); });

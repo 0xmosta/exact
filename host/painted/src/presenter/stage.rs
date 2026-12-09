@@ -45,6 +45,8 @@ use tiny_skia::Transform;
 mod authored;
 mod detents;
 mod flights;
+#[cfg(test)]
+mod modal_cancel_tests;
 mod plan;
 #[cfg(test)]
 pub(super) mod tests;

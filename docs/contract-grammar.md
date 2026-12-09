@@ -3059,6 +3059,19 @@ does, and the dialog closes. Host commands such as `focus(id)` run after that
 phase, so a close request dispatched from a DOM `focus` listener runs in its own
 commit and can still be refused.
 
+A presented route's `cancel=action` (a route with `navigationPresentation` of
+`"modal"`, `"popover"`, or `"fullscreen"`) runs with no payload when a user's
+dismissal attempt is refused by `closedby="none"` or a disabled or inert
+`navigationBack` control, while the sheet stays open so the action can present a
+confirmation (`showModal` on a `dialog role="alertdialog"`). It fires on an
+attempted swipe-down, popover outside tap, zoomed interactive dismiss, or agent
+`back` on iOS/iPadOS (`presentationControllerDidAttemptToDismiss`), on Escape,
+Command-period, refused backdrop click, or agent `back` on macOS, on a refused
+scrim tap, downward drag past the lowest detent, or refused system Back on
+Android/Linux/Windows, and on a refused Escape, outside click, or browser Back
+on both web targets. A dismissal that succeeds goes through the route's Back
+path without firing `cancel`.
+
 An `audio` is HTML's: `video`'s props and events without `poster`, `playsinline`
 or `playbackVisibilityThreshold`; no box unless `controls` (then Chrome's 300×54,
 which `width`/`height` override), whatever `display` says

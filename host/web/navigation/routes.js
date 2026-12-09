@@ -1011,7 +1011,7 @@ function appBack(route, record) {
     return;
   }
   record ??= beneathOf(nav);
-  if (backControl(nav)) {
+  if (backControl(nav) || closedNone(route)) {
     return pressBack(nav, record);
   }
   // A route that is no visit of the router, a sheet the app shows by its own state, closes by its Back control alone
@@ -1059,12 +1059,16 @@ export function pressBack(nav, record) {
     return "no route is selected";
   }
   if (closedNone(route)) {
+    route.dispatchEvent(new Event("cancel"));
     return `route ${route.getAttribute("navigationKey")} is closedby="none"`;
   }
   if (!control) {
     return `route ${route.getAttribute("navigationKey")} has no id="${nav.getAttribute("navigationBack")}" control`;
   }
   if (control.matches(":disabled") || inertAncestor(control)) {
+    if (sheet(route)) {
+      route.dispatchEvent(new Event("cancel"));
+    }
     return `its id="${control.id}" control is disabled or inert`;
   }
   pressing = record;

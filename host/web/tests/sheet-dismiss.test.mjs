@@ -50,6 +50,11 @@ const page = '<meta name="viewport" content="width=device-width, initial-scale=1
   for (const id of ['sheet', 'pushed', 'over', 'full']) {
     document.querySelector('#' + id + ' #back').addEventListener('click', () => { events.push('back:' + id); popTop(); });
   }
+  for (const id of ['sheet', 'over', 'full', 'noback']) {
+    document.getElementById(id).addEventListener('cancel', (e) => {
+      if (e.target === e.currentTarget) events.push('cancel:' + id);
+    });
+  }
   window.box = (id) => {
     const el = document.getElementById(id);
     el.getAnimations().forEach((a) => a.finish());
@@ -146,17 +151,17 @@ check('closedby="none", disabled navigationBack, drag-out, drag-in, right-click,
   await click(outX, outY, 'right');
   expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], []]);
 
-  // closedby="none" refuses outside dismissal.
+  // closedby="none" refuses outside dismissal and fires cancel on the modal route.
   await evaluate(`document.getElementById('sheet').setAttribute('closedby', 'none')`);
   await click(outX, outY);
-  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], []]);
-  await evaluate(`document.getElementById('sheet').removeAttribute('closedby')`);
+  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], ['cancel:sheet']]);
+  await evaluate(`events = []; document.getElementById('sheet').removeAttribute('closedby')`);
 
-  // Disabled navigationBack control refuses outside dismissal.
+  // Disabled navigationBack control refuses outside dismissal and fires cancel on the modal route.
   await evaluate(`document.querySelector('#sheet #back').disabled = true`);
   await click(outX, outY);
-  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], []]);
-  await evaluate(`document.querySelector('#sheet #back').disabled = false`);
+  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], ['cancel:sheet']]);
+  await evaluate(`events = []; document.querySelector('#sheet #back').disabled = false`);
 
   // Fullscreen presentation never closes on outside click.
   await evaluate(`events = []; openStack(['1', '5'])`);
@@ -192,11 +197,11 @@ check('open popover or modal dialog takes the first outside click; stacked sheet
   await click(195, Math.round(over.y / 2));
   expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], ['back:over']]);
 
-  // Route pushed inside a modal sheet: clicking outside dismisses the whole sheet, unless the sheet is closedby="none".
+  // Route pushed inside a modal sheet: clicking outside dismisses the whole sheet, unless the sheet is closedby="none" (which fires cancel on the modal).
   await evaluate(`events = []; document.getElementById('sheet').setAttribute('closedby', 'none'); openStack(['1', '2', '3'])`);
   await click(195, 40);
-  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2', '3'], []]);
-  await evaluate(`document.getElementById('sheet').removeAttribute('closedby')`);
+  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2', '3'], ['cancel:sheet']]);
+  await evaluate(`events = []; document.getElementById('sheet').removeAttribute('closedby')`);
   await click(195, 40);
   expect(await evaluate(`[stack, events]`)).toEqual([['1'], ['back:pushed', 'back:sheet']]);
 }), 60000);
