@@ -105,7 +105,7 @@ extension ExactSession {
             return
         }
         guard state != .destroyed, booted else { return }
-        apply(runtime.clipboard(0, 0xFFFF_FFFF, "", now: now()))
+        applyUnlessEmpty(runtime.clipboard(0, 0xFFFF_FFFF, "", now: now()))
     }
 }
 
