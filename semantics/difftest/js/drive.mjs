@@ -481,11 +481,20 @@ async function drive(script, c, hostSources, css = '') {
     walk(root, e => {
       const id = e.getAttribute('data-testid');
       if (id == null) return;
-      // A text, an inline run (agent.js `run`), an option (its label) or an SVG text reads as its own value, and
-      // `-` with none, as the runner's node has a `Text` or has none (observe.rs, Observe.lean `viewLines`). What
-      // it holds, its runs or a slot's region, reads on its own lines.
-      const run = e.parentElement?.hasAttribute('data-exact-text') && e.parentElement.getAttribute('markup') !== 'markdown';
-      const textual = e.hasAttribute('data-exact-text') || e.localName === 'option' || e.localName === 'text' || e.localName === 'tspan' || run;
+      // A text, an inline run at any depth inside a plain paragraph (agent.js `run`), an option (its label) or an SVG
+      // text reads as its own value, and `-` with none, as the runner's node has a `Text` or has none (observe.rs,
+      // Observe.lean `viewLines`). What it holds, its runs or a slot's region, reads on its own lines.
+      const nonRun = n => /^(img|button|input|textarea|select|option|progress|video|audio|iframe|canvas|svg)$/.test(n.localName)
+        || n.hasAttribute('data-exact-progress') || n.hasAttribute('data-hatch') || n.hasAttribute('data-scroll') || n.hasAttribute('data-exact-list');
+      const isRun = n => {
+        if (n.hasAttribute('data-exact-text') || nonRun(n)) return false;
+        for (let p = n.parentElement; p; p = p.parentElement) {
+          if (p.hasAttribute('data-exact-text')) return p.getAttribute('markup') !== 'markdown' && !p.hasAttribute('data-atoms');
+          if (nonRun(p)) return false;
+        }
+        return false;
+      };
+      const textual = e.hasAttribute('data-exact-text') || e.localName === 'option' || e.localName === 'text' || e.localName === 'tspan' || isRun(e);
       // A live `time`'s text is a host presentation the runner's observation leaves out (observe.rs).
       const liveTime = e.localName === 'time' && e.hasAttribute('datetime');
       const own = e.$source ?? e.childNodes.filter(c => c.nodeType === 3).map(c => c.data).join('');

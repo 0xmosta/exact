@@ -163,16 +163,27 @@ export function install(exact, { passive = false } = {}) {
   // it stands, as the runner's tree has it. It takes an id of the views' and is no view: `views` holds elements.
   const under = el => { const heads = [...el.childNodes].filter(c => c.nodeType === 8 && c.$exactTree); return heads.length ? [...kids(el), ...heads].sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1) : kids(el); };
   const head = (c, depth) => { const i = id(c); views.delete(i); return { id: i, type: 'Head', depth, props: {} }; };
-  // A text's inline runs are text nodes too (the runner's tree; element.rs
-  // marks only the paragraph `data-exact-text`).
-  // (A flowed paragraph's runs are held off the page: runs too.)
-  const run = el => !el.isConnected || el.parentElement?.hasAttribute('data-exact-text') && el.parentElement.getAttribute('markup') !== 'markdown' && !el.parentElement.hasAttribute('data-atoms');
+  // An inline run is an HTML text element inside a plain paragraph (`[data-exact-text]`), at any depth.
+  // (A flowed paragraph's runs are held off the page: runs too, unless they are non-run elements.)
+  const NON_RUN = /^(IMG|BUTTON|INPUT|TEXTAREA|SELECT|OPTION|PROGRESS|VIDEO|AUDIO|IFRAME|CANVAS|SVG)$/;
+  const nonRun = el => el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || NON_RUN.test(el.tagName)
+    || el.exactNative || el.exactMarkup || el.hasAttribute('data-exact-progress')
+    || el.hasAttribute('data-hatch') || el.hasAttribute('data-scroll') || el.hasAttribute('data-exact-list');
+  const run = el => {
+    if (el.hasAttribute('data-exact-text') || nonRun(el)) return false;
+    if (!el.isConnected) return true;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (p.hasAttribute('data-exact-text')) return p.getAttribute('markup') !== 'markdown' && !p.hasAttribute('data-atoms');
+      if (nonRun(p)) return false;
+    }
+    return false;
+  };
   // An SVG element's node type, by element.rs's tags (a nested `svg` is a viewport).
   const SVG = { svg: 'Svg', g: 'SvgGroup', path: 'SvgPath', polyline: 'SvgPolyline', polygon: 'SvgPolygon', circle: 'SvgCircle', line: 'SvgLine', rect: 'SvgRect', ellipse: 'SvgEllipse', defs: 'SvgDefs', linearGradient: 'SvgLinearGradient', radialGradient: 'SvgRadialGradient', stop: 'SvgStop', use: 'SvgUse', symbol: 'SvgSymbol', clipPath: 'SvgClipPath', text: 'SvgText', tspan: 'SvgTSpan', marker: 'SvgMarker', mask: 'SvgMask', pattern: 'SvgPattern', foreignObject: 'SvgForeignObject', filter: 'SvgFilter' };
   const svg = el => el.localName === 'svg' && el.parentElement?.namespaceURI === el.namespaceURI ? 'SvgViewport' : SVG[el.localName] ?? (el.localName.startsWith('fe') ? 'SvgFe' : 'View');
   // A paragraph's run is text, but an image among its words is an `Image`, as the runner's tree types it (LLP 1011.002).
-  const type = el => el.exactNative ? 'NativeView' : el.namespaceURI === 'http://www.w3.org/2000/svg' ? svg(el) : el.exactMarkup ? 'TextInput' : el.localName === 'select' || el.localName === 'button' && el.hasAttribute('data-button-style') || el.localName === 'input' && /^(file|checkbox|radio|range|date|time|datetime-local)$/.test(el.type) || el.hasAttribute('data-exact-progress') || el.localName === 'progress' ? 'Control' : el.localName === 'option' || el.hasAttribute('data-exact-text') || run(el) && el.tagName !== 'IMG' ? 'Text' : el.querySelector(':scope > canvas[data-surface]') ? 'Canvas' : el.dataset.scroll ? (el.hasAttribute('data-exact-list') ? 'List' : 'ScrollView') : TYPES[el.tagName] ?? 'View';
-  const record = (el, depth) => {
+  const type = el => el.exactNative ? 'NativeView' : el.namespaceURI === 'http://www.w3.org/2000/svg' ? svg(el) : el.exactMarkup ? 'TextInput' : el.localName === 'select' || el.localName === 'button' && el.hasAttribute('data-button-style') || el.localName === 'input' && /^(file|checkbox|radio|range|date|time|datetime-local)$/.test(el.type) || el.hasAttribute('data-exact-progress') || el.localName === 'progress' ? 'Control' : el.localName === 'option' || el.hasAttribute('data-exact-text') || run(el) ? 'Text' : el.querySelector(':scope > canvas[data-surface]') ? 'Canvas' : el.dataset.scroll ? (el.hasAttribute('data-exact-list') ? 'List' : 'ScrollView') : TYPES[el.tagName] ?? 'View';
+  const record = (el, depth, flowHidden = null) => {
     const props = {};
     if (el.hasAttribute('data-decorations')) props.decorations = el.getAttribute('data-decorations');
     if (el.dataset.testid) props.testId = el.dataset.testid;
@@ -186,16 +197,19 @@ export function install(exact, { passive = false } = {}) {
     else if (el.tagName === 'IMG' && el.getAttribute('alt')) props.accessibilityLabel = el.getAttribute('alt');
     // A text's `text` is what it draws.
     const texts = /^(Text|SvgText|SvgTSpan)$/.test(type(el));
+    const isFlowed = texts && flowed(el);
+    const childNodes = texts ? (isFlowed ? (el.$flow.nodes ?? []) : [...el.childNodes]) : [];
     // The words under `n` that are drawn: none of a run that is leaving (the tree leaves it out too), nor, with
-    // `shown`, of one that is not displayed.
-    const words = (n, shown) => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType !== 1 || n.hasAttribute('data-exiting') || shown && getComputedStyle(n).display === 'none' ? '' : [...n.childNodes].map(c => words(c, shown)).join('');
-    if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (flowed(el) ? (el.$flow.nodes ? el.$flow.nodes.map(c => words(c)).join('') : el.$flow.text) : el.querySelector('[data-exiting]') ? words(el) : el.textContent);
+    // `shown`, of one that is not displayed (reading `$flow.hidden` for detached flowed runs).
+    const hidden = n => flowHidden?.has(n) || (n.isConnected && getComputedStyle(n).display === 'none');
+    const words = (n, shown) => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType !== 1 || n.hasAttribute('data-exiting') || shown && hidden(n) ? '' : [...n.childNodes].map(c => words(c, shown)).join('');
+    if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (isFlowed ? (el.$flow.nodes ? childNodes.map(c => words(c)).join('') : el.$flow.text) : el.querySelector('[data-exiting]') ? words(el) : el.textContent);
     // A formatted live time's text is the node before its hidden fallback children (live-time.js), as the runner's tree has it.
     else if (el.localName === 'time' && el.hasAttribute('data-time-shown')) props.text = el.firstChild?.nodeType === Node.TEXT_NODE ? el.firstChild.data : '';
-    // A paragraph of runs with no value has no text of its own: its runs carry its words. One with a value (a bound
+    // A paragraph or run with no value has no text of its own: its runs carry its words. One with a value (a bound
     // `""` is one) draws the value and then its shown runs here, where the kernel's hosts draw the value alone, so
     // `expect text` reads each host's own (agent-test.mjs `textOf`).
-    else if (texts && !flowed(el) && (el.$unset === false || [...el.childNodes].some(c => c.nodeType === Node.TEXT_NODE && c.data))) props.text = [...el.childNodes].map(c => words(c, true)).join('');
+    else if (texts && (el.$unset === false || childNodes.some(c => c.nodeType === Node.TEXT_NODE && c.data))) props.text = childNodes.map(c => words(c, true)).join('');
     // An option's, a checkbox's and a radio's value is its authored `value` (the DOM's falls back to its label, or `on`), as the runner's tree gives it.
     // A determinate progress's `value` and `max` as written (LLP 1116 D8): the DOM's `value` is a number.
     if (el.tagName === 'PROGRESS') { for (const k of ['value', 'max']) if (el.hasAttribute(k)) props[k] = el.getAttribute(k); }
@@ -255,12 +269,14 @@ export function install(exact, { passive = false } = {}) {
     const out = [], root = document.getElementById('exact-root'), flag = routeFlags(root);
     // A node's flags are at least its parent's: a flowed paragraph's runs are held off the page, where the projection
     // reaches none of them.
-    const walk = (el, d, up) => {
-      const view = el.nodeType === 1, n = view ? record(el, d) : head(el, d), f = view ? Math.max(up, flag(el)) : up; out.push(n);
+    const walk = (el, d, up, flowHidden = null) => {
+      const view = el.nodeType === 1;
+      const hidden = view && flowed(el) ? (el.$flow.hidden ?? null) : flowHidden;
+      const n = view ? record(el, d, hidden) : head(el, d), f = view ? Math.max(up, flag(el)) : up; out.push(n);
       if (f) n.inactive = true;
       if (f > 1) n.hidden = true;
       if (view && unopened(el)) n.unopened = true;
-      n.children = view ? under(el).map(c => walk(c, d + 1, f).id) : []; return n;
+      n.children = view ? under(el).map(c => walk(c, d + 1, f, hidden).id) : []; return n;
     };
     under(root).forEach(el => walk(el, 0, 0));
     return out;

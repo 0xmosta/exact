@@ -508,6 +508,21 @@ export function writeDraggable(el, value) {
 }
 
 export function applyProps(el, set, clear, adopting = false) {
+  const writeText = (value) => {
+    if (el.childElementCount === 0) {
+      if (el.textContent !== value) el.textContent = value;
+      return;
+    }
+    // Keep child run elements intact: a valued text's own text is its leading text node.
+    const n = el.firstChild;
+    if (n?.nodeType !== 3) {
+      if (value) el.prepend(value);
+    } else if (!value) {
+      n.remove();
+    } else if (n.data !== value) {
+      n.data = value;
+    }
+  };
   // A focused control this batch disables loses the focus once the batch is applied (`blurDisabledFocus`).
   if (set?.disabled === "true" && el === document.activeElement && !host.disabledFocus?.has(el)) {
     (host.disabledFocus ??= new Map()).set(el, undefined);
@@ -567,8 +582,8 @@ export function applyProps(el, set, clear, adopting = false) {
       }
       if (el.localName === "time" && el.childElementCount) {
         el.exactLiveTime?.text(null);
-      } else {
-        el.textContent = "";
+      } else if (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms")) {
+        writeText("");
       }
     } else if (name === "value") {
       el.exactValue = undefined;
@@ -641,8 +656,8 @@ export function applyProps(el, set, clear, adopting = false) {
       }
       if (el.localName === "time" && el.childElementCount) {
         el.exactLiveTime?.text(value);
-      } else if (el.childElementCount === 0 && el.textContent !== value) {
-        el.textContent = value;
+      } else if (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms")) {
+        writeText(value);
       }
     } else if (name === "markupPieces") {
       if (!renderMarkup(el, value, adopting)) continue;

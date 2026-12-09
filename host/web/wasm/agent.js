@@ -28,6 +28,19 @@ function nodeDetail(id, plan = false) {
       value: shownValue(el)
     };
   }
+  if (/^(Text|SvgText|SvgTSpan)$/.test(node.type) && node.props?.text != null
+    && el.getAttribute?.("markup") !== "markdown" && !el.hasAttribute?.("data-atoms")
+    && !(el.localName === "time" && el.hasAttribute?.("datetime"))) {
+    const flowed = host.textflow?.originals?.(node.id);
+    if (flowed || node.children?.length || el.childElementCount > 0) {
+      const hidden = flowed?.hidden;
+      const words = (n) => n.nodeType === 3 ? n.data
+        : n.nodeType !== 1 || n.hasAttribute("data-exiting")
+          || hidden?.has(n) || host.textflow?.isHidden?.(n) || (n.isConnected && getComputedStyle(n).display === "none") ? ""
+        : [...n.childNodes].map(words).join("");
+      node.props = { ...node.props, text: (flowed ? flowed.nodes : [...el.childNodes]).map(words).join("") };
+    }
+  }
   delete node.frame;
   delete node.absolute;
   delete node.content;
@@ -174,6 +187,21 @@ function tree(request) {
         ...node.props,
         value: shownValue(el)
       };
+    }
+    // A valued text that holds inline runs draws its value followed by its shown runs on the web;
+    // report those drawn words so `expect text` reads the page consistently with the JS host.
+    if (/^(Text|SvgText|SvgTSpan)$/.test(node.type) && node.props?.text != null && el
+      && el.getAttribute?.("markup") !== "markdown" && !el.hasAttribute?.("data-atoms")
+      && !(el.localName === "time" && el.hasAttribute?.("datetime"))) {
+      const flowed = host.textflow?.originals?.(node.id);
+      if (flowed || node.children?.length || el.childElementCount > 0) {
+        const hidden = flowed?.hidden;
+        const words = (n) => n.nodeType === 3 ? n.data
+          : n.nodeType !== 1 || n.hasAttribute("data-exiting")
+            || hidden?.has(n) || host.textflow?.isHidden?.(n) || (n.isConnected && getComputedStyle(n).display === "none") ? ""
+          : [...n.childNodes].map(words).join("");
+        node.props = { ...node.props, text: (flowed ? flowed.nodes : [...el.childNodes]).map(words).join("") };
+      }
     }
     // The projection opt-out is a written style, not a prop or a browser default.
     if (el?.dataset?.exactSaid?.split(' ').includes('appearance')) {

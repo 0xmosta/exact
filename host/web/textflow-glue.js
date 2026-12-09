@@ -532,7 +532,10 @@ export function createTextFlow({ views, request, advance, present, admitTimers =
       if (auto && s.info.refusal) return { s, autoHeight: true, skipped: s.info.refusal };
       if (!auto && !definiteHeight(s.el)) return { s, skipped: 'a percentage height is not proven definite; ordinary text retained' };
       if (s.needsSource) {
-        s.original = [...s.el.childNodes]; s.runs = sourceRuns(s.el, mac); s.runEnds = s.runs.map(r => r.end);
+        const hidden = new Set();
+        const scan = n => { for (const child of n.childNodes ?? []) if (child.nodeType === 1) { if (getComputedStyle(child).display === 'none') hidden.add(child); else scan(child); } };
+        scan(s.el);
+        s.original = [...s.el.childNodes]; s.hidden = hidden; s.runs = sourceRuns(s.el, mac); s.runEnds = s.runs.map(r => r.end);
         s.text = s.runs.map(r => r.text).join(''); s.needsSource = false; s.recheck = true;
         s.position = s.el.style.position; s.contain = s.el.style.contain;
       }
@@ -851,6 +854,8 @@ export function createTextFlow({ views, request, advance, present, admitTimers =
       unpinFlowed(pending);
     },
     facts(id) { return states.get(id)?.facts ?? null; },
+    originals(id) { const s = states.get(id); return s?.rendered ? { nodes: s.original, hidden: s.hidden } : null; },
+    isHidden(el) { for (const s of states.values()) if (s.hidden?.has(el)) return true; return false; },
     reset() {
       unpinAll();
       clock.reset();
