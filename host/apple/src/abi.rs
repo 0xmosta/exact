@@ -800,8 +800,7 @@ impl<D: DataSource> Bridge<D> {
         if carried.as_ref().is_none_or(|c| c.fresh_state) {
             self.seed_window_state(&mut snapshot);
         }
-        let fonts = self.fonts;
-        let fonts_ctx = self.fonts_ctx;
+        let (fonts, fonts_ctx) = (self.fonts, self.fonts_ctx);
         let control_text = self.control_text;
         let native_timers = self.native_timers;
         let wall = self.live_clock;
@@ -872,6 +871,7 @@ impl<D: DataSource> Bridge<D> {
                     booted_faults,
                     geometry: layout.geometry,
                     preferences: self.preferences,
+                    tree_base: base,
                 });
                 self.output.len() as u32
             }
@@ -1185,10 +1185,10 @@ impl<D: DataSource> Bridge<D> {
             1 => h.advance_until_request(now_ms),
             _ => h.advance(now_ms),
         });
+        self.sync_window_mode();
         self.emit(out)
     }
 
-    /// Whether the display drives frame tasks (LLP 1073 D4).
     /// A presented display frame (LLP 1073 D5).
     pub fn frame(&mut self, now_ms: f64) -> u32 {
         let out = self

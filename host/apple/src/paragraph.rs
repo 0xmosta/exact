@@ -582,15 +582,20 @@ impl<D: DataSource> Host<D> {
             props.insert("faceBoxSize", size);
         }
         let env = self.runner.kernel().env_of(id);
-        let held_vis = self.initial_shown_visibility(&node);
-        let (style, _skipped) = match held_vis {
-            Some(v) => {
-                let mut shown = style::Shown::default();
-                shown.visibility = Some(v);
-                style::style_json_presented(&node, &env, &shown)
-            }
-            None => style::style_json_for(&node, &env),
+        let (mut shown, own_color) = if node.node_type == exact_kernel::NodeType::Svg {
+            (style::Shown::default(), false)
+        } else {
+            self.effective_shown_paint(&node)
         };
+        let held_vis = if node.node_type == exact_kernel::NodeType::Svg {
+            None
+        } else {
+            shown
+                .visibility
+                .or_else(|| self.initial_shown_visibility(&node))
+        };
+        shown.visibility = held_vis;
+        let (style, _skipped) = style::style_json_with_shown(&node, &env, &shown, own_color, None);
         if held_vis.is_some() {
             self.paint.visibilities.insert(id);
         }
@@ -654,42 +659,33 @@ impl<D: DataSource> Host<D> {
         self.update_node_inner(id, None, Some(press_translate), batch);
     }
 
-    /// Receipt updates can prove an owner's paragraph inputs stayed the same.
-    /// A host refresh (environment, bar typography or native projection) resends them.
-    pub(super) fn update_node(
+    /// Structural and projection bookkeeping for a touched node before child
+    /// lists are attached; returns whether its props and style should be
+    /// emitted once motion has advanced to the batch's clock.
+    pub(super) fn prepare_touched_node(
         &mut self,
         id: ViewId,
         stamp: Option<exact_kernel::ParagraphStamp>,
         batch: &mut Batch,
-    ) {
-        self.update_node_inner(id, stamp, None, batch);
-    }
-
-    fn update_node_inner(
-        &mut self,
-        id: ViewId,
-        stamp: Option<exact_kernel::ParagraphStamp>,
-        hold_press: Option<exact_kernel::Vec2>,
-        batch: &mut Batch,
-    ) {
+    ) -> bool {
         if self.svg.element(self.runner.kernel(), id).is_some() {
-            return;
+            return false;
         }
         if let Some(owner) = self.option_owner(id) {
             if !batch.creates(owner) {
                 // Its control reads it from the kernel: say so, as no op will.
                 batch.controls = true;
             }
-            return;
+            return false;
         }
         self.queue_layout(id);
         self.note_overflow_transform(id);
         if self.flat.nodes.contains(&id) {
-            return;
+            return false;
         }
         let paragraph = self.paragraph_owner(id);
         if self.reconcile_projection_with(id, paragraph, batch) {
-            return;
+            return false;
         }
         if let Some(owner) = self.image_paragraph(id) {
             self.dirty_paragraphs.insert(owner);
@@ -701,33 +697,48 @@ impl<D: DataSource> Host<D> {
                 self.dirty_paragraphs.insert(owner);
             }
             if owner != id {
-                return;
+                return false;
             }
         }
         if let Some(motion) = self.turn.motion {
             (motion.track_height)(self, id);
         }
-        if self.native_protected_id(id) {
+        !self.native_protected_id(id)
+    }
+
+    /// Emit props and style for a surviving live view with its current
+    /// presented paint and visibility.
+    pub(super) fn emit_updated_node(
+        &mut self,
+        id: ViewId,
+        hold_press: Option<exact_kernel::Vec2>,
+        batch: &mut Batch,
+    ) {
+        let Some(node) = self.runner.kernel().node(id) else {
             return;
-        }
-        let node = self.runner.kernel().node(id).expect("live");
+        };
         let mut props = self.props_of(&node);
         if let Some(size) = self.face_box_size(id) {
             props.insert("faceBoxSize", size);
         }
         let env = self.runner.kernel().env_of(id);
-        let held_vis = self.initial_shown_visibility(&node);
-        let held_tf = self.engine.presented_transform(motion_node(node.key));
-        let (style, _skipped) = match hold_press {
-            Some(pt) => style::style_json_holding_press(&node, &env, pt),
-            None if held_vis.is_some() || held_tf.is_some() => {
-                let mut shown = style::Shown::default();
-                shown.visibility = held_vis;
-                shown.transform = held_tf;
-                style::style_json_presented(&node, &env, &shown)
-            }
-            None => style::style_json_for(&node, &env),
+        let (mut shown, own_color) = if node.node_type == exact_kernel::NodeType::Svg {
+            let mut shown = style::Shown::default();
+            shown.transform = self.engine.presented_transform(motion_node(node.key));
+            (shown, false)
+        } else {
+            self.effective_shown_paint(&node)
         };
+        let held_vis = if node.node_type == exact_kernel::NodeType::Svg {
+            None
+        } else {
+            shown
+                .visibility
+                .or_else(|| self.initial_shown_visibility(&node))
+        };
+        shown.visibility = held_vis;
+        let (style, _skipped) =
+            style::style_json_with_shown(&node, &env, &shown, own_color, hold_press);
         if held_vis.is_some() {
             self.paint.visibilities.insert(id);
         }
@@ -747,6 +758,18 @@ impl<D: DataSource> Host<D> {
             m.style = self.style_texts.share(style);
         }
         self.emit_separators_beside(id, batch);
+    }
+
+    fn update_node_inner(
+        &mut self,
+        id: ViewId,
+        stamp: Option<exact_kernel::ParagraphStamp>,
+        hold_press: Option<exact_kernel::Vec2>,
+        batch: &mut Batch,
+    ) {
+        if self.prepare_touched_node(id, stamp, batch) {
+            self.emit_updated_node(id, hold_press, batch);
+        }
     }
 
     /// A placement moves a `portal` mover without touching it: each mover
@@ -900,7 +923,7 @@ impl<D: DataSource> Host<D> {
             }
         }
         for (id, stamp) in images {
-            self.update_node(id, stamp, batch);
+            self.update_node_inner(id, stamp, None, batch);
         }
     }
 
@@ -918,15 +941,14 @@ impl<D: DataSource> Host<D> {
         let Some(node) = kernel.node(view) else {
             return self.restyle_leaving(view, batch);
         };
-        let key = motion_node(node.key);
-        let mut shown = self.shown_paint(key);
+        let (mut shown, own_color) = self.effective_shown_paint(&node);
         if shown.visibility.is_none() {
             shown.visibility = self.effective_presented_visibility(&node);
         }
         let color = shown.get(Property::Color);
         // Each node's own owner resolves its lengths (LLP 1123 D9, D12)
         let env = |key: exact_kernel::NodeKey| kernel.arena().env_of(key.index);
-        let own = style::style_json_presented(&node, &env(node.key), &shown).0;
+        let own = style::style_json_with_shown(&node, &env(node.key), &shown, own_color, None).0;
         let mut restyled = vec![(view, own)];
         let mut runs = Vec::new();
         if inherits {
@@ -935,7 +957,14 @@ impl<D: DataSource> Host<D> {
                 let Some(c) = kernel.node(child) else {
                     continue;
                 };
-                if c.source_of(exact_kernel::StyleId::TextColor) != Some(view) {
+                if c.style.mask.has(exact_kernel::StyleId::TextColor)
+                    || c.starts(exact_kernel::StyleId::TextColor)
+                {
+                    continue;
+                }
+                let c_key = motion_node(c.key);
+                let c_shown = self.shown_paint(c_key);
+                if self.has_own_color_motion(c_key, &c_shown) {
                     continue;
                 }
                 if let Some((owner, _)) = self.inline_runs.get(&child) {
@@ -976,13 +1005,12 @@ impl<D: DataSource> Host<D> {
         let Some(node) = kernel.node(view) else {
             return self.restyle_leaving(view, batch);
         };
-        let key = motion_node(node.key);
-        let mut shown = self.shown_paint(key);
+        let (mut shown, own_color) = self.effective_shown_paint(&node);
         if shown.visibility.is_none() {
             shown.visibility = self.effective_presented_visibility(&node);
         }
         let env = |key: exact_kernel::NodeKey| kernel.arena().env_of(key.index);
-        let own = style::style_json_presented(&node, &env(node.key), &shown).0;
+        let own = style::style_json_with_shown(&node, &env(node.key), &shown, own_color, None).0;
         let mut restyled = vec![(view, own)];
         let mut dirty_runs: Vec<(ViewId, ViewId, Option<exact_kernel::Visibility>)> = Vec::new();
         let mut dirty_owners = Vec::new();
@@ -1043,15 +1071,20 @@ impl<D: DataSource> Host<D> {
         node: &exact_kernel::NodeRef<'_>,
         color: Option<exact_motion::Value>,
     ) -> String {
-        let mut inherited = self.shown_paint(motion_node(node.key));
-        if inherited.get(Property::Color).is_none() {
-            inherited.set(Property::Color, color);
+        let key = motion_node(node.key);
+        let mut inherited = self.shown_paint(key);
+        let own_color = self.has_own_color_motion(key, &inherited);
+        if !own_color {
+            inherited.set(
+                Property::Color,
+                color.or_else(|| self.inherited_shown_color(node)),
+            );
         }
         if inherited.visibility.is_none() {
             inherited.visibility = self.effective_presented_visibility(node);
         }
         let env = self.runner.kernel().arena().env_of(node.key.index);
-        style::style_json_inherited(node, &env, &inherited).0
+        style::style_json_with_shown(node, &env, &inherited, own_color, None).0
     }
 
     /// `style` to a view's presenter where it differs from what it shows; an

@@ -32,6 +32,7 @@ pub(super) struct PreparedHost<D: DataSource> {
     pub(super) booted_faults: Option<exact_runner::FaultSnapshot>,
     pub(super) geometry: crate::host::LaunchGeometry,
     pub(super) preferences: exact_runner::Preferences,
+    pub(super) tree_base: TreeBase,
 }
 
 impl<D: DataSource> Bridge<D> {

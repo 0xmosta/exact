@@ -158,11 +158,6 @@ pub(crate) fn mark_wait_continue(reply: &mut String) {
     mark_flag(reply, FLAG_WAIT_CONTINUE, "waitContinue");
 }
 
-/// Mark `needsApply` on a finished batch, whether binary or JSON.
-pub(crate) fn mark_needs_apply(reply: &mut String) {
-    mark_flag(reply, FLAG_NEEDS_APPLY, "needsApply");
-}
-
 #[inline]
 fn push_var_u32(out: &mut Vec<u8>, mut v: u32) {
     while v >= 0x80 {

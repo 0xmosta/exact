@@ -59,9 +59,11 @@ impl<D: DataSource> Host<D> {
         receipts: &[Timed],
         error: Option<String>,
         strip_prevent: bool,
+        needs_apply: bool,
     ) -> String {
-        let (mut batch, error) =
-            self.commit_tree_inner(receipts, error, Batch::new(), strip_prevent);
+        let mut batch = Batch::new();
+        batch.needs_apply = needs_apply;
+        let (mut batch, error) = self.commit_tree_inner(receipts, error, batch, strip_prevent);
         let arrange = self.arrange_after_commit(&mut batch);
         self.group_after_commit(&mut batch);
         self.commit_finish(batch, error.or(arrange))
@@ -201,6 +203,8 @@ impl<D: DataSource> Host<D> {
         // scrollers it left, which its new parent chain does not reach, re-measure.
         let mut lost_transform = false;
         let mut handlers = Vec::new();
+        let mut touched_emit = Vec::new();
+        let mut reconcile_fields = Vec::new();
         for t in receipts {
             let r = &t.receipt;
             // Flights capture their leavers before an exit takes them
@@ -258,17 +262,17 @@ impl<D: DataSource> Host<D> {
                 if let Some(node) = self.runner.kernel().node_by_key(*key) {
                     let id = node.id;
                     let had = self.mirror.get(&id).is_some_and(|m| m.overflow_transform);
-                    self.update_node(id, node.paragraph_stamp(), batch);
+                    if self.prepare_touched_node(id, node.paragraph_stamp(), batch)
+                        && !touched_emit.contains(&id)
+                    {
+                        touched_emit.push(id);
+                    }
                     lost_transform |=
                         had && !self.mirror.get(&id).is_some_and(|m| m.overflow_transform);
                 }
             }
-            if let Some(node) = r
-                .reconcile_field
-                .and_then(|k| self.runner.kernel().node_by_key(k))
-            {
-                let value = exact_kernel::control::bound_field_value(node.props);
-                batch.props(node.id, &[("value", value.into_owned())], &[]);
+            if let Some(k) = r.reconcile_field {
+                reconcile_fields.push(k);
             }
         }
         let empty_owners = IdSet::default();
@@ -396,9 +400,18 @@ impl<D: DataSource> Host<D> {
                 (drag.reconcile_transforms)(self, batch);
             }
         }
-        self.repaint_renewed(&repaint, batch);
         let seek = self.engine.advance(self.engine_time(self.now_ms));
         debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+        for id in touched_emit {
+            self.emit_updated_node(id, None, batch);
+        }
+        for key in reconcile_fields {
+            if let Some(node) = self.runner.kernel().node_by_key(key) {
+                let value = exact_kernel::control::bound_field_value(node.props);
+                batch.props(node.id, &[("value", value.into_owned())], &[]);
+            }
+        }
+        self.repaint_renewed(&repaint, batch);
         height_target_error
     }
 

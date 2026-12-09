@@ -100,6 +100,67 @@ impl<D: DataSource> Host<D> {
         shown
     }
 
+    /// Whether `node` has its own moving or filling `color` motion (including a
+    /// `forwards`-filled animation whose endpoint equals the base colour).
+    pub(super) fn has_own_color_motion(&self, node: u64, shown: &Shown) -> bool {
+        shown.get(Property::Color).is_some()
+            || self
+                .engine
+                .animated(node, Property::Color, exact_motion::Value::ZERO)
+                .is_some()
+    }
+
+    /// The presented `color` an ancestor currently moves or fills for a node
+    /// that inherits `color`, stopping at any ancestor that owns `color` or
+    /// applies its own `color` animation.
+    pub(super) fn inherited_shown_color(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+    ) -> Option<exact_motion::Value> {
+        if node.style.mask.has(exact_kernel::StyleId::TextColor)
+            || node.starts(exact_kernel::StyleId::TextColor)
+        {
+            return None;
+        }
+        let kernel = self.runner.kernel();
+        let mut at = node.parent;
+        while let Some(id) = at {
+            let anc = kernel.node(id)?;
+            let key = exact_kernel::motion::motion_node(anc.key);
+            if let Some(color) = self.paint.motion.shown(&self.engine, key, Property::Color) {
+                return Some(color);
+            }
+            if self
+                .engine
+                .animated(key, Property::Color, exact_motion::Value::ZERO)
+                .is_some()
+                || anc.style.mask.has(exact_kernel::StyleId::TextColor)
+                || anc.starts(exact_kernel::StyleId::TextColor)
+            {
+                return None;
+            }
+            at = anc.parent;
+        }
+        None
+    }
+
+    /// `node`'s own presented paint together with any inherited moving or
+    /// filling `color`, and whether `shown`'s `color` belongs to `node`.
+    pub(super) fn effective_shown_paint(&self, node: &exact_kernel::NodeRef<'_>) -> (Shown, bool) {
+        let key = exact_kernel::motion::motion_node(node.key);
+        let mut shown = self.shown_paint(key);
+        let own_color = self.has_own_color_motion(key, &shown);
+        if own_color && shown.get(Property::Color).is_none() {
+            shown.set(
+                Property::Color,
+                self.engine.sampled_value(key, Property::Color),
+            );
+        } else if !own_color {
+            shown.set(Property::Color, self.inherited_shown_color(node));
+        }
+        (shown, own_color)
+    }
+
     /// Effective presented `visibility` override for `node` (its own active
     /// transition/animation, else an ancestor's if `node` inherits `visibility`),
     /// or `None` when the committed computed row shows.

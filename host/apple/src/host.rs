@@ -1191,11 +1191,7 @@ impl<D: DataSource> Host<D> {
         let a = self.runner.dispatch_at(view, event, now);
         let strip_prevent = is_cancel && self.runner.take_arrival_prevented() != Some(true);
         let error = a.error.map(|e| format!("{e:?}"));
-        let mut out = self.in_inert_entry(|h| h.commit_event(&a.receipts, error, strip_prevent));
-        if a.needs_apply {
-            crate::batch::mark_needs_apply(&mut out);
-        }
-        out
+        self.in_inert_entry(|h| h.commit_event(&a.receipts, error, strip_prevent, a.needs_apply))
     }
 
     /// [`Host::dispatch_at`] at the clock's last value.
@@ -1230,20 +1226,7 @@ impl<D: DataSource> Host<D> {
     }
 
     fn advanced(&mut self, a: exact_runner::Advanced) -> String {
-        // A frame task puts the runner at the display's target; with the
-        // first-frame rule the host's clock stays the wall's (LLP 1003.001 D5).
-        if !self.engine.starts_on_frame() {
-            self.now_ms = a.now_ms.max(self.now_ms);
-        }
-        if let Some(canvas) = self.turn.canvas {
-            (canvas.frame)(self);
-        }
-        let error = a.error.map(|e| format!("{e:?}"));
-        let mut out = self.in_inert_entry(|host| host.commit(&a.receipts, error));
-        if a.needs_apply {
-            crate::batch::mark_needs_apply(&mut out);
-        }
-        out
+        self.finish_advanced(a)
     }
 
     /// The viewport changed: lay out again; the batch carries the frames

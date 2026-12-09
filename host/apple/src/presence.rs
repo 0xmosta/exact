@@ -55,9 +55,12 @@ pub(crate) struct Presence {
     layout: LayoutMotion,
     /// The boot batch is presented: a restated `translate` moves from here on.
     pub(super) boot_presented: bool,
-    /// Views whose restated `:active translate` re-sent their base style, for
-    /// `present` to show their own paint over it again (`restate.rs`).
-    pub(super) press_paint: Vec<ViewId>,
+    /// Geometry `present` ops withheld when field chrome stayed provisional,
+    /// replayed once a later layout settles (`layout.rs`).
+    pub(super) withheld_presents: Vec<(ViewId, &'static str)>,
+    /// A view or viewport change waiting for a yielded `needs_apply` step to
+    /// finish before applying (`fold.rs`, `resize.rs`).
+    pub(super) pending_view: Option<super::fold::PendingView>,
     /// A resize lays out next: positions are taken, not animated.
     pub(super) snap: bool,
     /// The layout under way follows a runner commit (`Host::commit_tree`),
@@ -253,7 +256,8 @@ impl<D: DataSource> Host<D> {
             let a = self.runner.advance_until_request(to);
             return self.advanced(a);
         }
-        let (mut batch, mut error, mut needs_apply) = (Batch::new(), None, false);
+        let (mut batch, mut error, mut needs_apply, mut stopped_on_request) =
+            (Batch::new(), None, false, false);
         for _ in 0..LAYOUT_STOPS {
             let step = layout_step(&self.runner, to);
             let a = self.runner.advance_until_request(step);
@@ -264,6 +268,7 @@ impl<D: DataSource> Host<D> {
             // A commit that sent stops the jump: the next send would drop
             // its reply (LLP 1016 D5).
             needs_apply = a.needs_apply;
+            stopped_on_request = a.stopped_on_request;
             let stopped = a.error.is_some() || a.stopped_on_request || a.needs_apply || step >= to;
             let failed = error.or(a.error.map(|e| format!("{e:?}")));
             (batch, error) = self.commit_tree(&a.receipts, failed, batch);
@@ -276,6 +281,22 @@ impl<D: DataSource> Host<D> {
             }
         }
         batch.needs_apply = needs_apply;
+        if !needs_apply && !stopped_on_request {
+            if let Some(pending) = self.take_ready_pending_view() {
+                let owned = self.runner.enter_fire_budget();
+                self.persist();
+                self.emit_language(&mut batch);
+                if let Some(drag) = self.turn.drag {
+                    (drag.emit_transforms)(self, &mut batch);
+                }
+                self.present(&mut batch, false);
+                let out = self.apply_pending_view(pending, batch, error).0;
+                if owned {
+                    self.runner.clear_fire_budget();
+                }
+                return out;
+            }
+        }
         self.commit_finish(batch, error)
     }
 
@@ -519,7 +540,6 @@ impl<D: DataSource> Host<D> {
             }
             self.present_value(view, p.property, p.node, p.value, boot, batch);
         }
-        self.merge_press_paint(&mut colored, batch);
         for (_, view, inherits) in colored {
             self.present_colors(view, batch, inherits);
         }
@@ -574,6 +594,35 @@ impl<D: DataSource> Host<D> {
             return;
         }
         emit_present_op(batch, view, property, values);
+    }
+
+    /// Re-emit geometry `present` ops that were stripped during an earlier
+    /// provisional layout failure once layout succeeds.
+    pub(super) fn emit_withheld_presents(&mut self, batch: &mut Batch) {
+        for (view, name) in std::mem::take(&mut self.presence.withheld_presents) {
+            let property = match name {
+                "translate" => Property::Translate,
+                "scale" => Property::Scale,
+                "rotate" => Property::Rotate,
+                "layout" => Property::Layout,
+                _ => continue,
+            };
+            let Some(key) = self.runner.kernel().node(view).map(|n| n.key).or_else(|| {
+                self.presence
+                    .leaving
+                    .iter()
+                    .find(|l| l.view == view)
+                    .map(|l| l.key)
+            }) else {
+                continue;
+            };
+            let node = motion_node(key);
+            let value = self
+                .engine
+                .sampled_value(node, property)
+                .unwrap_or_else(|| property.identity().unwrap_or(exact_motion::Value::ZERO));
+            self.present_value(view, property, node, value, false, batch);
+        }
     }
 }
 

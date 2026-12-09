@@ -89,6 +89,11 @@ impl<D: DataSource> Host<D> {
         }
         if batch.layout_provisional {
             self.withhold_layout();
+            for entry in batch.take_geometry_presents() {
+                if !self.presence.withheld_presents.contains(&entry) {
+                    self.presence.withheld_presents.push(entry);
+                }
+            }
         }
         if self.layout_withheld {
             batch.withhold(!batch.layout_provisional);
@@ -113,12 +118,21 @@ impl<D: DataSource> Host<D> {
         self.runner.report_views();
         // Every batch's exit, so an owed check is woken by whatever call comes at its deadline.
         self.request_route_overflow();
-        let repeatable = finished && error.is_none() && batch.repeatable();
-        let deadline = self.route_overflow_due(if repeatable {
+        if self.runner.is_poisoned() {
+            self.presence.pending_view = None;
+        }
+        let repeatable = finished
+            && error.is_none()
+            && self.presence.pending_view.is_none()
+            && batch.repeatable();
+        let mut deadline = self.route_overflow_due(if repeatable {
             self.runner.collection_timer_due_ms()
         } else {
             self.runner.timer_due_ms()
         });
+        if let Some(pending) = &self.presence.pending_view {
+            deadline = Some(deadline.map_or(pending.at_ms, |d| d.min(pending.at_ms)));
+        }
         self.finished_deadline =
             (finished && error.is_none() && !self.resize_pending).then_some(deadline);
         let key = repeatable.then(|| self.quiet_collection_key()).flatten();
@@ -603,10 +617,11 @@ impl<D: DataSource> Host<D> {
         self.place_timelines(batch);
         self.emit_fragments(batch);
         self.emit_tables(batch);
-        // A withheld batch held the scenes it placed: sent again
+        // A withheld batch held the scenes and geometry presents it placed: sent again
         if self.layout_withheld {
             self.svg.resend();
             self.emit_svg(batch);
+            self.emit_withheld_presents(batch);
         }
         self.layout_withheld = false;
         self.emit_ranks(batch);
