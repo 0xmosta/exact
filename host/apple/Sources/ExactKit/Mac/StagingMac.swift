@@ -195,7 +195,7 @@ extension Presenter {
             guard v.scroll == nil, !scrollers.contains(id), listViews[id] == nil, leaving[id] == nil,
                   !navigation.keepsForExit(id), !navigation.tracks(id), v.props["hatch"] == nil, controls.controls[id] == nil else { continue }
             guard subsystemTracked.isEmpty || !subsystemTracked.contains(id) else { continue }
-            guard !boxAnimations.tracks(id), !blocks.hasEntry(id), tableGrid.sizes[id] == nil, tableGrid.places[id] == nil else { continue }
+            guard !boxAnimations.tracks(id), !blocks.hasEntry(id), !fixedOverlay.isLifted(v), !fixedOverlay.ownsHolder(for: v), tableGrid.sizes[id] == nil, tableGrid.places[id] == nil else { continue }
             guard !toolbar.reads.nodes.contains(id) else { continue }
             guard let top = validTop(of: v) else { continue }
             plan.retiredOps[index] = true
@@ -296,7 +296,7 @@ extension Presenter {
                   !navigation.keepsForExit(id), !navigation.tracks(id), v.props["hatch"] == nil,
                   controls.controls[id] == nil else { return false }
             guard subsystemTracked.isEmpty || !subsystemTracked.contains(id) else { return false }
-            guard !boxAnimations.tracks(id), !blocks.hasEntry(id), tableGrid.sizes[id] == nil,
+            guard !boxAnimations.tracks(id), !blocks.hasEntry(id), !fixedOverlay.isLifted(v), !fixedOverlay.ownsHolder(for: v), tableGrid.sizes[id] == nil,
                   tableGrid.places[id] == nil, !toolbar.reads.nodes.contains(id) else { return false }
             return !v.hasBoxFilter && v.field == nil && v.textArea == nil && v.video == nil
                 && v.web == nil && v.metal == nil && v.overlay == nil && v.glassFollower == nil
@@ -430,7 +430,7 @@ extension Presenter {
         chrome.unplace(id)
         elements.destroyed(id)
         blocks.destroyed(id)
-        stickies.forget(id); fixedOverlay.forget(id)
+        stickies.forget(id); fixedOverlay.forget(id, owner: views[id] ?? leaving[id]?.view, members: leaving[id]?.members ?? [])
         tableGrid.forget(id)
         flightHost.forget(id)
         views[id]?.holdGone()

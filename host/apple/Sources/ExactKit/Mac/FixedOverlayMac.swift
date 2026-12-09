@@ -66,6 +66,12 @@ package final class FixedOverlay {
     }
 
     package func isLifted(_ view: NodeView) -> Bool { mountedIn[view.id] != nil }
+    package func ownsHolder(for view: NodeView) -> Bool {
+        let key = ObjectIdentifier(view)
+        if let h = blockHolders[key], holderOwners[ObjectIdentifier(h)]?.view === view { return true }
+        if let h = cbHolders[key], holderOwners[ObjectIdentifier(h)]?.view === view { return true }
+        return false
+    }
     var liftedIDs: Dictionary<UInt32, FixedHolder>.Keys { mountedIn.keys }
 
     package func gridOrigin(above holder: NSView) -> GridOrigin? {
@@ -138,13 +144,12 @@ package final class FixedOverlay {
 
     /// Keeps any block/CB holder attached to `parent` sized and raised above its scroll view.
     package func raise(in parent: NodeView) {
-        let key = ObjectIdentifier(parent)
-        if let holder = blockHolders[key] {
+        if let holder = liveHolder(in: &blockHolders, for: parent) {
             let frame = parent.laidOutBox
             if holder.frame != frame { holder.frame = frame }
             if parent.subviews.last !== holder { parent.addSubview(holder, positioned: .above, relativeTo: nil) }
         }
-        if let holder = cbHolders[key] {
+        if let holder = liveHolder(in: &cbHolders, for: parent) {
             let container = parent.container
             let frame = parent.scroll == nil ? parent.laidOutBox : CGRect(origin: .zero, size: container.bounds.size)
             if holder.frame != frame { holder.frame = frame }
@@ -152,12 +157,38 @@ package final class FixedOverlay {
         }
     }
 
-    func forget(_ id: UInt32) {
+    func forget(_ id: UInt32, owner: NodeView? = nil, members: [NodeView] = []) {
         pending.remove(id)
         authoredParents.removeValue(forKey: id)
         if let holder = mountedIn.removeValue(forKey: id) {
             holder.entries.removeAll { $0.view == nil || $0.view?.id == id }
         }
+        if let owner { dropHolders(for: owner) }
+        for member in members {
+            if member.id != id {
+                pending.remove(member.id)
+                authoredParents.removeValue(forKey: member.id)
+                if let holder = mountedIn.removeValue(forKey: member.id) {
+                    holder.entries.removeAll { $0.view == nil || $0.view?.id == member.id }
+                }
+            }
+            dropHolders(for: member)
+        }
+    }
+
+    private func dropHolders(for owner: NodeView) {
+        let key = ObjectIdentifier(owner)
+        if let holder = blockHolders.removeValue(forKey: key) { holderOwners.removeValue(forKey: ObjectIdentifier(holder)) }
+        if let holder = cbHolders.removeValue(forKey: key) { holderOwners.removeValue(forKey: ObjectIdentifier(holder)) }
+    }
+
+    private func liveHolder(in map: inout [ObjectIdentifier: FixedHolder], for owner: NodeView) -> FixedHolder? {
+        let key = ObjectIdentifier(owner)
+        guard let holder = map[key] else { return nil }
+        if holderOwners[ObjectIdentifier(holder)]?.view === owner { return holder }
+        map.removeValue(forKey: key)
+        holderOwners.removeValue(forKey: ObjectIdentifier(holder))
+        return nil
     }
 
     func reset() {
@@ -180,7 +211,7 @@ package final class FixedOverlay {
         }
         if parts.count == 3, parts[0] == "block", let id = UInt32(parts[1]), let parent = UInt32(parts[2]), let owner = presenter.views[id] {
             let key = ObjectIdentifier(owner)
-            if let existing = blockHolders[key] { raise(in: owner); return (existing, parent) }
+            if let existing = liveHolder(in: &blockHolders, for: owner) { raise(in: owner); return (existing, parent) }
             let made = FixedHolder(frame: owner.laidOutBox)
             owner.addSubview(made)
             blockHolders[key] = made
@@ -190,7 +221,7 @@ package final class FixedOverlay {
         }
         if parts.count == 3, parts[0] == "cb", let id = UInt32(parts[1]), let parent = UInt32(parts[2]), let owner = presenter.views[id] {
             let key = ObjectIdentifier(owner)
-            if let existing = cbHolders[key] { raise(in: owner); return (existing, parent) }
+            if let existing = liveHolder(in: &cbHolders, for: owner) { raise(in: owner); return (existing, parent) }
             let container = owner.container
             let made = FixedHolder(frame: owner.scroll == nil ? owner.laidOutBox : CGRect(origin: .zero, size: container.bounds.size))
             made.clipsToBounds = false

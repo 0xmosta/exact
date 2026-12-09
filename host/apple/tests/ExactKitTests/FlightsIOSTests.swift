@@ -263,5 +263,66 @@ final class FlightsIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "children", "id": 3, "ids": []], ["op": "destroy", "id": 4]]))
         XCTAssertNil(arriver.flightLook, "the look, and the lease in it, went with the flight")
     }
+
+    func testZoomableScrollerKeepsZoomWhileItsOnlyChildFlies() throws {
+        let p = presenter()
+        defer { p.reset() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["testId": "thumb"]],
+            ["op": "create", "id": 3, "kind": "scroll",
+             "props": ["testId": "scroller", "scrollZoom": "2"],
+             "style": ["overflow_x": "auto", "overflow_y": "auto", "min_zoom": 1.0, "max_zoom": 4.0]],
+            ["op": "create", "id": 4, "kind": "image", "props": ["testId": "photo"]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 100.0, "h": 100.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "content", "id": 3, "w": 200.0, "h": 200.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0],
+        ]))
+        let scroller = try XCTUnwrap(p.views[3])
+        let sv = try XCTUnwrap(scroller.scroll)
+        let child = try XCTUnwrap(p.views[4])
+        XCTAssertEqual(sv.zoomScale, 2, accuracy: 0.01)
+        XCTAssertTrue(scroller.extras?.zoom?.child === child)
+
+        // Start a flight on the scroller's only child, then trigger another batch so `settleZoom` runs mid-flight.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 4, "from": 2],
+            ["op": "present", "id": 4, "property": "flight", "x": 0.5, "y": 0.0],
+        ]))
+        XCTAssertTrue(p.isFlying(child))
+        p.apply(wireBatch([
+            ["op": "props", "id": 3, "set": ["scrollZoom": "2.5"]],
+            ["op": "content", "id": 3, "w": 200.0, "h": 200.0],
+        ]))
+        XCTAssertNotNil(scroller.extras?.zoom, "flying the sole child must not drop zoom")
+        XCTAssertEqual(sv.zoomScale, 2.5, accuracy: 0.01, "zoom scale stays active while the child flies")
+        XCTAssertTrue(scroller.extras?.zoom?.child === child)
+        XCTAssertEqual(child.transform, .identity, "zoom placement must not clobber a flying image's identity transform")
+
+        // A second child alongside the flying child still drops zoom.
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "view", "props": ["testId": "extra"]],
+            ["op": "children", "id": 3, "ids": [4, 5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 200.0, "w": 100.0, "h": 40.0],
+        ]))
+        XCTAssertNil(scroller.extras?.zoom, "a second child alongside a flying child drops zoom")
+        XCTAssertEqual(sv.zoomScale, 1, accuracy: 0.01)
+
+        // Removing the second child and landing applies zoom back onto the landed child.
+        p.apply(wireBatch([
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "destroy", "id": 5],
+            ["op": "land", "id": 4],
+            ["op": "props", "id": 3, "set": ["scrollZoom": "2"]],
+        ]))
+        XCTAssertFalse(p.isFlying(child))
+        XCTAssertEqual(sv.zoomScale, 2, accuracy: 0.01)
+        XCTAssertEqual(child.zoomFactor, 2, accuracy: 0.01)
+    }
 }
 #endif

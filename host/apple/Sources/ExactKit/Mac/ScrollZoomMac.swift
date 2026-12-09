@@ -68,10 +68,13 @@ final class ScrollZoomMac: NSObject {
 }
 
 extension NodeView {
-    /// The scroller's one element child, or nil.
+    /// The scroller's one element child, or nil (including a child lifted into a flight whose slot stays here).
     private func zoomChild(_ sv: ChainingScrollView) -> NodeView? {
-        let children = NodeView.committed(sv.documentView?.subviews ?? [])
-        return children.count == 1 ? children[0] : nil
+        guard let doc = sv.documentView else { return nil }
+        let children = NodeView.committed(doc.subviews)
+        let flying = presenter?.flightHost.flyingChildren(in: doc) ?? []
+        guard children.count + flying.count == 1 else { return nil }
+        return children.first ?? flying.first
     }
 
     /// After a batch, before its offsets (`Presenter.applyBatch`): the range,

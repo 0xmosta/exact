@@ -587,9 +587,10 @@ extension NodeView {
     /// Kernel frames include the gutter; the document starts at the clip. A
     /// zoomable scroller's child is its document's box (`ScrollZoomMac.swift`).
     package func frameInScrollDocument(_ frame: NSRect) -> NSRect {
-        guard let clip = superview?.superview as? NSClipView,
+        let host = presenter?.flightHost.slot(of: self)?.superview ?? superview
+        guard let clip = host?.superview as? NSClipView,
               let scroll = clip.superview as? ChainingScrollView,
-              scroll.documentView === superview else { return frame }
+              scroll.documentView === host else { return frame }
         if scroll.zoom?.child === self { return NSRect(origin: .zero, size: frame.size) }
         let origin = scroll.kernelDocumentOrigin
         return frame.offsetBy(dx: -origin.x, dy: -origin.y)

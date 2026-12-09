@@ -83,6 +83,8 @@ package protocol FlightHosting: AnyObject {
     func regridSlots()
     /// The slot a flying `view` lands in, while it flies.
     func slot(of view: NodeView) -> PlatformView?
+    /// Flying nodes whose slots currently sit directly in `container`.
+    func flyingChildren(in container: PlatformView) -> [NodeView]
     #if EXACT_AGENT
     /// Whether `view` is a flight's container or slot (the agent's
     /// inspection walk; a production build keeps no implementation of it).
@@ -127,6 +129,7 @@ package final class NoFlights: FlightHosting {
     package func hasFlyingAncestor(_ view: PlatformView) -> Bool { false }
     package func regridSlots() {}
     package func slot(of view: NodeView) -> PlatformView? { nil }
+    package func flyingChildren(in container: PlatformView) -> [NodeView] { [] }
     package func owns(_ view: PlatformView) -> Bool { false }
     #if os(macOS)
     package func frame(_ id: UInt32, _ frame: NSRect) -> Bool { false }

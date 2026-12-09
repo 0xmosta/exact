@@ -328,10 +328,7 @@ extension NodeView {
     func activateLink(_ url: String, bubbled: Bool = false) -> Bool {
         if pressReaderAtom(url) { return true }
         guard let session = presenter?.session, !disabled, !(bubbled ? authoredInert : inert) else { return false }
-        // A fragment names the visit shown and is followed as a link in a paragraph's text is (LLP 1153 D5).
-        if url.hasPrefix("#") { return session.follow(url, target: props["target"]) }
-        if url.hasPrefix("/") && !url.hasPrefix("//") { return session.navigate(url, target: props["target"]) }
-        session.delegate?.exactSession(session, command: "openURL", args: [url]); return true
+        return session.follow(url, target: props["target"])
     }
     /// Whether `activateInline` acts on run `id`: it is enabled and has a
     /// `press`, or an `href` and a session to follow it. An assistive app's
@@ -355,8 +352,7 @@ extension NodeView {
             #endif
             return true
         }
-        // A route in the note navigates; anything else is the app's to open
-        // (session.follow). A button's own `href` uses `activateLink`.
+        // A route in the note navigates; anything else is the app's to open (session.follow).
         guard let url = run.props["href"], let session = presenter.session else { return false }
         return session.follow(url, target: run.props["target"])
     }

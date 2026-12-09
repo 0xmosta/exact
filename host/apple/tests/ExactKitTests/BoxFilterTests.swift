@@ -747,4 +747,57 @@ final class BoxFilterTests: XCTestCase {
         XCTAssertEqual(try topAlpha(child.resolvedClipMask()), 1.0, accuracy: 0.02, "resolvedClipMask must rebuild when ancestor accent-color changes")
     }
 
+    func testAnExitingViewsPresentAndDestroyUpdateItsFilteredAncestor() throws {
+        show([
+            ["op": "create", "id": 10, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "filtered"], "style": ["filter": ["p": try program()]]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["testId": "exiting"], "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "sibling"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 10, "ids": [1, 3]],
+            ["op": "roots", "ids": [10]],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 40.0, "h": 40.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 40.0, "h": 40.0],
+            ["op": "frame", "id": 3, "x": 50.0, "y": 0.0, "w": 40.0, "h": 40.0],
+        ])
+        let box = try XCTUnwrap(p.views[1])
+        settle()
+        XCTAssertEqual(try pixel(picture(box), x: 20, y: 20), [255, 0, 0, 255])
+
+        // Begin exit: node 2 leaves `views` for `leaving`.
+        show([["op": "exit", "id": 2], ["op": "children", "id": 1, "ids": []]])
+        settle()
+        XCTAssertNil(p.views[2])
+        XCTAssertNotNil(p.leaving[2])
+        let atExit = try picture(box)
+        XCTAssertEqual(try pixel(atExit, x: 20, y: 20), [255, 0, 0, 255])
+
+        // Pair the exit's `.present` with an unrelated `.props` so the batch runs the full
+        // `applyBatch` path (`Presenter.touched`) rather than `applyPresentOnly`.
+        show([
+            ["op": "props", "id": 3, "set": ["testId": "sibling-2"]],
+            ["op": "present", "id": 2, "property": "opacity", "x": 0.0, "y": 0.0],
+        ])
+        settle()
+        let faded = try picture(box)
+        XCTAssertFalse(faded === atExit, "an exiting view's present op must mark its filtered ancestor dirty")
+        XCTAssertEqual(try pixel(faded, x: 20, y: 20)[3], 0)
+
+        // Restore opacity to non-zero, then end the exit with `.destroy` and verify the filter updates again.
+        show([
+            ["op": "props", "id": 3, "set": ["testId": "sibling-3"]],
+            ["op": "present", "id": 2, "property": "opacity", "x": 1.0, "y": 0.0],
+        ])
+        settle()
+        let restored = try picture(box)
+        XCTAssertEqual(try pixel(restored, x: 20, y: 20), [255, 0, 0, 255])
+
+        show([["op": "destroy", "id": 2]])
+        settle()
+        let gone = try picture(box)
+        XCTAssertFalse(gone === restored, "destroying an exiting view must mark its filtered ancestor dirty")
+        XCTAssertEqual(try pixel(gone, x: 20, y: 20)[3], 0)
+    }
+
 }

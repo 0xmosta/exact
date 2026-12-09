@@ -252,7 +252,7 @@ extension Presenter {
                   controls.controls[id] == nil, segments.control(of: id) == nil,
                   !materialNodes.contains(id), !contextNodes.contains(id), !webNodes.contains(id),
                   !owners.hasEntry(id), !hasViewportEntry(id),
-                  !boxAnimations.tracks(id), !fixedOverlay.isLifted(v), !flightHost.isFlying(v),
+                  !boxAnimations.tracks(id), !fixedOverlay.isLifted(v), !fixedOverlay.ownsHolder(for: v), !flightHost.isFlying(v),
                   tableGrid.sizes[id] == nil, tableGrid.places[id] == nil,
                   !modals.retainsRemovedView(v), !navigation.retainsRemovedView(v),
                   v.glassGroupView == nil, v.extras?.transformRecognizer == nil, v.extras?.heightRecognizer == nil,
@@ -331,7 +331,7 @@ extension Presenter {
         listRowDependencies?.forget(id)
         views[id]?.holdGone()
         elements.destroyed(id)
-        stickies.forget(id); fixedOverlay.forget(id)
+        stickies.forget(id); fixedOverlay.forget(id, owner: views[id] ?? leaving[id]?.view, members: leaving[id]?.members ?? [])
         tableGrid.forget(id)
         flightHost.forget(id)
         if flats.isFlat(id) { flats.destroy(id); return }

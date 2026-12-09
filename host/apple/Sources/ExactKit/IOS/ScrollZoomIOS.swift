@@ -48,13 +48,19 @@ extension NodeView {
         return zoomPlace(sv.zoomScale, child: child, in: sv).used
     }
 
-    /// The scroller's one element child, or nil.
+    /// The scroller's one element child, or nil (including a child lifted into a flight whose slot stays here).
     private var zoomChild: NodeView? {
-        guard let sv = scroll else { return nil }
+        guard let sv = scroll, let content = sv.content else { return nil }
         var found: NodeView?
-        for case let node as NodeView in sv.content?.subviews ?? [] {
+        for case let node as NodeView in content.subviews {
             if found != nil { return nil }
             found = node
+        }
+        if let flying = presenter?.flightHost.flyingChildren(in: content) {
+            for node in flying {
+                if found != nil { return nil }
+                found = node
+            }
         }
         return found
     }
@@ -81,7 +87,7 @@ extension NodeView {
         }
         // A replaced child keeps the zoom.
         if zoom.child !== child {
-            if let old = zoom.child { old.zoomFactor = 1; old.zoomShift = .zero; old.applyTransform() }
+            if let old = zoom.child { old.zoomFactor = 1; old.zoomShift = .zero; if old.flightLook == nil { old.applyTransform() } }
             zoom.child = child
         }
         let before = (z: sv.zoomScale, offset: sv.contentOffset)
@@ -135,7 +141,7 @@ extension NodeView {
         let z = sv.zoomScale, shift = zoomPlace(z, child: child, in: sv).shift
         if child.zoomFactor != z || child.zoomShift != shift {
             child.zoomFactor = z; child.zoomShift = shift
-            child.applyTransform()
+            if child.flightLook == nil { child.applyTransform() }
         }
         fitScroll()
         let f = child.laidOutFrame
@@ -159,7 +165,7 @@ extension NodeView {
         zoom.proxy.removeFromSuperview()
         if let child = zoom.child, child.zoomFactor != 1 || child.zoomShift != .zero {
             child.zoomFactor = 1; child.zoomShift = .zero
-            child.applyTransform()
+            if child.flightLook == nil { child.applyTransform() }
         }
         fitScroll()
     }

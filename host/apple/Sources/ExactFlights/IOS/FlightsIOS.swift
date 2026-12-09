@@ -99,6 +99,10 @@ final class BuiltInFlights: FlightHosting {
     }
     func regridSlots() { presenter?.regridSlots() }
     func slot(of view: NodeView) -> UIView? { flights[view.id].flatMap { $0.view === view ? $0.slot : nil } }
+    func flyingChildren(in container: UIView) -> [NodeView] {
+        guard !flights.isEmpty else { return [] }
+        return flights.values.compactMap { $0.slot?.superview === container ? $0.view : nil }
+    }
     func owns(_ view: UIView) -> Bool { flights.values.contains { $0.container === view || $0.slot === view } }
     func frame(_ op: BatchOp) -> Bool { presenter?.flightFrame(op) ?? false }
     #if os(iOS)

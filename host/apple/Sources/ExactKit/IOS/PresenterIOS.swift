@@ -1443,8 +1443,9 @@ package final class Presenter {
     /// through captures again at the end of the batch — the canvas above it, and itself for its own `children` op.
     func touched(_ id: UInt32, children: Bool = false, textChanged: Bool = false, boxChanged: Bool = true) {
         // A filtered box draws again when it or anything in it changes, a flat leaf (a layer in a view above it) included.
-        if let boxFilters, !boxFilters.isEmpty, let v = views[id] ?? flats.host(of: id) { boxFilters.touched(v) }
-        guard let start = views[id] else { return }
+        let exiting = leaving[id]?.view
+        if let boxFilters, !boxFilters.isEmpty, let v = views[id] ?? exiting ?? flats.host(of: id) { boxFilters.touched(v) }
+        guard let start = views[id] ?? exiting else { return }
         var paragraph: NodeView? = start
         while let node = paragraph, node.kind == "text" {
             if textChanged || children { node.invalidateText() }

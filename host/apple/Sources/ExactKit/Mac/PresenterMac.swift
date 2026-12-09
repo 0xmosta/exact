@@ -1447,8 +1447,8 @@ package final class Presenter {
     /// it, and itself for its own `children` op.
     func touched(_ id: UInt32, children: Bool = false, textChanged: Bool = false, paintsText: Bool = true) {
         // A filtered box draws again when it or anything in it changes.
-        if let boxFilters, !boxFilters.isEmpty, let start = views[id] { boxFilters.touched(start) }
-        guard let start = views[id] else { return }
+        guard let start = views[id] ?? leaving[id]?.view else { return }
+        if let boxFilters, !boxFilters.isEmpty { boxFilters.touched(start) }
         if paintsText {
             var paragraph: NodeView? = start
             while let node = paragraph, node.kind == "text" {
