@@ -1,12 +1,10 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
-import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, dismissalLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
+import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, dismissalLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects, pageScroller, adoptVirtualRowPosition, syncVirtualRow, virtualRowFor, virtualRowRoleAttr, openPopover, withOpenPopovers } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
 import { attach, declare, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
-import { adoptVirtualRowPosition, syncVirtualRow, virtualRowFor, virtualRowRoleAttr } from "../navigation.js";
-import { openPopover, withOpenPopovers } from "../navigation.js";
 
 // The page's storage service for a Rust source's requests, made at the first one, for this incarnation's requests.
 async function storageService(requestIncarnation) {
@@ -737,13 +735,19 @@ function apply(batch) {
   for (const snapshot of collectionOp?.items ?? []) {
     followScroll(views.get(snapshot.view), false);
   }
+  // Mark document scrollers before follower ownership/settlement or scrollBy commands read pageScroller().
+  if (followedScrolls.size || firstRelativeScroll !== Infinity) markScrollDocument();
   // A scroll the batch asks for wins over the end-follow, and owns the
   // followed scrollers it moves until it settles (LLP 1070.000 §15).
   const reveals = [];
   for (const command of domCommands) {
-    const el = command.name === "scrollIntoView" ? liveById(command.args?.[0], root) : null;
-    if (el) {
-      reveals.push([ownFollowed(el), command.args?.[3] ?? "auto"]);
+    if (command.name === "scrollIntoView") {
+      const el = liveById(command.args?.[0], root);
+      if (el) reveals.push([ownFollowed(el), command.args?.[3] ?? "auto"]);
+    } else if (command.name === "scrollBy") {
+      const docScroll = command.args.length === 2, [x, y] = docScroll ? command.args : command.args.slice(1);
+      const el = docScroll ? (document.scrollingElement ?? document.documentElement) : liveById(command.args[0], root);
+      if (el) reveals.push([ownFollowed(el, true), x || y ? "auto" : "instant"]);
     }
   }
   for (const [el, offsets] of pendingScrolls) {
@@ -812,10 +816,6 @@ function apply(batch) {
   host.listSelection?.after();
   syncLists();
   if (host.disabledFocus?.size) blurDisabledFocus();
-  // A command can scroll a page scroller mounted in this batch.
-  if (firstRelativeScroll !== Infinity) {
-    markScrollDocument();
-  }
   if (domCommands.length) {
     runQueuedCommands(domCommands, firstRelativeScroll, modal => {
       const pending = modalOffsets?.get(modal);
@@ -832,9 +832,8 @@ function apply(batch) {
   // An instant reveal has landed; a smooth one settles at its `scrollend`.
   for (const [owned, behavior] of reveals) {
     for (const s of owned) {
-      if (behavior === "instant" || behavior === "auto" && getComputedStyle(s.el).scrollBehavior !== "smooth") {
-        releaseFollowed(s);
-      }
+      const styleEl = pageScroller(s.el) ? document.documentElement : s.el;
+      if (behavior === "instant" || behavior === "auto" && getComputedStyle(styleEl).scrollBehavior !== "smooth") releaseFollowed(s);
     }
   }
   if (declarations) {
@@ -849,6 +848,7 @@ function apply(batch) {
   positionContexts();
   presence.live?.after(batch, views);
   markScrollDocument();
+  for (const s of followedScrolls.values()) if (s.page !== pageScroller(s.el)) settleFollow(s);
   return batch.timers;
 }
 const focusCommands = new Set([

@@ -687,3 +687,67 @@ component App
     }
   }, {}, {}, 'js');
 }, 120000);
+
+chromeTest('a followed scroll document follows sibling growth and yields to scrollBy(x, y)', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+
+component App
+  state siblingTaller = false
+  action growMore
+    siblingTaller = true
+  action scrollUp
+    scrollBy(0, -200)
+  action toEnd
+    scrollBy(0, 99999)
+  view
+    column
+      scroll document height=100 scrollFollowEnd=true testId="feed"
+        column height=1210
+          text "feed"
+      box testId="sibling" height=(siblingTaller ? 440 : 0)
+      button "More" testId="more" position="fixed" top=0 left=0 press=growMore
+      button "Up" testId="up" position="fixed" top=0 left=80 press=scrollUp
+      button "End" testId="end" position="fixed" top=0 left=160 press=toEnd
+`;
+  await renderedPages(source, async (_, _html, dist) => {
+    const server = await serve(dist), browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 400, height: 600 } });
+      const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const scroll = () => page.evaluate(() => ({
+        y: Math.round(window.scrollY),
+        max: Math.round(document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight),
+      }));
+
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      await settle();
+      expect(await scroll()).toEqual({ y: 610, max: 610 });
+
+      // Sibling outside the marked scroller grows asynchronously (no commit): ResizeObserver keeps the page at its end.
+      await page.evaluate(() => { document.querySelector('[data-testid="sibling"]').style.height = '240px'; });
+      await settle();
+      expect(await scroll()).toEqual({ y: 850, max: 850 });
+
+      // scrollBy(0, -200) yields the followed document so later sibling growth stays put.
+      await page.getByTestId('up').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toEqual({ y: 650, max: 850 });
+      await page.getByTestId('more').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toEqual({ y: 650, max: 1050 });
+
+      // scrollBy(0, 99999) returns to the end so further sibling growth is followed again.
+      await page.getByTestId('end').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toEqual({ y: 1050, max: 1050 });
+      await page.evaluate(() => { document.querySelector('[data-testid="sibling"]').style.height = '640px'; });
+      await settle();
+      expect(await scroll()).toEqual({ y: 1250, max: 1250 });
+    } finally {
+      await browser.close();
+      await server.stop();
+    }
+  }, {}, {}, 'js');
+}, 120000);
