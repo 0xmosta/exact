@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { constants, homedir, networkInterfaces, tmpdir } from 'node:os';
 import { createServer as createTCPServer } from 'node:net';
 import { basename, dirname, resolve } from 'node:path';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { decodePng, encodePng, pngDimensions } from '../../scripts/png.mjs';
 import { withSlot, withSlotSync } from '../../scripts/build-slots.mjs';
 import { signingIdentityKind } from './toolchain.mjs';
@@ -493,7 +493,10 @@ export function simulators(set) {
   // A set of thousands of devices lists more than spawnSync's default 1 MiB of output
   const r = read('xcrun', ['simctl', ...(set ? ['--set', set] : []), 'list', 'devices', 'available', '-j'], { maxBuffer: 32 * 1024 * 1024 });
   if (r.status !== 0) throw new Error('xcrun simctl list: ' + (r.stderr || r.error?.message || '').trim());
-  return Object.entries(JSON.parse(r.stdout).devices).flatMap(([runtime, list]) => list.map((d) => ({ udid: d.udid, name: d.name, runtime, state: d.state, type: d.deviceTypeIdentifier?.split('.').pop() ?? '' })));
+  return Object.entries(JSON.parse(r.stdout).devices).flatMap(([runtime, list]) => list.map((d) => ({
+    udid: d.udid, name: d.name, runtime, state: d.state, type: d.deviceTypeIdentifier?.split('.').pop() ?? '',
+    ...(d.dataPath ? { dataPath: d.dataPath } : {}),
+  })));
 }
 
 /** The simulator to use — `pick` (a udid or a name; EXACT_SIM by default), else the one booted iPhone, else the iPhone Pro on the newest iOS — booted and waited for. When several are booted, the one `app` (a bundle id) is installed on, and of several so, the one the app in `dir` last used (its `.exact/simulator`, written when a simulator is named or chosen so), said on stderr; refused when that is none or several, naming how to choose: `hint`, the caller's own way. With `tv`, the same choice among Apple TVs on tvOS. An iPhone is one by its device type, not its name: a simulator renamed `work-phone` is still one. */
@@ -844,6 +847,55 @@ export async function withSoftwareKeyboard(dev, open, { records = resolve(homedi
   return carrier;
 }
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const LAUNCH_CONSOLE_FIFO = /^launch_console-(\d+)-\d+$/;
+
+/** The simulator's `data/tmp` directory, where `simctl launch --console` creates its
+ *  `launch_console-<pid>-{1,2}` FIFOs: under `dataPath` when `simctl list` supplied it, else the
+ *  default CoreSimulator device set. */
+export function simulatorTmpDir(udid, { dataPath, devicesDir } = {}) {
+  if (dataPath) return resolve(dataPath, 'tmp');
+  if (typeof udid !== 'string' || !udid || udid.includes('/') || udid.includes('\\') || udid === '.' || udid === '..') return null;
+  return resolve(devicesDir ?? resolve(homedir(), 'Library/Developer/CoreSimulator/Devices'), udid, 'data', 'tmp');
+}
+
+function unlinkDeadConsoleFifo(file, pid, alive) {
+  if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) return false;
+  try {
+    if (!lstatSync(file).isFIFO()) return false;
+    unlinkSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove `launch_console-<pid>-*` FIFOs in simulator `udid`'s `data/tmp` whose owning host PID is
+ *  no longer alive (expo/exact#3886). Leaves live processes' FIFOs and all non-FIFO entries alone. */
+export function pruneStaleConsoleFifos(udid, { dataPath, devicesDir, dir, alive = pidAlive } = {}) {
+  const target = dir ?? simulatorTmpDir(udid, { dataPath, devicesDir });
+  if (!target) return 0;
+  let entries;
+  try { entries = readdirSync(target); } catch { return 0; }
+  let removed = 0;
+  for (const name of entries) {
+    const match = LAUNCH_CONSOLE_FIFO.exec(name);
+    if (!match) continue;
+    if (unlinkDeadConsoleFifo(resolve(target, name), Number(match[1]), alive)) removed++;
+  }
+  return removed;
+}
+
+/** Remove the `launch_console-<pid>-{1,2}` FIFOs left by a completed `simctl launch --console`
+ *  process `pid` in simulator `udid`'s `data/tmp`, once that host PID has exited. */
+export function removeConsoleFifos(udid, pid, { dataPath, devicesDir, dir, alive = pidAlive } = {}) {
+  const target = dir ?? simulatorTmpDir(udid, { dataPath, devicesDir });
+  if (!target || !Number.isInteger(pid) || pid <= 0 || alive(pid)) return 0;
+  let removed = 0;
+  for (const fd of [1, 2]) {
+    if (unlinkDeadConsoleFifo(resolve(target, `launch_console-${pid}-${fd}`), pid, alive)) removed++;
+  }
+  return removed;
+}
 /** Crash reports macOS wrote since `since` (ms) for an executable named
  *  `name`, newest first — a simulator app crashes as a Mac process, reported
  *  here. The name is all the file names carry, and every simulator's copy of

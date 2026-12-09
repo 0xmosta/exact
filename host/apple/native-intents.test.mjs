@@ -8,7 +8,7 @@ import { buildIntents, nativeIntentModule, intentsMetadata, mergeIntentsMetadata
 import { lockSwiftPackages, moduleLibraryLinkArgs } from './compose.mjs';
 import { resolveApp } from '../../scripts/app.mjs';
 import { appleArtifacts, runApple } from './build.mjs';
-import { useXcode } from './devices.mjs';
+import { pruneStaleConsoleFifos, useXcode } from './devices.mjs';
 import { readPrivacyManifest } from './privacy.mjs';
 import { plistFile } from './assets.mjs';
 
@@ -377,10 +377,14 @@ exec /usr/bin/xcrun "$@"
       run('codesign', ['--force', '--sign', '-', '--preserve-metadata=entitlements', resources]);
       run('xcrun', ['simctl', 'install', process.env.EXACT_SIM, resources]);
       for (const action of Object.values(actions)) {
+        pruneStaleConsoleFifos(process.env.EXACT_SIM);
         const output = run('xcrun', ['simctl', 'launch', '--console', '--terminate-running-process', process.env.EXACT_SIM, app.id],
           { SIMCTL_CHILD_EXACT_PROBE_INTENT: action.mangledTypeName });
         expect(output).toContain(`resolved intent before any view: ${action.mangledTypeName}`);
       }
     }
-  } finally { rmSync(resolve(import.meta.dir, '.launch-parts', app.id), { recursive: true, force: true }); }
+  } finally {
+    pruneStaleConsoleFifos(process.env.EXACT_SIM);
+    rmSync(resolve(import.meta.dir, '.launch-parts', app.id), { recursive: true, force: true });
+  }
 }, 900000);

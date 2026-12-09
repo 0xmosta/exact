@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pruneStaleConsoleFifos } from '../host/apple/devices.mjs';
 
 const here = resolve(import.meta.dir, 'measure-scale');
 const [what, ...rest] = process.argv.slice(2);
@@ -43,10 +44,12 @@ try {
     if (wasOff) { run('xcrun', ['simctl', 'boot', udid]); run('xcrun', ['simctl', 'bootstatus', udid, '-b']); }
     try {
       run('xcrun', ['simctl', 'install', udid, app]);
+      pruneStaleConsoleFifos(udid);
       const out = run('xcrun', ['simctl', 'launch', '--console-pty', '--terminate-running-process', udid, 'com.exact.measure-scale'], { allowFail: true });
       process.stdout.write(out.split('\n').filter(l => /^(os|measure|done)\b/.test(l)).join('\n') + '\n');
       run('xcrun', ['simctl', 'uninstall', udid, 'com.exact.measure-scale'], { allowFail: true });
     } finally {
+      pruneStaleConsoleFifos(udid);
       if (wasOff) run('xcrun', ['simctl', 'shutdown', udid], { allowFail: true });
     }
   } else {
