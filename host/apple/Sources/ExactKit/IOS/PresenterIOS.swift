@@ -693,7 +693,7 @@ package final class Presenter {
     package func controlValue(_ id: UInt32, _ value: String, input: Bool, change: Bool) { send(id) { [self] in onControlValue?(id, value, input, change) } }
     /// A select's options and the one it shows, read from the kernel.
     package var selectOptions: ((UInt32) -> SelectMenu)?
-    var buttonFace: ((UInt32) -> ButtonFace)?
+    var buttonFace: ((UInt32) -> ButtonFace)? { didSet { controls.facesChanged() } }
 
     /// An event a view reports: sent only while the presenter still has the
     /// view (the platform fires editing-ended as a destroyed field leaves the

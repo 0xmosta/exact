@@ -157,6 +157,7 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(button.contentTintColor?.alphaComponent, 0)
         XCTAssertEqual(button.image?.isTemplate, false, "the symbol carries its own blue")
         face.rows = ButtonFaceRows(["symbol": ["tint_color": [0, 0, 255, 255]]])
+        p.controls.faceChanged(14)
         p.toolbar.sync()
         XCTAssertNil(button.contentTintColor, "unsaid title ink remains AppKit's")
         XCTAssertNil(button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil))

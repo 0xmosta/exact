@@ -310,5 +310,41 @@ final class AgreementIOSTests: XCTestCase {
         XCTAssertEqual(r.incomplete, ["frames-cap"])
         XCTAssertEqual(r.json(limit: 32)["complete"] as? Bool, false)
     }
+
+    func testReachedParentLaidOutOriginComparesChildrenInLaidOutBox() throws {
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["testId": "reached"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "child"]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 62.0, "w": 400.0, "h": 300.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 20.0, "w": 400.0, "h": 80.0],
+        ]))
+        let parent = try XCTUnwrap(p.views[2]), child = try XCTUnwrap(p.views[3])
+        p.setReach(2, UIEdgeInsets(top: 62, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(parent.laidOutOrigin, CGPoint(x: 0, y: 62))
+        XCTAssertEqual(child.frame, CGRect(x: 0, y: 82, width: 400, height: 80))
+        let k = KernelFrames([
+            KernelFrame(id: 1, parent: nil, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0),
+            KernelFrame(id: 2, parent: 1, rect: CGRect(x: 0, y: 62, width: 400, height: 300), bits: 0),
+            KernelFrame(id: 3, parent: 2, rect: CGRect(x: 0, y: 20, width: 400, height: 80), bits: 0),
+        ])
+        let clean = agree(p, k)
+        XCTAssertEqual(clean.counts, [:], "child shifted by parent.laidOutOrigin must agree: \(clean.found)")
+
+        // Misaligning the child still reports a real frame disagreement.
+        child.frame.origin.y = 20
+        let drifted = agree(p, k)
+        XCTAssertEqual(drifted.counts, ["frame": 1], "\(drifted.found)")
+        XCTAssertEqual(drifted.found.first?["id"] as? Int, 3)
+    }
 }
 #endif
