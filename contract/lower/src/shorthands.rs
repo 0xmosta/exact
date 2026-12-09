@@ -572,6 +572,8 @@ const FONT_LONGHANDS: &[StyleId] = &[
     StyleId::FontVariationSettings,
     StyleId::FontOpticalSizing,
     StyleId::FontFeatureSettings,
+    StyleId::FontVariantNumeric,
+    StyleId::FontVariantLigatures,
 ];
 
 /// `text-box` (`normal`, or a trim and an edge in either order, each

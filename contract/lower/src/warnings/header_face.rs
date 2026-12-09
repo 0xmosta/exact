@@ -11,9 +11,14 @@ use exact_kernel::{PropId, StyleId};
 /// layout boxes. A symbol can have a badge beside it, and a lone filled
 /// box is a badge face. A choice can supply missing parts.
 pub(super) fn face(button: HeaderNode<'_>) -> Option<&'static str> {
+    let hidden_part = |k: HeaderNode<'_>| {
+        k.element().is_some_and(|(tag, _, attrs)| {
+            (lowers_to_text(tag) || tag == "image") && visibility(attrs, Vis::Shown) == Vis::Hidden
+        })
+    };
     let kids: Vec<_> = button
         .children()
-        .filter(|k| !matches!(part(*k), Part::Hidden))
+        .filter(|k| !matches!(part(*k), Part::Hidden) && !hidden_part(*k))
         .collect();
     if let [only] = kids[..] {
         if is_box(only) && filled(only) {
@@ -21,17 +26,20 @@ pub(super) fn face(button: HeaderNode<'_>) -> Option<&'static str> {
         }
     }
 
-    let parts = button.regions()[0].walk_regions_with(true, |k, _| {
+    let parts = button.regions()[0].walk_regions_with((true, Vis::Shown), |k, &(_, vis)| {
+        let next_vis = k
+            .element()
+            .map_or(vis, |(_, _, attrs)| visibility(attrs, vis));
         let plain = matches!(part(k), Part::Box)
             && !filled(k)
             && k.element()
-                .is_some_and(|(_, _, attrs)| box_layout_only(attrs));
-        [plain.then_some(false), None]
+                .is_some_and(|(_, _, attrs)| box_face_layout_only(attrs));
+        [plain.then_some((false, next_vis)), None]
     });
     let (mut symbols, mut texts) = (0, 0);
-    let (mut boxed, mut words, mut has_badge) = (false, false, false);
+    let (mut boxed, mut words, mut has_badge, mut hidden_parts) = (false, false, false, false);
     let (mut doubt, mut other) = (false, false);
-    for (k, direct) in parts {
+    for (k, (direct, inherited)) in parts {
         match part(k) {
             Part::Hidden => continue,
             Part::Doubt => {
@@ -58,13 +66,21 @@ pub(super) fn face(button: HeaderNode<'_>) -> Option<&'static str> {
             }
         }
         let (tag, _, attrs) = k.element().expect("a known button part");
+        let vis = visibility(attrs, inherited);
         match tag {
             "image" if symbol(k) => {
-                symbols += 1;
-                let mut extra = attrs
-                    .iter()
-                    .map(row)
-                    .filter(|name| !sits(name) && !SYMBOL_ROWS.contains(name));
+                if vis == Vis::Hidden {
+                    hidden_parts = true;
+                    continue;
+                }
+                if vis == Vis::Doubt {
+                    doubt = true;
+                } else {
+                    symbols += 1;
+                }
+                let mut extra = attrs.iter().map(row).filter(|name| {
+                    !sits(name) && !SYMBOL_ROWS.contains(name) && *name != "visibility"
+                });
                 if extra.clone().any(|name| name == "color") {
                     return Some("writes on its symbol more than where it sits, `font-size`, `font-weight` or its accessible name (write `color` on the button)");
                 }
@@ -73,8 +89,16 @@ pub(super) fn face(button: HeaderNode<'_>) -> Option<&'static str> {
                 }
             }
             tag if lowers_to_text(tag) => {
-                texts += 1;
-                words |= !blank(k);
+                if vis == Vis::Hidden {
+                    hidden_parts = true;
+                    continue;
+                }
+                if vis == Vis::Doubt {
+                    doubt = true;
+                } else {
+                    texts += 1;
+                    words |= !blank(k);
+                }
                 if !plain_part(k, attrs) {
                     return Some("holds a text with runs, Markdown, a link or a press of its own");
                 }
@@ -84,15 +108,25 @@ pub(super) fn face(button: HeaderNode<'_>) -> Option<&'static str> {
                 if !attrs
                     .iter()
                     .map(row)
-                    .all(|name| sits(name) || text_content(name))
+                    .all(|name| sits(name) || text_content(name) || name == "visibility")
                 {
                     return Some("writes on its text more than where it sits (write `color` and font on the button)");
                 }
             }
-            "image" => return Some("holds a picture, which a button shows only as a badge's"),
+            "image" => {
+                if vis == Vis::Hidden {
+                    hidden_parts = true;
+                    continue;
+                }
+                if vis == Vis::Doubt {
+                    doubt = true;
+                    continue;
+                }
+                return Some("holds a picture, which a button shows only as a badge's");
+            }
             _ if is_box(k) && !filled(k) => {
                 boxed = true;
-                if !box_layout_only(attrs) {
+                if !box_face_layout_only(attrs) {
                     return Some("holds a box that writes more than where it sits and how it lays out its contents");
                 }
             }
@@ -109,11 +143,56 @@ pub(super) fn face(button: HeaderNode<'_>) -> Option<&'static str> {
         if boxed {
             return Some("holds a box with no symbol or words to draw");
         }
-        if texts > 0 {
+        if texts > 0 || hidden_parts {
             return Some("holds no symbol or words to draw");
         }
     }
     (texts > 1).then_some("holds more than one text, but the bar shows only one")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Vis {
+    Shown,
+    Hidden,
+    Doubt,
+}
+
+fn visibility(attrs: &[Attr], inherited: Vis) -> Vis {
+    let mut current = inherited;
+    for a in attrs {
+        if a.name == "visibility" {
+            let Some(values) = literals(&a.value) else {
+                current = Vis::Doubt;
+                continue;
+            };
+            let mut next = None;
+            for word in values {
+                let one = if word.eq_ignore_ascii_case("hidden")
+                    || word.eq_ignore_ascii_case("collapse")
+                {
+                    Vis::Hidden
+                } else if word.eq_ignore_ascii_case("visible")
+                    || word.eq_ignore_ascii_case("initial")
+                {
+                    Vis::Shown
+                } else if word.eq_ignore_ascii_case("inherit") || word.eq_ignore_ascii_case("unset")
+                {
+                    inherited
+                } else {
+                    Vis::Doubt
+                };
+                next = match next {
+                    None => Some(one),
+                    Some(prev) if prev == one => Some(prev),
+                    Some(_) => Some(Vis::Doubt),
+                };
+            }
+            current = next.unwrap_or(Vis::Doubt);
+        } else if row(a) == "visibility" {
+            current = Vis::Doubt;
+        }
+    }
+    current
 }
 
 fn is_box(node: HeaderNode<'_>) -> bool {
@@ -156,11 +235,11 @@ fn item_badge(region: HeaderRegion<'_>) -> Option<(Place, bool)> {
     Some((place, bad_text))
 }
 
-fn box_layout_only(attrs: &[Attr]) -> bool {
+fn box_face_layout_only(attrs: &[Attr]) -> bool {
     attrs
         .iter()
         .map(row)
-        .all(|name| sits(name) || BOX_LAYOUT.contains(&name))
+        .all(|name| sits(name) || BOX_LAYOUT.contains(&name) || name == "visibility")
 }
 
 fn plain_part(node: HeaderNode<'_>, attrs: &[Attr]) -> bool {

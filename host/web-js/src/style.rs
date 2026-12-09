@@ -725,8 +725,11 @@ const NONE: &str = "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v";
 pub(super) const ANONYMOUS_TIMELINE: &str =
     "v=>v!=null&&/^\\s*(?:none\\s*$|(?:scroll|view)\\()/i.test(v)?v:null";
 
-/// `animation-range` as CSS's own row.
-pub(super) const ANIMATION_RANGE: &str = "v=>v==null||/^\\s*normal\\s*$/i.test(v)?null:v";
+/// `animation-range` as CSS's own row (validated without double-journaling;
+/// `--exact-animation-range` journals invalid values once).
+pub(super) fn animation_range_css() -> &'static str {
+    &ANIMATION_RANGE_SILENT
+}
 
 /// Per-entry authored `animation-play-state` from an `animation` shorthand,
 /// recorded only when at least one entry has a standalone `paused` token so
@@ -752,7 +755,10 @@ pub fn corner_list(id: StyleId) -> String {
     )
 }
 
-use bound::{invalid_unset, CORNER_MAP, CURSOR_MAP, OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP};
+use bound::{
+    invalid_unset, ANIMATION_RANGE_MAP, ANIMATION_RANGE_SILENT, CORNER_MAP, CURSOR_MAP,
+    OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP,
+};
 // Match the kernel's basic-shape subset for computed values too: the browser
 // also accepts relative units and calculations that the native parser refuses.
 const BASIC_CLIP: &str = r#"v=>{
@@ -1001,11 +1007,8 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
             ),
         ],
         StyleId::AnimationRange => vec![
-            with(
-                "--exact-animation-range",
-                "v=>v==null||/^\\s*normal\\s*$/i.test(v)?null:v",
-            ),
-            with("animation-range", ANIMATION_RANGE),
+            with("--exact-animation-range", &ANIMATION_RANGE_MAP),
+            with("animation-range", &ANIMATION_RANGE_SILENT),
         ],
         StyleId::ScrollTimelineName => vec![
             with("scroll-timeline-name", NONE),

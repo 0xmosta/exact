@@ -881,6 +881,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             } else {
                 (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
             };
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                held::compared(&ta, &tb, *span)?;
+            }
             // An operand still `?` (a derive not yet settled in the fixpoint)
             // defers the whole expression; the fixpoint retries it.
             if ta == Ty::Unknown || tb == Ty::Unknown {
@@ -939,7 +942,6 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Ty::Bool
                 }
                 BinOp::Eq | BinOp::Ne => {
-                    held::compared(&ta, &tb, *span)?;
                     if ta.unify(&tb).is_none() {
                         let note = records::nominal_note(&ta, &tb, shapes);
                         return err(

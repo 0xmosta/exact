@@ -448,6 +448,7 @@ pub(crate) fn infer_call(
     }
     let result = infer(body, &inner, shapes)?;
     if f == Stdlib::Map {
+        crate::held::value(&result, body, "a list")?;
         return Ok(if listed == Ty::Unknown {
             Ty::Unknown
         } else {
