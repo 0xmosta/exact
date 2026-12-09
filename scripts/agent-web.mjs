@@ -826,6 +826,23 @@ export async function attachWebTarget({
             await call('Emulation.setSafeAreaInsetsOverride', { insets: {} });
             carrierState.safeArea = undefined;
           }
+          if (carrierState.fold.posture !== 'continuous') {
+            await call('Emulation.clearDevicePostureOverride').catch(e => {
+              if (!/wasn't found|not found|unknown/i.test(String(e?.message ?? e))) throw e;
+            });
+          }
+          if (carrierState.fold.cols > 1 || carrierState.fold.rows > 1 || carrierState.fold.gap > 0) {
+            await call('Emulation.clearDisplayFeaturesOverride').catch(e => {
+              if (!/wasn't found|not found|unknown/i.test(String(e?.message ?? e))) throw e;
+            });
+            await call('Emulation.setDeviceMetricsOverride', {
+              width: size[0],
+              height: size[1],
+              deviceScaleFactor: scale ? 0 : 1,
+              mobile: false,
+            });
+          }
+          carrierState.fold = { posture: 'continuous', cols: 1, rows: 1, gap: 0 };
           await carryDisplayMode(null);
           await carryAnyInput(null);
           for (const name of Object.keys(emulated)) delete emulated[name];

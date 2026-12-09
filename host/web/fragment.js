@@ -21,7 +21,7 @@ function reference(el) {
 /** A history push discards the forward entries, including the index it writes (navigation.js). */
 export function forget(from) { for (const k of kept.keys()) if (k >= from) kept.delete(k); }
 addEventListener("scroll", e => {
-  if (held?.restore?.()) return;
+  if (held?.restore?.() || navigation?.syncingTarget) return;
   const at = entry(), el = e.target === document ? document.scrollingElement : e.target;
   if (at == null || !(el instanceof Element)) return;
   if (!kept.has(at)) kept.set(at, new Map());
@@ -124,6 +124,8 @@ function hold(r, target, visit, fragment, person) {
 export function scroll(root, visit, fragment, log, activation) {
   const was = armed && (activation != null ? armed.activation === activation : armed.visit === visit && armed.fragment === fragment) ? armed : null;
   if (was) armed = null;
+  // Sync CSS `:target` now that the route's content has mounted (even if scrolling was cancelled or restored).
+  (was?.person ?? navigation)?.syncTarget?.();
   if (was?.authored) return log(`fragment #${fragment}: the app's own scrollIntoView took its place`);
   if (was && was.person.personScrolls !== was.since) return log(`fragment #${fragment}: the person scrolled first; the route stays where it is`);
   const r = route(root, visit);

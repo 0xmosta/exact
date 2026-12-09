@@ -6,7 +6,72 @@ import { root, log, last, navigate, hostGo, canonicalOf, backControl, pressBack,
 import { launchVisits, launchLocation } from "./environment.js";
 import { firstDisplay, landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
 
-let memory = false, written = [], gone = new Set(), cursor = 0, first = null, echo = null, draining = false, popping = false, deliveries = 0;
+let memory = false, written = [], gone = new Set(), cursor = 0, first = null, echo = null, draining = false, popping = false, deliveries = 0, syncingTarget = false;
+/** True while `syncTarget` is running a same-document `location.replace` to update CSS `:target`. */
+export const isSyncingTarget = () => syncingTarget;
+function decodeFragment(fragment) {
+  const bytes = [], utf8 = new TextEncoder();
+  for (let i = 0; i < fragment.length; i++) {
+    if (fragment[i] === "%" && /^[0-9a-f]{2}$/i.test(fragment.slice(i + 1, i + 3))) { bytes.push(parseInt(fragment.slice(i + 1, i + 3), 16)); i += 2; }
+    else bytes.push(...utf8.encode(fragment[i]));
+  }
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(new Uint8Array(bytes)); } catch { return null; }
+}
+function indicatedElement(fragment) {
+  if (!fragment || typeof document?.getElementById !== "function") return null;
+  const direct = document.getElementById(fragment);
+  if (direct) return direct;
+  const decoded = decodeFragment(fragment);
+  return decoded && decoded !== fragment ? document.getElementById(decoded) : null;
+}
+/** Sync the browser's CSS `:target` pseudo-class with the current history entry's fragment (LLP 1153 D5).
+ * `history.pushState`/`replaceState` leave `:target` unchanged per HTML §7.4.6.1, so a same-document
+ * `location.replace` updates `:target` without reloading or adding an entry, while preserving scroll positions
+ * (which `fragment.js` owns), active form-field focus, and `history.state`. */
+export function syncTarget(entry = written[cursor], url = entry ? historyURL(entry.url) : typeof location === "object" ? location.href : "") {
+  if (memory || !url || typeof location !== "object" || typeof document !== "object" || typeof location.replace !== "function" || typeof document.querySelector !== "function") return;
+  const hashAt = url.indexOf("#"), hasFragment = hashAt >= 0 && hashAt < url.length - 1;
+  const rawFragment = hasFragment ? url.slice(hashAt + 1) : "";
+  const currentTarget = document.querySelector(":target");
+  if (!hasFragment && !currentTarget) return;
+  const targetEl = hasFragment ? indicatedElement(rawFragment) : null;
+  if (hasFragment && targetEl && currentTarget === targetEl) return;
+  if (hasFragment && !targetEl && !currentTarget) return;
+  // Require identical non-fragment URL so `location.replace` is guaranteed same-document even with `<base href>`.
+  const base = hashAt < 0 ? url : url.slice(0, hashAt);
+  const here = location.href, hereBase = here.includes("#") ? here.slice(0, here.indexOf("#")) : here;
+  if (base !== hereBase) return;
+  const saved = [], docEl = document.scrollingElement;
+  if (docEl) saved.push([docEl, docEl.scrollTop, docEl.scrollLeft]);
+  if (root?.querySelectorAll) {
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (el !== docEl && (el.scrollTop || el.scrollLeft || el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)) {
+        saved.push([el, el.scrollTop, el.scrollLeft]);
+      }
+    }
+  }
+  const active = document.activeElement;
+  const keepFocus = active?.matches?.("input, textarea, select, [contenteditable]") ? active : null;
+  syncingTarget = true;
+  try {
+    location.replace(hasFragment ? url : `${base}#`);
+    if (entry && (!hasFragment || history.state?.exact !== entry.exact || history.state?.id !== entry.id)) {
+      try { history.replaceState(entry, "", url); } catch {}
+    }
+  } catch {
+    // Opaque or restricted frame: leave history untouched.
+  } finally {
+    syncingTarget = false;
+    for (const [el, top, left] of saved) {
+      if (Math.abs(el.scrollTop - top) > 0.5 || Math.abs(el.scrollLeft - left) > 0.5) {
+        el.scrollTo({ top, left, behavior: "instant" });
+      }
+    }
+    if (keepFocus?.isConnected && document.activeElement !== keepFocus) {
+      keepFocus.focus({ preventScroll: true });
+    }
+  }
+}
 /** The Back or Forward being delivered (`popped`), until it is judged. */
 export let pop = null;
 export const queue = [], waiters = new Set();
@@ -82,6 +147,7 @@ function writeEntry(method, entry) {
   try { history[method](entry, "", url); } catch {
     try { history[method]({ ...entry, address: launchLocation() }, ""); } catch { memory = true; }
   }
+  if (!memory) syncTarget(entry, url);
   const current = globalThis.navigation?.currentEntry, ours = history.state?.exact === entry.exact && history.state.id === entry.id;
   entry.nid = memory ? "memory" : ours ? current?.id ?? "written" : undefined;
   entry.key = ours ? current?.key : undefined;
@@ -423,6 +489,7 @@ export function applied(op) {
 }
 /** The browser's Back or Forward, or the echo of a step this history made. */
 export function popstate(event) {
+  if (syncingTarget) return;
   // The browser restores the entry's scroll position once this event is dispatched, in the same task (HTML, "update
   // document for history step application")
   popping = true;

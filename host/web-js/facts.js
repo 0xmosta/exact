@@ -57,6 +57,22 @@ export function viewportFacts(geometry = false, layout = layoutFacts(geometry)) 
     keyboardHeight,
     gpuTier: reporter()?.fields()["gpu-tier"] ?? "high" }; // @ref LLP 1139.003 D2: the page facts' tier; this target has no GPU module, so the screen's class, or the agent's
 }
+function sameViewportFacts(a, b) {
+  for (const key in a) {
+    const x = a[key], y = b[key];
+    if (x === y) continue;
+    if (key === "anyPointer") {
+      if (x.length !== y.length || x.some((v, i) => v !== y[i])) return false;
+      continue;
+    }
+    if (key === "segments") {
+      if (x.length !== y.length || x.some((s, i) => s.x !== y[i].x || s.y !== y[i].y || s.width !== y[i].width || s.height !== y[i].height)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
 let Ahead;
 /** Takes the reading `viewport` answers the boot from, with the insets for `insets`. The plan calls it where its next
  * statement writes: `fitViewport`, which gives a root that says `resizes-content` its height. */
@@ -66,10 +82,12 @@ export function viewport(readers) {
   // `mount` writes anything, and the browser delivers no resize or keyboard change inside a task; a reader asked
   // between the boot's writes would bring style and layout up to date with them. What those writes themselves
   // change, the listeners below hear after the boot, and from then on each answer reads the page.
-  const atBoot = Ahead ?? layoutFacts(Object.values(readers).some(([names]) => names.some(safeArea)));
+  const needGeometry = Object.values(readers).some(([names]) => names.some(safeArea));
+  const atBoot = Ahead ?? layoutFacts(needGeometry);
+  let lastFacts = viewportFacts(needGeometry, atBoot), pendingFacts = null;
   (data.reserved ??= {}).exactViewport = (_, a, name) => {
     const [names, shape] = readers[name];
-    const facts = viewportFacts(names.some(safeArea), rt.booting?.() ? atBoot : undefined);
+    const facts = pendingFacts ?? viewportFacts(names.some(safeArea), rt.booting?.() ? atBoot : undefined);
     return shape ? shaped(shape, facts, "viewport", name) : byName(readers, name, facts);
   };
   if (typeof addEventListener !== "function") return;
@@ -78,8 +96,21 @@ export function viewport(readers) {
   let told = `${atBoot.width}x${atBoot.height}`;
   const changed = () => {
     if (rt.deferForReplacement(changed)) return;
-    const ok = asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === "exactViewport") R(r); }, "viewport", undefined, told !== (told = size())));
-    if (ok !== false) rt.notifyKeyboardGeometry?.();
+    const next = viewportFacts(needGeometry);
+    if (sameViewportFacts(lastFacts, next)) return;
+    const nextSize = size(), resized = told !== nextSize;
+    pendingFacts = next;
+    let ok;
+    try {
+      ok = asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === "exactViewport") R(r); }, "viewport", undefined, resized));
+    } finally {
+      pendingFacts = null;
+    }
+    if (ok !== false) {
+      lastFacts = next;
+      told = nextSize;
+      rt.notifyKeyboardGeometry?.();
+    }
   };
   addEventListener("resize", changed);
   globalThis.visualViewport?.addEventListener("resize", changed);
