@@ -432,18 +432,25 @@ impl Parser {
         })
     }
 
-    /// `clock until state <path> == <literal> within <ms>` (rules/DEFERRED.md,
+    /// `clock until state <path> == <literal> within <ms>` or
+    /// `clock until state.<record> == <literal> within <ms>` (rules/DEFERRED.md,
     /// "Agent API", 2026-10-26), after `until`: the driver's own words, the
     /// literal as JSON text.
     fn clock_until(&mut self) -> R<String> {
         if !self.at_ident("state") {
             return self.err(
                 "syntax-expected-step",
-                "`clock until` takes `state <name> == <literal> within <ms>`",
+                "`clock until` takes `state <name> == <literal> within <ms>` or `state.<record> == <literal> within <ms>`",
             );
         }
         self.next();
+        let dotted = self.eat_punct(".");
         let path = self.state_path()?;
+        let subject = if dotted {
+            format!("state.{path}")
+        } else {
+            format!("state {path}")
+        };
         self.expect_punct("==")?;
         let value = if self.eat_punct("[") {
             let mut items = Vec::new();
@@ -451,17 +458,17 @@ impl Parser {
                 if !items.is_empty() {
                     self.expect_punct(",")?;
                 }
-                items.push(self.until_scalar(&path)?);
+                items.push(self.until_scalar(&subject)?);
             }
             format!("[{}]", items.join(","))
         } else {
-            self.until_scalar(&path)?
+            self.until_scalar(&subject)?
         };
         if !self.at_ident("within") {
             let found = describe(&self.peek_kind().clone());
             return self.err(
                 "syntax-expected-step",
-                format!("expected `within <ms>` after `clock until state {path} == {value}`, found {found}: the wall-clock bound"),
+                format!("expected `within <ms>` after `clock until {subject} == {value}`, found {found}: the wall-clock bound"),
             );
         }
         self.next();
@@ -472,11 +479,11 @@ impl Parser {
                 format!("`within` takes whole milliseconds, up to an hour, not {ms}"),
             );
         }
-        Ok(format!("until state {path} == {value} within {ms}"))
+        Ok(format!("until {subject} == {value} within {ms}"))
     }
 
     /// One scalar of `clock until state`'s literal, as JSON text.
-    fn until_scalar(&mut self, path: &str) -> R<String> {
+    fn until_scalar(&mut self, subject: &str) -> R<String> {
         let token = self.next();
         Ok(match token.kind {
             TokenKind::Str(s) => json_string(&s),
@@ -490,7 +497,7 @@ impl Parser {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                        "`clock until state {path} ==` takes a string, a number, true, false, null or a list of them, not {}",
+                        "`clock until {subject} ==` takes a string, a number, true, false, null or a list of them, not {}",
                         describe(&other)
                     ),
                     span: token.span,

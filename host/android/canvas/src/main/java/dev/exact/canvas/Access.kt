@@ -493,7 +493,7 @@ internal class Access(private val host: View) {
      * class, its heading flag and its role description; its name, value and states as the node says them; its box
      * in points; and the view it is, which is exact2's to join.
      */
-    fun ax(out: org.json.JSONArray, limit: Int): Int {
+    fun ax(out: org.json.JSONArray, limit: Int, onFieldCut: () -> Unit = {}): Int {
         val density = Device.scale(host.context)
         var more = 0
         // What a controller holds, as Android reports it: each shown view a service would reach, under the nearest
@@ -506,7 +506,7 @@ internal class Access(private val host: View) {
                 if (!child.isImportantForAccessibility) { inside(child, parent, n); continue }
                 if (out.length() >= limit) { more++; continue }
                 val i = out.length()
-                out.put(element(i, parent, n, child.createAccessibilityNodeInfo(), density))
+                out.put(element(i, parent, n, child.createAccessibilityNodeInfo(), density, onFieldCut))
                 inside(child, i, n)
             }
         }
@@ -517,7 +517,7 @@ internal class Access(private val host: View) {
                 val info = (if (real != null) real.createAccessibilityNodeInfo() else if (n.role == FIELD) null else provider.createAccessibilityNodeInfo(id)) ?: continue
                 if (out.length() >= limit) { more++; continue }
                 val i = out.length()
-                out.put(element(i, parent, n, info, density))
+                out.put(element(i, parent, n, info, density, onFieldCut))
                 if (real != null && n.role == MEDIA) inside(real, i, n)
                 walk(n.children, i)
             }
@@ -527,7 +527,14 @@ internal class Access(private val host: View) {
     }
 
     @Suppress("DEPRECATION")
-    private fun element(i: Int, parent: Int?, n: Node, info: AccessibilityNodeInfo, density: Float): org.json.JSONObject {
+    private fun element(
+        i: Int,
+        parent: Int?,
+        n: Node,
+        info: AccessibilityNodeInfo,
+        density: Float,
+        onFieldCut: () -> Unit,
+    ): org.json.JSONObject {
         val kind = info.className?.toString().orEmpty()
         val said = info.extras.getCharSequence(ROLE)?.toString()
         val field = kind.endsWith("EditText")
@@ -573,11 +580,14 @@ internal class Access(private val host: View) {
                 else -> null
             }
         }))
+        var nameCut = false
+        val shownName = cutAxField(name) { nameCut = true; onFieldCut() }
         val e = org.json.JSONObject().put("i", i).put("parent", parent ?: org.json.JSONObject.NULL)
             .put("id", if (n.view != 0) n.view else org.json.JSONObject.NULL).put("via", if (n.view != 0) "self" else "none")
-            .put("role", role).put("name", name)
-        if (!value.isNullOrEmpty() && !info.isPassword) e.put("value", value)
-        info.tooltipText?.let { e.put("description", it.toString()) }
+            .put("role", role).put("name", shownName)
+        if (nameCut) e.put("nameTruncated", true)
+        if (!value.isNullOrEmpty() && !info.isPassword) e.put("value", cutAxField(value, onFieldCut))
+        info.tooltipText?.let { e.put("description", cutAxField(it.toString(), onFieldCut)) }
         // A range steps by Android's scroll actions, as a SeekBar does. A scroller has the same actions and is a
         // container, which needs no name, as on the web.
         val steps = info.rangeInfo != null && (AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions
@@ -1031,6 +1041,12 @@ internal fun axTargetScope(tree: org.json.JSONObject, targetId: Int): AxTargetSc
 private const val AX_FIELD = 200
 private const val AX_EXCLUDED = 8
 
+private fun cutAxField(value: String, onCut: () -> Unit): String {
+    if (value.length <= AX_FIELD) return value
+    onCut()
+    return if (value.isBlank()) "" else value.substring(0, AX_FIELD - 1) + "\u2026"
+}
+
 /** Build the reader's `tree --ax` reply, naming any visible hosted views omitted by [Access.ax] on the page window. */
 internal fun axReply(
     access: Access,
@@ -1042,13 +1058,10 @@ internal fun axReply(
     scope: AxTargetScope? = null,
 ): org.json.JSONObject {
     val elements = org.json.JSONArray()
-    val more = access.ax(elements, limit)
     var fields = 0
-    fun cut(value: String): String {
-        if (value.length <= AX_FIELD) return value
-        fields++
-        return if (value.isBlank()) "" else value.substring(0, AX_FIELD - 1) + "\u2026"
-    }
+    val onCut = { fields++; Unit }
+    val more = access.ax(elements, limit, onCut)
+    fun cut(value: String): String = cutAxField(value, onCut)
     val excluded = org.json.JSONArray()
     var excludedMore = 0
     if (!surface) {

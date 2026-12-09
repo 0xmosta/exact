@@ -923,6 +923,90 @@ class AccessTest {
         assertEquals(1, info(16).collectionItemInfo!!.rowIndex)
     }
 
+    /** LLP 1080.002 D7: `tree --ax` cuts `name`, `value`, and `description` past 200 characters, counts cuts in
+     * `truncated.fields`, and sets `nameTruncated: true` only when a name is shortened. */
+    @Test fun axReplyCutsElementFieldsAt200CharactersAndMarksNameTruncated() {
+        val exact200 = "a".repeat(200)
+        val longName = "b".repeat(201)
+        val blankName = " ".repeat(201)
+        val longValue = "v".repeat(205)
+        val longDesc = "d".repeat(210)
+        val exactAccess = told(listOf(
+            Said(1, 0, Access.BUTTON, exact200, value = exact200, hint = exact200, flags = Access.CLICK),
+        ))
+        val exactReply = axReply(exactAccess, 500, surface = false)
+        assertFalse(exactReply.has("truncated"))
+        val exactEl = exactReply.getJSONArray("elements").getJSONObject(0)
+        assertEquals(exact200, exactEl.getString("name"))
+        assertEquals(exact200, exactEl.getString("value"))
+        assertEquals(exact200, exactEl.getString("description"))
+        assertFalse(exactEl.has("nameTruncated"))
+
+        val access = told(listOf(
+            Said(1, 0, Access.BUTTON, longName, flags = Access.CLICK),
+            Said(2, 0, Access.BUTTON, blankName, flags = Access.CLICK),
+            Said(3, 0, Access.BUTTON, "Status", value = longValue, hint = longDesc, flags = Access.CLICK),
+            Said(4, 0, Access.EDIT, "Secret", value = longValue, flags = Access.CLICK),
+        ))
+        // Verify hosted password EditText values stay protected and are neither emitted nor counted as truncated.
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val host = Root(activity).also { activity.setContentView(it); it.accessible = true }
+        val fields = Fields(activity).also { host.addView(it); host.access.fields = it }
+        fields.told(FieldsTest.statement(listOf(
+            FieldsTest.Companion.Told(5, 0f, 0f, 200f, 48f, 1, value = longValue),
+        )))
+        fields.text(5)!!.apply {
+            hint = "Password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val withField = host.access
+        withField.told(Access.Told(statement(listOf(
+            Said(1, 0, Access.BUTTON, longName, flags = Access.CLICK),
+            Said(2, 0, Access.BUTTON, blankName, flags = Access.CLICK),
+            Said(3, 0, Access.BUTTON, "Status", value = longValue, hint = longDesc, flags = Access.CLICK),
+            Said(5, 0, Access.FIELD, "Password"),
+        ))))
+        val reply = axReply(
+            withField,
+            500,
+            surface = false,
+            hosted = listOf(HostedAx(9, 2, "{}", "m".repeat(210))),
+        )
+        val elements = reply.getJSONArray("elements")
+        assertEquals(4, elements.length())
+
+        val first = elements.getJSONObject(0)
+        assertEquals("b".repeat(199) + "\u2026", first.getString("name"))
+        assertEquals(200, first.getString("name").length)
+        assertTrue(first.getBoolean("nameTruncated"))
+
+        val second = elements.getJSONObject(1)
+        assertEquals("", second.getString("name"))
+        assertTrue(second.getBoolean("nameTruncated"))
+
+        val third = elements.getJSONObject(2)
+        assertEquals("Status", third.getString("name"))
+        assertFalse(third.has("nameTruncated"))
+        assertEquals("v".repeat(199) + "\u2026", third.getString("value"))
+        assertEquals("d".repeat(199) + "\u2026", third.getString("description"))
+
+        val fourth = elements.getJSONObject(3)
+        assertEquals("Password", fourth.getString("name"))
+        assertFalse(fourth.has("nameTruncated"))
+        assertFalse(fourth.has("value"))
+        assertTrue(fourth.getJSONObject("states").getBoolean("protected"))
+
+        // 4 element cuts (first name, second blank name, third value, third description) + 1 excluded root cut = 5.
+        val truncated = reply.getJSONObject("truncated")
+        assertEquals(0, truncated.getInt("elements"))
+        assertEquals(5, truncated.getInt("fields"))
+
+        // Non-hosted edit value cut is counted too.
+        val editReply = axReply(access, 500, surface = false)
+        assertEquals("v".repeat(199) + "\u2026", editReply.getJSONArray("elements").getJSONObject(3).getString("value"))
+        assertEquals(5, editReply.getJSONObject("truncated").getInt("fields"))
+    }
+
     /** exact2's side of an act: each node and act asked, all taken. */
     @Implements(Native::class, isInAndroidSdk = false)
     class Acts {

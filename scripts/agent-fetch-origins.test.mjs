@@ -243,7 +243,7 @@ test('runTests skips tests scoped to another host before resolving fetch faults,
       // In-scope fetch faults still rewrite in place on \`tests\` and reach \`open\`.
       const openedFailFetch = [];
       stubOpen(async (opts) => { opens++; openedFailFetch.push(opts.failFetch); return fakeSession(opts.host); });
-      const webMixed = await runTests({ host: 'web', app: ${JSON.stringify(selfApp)}, webDist: ${JSON.stringify(join(selfApp, 'dist'))}, file: ${JSON.stringify(mixedFile)}, env });
+      const webMixed = await runTests({ host: 'web', app: ${JSON.stringify(selfApp)}, webDist: ${JSON.stringify(join(selfApp, 'dist'))}, file: ${JSON.stringify(mixedFile)}, env, noCache: true });
       assert.equal(webMixed.passed, 2);
       assert.equal(webMixed.failed, 0);
       assert.equal(webMixed.skipped, 0);

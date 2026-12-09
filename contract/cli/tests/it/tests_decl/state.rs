@@ -12,6 +12,8 @@ fn dotted_state_records_parse_format_and_refuse_state_operands() {
   expect state.badge <= 3
   expect state.badge in 3 "flag"
   expect state.notifications.0.title == "Ready"
+  clock until state.badge == 3 within 100
+  clock until state.notifications.0.title == "Ready" within 250
 "#;
     let tests = contract::tests(source).unwrap();
     let j: Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
@@ -22,13 +24,22 @@ fn dotted_state_records_parse_format_and_refuse_state_operands() {
     assert_eq!(s[5]["comparison"], "in");
     assert_eq!(s[5]["value"], json!([3, "flag"]));
     assert_eq!(s[6]["name"], ".notifications.0.title");
+    assert_eq!(s[7]["op"], "clock");
+    assert_eq!(s[7]["arg"], "until state.badge == 3 within 100");
+    assert_eq!(s[8]["op"], "clock");
+    assert_eq!(
+        s[8]["arg"],
+        "until state.notifications.0.title == \"Ready\" within 250"
+    );
     assert_eq!(contract_syntax::fmt::format(source).unwrap(), source);
     for bad in [
         "expect state..badge == 3",
         "expect state. == 3",
         "expect state.0 == 3",
         "expect state count == state.badge",
-        "clock until state.badge == 3 within 100",
+        "clock until state..badge == 3 within 100",
+        "clock until state. == 3 within 100",
+        "clock until state.0 == 3 within 100",
     ] {
         assert!(contract::tests(&format!("test \"b\"\n  {bad}\n")).is_err());
     }
