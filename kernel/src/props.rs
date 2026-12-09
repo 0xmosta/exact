@@ -20,7 +20,7 @@ const ARIA_GRID_NATIVE_REFUSAL: &str = "a native host presents only a real `tabl
 
 impl PropId {
     /// Whether this ARIA prop admits `option<bool>`: `none` clears or omits the
-    /// prop, and `some(b)` sets the bool (or `"true"`/`"false"` on the four
+    /// prop, and `some(b)` sets the bool (or `"true"`/`"false"` on the five
     /// word-valued ARIA props that also take a bool).
     pub const fn admits_option_bool(self) -> bool {
         matches!(
@@ -34,6 +34,8 @@ impl PropId {
                 | PropId::AccessibilityModal
                 | PropId::AccessibilityRequired
                 | PropId::AccessibilityAtomic
+                | PropId::AccessibilityMultiselectable
+                | PropId::AccessibilityReadOnly
                 | PropId::AccessibilityPressed
                 | PropId::AccessibilityInvalid
                 | PropId::AccessibilityHasPopup
@@ -67,9 +69,11 @@ impl PropId {
             | PropId::AccessibilityHint
             | PropId::AccessibilityDescribedBy
             | PropId::AccessibilityLive
+            | PropId::AccessibilityChecked
             | PropId::AccessibilityPressed
             | PropId::AccessibilityHasPopup
             | PropId::AccessibilitySort
+            | PropId::AccessibilityRoleDescription
             | PropId::AccessibilityActions
             | PropId::Spellcheck
             | PropId::Autocapitalize
@@ -596,6 +600,7 @@ mod tests {
     #[test]
     fn admits_option_bool_matches_every_bool_and_bool_word_aria_prop() {
         let bool_words = [
+            PropId::AccessibilityChecked,
             PropId::AccessibilityPressed,
             PropId::AccessibilityInvalid,
             PropId::AccessibilityHasPopup,
@@ -615,7 +620,7 @@ mod tests {
             );
             admitted += usize::from(expected);
         }
-        assert_eq!(admitted, 13);
+        assert_eq!(admitted, 15);
     }
 
     #[test]
@@ -629,10 +634,10 @@ mod tests {
             PropId::InputMode,
         ];
         for (node_type, expected_count) in [
-            (NodeType::View, 23),
-            (NodeType::TextInput, 23),
-            (NodeType::Pressable, 23),
-            (NodeType::Image, 22),
+            (NodeType::View, 25),
+            (NodeType::TextInput, 25),
+            (NodeType::Pressable, 25),
+            (NodeType::Image, 24),
         ] {
             let mut count = 0;
             for prop in PropId::ALL {

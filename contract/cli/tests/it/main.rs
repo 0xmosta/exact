@@ -17,6 +17,7 @@ mod app_icon;
 mod aria;
 mod aria_numbers;
 mod aria_option_bool;
+mod aria_states;
 mod arrangement;
 mod aspect_fit;
 mod asset_paths;

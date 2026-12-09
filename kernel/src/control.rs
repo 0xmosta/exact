@@ -1231,8 +1231,9 @@ impl Kernel {
             .into_iter()
             .filter(|id| allowed(*id) && self.role_eligible(*id))
             .partition(|id| {
-                self.node(*id)
-                    .is_some_and(|n| n.props.bool(entry) == Some(true))
+                self.node(*id).is_some_and(|n| {
+                    n.props.bool(entry) == Some(true) || n.props.str(entry) == Some("true")
+                })
             });
         Some(stop(false, named.into_iter().chain(rest).collect()))
     }

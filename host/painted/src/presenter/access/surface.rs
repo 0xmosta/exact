@@ -32,6 +32,7 @@ impl Build {
             value: String::new(),
             hint: info.hint,
             test_id: info.test_id,
+            role_description: info.role_description,
             action_owner: view,
             actions: info.actions,
         });
@@ -261,14 +262,17 @@ impl<D: DataSource> Presenter<D> {
 
     fn surface_menu_flags(&self, row: &Row) -> i32 {
         let mut flags = 0;
-        if self.host.kernel().node(row.node).is_some_and(|n| {
+        if let Some(n) = self.host.kernel().node(row.node) {
             let role = n.props.str(PropId::AccessibilityRole);
-            role == Some("menuitemcheckbox")
-                || !self.desktop_overlays()
-                    && (role == Some("menuitemradio")
-                        || n.props.bool(PropId::AccessibilityChecked).is_some())
-        }) {
-            flags |= flag::CHECKABLE;
+            let checked = n.props.str(PropId::AccessibilityChecked);
+            if role == Some("menuitemcheckbox")
+                || !self.desktop_overlays() && (role == Some("menuitemradio") || checked.is_some())
+            {
+                flags |= flag::CHECKABLE;
+            }
+            if checked == Some("mixed") && !matches!(role, Some("menuitemradio" | "radio")) {
+                flags |= flag::CHECKABLE | flag::MIXED;
+            }
         }
         if row.opens.is_some_and(|opens| opens.menu) {
             flags |= flag::EXPANDABLE;
@@ -355,6 +359,11 @@ fn build_surface(
             } else {
                 metadata.test_id
             },
+            role_description: if alert || select {
+                String::new()
+            } else {
+                metadata.role_description
+            },
             action_owner: shown.node,
             actions: if alert { Vec::new() } else { metadata.actions },
         });
@@ -408,6 +417,7 @@ fn build_surface(
                 value: String::new(),
                 hint: String::new(),
                 test_id: String::new(),
+                role_description: String::new(),
                 action_owner: 0,
                 actions: Vec::new(),
             });

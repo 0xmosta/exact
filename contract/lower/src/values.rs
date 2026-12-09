@@ -977,13 +977,11 @@ fn computed_string_arm<'a>(
     )
 }
 
-/// HTML's enumerated attributes whose IDL attributes are bools, as the words
-/// a bool is written: `spellcheck`'s `true`/`false`, `autocorrect`'s
-/// `on`/`off`.
 /// An ARIA state whose value is a word: the words it takes. When the first
 /// two are `true` and `false` it also takes a bool, written as one of them.
 pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'static str])> {
     Some(match prop {
+        PropId::AccessibilityChecked => ("aria-checked", &["true", "false", "mixed"]),
         PropId::AccessibilityPressed => ("aria-pressed", &["true", "false", "mixed"]),
         PropId::AccessibilityInvalid => ("aria-invalid", &["true", "false", "grammar", "spelling"]),
         PropId::AccessibilityHasPopup => (

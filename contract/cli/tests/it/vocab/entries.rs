@@ -338,7 +338,6 @@ fn backdrop_and_motion_vocab_state_their_working_forms_and_host_limits() {
 fn optional_bool_aria_props_advertise_option_bool_and_absence_in_vocab() {
     let listing = stdout(&vocab(&["--all"]));
     for attr in [
-        "aria-checked",
         "aria-selected",
         "aria-expanded",
         "aria-disabled",
@@ -347,6 +346,8 @@ fn optional_bool_aria_props_advertise_option_bool_and_absence_in_vocab() {
         "aria-modal",
         "aria-required",
         "aria-atomic",
+        "aria-multiselectable",
+        "aria-readonly",
     ] {
         let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
         assert_eq!(
@@ -370,6 +371,7 @@ fn optional_bool_aria_props_advertise_option_bool_and_absence_in_vocab() {
         );
     }
     for (attr, word, omits_empty) in [
+        ("aria-checked", "\"mixed\"", true),
         ("aria-pressed", "\"mixed\"", true),
         ("aria-invalid", "\"spelling\"", false),
         ("aria-haspopup", "\"menu\"", true),

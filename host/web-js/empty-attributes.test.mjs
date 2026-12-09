@@ -1099,3 +1099,103 @@ chromeTest('Markdown editor preserves authored aria-disabled and applies disable
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, 'js');
 }, 180_000);
+
+const ARIA_STATES_SOURCE = `routes nav
+  home "/" render=build activate=idle
+
+component Repro
+  state checked = "mixed"
+  state desc = "slide"
+  state multi: option<bool> = some(true)
+  state ro: option<bool> = some(true)
+  action flip
+    checked = "true"
+    desc = "   "
+    multi = none
+    ro = none
+  action clearChecked
+    checked = ""
+    desc = "deck"
+  view
+    column
+      button "Select all" role="checkbox" aria-checked=checked testId="chk"
+      column role="listbox" aria-label="Fruits" aria-multiselectable=multi aria-readonly=ro testId="lb"
+        text "Apple" role="option" aria-selected=true
+      box role="textbox" aria-label="Note" aria-readonly=ro testId="tb"
+        text "Read only"
+      section aria-label="Intro" aria-roledescription=desc testId="sec"
+        text "Hello"
+      button "Flip" press=flip testId="flip"
+      button "Clear" press=clearChecked testId="clear"
+`;
+
+chromeTest('aria-checked="mixed", aria-multiselectable, aria-readonly and aria-roledescription reach DOM, agent tree and Chromium AX tree with zero adoption writes', async () => {
+  await renderedPages(ARIA_STATES_SOURCE, async (_, html, dist) => {
+    const pageHtml = html('');
+    const rootHtml = pageHtml.slice(pageHtml.indexOf('<div id="exact-root">'), pageHtml.indexOf('<script type="application/vnd.exact.checkpoint"'));
+    expect(rootHtml).toContain('aria-checked="mixed"');
+    expect(rootHtml).toContain('aria-multiselectable="true"');
+    expect(rootHtml).toContain('aria-readonly="true"');
+    expect(rootHtml).toContain('aria-roledescription="slide"');
+
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      return new Response(Bun.file(resolve(dist, new URL(req.url).pathname.slice(1) || 'index.html')));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.addInitScript(watchAttributes);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      expect(await page.evaluate(() => ({
+        startedBefore: globalThis.__startedBefore,
+        writes: globalThis.__drainWrites(),
+      }))).toEqual({ startedBefore: false, writes: {} });
+
+      const attrs = () => page.evaluate(() => ({
+        chk: document.querySelector('[data-testid="chk"]')?.getAttribute('aria-checked'),
+        multi: document.querySelector('[data-testid="lb"]')?.getAttribute('aria-multiselectable'),
+        ro: document.querySelector('[data-testid="lb"]')?.getAttribute('aria-readonly'),
+        desc: document.querySelector('[data-testid="sec"]')?.getAttribute('aria-roledescription'),
+      }));
+      const readAgent = () => page.evaluate(async () => {
+        const read = (globalThis.__readAgent ??= await globalThis.exact.attachReads());
+        return Object.fromEntries((await read({ op: 'tree' })).nodes.filter(n => n.props?.testId).map(n => [n.props.testId, n.props]));
+      });
+      expect(await attrs()).toEqual({ chk: 'mixed', multi: 'true', ro: 'true', desc: 'slide' });
+      const initialAgent = await readAgent();
+      expect(initialAgent.chk?.accessibilityChecked).toBe('mixed');
+      expect(initialAgent.lb?.accessibilityMultiselectable).toBe(true);
+      expect(initialAgent.lb?.accessibilityReadOnly).toBe(true);
+      expect(initialAgent.sec?.accessibilityRoleDescription).toBe('slide');
+
+      const cdp = await page.context().newCDPSession(page);
+      const axProp = async (role, name, prop) => {
+        const nodes = (await cdp.send('Accessibility.getFullAXTree')).nodes;
+        return nodes.find(n => n.role?.value === role && n.name?.value === name)
+          ?.properties?.find(p => p.name === prop)?.value?.value ?? null;
+      };
+      try {
+        expect(await axProp('checkbox', 'Select all', 'checked')).toBe('mixed');
+        expect(await axProp('listbox', 'Fruits', 'multiselectable')).toBe(true);
+        expect(await axProp('textbox', 'Note', 'readonly')).toBe(true);
+        expect(await axProp('region', 'Intro', 'roledescription')).toBe('slide');
+
+        await page.locator('[data-testid="flip"]').click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="chk"]')?.getAttribute('aria-checked') === 'true');
+        expect(await attrs()).toEqual({ chk: 'true', multi: null, ro: null, desc: null });
+        expect(await axProp('checkbox', 'Select all', 'checked')).toBe('true');
+        expect(await axProp('listbox', 'Fruits', 'multiselectable')).toBe(false);
+        expect(await axProp('textbox', 'Note', 'readonly')).toBe(false);
+        expect(await axProp('region', 'Intro', 'roledescription')).toBeNull();
+
+        await page.locator('[data-testid="clear"]').click();
+        await page.waitForFunction(() => !document.querySelector('[data-testid="chk"]')?.hasAttribute('aria-checked'));
+        expect(await attrs()).toEqual({ chk: null, multi: null, ro: null, desc: 'deck' });
+        expect(await axProp('region', 'Intro', 'roledescription')).toBe('deck');
+      } finally { await cdp.detach(); }
+      await page.close();
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, 'js');
+}, 180_000);

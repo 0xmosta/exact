@@ -183,7 +183,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// raster, symbol, surface).
     var layerPaintCache: Bool?
     /// What the host last wrote to AppKit accessibility (props and form state).
-    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var formInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
+    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var roleDescription: String?; var formInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
     var hadFormActionRefs = false
     var lastAccessibilityWrite = AccessibilityWrite()
     var boxGradient: CAGradientLayer?

@@ -1196,6 +1196,8 @@ impl Em<'_> {
                     // `glassGroup`'s reserved `-1` is `auto` (LLP 1053.000.000.000 D3).
                     let f = if prop == PropId::AccessibilityKeyShortcuts {
                         format!("()=>{}(({f})())", self.uses.rt("resolveShortcuts"))
+                    } else if prop == PropId::AccessibilityRoleDescription {
+                        format!("()=>{{const v=({f})();return typeof v===\"string\"&&v.trim()===\"\"?null:v}}")
                     } else if prop == PropId::Editable {
                         format!("()=>{{const v=({f})();return v==null?v:!v}}")
                     } else if prop == PropId::GlassGroup {

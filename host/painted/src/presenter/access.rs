@@ -178,6 +178,12 @@ pub mod flag {
     pub const FOCUSABLE: i32 = 1 << 17;
     /// An explicit `aria-live="off"` on this node or a transparent ancestor.
     pub const LIVE_OFF: i32 = 1 << 18;
+    /// A checkable or toggle control in its mixed/indeterminate state.
+    pub const MIXED: i32 = 1 << 19;
+    /// A composite container with `aria-multiselectable=true`.
+    pub const MULTISELECTABLE: i32 = 1 << 20;
+    /// An ARIA widget with `aria-readonly=true`.
+    pub const READ_ONLY: i32 = 1 << 21;
 }
 
 /// What changed of a node since the last statement.
@@ -259,6 +265,8 @@ pub struct Node {
     pub hint: String,
     /// Its `testId` (`PropId::TestId`): empty when unset.
     pub test_id: String,
+    /// Its `aria-roledescription`, trimmed; empty when unset or whitespace.
+    pub role_description: String,
     /// The authored owner, including when a grouped row lends its click to a switch.
     pub action_owner: ViewId,
     /// Actions on other elements, in authored order, with their accessible names.
@@ -403,6 +411,7 @@ struct BarNodeInfo {
     disabled: bool,
     hint: String,
     test_id: String,
+    role_description: String,
     actions: Vec<(ViewId, String)>,
 }
 
@@ -462,6 +471,12 @@ impl<D: DataSource> Presenter<D> {
         if node.props.get(PropId::TabIndex).is_some() && self.focusable(node.id) {
             flags |= flag::FOCUSABLE;
         }
+        if node.props.bool(PropId::AccessibilityMultiselectable) == Some(true) {
+            flags |= flag::MULTISELECTABLE;
+        }
+        if node.props.bool(PropId::AccessibilityReadOnly) == Some(true) {
+            flags |= flag::READ_ONLY;
+        }
         flags |= scope.live;
         b.out.push(Node {
             id,
@@ -477,6 +492,7 @@ impl<D: DataSource> Presenter<D> {
             value,
             hint: self.access_hint(node),
             test_id: access_test_id(node),
+            role_description: walk::access_role_description(node),
             action_owner: node.id,
             actions: self.access_actions(node),
         });
@@ -543,40 +559,6 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// A pressable's role and state, by its ARIA role.
-    fn access_pressed(&self, node: &NodeRef<'_>) -> (i32, i32) {
-        let aria = node.props.str(PropId::AccessibilityRole);
-        let checked = node.props.bool(PropId::AccessibilityChecked) == Some(true);
-        let check = flag::CHECKABLE | if checked { flag::CHECKED } else { 0 };
-        let pressed = node.props.str(PropId::AccessibilityPressed);
-        let (role, mut flags) = match aria {
-            Some("checkbox" | "menuitemcheckbox") => (role::CHECKBOX, check),
-            Some("switch") => (role::SWITCH, check),
-            Some("radio" | "menuitemradio") => (role::RADIO, check),
-            Some("tab") => (role::TAB, 0),
-            Some("link") => (role::LINK, 0),
-            Some("article" | "group") => (role::GROUP, 0),
-            None | Some("button") if matches!(pressed, Some("true" | "false" | "mixed")) => {
-                let on = if pressed == Some("true") {
-                    flag::CHECKED
-                } else {
-                    0
-                };
-                (role::TOGGLE, flag::CHECKABLE | on)
-            }
-            _ if node.props.link().is_some() => (role::LINK, 0),
-            _ => (role::BUTTON, 0),
-        };
-        flags |= flag::CLICK;
-        if node.props.bool(PropId::AccessibilitySelected) == Some(true) {
-            flags |= flag::SELECTED;
-        }
-        if let Some(expanded) = node.props.bool(PropId::AccessibilityExpanded) {
-            flags |= flag::EXPANDABLE | if expanded { flag::EXPANDED } else { 0 };
-        }
-        (role, flags | self.access_menu_flag(node))
-    }
-
     /// [`flag::LONG_CLICK`] for a node a held press opens a menu on.
     pub(super) fn access_menu_flag(&self, node: &NodeRef<'_>) -> i32 {
         let menu = node.props.str(PropId::ContextPopover);
@@ -635,6 +617,10 @@ impl<D: DataSource> Presenter<D> {
             },
             disabled,
             test_id: node.as_ref().map(access_test_id).unwrap_or_default(),
+            role_description: node
+                .as_ref()
+                .map(walk::access_role_description)
+                .unwrap_or_default(),
             actions: node
                 .as_ref()
                 .map(|n| self.access_actions(n))
@@ -992,6 +978,7 @@ impl<D: DataSource> Presenter<D> {
                 value: String::new(),
                 hint: String::new(),
                 test_id: String::new(),
+                role_description: String::new(),
                 action_owner: 0,
                 actions: Vec::new(),
             });
@@ -1069,6 +1056,7 @@ impl<D: DataSource> Presenter<D> {
                 || was.set != node.set
                 || was.grid != node.grid
                 || was.role != node.role
+                || was.role_description != node.role_description
             {
                 what |= change::STATE;
             }
@@ -1081,7 +1069,7 @@ impl<D: DataSource> Presenter<D> {
             if what != 0 {
                 mark(&mut changed, node.id, what);
             }
-            if (was.flags ^ node.flags) & (flag::SELECTED | flag::CHECKED) != 0 {
+            if (was.flags ^ node.flags) & (flag::SELECTED | flag::CHECKED | flag::MIXED) != 0 {
                 stated.push(node.id);
             }
             if what & change::SCROLLED != 0 {
@@ -1243,7 +1231,13 @@ impl<D: DataSource> Presenter<D> {
             out.extend(node.reader_range().map(|v| v.to_bits() as i32));
             out.extend([node.set.0, node.set.1]);
             out.extend(node.grid);
-            for text in [&node.name, &node.value, &node.hint, &node.test_id] {
+            for text in [
+                &node.name,
+                &node.value,
+                &node.hint,
+                &node.test_id,
+                &node.role_description,
+            ] {
                 string(&mut out, text);
             }
             out.push(node.actions.len() as i32);

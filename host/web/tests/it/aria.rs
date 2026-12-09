@@ -597,3 +597,65 @@ fn optional_bool_aria_attributes_omit_and_toggle_in_wasm_and_document() {
         assert!(!dyn_tag.contains(attr), "clear doc {attr}: {dyn_tag}");
     }
 }
+
+#[test]
+fn aria_mixed_multiselectable_readonly_and_roledescription_write_and_clear() {
+    let plan = contract::compile(
+        r#"component App
+  state desc = "slide"
+  state mode = "mixed"
+  action clear
+    desc = "   "
+    mode = ""
+  view
+    column
+      button "Select all" role="checkbox" aria-checked=mode testId="chk"
+      column role="listbox" aria-multiselectable=true aria-readonly=true testId="lb"
+        text "Apple" role="option" aria-selected=true
+      section aria-label="Intro" aria-roledescription=desc testId="sec"
+      button "Clear" press=clear testId="clear"
+"#,
+    )
+    .unwrap();
+    let (mut host, batch) = Host::boot(
+        &plan.encode(),
+        caltrain_data::Caltrain,
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let doc = host.document().unwrap().root;
+    for attr in [
+        "\"aria-checked\":\"mixed\"",
+        "\"aria-multiselectable\":\"true\"",
+        "\"aria-readonly\":\"true\"",
+        "\"aria-roledescription\":\"slide\"",
+    ] {
+        assert!(batch.contains(attr), "{attr}: {batch}");
+    }
+    for attr in [
+        "aria-checked=\"mixed\"",
+        "aria-multiselectable=\"true\"",
+        "aria-readonly=\"true\"",
+        "aria-roledescription=\"slide\"",
+    ] {
+        assert!(doc.contains(attr), "{attr}: {doc}");
+    }
+    let clear_id = {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id("clear")[0]).unwrap().id
+    };
+    let cleared = host.dispatch(clear_id, exact_runner::Event::Press);
+    let doc_cleared = host.document().unwrap().root;
+    assert!(
+        cleared.contains("\"aria-roledescription\"")
+            && !cleared.contains("\"aria-roledescription\":\"")
+            && cleared.contains("\"aria-checked\"")
+            && !cleared.contains("\"aria-checked\":\""),
+        "{cleared}"
+    );
+    assert!(
+        !doc_cleared.contains("aria-roledescription") && !doc_cleared.contains("aria-checked"),
+        "{doc_cleared}"
+    );
+}

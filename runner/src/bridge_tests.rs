@@ -562,7 +562,42 @@ fn omits_empty_props_bridge_empty_string_to_unset_and_keep_values() {
             "{p:?}"
         );
     }
-    assert_eq!(count, 23);
+    assert_eq!(count, 25);
+    assert_eq!(
+        prop_value(
+            NodeType::View,
+            PropId::AccessibilityRoleDescription as u16,
+            &Value::str("   ")
+        ),
+        Err(BridgeError::Unset(PropId::AccessibilityRoleDescription))
+    );
+    assert_eq!(
+        prop_value(
+            NodeType::View,
+            PropId::AccessibilityRoleDescription as u16,
+            &Value::str("slide")
+        ),
+        Ok((
+            PropId::AccessibilityRoleDescription,
+            PropValue::Str("slide".into())
+        ))
+    );
+    assert_eq!(
+        prop_value(
+            NodeType::View,
+            PropId::AccessibilityChecked as u16,
+            &Value::Bool(true)
+        ),
+        Ok((PropId::AccessibilityChecked, PropValue::Str("true".into())))
+    );
+    assert_eq!(
+        prop_value(
+            NodeType::View,
+            PropId::AccessibilityChecked as u16,
+            &Value::str("mixed")
+        ),
+        Ok((PropId::AccessibilityChecked, PropValue::Str("mixed".into())))
+    );
     // Decorative `<img alt="">` stays written on images, while `aria-label=""` omits elsewhere.
     assert_eq!(
         prop_value(

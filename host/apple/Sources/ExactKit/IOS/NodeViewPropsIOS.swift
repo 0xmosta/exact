@@ -172,7 +172,7 @@ extension NodeView {
             if storedProps["accessibilitySelected"] == "true" || current { t.insert(.selected) } else { t.remove(.selected) }
             accessibilityTraits = t
             setAccessibilityToggle(pressedState)
-            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.checked) }
+            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.state) }
         } else if rangeRole != nil {
             if !heldAccessibilityElement { isAccessibilityElement = true }
             if heldAccessibilityTraits.contains(.image) {

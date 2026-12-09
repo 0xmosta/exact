@@ -258,3 +258,45 @@ fn show_context_menu_request_dispatches_bare_contextmenu_without_pointer_state()
         Some(&exact_runner::Value::str("0,0@0,0|0:0:0|mouse#1|false"))
     );
 }
+
+#[test]
+fn aria_mixed_multiselectable_readonly_and_roledescription_reach_accesskit() {
+    let mut p = window(
+        r#"component App
+  view
+    column padding="16px" gap="8px"
+      button "Select all" role="checkbox" aria-checked="mixed" aria-readonly=true width=160 height=32
+      column role="listbox" aria-label="Fruits" aria-multiselectable=true width=160 height=60
+        text "Apple" role="option" aria-selected=true
+      box role="slider" aria-label="Locked" aria-valuemin=0 aria-valuemax=100 aria-valuenow=40 aria-readonly=true width=160 height=20
+      section aria-label="Intro" aria-roledescription="slide" width=160 height=40
+        text "Hello"
+"#,
+    );
+    p.frame();
+    let mut tree = WindowTree::default();
+    let first = update(&mut tree, &mut p).unwrap();
+    let find = |label: &str| {
+        first
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .map(|(_, n)| n)
+            .unwrap_or_else(|| panic!("missing node `{label}` in {:?}", first.nodes))
+    };
+    let cb = find("Select all");
+    assert_eq!(cb.toggled(), Some(::accesskit::Toggled::Mixed));
+    assert!(cb.is_read_only());
+
+    let lb = find("Fruits");
+    assert_eq!(lb.role(), ::accesskit::Role::ListBox);
+    assert!(lb.is_multiselectable());
+
+    let slider = find("Locked");
+    assert!(slider.is_read_only());
+    assert!(!slider.supports_action(Action::Increment));
+    assert!(!slider.supports_action(Action::Decrement));
+
+    let sec = find("Intro");
+    assert_eq!(sec.role_description(), Some("slide"));
+}

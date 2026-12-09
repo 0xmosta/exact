@@ -1299,7 +1299,7 @@ package final class MenuHost: NSObject {
             item.target = self
             item.representedObject = Pick(row, in: pop, path: path, from: source, opener: opener, presentation: presentation,
                                           title: title(of: row), once: once, bubbled: bubbled, spared: spared)
-            item.state = row.props["accessibilityChecked"] == "true" ? .on : .off
+            item.state = row.menuItemState
             // As a chooser's: a hidden or inert row is shown, never chosen.
             item.isEnabled = !row.disabled && !row.inert && shown(row, in: popovers)
             item.image = image(of: row)

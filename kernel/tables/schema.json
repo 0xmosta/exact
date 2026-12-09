@@ -451,7 +451,8 @@
     {
       "id": 24,
       "name": "accessibilityChecked",
-      "kind": "bool"
+      "kind": "str",
+      "_comment": "ARIA `aria-checked`: `true`, `false` or `mixed` (`mixed` is refused on `radio`, `menuitemradio` and `switch`; a bool expression is written as `true`/`false`). AppKit exposes `AXValue` `0`/`1`/`2` (and `-` or `NSMenuItem.state = .mixed` on `menuitemcheckbox`), UIKit `accessibilityValue` `\"0\"`/`\"1\"`/`\"2\"` (and `UIAction.State.mixed` on `menuitemcheckbox`), AccessKit `Toggled`, and Android `CHECKED_STATE_PARTIAL` on API 36+ (`stateDescription` before)."
     },
     {
       "id": 25,
@@ -2479,6 +2480,24 @@
       "id": 390,
       "name": "keyboardDoneButton",
       "kind": "bool"
+    },
+    {
+      "id": 391,
+      "name": "accessibilityMultiselectable",
+      "kind": "bool",
+      "_comment": "ARIA `aria-multiselectable` on `listbox`, `tree`, `grid`, `treegrid` and `tablist`: whether the user can select more than one item. The web writes `aria-multiselectable`, AccessKit sets `multiselectable`, and Android sets `CollectionInfo.SELECTION_MODE_MULTIPLE`. AppKit and UIKit have no public counterpart, so Apple hosts expose none."
+    },
+    {
+      "id": 392,
+      "name": "accessibilityReadOnly",
+      "kind": "bool",
+      "_comment": "ARIA `aria-readonly` on the WAI-ARIA 1.3 roles that take it (`checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox`, `treegrid`; `input` and `textarea` keep HTML's `readonly`). The web writes `aria-readonly`, AccessKit sets `read_only`, and drawn `slider`/`spinbutton` widgets withhold increment and decrement actions on every native host while true. AppKit, UIKit and Android have no general public read-only attribute for other ARIA widgets, so they expose none."
+    },
+    {
+      "id": 393,
+      "name": "accessibilityRoleDescription",
+      "kind": "str",
+      "_comment": "ARIA `aria-roledescription`: a non-empty custom role name on an element that has an explicit concrete role (other than `none`, `presentation` or `generic`) or an implicit HTML-AAM role. The web writes `aria-roledescription`, AppKit sets `AXRoleDescription`, AccessKit sets `role_description`, and Android sets `AccessibilityNodeInfo.roleDescription`. UIKit has no public counterpart, so iOS and tvOS expose none."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",

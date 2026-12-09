@@ -295,8 +295,8 @@ pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: boo
         destructive: node.props.bool(PropId::Destructive) == Some(true),
         enabled: node.props.bool(PropId::Disabled) != Some(true),
         cancel,
-        checked: node.props.bool(PropId::AccessibilityChecked) == Some(true),
-        checkable: node.props.bool(PropId::AccessibilityChecked).is_some()
+        checked: node.props.str(PropId::AccessibilityChecked) == Some("true"),
+        checkable: node.props.str(PropId::AccessibilityChecked).is_some()
             || matches!(
                 node.props.str(PropId::AccessibilityRole),
                 Some("menuitemcheckbox" | "menuitemradio")

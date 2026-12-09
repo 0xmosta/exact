@@ -62,7 +62,7 @@ internal class Access(private val host: View) {
         /** Where a table's row or cell stands, from 1, and what it covers; a table's rows and columns in [rows] and
          * [columns]. 0: none. */
         val row: Int, val rows: Int, val column: Int, val columns: Int,
-        val name: String, val value: String, val hint: String, val testId: String,
+        val name: String, val value: String, val hint: String, val testId: String, val roleDescription: String,
         val targets: List<Pair<Int, String>>,
     ) {
         val children = ArrayList<Int>(0)
@@ -106,7 +106,7 @@ internal class Access(private val host: View) {
                 nodes.add(Node(
                     w[i], w[i + 1], w[i + 2], w[i + 3], w[i + 4], w[i + 5], w[i + 6], w[i + 7], w[i + 8],
                     float(i + 9), float(i + 10), float(i + 11), w[i + 12], w[i + 13],
-                    w[i + 14], w[i + 15], w[i + 16], w[i + 17], string(), string(), string(), string(),
+                    w[i + 14], w[i + 15], w[i + 16], w[i + 17], string(), string(), string(), string(), string(),
                     List(w[at++]) { w[at++] to string() },
                 ))
             }
@@ -124,6 +124,7 @@ internal class Access(private val host: View) {
             if (node.parent == 0) info.setParent(host) else info.setParent(host, node.parent)
             node.actions.forEach(info::addAction)
             if (node.name.isNotEmpty()) info.hintText = node.name
+            if (node.roleDescription.isNotEmpty()) info.extras.putCharSequence(ROLE, node.roleDescription)
             applyId(info, host, node.testId)
         }
 
@@ -133,6 +134,7 @@ internal class Access(private val host: View) {
             if (node.parent == 0) info.setParent(host) else info.setParent(host, node.parent)
             node.actions.forEach(info::addAction)
             if (node.name.isNotEmpty()) info.contentDescription = node.name
+            if (node.roleDescription.isNotEmpty()) info.extras.putCharSequence(ROLE, node.roleDescription)
             applyId(info, host, node.testId)
         }
     }
@@ -172,7 +174,7 @@ internal class Access(private val host: View) {
         val n = nodes[id] ?: return "node $id (gone)"
         val state = buildList {
             if (n.role == HEADING) add("heading"); if (n.role == LINK) add("link"); if (n.role == TAB) add("tab ${n.at} of ${n.of}")
-            if (n.has(CHECKABLE)) add(if (n.has(CHECKED)) "checked" else "not checked")
+            if (n.has(CHECKABLE)) add(if (n.has(MIXED)) "mixed" else if (n.has(CHECKED)) "checked" else "not checked")
             if (n.has(SELECTED)) add("selected"); if (n.has(DISABLED)) add("disabled")
             if (n.has(EXPANDABLE)) add(if (n.has(EXPANDED)) "expanded" else "collapsed")
             if (n.has(RANGE)) add("${n.now} in ${n.min}..${n.max}")
@@ -393,6 +395,7 @@ internal class Access(private val host: View) {
         val state = if (n.role == SPIN_BUTTON && n.value.isEmpty() && n.has(RANGE)) java.text.NumberFormat.getInstance().format(n.now.toDouble()) else n.value
         if (n.role != EDIT && state.isNotEmpty()) { if (Build.VERSION.SDK_INT >= 30) info.stateDescription = state else Legacy.state(info, state) }
         if (n.hint.isNotEmpty()) info.tooltipText = n.hint
+        val selectionMode = if (n.has(MULTISELECTABLE)) AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE else AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE
         when (n.role) {
             HEADING -> info.isHeading = true
             LINK -> info.extras.putCharSequence(ROLE, "link")
@@ -401,12 +404,12 @@ internal class Access(private val host: View) {
                 info.extras.putCharSequence(ROLE, "Tab")
                 if (n.of > 0) info.collectionItemInfo = item(0, n.at - 1, n.has(SELECTED))
             }
-            TABLIST -> if (n.of > 0) info.collectionInfo = collection(1, n.of, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE)
+            TABLIST -> if (n.of > 0) info.collectionInfo = collection(1, n.of, selectionMode)
             SLIDER, SPIN_BUTTON, PROGRESS -> if (n.has(RANGE)) info.rangeInfo = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, n.min, n.max, n.now) else Legacy.range(n.min, n.max, n.now)
             // An open select's menu, as a Spinner's popup list has it: all its options counted, one of them selected.
             LIST_BOX -> {
                 info.isScrollable = n.has(FORWARD) || n.has(BACKWARD)
-                info.collectionInfo = collection(n.children.maxOfOrNull { nodes[it]?.of ?: 0 } ?: 0, 1, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE)
+                info.collectionInfo = collection(n.children.maxOfOrNull { nodes[it]?.of ?: 0 } ?: 0, 1, selectionMode)
             }
             SCROLLER -> {
                 info.isScrollable = n.has(FORWARD) || n.has(BACKWARD)
@@ -416,7 +419,7 @@ internal class Access(private val host: View) {
             }
             // A table, as Chrome tells TalkBack an HTML table: its rows and columns, each cell its place and spans,
             // a header cell a heading (LLP 1153 D7.3). A row is no item; its cells are.
-            TABLE -> if (n.rows > 0 && n.columns > 0) info.collectionInfo = collection(n.rows, n.columns, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
+            TABLE -> if (n.rows > 0 && n.columns > 0) info.collectionInfo = collection(n.rows, n.columns, if (n.has(MULTISELECTABLE)) AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE else AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
             CELL, COLUMN_HEADER, ROW_HEADER -> {
                 info.isHeading = n.role != CELL
                 if (n.row > 0 && n.column > 0) info.collectionItemInfo = item(n.row - 1, n.column - 1, false, n.rows, n.columns, n.role != CELL)
@@ -424,14 +427,24 @@ internal class Access(private val host: View) {
             // A description list or static list counts its items below.
             DESCRIPTION_LIST, LIST -> if (n.of > 0) info.collectionInfo = collection(n.of, 1, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE)
         }
+        if (n.roleDescription.isNotEmpty()) info.extras.putCharSequence(ROLE, n.roleDescription)
         if (n.role != TAB && n.role != CELL && n.role != COLUMN_HEADER && n.role != ROW_HEADER && n.of > 0 && n.at > 0) {
             val sideways = nodes[n.parent]?.has(SIDEWAYS) == true
             info.collectionItemInfo = item(if (sideways) 0 else n.at - 1, if (sideways) n.at - 1 else 0, n.role == OPTION && n.has(SELECTED))
         }
         if (n.has(CHECKABLE)) {
             info.isCheckable = true
-            if (Build.VERSION.SDK_INT >= 36) info.checked = if (n.has(CHECKED)) AccessibilityNodeInfo.CHECKED_STATE_TRUE else AccessibilityNodeInfo.CHECKED_STATE_FALSE
-            else @Suppress("DEPRECATION") { info.isChecked = n.has(CHECKED) }
+            if (Build.VERSION.SDK_INT >= 36) info.checked = when {
+                n.has(MIXED) -> AccessibilityNodeInfo.CHECKED_STATE_PARTIAL
+                n.has(CHECKED) -> AccessibilityNodeInfo.CHECKED_STATE_TRUE
+                else -> AccessibilityNodeInfo.CHECKED_STATE_FALSE
+            } else @Suppress("DEPRECATION") {
+                info.isChecked = n.has(CHECKED)
+                if (n.has(MIXED) && n.role != EDIT && state.isEmpty()) {
+                    if (Build.VERSION.SDK_INT >= 30) info.stateDescription = "partially checked"
+                    else Legacy.state(info, "partially checked")
+                }
+            }
         }
         info.isSelected = n.has(SELECTED)
         if (n.has(POLITE)) info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -787,6 +800,9 @@ internal class Access(private val host: View) {
         const val SETTABLE = 1 shl 14
         const val DRAG = 1 shl 16
         const val FOCUSABLE = 1 shl 17
+        const val MIXED = 1 shl 19
+        const val MULTISELECTABLE = 1 shl 20
+        const val READ_ONLY = 1 shl 21
 
         /** What changed of a node (`presenter::access::change`). */
         private const val SUBTREE = 1

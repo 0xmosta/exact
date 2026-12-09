@@ -91,16 +91,27 @@ pub fn map_node(
     if !source.hint.is_empty() {
         node.set_description(source.hint.clone());
     }
+    if !source.role_description.is_empty() {
+        node.set_role_description(source.role_description.clone());
+    }
     let flags = source.flags;
     if flags & flag::DISABLED != 0 {
         node.set_disabled();
     }
     if flags & flag::CHECKABLE != 0 {
-        node.set_toggled(if flags & flag::CHECKED != 0 {
+        node.set_toggled(if flags & flag::MIXED != 0 {
+            Toggled::Mixed
+        } else if flags & flag::CHECKED != 0 {
             Toggled::True
         } else {
             Toggled::False
         });
+    }
+    if flags & flag::MULTISELECTABLE != 0 {
+        node.set_multiselectable();
+    }
+    if readonly || flags & flag::READ_ONLY != 0 {
+        node.set_read_only();
     }
     if flags & flag::SELECTED != 0 {
         node.set_selected(true);
@@ -142,9 +153,7 @@ pub fn map_node(
         node.add_action(Action::ShowContextMenu);
     }
     if matches!(source.role, role::EDIT | role::FIELD) {
-        if readonly {
-            node.set_read_only();
-        } else {
+        if !readonly {
             node.add_action(Action::SetValue);
         }
         if !password {
@@ -259,6 +268,7 @@ mod tests {
             value: "a🦀e\u{301}".into(),
             hint: "Draft".into(),
             test_id: String::new(),
+            role_description: String::new(),
             action_owner: 1,
             actions: Vec::new(),
         }
@@ -401,5 +411,23 @@ mod tests {
         assert_eq!(list.scroll_y_max(), Some(900.));
         assert!(list.supports_action(Action::ScrollDown));
         assert!(!list.supports_action(Action::Focus));
+    }
+
+    #[test]
+    fn accessibility_mixed_multiselectable_readonly_and_roledescription_map_to_accesskit() {
+        let mut cb = source(role::CHECKBOX);
+        cb.flags = flag::CLICK | flag::CHECKABLE | flag::MIXED | flag::READ_ONLY;
+        cb.role_description = "tri-state".into();
+        let mapped_cb = map_node(&cb, (0., 0.), false, false, false);
+        assert_eq!(mapped_cb.toggled(), Some(Toggled::Mixed));
+        assert!(mapped_cb.is_read_only());
+        assert_eq!(mapped_cb.role_description(), Some("tri-state"));
+
+        let mut lb = source(role::LIST_BOX);
+        lb.flags = flag::MULTISELECTABLE;
+        let mapped_lb = map_node(&lb, (0., 0.), false, false, false);
+        assert!(mapped_lb.is_multiselectable());
+        assert!(!mapped_lb.is_read_only());
+        assert_eq!(mapped_lb.role_description(), None);
     }
 }

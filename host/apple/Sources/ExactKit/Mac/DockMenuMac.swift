@@ -21,7 +21,7 @@ extension ExactSession {
             item.target = DockMenuTarget.shared
             item.representedObject = DockMenuTarget.Choice(presenter, node)
             item.isEnabled = !node.disabled && !node.authoredInert
-            item.state = node.props["accessibilityChecked"] == "true" ? .on : .off
+            item.state = node.menuItemState
             item.image = presenter.menus.image(of: node)
             menu.addItem(item)
         }

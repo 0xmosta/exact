@@ -766,6 +766,10 @@ impl Lowerer<'_> {
             }
         }
         // @ref LLP 1048.003 D4 — the page scrolls where this does.
+        let input_switch = tag == "input"
+            && positional
+                .iter()
+                .any(|w| contract_syntax::is_input_switch(tag, w));
         let positional = match positional.as_slice() {
             [word] if contract_syntax::is_scroll_document(tag, word) => {
                 if let Some(bound) = attrs.iter().find(|a| a.name == "document") {
@@ -873,6 +877,7 @@ impl Lowerer<'_> {
                 .or_else(|| {
                     crate::roles::number_refusal(self, tag, expanded, (*span, *instance), a)
                 })
+                .or_else(|| crate::roles::aria_state_refusal(tag, input_switch, expanded, a))
             {
                 // Once for a component used more than once, whose uses share the written span
                 if !self.errors.iter().any(|x| x.id == e.id && x.span == e.span) {

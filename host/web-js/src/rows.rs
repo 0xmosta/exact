@@ -1259,7 +1259,12 @@ impl Em<'_> {
             let entry = (prop.kind() == exact_kernel::PropKind::Str)
                 .then(|| style::literal(self.plan, self.plan.code(b.expr)))
                 .flatten()
-                .filter(|v| v.as_str() == Some(""))
+                .filter(|v| {
+                    v.as_str().is_some_and(|s| {
+                        s.is_empty()
+                            || (prop == PropId::AccessibilityRoleDescription && s.trim().is_empty())
+                    })
+                })
                 .and_then(|_| style::prop_name(node_type, prop).ok())
                 .filter(|_| exact_web::host::template::omits_empty(prop, node_type));
             if let Some(slot) = omitted.iter_mut().find(|(p, _)| *p == prop) {

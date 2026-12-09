@@ -1063,6 +1063,7 @@ fn lint_components(
                             if let Some(tags::AttrTarget::Prop(p)) = tags::attr(&a.name) {
                                 let out = set.as_deref_mut().unwrap_or(errors);
                                 out.extend(crate::roles::check_aria_number_value(p, a).err());
+                                out.extend(crate::roles::check_aria_state_value(p, a).err());
                                 continue;
                             }
                             let check = |a: &contract_syntax::Attr| match tags::attr_valued(

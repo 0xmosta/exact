@@ -249,8 +249,8 @@ pub(crate) const CHECKED_READS: [&str; 4] =
     ["checked", "aria-checked", "aria-selected", "aria-pressed"];
 
 /// A state attribute's literal as the condition it is: an ARIA boolean's
-/// `"true"`/`"false"` its bool, and `aria-pressed` pressed only as `"true"`
-/// (`"mixed"`, like any other word, holds no press).
+/// `"true"`/`"false"` its bool, and `aria-checked`/`aria-pressed` checked only
+/// as `"true"` (`"mixed"`, like any other word, does not match `:checked`).
 fn condition_literal(name: &str, value: Expr) -> Expr {
     let value = match tags::attr(name) {
         Some(tags::AttrTarget::Prop(prop)) => {
@@ -259,7 +259,7 @@ fn condition_literal(name: &str, value: Expr) -> Expr {
         _ => value,
     };
     match (name, value) {
-        ("aria-pressed", Expr::Str(s, span)) => Expr::Bool(s == "true", span),
+        ("aria-checked" | "aria-pressed", Expr::Str(s, span)) => Expr::Bool(s == "true", span),
         (_, value) => value,
     }
 }
@@ -839,7 +839,7 @@ impl<'a> Lowerer<'a> {
                                     sp,
                                 )
                             }
-                            _ if name == "aria-pressed" => Expr::Binary(
+                            _ if matches!(name, "aria-checked" | "aria-pressed") => Expr::Binary(
                                 BinOp::Eq,
                                 v.clone().into(),
                                 Expr::Str("true".into(), v.span()).into(),

@@ -49,7 +49,13 @@ fn checked(r: &Runner<Source>, test_id: &str) -> (Option<bool>, Option<bool>) {
     let node = r.kernel().node(view_of(r, test_id)).unwrap();
     (
         node.props.bool(PropId::Checked),
-        node.props.bool(PropId::AccessibilityChecked),
+        node.props
+            .str(PropId::AccessibilityChecked)
+            .and_then(|s| match s {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }),
     )
 }
 

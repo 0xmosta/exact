@@ -21,7 +21,7 @@ class AccessTest {
         val set: Pair<Int, Int> = 0 to 0, val grid: List<Int> = listOf(0, 0, 0, 0),
         val actions: List<Pair<Int, String>> = emptyList(),
         val flags: Int = 0, val range: List<Float> = listOf(0f, 0f, 0f),
-        val value: String = "", val hint: String = "", val testId: String = "",
+        val value: String = "", val hint: String = "", val testId: String = "", val roleDescription: String = "",
     )
 
     companion object {
@@ -42,7 +42,7 @@ class AccessTest {
                 w.addAll(n.range.map { java.lang.Float.floatToIntBits(it) })
                 w.addAll(listOf(n.set.first, n.set.second))
                 w.addAll(n.grid)
-                for (s in listOf(n.name, n.value, n.hint, n.testId)) string(s)
+                for (s in listOf(n.name, n.value, n.hint, n.testId, n.roleDescription)) string(s)
                 w.add(n.actions.size)
                 for ((id, name) in n.actions) { w.add(id); string(name) }
             }
@@ -859,6 +859,23 @@ class AccessTest {
         natives.placeFrames()
         assertEquals(emptyList<Int>(), natives.hostedForAx().map { it.id })
         natives.destroyAll()
+    }
+
+    @Test fun ariaMixedMultiselectableAndRoleDescriptionExposeOnAndroid() {
+        val access = told(listOf(
+            Said(1, 0, Access.CHECKBOX, "Select all", flags = Access.CHECKABLE or Access.MIXED),
+            Said(2, 0, Access.LIST_BOX, "Fruits", flags = Access.MULTISELECTABLE),
+            Said(3, 2, Access.OPTION, "Apple", set = 1 to 2),
+            Said(4, 0, Access.GROUP, "Intro", roleDescription = "slide"),
+        ))
+        val cb = access.provider.createAccessibilityNodeInfo(1)!!
+        assertTrue(cb.isCheckable)
+        @Suppress("DEPRECATION") assertFalse(cb.isChecked)
+        assertEquals("partially checked", cb.stateDescription?.toString())
+        val lb = access.provider.createAccessibilityNodeInfo(2)!!
+        assertEquals(AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE, lb.collectionInfo.selectionMode)
+        val sec = access.provider.createAccessibilityNodeInfo(4)!!
+        assertEquals("slide", sec.extras.getCharSequence("AccessibilityNodeInfo.roleDescription")?.toString())
     }
 
     /** exact2's side of an act: each node and act asked, all taken. */

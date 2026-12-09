@@ -972,6 +972,37 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "props", "id": 4, "clear": ["accessibilityExpanded"]]]))
         if #available(iOS 18, *) { XCTAssertEqual(view.accessibilityExpandedStatus, .unsupported) }
     }
+
+    func testMixedCheckedAndReadOnlyRangeOnIOS() throws {
+        let p = try fixture()
+        p.apply(wireBatch([
+            ["op": "create", "id": 60, "kind": "button", "handlers": ["press"],
+             "props": ["testId": "cb", "accessibilityRole": "checkbox", "accessibilityChecked": "mixed", "accessibilityLabel": "All"]],
+            ["op": "create", "id": 61, "kind": "button", "handlers": ["press"],
+             "props": ["testId": "sw", "accessibilityRole": "switch", "accessibilityChecked": "mixed", "accessibilityLabel": "Wifi"]],
+            ["op": "create", "id": 62, "kind": "view",
+             "props": ["testId": "sl", "accessibilityRole": "slider", "accessibilityValueNow": "50", "accessibilityValueMin": "0", "accessibilityValueMax": "100"]],
+            ["op": "children", "id": 1, "ids": [2, 3, 4, 60, 61, 62]],
+            ["op": "frame", "id": 60, "x": 0.0, "y": 210.0, "w": 120.0, "h": 40.0],
+            ["op": "frame", "id": 61, "x": 0.0, "y": 260.0, "w": 120.0, "h": 40.0],
+            ["op": "frame", "id": 62, "x": 0.0, "y": 310.0, "w": 120.0, "h": 40.0],
+        ]))
+        let cb = try XCTUnwrap(p.views[60])
+        XCTAssertTrue(cb.accessibilityTraits.contains(.toggleButton))
+        XCTAssertEqual(cb.accessibilityValue, "2")
+        p.apply(wireBatch([["op": "props", "id": 60, "set": ["accessibilityChecked": "true"]]]))
+        XCTAssertEqual(cb.accessibilityValue, "1")
+
+        let sw = try XCTUnwrap(p.views[61])
+        XCTAssertEqual(sw.accessibilityValue, "0", "switch clamps mixed to 0")
+
+        let sl = try XCTUnwrap(p.views[62])
+        XCTAssertTrue(sl.accessibilityTraits.contains(.adjustable))
+        p.apply(wireBatch([["op": "props", "id": 62, "set": ["accessibilityReadOnly": "true"]]]))
+        XCTAssertFalse(sl.accessibilityTraits.contains(.adjustable))
+        p.apply(wireBatch([["op": "props", "id": 62, "clear": ["accessibilityReadOnly"]]]))
+        XCTAssertTrue(sl.accessibilityTraits.contains(.adjustable))
+    }
 }
 
 private final class InvalidFrameContainer: UIView {

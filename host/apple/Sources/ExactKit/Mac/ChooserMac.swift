@@ -123,7 +123,7 @@ extension MenuHost {
             item.owner = row
             item.target = self
             item.representedObject = Choice(owner, index)
-            item.state = row.props["accessibilityChecked"] == "true" ? .on : .off
+            item.state = row.menuItemState
             item.isEnabled = entry.enabled
             item.image = image(of: row)
             // A destructive action reads red, as NSAlert's does; dimmed when it cannot be chosen.

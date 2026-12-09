@@ -136,11 +136,16 @@ extension NodeView {
     static let menuItemRoles: Set<String> = ["menuitem", "menuitemcheckbox", "menuitemradio"]
     var isMenuItem: Bool { Self.menuItemRoles.contains(props["accessibilityRole"] ?? "") }
     /// ARIA's checkable roles (Core-AAM): `checkbox`, `radio` and `switch`,
-    /// their state `aria-checked`; nil for any other role (onboarding F16:
-    /// a `button role="radio"` read as a plain button on macOS).
-    var checkedRole: (role: String, checked: Bool)? {
+    /// their state `aria-checked` (`true`, `false`, or `mixed` on `checkbox`);
+    /// nil for any other role (onboarding F16).
+    var checkedRole: (role: String, state: String)? {
         guard let role = props["accessibilityRole"], ["checkbox", "radio", "switch"].contains(role) else { return nil }
-        return (role, props["accessibilityChecked"] == "true")
+        let raw = props["accessibilityChecked"]
+        return (role, raw == "mixed" && role == "checkbox" ? "mixed" : raw == "true" ? "true" : "false")
+    }
+    /// Non-empty `aria-roledescription`, trimmed; nil when absent or whitespace.
+    var authoredRoleDescription: String? {
+        props["accessibilityRoleDescription"].flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
     /// ARIA `aria-pressed` on a button: its toggle state, `true`, `false` or
     /// `mixed`; nil when it is no toggle (absent, another word, another role).
@@ -171,10 +176,13 @@ extension NodeView {
         case "AXHasPopup": return props["accessibilityHasPopup"].flatMap { ["", "false"].contains($0) ? nil : true }
         case "AXPopupValue": return props["accessibilityHasPopup"].flatMap { ["", "false"].contains($0) ? nil : $0 == "true" ? "menu" : $0 }
         case "AXARIACurrent": return props["accessibilityCurrent"].flatMap { ["", "false"].contains($0) ? nil : $0 }
-        // A checked `menuitemcheckbox` or `menuitemradio` carries the check
-        // mark AppKit's checked menu item does (Core-AAM, as WebKit serves it).
+        // A checked `menuitemcheckbox` or `menuitemradio` carries AppKit's
+        // check mark, and a mixed `menuitemcheckbox` carries `-` (Core-AAM).
         case "AXMenuItemMarkChar":
-            return ["menuitemcheckbox", "menuitemradio"].contains(props["accessibilityRole"] ?? "") && props["accessibilityChecked"] == "true" ? "✓" : nil
+            let role = props["accessibilityRole"] ?? "", checked = props["accessibilityChecked"]
+            guard ["menuitemcheckbox", "menuitemradio"].contains(role) else { return nil }
+            return checked == "true" ? "✓" : (role == "menuitemcheckbox" && checked == "mixed" ? "-" : nil)
+        case "AXRoleDescription": return authoredRoleDescription
         default: return nil
         }
     }
@@ -192,9 +200,16 @@ extension NodeView {
                                 "dialog": "AXApplicationDialog", "alertdialog": "AXApplicationAlertDialog",
                                 "region": "AXLandmarkRegion"]
     var groupSubrole: String? {
-        let role = props["accessibilityRole"] ?? (props["semanticTag"] == "dialog" ? "dialog" : nil)
+        let role = props["accessibilityRole"] ?? (props["semanticTag"] == "dialog" ? "dialog" : props["semanticTag"] == "section" ? "region" : nil)
         if role == "region", authoredLabel == nil { return nil }
         return role.flatMap { Self.groupSubroles[$0] }
+    }
+    /// AppKit menu item state from `aria-checked`, clamping `mixed` off binary roles.
+    var menuItemState: NSControl.StateValue {
+        let checked = props["accessibilityChecked"]
+        if checked == "true" { return .on }
+        if checked == "mixed", !["radio", "menuitemradio", "switch"].contains(props["accessibilityRole"] ?? "") { return .mixed }
+        return .off
     }
     /// The ARIA roles that make a box an AppKit container of its own
     /// (Core-AAM): a `menu` is `AXMenu`, as WebKit serves one, so VoiceOver
@@ -279,7 +294,7 @@ extension NodeView {
     }
     /// A drawn `slider` or `spinbutton`: one an assistive app may step, which
     /// the author's key handler does (`stepRange`).
-    var adjustsRange: Bool { rangeRole == "slider" || rangeRole == "spinbutton" }
+    var adjustsRange: Bool { (rangeRole == "slider" || rangeRole == "spinbutton") && props["accessibilityReadOnly"] != "true" }
     /// An assistive app's increment (`up`) or decrement of a drawn `slider` or
     /// `spinbutton`, which only its author's keys move (`adjustKeys`): ArrowUp
     /// or ArrowDown for a spin button (ARIA's keys for one) or an
@@ -357,6 +372,11 @@ extension NodeView {
             if target.isAccessibilityEnabled() != enabled { target.setAccessibilityEnabled(enabled) }
             if target.accessibilityHelp() != description { target.setAccessibilityHelp(description) }
             if target.isAccessibilityRequired() != required { target.setAccessibilityRequired(required) }
+            let roleDesc = authoredRoleDescription
+            if lastAccessibilityWrite.roleDescription != roleDesc {
+                target.setAccessibilityRoleDescription(roleDesc)
+                lastAccessibilityWrite.roleDescription = roleDesc
+            }
         }
         // An `input`'s `aria-label` names its field, as a text area's names it.
         if let field, field.accessibilityLabel() != authoredLabel { field.setAccessibilityLabel(authoredLabel) }
@@ -511,7 +531,7 @@ extension NodeView {
         // A role over a paragraph writes over its text's (`updateTextAccessibility`).
         if actsAsButton { lastAccessibilityWrite.text = nil
             setAccessibilityElement(true)
-            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.checked) }
+            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.state) }
             else { setAccessibilityToggle(pressedState, else: buttonRole) }
             // A link's `AXURL` is its `href`, as a run's is (X78).
             let url = role == "link" ? linkDestination.flatMap { URL(string: $0) } : nil
@@ -554,12 +574,11 @@ extension NodeView {
             if accessibilityRole() != table.role { setAccessibilityRole(table.role) }
             if accessibilitySubrole() != table.subrole { setAccessibilitySubrole(table.subrole) }
         } else if !isParagraph, field == nil, textArea == nil, kind == "view",
-                  declaresActions,
-                  hasReferencedAction() || lastAccessibilityWrite.actionGroup {
+                  (declaresActions && (hasReferencedAction() || lastAccessibilityWrite.actionGroup)) || authoredRoleDescription != nil {
             setAccessibilityElement(true)
             // The stored role: both of this view's own getters answer button for a grip.
             if super.accessibilityAttributeValue(.role) as? String != NSAccessibility.Role.group.rawValue { setAccessibilityRole(.group) }
-            lastAccessibilityWrite.actionGroup = true
+            if declaresActions { lastAccessibilityWrite.actionGroup = true }
             let name = accessibleName
             if accessibilityLabel() != name { setAccessibilityLabel(name) }
         } else if !isParagraph, super.isAccessibilityElement() {
@@ -640,6 +659,7 @@ extension NodeView {
     /// another process (VoiceOver) was served no role description for a
     /// group or a menu (measured), so a labelled group read without "group".
     package override func accessibilityRoleDescription() -> String? {
+        if let authored = authoredRoleDescription { return authored }
         switch groupSubrole {
         case "AXApplicationDialog", "AXApplicationAlertDialog": return NSAccessibility.Role.window.description(with: .dialog)
         // Chromium's and WebKit's word for a named region (Core-AAM), which
@@ -742,11 +762,11 @@ extension NSView {
     }
     /// Core-AAM's checkable roles: `checkbox` is `AXCheckBox`, `switch` an
     /// `AXCheckBox` whose subrole is `AXSwitch`, `radio` an `AXRadioButton`;
-    /// the value 1 when checked, else 0.
-    func setAccessibilityChecked(_ role: String, _ checked: Bool) {
+    /// the value is 1 when checked, 2 when mixed, else 0.
+    func setAccessibilityChecked(_ role: String, _ state: String) {
         setAccessibilityRole(role == "radio" ? .radioButton : .checkBox)
         setAccessibilitySubrole(role == "switch" ? .switch : nil)
-        setAccessibilityValue(checked ? 1 : 0)
+        setAccessibilityValue(state == "mixed" ? 2 : state == "true" ? 1 : 0)
     }
 }
 #else
@@ -759,17 +779,17 @@ extension UIView {
     }
     /// A checkable role as UIKit reads one (LLP 1115.000 D13.3): a checkbox
     /// or switch is a toggle, the `toggleButton` trait with UIKit's value,
-    /// "1" or "0", which VoiceOver speaks in the reader's language (as the
-    /// native checkbox, `ControlsIOS`); a radio is a button, selected while
-    /// checked. Called after `setAccessibilityToggle`, which it overrides.
-    func setAccessibilityChecked(_ role: String, _ checked: Bool) {
+    /// "1", "2" (mixed) or "0", which VoiceOver speaks in the reader's language
+    /// (as the native checkbox, `ControlsIOS`); a radio is a button, selected
+    /// while checked. Called after `setAccessibilityToggle`, which it overrides.
+    func setAccessibilityChecked(_ role: String, _ state: String) {
         if role == "radio" {
             accessibilityTraits.remove(.toggleButton)
             accessibilityValue = nil
-            if checked { accessibilityTraits.insert(.selected) }
+            if state == "true" { accessibilityTraits.insert(.selected) }
         } else {
             accessibilityTraits.insert(.toggleButton)
-            accessibilityValue = checked ? "1" : "0"
+            accessibilityValue = state == "mixed" ? "2" : state == "true" ? "1" : "0"
         }
     }
 }
@@ -1430,53 +1450,3 @@ extension Agent {
     }
 }
 #endif
-
-#if os(macOS)
-/// What `Presenter.tellLanding` tells VoiceOver on the turn after a commit.
-struct VoiceOverLanding {
-    var scheduled = false
-    /// A menu whose rows held the focus closed: the focus it left is told.
-    var focusReturns = false
-    /// The trigger of a popover that closed with the focus where it was, and
-    /// that focus owner: VoiceOver goes to the trigger while it still is.
-    var invoker: NodeView?
-    weak var invokerFocus: NSView?
-    /// The focus at the last landing: one changed since was told by AppKit.
-    weak var toldFocus: NSView?
-}
-#endif
-
-/// The views whose props carry `accessibilityDisabled`, in every presenter,
-/// noted as their props change: while there are none, no view is
-/// unavailable to assistive technology, and `ariaUnavailable` answers
-/// without walking a row's ancestors, which a list's fills asked for each
-/// view they set props on. A view stays noted after its presenter lets it
-/// go (an exiting view, a popped route UIKit still shows, a parked row keep
-/// their props) until its props drop the prop, or it is freed, or its
-/// presenter resets and it is in no window. Main thread only.
-enum AriaCarriers {
-    private struct Carrier { weak var view: NodeView?; let presenter: ObjectIdentifier }
-    nonisolated(unsafe) private static var carriers: [ObjectIdentifier: Carrier] = [:]
-    nonisolated(unsafe) private static var asked = 0
-    /// Whether a view may carry it. Freed carriers are let go every so
-    /// often, so one that went with its prop does not keep every walk on.
-    static var any: Bool {
-        guard !carriers.isEmpty else { return false }
-        asked &+= 1
-        if asked & 255 == 0 { prune() }
-        return !carriers.isEmpty
-    }
-    static var count: Int { carriers.count }
-    static func prune() {
-        if carriers.values.contains(where: { $0.view == nil }) { carriers = carriers.filter { $0.value.view != nil } }
-    }
-    static func note(_ view: NodeView, of presenter: Presenter) {
-        if view.props["accessibilityDisabled"] != nil { carriers[ObjectIdentifier(view)] = Carrier(view: view, presenter: ObjectIdentifier(presenter)) }
-        else if !carriers.isEmpty { carriers.removeValue(forKey: ObjectIdentifier(view)) }
-    }
-    /// A reset presenter's carriers that are freed or out of every window.
-    static func forget(presenter: Presenter) {
-        let reset = ObjectIdentifier(presenter)
-        carriers = carriers.filter { $0.value.view != nil && ($0.value.presenter != reset || $0.value.view?.window != nil) }
-    }
-}

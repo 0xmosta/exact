@@ -105,6 +105,7 @@ extension MenuHost {
                 action.subtitle = face.subtitle
                 action.accessibilityLabel = name
                 if row.props["accessibilityChecked"] == "true" { action.state = .on }
+                else if row.props["accessibilityChecked"] == "mixed", !["radio", "menuitemradio", "switch"].contains(row.props["accessibilityRole"] ?? "") { action.state = .mixed }
                 // As the Mac's menu and iOS's alert have it: an inert row is shown, never chosen.
                 if row.disabled || row.authoredInert { action.attributes.insert(.disabled) }
                 if row.props["destructive"] == "true" { action.attributes.insert(.destructive) }

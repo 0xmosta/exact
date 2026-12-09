@@ -1,5 +1,13 @@
 use super::*;
 
+pub(super) fn access_role_description(n: &NodeRef<'_>) -> String {
+    n.props
+        .str(PropId::AccessibilityRoleDescription)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_default()
+        .into()
+}
+
 /// A table's, list's, or description list's element as its role (HTML-AAM): a
 /// node that holds what it heads or holds, named by its author, if at all.
 fn structure_role(node: &NodeRef<'_>) -> Option<i32> {
@@ -436,11 +444,13 @@ impl<D: DataSource> Presenter<D> {
                     _ => (f32::INFINITY, f32::NEG_INFINITY),
                 };
                 let mut flags = flag::RANGE;
-                if now < high {
-                    flags |= flag::FORWARD;
-                }
-                if now > low {
-                    flags |= flag::BACKWARD;
+                if node.props.bool(PropId::AccessibilityReadOnly) != Some(true) {
+                    if now < high {
+                        flags |= flag::FORWARD;
+                    }
+                    if now > low {
+                        flags |= flag::BACKWARD;
+                    }
                 }
                 let text = node
                     .props
@@ -524,6 +534,22 @@ impl<D: DataSource> Presenter<D> {
                         scope.shift.1 += was.1 - s.offset.1;
                     }
                     scope.parent = own;
+                } else if let Some((role, flags)) = match aria {
+                    Some(
+                        "checkbox" | "menuitemcheckbox" | "switch" | "radio" | "menuitemradio",
+                    ) => {
+                        let (r, f) = self.access_pressed(&node);
+                        Some((r, f & !flag::CLICK))
+                    }
+                    _ => None,
+                } {
+                    let words = (self.access_name(&node), String::new());
+                    if let Some(own) =
+                        self.access_emit(b, &scope, &node, role, flags, [0.0; 3], || Some(words))
+                    {
+                        scope.parent = own;
+                        scope.inside = true;
+                    }
                 } else if let Some(role) = match aria {
                     // A virtual row lends its place to the first accessible child.
                     // The native list already publishes its own scroll container.
@@ -531,6 +557,7 @@ impl<D: DataSource> Presenter<D> {
                     Some("listitem") if node.props.str(PropId::ListItemKey).is_none() => {
                         Some(role::LIST_ITEM)
                     }
+                    Some("listbox") => Some(role::LIST_BOX),
                     Some("tablist") => Some(role::TABLIST),
                     None => structure_role(&node),
                     _ => None,
@@ -546,6 +573,9 @@ impl<D: DataSource> Presenter<D> {
                         || self.action_group(&node)))
                     || (label.is_some() && matches!(aria, Some("group" | "radiogroup" | "region")))
                     || (node.props.get(PropId::TabIndex).is_some() && self.focusable(node.id))
+                    || node.props.bool(PropId::AccessibilityMultiselectable) == Some(true)
+                    || node.props.bool(PropId::AccessibilityReadOnly) == Some(true)
+                    || !access_role_description(&node).is_empty()
                 {
                     let name = label.unwrap_or_else(|| {
                         if node.props.str(PropId::AccessibilityActions).is_some() {
@@ -667,6 +697,47 @@ impl<D: DataSource> Presenter<D> {
             || ControlKind::of(node.node_type, node.props) == Some(ControlKind::Button)
             || node.props.link().is_some()
             || (self.host.runner().handlers_of(node.id)).contains(&EventKind::Press)
+    }
+
+    /// A pressable's role and state, by its ARIA role.
+    pub(super) fn access_pressed(&self, node: &NodeRef<'_>) -> (i32, i32) {
+        let aria = node.props.str(PropId::AccessibilityRole);
+        let checked = node.props.str(PropId::AccessibilityChecked);
+        let check = |mixed: bool| {
+            flag::CHECKABLE
+                | match checked {
+                    Some("true") => flag::CHECKED,
+                    Some("mixed") if mixed => flag::MIXED,
+                    _ => 0,
+                }
+        };
+        let pressed = node.props.str(PropId::AccessibilityPressed);
+        let (role, mut flags) = match aria {
+            Some("checkbox" | "menuitemcheckbox") => (role::CHECKBOX, check(true)),
+            Some("switch") => (role::SWITCH, check(false)),
+            Some("radio" | "menuitemradio") => (role::RADIO, check(false)),
+            Some("tab") => (role::TAB, 0),
+            Some("link") => (role::LINK, 0),
+            Some("article" | "group") => (role::GROUP, 0),
+            None | Some("button") if matches!(pressed, Some("true" | "false" | "mixed")) => {
+                let on = match pressed {
+                    Some("true") => flag::CHECKED,
+                    Some("mixed") => flag::MIXED,
+                    _ => 0,
+                };
+                (role::TOGGLE, flag::CHECKABLE | on)
+            }
+            _ if node.props.link().is_some() => (role::LINK, 0),
+            _ => (role::BUTTON, 0),
+        };
+        flags |= flag::CLICK;
+        if node.props.bool(PropId::AccessibilitySelected) == Some(true) {
+            flags |= flag::SELECTED;
+        }
+        if let Some(expanded) = node.props.bool(PropId::AccessibilityExpanded) {
+            flags |= flag::EXPANDABLE | if expanded { flag::EXPANDED } else { 0 };
+        }
+        (role, flags | self.access_menu_flag(node))
     }
 
     /// A node's words: a text's own, an image's label, and for anything

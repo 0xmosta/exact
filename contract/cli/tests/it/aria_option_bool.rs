@@ -52,10 +52,10 @@ fn optional_bool_aria_attributes_set_clear_and_drive_checked_state() {
       button "False" press=toFalse testId="to-false"
       button "True" press=toTrue testId="to-true"
       button "Clear" press=clear testId="clear"
-      column testId="lit-none" aria-checked=none aria-selected=none aria-expanded=none aria-disabled=none aria-busy=none aria-hidden=none aria-modal=none aria-required=none aria-atomic=none aria-pressed=none aria-invalid=none aria-haspopup=none aria-current=none
-      column testId="lit-true" aria-checked=some(true) aria-selected=some(true) aria-expanded=some(true) aria-disabled=some(true) aria-busy=some(true) aria-hidden=some(true) aria-modal=some(true) aria-required=some(true) aria-atomic=some(true) aria-pressed=some(true) aria-invalid=some(true) aria-haspopup=some(true) aria-current=some(true)
-      column testId="lit-false" aria-checked=some(false) aria-selected=some(false) aria-expanded=some(false) aria-disabled=some(false) aria-busy=some(false) aria-hidden=some(false) aria-modal=some(false) aria-required=some(false) aria-atomic=some(false) aria-pressed=some(false) aria-invalid=some(false) aria-haspopup=some(false) aria-current=some(false)
-      column testId="dyn" aria-checked=opt aria-selected=opt aria-expanded=opt aria-disabled=opt aria-busy=opt aria-hidden=opt aria-modal=opt aria-required=opt aria-atomic=opt aria-pressed=opt aria-invalid=opt aria-haspopup=opt aria-current=opt
+      column role="listbox" testId="lit-none" aria-checked=none aria-selected=none aria-expanded=none aria-disabled=none aria-busy=none aria-hidden=none aria-modal=none aria-required=none aria-atomic=none aria-multiselectable=none aria-readonly=none aria-pressed=none aria-invalid=none aria-haspopup=none aria-current=none
+      column role="listbox" testId="lit-true" aria-checked=some(true) aria-selected=some(true) aria-expanded=some(true) aria-disabled=some(true) aria-busy=some(true) aria-hidden=some(true) aria-modal=some(true) aria-required=some(true) aria-atomic=some(true) aria-multiselectable=some(true) aria-readonly=some(true) aria-pressed=some(true) aria-invalid=some(true) aria-haspopup=some(true) aria-current=some(true)
+      column role="listbox" testId="lit-false" aria-checked=some(false) aria-selected=some(false) aria-expanded=some(false) aria-disabled=some(false) aria-busy=some(false) aria-hidden=some(false) aria-modal=some(false) aria-required=some(false) aria-atomic=some(false) aria-multiselectable=some(false) aria-readonly=some(false) aria-pressed=some(false) aria-invalid=some(false) aria-haspopup=some(false) aria-current=some(false)
+      column role="listbox" testId="dyn" aria-checked=opt aria-selected=opt aria-expanded=opt aria-disabled=opt aria-busy=opt aria-hidden=opt aria-modal=opt aria-required=opt aria-atomic=opt aria-multiselectable=opt aria-readonly=opt aria-pressed=opt aria-invalid=opt aria-haspopup=opt aria-current=opt
       text "notes.txt" role="treeitem" aria-expanded=(hasChildren ? some(open) : none) testId="leaf"
       box role="checkbox" aria-checked=opt background-color="#111111" testId="chk-box"
         :checked
@@ -72,7 +72,6 @@ fn optional_bool_aria_attributes_set_clear_and_drive_checked_state() {
 "##,
     );
     let bool_props = [
-        PropId::AccessibilityChecked,
         PropId::AccessibilitySelected,
         PropId::AccessibilityExpanded,
         PropId::AccessibilityDisabled,
@@ -81,8 +80,11 @@ fn optional_bool_aria_attributes_set_clear_and_drive_checked_state() {
         PropId::AccessibilityModal,
         PropId::AccessibilityRequired,
         PropId::AccessibilityAtomic,
+        PropId::AccessibilityMultiselectable,
+        PropId::AccessibilityReadOnly,
     ];
     let str_props = [
+        PropId::AccessibilityChecked,
         PropId::AccessibilityPressed,
         PropId::AccessibilityInvalid,
         PropId::AccessibilityHasPopup,
@@ -188,7 +190,7 @@ fn optional_bool_aria_attributes_set_clear_and_drive_checked_state() {
         (
             "aria-checked",
             "some(\"false\")",
-            "`aria-checked` takes a bool or `option<bool>` (`none` leaves the attribute out)",
+            "`aria-checked` takes a string, a bool or `option<bool>` (`none` leaves the attribute out)",
         ),
         (
             "aria-selected",
@@ -283,20 +285,33 @@ fn checkbox_checked_is_its_accessibility_state_whatever_aria_checked_says() {
         let node = r.kernel().node(view_of(r, id)).unwrap();
         (
             node.props.bool(PropId::Checked),
-            node.props.bool(PropId::AccessibilityChecked),
+            node.props
+                .str(PropId::AccessibilityChecked)
+                .map(str::to_owned),
         )
     };
     for id in boxes {
-        assert_eq!(check_props(&r, id), (Some(false), Some(false)), "{id}");
+        assert_eq!(
+            check_props(&r, id),
+            (Some(false), Some("false".into())),
+            "{id}"
+        );
     }
     let flip = view_of(&r, "flip");
     r.dispatch(flip, Event::Press).unwrap();
     for id in boxes {
-        assert_eq!(check_props(&r, id), (Some(true), Some(true)), "{id}");
+        assert_eq!(
+            check_props(&r, id),
+            (Some(true), Some("true".into())),
+            "{id}"
+        );
     }
     let clear = view_of(&r, "clear");
     r.dispatch(clear, Event::Press).unwrap();
-    assert_eq!(check_props(&r, "dyn-box"), (Some(true), Some(true)));
+    assert_eq!(
+        check_props(&r, "dyn-box"),
+        (Some(true), Some("true".into()))
+    );
 }
 
 #[test]

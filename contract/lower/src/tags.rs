@@ -797,6 +797,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "commandfor" => AttrTarget::Prop(p("commandfor")),
         "command" => AttrTarget::Prop(p("command")),
         "aria-checked" => AttrTarget::Prop(p("accessibilityChecked")),
+        "aria-multiselectable" => AttrTarget::Prop(p("accessibilityMultiselectable")),
+        "aria-readonly" => AttrTarget::Prop(p("accessibilityReadOnly")),
+        "aria-roledescription" => AttrTarget::Prop(p("accessibilityRoleDescription")),
         // @ref LLP 1039 D6 — vertical tablists retain authored layout.
         "aria-orientation" => AttrTarget::Prop(p("accessibilityOrientation")),
         "aria-controls" => AttrTarget::Prop(p("accessibilityControls")), // LLP 1075.003 §3.7: a tab names its tabpanel.

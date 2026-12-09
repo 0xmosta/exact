@@ -284,6 +284,12 @@ pub fn prop_value(
                     },
                 ));
             }
+            Value::Bool(b) if prop.kind() == exact_kernel::PropKind::Str => {
+                return Ok((
+                    prop,
+                    PropValue::Str(if *b { "true" } else { "false" }.into()),
+                ));
+            }
             _ => {}
         }
     }
@@ -336,7 +342,11 @@ pub fn prop_value(
     }
     // An empty ARIA word or field hint is no value: the web leaves the
     // attribute out, so every host's kernel holds no prop (decorative `<img alt="">` stays).
-    if prop.omits_empty(node_type) && matches!(&out, PropValue::Str(s) if s.is_empty()) {
+    // WAI-ARIA 1.3 also requires user agents to ignore whitespace-only `aria-roledescription`.
+    if prop.omits_empty(node_type)
+        && matches!(&out, PropValue::Str(s) if s.is_empty()
+            || (prop == PropId::AccessibilityRoleDescription && s.trim().is_empty()))
+    {
         return Err(BridgeError::Unset(prop));
     }
     // `none` is no material, as CSS's `backdrop-filter: none` is no backdrop.

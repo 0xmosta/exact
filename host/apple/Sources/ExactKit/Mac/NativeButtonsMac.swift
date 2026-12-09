@@ -542,7 +542,7 @@ extension ControlHost {
         let written = NativeButtonMac.Written(
             face: face, active: NativeButtonState(owner), accent: accent, destructive: destructive, red: red, disabled: owner.props["disabled"],
             label: owner.authoredLabel ?? face.title, testId: owner.props["testId"],
-            selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.checked } == true,
+            selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.state == "true" } == true,
             expanded: owner.props["accessibilityExpanded"].map { $0 == "true" },
             pressed: owner.pressedState, role: owner.isMenuItem ? .menuItem : .button, appearance: owner.effectiveAppearance.name.rawValue,
             interactive: owner.style["pointer_events"]?.string != "none",
@@ -576,7 +576,7 @@ extension ControlHost {
         // A menu's row is AppKit's menu item, as a custom button's is (`NodeView.buttonRole`).
         button.setAccessibilityToggle(written.pressed, else: written.role)
         // A `radio` is AXRadioButton, its value whether it is checked (a radio group's segment kept as authored).
-        if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.checked) }
+        if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.state) }
         if let previous, previous.expanded != written.expanded {
             NodeView.postAccessibility(button.exposedAccessibilityElement, .valueChanged)
         }

@@ -248,7 +248,9 @@ pub fn omits_empty(prop: PropId, node_type: NodeType) -> bool {
 
 /// `None` when `(prop, node_type, value)` is omitted on mount/SSR and removed on update.
 pub fn attr_value(prop: PropId, node_type: NodeType, value: &str) -> Option<&str> {
-    (!(value.is_empty() && omits_empty(prop, node_type))).then_some(value)
+    let empty = value.is_empty()
+        || (prop == PropId::AccessibilityRoleDescription && value.trim().is_empty());
+    (!(empty && omits_empty(prop, node_type))).then_some(value)
 }
 
 pub(super) fn datetime_text(n: f64) -> Option<String> {

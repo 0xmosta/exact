@@ -76,6 +76,16 @@ pub(crate) fn aria_word_refusal(
 
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<Cow<'static, str>> {
+    if prop == PropId::AccessibilityMultiselectable {
+        return Some(Cow::Borrowed(
+            "a bool, \"true\"/\"false\", or `option<bool>` (`none` leaves the attribute out, `some(b)` writes `b`) on an element with a literal `role` of `listbox`, `tree`, `grid`, `treegrid` or `tablist`",
+        ));
+    }
+    if prop == PropId::AccessibilityReadOnly {
+        return Some(Cow::Borrowed(
+            "a bool, \"true\"/\"false\", or `option<bool>` (`none` leaves the attribute out, `some(b)` writes `b`) on a `select`, a `th`, or an element with a literal `role` of `checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox` or `treegrid` (`input` and `textarea` take HTML's `readonly`)",
+        ));
+    }
     if prop.admits_option_bool() {
         if let Some((_, words)) = crate::values::aria_words(prop) {
             let listed = words
@@ -83,14 +93,19 @@ pub fn accepts(prop: PropId) -> Option<Cow<'static, str>> {
                 .map(|w| format!("\"{w}\""))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let extra = if prop == PropId::AccessibilityChecked {
+                "; literal \"mixed\" is refused on `radio`, `menuitemradio` and `switch`"
+            } else {
+                ""
+            };
             return Some(Cow::Owned(
                 if prop.omits_empty(exact_kernel::NodeType::View) {
                     format!(
-                    "a bool, {listed}, \"\", or `option<bool>` (`none` or `\"\"` leaves the attribute out, `some(b)` writes \"true\" or \"false\")"
+                    "a bool, {listed}, \"\", or `option<bool>` (`none` or `\"\"` leaves the attribute out, `some(b)` writes \"true\" or \"false\"){extra}"
                 )
                 } else {
                     format!(
-                    "a bool, {listed}, or `option<bool>` (`none` leaves the attribute out, `some(b)` writes \"true\" or \"false\")"
+                    "a bool, {listed}, or `option<bool>` (`none` leaves the attribute out, `some(b)` writes \"true\" or \"false\"){extra}"
                 )
                 },
             ));
@@ -101,6 +116,7 @@ pub fn accepts(prop: PropId) -> Option<Cow<'static, str>> {
         ));
     }
     match prop {
+        PropId::AccessibilityRoleDescription => Some("a non-empty string on an element that has a semantic role: an element with a literal `role` other than `none`, `presentation` or `generic`, or a semantic HTML tag (`section` needs `aria-label`, `aria-labelledby` or `title`; a decorative `image` with `alt=\"\"` has no role)"),
         PropId::AccessibilityPosInSet => Some("a one-based whole number through 2147483647 on an element whose role takes it: a literal `role` of `article`, `comment`, `listitem`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `radio`, `row`, `tab` or `treeitem`, an `li`, `article`, `option`, `tr` or `input type=\"radio\"` that writes none, or a `button` without an `href` that writes none inside a literal `role=\"menu\"` (a `link` there, or an item a `portal` moves, writes `role=\"menuitem\"`); not where a `list virtualized=true` numbers a row: its root, or the element its `swipeContent` may name, wherever a `portal` may leave it, when the list's role numbers the role written on that element (or a radio `input`'s, an `article`'s or a menu button's) and not every role the root's `role` may give; web only (native, terminal and watchOS builds refuse it by name)"),
         PropId::AccessibilitySetSize => Some("a whole number from 0 through 2147483647, or -1 for an unknown size, on the elements `aria-posinset` takes; web only (native, terminal and watchOS builds refuse it by name)"),
         PropId::AccessibilityRowCount => Some("a whole number from 0 through 2147483647 (ARIA's unknown count, -1, is refused) on a `table` or an element with a literal `role` of `table`, `grid` or `treegrid`; web only (native, terminal and watchOS builds refuse it by name)"),

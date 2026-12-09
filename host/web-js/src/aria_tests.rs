@@ -565,3 +565,32 @@ component App
         "{js}"
     );
 }
+
+#[test]
+fn aria_mixed_multiselectable_readonly_and_roledescription_emit_cleanly() {
+    let plan = contract::compile(
+        r#"component App
+  state desc = "slide"
+  state mode = "mixed"
+  view
+    column
+      button "Select all" role="checkbox" aria-checked="mixed"
+      button "Dyn" role="checkbox" aria-checked=mode
+      column role="listbox" aria-multiselectable=true aria-readonly=true
+        text "Apple" role="option" aria-selected=true
+      section aria-label="Intro" aria-roledescription="slide"
+      section aria-label="Dyn" aria-roledescription=desc
+"#,
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    for needle in [
+        "\"aria-checked\":\"mixed\"",
+        "\"aria-multiselectable\":\"true\"",
+        "\"aria-readonly\":\"true\"",
+        "\"aria-roledescription\":\"slide\"",
+        "v.trim()===\"\"?null:v",
+    ] {
+        assert!(js.contains(needle), "{needle}: {js}");
+    }
+}
