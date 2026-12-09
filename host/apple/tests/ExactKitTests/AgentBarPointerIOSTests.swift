@@ -367,5 +367,37 @@ final class AgentBarPointerIOSTests: XCTestCase {
         XCTAssertEqual(reply["native"] as? String, "bar-button-item")
         XCTAssertEqual(presses, [item.id])
     }
+
+    /// Projected bar buttons whose authored container is hidden by native projection (`hostHidden`) still deliver
+    /// `pointerdown` and `pointerup` directly to the button itself, while author `display: none` and unprojected
+    /// hidden nodes stay excluded.
+    func testProjectedBarButtonDeliversPointersToSelfWhileAuthorDisplayNoneExcludes() throws {
+        let session = try fixture(), p = session.presenter, agent = Agent(session: session)
+        let item = try node(session, "compose-home"), header = try node(session, "header-home")
+        XCTAssertTrue(header.isHidden && header.hiddenByHost && !header.hiddenByAuthor)
+        item.handlers.formUnion(["pointerdown", "pointerup"])
+        var events: [(UInt32, PointerKind)] = []
+        var presses: [UInt32] = []
+        p.onPointer = { id, kind, _ in events.append((id, kind)) }
+        p.onPress = { presses.append($0) }
+
+        let reply = agent.tap(["id": Int(item.id)])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertEqual(events.map(\.0), [item.id, item.id])
+        XCTAssertEqual(events.map(\.1), [.down, .up])
+        XCTAssertEqual(presses, [item.id])
+
+        // Ordinary (unprojected) fingerPath still excludes a hidden authored view.
+        XCTAssertTrue(Agent.fingerPath(from: item).isEmpty)
+
+        // If `pointerdown` hides the projected button via CSS `display: none`, `pointerup` is skipped.
+        events.removeAll()
+        p.onPointer = { id, kind, _ in
+            events.append((id, kind))
+            if kind == .down { p.apply(wireBatch([["op": "style", "id": Int(item.id), "style": ["display": "none"]]])) }
+        }
+        _ = agent.nativePointer(item, request: ["id": Int(item.id)])
+        XCTAssertEqual(events.map(\.1), [.down], "display: none applied during pointerdown suppresses pointerup")
+    }
 }
 #endif

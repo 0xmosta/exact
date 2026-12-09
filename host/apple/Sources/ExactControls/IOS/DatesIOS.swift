@@ -19,6 +19,7 @@ extension ControlHost {
         picker.timeZone = DateValue.utc
         picker.addTarget(self, action: #selector(dateChanged(_:)), for: .valueChanged)
         picker.addTarget(self, action: #selector(dateBegan(_:)), for: .editingDidBegin)
+        picker.addTarget(self, action: #selector(dateEnded(_:)), for: .editingDidEnd)
         picker.addTarget(picker, action: #selector(BoundDatePicker.openEmpty), for: .touchUpInside)
         return picker
     }
@@ -39,6 +40,12 @@ extension ControlHost {
     @objc func dateBegan(_ picker: UIDatePicker) {
         guard let owner = presenter.views[UInt32(picker.tag)] else { return }
         owner.focusForPress(target: owner)?.dispatched()
+    }
+
+    /// The compact picker's calendar or wheel closed (UIKit's or Exact's): the field loses the focus its opening gave it.
+    @objc func dateEnded(_ picker: UIDatePicker) {
+        guard let owner = presenter.views[UInt32(picker.tag)], controls[owner.id] === picker else { return }
+        if owner.isFirstResponder { _ = owner.resignFirstResponder() } else { presenter.blur(owner.id) }
     }
 
     /// Opens Exact's popover for an empty field. The picker's targets hear
@@ -62,11 +69,9 @@ extension ControlHost {
         presenter.personAct { picker.sendActions(for: .valueChanged) }
     }
 
-    /// Exact's popover closed: the picker's targets hear `.editingDidEnd`, and the field loses the focus its opening gave it.
+    /// Exact's popover closed: the picker's targets hear `.editingDidEnd`, on which `dateEnded` blurs the field.
     func emptyDateEnded(_ picker: BoundDatePicker) {
         picker.sendActions(for: .editingDidEnd)
-        guard let owner = presenter.views[UInt32(picker.tag)], controls[owner.id] === picker else { return }
-        if owner.isFirstResponder { _ = owner.resignFirstResponder() } else { presenter.blur(owner.id) }
     }
 
     func configureDate(_ picker: UIDatePicker, _ owner: NodeView) {
@@ -237,8 +242,19 @@ final class BoundDatePicker: UIDatePicker, UIPopoverPresentationControllerDelega
         let end = maximumDate ?? (latest > .distantFuture ? max(latest, Date(timeIntervalSince1970: 8.64e12)) : .distantFuture)
         return DateInterval(start: start, end: max(start, end))
     }
-    /// What the popover shows, written here alone: the picker's calendar at UTC, where its values are read
-    /// (`makeDate`), its locale, minute interval and rounding to it, UIKit's range for its bounds, the field's
+    /// Names `calendar` in the picker's locale when a hatch sets a calendar other than the locale's own,
+    /// matching UIKit's inline `UIDatePicker` (`en_US@calendar=japanese` so month headings include the era).
+    private func calendarLocale(for calendar: Calendar) -> Locale {
+        let base = locale ?? .autoupdatingCurrent
+        guard calendar.identifier != base.calendar.identifier else { return base }
+        var components = Locale.Components(locale: base)
+        components.calendar = calendar.identifier
+        let parts = Locale.components(fromIdentifier: Locale(components: components).identifier)
+        return Locale(identifier: Locale.identifier(fromComponents: parts))
+    }
+
+    /// What the popover shows, written here alone: the picker's calendar, locale (with the calendar's identifier
+    /// when a hatch overrides it), time zone, minute interval and rounding to it, UIKit's range for its bounds, the field's
     /// accent as the picker takes it, but by `restingTint` where it names the tint, which UIKit dims. A calendar
     /// shows the field's day where its range and bounds hold one, else none; a time's picker shows the field's time
     /// as it opens (`beginEmptyDate`) and as the app writes one or the agent types one (`written`), and otherwise
@@ -247,7 +263,7 @@ final class BoundDatePicker: UIDatePicker, UIPopoverPresentationControllerDelega
         assert(!written || value != nil, "a value written into the field is a date")
         guard let pop = emptyPopover, let owner = host?.presenter.views[UInt32(tag)] else { return }
         var calendar = calendar ?? .autoupdatingCurrent
-        calendar.timeZone = DateValue.utc
+        if let timeZone { calendar.timeZone = timeZone }
         if opening { pop.restingTint = owner.superview?.tintColor }
         let accent = owner.style["accent_color"], resting = pop.restingTint
         pop.shown.view.tintColor = accent?.namesTint == true ? accent?.channels(dark: owner.drawsDark, contrast: owner.drawsHighContrast,
@@ -267,7 +283,8 @@ final class BoundDatePicker: UIDatePicker, UIPopoverPresentationControllerDelega
         guard let calendarView = emptyCalendar, let selection = emptySelection else { return }
         let days = self.days()
         assign(calendarView, \.calendar, calendar)
-        assign(calendarView, \.locale, locale ?? .autoupdatingCurrent)
+        assign(calendarView, \.locale, calendarLocale(for: calendar))
+        assign(calendarView, \.timeZone, timeZone)
         assign(calendarView, \.availableDateRange, days)
         let day = value.flatMap { days.contains($0) && admits($0) ? calendar.startOfDay(for: $0) : nil }
         let month = calendar.dateComponents([.era, .year, .month, .day], from: day ?? min(max(date, days.start), days.end))

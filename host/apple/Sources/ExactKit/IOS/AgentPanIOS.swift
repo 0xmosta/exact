@@ -115,13 +115,22 @@ extension Agent {
         return offered ? .contested : .finger
     }
 
+    /// Whether `node` is hidden from pointer delivery. Ordinary hits exclude any hidden view or ancestor;
+    /// native projections (`projected: true`) hide their authored container (`hostHidden`) while UIKit draws
+    /// the control, so only detachment or author hiding (`display: none`, `fixedHidden`, disclosure) excludes them.
+    private static func isPointerHidden(_ node: NodeView, projected: Bool) -> Bool {
+        guard projected else { return node.isHiddenOrHiddenAncestor }
+        return node.window == nil || enclosing(node).contains(where: \.hiddenByAuthor)
+    }
+
     /// The pointer observer is independent of the pan recognizer, as for a
     /// real touch. Its nearest enabled owner may be a child of the pan node.
-    private static func pointerNode(from view: UIView) -> NodeView? {
+    private static func pointerNode(from view: UIView, projected: Bool = false) -> NodeView? {
         var current: UIView? = view
         var crossed = false
         while let v = current {
-            if let n = v as? NodeView, !n.disabled, !(crossed ? n.authoredInert : n.inert), !n.isHiddenOrHiddenAncestor,
+            if let n = v as? NodeView, !n.disabled, !(crossed ? n.authoredInert : n.inert),
+               !isPointerHidden(n, projected: projected),
                !n.handlers.isDisjoint(with: ["pointerdown", "pointermove", "pointerup", "pointercancel"]) { return n }
             // Through a `portal` mover's declaration, and a sheet's or a lifted popover's authored parents, as `MountRelay`
             let presenter = (v as? NodeView)?.presenter
@@ -135,9 +144,9 @@ extension Agent {
     /// The nodes a finger on `view` sends its `pointerdown` and `pointerup`
     /// to, as `PointerRecognizer` resolves a real touch's: from the innermost
     /// enabled node hearing the pointer up, each that hears either.
-    static func fingerPath(from view: UIView) -> [HeldNode] {
+    static func fingerPath(from view: UIView, projected: Bool = false) -> [HeldNode] {
         #if os(iOS)
-        return (pointerNode(from: view).map(PointerRecognizer.bubbling(from:)) ?? []).map(HeldNode.init)
+        return (pointerNode(from: view, projected: projected).map(PointerRecognizer.bubbling(from:)) ?? []).map(HeldNode.init)
         #else
         return [] // tvOS touches no node (PointerIOS.swift)
         #endif
@@ -201,9 +210,9 @@ extension Agent {
         }
         let at = point ?? windowPoint(.zero), held = Agent.heldPrefix(request)
         if lands { passingDown(at: at) }
-        let path = Agent.fingerPath(from: node) // after a handle's down, as `touchesBegan` resolves it
-        fingerPointer(.down, path, at: at, held: held)
-        fingerPointer(.up, path, at: at, held: held)
+        let path = Agent.fingerPath(from: node, projected: true) // after a handle's down, as `touchesBegan` resolves it
+        fingerPointer(.down, path, at: at, held: held, projected: true)
+        fingerPointer(.up, path, at: at, held: held, projected: true)
         return snapshot.live(in: presenter) != nil && !node.disabled && !node.inert && node.window != nil
     }
 
@@ -223,14 +232,15 @@ extension Agent {
     /// touch's: the down to each node still the tree's, enabled and hearing
     /// it, the up to each still the tree's (one its down disabled hears its
     /// release too), until a handler stops it; `held`, the modifiers.
-    func fingerPointer(_ kind: PointerKind, _ path: [HeldNode], at window: CGPoint, held: String = "") {
+    func fingerPointer(_ kind: PointerKind, _ path: [HeldNode], at window: CGPoint, held: String = "", projected: Bool = false) {
         let name = kind == .down ? "pointerdown" : kind == .cancel ? "pointercancel" : "pointerup"
         guard path.contains(where: { $0.live(in: presenter)?.handlers.contains(name) == true }) else { return }
         presenter.propagating {
             // Each resolved at its turn: a handler further in may have
             // removed a node, or the pool given its view to another.
             for snapshot in path {
-                guard let n = snapshot.live(in: presenter), n.handlers.contains(name), !n.isHiddenOrHiddenAncestor,
+                guard let n = snapshot.live(in: presenter), n.handlers.contains(name),
+                      !Agent.isPointerHidden(n, projected: projected),
                       kind == .up || kind == .cancel || !n.disabled else { continue }
                 if kind == .down || kind == .up {
                     let bubbled = snapshot.node !== path.first?.node

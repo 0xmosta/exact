@@ -178,6 +178,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         get { hostHidden }
         set { hostHidden = newValue; isHidden = newValue }
     }
+    /// Whether author styles or disclosure state hide this view, apart from native projection hiding (`hostHidden`).
+    var hiddenByAuthor: Bool {
+        style["display"]?.string == "none" || props["fixedHidden"] == "true" || disclosureHidden
+    }
     package override var isHidden: Bool {
         get { super.isHidden }
         set {
