@@ -793,7 +793,9 @@ its sequence). `onMIDIMessage` and `midiInputs` are refused with
 these names.
 
 `else if c` is `else` around one nested `if c`, in an action and in a view
-alike: the same tree, so the same plan. A view refuses `when` and `each`
+alike: the same tree, so the same plan. Each `else if` is a level of the 64
+that an action's statements may nest (`syntax-statement-depth`); a value
+`match`'s arms are not. A view refuses `when` and `each`
 (`syntax-view-keyword`) and `else when` (`syntax-else-keyword`), naming the
 edit.
 
@@ -813,7 +815,10 @@ payload is appended. A call gives no value (`type-call-value`), passes no action
 as an argument (`type-call-action-arg`; an alias of an action is refused too, and a list
 or option that holds an action is `type-action-held`), and never recurses, directly or through
 other actions (`syntax-call-cycle`). An action whose calls would expand past
-1,024 statements is `syntax-call-size`. `let` is recognized as the
+1,024 statements is `syntax-call-size`, which gives the size it would reach,
+the statements it holds itself and what its calls of the three largest
+callees hold, the rest summed; an action that reaches a call back to one
+on the way is told the cycle instead. `let` is recognized as the
 local-declaration statement when followed by a name; a writable slot named `let`
 can still appear in an ordinary assignment.
 

@@ -515,6 +515,16 @@ fn deep_types_statements_and_test_json_fit_a_small_stack() {
         s.push_str("  view\n    text `${n}`\n");
         s
     };
+    // A value `match` is an `else if` chain once parsed, with no statement
+    // depth: the refusal of a long chain recommends it.
+    let value_match = |arms: usize| {
+        let mut s = String::from("component App\n  state n = 0\n  action run\n    match n\n");
+        for i in 0..arms {
+            s.push_str(&format!("      case {i}\n        n = {}\n", i + 1));
+        }
+        s.push_str("  view\n    text `${n}`\n");
+        s
+    };
     let max_type_lists = format!(
         "shape S\n  x: string{}\ncomponent App\n  view\n    text \"x\"\n",
         "[]".repeat(128)
@@ -539,7 +549,27 @@ fn deep_types_statements_and_test_json_fit_a_small_stack() {
         (nested_matches(63), None),
         (nested_matches(64), Some("syntax-statement-depth")),
         (nested_matches(3_000), Some("syntax-statement-depth")),
+        (value_match(256), None),
     ]);
+    // The refusal of a chain says that `else if` nests, and what does not.
+    let message = |src: String| contract::compile(&src).expect_err("refused").message;
+    assert_eq!(
+        message(else_if_chain(64)),
+        "statements nest more than 64 levels deep, 63 of them `else if`s: each `else if` is an `if` inside the `else` before it. To choose by one value, write a value `match` (`match key`, then a `case \"a\"` arm for each), whose arms do not nest"
+    );
+    assert_eq!(
+        message(nested_ifs(64)),
+        "statements nest more than 64 levels deep"
+    );
+    // One `else if`, at the bottom of 62 nested `if`s.
+    let mut one = nested_ifs(62).replace("  view\n    text `${n}`\n", "");
+    one = one.trim_end_matches("n = 1\n").to_string();
+    let indent = " ".repeat(4 + 62 * 2);
+    one += &format!("if n == 0\n{indent}  n = 1\n{indent}else if n == 1\n{indent}  n = 2\n  view\n    text `${{n}}`\n");
+    assert_eq!(
+        message(one),
+        "statements nest more than 64 levels deep, one of them an `else if`: each `else if` is an `if` inside the `else` before it. To choose by one value, write a value `match` (`match key`, then a `case \"a\"` arm for each), whose arms do not nest"
+    );
 
     std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -579,4 +609,17 @@ fn deep_types_statements_and_test_json_fit_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Describing an action that grows too large walks its whole call graph,
+/// which a chain makes as long as the file, without a frame for each call.
+#[test]
+fn a_long_chain_of_oversized_calls_fits_a_small_stack() {
+    let mut src = String::from("component App\n  state n = 0\n  action pad\n");
+    src += &"    n = 1\n".repeat(1024);
+    for i in 0..3_000 {
+        src += &format!("  action a{i}\n    pad()\n    a{}()\n", i + 1);
+    }
+    src += "  action a3000\n    n = 1\n  view\n    text \"ok\"\n";
+    assert_small_stack(vec![(src, Some("syntax-call-size"))]);
 }

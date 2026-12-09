@@ -13,6 +13,7 @@ impl Parser {
             margin_ranges: Vec::new(),
             depth: 0,
             stmt_depth: 0,
+            else_ifs: 0,
             view_depth: 0,
             platform_matches: Vec::new(),
             last: 0,

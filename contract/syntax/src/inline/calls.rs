@@ -188,23 +188,12 @@ pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
         if !c.actions.iter().any(|a| any_call(&a.body, &own)) {
             continue;
         }
-        let mut cx = Cx {
-            actions: &c.actions,
-            component: Some(c),
-            records: &records,
-            tags: ('s', 'v'),
-            path: Vec::new(),
-            fresh: 0,
-            size: 0,
-            over: false,
-            errors: Vec::new(),
-            curried_args: BTreeSet::new(),
-        };
+        let mut cx = Cx::for_actions(&c.actions, Some(c), &records, ('s', 'v'));
         for (ai, action) in c.actions.iter().enumerate() {
             if !any_call(&action.body, &own) {
                 continue;
             }
-            let body = cx.action(action);
+            let body = cx.action(ai);
             out.to_mut().components[ci].actions[ai].body = body;
         }
         errors.extend(cx.errors);
@@ -227,21 +216,10 @@ pub(super) fn resolve(
         return;
     }
     let originals: Vec<Action> = actions.to_vec();
-    let mut cx = Cx {
-        actions: &originals,
-        component: None,
-        records,
-        tags: ('t', 'u'),
-        path: Vec::new(),
-        fresh: 0,
-        size: 0,
-        over: false,
-        errors: Vec::new(),
-        curried_args: BTreeSet::new(),
-    };
-    for action in actions.iter_mut() {
+    let mut cx = Cx::for_actions(&originals, None, records, ('t', 'u'));
+    for (i, action) in actions.iter_mut().enumerate() {
         if any_call(&action.body, &marked) {
-            action.body = cx.action(action);
+            action.body = cx.action(i);
         }
     }
     curried_args.retain(|name, _| cx.curried_args.contains(name));
@@ -395,11 +373,57 @@ struct Cx<'a> {
     over: bool,
     errors: Vec<SyntaxError>,
     curried_args: BTreeSet<String>,
+    /// Each action's size were its calls expanded, measured for a refusal
+    /// and kept for the next.
+    sizes: BTreeMap<String, u128>,
+    /// [`Cx::actions`] by name, the first of a name declared twice: the
+    /// action a call of the name expands, and the one a refusal measures.
+    named: BTreeMap<&'a str, &'a Action>,
+    /// The action being expanded, by its place in [`Cx::actions`].
+    root: usize,
+    /// Each action a refusal found on the way to a call back, with the way
+    /// on from it to that call, so the next refusal to reach it stops there.
+    cycles: BTreeMap<String, Vec<String>>,
 }
 
-impl Cx<'_> {
-    /// `action`'s body with its calls expanded.
-    fn action(&mut self, action: &Action) -> Vec<Stmt> {
+impl<'a> Cx<'a> {
+    fn for_actions(
+        actions: &'a [Action],
+        component: Option<&'a Component>,
+        records: &'a BTreeSet<String>,
+        tags: (char, char),
+    ) -> Self {
+        let mut named = BTreeMap::new();
+        for a in actions {
+            named.entry(a.name.as_str()).or_insert(a);
+        }
+        Cx {
+            actions,
+            component,
+            records,
+            tags,
+            path: Vec::new(),
+            fresh: 0,
+            size: 0,
+            over: false,
+            errors: Vec::new(),
+            curried_args: BTreeSet::new(),
+            sizes: BTreeMap::new(),
+            named,
+            root: 0,
+            cycles: BTreeMap::new(),
+        }
+    }
+
+    /// The action `name` calls, as expansion and a refusal both read it.
+    fn callee(&self, name: &str) -> Option<&'a Action> {
+        self.named.get(name).copied()
+    }
+
+    /// The body of the action at `root` with its calls expanded.
+    fn action(&mut self, root: usize) -> Vec<Stmt> {
+        let action = &self.actions[root];
+        self.root = root;
         self.path = vec![action.name.clone()];
         self.size = size(&action.body);
         self.over = false;
@@ -500,8 +524,7 @@ impl Cx<'_> {
         binding: Option<Span>,
         span: Span,
     ) -> Stmt {
-        let actions = self.actions;
-        let callee = actions.iter().find(|a| a.name == target);
+        let callee = self.callee(target);
         let captures = callee.map_or(0, |c| {
             c.params
                 .iter()
@@ -562,11 +585,7 @@ impl Cx<'_> {
         self.size += callee.params.len() + size(&callee.body);
         if self.size > LIMIT {
             self.over = true;
-            let message = format!(
-                "`{}` grows past {LIMIT} statements as its calls expand, at this call of `{}`: an action and every action it calls are one body; call fewer, or move the shared work into one action",
-                shown(&self.path[0]),
-                shown(target)
-            );
+            let message = self.oversize(target);
             self.refuse("syntax-call-size", message, span);
             return Vec::new();
         }
@@ -608,6 +627,328 @@ impl Cx<'_> {
             .collect();
         body.extend(inner);
         body
+    }
+}
+
+/// A body measured with its calls expanded: the statements it holds
+/// itself, a call counting one, and each call's callee, the size of its
+/// copy and where the call is written.
+struct Measured {
+    own: u128,
+    calls: Vec<(String, u128, Span)>,
+}
+
+/// The actions on the way to a call, as expansion's [`Cx::path`] holds
+/// them, with a count of each for a lookup that does not walk them all.
+struct Way {
+    names: Vec<String>,
+    count: BTreeMap<String, usize>,
+}
+
+impl Way {
+    fn from_root(root: &str) -> Self {
+        let mut way = Way {
+            names: Vec::new(),
+            count: BTreeMap::new(),
+        };
+        way.step_on(root);
+        way
+    }
+
+    fn step_on(&mut self, name: &str) {
+        self.names.push(name.to_string());
+        *self.count.entry(name.to_string()).or_default() += 1;
+    }
+
+    fn step_off(&mut self) {
+        if let Some(name) = self.names.pop() {
+            if let Some(n) = self.count.get_mut(&name) {
+                *n -= 1;
+            }
+        }
+    }
+
+    fn on_way(&self, name: &str) -> bool {
+        self.count.get(name).is_some_and(|n| *n > 0)
+    }
+
+    /// The way, then `on`, the way on from its last action to a call back
+    /// to one already on it, cut at the first action met twice.
+    fn back_to(&self, on: &[String]) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let mut way = Vec::new();
+        for name in self.names.iter().chain(on) {
+            way.push(name.clone());
+            if !seen.insert(name.as_str()) {
+                break;
+            }
+        }
+        way
+    }
+}
+
+impl<'a> Cx<'a> {
+    /// The refusal of the action being expanded, which passed [`LIMIT`] at
+    /// a call of `target`: the size it would expand to, and the actions it
+    /// calls, the largest share first. An action that reaches a call back
+    /// to one on the way would grow without end, and is told so instead.
+    fn oversize(&mut self, target: &str) -> String {
+        let actions = self.actions;
+        let root = &actions[self.root];
+        let target = shown(target);
+        let measured = match self.measured(root) {
+            Ok(measured) => measured,
+            Err(cycle) => {
+                let cycle: Vec<&str> = cycle.iter().map(|n| shown(n)).collect();
+                return format!(
+                    "`{}` grows past {LIMIT} statements as its calls expand, at this call of `{target}`, and calls an action already on the way: {}; an action never calls itself, directly or through others",
+                    shown(&root.name),
+                    cycle.join(" → ")
+                );
+            }
+        };
+        let Measured { own, calls } = measured;
+        // Each callee, by name as written and declaration: its calls, the
+        // statements their copies hold, the size of each when all are one,
+        // and where the first is written.
+        let mut parts: BTreeMap<(&str, Option<Span>), (u128, u128, Option<u128>, Span)> =
+            BTreeMap::new();
+        for (name, size, span) in &calls {
+            let at = self.callee(name).map(|a| a.span);
+            let part = parts
+                .entry((shown(name), at))
+                .or_insert((0, 0, Some(*size), *span));
+            part.0 += 1;
+            part.1 = part.1.saturating_add(*size);
+            part.2 = part.2.filter(|each| each == size);
+        }
+        let total = parts.values().fold(own, |n, p| n.saturating_add(p.1));
+        let mut parts: Vec<_> = parts.into_iter().collect();
+        parts.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then_with(|| a.0.cmp(&b.0)));
+        let mut said: Vec<String> = parts
+            .iter()
+            .take(3)
+            .map(|((name, _), (n, statements, each, first))| {
+                // Two actions of one name, in two components: say which by
+                // a call, which is written in this action's own file.
+                let twice = parts.iter().filter(|p| p.0 .0 == *name).count() > 1;
+                let statements = count(*statements);
+                match (n, twice) {
+                    (1, false) => format!("its call of `{name}` {statements}"),
+                    (1, true) => {
+                        format!("its call of `{name}` (at line {}) {statements}", first.line)
+                    }
+                    (n, twice) => {
+                        let at = match twice {
+                            true => format!(" (the first at line {})", first.line),
+                            false => String::new(),
+                        };
+                        let each = each.map_or(String::new(), |e| format!(" ({} each)", count(e)));
+                        format!("its {n} calls of `{name}`{at} {statements}{each}")
+                    }
+                }
+            })
+            .collect();
+        if let Some(rest) = parts.get(3..).filter(|r| !r.is_empty()) {
+            let held = count(rest.iter().fold(0u128, |n, p| n.saturating_add(p.1 .1)));
+            said.push(match rest.len() {
+                1 => format!("its calls of one other action {held}"),
+                n => format!("its calls of {n} other actions {held}"),
+            });
+        }
+        let said = match said.split_last() {
+            None => String::new(),
+            Some((last, [])) => format!(", and {last}"),
+            Some((last, rest)) => format!(", {}, and {last}", rest.join(", ")),
+        };
+        format!(
+            "`{root}` grows to {} statements as its calls expand, past the {LIMIT} one action may hold, at this call of `{target}`: an action and every action it calls are one body, each call a copy of its callee. Of those, `{root}` holds {} itself{said}. Call the actions that hold the most from fewer places, passing what differs as arguments",
+            count(total),
+            count(own),
+            root = shown(&root.name),
+        )
+    }
+
+    /// `root`'s body measured once every action it reaches is in
+    /// [`Cx::sizes`], or the way to the first call back to an action on it.
+    fn measured(&mut self, root: &'a Action) -> Result<Measured, Vec<String>> {
+        let mut way = Way::from_root(&root.name);
+        let mut pending = Vec::new();
+        let measured = self
+            .measure(&root.body, &mut way, &mut pending)
+            .and_then(|_| {
+                for name in pending {
+                    self.expanded(&name, &mut way)?;
+                }
+                self.measure(&root.body, &mut way, &mut Vec::new())
+            });
+        if let Err(way) = &measured {
+            self.remember(way, root);
+        }
+        measured
+    }
+
+    /// Keep, for each action on `way` (which ends where a call came back
+    /// to an action on it), the way on from it to a call back. The root is
+    /// kept only when it is the declaration a call of its name expands.
+    fn remember(&mut self, way: &[String], root: &'a Action) {
+        let Some((last, before)) = way.split_last() else {
+            return;
+        };
+        let Some(back) = before.iter().position(|n| n == last) else {
+            return;
+        };
+        for (i, name) in before.iter().enumerate() {
+            if i == 0 && !self.callee(name).is_some_and(|a| std::ptr::eq(a, root)) {
+                continue;
+            }
+            let mut on = way[i + 1..].to_vec();
+            if i > back {
+                on.extend_from_slice(&way[back + 1..=i]);
+            }
+            self.cycles.entry(name.clone()).or_insert(on);
+        }
+    }
+
+    /// Fill [`Cx::sizes`] for `name` and every action it reaches, callees
+    /// first, with a stack of its own rather than the thread's: a chain of
+    /// calls may be as long as the file. A size is kept only when no call
+    /// under it came back to an action on the way, so it holds for any way.
+    fn expanded(&mut self, name: &str, way: &mut Way) -> Result<(), Vec<String>> {
+        let mut stack = vec![name.to_string()];
+        while let Some(name) = stack.last().cloned() {
+            if self.sizes.contains_key(&name) {
+                stack.pop();
+                continue;
+            }
+            let Some(action) = self.callee(&name) else {
+                stack.pop();
+                continue;
+            };
+            // Met again once its callees are measured, it is the last on
+            // the way; no call puts an action on the way in `pending`.
+            if way.names.last() != Some(&name) {
+                way.step_on(&name);
+            }
+            let mut pending = Vec::new();
+            let measured = self.measure(&action.body, way, &mut pending)?;
+            if pending.is_empty() {
+                let held = measured
+                    .calls
+                    .iter()
+                    .fold(measured.own, |n, c| n.saturating_add(c.1));
+                self.sizes.insert(
+                    name.clone(),
+                    (action.params.len() as u128).saturating_add(held),
+                );
+                way.step_off();
+                stack.pop();
+            } else {
+                stack.extend(pending);
+            }
+        }
+        Ok(())
+    }
+
+    /// `body` measured with the sizes [`Cx::sizes`] holds, a callee it
+    /// lacks counting nothing and added to `pending`; or the way to a call
+    /// back to an action on `way`. Each call is read as [`Cx::body`] reads
+    /// it: a call of no action counts one, a call back is refused before
+    /// its arguments are counted, and a call with the wrong number of them
+    /// counts one.
+    fn measure(
+        &self,
+        body: &[Stmt],
+        way: &mut Way,
+        pending: &mut Vec<String>,
+    ) -> Result<Measured, Vec<String>> {
+        let mut out = Measured {
+            own: 0,
+            calls: Vec::new(),
+        };
+        for s in body {
+            out.own += 1;
+            let (name, args, span) = match s {
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    for arm in [then, otherwise] {
+                        let inner = self.measure(arm, way, pending)?;
+                        out.own += inner.own;
+                        out.calls.extend(inner.calls);
+                    }
+                    continue;
+                }
+                Stmt::Match { some, none, .. } => {
+                    for arm in [&some.1, none] {
+                        let inner = self.measure(arm, way, pending)?;
+                        out.own += inner.own;
+                        out.calls.extend(inner.calls);
+                    }
+                    continue;
+                }
+                // [`calls_own`], by the index.
+                Stmt::Command { name, args, span }
+                    if self.component.is_some()
+                        && !HOST_COMMANDS.contains(&name.as_str())
+                        && self.callee(name).is_some() =>
+                {
+                    (name.as_str(), args.len(), *span)
+                }
+                Stmt::Call {
+                    action, args, span, ..
+                } if action.starts_with(MARK) => (&action[MARK.len()..], args.len(), *span),
+                // Expanded already (step 1's, met in step 2): its body is
+                // the copy, expanded with its action on the way.
+                Stmt::Call {
+                    action, body, span, ..
+                } => {
+                    way.step_on(action);
+                    let inner = self.measure(body, way, pending);
+                    way.step_off();
+                    let inner = inner?;
+                    let held = inner
+                        .calls
+                        .iter()
+                        .fold(inner.own, |n, c| n.saturating_add(c.1));
+                    out.calls.push((action.clone(), held, *span));
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(callee) = self.callee(name) else {
+                continue;
+            };
+            if way.on_way(name) {
+                return Err(way.back_to(&[name.to_string()]));
+            }
+            if callee.params.len() != args {
+                continue;
+            }
+            // Expanded, it would come to the call back a refusal found.
+            if let Some(on) = self.cycles.get(name) {
+                let mut from = vec![name.to_string()];
+                from.extend_from_slice(on);
+                return Err(way.back_to(&from));
+            }
+            match self.sizes.get(name) {
+                Some(size) => out.calls.push((name.to_string(), *size, span)),
+                None => {
+                    pending.push(name.to_string());
+                    out.calls.push((name.to_string(), 0, span));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// A count of statements; past `u128`, said as a bound.
+fn count(n: u128) -> String {
+    if n == u128::MAX {
+        "more than 10^38".to_string()
+    } else {
+        n.to_string()
     }
 }
 

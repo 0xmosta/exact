@@ -143,6 +143,8 @@ struct Parser {
     /// Expressions (and prefix operators) open around the current token.
     depth: u32,
     stmt_depth: usize,
+    /// The `else if`s among the statements open around the current one.
+    else_ifs: usize,
     view_depth: usize,
     platform_matches: Vec<(String, Span)>,
     /// The tree depth of the expression last parsed.
@@ -965,10 +967,17 @@ impl Parser {
     fn stmt(&mut self) -> R<Stmt> {
         const MAX_STMT_DEPTH: usize = 64;
         if self.stmt_depth >= MAX_STMT_DEPTH {
-            return self.err(
-                "syntax-statement-depth",
-                format!("statements nest more than {MAX_STMT_DEPTH} levels deep"),
-            );
+            let mut message = format!("statements nest more than {MAX_STMT_DEPTH} levels deep");
+            if self.else_ifs > 0 {
+                let which = match self.else_ifs {
+                    1 => "one of them an `else if`".to_string(),
+                    n => format!("{n} of them `else if`s"),
+                };
+                message += &format!(
+                    ", {which}: each `else if` is an `if` inside the `else` before it. To choose by one value, write a value `match` (`match key`, then a `case \"a\"` arm for each), whose arms do not nest"
+                );
+            }
+            return self.err("syntax-statement-depth", message);
         }
         self.stmt_depth += 1;
         let result = self.stmt_inner();
@@ -989,7 +998,10 @@ impl Parser {
                 // `if`: the tree, so the plan and the semantics, is the
                 // nested form's (the chess, kanban2 and spreadsheet diaries).
                 if self.at_ident("if") {
-                    otherwise = vec![self.stmt()?];
+                    self.else_ifs += 1;
+                    let nested = self.stmt();
+                    self.else_ifs -= 1;
+                    otherwise = vec![nested?];
                 } else if self.at_ident("when") {
                     return self.err("syntax-else-keyword", "write `else if`");
                 } else {
