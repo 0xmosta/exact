@@ -230,6 +230,7 @@ pub(crate) fn boot(
 ) -> Result<Runner<Oracle>, exact_runner::RunnerError> {
     let snapshot = oracle.snapshot();
     let every = oracle.prerendered;
+    let web_host = oracle.web_host;
     let mut launch = oracle.launch.clone();
     // Match the JS target's per-target module answers from the very first boot
     // settle so resources that are unavailable on web (e.g. powerState) use
@@ -241,22 +242,29 @@ pub(crate) fn boot(
         .is_some()
         .then_some((Oracle::web_query as _, Oracle::note_unanswered as _));
     let mut r = exact_runner::time::launching_with(launch, || {
-        Runner::boot_with_delivery_linked(
-            exact_runner::RunnerLinks::ALL,
-            exact_runner::ModuleLinks {
-                source_answer: Some(Oracle::platform_answer),
-                unanswered_source,
-                ..exact_runner::ModuleLinks::ALL
-            },
-            plan,
-            oracle,
-            Kernel::with_monospace(),
-            None,
-            snapshot,
-            Default::default(),
-            Default::default(),
-            "/",
-        )
+        let run = || {
+            Runner::boot_with_delivery_linked(
+                exact_runner::RunnerLinks::ALL,
+                exact_runner::ModuleLinks {
+                    source_answer: Some(Oracle::platform_answer),
+                    unanswered_source,
+                    ..exact_runner::ModuleLinks::ALL
+                },
+                plan,
+                oracle,
+                Kernel::with_monospace(),
+                None,
+                snapshot,
+                Default::default(),
+                Default::default(),
+                "/",
+            )
+        };
+        if web_host {
+            exact_runner::page::Platform::Web.boot(run)
+        } else {
+            run()
+        }
     })?;
     // A module's per-target answers are the web's, as the JS target gives them, not those of the machine the
     // runner was built for: Photo Editor's wallet can pay on macOS and cannot on Linux, so a walk there never

@@ -126,7 +126,7 @@ def vmEnv (p : Program) (pi : PlanInfo) (c : Config) (params : List Value) (writ
     resources := pi.resources.map fun (name, _) => lookup name c.settled.resources
     currentResources := pi.resources.map fun (name, _) => !(c.settled.idle.contains name)
     params, now := c.now, writable := writes
-    mutationSlots := pi.mutations.map (·.2), routes := p.routes,
+    mutationSlots := pi.mutations.map (·.2), routes := p.routes, web := p.web,
     strings := p.strings }
 
 def semEnv (p : Program) (c : Config) : Contract.Env :=

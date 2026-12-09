@@ -550,6 +550,7 @@ mod tests {
             stored: false,
             launch: Default::default(),
             prerendered: false,
+            web_host: false,
         };
         let emit_entries: Vec<Entry> = vec![(
             case("corpus/emit.contract:1"),

@@ -237,8 +237,9 @@ fn prepare(
         Some((rust, recorded)) => (rust.to_vec(), recorded.clone()),
         None => {
             let plan = crate::plan_of(case, plan).map_err(JsVerdict::Refused)?;
-            let (rust, data) =
-                observe::run(plan.clone(), Oracle::for_case(&plan, case), &case.events);
+            let mut oracle = Oracle::for_case(&plan, case);
+            oracle.web_host = true;
+            let (rust, data) = observe::run(plan.clone(), oracle, &case.events);
             let recorded = record(&plan, case, &data.expect("the oracle comes back"), &rust);
             (rust, recorded)
         }
@@ -855,6 +856,7 @@ mod tests {
             stored: false,
             launch: Default::default(),
             prerendered: false,
+            web_host: false,
         };
         let verdicts = [JsVerdict::Refused("syntax error".into())];
         assert!(!report(
@@ -963,6 +965,7 @@ mod tests {
             stored: false,
             launch: Default::default(),
             prerendered: false,
+            web_host: false,
         };
         let cases = ["a", "b", "a", "b", "a"].map(case);
         let (prepared, batches) = (
@@ -1159,12 +1162,58 @@ mod tests {
             stored: false,
             launch: Default::default(),
             prerendered: false,
+            web_host: false,
         };
         let ready = prepare(&case, Path::new("app.contract"), None, None).unwrap();
         let json: serde_json::Value = serde_json::from_str(&ready.json.0).unwrap();
         assert_eq!(
             json["events"],
             serde_json::json!([{"clock": {"$": "4024000000000000"}}])
+        );
+    }
+
+    #[test]
+    fn js_prepare_boots_runner_with_web_link_routing() {
+        let source = "\
+routes nav
+  home \"/\" render=build
+  other \"/other\" render=build
+
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main
+      text `${depth(nav)}` testId=\"depth\"
+      if top(nav).name == \"other\"
+        link href=\"/\" press=follow(\"/\") testId=\"to-home\"
+          text \"Home\"
+      else
+        link href=\"/other\" press=follow(\"/other\") testId=\"to-other\"
+          text \"Other\"
+";
+        let case = Case {
+            name: "web-link-revisit".into(),
+            seed: None,
+            path: None,
+            source: source.into(),
+            events: vec![
+                Event::Tap("to-other".into()),
+                Event::InputLand,
+                Event::Tap("to-home".into()),
+                Event::InputLand,
+            ],
+            answers: Vec::new(),
+            stored: false,
+            launch: Default::default(),
+            prerendered: false,
+            web_host: false,
+        };
+        let ready = prepare(&case, Path::new("app.contract"), None, None).unwrap();
+        let last = crate::chunks(&ready.rust).pop().unwrap();
+        assert!(
+            last.contains(&"view \"depth\" \"3\"".to_string()),
+            "js::prepare must boot the runner under Platform::Web so go follows links: {last:?}"
         );
     }
 }

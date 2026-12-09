@@ -47,6 +47,9 @@ pub struct Oracle {
     ///
     /// [`Case::prerendered`]: crate::script::Case::prerendered
     pub prerendered: bool,
+    /// Boot the runner as [`exact_runner::page::Platform::Web`] so `go` uses
+    /// web link semantics (`exact_route::follow`, LLP 1115.000 D4.3).
+    pub web_host: bool,
     /// The fixed date and zone supplied before boot.
     pub launch: exact_runner::time::Launch,
     /// The app's grant lines, which admit a native module's calls; none
@@ -95,6 +98,7 @@ impl Oracle {
             facts: Rc::default(),
             stored: Rc::default(),
             prerendered: false,
+            web_host: false,
             launch: Default::default(),
             grants: String::new(),
             answers: Rc::default(),
@@ -113,6 +117,7 @@ impl Oracle {
             case.seed.unwrap_or_else(|| crate::seed_of(&case.name)),
         );
         oracle.prerendered = case.prerendered;
+        oracle.web_host = case.web_host;
         oracle.launch = case.launch.clone();
         for (source, json) in &case.answers {
             // `crate::script::test_case` refused an answer that does not fit.
@@ -178,6 +183,7 @@ impl Oracle {
             facts: self.facts.clone(),
             stored: self.stored.clone(),
             prerendered: self.prerendered,
+            web_host: self.web_host,
             launch: self.launch.clone(),
             grants: self.grants.clone(),
             answers: self.answers.clone(),

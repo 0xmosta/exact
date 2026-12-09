@@ -737,6 +737,7 @@ fn a_walk_presses_the_keys_its_key_handlers_hold() {
         path: None,
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     };
@@ -1150,6 +1151,7 @@ component Child
         path: None,
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     };
@@ -1223,5 +1225,74 @@ component Child
         !steps[2].iter().any(|l| l == "untraced configuration moved"),
         "step 1 commands must not leak into step 2's prior snapshot: {:?}",
         steps[2]
+    );
+}
+
+#[test]
+fn web_host_follows_revisited_link_without_popping_and_keeps_prefer_platform() {
+    let source = "\
+routes nav
+  home \"/\" render=build
+  other \"/other\" render=build
+
+shape Page
+  platform: string
+
+component App
+  resource page = exactPage() as shape Page
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main
+      text `${depth(nav)}` testId=\"depth\"
+      text page.platform testId=\"os\"
+      if top(nav).name == \"other\"
+        link href=\"/\" press=follow(\"/\") testId=\"to-home\"
+          text \"Home\"
+      else
+        link href=\"/other\" press=follow(\"/other\") testId=\"to-other\"
+          text \"Other\"
+
+test \"revisit\"
+  prefer platform macos
+  tap \"to-other\"
+  tap \"to-home\"
+";
+    let parsed = contract_syntax::parse(source).unwrap();
+    let test = &parsed.tests[0];
+    let plan = contract::compile(source).unwrap();
+
+    let native =
+        script::test_case_for_host("app.contract", source, None, test, Some(&plan), false).unwrap();
+    let (native_lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &native.case),
+        &native.case.events,
+    );
+    let native_last = crate::chunks(&native_lines).pop().unwrap();
+    assert!(
+        native_last.contains(&"view \"depth\" \"1\"".to_string()),
+        "native go pops back to the earlier visit: {native_last:?}"
+    );
+    assert!(
+        native_last.contains(&"view \"os\" \"macos\"".to_string()),
+        "{native_last:?}"
+    );
+
+    let web =
+        script::test_case_for_host("app.contract", source, None, test, Some(&plan), true).unwrap();
+    let (web_lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &web.case),
+        &web.case.events,
+    );
+    let web_last = crate::chunks(&web_lines).pop().unwrap();
+    assert!(
+        web_last.contains(&"view \"depth\" \"3\"".to_string()),
+        "web go follows with a new visit (LLP 1115.000 D4.3): {web_last:?}"
+    );
+    assert!(
+        web_last.contains(&"view \"os\" \"macos\"".to_string()),
+        "prefer platform keeps exactPage().platform under Platform::Web: {web_last:?}"
     );
 }

@@ -102,6 +102,9 @@ pub struct Case {
     /// rendered ahead of its runtime does (LLP 1075.003 §9.14,
     /// `Runner::build_every_tab`); an authored test's panels wait.
     pub prerendered: bool,
+    /// Whether the runner and Lean semantics use web host link-routing rules
+    /// (`Platform::Web`, `exact_route::follow` / `Route.follow`, LLP 1115.000 D4.3).
+    pub web_host: bool,
     /// Fixed host facts supplied before boot.
     pub launch: exact_runner::time::Launch,
     /// What each source a test's leading `answer source` lines name answers
@@ -284,6 +287,17 @@ pub fn test_case(
     t: &contract_syntax::TestDecl,
     plan: Option<&exact_plan::Plan>,
 ) -> Result<Scripted, String> {
+    test_case_for_host(file, source, path, t, plan, false)
+}
+
+pub(crate) fn test_case_for_host(
+    file: &str,
+    source: &str,
+    path: Option<&std::path::Path>,
+    t: &contract_syntax::TestDecl,
+    plan: Option<&exact_plan::Plan>,
+    web_host: bool,
+) -> Result<Scripted, String> {
     let mut items = Vec::new();
     let mut delivery = Delivery::default();
     let (mut epoch, mut zone, mut platform) = (None, None, None);
@@ -368,6 +382,7 @@ pub fn test_case(
             path: path.map(std::path::Path::to_path_buf),
             stored: false,
             prerendered: false,
+            web_host,
             launch,
             answers,
         },

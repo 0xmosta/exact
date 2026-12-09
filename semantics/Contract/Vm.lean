@@ -138,6 +138,8 @@ structure Env where
   mutationFailures : List (Option (String × String × String)) := []
   /-- The route table the router verbs read (the runner's `Routing`). -/
   routes : Route.Table := []
+  /-- Whether `go` follows web link semantics (`Program.web`). -/
+  web : Bool := false
   /-- The strings tables `t` reads (the plan's `locales`). -/
   strings : Format.Tables := []
   deriving Inhabited
@@ -188,7 +190,7 @@ abbrev Out := Except Trap Status
 /-- The semantics' environment for a roster call: only the clock and the
 route table are read. -/
 def callEnv (env : Env) : Contract.Env :=
-  { prog := { routes := env.routes, strings := env.strings }, slots := [], now := env.now }
+  { prog := { routes := env.routes, web := env.web, strings := env.strings }, slots := [], now := env.now }
 
 /-- Two numbers to one value (`Add`, `Lt`, …). -/
 def num2 (f : F64 → F64 → Value) (op : String) : Value → Value → Except Trap Value
