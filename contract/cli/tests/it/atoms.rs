@@ -470,3 +470,44 @@ fn plain_text_and_textarea_bind_atoms_faces_and_press() {
     let comp_md = comp_plain.replace("atoms=\"mention\"", "markup=\"markdown\" atoms=\"mention\"");
     assert!(refused(&comp_md).contains("lower-attr-tag"));
 }
+
+/// #2789 item 3: `role="none"` is admitted for a display-only token; `role="text"`
+/// is refused naming `role="none"`, and other roles name `button`, `link` and `none`.
+#[test]
+fn role_none_is_admitted_and_role_text_names_none() {
+    let source = r#"atom mention prefix="@" role="none"
+atom cite link="cite:"
+component App
+  state draft = "@a [q](cite:1)"
+  view
+    textarea value=draft markup="markdown" atoms="mention cite" testId="editor"
+"#;
+    let runner = boot(source);
+    assert_eq!(
+        json_prop(&runner, "editor", PropId::Atoms),
+        json!([
+            {"name": "mention", "prefix": "@", "role": "none"},
+            {"name": "cite", "link": "cite:"},
+        ])
+    );
+    let field = |decl: &str| {
+        format!(
+            "{decl}\ncomponent App\n  state d = \"\"\n  view\n    textarea value=d markup=\"markdown\" atoms=\"a\"\n"
+        )
+    };
+    let text_err = refused(&field("atom a prefix=\"@\" role=\"text\""));
+    assert!(
+        text_err.contains("lower-atom-style") && text_err.contains("role=\\\"none\\\""),
+        "{text_err}"
+    );
+    let other_err = refused(&field("atom a prefix=\"@\" role=\"tab\""));
+    assert!(
+        other_err.contains("lower-atom-style")
+            && other_err.contains("`button`")
+            && other_err.contains("`link`")
+            && other_err.contains("`none`"),
+        "{other_err}"
+    );
+    let state_err = refused(&field("atom a prefix=\"@\"\n  :hover\n    role=\"none\""));
+    assert!(state_err.contains("lower-atom-style"), "{state_err}");
+}

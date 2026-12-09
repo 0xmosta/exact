@@ -34,6 +34,20 @@ pub enum AtomRole {
     Button,
     /// A link.
     Link,
+    /// A token that only shows: read once as part of the text, no stop of
+    /// its own for a screen reader, and no `atompress`.
+    None,
+}
+
+impl AtomRole {
+    /// The wire spelling of this role (`"button"`, `"link"`, or `"none"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Link => "link",
+            Self::None => "none",
+        }
+    }
 }
 
 /// One declared `atom` kind.
@@ -123,6 +137,7 @@ impl Atoms {
                 };
                 let role = match field("role") {
                     Some("link") => AtomRole::Link,
+                    Some("none") => AtomRole::None,
                     _ => AtomRole::Button,
                 };
                 out.kinds.push(AtomKind {

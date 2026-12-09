@@ -1130,7 +1130,7 @@ function installMarkupEditor(textarea, host) {
       else commitChange();
     });
   }
-  el.addEventListener('click', e => { const atom = pressed(e); if (!atom || destroyed || !pressable()) return; const d = atom.box.dataset; el.dispatchEvent(new CustomEvent('atompress', { detail: [d.exactAtom, d.atomSource, d.atomHref ?? '', atom.s, atom.e, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] })); });
+  el.addEventListener('click', e => { const atom = pressed(e); if (!atom || destroyed || !pressable() || atom.box.getAttribute('role') === 'none') return; const d = atom.box.dataset; el.dispatchEvent(new CustomEvent('atompress', { detail: [d.exactAtom, d.atomSource, d.atomHref ?? '', atom.s, atom.e, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] })); });
   el.addEventListener('dblclick', e => { if (pressed(e)) e.preventDefault(); });
   document.addEventListener('selectionchange', selectionChanged);
 

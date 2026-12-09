@@ -163,7 +163,7 @@ pub fn pieces(
         .map(|p| match (&p.atom, p.source) {
             (Some(a), Some(range)) => serde_json::json!({
                 "kind": a.kind, "icon": a.icon, "title": a.title, "href": a.href, "source": a.source,
-                "role": if a.role == exact_markdown::AtomRole::Link { "link" } else { "button" },
+                "role": a.role.as_str(),
                 "start": range.start, "end": range.end,
                 "color": face_paint(&a.color), "background": face_paint(&a.background_color),
                 "direction": a.direction, "ariaLabel": a.aria_label,
@@ -326,11 +326,7 @@ pub fn style(
         .map(|a| {
             let kind = &atoms.kinds[a.kind];
             let face = atoms.face(&a.source).cloned().unwrap_or_default();
-            let role = if kind.role == exact_markdown::AtomRole::Link {
-                "link"
-            } else {
-                "button"
-            };
+            let role = kind.role.as_str();
             serde_json::json!([
                 a.range.start,
                 a.range.end,

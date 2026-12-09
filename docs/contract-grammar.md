@@ -2768,7 +2768,7 @@ one pill: a label that is not its source, an optional icon, a tooltip
 (LLP 1045.000). A caret cannot stand
 inside it, a selection takes it whole, Backspace at its end (Delete at its start)
 removes its whole source as one undo step, ⌥⌫ takes it with the spaces before
-the caret, and a press selects it and then is the node's `atompress`. The value
+the caret, and a press selects it and, unless declared `role="none"`, is the node's `atompress`. The value
 stays the source; copy takes the source, ⌘⇧C the labels.
 
 ```text
@@ -2793,7 +2793,11 @@ component Composer
   space; or `prefix="@"`, one of the characters at the start of a word, then a
   bare run or a `"…"` string, followed by white space. A relative link and a
   prefix token are atoms only when a face names their source; a scheme link
-  always is. It may take `role="link"` (a button by default) and its style,
+  always is. It may take `role="link"` or `role="none"` (`button` by default). An
+  atom declared `role="none"` is a token that only shows: it is read once as part
+  of the field's or text's value, is not announced as a button, is no stop of its
+  own for a screen reader, and raises no `atompress` (in the editor a press still
+  selects it). It also takes its style,
   CSS's rows on its line or in an indented block under it: `color`,
   `background-color`, `border-color`, `border-radius` (one length in px),
   `outline` (a width, `solid` and a colour, or `none`), `outline-offset` (px,
@@ -2868,8 +2872,10 @@ component Composer
   over a label of `"a.png 40%"`).
 - `atompress` hands its action an optional `AtomEvent`: `kind`, `source`,
   `href` (a link's destination as written), `start`, `end` (UTF-16) and the
-  modifiers. It never navigates. In the reader an atom is a tab stop that
-  Return or Space presses (a link atom, Return only); in the editor it is not.
+  modifiers. It never navigates. In the reader an interactive atom (`button` or
+  `link`) is a tab stop that Return or Space presses (a link atom, Return only);
+  a `role="none"` atom is not focusable and raises no `atompress`. In the editor
+  none is a tab stop.
   `rangeFrame` over its range is its pill, in the editor and the reader alike,
   where a popover anchors; elsewhere in a reader's text it is unavailable, as
   it is in a macOS paragraph that lays out off the main thread (LLP 1072): 64

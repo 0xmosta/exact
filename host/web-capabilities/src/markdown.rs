@@ -72,10 +72,7 @@ pub fn pieces(source: &str, atoms: &str, faces: &str, plain: bool) -> String {
         }
         if let (Some(a), Some(range)) = (&p.atom, p.source) {
             out.push_str(",[");
-            let role = match a.role {
-                exact_markdown::AtomRole::Button => "button",
-                exact_markdown::AtomRole::Link => "link",
-            };
+            let role = a.role.as_str();
             for (i, field) in [a.kind.as_str(), role, &a.icon, &a.title, &a.href, &a.source]
                 .into_iter()
                 .enumerate()
@@ -131,6 +128,12 @@ mod tests {
         assert_eq!(
             with_atoms("a [q](t3-citation:1)", atoms, faces, false),
             r##"[["a ",1,0,0,""],["Quote",1,0,72,"",0,["citation","button","i.svg","T","t3-citation:1","[q](t3-citation:1)",2,20,"light-dark(#d52c36, #ff6762)","","ltr","Quoted passage"]]]"##
+        );
+        let passive = r#"[{"name":"mention","prefix":"@","role":"none"}]"#;
+        let passive_faces = r#"[{"source":"@a","label":"Alice","icon":"","title":"Member"}]"#;
+        assert_eq!(
+            with_atoms("hi @a ok", passive, passive_faces),
+            r#"[["hi ",1,0,0,""],["Alice",1,0,72,"",0,["mention","none","","Member","","@a",3,5,"","","",""]],[" ok",1,0,0,""]]"#
         );
     }
 }

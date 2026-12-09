@@ -4776,7 +4776,9 @@ give each source a face with `atomFaces=` (its label, icon and tooltip, its
 colours when one chip is not coloured as its kind is, and its direction when a
 chip must read left to right in right-to-left text, `direction="ltr"`, and its
 accessible name when the drawn label is not what a screen reader should say,
-`ariaLabel=`) and hear `atompress=`
+`ariaLabel=`), add `role="none"` on an `atom` that only shows (read once inline
+with no button stop and no `atompress`, while a press still selects it), and hear
+`atompress=`
 ([inline atoms](contract-grammar.md#inline-atoms-atom-atoms-atomfaces-atompress)).
 On the web a `text` or `textarea` without `markup="markdown"` (or with `markup="none"`)
 draws the same pills in literal text. Apple hosts, Linux, Windows, Android and the

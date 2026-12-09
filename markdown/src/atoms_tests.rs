@@ -90,6 +90,15 @@ fn the_compiled_kinds_and_the_faces_parse() {
         r#"[{"source":"@x","label":"x.png 40%","icon":"","title":"","color":"","backgroundColor":"","direction":"","ariaLabel":"Image attachment, x.png"}]"#,
     );
     assert_eq!(named.faces["@x"].aria_label, "Image attachment, x.png");
+    let passive = Atoms::parse(
+        r#"[{"name":"mention","prefix":"@","role":"none"}]"#,
+        r#"[{"source":"@a","label":"Alice"}]"#,
+    );
+    assert_eq!(passive.kinds[0].role, AtomRole::None);
+    assert_eq!(passive.kinds[0].role.as_str(), "none");
+    let drawn = pieces_with("Hi @a now", &passive);
+    assert_eq!(drawn[1].atom.as_ref().unwrap().role, AtomRole::None);
+    assert_eq!(crate::spoken(&drawn), "Hi Alice now");
 }
 
 #[test]

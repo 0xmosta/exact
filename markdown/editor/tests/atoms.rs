@@ -274,6 +274,22 @@ fn the_drawn_line_hides_an_atoms_source_and_lists_the_atom() {
     let mut t = Page::open("hi @x now", r#"[{"source":"@x","label":"Ex"}]"#);
     t.e.set_selection(3, 5);
     assert_eq!(t.e.plain(3, 5), "Ex");
+    // A `role="none"` atom keeps its role and atomic editing rules.
+    let mut passive = Page::open("hi @a now", "[]");
+    passive.e.set_atoms(Atoms::parse(
+        r#"[{"name":"mention","prefix":"@","role":"none"}]"#,
+        r#"[{"source":"@a","label":"Alice"}]"#,
+    ));
+    assert_eq!(passive.e.atoms().len(), 1);
+    assert_eq!(
+        passive.e.atom_kinds()[passive.e.atoms()[0].kind].role,
+        exact_markdown::AtomRole::None
+    );
+    passive.e.set_selection(3, 5);
+    assert_eq!(passive.e.plain(0, n("hi @a now")), "hi Alice now");
+    let now = passive.now();
+    passive.e.replace(3, 5, &[], SelectionMode::End, now);
+    assert_eq!(passive.source(), "hi  now");
 }
 
 #[test]

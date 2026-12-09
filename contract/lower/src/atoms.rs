@@ -123,14 +123,23 @@ impl Lowerer<'_> {
                         row.insert(attr.name.clone(), json!(value));
                     }
                     "role" => match text {
-                        Some(role @ ("button" | "link")) => {
+                        Some(role @ ("button" | "link" | "none")) => {
                             row.insert("role".into(), json!(role));
+                        }
+                        Some("text") => {
+                            return err(
+                                "lower-atom-style",
+                                format!(
+                                    "`atom {name}`'s `role` is `button` (the default), `link` or `none`; `text` is not a WAI-ARIA role — use `role=\"none\"` for a token that only shows"
+                                ),
+                                attr.span,
+                            )
                         }
                         _ => {
                             return err(
                                 "lower-atom-style",
                                 format!(
-                                    "`atom {name}`'s `role` is `button` (the default) or `link`"
+                                    "`atom {name}`'s `role` is `button` (the default), `link` or `none`"
                                 ),
                                 attr.span,
                             )

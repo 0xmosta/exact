@@ -242,7 +242,7 @@ extension NodeView {
         for run in paragraphSpec().runs {
             let end = start + run.text.utf16.count
             if offset >= start && offset < end {
-                return run.href.isEmpty || run.hidden ? nil : (run.href, run.href == props["href"] ? props["target"] : nil, !disabled)
+                return run.href.isEmpty || run.hidden || Self.isPassiveReaderAtom(run.href) ? nil : (run.href, run.href == props["href"] ? props["target"] : nil, !disabled)
             }
             start = end
         }

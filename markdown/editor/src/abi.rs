@@ -430,8 +430,8 @@ pub extern "C" fn mde_atoms(h: u32, kinds_len: u32, faces_len: u32) -> u32 {
     })
 }
 
-/// Each atom's kind name, label, icon, title, role (`button` or `link`),
-/// destination, source, and its face's `color`, `backgroundColor`,
+/// Each atom's kind name, label, icon, title, role (`button`, `link`, or
+/// `none`), destination, source, and its face's `color`, `backgroundColor`,
 /// `direction` and `ariaLabel`, a field per line and a blank line after each
 /// atom's, in source order, into [`mde_text`]; returns its length. No field
 /// holds a line break: an atom's source never does, and a label's white space
@@ -444,10 +444,7 @@ pub extern "C" fn mde_atom_faces(h: u32) -> u32 {
         for a in e.atoms() {
             let kind = &e.atom_kinds()[a.kind];
             let face = e.atom_face(&a.source);
-            let role = match kind.role {
-                exact_markdown::AtomRole::Button => "button",
-                exact_markdown::AtomRole::Link => "link",
-            };
+            let role = kind.role.as_str();
             for field in [
                 kind.name.as_str(),
                 &flat(&a.label),

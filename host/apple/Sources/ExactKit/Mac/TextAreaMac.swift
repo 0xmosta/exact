@@ -59,6 +59,7 @@ package final class TextArea: NSTextView {
     /// Its inline atoms' and task checkboxes' accessibility elements, which the field's host lists
     /// after the field, and the window and colour changes their attachments are drawn again for.
     var atomElements: [AtomElement] = []
+    var hasAtoms = false
     var taskElements: [TaskElement] = []
     var atomLook: (window: ObjectIdentifier?, tokens: [NSObjectProtocol]) = (nil, [])
     /// Where the atom under the pointer starts, and the tracking that finds it, while a kind has `:hover` paint.
@@ -89,13 +90,13 @@ package final class TextArea: NSTextView {
         clicked = nil
         if window == nil { flushDeferredBlur() }
         super.viewDidMoveToWindow()
-        observeAtomLook(!atomElements.isEmpty || !taskElements.isEmpty)
+        observeAtomLook(hasAtoms || !taskElements.isEmpty)
     }
     // A new width rewraps the text: attachment frames, tooltips and cursor rectangles follow.
     package override func setFrameSize(_ size: NSSize) {
         let rewraps = size.width != frame.width
         super.setFrameSize(size)
-        if rewraps, !atomElements.isEmpty || !taskElements.isEmpty { atomsChanged() }
+        if rewraps, hasAtoms || !taskElements.isEmpty { atomsChanged() }
     }
     // Typed text never takes a link's, atom's or task's marks from the character before the caret.
     package override var typingAttributes: [NSAttributedString.Key: Any] {
