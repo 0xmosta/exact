@@ -1,5 +1,5 @@
 // @ref LLP 1048.003 D4 — the page's scroller and the places it takes between routes.
-import { NAV_ROOTS, viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
+import { NAV_ROOTS, viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
 import { Fit } from './document.js';
 import { Hooks } from './tree.js';
 import { onMount, onEnd } from './rt.js';
@@ -25,6 +25,7 @@ import { rowsWait } from './mount.js';
  * page takes the offset the inner scroller had, and the inner scroller the
  * page's, so a route the reader comes back to is where they left it and the
  * route beneath a push stays still while the push plays. */
+const PAGE = "data-exact-page-scroller";
 const Docs = new Set();
 let Marked = false, Page = null, PageRoute = null, Listening = false, Path = [], Offered = null, Stack = null, Navigation = null;
 const Scrolled = new WeakMap();

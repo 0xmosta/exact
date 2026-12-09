@@ -156,18 +156,23 @@ function before(after, ...fs) {
  * a tag whose value alone differs is rewritten in place, so a head that still says what the page was served with is
  * not written at all. */
 function writeTags(tags, said) {
-  const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")], value = key => key === "rel" ? "href" : "content";
+  const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")];
   if (!own.length && !said) return;
   const at = tags.map(([key, name]) => own.find(e => e.getAttribute(key) === name));
   if (own.length === tags.length && own.every(e => at.includes(e))) {
-    tags.forEach(([key, , v], i) => { if (at[i].getAttribute(value(key)) !== v) at[i].setAttribute(value(key), v); });
+    tags.forEach(([key, , v], i) => {
+      const attr = key === "rel" ? "href" : "content";
+      if (at[i].getAttribute(attr) !== v) at[i].setAttribute(attr, v);
+    });
     return;
   }
   const next = own.length ? own.at(-1).nextSibling : head.querySelector('meta[name="viewport"]')?.nextSibling ?? null;
   for (const e of own) e.remove();
   for (const [key, name, v] of tags) {
     const e = document.createElement(key === "rel" ? "link" : "meta");
-    e.setAttribute(key, name); e.setAttribute(value(key), v); e.setAttribute("data-exact-head", "");
+    e.setAttribute(key === "rel" ? "rel" : key === "property" ? "property" : "name", name);
+    e.setAttribute(key === "rel" ? "href" : "content", v);
+    e.setAttribute("data-exact-head", "");
     head.insertBefore(e, next);
   }
 }

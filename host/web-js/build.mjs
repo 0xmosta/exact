@@ -347,7 +347,7 @@ vgen.bindConstants([['document.js', 'ORIGIN', manifest.app?.origin], ['elements.
 if (!devReload) vgen.write('modes.js', withoutDev(hostSrc(resolve(here, 'modes.js'))));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
 if (devReload) for (const f of inspectHooked) vgen.write(f, withInspectHooks(f, hostSrc(resolve(here, f))));
-const planWriters = writers(plan, []), treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : []];
+const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null }), treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : []];
 if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
 // A native module's names and extensions (modules.js, LLP 1133.002 D13), the app's web launch services, and whether
 // external code can write inside `#exact-root` (which keeps every plan-gated path live).

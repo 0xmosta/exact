@@ -278,8 +278,9 @@ export function syncVirtualRow(wrapper, owner = parentElementOf(wrapper)) {
       if (globalThis.__exactRender) bearer.setAttribute(renderedPosition, "");
     }
   }
-  if (bearer) for (const [i, attr] of positionAttrs.entries()) {
-    if (bearer.getAttribute(attr) !== String(position[i])) bearer.setAttribute(attr, position[i]);
+  if (bearer) {
+    if (bearer.getAttribute("aria-posinset") !== String(position[0])) bearer.setAttribute("aria-posinset", position[0]);
+    if (bearer.getAttribute("aria-setsize") !== String(position[1])) bearer.setAttribute("aria-setsize", position[1]);
   }
 }
 export function syncVirtualRowsFor(el, name, lists) {
