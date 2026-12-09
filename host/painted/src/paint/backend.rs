@@ -443,6 +443,12 @@ pub trait Backend {
     fn rows(&self) -> bool {
         false
     }
+    /// Whether a scroller that scrolls only across keeps rows too, as one
+    /// that scrolls down does: a reader that moves a row group on either
+    /// axis can then move a carousel without a paint.
+    fn sideways_rows(&self) -> bool {
+        false
+    }
     /// Whether what this backend draws is replayed on a display's pixels,
     /// box by box: the painter then draws each box on whole pixels
     /// (`Painter::drawn`).

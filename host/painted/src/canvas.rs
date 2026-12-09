@@ -858,6 +858,10 @@ impl Backend for Recorder {
     fn rows(&self) -> bool {
         self.planes.is_empty()
     }
+    fn sideways_rows(&self) -> bool {
+        // The reader places a group's node on both axes (`Scrolling.place`).
+        true
+    }
     fn pixel_grid(&self) -> bool {
         true
     }
