@@ -115,6 +115,10 @@ impl Layers {
         self.open.is_empty()
     }
 
+    pub(super) fn row_has_layers(&self) -> bool {
+        !self.row.is_empty()
+    }
+
     /// A new frame: nothing open, nothing drawn outside rows yet.
     pub(super) fn begin(&mut self) {
         self.open.clear();

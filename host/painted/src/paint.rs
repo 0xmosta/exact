@@ -444,7 +444,6 @@ impl Walk<'_, '_> {
             .take_if(|(cached, _)| *cached == id)
             .map(|(_, v)| v)
     }
-
     fn take_sampled_clip(&mut self, id: ViewId) -> Option<Option<exact_kernel::clip::ClipPath>> {
         self.sampled_clip
             .take_if(|(cached, _)| *cached == id)
@@ -1023,7 +1022,8 @@ impl Painter {
         };
         // A transparent or singular subtree still records `frame()` geometry without drawing.
         let drawn = (opacity <= 0.0 || singular).then(|| {
-            self.replace_picture_backend(walk.scene.kernel, Box::new(layer::Unpainted::<false>))
+            let b = layer::Unpainted::boxed(false, self.backend.supports_layers());
+            self.replace_picture_backend(walk.scene.kernel, b)
         });
         if drawn.is_none() && opacity < 1.0 {
             self.backend.push_opacity(opacity);

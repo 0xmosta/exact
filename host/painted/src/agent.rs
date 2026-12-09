@@ -221,9 +221,9 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                     ",\"decorations\":{}",
                     serde_json::json!(decorations)
                 ));
+                p.boxes();
                 let presence: Vec<_> = p
-                    .boxes()
-                    .to_vec()
+                    .resolved_boxes()
                     .iter()
                     .filter_map(|b| {
                         let node = p.host().kernel().node(b.id)?;

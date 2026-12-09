@@ -908,7 +908,9 @@ impl Backend for Recorder {
         };
         self.ops[at + 3] = (w.max(1.0) * s).to_bits();
         self.ops[at + 4] = (h.max(1.0) * s).to_bits();
-        if filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD) {
+        if (filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD))
+            || self.layers.row_has_layers()
+        {
             self.ops[at + 2] |= UNCLIPPED;
         }
         self.ops.push(ROW_END);
@@ -953,6 +955,10 @@ impl Backend for Recorder {
 
     fn slot_again(&mut self, row: u32, id: ViewId) -> bool {
         self.slot_reopen(row, id)
+    }
+
+    fn supports_layers(&self) -> bool {
+        true
     }
 
     fn layer_begin(

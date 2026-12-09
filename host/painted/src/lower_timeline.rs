@@ -23,11 +23,15 @@
 //! has them (mode 1), so the reader follows no scroller whose rows it does
 //! not move.
 //!
-//! A transform stays with the engine: Rust hit-tests a box whose transform
-//! the reader plays as untransformed (`paint/layer.rs`), and a scroll can
-//! leave the box transformed at rest. A scroll can leave an opacity between
-//! 0 and 1 too, which the reader applies to each of the layer's draws: an
-//! opacity stays with the engine unless the box draws one flat paint
+//! A box's `translate`, `scale` and 2D `rotate` lower onto the reader as
+//! mode-2 tracks too: the painter captures enclosing reader-played layers on
+//! each box (`paint/layer.rs`), and Rust samples them at the engine's held
+//! scroll time for hits (`lower_hit.rs`) and geometry reads. Non-planar
+//! rotations (`rotate` about another axis than z, or opposite z axes) and
+//! turns or scales under an ancestor whose matrix is not a matching similarity
+//! stay with the engine (`lower_playable.rs`). A scroll can leave an opacity
+//! between 0 and 1 too, which the reader applies to each of the layer's draws:
+//! an opacity stays with the engine unless the box draws one flat paint
 //! (`Host::fades_whole`, as for a drag). So does a play whose value jumps, or
 //! nearly (`Animation::jumps`), or whose numbers an `f32` does not keep
 //! (`keeps_numbers`): op 31 carries its times and values as `f32`s, a whole
@@ -41,13 +45,13 @@
 //! the end of a transition that kept one from a layer (`Host::awaited`).
 
 use super::playable::{ancestors, awaited, awaited_transform};
-use super::{keeps_numbers, Host, LOWER_OPACITY, LOWER_TRANSFORM};
+use super::{wire_interval, Host, LOWER_OPACITY, LOWER_TRANSFORM};
 use crate::paint::effective_overflow;
 use exact_kernel::motion::node_key;
 #[cfg(any(target_os = "android", test))]
 use exact_kernel::ViewId;
 use exact_kernel::{NodeRef, Overflow, PositionType};
-use exact_motion::NamedTimeline;
+use exact_motion::{NamedTimeline, Property};
 use exact_runner::DataSource;
 
 #[cfg(test)]
@@ -153,15 +157,16 @@ impl<D: DataSource> Host<D> {
         match self.engine.timeline_binding(node) {
             None => true,
             Some((NamedTimeline::Scroll { scroller, .. }, range)) => {
-                mask & LOWER_TRANSFORM == 0
-                    && (mask & LOWER_OPACITY == 0
-                        || (self.runner.kernel().node_by_key(node_key(node)))
-                            .is_some_and(|n| self.fades_whole(&n)))
+                (mask & LOWER_OPACITY == 0
+                    || (self.runner.kernel().node_by_key(node_key(node)))
+                        .is_some_and(|n| self.fades_whole(&n)))
                     && range[0].is_finite()
                     && range[1].is_finite()
                     && range[0] <= range[1]
-                    && (self.engine.animation_plays(node).iter())
-                        .all(|p| !p.animation.jumps() && keeps_numbers(&p.animation))
+                    && (self.engine.animation_plays(node).iter()).all(|p| {
+                        !p.animation.jumps()
+                            && keeps_numbers(&p.animation, |prop| self.engine.target(node, prop))
+                    })
                     && self.groups_rows(node, scroller)
             }
             Some(_) => false,
@@ -248,4 +253,44 @@ fn scrolls(o: Overflow) -> bool {
 fn scroller_node(n: &NodeRef<'_>) -> bool {
     let (x, y) = effective_overflow(n);
     scrolls(x) || scrolls(y)
+}
+
+/// Whether the `f32`s op 31 carries keep `a`'s numbers as the engine has
+/// them. Its delay, duration, iteration count and end are each 0, endless
+/// or a normal `f32`, which a rounding moves by at most 2⁻²⁴ of itself:
+/// past `f32::MAX` one would be endless, and below `f32::MIN_POSITIVE` lose
+/// its precision. Its keyframes' values fit `f32` without overflowing
+/// `values[end] - values[start]` in `Layers.kt` or losing sub-thousandth
+/// precision (and an opacity's stay in `[0, 1]`, a non-zero scale stays
+/// normal so it cannot round to a singular `0`). Rounded, a negative delay
+/// and an active duration that nearly cancel can empty its active interval,
+/// or open one the engine does not have: the reader would then show a fill,
+/// or nothing, at every offset where the engine shows the play, or the
+/// reverse.
+fn keeps_numbers(
+    a: &exact_motion::Animation,
+    underlying: impl Fn(Property) -> Option<exact_motion::Value>,
+) -> bool {
+    const MAX_VALUE: f64 = 1e15;
+    let normal = f64::from(f32::MIN_POSITIVE)..=f64::from(f32::MAX);
+    let time = |v: f64| v == 0.0 || v.is_infinite() || normal.contains(&v.abs());
+    let scalar =
+        |n: f64| n.is_finite() && n.abs() <= MAX_VALUE && (f64::from(n as f32) - n).abs() <= 1e-3;
+    let value = |p: Property, v: &exact_motion::Value| match p {
+        Property::Opacity => (0.0..=1.0).contains(&v.x),
+        Property::Scale => [v.x, v.y]
+            .into_iter()
+            .all(|n| scalar(n) && (n == 0.0 || n.abs() >= f64::from(f32::MIN_POSITIVE))),
+        Property::Rotate => scalar(exact_motion::rotation::presented(*v).x),
+        _ => [v.x, v.y, v.z, v.w].into_iter().all(scalar),
+    };
+    let [before, after] = exact_motion::Animation::interval(a.delay, a.active_duration());
+    let [wire_before, wire_after] = wire_interval(a);
+    [a.delay, a.duration, a.iterations, a.end_time()]
+        .into_iter()
+        .all(time)
+        && (a.keyframes.0.iter().flat_map(|k| &k.values)).all(|(p, v)| value(*p, v))
+        && (a.keyframes.properties().into_iter())
+            .all(|p| underlying(p).is_none_or(|v| value(p, &v)))
+        && (before < after) == (wire_before < wire_after)
 }

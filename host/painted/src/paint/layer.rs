@@ -48,36 +48,47 @@ pub(super) struct PlayedHit {
 impl PlayedHit {
     /// Sample enclosing reader-played transforms at hit time, compose each layer's
     /// static `transform` list in CSS order, and map any inner clips with it.
+    /// Reports whether any sampled transform along the chain is singular.
+    pub(super) fn resolve_with_singularity(
+        &self,
+        hit_presented: impl Fn(ViewId) -> Presented,
+    ) -> (Transform, Rect4, Vec<shape::HitClip>, bool) {
+        let mut m = Transform::identity();
+        let mut prefix = Vec::with_capacity(self.layers.len());
+        let mut singular = false;
+        for layer in &self.layers {
+            m = m.pre_concat(layer.pre);
+            let mut p = hit_presented(layer.id);
+            p.press_translate = [0.; 4];
+            singular |= p.is_singular();
+            m = m.pre_concat(p.transform(layer.basis, layer.origin));
+            prefix.push(m);
+        }
+        let final_ts = m.pre_concat(self.tail);
+        singular |= super::space::is_singular_affine(final_ts);
+        let clips = if singular {
+            Vec::new()
+        } else {
+            self.inner_clips
+                .iter()
+                .map(|c| {
+                    let ts = prefix[c.depth - 1].pre_concat(c.tail);
+                    shape::HitClip::from_affine(c.path.clone(), c.even_odd, ts)
+                })
+                .collect()
+        };
+        (final_ts, self.local, clips, singular)
+    }
+
+    /// Sample enclosing reader-played transforms at hit time, compose each layer's
+    /// static `transform` list in CSS order, and map any inner clips with it.
     /// Returns `None` when any sampled transform along the chain is singular.
     pub(super) fn resolve(
         &self,
         hit_presented: impl Fn(ViewId) -> Presented,
     ) -> Option<(Transform, Rect4, Vec<shape::HitClip>)> {
-        let mut m = Transform::identity();
-        let mut prefix = Vec::with_capacity(self.layers.len());
-        for layer in &self.layers {
-            m = m.pre_concat(layer.pre);
-            let mut p = hit_presented(layer.id);
-            p.press_translate = [0.; 4];
-            if p.is_singular() {
-                return None;
-            }
-            m = m.pre_concat(p.transform(layer.basis, layer.origin));
-            prefix.push(m);
-        }
-        let final_ts = m.pre_concat(self.tail);
-        if super::space::is_singular_affine(final_ts) {
-            return None;
-        }
-        let clips = self
-            .inner_clips
-            .iter()
-            .map(|c| {
-                let ts = prefix[c.depth - 1].pre_concat(c.tail);
-                shape::HitClip::from_affine(c.path.clone(), c.even_odd, ts)
-            })
-            .collect();
-        Some((final_ts, self.local, clips))
+        let (ts, local, clips, singular) = self.resolve_with_singularity(hit_presented);
+        (!singular).then_some((ts, local, clips))
     }
 
     pub(super) fn translate(&mut self, dx: f32, dy: f32) {
@@ -208,9 +219,20 @@ impl PlayedWalk {
 }
 
 /// Walk geometry without drawing pixels.
-pub(super) struct Unpainted<const REUSE_ROWS: bool>;
+pub(super) struct Unpainted<const REUSE_ROWS: bool, const LAYERS: bool = false>;
 
-impl<const REUSE_ROWS: bool> Backend for Unpainted<REUSE_ROWS> {
+impl Unpainted<false, false> {
+    pub(super) fn boxed(reuse_rows: bool, layers: bool) -> Box<dyn Backend> {
+        match (reuse_rows, layers) {
+            (true, true) => Box::new(Unpainted::<true, true>),
+            (true, false) => Box::new(Unpainted::<true, false>),
+            (false, true) => Box::new(Unpainted::<false, true>),
+            (false, false) => Box::new(Unpainted::<false, false>),
+        }
+    }
+}
+
+impl<const REUSE_ROWS: bool, const LAYERS: bool> Backend for Unpainted<REUSE_ROWS, LAYERS> {
     crate::paints_nothing!();
     fn name(&self) -> &'static str {
         "none"
@@ -220,6 +242,19 @@ impl<const REUSE_ROWS: bool> Backend for Unpainted<REUSE_ROWS> {
     }
     fn independent_section_rows(&self) -> bool {
         REUSE_ROWS
+    }
+    fn supports_layers(&self) -> bool {
+        LAYERS
+    }
+    fn layer_begin(
+        &mut self,
+        _: u64,
+        _: Transform,
+        _: (f32, f32),
+        _: (f32, f32),
+        _: [f32; 8],
+    ) -> bool {
+        LAYERS
     }
     fn begin(&mut self, _: f32, _: f32, _: f32) {}
     fn fill(&mut self, _: &Shape, _: [u8; 4], _: Transform) {}

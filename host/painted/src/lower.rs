@@ -46,7 +46,7 @@ mod playable;
 mod tests;
 #[path = "lower_timeline.rs"]
 pub(crate) mod timeline;
-use playable::{ancestors, awaited, playable};
+use playable::playable;
 
 /// Set in a layer key ([`spinner_layer`]): Material's indeterminate
 /// indicator a `progress` draws, apart from the node's own layer.
@@ -872,17 +872,39 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    // A transition back to Z can still paint a spatial frame. Check both
-    // ends so a delay or a zero-angle first frame cannot hand off a fade.
+    // A transition or keyframe animation that turns about another axis than z,
+    // or interpolates between opposite z axes (quaternion slerp rather than
+    // scalar angle lerp), cannot be played as a 2D `rotationZ` track.
     fn spatial_rotation(&self, node: u64) -> bool {
         let spatial = |v: Value| v.y != 0.0 || v.z != 0.0;
-        self.engine
+        if self
+            .engine
             .value(node, Property::Rotate)
             .is_some_and(spatial)
             || self
                 .engine
                 .transition_ends(node, Property::Rotate)
                 .is_some_and(|t| spatial(t.from) || spatial(t.to))
+        {
+            return true;
+        }
+        let under = self
+            .engine
+            .target(node, Property::Rotate)
+            .unwrap_or(Value::ZERO);
+        self.engine.animation_plays(node).iter().any(|play| {
+            let a = &play.animation;
+            if !a.keyframes.properties().contains(&Property::Rotate) {
+                return false;
+            }
+            let track = a
+                .keyframes
+                .track(Property::Rotate, under, play.dark, &a.easing);
+            track.iter().any(|(_, _, v)| spatial(*v))
+                || track
+                    .windows(2)
+                    .any(|w| !exact_motion::rotation::planar(w[0].2, w[1].2))
+        })
     }
 
     /// Sample the reader's curve before a hold takes it. The painter and
@@ -1377,39 +1399,10 @@ fn held_time(a: &exact_motion::Animation, t: f64) -> f32 {
 
 /// `a`'s active interval as the reader computes it, from the times as the
 /// `f32`s op 31 carries.
-fn wire_interval(a: &exact_motion::Animation) -> [f64; 2] {
+pub(super) fn wire_interval(a: &exact_motion::Animation) -> [f64; 2] {
     let wire = |v: f64| f64::from(v as f32);
     let active = exact_motion::Animation::active_for(wire(a.duration), wire(a.iterations));
     exact_motion::Animation::interval(wire(a.delay), active)
-}
-
-/// Whether the `f32`s op 31 carries keep `a`'s numbers as the engine has
-/// them. Its delay, duration, iteration count and end are each 0, endless
-/// or a normal `f32`, which a rounding moves by at most 2⁻²⁴ of itself:
-/// past `f32::MAX` one would be endless, and below `f32::MIN_POSITIVE` lose
-/// its precision. Its keyframes' values are within `f32::MAX`, and an
-/// opacity's in `[0, 1]` so subtracting two as `f32`s never overflows to
-/// `±∞` or `NaN` or widens a rounding error past the clamp. And rounded, a
-/// negative delay and an active duration that nearly cancel can empty its
-/// active interval, or open one the engine does not have: the reader would
-/// then show a fill, or nothing, at every offset where the engine shows the
-/// play, or the reverse.
-fn keeps_numbers(a: &exact_motion::Animation) -> bool {
-    let normal = f64::from(f32::MIN_POSITIVE)..=f64::from(f32::MAX);
-    let time = |v: f64| v == 0.0 || v.is_infinite() || normal.contains(&v.abs());
-    let value = |p: Property, v: &exact_motion::Value| match p {
-        Property::Opacity => (0.0..=1.0).contains(&v.x),
-        _ => [v.x, v.y, v.z, v.w]
-            .into_iter()
-            .all(|n| n.abs() <= f64::from(f32::MAX)),
-    };
-    let [before, after] = exact_motion::Animation::interval(a.delay, a.active_duration());
-    let [wire_before, wire_after] = wire_interval(a);
-    [a.delay, a.duration, a.iterations, a.end_time()]
-        .into_iter()
-        .all(time)
-        && (a.keyframes.0.iter().flat_map(|k| &k.values)).all(|(p, v)| value(*p, v))
-        && (before < after) == (wire_before < wire_after)
 }
 
 /// The greatest `f32` below `x`.

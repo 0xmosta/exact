@@ -538,6 +538,11 @@ pub trait Backend {
     /// colour (a `color` or `background-color` transition): it keeps the
     /// drawing.
     fn layer_recolored(&mut self) {}
+    /// Whether this backend lowers animated layers (`layer_begin` accepts
+    /// them), so geometry walks preserve reader-played hit chains.
+    fn supports_layers(&self) -> bool {
+        false
+    }
     /// A node its reader animates (`crate::host::lower`): what follows, to
     /// [`Backend::layer_end`], is its layer `key`, moved and faded about
     /// `pivot` in `ts`'s space. Percentage translations use the width and height

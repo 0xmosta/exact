@@ -351,6 +351,41 @@ impl PaintedBox {
         Some(out)
     }
 
+    /// Resolve enclosing reader-played `LOWER_TRANSFORM` layers onto both
+    /// visual (`rect`, `affine`, `shape_clips`) and hit geometry, matching
+    /// sampled presentation including singular (`scale=0`) collapse.
+    pub(crate) fn resolve_played_box(
+        &self,
+        hit_presented: impl Fn(exact_kernel::ViewId) -> Presented,
+    ) -> Self {
+        let Some(played) = self.hit.as_deref().and_then(|h| h.played.as_ref()) else {
+            return self.clone();
+        };
+        let (ts, local, extra_clips, singular) = played.resolve_with_singularity(hit_presented);
+        let mut out = self.clone();
+        let visual_local = self.affine.map_or(local, |(_, r)| r);
+        out.rect = super::bbox(ts, visual_local);
+        out.affine = Some((ts, visual_local));
+        if singular {
+            out.visible = false;
+            out.pointer_hit = false;
+            out.editing = None;
+        } else {
+            out.shape_clips.extend(extra_clips.iter().cloned());
+        }
+        if let Some(hit) = out.hit.as_deref_mut() {
+            hit.rect = super::bbox(ts, local);
+            hit.affine = Some((ts, local));
+            if singular {
+                hit.clip = Some((0., 0., 0., 0.));
+            } else {
+                hit.shape_clips.extend(extra_clips);
+            }
+            hit.played = None;
+        }
+        out
+    }
+
     pub(crate) fn for_hit(&self) -> Self {
         let mut result = self.clone();
         result.use_hit();

@@ -842,7 +842,11 @@ impl<D: DataSource> Presenter<D> {
         let mut b = Build {
             out: Vec::new(),
             used: BTreeSet::new(),
-            boxes: self.boxes.iter().map(|b| (b.id, b.clone())).collect(),
+            boxes: self
+                .resolved_boxes()
+                .into_iter()
+                .map(|b| (b.id, b))
+                .collect(),
             origin: (frame[0], frame[1]),
             item: (0, 0),
             limits: self.collection_scroll_limits(),

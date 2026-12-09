@@ -379,7 +379,8 @@ impl<D: DataSource> Presenter<D> {
     /// guessing.
     pub fn layout_json(&mut self, node: Option<u32>, include_plan: bool) -> String {
         let clock = self.host.now();
-        let mut boxes: Vec<PaintedBox> = self.boxes().to_vec();
+        self.boxes();
+        let mut boxes: Vec<PaintedBox> = self.resolved_boxes();
         boxes.sort_by_key(|b| b.id);
         let mut s = String::new();
         self.write_layout_header(clock, &mut s);

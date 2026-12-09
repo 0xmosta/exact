@@ -1,4 +1,7 @@
-use super::super::{Host, LOWER_OPACITY, MODE_HELD, MODE_SCROLL, OPACITY};
+use super::super::{
+    Host, LOWER_OPACITY, LOWER_TRANSFORM, MODE_HELD, MODE_SCROLL, OPACITY, ROTATE, SCALE, SCALE_Y,
+    TX, TY,
+};
 use exact_kernel::motion::motion_node;
 use exact_kernel::{MonospaceMeasurer, NodeKey, ViewId};
 use exact_motion::{NamedTimeline, Phase, Property, Value};
@@ -315,8 +318,36 @@ fn consumers_the_reader_cannot_follow_stay_with_the_engine() {
             "a horizontal scroller",
             source("", r#"overflow-x="auto" overflow-y="hidden""#, "", ""),
         ),
-        // Rust hit-tests the box where it is unmoved (`paint/layer.rs`).
-        ("a transform", plain.replace("\"progress 1s", "\"slide 1s")),
+        // Non-planar rotations (off-z axis or opposite z axes) stay sampled.
+        (
+            "a 3D x-axis rotate keyframe",
+            plain.replace(
+                "  from opacity=0.2\n  to opacity=1\n",
+                "  from rotate=\"0deg\"\n  to rotate=\"x 45deg\"\n",
+            ),
+        ),
+        (
+            "opposite z-axis rotate keyframes",
+            plain.replace(
+                "  from opacity=0.2\n  to opacity=1\n",
+                "  from rotate=\"0 0 -1 10deg\"\n  to rotate=\"z 350deg\"\n",
+            ),
+        ),
+        // An ancestor shear or rotation keeps non-commuting turns/scales sampled.
+        (
+            "scroll-bound rotate under shear",
+            source("", "", r#"box transform="skewX(20deg)""#, "").replace(
+                "  from opacity=0.2\n  to opacity=1\n",
+                "  from rotate=\"0deg\"\n  to rotate=\"45deg\"\n",
+            ),
+        ),
+        (
+            "scroll-bound scale under rotation",
+            source("", "", r#"box transform="rotate(30deg)""#, "").replace(
+                "  from opacity=0.2\n  to opacity=1\n",
+                "  from scale=0.5\n  to scale=1\n",
+            ),
+        ),
         // A canvas's surface may place its children, or composite them into
         // its texture (LLP 1014 D2, D5).
         (
@@ -540,6 +571,24 @@ fn a_consumer_whose_value_jumps_stays_with_the_engine() {
                 .replace("  from opacity=0.2\n", "  from opacity=-3e38\n")
                 .replace("  to opacity=1\n", "  to opacity=3e38\n"),
         ),
+        (
+            "a translate that overflows f32 subtraction",
+            plain
+                .replace("  from opacity=0.2\n", "  from translate=\"-3e38px\"\n")
+                .replace("  to opacity=1\n", "  to translate=\"3e38px\"\n"),
+        ),
+        (
+            "a translate that loses sub-thousandth precision in f32",
+            plain
+                .replace("  from opacity=0.2\n", "  from translate=\"0px\"\n")
+                .replace("  to opacity=1\n", "  to translate=\"100000.3px\"\n"),
+        ),
+        (
+            "a subnormal scale that rounds to singular zero in f32",
+            plain
+                .replace("  from opacity=0.2\n", "  from scale=1e-40\n")
+                .replace("  to opacity=1\n", "  to scale=1\n"),
+        ),
         // With backwards fill, a scroll offset before the range multiplies
         // the `f32` rounding error in `end_time` by `|delay| / end_time`.
         (
@@ -717,4 +766,108 @@ fn a_paused_play_holds_where_it_paused_and_follows_no_scroller() {
     let hold = play.hold.unwrap() as f32;
     assert_eq!((words[2], f32::from_bits(words[3])), (MODE_HELD, hold));
     assert_eq!(words[9], 1, "the track's own easing follows `fill`");
+}
+
+#[test]
+fn the_reader_plays_scroll_and_view_timeline_transforms() {
+    let cases = [
+        (
+            "scroll-timeline translate under shear",
+            source("", "", r#"box transform="skewX(20deg)""#, "")
+                .replace("\"progress 1s", "\"slide 1s"),
+            LOWER_TRANSFORM,
+            vec![TX, TY],
+        ),
+        (
+            "scroll-timeline progress scale",
+            source("", "", "", "").replace(
+                "  from opacity=0.2\n  to opacity=1\n",
+                "  from scale=\"0 1\"\n  to scale=\"1 1\"\n",
+            ),
+            LOWER_TRANSFORM,
+            vec![SCALE, SCALE_Y],
+        ),
+        (
+            "scroll-timeline 2D rotate under rotation",
+            source("", "", r#"box transform="rotate(30deg)""#, "").replace(
+                "  from opacity=0.2\n  to opacity=1\n",
+                "  from rotate=\"0deg\"\n  to rotate=\"90deg\"\n",
+            ),
+            LOWER_TRANSFORM,
+            vec![ROTATE],
+        ),
+        (
+            "flat view() entry opacity and translate",
+            format!(
+                r##"keyframes reveal
+  from opacity=0 translate="0px 40px"
+  to opacity=1 translate="0px 0px"
+
+component App
+  state shown = false
+  action show
+    shown = true
+  view
+    box width=200 height=200
+      button testId="show" press=show
+        text "Show"
+      scroll testId="list" width=200 height=160
+        box height=180 flex-shrink=0
+        if shown
+          box testId="bar" width=200 height=80 background-color="#2563eb" animation="reveal 1s linear both" animation-timeline="view()" animation-range="entry 0% entry 100%" flex-shrink=0
+        box height=400 flex-shrink=0
+"##
+            ),
+            LOWER_OPACITY | LOWER_TRANSFORM,
+            vec![OPACITY, TX, TY],
+        ),
+        (
+            "card with child text lowers view() translate",
+            format!(
+                r##"keyframes rise
+  from translate="0px 40px"
+  to translate="0px 0px"
+
+component App
+  state shown = false
+  action show
+    shown = true
+  view
+    box width=200 height=200
+      button testId="show" press=show
+        text "Show"
+      scroll testId="list" width=200 height=160
+        box height=180 flex-shrink=0
+        if shown
+          box testId="bar" width=200 height=80 background-color="#2563eb" animation="rise 1s linear both" animation-timeline="view()" animation-range="entry 0% entry 100%" flex-shrink=0
+            text "Entry card"
+        box height=400 flex-shrink=0
+"##
+            ),
+            LOWER_TRANSFORM,
+            vec![TX, TY],
+        ),
+    ];
+    for (case, src, expected_mask, expected_props) in cases {
+        let (h, bar) = shown(&src);
+        let node = motion_node(bar);
+        let list = view(&h, "list");
+        assert_eq!(h.lowered_mask(bar), expected_mask, "{case}");
+        assert!(!h.engine.node_sampled(node), "{case}");
+        let words = h.layer_tracks(
+            bar,
+            &crate::paint::Presented::IDENTITY,
+            (200., 80.),
+            &[(list, (0.0, 50.0))],
+        );
+        let encoded = tracks(&words);
+        let mut props: Vec<u32> = encoded.iter().map(|t| t.prop).collect();
+        props.sort_unstable();
+        let mut want = expected_props;
+        want.sort_unstable();
+        assert_eq!(props, want, "{case}");
+        for t in &encoded {
+            assert_eq!((t.view, t.axis, t.offset), (list, 0, 50.0), "{case}");
+        }
+    }
 }

@@ -121,7 +121,8 @@ impl<D: DataSource> Presenter<D> {
     /// Observe the presented screen for `scripts/agent-check.mjs`.
     pub(crate) fn agent_check(&mut self, _req: &Value) -> String {
         let _roles = self.host.runner().bind_roles();
-        let boxes = self.boxes().to_vec();
+        self.boxes();
+        let boxes = self.resolved_boxes();
         let limits = self.collection_scroll_limits();
         let (vw, vh) = self.viewport;
         let port: Rect4 = (0.0, 0.0, vw, vh);

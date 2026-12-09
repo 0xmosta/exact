@@ -362,3 +362,243 @@ fn static_shapes_mounting_out_of_view_leave_the_picture_still() {
     assert_ne!(now, epoch, "the scroll mounted rows");
     assert!(painted.still.same_at(&still, now));
 }
+
+/// Lowered scroll-timeline and `view()` transforms move on a `SHIFT` with zero
+/// full repaints, keep rows carrying layers unclipped, hit-test at their live
+/// scrolled visual coordinates (including through `FrameTarget::Geometry`), and
+/// match `EXACT_LOWER=0` for `rect_of`, `check`, `layout` and `access_tree`.
+#[test]
+fn lowered_scroll_and_view_transforms_shift_without_repaint_and_match_sampled_reads() {
+    let source = r##"keyframes progress_bar
+  from scale="0 1"
+  to scale="1 1"
+
+keyframes shift_btn
+  from translate="0px 0px"
+  to translate="100px 0px"
+
+keyframes parallax_hero
+  from translate="0px 0px"
+  to translate="0px 60px"
+
+keyframes card_entry
+  from opacity=0 translate="0px 40px"
+  to opacity=1 translate="0px 0px"
+
+component App
+  state shown = false
+  state hits = 0
+  action show
+    shown = true
+  action hit
+    hits = hits + 1
+  view
+    box timeline-scope="--read" width=200 height=240 position="relative"
+      button testId="show" press=show width=20 height=20 position="absolute" left=180 top=0
+      if shown
+        box testId="bar" position="absolute" left=0 top=0 width=160 height=8 background-color="#2563eb" transform-origin="0 50%" animation="progress_bar 1s linear both" animation-timeline="--read" animation-range="0px 200px"
+        box testId="mover" position="absolute" left=0 top=16 width=40 height=30 background-color="#16a34a" animation="shift_btn 1s linear both" animation-timeline="--read" animation-range="0px 200px" press=hit
+      scroll testId="list" scroll-timeline="--read y" position="absolute" left=0 top=50 width=200 height=190
+        if shown
+          box testId="hero" width=200 height=100 background-color="#dc2626" animation="parallax_hero 1s linear both" animation-timeline="--read" animation-range="0px 200px" flex-shrink=0
+            box testId="inner" press=hit width=50 height=30 background-color="#f59e0b"
+        box height=120 flex-shrink=0
+        if shown
+          box testId="card" width=200 height=60 background-color="#7c3aed" animation="card_entry 1s linear both" animation-timeline="view()" animation-range="entry 0% entry 100%" flex-shrink=0
+        box height=400 flex-shrink=0
+      text testId="hits" `hits: ${hits}`
+"##;
+    let plan = crate::test_plan(source);
+
+    let run = |lowering: bool| {
+        let mut p = boot(&plan);
+        pin_lowering(&mut p, lowering);
+        paint(&mut p);
+        p.tap(named(&p, "show")).unwrap();
+        let mut ops = paint(&mut p);
+        let (list, bar, mover, hero, inner, card) = (
+            named(&p, "list"),
+            named(&p, "bar"),
+            named(&p, "mover"),
+            named(&p, "hero"),
+            named(&p, "inner"),
+            named(&p, "card"),
+        );
+        if lowering {
+            for (name, id, expected) in [
+                ("bar", bar, crate::host::lower::LOWER_TRANSFORM),
+                ("mover", mover, crate::host::lower::LOWER_TRANSFORM),
+                ("hero", hero, crate::host::lower::LOWER_TRANSFORM),
+                (
+                    "card",
+                    card,
+                    crate::host::lower::LOWER_OPACITY | crate::host::lower::LOWER_TRANSFORM,
+                ),
+            ] {
+                let key = p.host().kernel().node(id).unwrap().key;
+                assert_eq!(p.host().lowered_mask(key), expected, "{name}");
+            }
+            let groups = super::super::GROUPS.with(|g| g.borrow().clone());
+            Tracks::default().send(&p, 0, &groups, &mut ops);
+            let tracks = sent(&ops);
+            assert!(
+                tracks.len() >= 4 && tracks.iter().all(|w| w[2] == 2 && w[9] == list),
+                "all four consumers emit mode-2 tracks on list: {tracks:?}"
+            );
+            // Kept rows containing lowered layers set UNCLIPPED so transforms are not clipped by row bounds.
+            let mut at = 0;
+            let mut unclipped_rows = 0;
+            while at < ops.len() {
+                let next = super::super::stream::end(&ops, at).unwrap();
+                if ops[at] == super::super::ROW_BEGIN && ops[at + 2] & super::super::UNCLIPPED != 0
+                {
+                    unclipped_rows += 1;
+                }
+                at = next;
+            }
+            assert!(
+                unclipped_rows >= 2,
+                "expected hero and card rows to be UNCLIPPED, got {unclipped_rows}"
+            );
+        }
+
+        // At scroll=0: progress bar has scaleX=0 (singular width 0).
+        let bar_at_0 = p.rect_of(bar).unwrap();
+        assert_eq!(
+            bar_at_0.2, 0.0,
+            "lowering={lowering}: bar width at scroll 0"
+        );
+
+        let mut painted = Painted::capture(&p).unwrap();
+        p.reader_under(30., 120., 1.);
+        p.reader_scrollers(&painted.groups, 1.).unwrap();
+        assert_eq!(p.reader_scrolled(list, (0., 100.), 0), Some((0., 100.)));
+
+        // Lowered shifts with zero full repaint; sampled requires a repaint.
+        let shifted = painted.shift(&mut p, None, 1., true);
+        assert_eq!(shifted.is_some(), lowering, "lowering={lowering}");
+        // Even before the settle paint, an outside consumer (`mover`) already
+        // hits at its scrolled live offset (+50px) under lowering.
+        if lowering {
+            assert_eq!(
+                p.hit(20., 30.),
+                Some(
+                    p.host()
+                        .kernel()
+                        .node_by_key(p.host().kernel().find_by_test_id("bar")[0])
+                        .unwrap()
+                        .parent
+                        .unwrap()
+                )
+            );
+            assert_eq!(p.hit(70., 30.), Some(mover));
+        }
+        // Settle paint publishes the scrolled display boxes (replaying kept rows).
+        paint(&mut p);
+
+        // At scroll=100 (50% of 0..200):
+        // - bar scaleX = 0.5 -> width = 80
+        // - mover translated +50px -> x ∈ [50..90], y ∈ [16..46]
+        let bar_at_100 = p.rect_of(bar).unwrap();
+        let mover_at_100 = p.rect_of(mover).unwrap();
+        let card_at_100 = p.rect_of(card).unwrap();
+        assert_eq!(
+            bar_at_100.2, 80.0,
+            "lowering={lowering}: bar width at scroll 100"
+        );
+        assert_eq!(
+            p.hit(20., 30.),
+            Some(
+                p.host()
+                    .kernel()
+                    .node_by_key(p.host().kernel().find_by_test_id("bar")[0])
+                    .unwrap()
+                    .parent
+                    .unwrap()
+            ),
+            "lowering={lowering}: untranslated origin misses mover"
+        );
+        assert_eq!(
+            p.hit(70., 30.),
+            Some(mover),
+            "lowering={lowering}: shifted mover hits at (70, 30)"
+        );
+        p.tap(mover).unwrap();
+        let hits_after_mover = p
+            .host()
+            .kernel()
+            .node(named(&p, "hits"))
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text)
+            .unwrap()
+            .to_string();
+        assert_eq!(hits_after_mover, "hits: 1", "lowering={lowering}");
+
+        // Scroll to 20px: hero top = 50 - 20 + 6 (parallax) = 36, inner y ∈ [36..66].
+        p.scroll_to(list, (0., 20.)).unwrap();
+        paint(&mut p);
+        let inner_at_20 = p.rect_of(inner).unwrap();
+        assert_eq!(inner_at_20, (0., 36., 50., 30.), "lowering={lowering}");
+        assert_eq!(
+            p.hit(25., 58.),
+            Some(inner),
+            "lowering={lowering}: inner box inside scroll-parallax hero hits at shifted y=58"
+        );
+        assert_eq!(
+            p.hit(25., 95.),
+            Some(hero),
+            "lowering={lowering}: below shifted inner hits hero"
+        );
+        let check: serde_json::Value =
+            serde_json::from_str(&crate::agent::handle(&mut p, r#"{"op":"check"}"#)).unwrap();
+        let layout: serde_json::Value = serde_json::from_str(&p.layout_json(None, false)).unwrap();
+        let (ax_nodes, ..) = p.access_tree();
+        let ax_mover = ax_nodes
+            .iter()
+            .find(|n| n.view == mover)
+            .map(|n| n.rect)
+            .unwrap();
+        (
+            bar_at_100,
+            mover_at_100,
+            card_at_100,
+            inner_at_20,
+            ax_mover,
+            layout["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == mover)
+                .cloned()
+                .unwrap(),
+            check["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == mover)
+                .cloned(),
+        )
+    };
+
+    let lowered = run(true);
+    let sampled = run(false);
+    assert_eq!(lowered, sampled, "EXACT_LOWER=1 must match EXACT_LOWER=0");
+
+    // Without a deferred display attached, `FrameTarget::Geometry` runs on demand
+    // after `scroll_to` without a full paint and must preserve `PlayedHit`.
+    let mut geo = boot(&plan);
+    pin_lowering(&mut geo, true);
+    geo.frame();
+    geo.tap(named(&geo, "show")).unwrap();
+    geo.frame();
+    let (list, hero, inner) = (
+        named(&geo, "list"),
+        named(&geo, "hero"),
+        named(&geo, "inner"),
+    );
+    geo.scroll_to(list, (0., 20.)).unwrap();
+    assert_eq!(geo.rect_of(inner), Some((0., 36., 50., 30.)));
+    assert_eq!(geo.hit(25., 58.), Some(inner));
+    assert_eq!(geo.hit(25., 95.), Some(hero));
+}
