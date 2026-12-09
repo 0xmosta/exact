@@ -697,7 +697,7 @@ extension NavigationHost {
         let traits = tabController.flatMap { $0.tabBar.window == nil ? nil : $0.tabBar.traitCollection }
             ?? presenter.session?.view?.traitCollection ?? UITraitCollection.current
         let points = FaceSymbol.tabBarPoints(traits)
-        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.title)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
+        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.rasterOriginal)|\(face.title)|\(face.barTitle)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
         var changedItems: [UITabBarItem] = []
         for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
             changedItems.append(nav.tabBarItem)
@@ -731,15 +731,19 @@ extension NavigationHost {
             // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size, one image for both states;
             // a bundled raster the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
-                ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits)) }
-            // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
-            // and the controller (so More's bar shows a plain tab's title when More pushes it).
-            item.title = face.title
-            nav.title = face.title
+                ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) }
             // UIKit's own tab bar draws the `.fill` variant selected or not.
-            let filled = face.base.flatMap(TabFace.filled)
-            item.image = filled ?? image
-            item.selectedImage = filled ?? image
+            let glyph = face.base.flatMap(TabFace.filled) ?? image
+            // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
+            // and the controller (so More's bar shows a plain tab's title when More pushes it). An image-only
+            // tab named by `aria-label` draws no title, which centres its glyph, and the item speaks the name;
+            // one whose glyph did not load draws the name instead.
+            nav.title = face.title
+            let barTitle = face.drawnTitle(glyph: glyph != nil)
+            item.title = barTitle.isEmpty ? nil : barTitle
+            item.accessibilityLabel = face.barTitle.isEmpty && !face.title.isEmpty ? face.title : nil
+            item.image = glyph
+            item.selectedImage = glyph
             item.accessibilityIdentifier = ids[index]
             item.isEnabled = !face.disabled
             #if os(iOS)
@@ -753,7 +757,10 @@ extension NavigationHost {
             // a tab that never authored one is left alone.
             let had = tabItems.indices.contains(index) && !tabItems[index].hasSuffix("|")
             if face.badge != nil || had { item.badgeValue = face.badge }
-            writeBuiltTab(index, item: item, title: face.title, springload: face.springload)
+            writeBuiltTab(index, item: item, title: barTitle,
+                          accessibilityLabel: face.barTitle.isEmpty && !face.title.isEmpty ? face.title : nil,
+                          sidebar: tabController.map(Self.drawsSidebar) ?? false,
+                          springload: face.springload)
         }
         tabItems = signature
         Self.refreshStandaloneBarsInPlace(hiddenStandaloneBars)

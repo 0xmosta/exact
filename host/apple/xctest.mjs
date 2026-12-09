@@ -276,6 +276,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['prevent-focus', 'PREVENT_FOCUS'],
     ['accent-bars', 'ACCENT_BARS'],
     ['accent-tabs', 'ACCENT_TABS'],
+    ['tab-faces', 'TAB_FACES'],
     ['search-tabs', 'SEARCH_TABS'],
     ['beside-routes', 'BESIDE_ROUTES'],
     ['bar-insets', 'BAR_INSETS'],
