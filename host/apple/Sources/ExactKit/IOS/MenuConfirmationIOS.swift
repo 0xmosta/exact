@@ -78,6 +78,10 @@ extension MenuHost {
         @NodeRef var source: NodeView? = nil
         let invoked: Bool
         let anchored: Bool
+        /// True when presented against an explicit source view or bar item; false
+        /// for an unanchored iPad confirmation (which stays arrowless even though
+        /// `sourceView = controller.view` satisfies `UIPopoverPresentationControllerSourceItem`).
+        var hasAnchor = false
         /// Opened by `show-modal`, not as a popover: HTML's popover commands
         /// leave it open, and its dialog `close` closes only this mode
         let modal: Bool
@@ -122,6 +126,25 @@ extension MenuHost {
         func rejectActiveProperties() {
             for entry in actions + [cancel].compactMap({ $0 }) { entry.node?.rejectNativeActiveProperties(on: "UIAlertAction") }
         }
+        /// Reapply `position-area` on an open anchored popover confirmation while
+        /// leaving unanchored confirmations arrowless.
+        func syncAnchor() {
+            #if !os(tvOS)
+            guard style == .popover, hasAnchor, let pop = popover,
+                  let presentation = alert.popoverPresentationController else { return }
+            if let source {
+                let anchor: UIView = source.isNativeButton ? host?.presenter?.controls.controls[source.id] ?? source : source
+                if presentation.sourceView !== anchor { presentation.sourceView = anchor }
+                if presentation.sourceRect != anchor.bounds { presentation.sourceRect = anchor.bounds }
+            }
+            let prevArrows = presentation.permittedArrowDirections
+            let prevOverlap = presentation.canOverlapSourceViewRect
+            MenuHost.place(presentation, PositionArea.of(pop))
+            if presentation.permittedArrowDirections != prevArrows || presentation.canOverlapSourceViewRect != prevOverlap {
+                presentation.containerView?.setNeedsLayout()
+            }
+            #endif
+        }
         func observeDisappearance() {
             let lifetime = ConfirmationLifetime(frame: .zero)
             lifetime.owner = self
@@ -138,6 +161,31 @@ extension MenuHost {
             host?.cancelled(self, closeRequest: true)
         }
     }
+
+    #if !os(tvOS)
+    /// LLP 1021 §5: the sheet's side of its invoker, from its popover's
+    /// `position-area`; `none` restores UIKit's defaults (`.any`, no overlap).
+    /// UIKit places a popover by the arrow directions it permits — `.down` puts
+    /// it above its source, `.up` below, `.left` to its right, `.right` to its
+    /// left — centred on the source where it fits. `center` permits no arrow
+    /// and may overlap the source.
+    static func place(_ presentation: UIPopoverPresentationController, _ area: String) {
+        let arrows: UIPopoverArrowDirection
+        let overlap: Bool
+        if area == "none" {
+            arrows = .any
+            overlap = false
+        } else if area == "center" {
+            arrows = []
+            overlap = true
+        } else {
+            arrows = area.hasPrefix("top") ? .down : area.hasPrefix("right") ? .left : area.hasPrefix("left") ? .right : .up
+            overlap = false
+        }
+        if presentation.permittedArrowDirections != arrows { presentation.permittedArrowDirections = arrows }
+        if presentation.canOverlapSourceViewRect != overlap { presentation.canOverlapSourceViewRect = overlap }
+    }
+    #endif
 
 }
 private final class ConfirmationLifetime: UIView {

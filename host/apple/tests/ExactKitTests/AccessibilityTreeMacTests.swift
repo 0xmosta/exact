@@ -1232,5 +1232,76 @@ final class AccessibilityTreeMacTests: XCTestCase {
         p.apply(wireBatch([["op": "props", "id": 4, "set": ["id": "lbl"]]]))
         XCTAssertEqual(carrier.accessibilityLabel(), "Two")
     }
+
+    func testRemovingRoleAtRuntimeClearsSubroleAndValuesIncludingUnderAccessibilityActions() throws {
+        let p = Presenter()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        window.contentView?.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": [
+                "accessibilityActions": "act",
+                "accessibilityRole": "switch",
+                "accessibilityChecked": "true",
+                "accessibilityLabel": "Notifications",
+            ]],
+            ["op": "create", "id": 3, "kind": "button", "handlers": ["press"], "props": ["id": "act", "accessibilityLabel": "Mute"]],
+            ["op": "create", "id": 4, "kind": "view", "props": [
+                "accessibilityRole": "link",
+                "href": "https://example.com/docs",
+                "accessibilitySelected": "true",
+                "accessibilityLabel": "Docs",
+            ]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2, 4]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 60.0, "h": 30.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 50.0, "w": 200.0, "h": 40.0],
+        ]))
+        let actionBox = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(actionBox.isAccessibilityElement())
+        XCTAssertEqual(actionBox.accessibilityRole(), .checkBox)
+        XCTAssertEqual(actionBox.accessibilitySubrole(), .switch)
+        XCTAssertEqual(actionBox.accessibilityValue() as? Int, 1)
+
+        // Removing role="switch" under accessibilityActions falls back to a group without AXSwitch or value.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["accessibilityRole", "accessibilityChecked"]]]))
+        XCTAssertTrue(actionBox.isAccessibilityElement())
+        XCTAssertEqual(actionBox.accessibilityRole(), .group)
+        XCTAssertNil(actionBox.accessibilitySubrole())
+        XCTAssertNil(actionBox.accessibilityValue())
+
+        // Removing role="slider" under accessibilityActions clears range bounds and value description too.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [
+            "accessibilityRole": "slider",
+            "accessibilityValueNow": "50",
+            "accessibilityValueMin": "0",
+            "accessibilityValueMax": "100",
+            "accessibilityValueText": "half",
+        ], "clear": []]]))
+        XCTAssertEqual(actionBox.accessibilityRole(), .slider)
+        XCTAssertEqual(actionBox.accessibilityValue() as? Int, 50)
+        XCTAssertEqual(actionBox.accessibilityValueDescription(), "half")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["accessibilityRole", "accessibilityValueNow", "accessibilityValueMin", "accessibilityValueMax", "accessibilityValueText"]]]))
+        XCTAssertEqual(actionBox.accessibilityRole(), .group)
+        XCTAssertNil(actionBox.accessibilityValue())
+        XCTAssertNil(actionBox.accessibilityMinValue())
+        XCTAssertNil(actionBox.accessibilityMaxValue())
+        XCTAssertNil(actionBox.accessibilityValueDescription())
+
+        // Removing role="link" on a plain view clears element flag, role, URL and selected state.
+        let linkBox = try XCTUnwrap(p.views[4])
+        XCTAssertTrue(linkBox.isAccessibilityElement())
+        XCTAssertEqual(linkBox.accessibilityRole(), .link)
+        XCTAssertEqual(linkBox.accessibilityURL(), URL(string: "https://example.com/docs"))
+        XCTAssertTrue(linkBox.isAccessibilitySelected())
+        p.apply(wireBatch([["op": "props", "id": 4, "set": [:], "clear": ["accessibilityRole", "href", "accessibilitySelected"]]]))
+        XCTAssertFalse(linkBox.isAccessibilityElement())
+        XCTAssertNil(linkBox.accessibilityURL())
+        XCTAssertFalse(linkBox.isAccessibilitySelected())
+    }
 }
 #endif

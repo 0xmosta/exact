@@ -1089,5 +1089,71 @@ final class FieldTraitsIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "exit", "id": 5]]))
         XCTAssertNil(carrier.accessibilityLabel, "exiting paragraph's inline id clears labelledBy immediately")
     }
+
+    func testRemovingRoleAtRuntimeClearsElementFlagTraitsAndValue() throws {
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": [
+                "accessibilityRole": "link",
+                "accessibilitySelected": "true",
+            ]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Child text"]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+        ]))
+        let box = try XCTUnwrap(p.views[2])
+        let child = try XCTUnwrap(p.views[3])
+        XCTAssertTrue(box.isAccessibilityElement)
+        XCTAssertTrue(box.accessibilityTraits.contains(.link))
+        XCTAssertTrue(box.accessibilityTraits.contains(.selected))
+
+        // Clearing role="link" restores non-element container so children are reachable again.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["accessibilityRole", "accessibilitySelected"]]]))
+        XCTAssertFalse(box.isAccessibilityElement, "plain view must not hide its children after role removal")
+        XCTAssertFalse(box.accessibilityTraits.contains(.link))
+        XCTAssertFalse(box.accessibilityTraits.contains(.button))
+        XCTAssertFalse(box.accessibilityTraits.contains(.selected))
+        XCTAssertTrue(child.isAccessibilityElement)
+
+        // Clearing role="switch" removes button/toggle traits and accessibilityValue.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityRole": "switch", "accessibilityChecked": "true"], "clear": []]]))
+        XCTAssertTrue(box.isAccessibilityElement)
+        XCTAssertTrue(box.accessibilityTraits.contains(.button))
+        XCTAssertTrue(box.accessibilityTraits.contains(.toggleButton))
+        XCTAssertEqual(box.accessibilityValue, "1")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["accessibilityRole", "accessibilityChecked"]]]))
+        XCTAssertFalse(box.isAccessibilityElement)
+        XCTAssertFalse(box.accessibilityTraits.contains(.button))
+        XCTAssertFalse(box.accessibilityTraits.contains(.toggleButton))
+        XCTAssertNil(box.accessibilityValue)
+
+        // Clearing role="slider" removes element flag, adjustable trait and range value.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityRole": "slider", "accessibilityValueNow": "40", "accessibilityValueMin": "0", "accessibilityValueMax": "100"], "clear": []]]))
+        XCTAssertTrue(box.isAccessibilityElement)
+        XCTAssertTrue(box.accessibilityTraits.contains(.adjustable))
+        XCTAssertNotNil(box.accessibilityValue)
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["accessibilityRole", "accessibilityValueNow", "accessibilityValueMin", "accessibilityValueMax"]]]))
+        XCTAssertFalse(box.isAccessibilityElement)
+        XCTAssertFalse(box.accessibilityTraits.contains(.adjustable))
+        XCTAssertNil(box.accessibilityValue)
+
+        // Clearing role="img" removes element flag and image trait.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityRole": "img", "accessibilityLabel": "Chart"], "clear": []]]))
+        XCTAssertTrue(box.isAccessibilityElement)
+        XCTAssertTrue(box.accessibilityTraits.contains(.image))
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["accessibilityRole", "accessibilityLabel"]]]))
+        XCTAssertFalse(box.isAccessibilityElement)
+        XCTAssertFalse(box.accessibilityTraits.contains(.image))
+    }
 }
 #endif

@@ -1313,6 +1313,7 @@ package final class Presenter {
         positionContexts()
         if bar || toolbar.inputsChanged() {
             toolbar.sync()
+            menus.repointWindowed()
         } else {
             #if DEBUG
             toolbar.shadowCheck()

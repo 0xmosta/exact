@@ -470,5 +470,154 @@ final class PopoverNativeMacTests: XCTestCase {
         XCTAssertEqual(native.popover.contentSize.height, opened + 12, "the margin's 12 points are content now")
         XCTAssertEqual(window.frame.maxY, top + 12, accuracy: 1, "and it points at its invoker with no gap")
     }
+
+    /// Changing `position-area` while an `NSPopover` is open — directly or via a
+    /// resolved logical area update — re-anchors the visible popover to the new
+    /// edge without toggling it closed or losing focus.
+    func testPositionAreaChangedWhileOpenReanchorsNativePopoverWithoutClosingOrLosingFocus() throws {
+        let f = try SheetFixture(page: """
+        component Proof
+          state area = "bottom"
+          action toTop
+            area = "top"
+          action toLeft
+            area = "left"
+          action toRight
+            area = "right"
+          action toBottom
+            area = "bottom"
+          view
+            column testId="page" width="100%" height="100%" justify-content="center" align-items="center"
+              button testId="open" popovertarget="pop" width=80 height=32 appearance="none"
+                text "Open"
+              row gap=4 margin-top=12
+                button testId="top" press=toTop
+                  text "Top"
+                button testId="left" press=toLeft
+                  text "Left"
+                button testId="right" press=toRight
+                  text "Right"
+                button testId="bottom" press=toBottom
+                  text "Bottom"
+              column id="pop" testId="pop" popover="manual" position-area=area width=120 height=60 margin=0 padding=4
+                input testId="field" value="draft text" width=100 height=24
+        """, size: CGSize(width: 520, height: 520))
+        fixture = f
+        f.window.setFrameOrigin(NSPoint(x: 240, y: 160))
+        f.window.makeKeyAndOrderFront(nil)
+        f.settle()
+        let p = f.presenter, pop = try f.node("pop"), invoker = try f.node("open")
+        try f.press("open")
+        let entry = try XCTUnwrap(p.menus.entries.first { $0.popover === pop })
+        let native = try XCTUnwrap(entry.native)
+        let field = try XCTUnwrap(try f.node("field").field)
+        XCTAssertTrue(try XCTUnwrap(native.window).makeFirstResponder(field))
+        let selection = NSRange(location: 2, length: 4)
+        try XCTUnwrap(field.currentEditor() as? NSTextView).setSelectedRange(selection)
+        var toggles: [String] = []
+        pop.handlers.insert("toggle")
+        p.onClipboard = { _, kind, payload in if kind == 50 { toggles.append(payload) } }
+
+        let anchorBox = onScreen(invoker)
+        XCTAssertLessThanOrEqual(onScreen(native.content).maxY, anchorBox.minY + 1, "starts below invoker for bottom")
+
+        try f.press("top")
+        f.settle()
+        XCTAssertTrue(p.menus.isOpen(pop) && entry.native === native && native.popover.isShown)
+        XCTAssertGreaterThanOrEqual(onScreen(native.content).minY, anchorBox.maxY - 1, "moves above invoker for top")
+        XCTAssertEqual(try XCTUnwrap(field.currentEditor() as? NSTextView).selectedRange(), selection)
+
+        try f.press("left")
+        f.settle()
+        XCTAssertTrue(native.popover.isShown)
+        XCTAssertLessThanOrEqual(onScreen(native.content).maxX, anchorBox.minX + 1, "moves left of invoker for left")
+
+        try f.press("right")
+        f.settle()
+        XCTAssertTrue(native.popover.isShown)
+        XCTAssertGreaterThanOrEqual(onScreen(native.content).minX, anchorBox.maxX - 1, "moves right of invoker for right")
+
+        // Logical area direction flip: kernel emits newly resolved physical position_area ("left" -> "right" -> "left").
+        p.apply(wireBatch([
+            ["op": "style", "id": Int(pop.id), "style": ["position_area": "left", "position_area_authored": "inline-start"]],
+            ["op": "language", "lang": "en", "dir": "ltr"],
+        ]))
+        f.settle()
+        XCTAssertLessThanOrEqual(onScreen(native.content).maxX, anchorBox.minX + 1, "inline-start in LTR sits left")
+
+        p.apply(wireBatch([
+            ["op": "style", "id": Int(pop.id), "style": ["position_area": "right", "position_area_authored": "inline-start"]],
+            ["op": "language", "lang": "ar", "dir": "rtl"],
+        ]))
+        f.settle()
+        XCTAssertGreaterThanOrEqual(onScreen(native.content).minX, anchorBox.maxX - 1, "inline-start in RTL flips right")
+        XCTAssertTrue(toggles.isEmpty, "re-anchoring emits no close/open toggle")
+        XCTAssertEqual(try XCTUnwrap(field.currentEditor() as? NSTextView).selectedRange(), selection)
+
+        // Adding a margin gap after opening with zero margin switches anchor view to contentView so AppKit applies the gap.
+        let beforeGap = onScreen(native.content).minX
+        p.apply(wireBatch([["op": "style", "id": Int(pop.id), "style": ["position_area": "right", "margin_left": 14.0]]]))
+        f.settle()
+        XCTAssertEqual(onScreen(native.content).minX, beforeGap + 14, accuracy: 2, "adding a facing margin while open moves the popover outward")
+        XCTAssertTrue(native.positioning?.view === f.window.contentView)
+        native.popover.animates = false
+    }
+
+    /// A toolbar-anchored popover switches between `show(relativeTo: item)` and
+    /// view/edge anchoring when `position-area` is added or cleared while open.
+    func testToolbarPopoverReanchorsWhenPositionAreaIsAddedAndClearedWhileOpen() throws {
+        _ = NSApplication.shared
+        let p = Presenter()
+        let window = NSWindow(contentRect: NSRect(x: 240, y: 200, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+        window.contentView = p.viewport
+        window.orderFrontRegardless()
+        defer { p.reset(); window.close() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "back", "navigationKey": "a"]],
+            ["op": "create", "id": 20, "kind": "view", "props": ["navigationKey": "a"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 11, "kind": "text", "props": ["text": "Library", "accessibilityRole": "heading", "accessibilityHeadingLevel": "1"]],
+            ["op": "create", "id": 2, "kind": "button", "handlers": ["press"], "props": ["popovertarget": "bar-pop", "accessibilityLabel": "Filter"]],
+            ["op": "create", "id": 3, "kind": "image", "props": ["symbolName": "line.3.horizontal.decrease"]],
+            ["op": "create", "id": 15, "kind": "view", "props": [:]],
+            ["op": "create", "id": 4, "kind": "view", "props": ["id": "bar-pop", "popover": "manual"]],
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Options"]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 10, "ids": [11, 2]],
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "children", "id": 20, "ids": [10, 15, 4]],
+            ["op": "children", "id": 1, "ids": [20]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 480.0, "h": 320.0],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 480.0, "h": 320.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 480.0, "h": 44.0],
+            ["op": "frame", "id": 11, "x": 16.0, "y": 10.0, "w": 80.0, "h": 24.0],
+            ["op": "frame", "id": 2, "x": 200.0, "y": 6.0, "w": 80.0, "h": 32.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 20.0, "h": 20.0],
+            ["op": "frame", "id": 15, "x": 0.0, "y": 44.0, "w": 480.0, "h": 276.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 160.0, "h": 60.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 140.0, "h": 24.0],
+        ]))
+        XCTAssertTrue(p.toolbar.attach(to: window))
+        window.layoutIfNeeded()
+        let source = try XCTUnwrap(p.views[2]), pop = try XCTUnwrap(p.views[4])
+        XCTAssertNotNil(p.toolbar.items[source.id])
+        p.menus.show(pop, from: source)
+        let native = try XCTUnwrap(p.menus.windowed.first)
+        XCTAssertTrue(native.popover.isShown)
+        XCTAssertNil(native.positioning, "unplaced toolbar popover anchors to its NSToolbarItem")
+
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["position_area": "left"]]]))
+        XCTAssertTrue(native.popover.isShown)
+        XCTAssertNotNil(native.positioning, "adding position-area switches off the toolbar-item anchor")
+        XCTAssertEqual(native.edge, .minX)
+
+        p.apply(wireBatch([["op": "style", "id": 4, "style": [:]]]))
+        XCTAssertTrue(native.popover.isShown)
+        XCTAssertNil(native.positioning, "clearing position-area returns to the toolbar-item anchor")
+        native.popover.animates = false
+    }
 }
 #endif

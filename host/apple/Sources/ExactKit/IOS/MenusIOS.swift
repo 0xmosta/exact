@@ -210,7 +210,7 @@ package final class MenuHost {
         discardPendingConfirmations { !live($0.popover) || !$0.matches($0.popover) }
         if let owner = confirmation, !owner.fields.isEmpty { followPrompt(owner) }
         if let owner = confirmation {
-            if valid(owner) { owner.rejectActiveProperties() }
+            if valid(owner) { owner.rejectActiveProperties(); owner.syncAnchor() }
             else { resetConfirmation(preservingPending: true) }
         }
         sheets.sync(); endLeftBarMenu()
@@ -1421,14 +1421,17 @@ package final class MenuHost {
         if style == .popover {
             guard let presentation = owner.alert.popoverPresentationController else { return false }
             presentation.delegate = owner
-            if let source { anchor(presentation, at: source, area: PositionArea.of(pop)) }
-            else if let item = anchorItem as? UIPopoverPresentationControllerSourceItem {
+            if let source {
+                owner.hasAnchor = true
+                anchor(presentation, at: source, area: PositionArea.of(pop))
+            } else if let item = anchorItem as? UIPopoverPresentationControllerSourceItem {
                 // Placed as at an invoker (`anchor`), at the item UIKit names
+                owner.hasAnchor = true
                 presentation.sourceItem = item
                 Self.place(presentation, PositionArea.of(pop))
-            }
-            else {
+            } else {
                 // No invoker: arrowless, over the middle of its screen.
+                owner.hasAnchor = false
                 presentation.sourceView = controller.view
                 presentation.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 0, height: 0)
                 presentation.permittedArrowDirections = []
@@ -1458,28 +1461,6 @@ package final class MenuHost {
         Self.place(presentation, area)
     }
     #endif
-
-    #if !os(tvOS)
-    /// LLP 1021 §5: the sheet's side of its invoker, from its popover's
-    /// `position-area`; `none` keeps UIKit's defaults. UIKit places a popover
-    /// by the arrow directions it permits — `.down` puts it above its source,
-    /// `.up` below, `.left` to its right (`right span-bottom`), `.right` to
-    /// its left (`left`) — centred on
-    /// the source where it fits. `center` (the invoker's own cell) permits
-    /// no arrow and may cover it: UIKit centres it across the invoker and
-    /// picks its vertical position.
-    static func place(_ presentation: UIPopoverPresentationController, _ area: String) {
-        guard area != "none" else { return }
-        if area == "center" {
-            presentation.permittedArrowDirections = []
-            presentation.canOverlapSourceViewRect = true
-        } else {
-            presentation.permittedArrowDirections = area.hasPrefix("top") ? .down : area.hasPrefix("right") ? .left : area.hasPrefix("left") ? .right : .up
-            presentation.canOverlapSourceViewRect = false
-        }
-    }
-    #endif
-
 
 }
 #endif
