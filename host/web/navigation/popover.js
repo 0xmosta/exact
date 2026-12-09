@@ -1,9 +1,27 @@
 import { pop, liveById, root } from "./routes.js";
 import { live } from "./lists.js";
 import { syncDocumentScrollLock } from "./scroll.js";
-import { drop, own } from "./inputs.js";
+import { drop, inlineStyle, own } from "./inputs.js";
 import { knowsPopoverOpen, openPopover } from "./facts.js";
-import { closingDialogs, clearDialogExit, leaveDialog } from "./dismissal.js";
+import { closingDialogs, clearDialogExit, dismissing, leaveDialog, leavePopover, reopenPopover } from "./dismissal.js";
+// The point a context menu asks its popover to open at (`contextAt`), until that opening places it (`placeOpening`).
+const contextPoints = new WeakMap();
+function placeAtPoint(p, [x, y]) {
+  // Owned, so the wasm host's `style` op, which replaces the inline style, keeps the point.
+  own(p, "--exact-context-x", `${x}px`);
+  own(p, "--exact-context-y", `${y}px`);
+  p.setAttribute("data-exact-context-point", "");
+  p.toggleAttribute("data-exact-popover-lower", y > innerHeight / 2);
+  p.exactAt ??= (p.addEventListener("toggle", (t) => {
+    if (t.newState === "closed") {
+      for (const axis of "xy") {
+        drop(p, `--exact-context-${axis}`);
+      }
+      p.removeAttribute("data-exact-context-point");
+      p.removeAttribute("data-exact-popover-lower");
+    }
+  }), true);
+}
 /** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither), and `data-exact-context-point` with it, which that sheet finds the popover by: a selector on `style` text is matched again at every inline style change. A menu key has no point, and its menu opens at its row. */
 export function contextAt(e, find) {
   const open = () => {
@@ -12,24 +30,18 @@ export function contextAt(e, find) {
       return;
     }
     if (e.clientX || e.clientY) {
-      // Owned, so the wasm host's `style` op, which replaces the inline style, keeps the point.
-      own(p, "--exact-context-x", `${e.clientX}px`);
-      own(p, "--exact-context-y", `${e.clientY}px`);
-      p.setAttribute("data-exact-context-point", "");
-      p.toggleAttribute("data-exact-popover-lower", e.clientY > innerHeight / 2);
-      p.exactAt ??= (p.addEventListener("toggle", (t) => {
-        if (t.newState === "closed") {
-          for (const axis of "xy") {
-            drop(p, `--exact-context-${axis}`);
-          }
-          p.removeAttribute("data-exact-context-point");
-          p.removeAttribute("data-exact-popover-lower");
-        }
-      }), true);
+      contextPoints.set(p, [e.clientX, e.clientY]);
     }
     try {
       p.showPopover({ source });
     } catch {}
+    // One already open had no opening to place it, and moves to the point now; one whose opening was refused stays
+    // where it was.
+    const point = contextPoints.get(p);
+    contextPoints.delete(p);
+    if (point && openPopover(p)) {
+      placeAtPoint(p, point);
+    }
   }, ends = [
     "pointerup",
     "pointercancel",
@@ -236,23 +248,24 @@ function insetAt(p, open) {
     warnAnchorInsets();
     return;
   }
-  if (!open && p.style.getPropertyValue("--exact-context-x")) return;
+  const style = inlineStyle(p);
+  if (!open && style.getPropertyValue("--exact-context-x")) return;
   const set = (axis, v) => {
-    if (p.style.getPropertyValue(`--exact-inset-${axis}`) !== v) {
-      v ? p.style.setProperty(`--exact-inset-${axis}`, v) : p.style.removeProperty(`--exact-inset-${axis}`);
+    if (style.getPropertyValue(`--exact-inset-${axis}`) !== v) {
+      v ? style.setProperty(`--exact-inset-${axis}`, v) : style.removeProperty(`--exact-inset-${axis}`);
     }
     if (axis === "x") Element.prototype.toggleAttribute.call(p, "data-exact-inset-point", !!v);
-  }, has = (v) => !!v && v !== "auto", area = p.style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
+  }, has = (v) => !!v && v !== "auto", area = style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
   /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so there a side counts when its own style writes it or `data-exact-inset` names it, which the build writes for the sides Contract gave an inset (a class holds them on the JS target) */
   const computed = getComputedStyle(p), rtl = computed.direction === "rtl";
   const logical = (side) => side === "left" ? (rtl ? ["insetInlineEnd", "inset-inline-end"] : ["insetInlineStart", "inset-inline-start"])
     : side === "right" ? (rtl ? ["insetInlineStart", "inset-inline-start"] : ["insetInlineEnd", "inset-inline-end"]) : null;
-  const own = (side) => p.style[side] || (logical(side) ? p.style[logical(side)[0]] : "");
+  const own = (side) => style[side] || (logical(side) ? style[logical(side)[0]] : "");
   if (open) {
     if (!p.exactInsetOn && !p.exactInsetAuthor) {
       return;
     }
-    const left = own("left"), top = p.style.top, right = own("right"), bottom = p.style.bottom;
+    const left = own("left"), top = style.top, right = own("right"), bottom = style.bottom;
     const edge = !hasArea && (has(right) || has(bottom) || (p.exactInsetAuthor && !p.exactInsetInline));
     const on = !edge && !hasArea && (has(left) || has(top));
     set("x", on ? left || "auto" : "");
@@ -265,9 +278,9 @@ function insetAt(p, open) {
   const { left, top, right, bottom } = computed.position !== "static" && Element.prototype.checkVisibility.call(p)
     ? { left: written("left"), top: written("top"), right: written("right"), bottom: written("bottom") } : computed;
   const uaZero = left === "0px" && top === "0px" && right === "0px" && bottom === "0px"
-    && !has(own("left")) && !has(p.style.top) && !has(own("right")) && !has(p.style.bottom);
+    && !has(own("left")) && !has(style.top) && !has(own("right")) && !has(style.bottom);
   p.exactInsetAuthor = !uaZero && (right !== "auto" || bottom !== "auto") && !hasArea;
-  p.exactInsetInline = has(own("right")) || has(p.style.bottom);
+  p.exactInsetInline = has(own("right")) || has(style.bottom);
   p.exactInsetOn = !uaZero && !p.exactInsetAuthor && !(left === "auto" && top === "auto") && !hasArea;
   set("x", p.exactInsetOn ? left : "");
   set("y", p.exactInsetOn ? top : "");
@@ -292,12 +305,38 @@ function insetAt(p, open) {
 }
 const popoverSources = new WeakMap();
 /** What opened popover `pop` last (its `beforetoggle`'s source): a menu's invoker, for menu-rows.js. */ export const popoverSource = (pop) => popoverSources.get(pop) ?? null;
-/** Keeps each popover's source as it opens, marks a chooser and places a popover opened at a point. The wasm host's
- * glue.js calls it, and a JS target page whose plan has a dialog, a menu or a popover, or which has a page module
- * (host/web-js/build.mjs): another page has no popover in its root, and its bundle drops this (LLP 1047.002 D1). Once
- * per page: a second call adds nothing. */
+// As popover `pop` opens from `source`: an exit it still plays ends, and it is placed (`placePopovers`).
+function placeOpening(pop, source) {
+  reopenPopover(pop);
+  const point = contextPoints.get(pop);
+  if (point) {
+    contextPoints.delete(pop);
+    placeAtPoint(pop, point);
+  }
+  popoverSources.set(pop, source);
+  Element.prototype.toggleAttribute.call(pop, "data-exact-chooser", !!(source && Element.prototype.checkVisibility.call(source)) && Element.prototype.getAttribute.call(pop, "role") === "alertdialog" && !Element.prototype.querySelector.call(pop, ":scope > [data-exact-text], input"));
+  if (!inlineStyle(pop).getPropertyValue("--exact-context-x")) {
+    const anchorY = source ? Element.prototype.getBoundingClientRect.call(source).bottom : 0;
+    Element.prototype.toggleAttribute.call(pop, "data-exact-popover-lower", anchorY > innerHeight / 2);
+  }
+  insetAt(pop);
+}
+// The opening of each popover still playing its exit, until it is certain.
+const leavingOpenings = new WeakMap();
+// The last of a leaving popover's `beforetoggle` listeners as it opens, so that it places it once none refused it.
+function placeWhenCertain(e) {
+  const pop = e.currentTarget, opening = leavingOpenings.get(pop);
+  if (opening?.event !== e) return;
+  leavingOpenings.delete(pop);
+  if (!e.defaultPrevented) placeOpening(pop, opening.source);
+}
+/** Keeps each popover's source as it opens, marks a chooser, places a popover opened at a point and plays a dismissed
+ * popover's exit (dismissal.js), where `say` journals a browser that cannot. The wasm host's glue.js calls it, and a JS
+ * target page whose plan has a dialog, a menu or a popover, or which has a page module (host/web-js/build.mjs): another
+ * page has no popover in its root, and its bundle drops this (LLP 1047.002 D1). Once per page: a second call adds
+ * nothing. */
 let placing = false;
-export function placePopovers() {
+export function placePopovers(say = () => {}) {
   if (placing) return;
   placing = true;
   globalThis.document?.addEventListener?.("beforetoggle", (e) => {
@@ -318,17 +357,35 @@ export function placePopovers() {
       }
     }
     if (Element.prototype.hasAttribute.call(e.target, "popover") && e.newState === "open") {
-      popoverSources.set(e.target, e.source ?? null);
-      Element.prototype.toggleAttribute.call(e.target, "data-exact-chooser", !!(e.source && Element.prototype.checkVisibility.call(e.source)) && Element.prototype.getAttribute.call(e.target, "role") === "alertdialog" && !Element.prototype.querySelector.call(e.target, ":scope > [data-exact-text], input"));
-      if (!e.target.style.getPropertyValue("--exact-context-x")) {
-        const anchorY = e.source ? Element.prototype.getBoundingClientRect.call(e.source).bottom : 0;
-        Element.prototype.toggleAttribute.call(e.target, "data-exact-popover-lower", anchorY > innerHeight / 2);
+      const pop = e.target, source = e.source ?? null;
+      if (!dismissing(pop)) {
+        placeOpening(pop, source);
+      } else {
+        // Still playing its exit, it plays on until its opening is certain: its own listeners, which come before
+        // `placeWhenCertain`, may refuse it. One that stops the event skips that too: the browser then opens it still
+        // playing, and live, as the sheet holds it inert only while closed, and its `toggle` places it.
+        leavingOpenings.set(pop, { event: e, source });
+        EventTarget.prototype.removeEventListener.call(pop, "beforetoggle", placeWhenCertain);
+        EventTarget.prototype.addEventListener.call(pop, "beforetoggle", placeWhenCertain);
       }
-      insetAt(e.target);
     } else if (Element.prototype.hasAttribute.call(e.target, "popover") && e.newState === "closed") {
+      leavingOpenings.delete(e.target);
+      if (dismissing(e.target) && openPopover(e.target)) reopenPopover(e.target);
+      leavePopover(e.target, say);
       Element.prototype.removeAttribute.call(e.target, "data-exact-popover-lower");
     }
     // a chooser (LLP 1021) its invoker opened, the invoker still shown: neutral.css draws it there, as a menu
+  }, true);
+  // A leaving popover opened with its `beforetoggle` stopped (before `placeWhenCertain`, or in window capture before
+  // document capture) is placed as its `toggle` comes, ahead of the window's other listeners (menu-rows.js is
+  // installed after this), which then find it live and placed.
+  globalThis.addEventListener?.("toggle", (e) => {
+    const pop = e.target;
+    if (!(pop instanceof Element) || !Element.prototype.hasAttribute.call(pop, "popover")) return;
+    const opening = leavingOpenings.get(pop);
+    leavingOpenings.delete(pop);
+    if (!openPopover(pop)) return;
+    if (dismissing(pop)) placeOpening(pop, opening?.source ?? e.source ?? null);
   }, true);
   watchCancelRoot(globalThis.document);
 }

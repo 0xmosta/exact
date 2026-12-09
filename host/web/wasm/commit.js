@@ -1,6 +1,6 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
-import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
+import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, dismissalLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
 import { attach, declare, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
@@ -106,7 +106,7 @@ function apply(batch) {
     const wrapper = virtualRowFor(el);
     if (wrapper) (virtualRows ??= new Set()).add(wrapper);
   };
-  // Retire before teardown blur. Keep removed descendants attached to their removed parent for the outgoing focusout; presence reads leaving boxes before any op (LLP 1063).
+  // Retire before teardown blur; keep removed descendants attached for outgoing focusout. Presence reads leaving boxes before any op (LLP 1063), and `dismissalLeaves` marks a leaving popover early so parent `children` skips it.
   for (const op of batch.ops ?? []) {
     if (op.op === "hold") {
       declarations ??= new Map();
@@ -117,6 +117,7 @@ function apply(batch) {
       const el = views.get(op.id);
       if (el) {
         retiredViews.add(el);
+        dismissalLeaves(el);
         if (el.exactDrags || el.exactEarlyDrags || el.exactDrop) {
           el.exactRetired = true;
           if (globalThis.exact.documents?.retireDrags) globalThis.exact.documents.retireDrags(el);
@@ -662,7 +663,7 @@ function apply(batch) {
             forgetList(el);
             followScroll(el, false);
             messageFrames.delete(el);
-            if (!presence.live?.keeps(el) && !retiredViews.has(el.parentElement) && !sheetLeaves(el)) {
+            if (!dismissalLeaves(el) && !presence.live?.keeps(el) && !retiredViews.has(el.parentElement) && !sheetLeaves(el)) {
               el.remove();
             }
           }

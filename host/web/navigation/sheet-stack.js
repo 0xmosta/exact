@@ -359,7 +359,7 @@ export function inspectorColumn(routes, selected, presented, over, splitDetail) 
 
 const leavingSheets = new Set();
 export function slideAway(el) {
-  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector(knowsPopoverOpen() ? "audio, video, dialog[open], :popover-open" : "audio, video, dialog[open]") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector(knowsPopoverOpen() ? "audio, video, dialog[open], :popover-open, [popover][data-exact-dismissing]" : "audio, video, dialog[open]") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return false;
   }
   if (el.parentElement?.hasAttribute("data-exact-list-item")) {

@@ -1,4 +1,4 @@
-import { withOpenPopovers } from "./facts.js";
+import { openPopover, withOpenPopovers } from "./facts.js";
 const opening = [];
 // an open dialog's or popover's `exactOpened` is when it opened, so the greatest is on top (input-glue.js's menu)
 let order = 0, stamping = false;
@@ -46,7 +46,8 @@ export function modalLayers() {
   return openLayers().layers;
 }
 let parentElGet;
-// The nearest inert ancestor (a modal dialog ends the search: its subtree is live).
+// The nearest inert ancestor (a modal dialog ends the search: its subtree is live). A popover closed and still shown for
+// its exit (dismissal.js) is one, as the sheet's `interactivity: inert` makes it; opened again, it is live at once.
 export function inertAncestor(el) {
   const has = (n, a) => globalThis.Element?.prototype?.hasAttribute && n instanceof Element ? Element.prototype.hasAttribute.call(n, a) : n.hasAttribute(a);
   const next = (n) => {
@@ -57,7 +58,7 @@ export function inertAncestor(el) {
     return n.parentElement;
   };
   for (let node = el; node; node = next(node)) {
-    if (has(node, "inert")) {
+    if (has(node, "inert") || (has(node, "data-exact-dismissing") && has(node, "popover") && node.localName !== "dialog" && !openPopover(node))) {
       return node;
     }
     if (node.localName === "dialog" && (globalThis.Element?.prototype?.matches && node instanceof Element

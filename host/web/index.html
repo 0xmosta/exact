@@ -41,9 +41,9 @@
      running explicit `animation-timeline: none` is likewise cancelled while an authored `paused` one holds at time zero.
      Named timelines resolving to an inactive scope set `data-exact-timeline-inactive` without taking WAAPI play-state
      ownership. Leaving elements and closing dialogs are excluded so `-exact-exit-animation` still plays. */
-  [data-exact-timeline-inactive]:not([data-exiting], [data-exact-dismissing]) { animation-name: none !important; }
-  @supports not (animation-timeline: scroll()) { [style*="--exact-css-timeline"]:not([data-exiting], [data-exact-dismissing]) { animation-name: none !important; animation-play-state: paused !important; } }
-  @supports not (animation-timeline: none) { [style*="--exact-animation-timeline:none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dismissing]), [style*="--exact-animation-timeline: none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dismissing]) { animation-name: none !important; } [style*="--exact-animation-timeline:none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dismissing]), [style*="--exact-animation-timeline: none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dismissing]) { animation-play-state: paused !important; } }
+  [data-exact-timeline-inactive]:not([data-exiting], [data-exact-dismissing="play"]) { animation-name: none !important; }
+  @supports not (animation-timeline: scroll()) { [style*="--exact-css-timeline"]:not([data-exiting], [data-exact-dismissing="play"]) { animation-name: none !important; animation-play-state: paused !important; } }
+  @supports not (animation-timeline: none) { [style*="--exact-animation-timeline:none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dismissing="play"]), [style*="--exact-animation-timeline: none"]:not([style*="--exact-animation-play-state"], [data-exiting], [data-exact-dismissing="play"]) { animation-name: none !important; } [style*="--exact-animation-timeline:none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dismissing="play"]), [style*="--exact-animation-timeline: none"][style*="--exact-animation-play-state"][style*="running"]:not([data-exiting], [data-exact-dismissing="play"]) { animation-play-state: paused !important; } }
   @media (min-resolution: 1.5dppx) { :root { --exact-hairline: calc(1px / 1.5); } }
   @media (min-resolution: 2dppx) { :root { --exact-hairline: .5px; } }
   @media (min-resolution: 2.5dppx) { :root { --exact-hairline: .4px; } }
@@ -411,6 +411,8 @@
   /* A popover's `position: relative` that only lowering implied is written through this property (element_semantic.rs
      `popover_position`). Open, the popover is the browser's `fixed`, as one with no position is. */
   @property --exact-popover-position { syntax: "*"; inherits: false; }
+  /* `-exact-exit-animation` belongs to the declaring node (never inherited), so cascaded `@media` exits read cleanly. */
+  @property --exact-exit-animation { syntax: "*"; inherits: false; }
   #exact-root [popover]:popover-open { --exact-popover-position: fixed; }
   #exact-root [popover][data-exact-anchor-inset] { position-anchor: auto; position-visibility: always; inset: auto; margin: 0; width: auto; height: auto; }
   /* Open anchor-inset popovers stay viewport-fixed over control resets and `-exact-hit-slop`. */
@@ -419,6 +421,23 @@
   #exact-root dialog[data-exact-dismissing]:not([data-exiting]) { animation: none !important; }
   @media (prefers-reduced-motion: no-preference) {
     #exact-root dialog[data-exact-dismissing="play"]:not([data-exiting]) { animation: var(--exact-exit-animation) !important; animation-timeline: auto !important; }
+  }
+  /* LLP 1063 D11: a popover closed with an exit (navigation/dismissal.js) stays shown, inert, until the exit ends, held
+     in the top layer by a discrete `display` and `overlay` transition as long as the exit: only a transition can keep a
+     closed element there (CSS Position 4, `overlay`). It stands where it stood as it closed, at the size it had,
+     whatever placed or sized it: measured with its transforms set aside, and its transitions, which would hold them.
+     Keyframes animate neither its place nor its size, so pinning them refuses no exit. It plays what it played then,
+     its exit appended (LLP 1063 D5), whatever its style says meanwhile. Opened again before popover.js ends its exit,
+     it is live at once; "restart" then resolves it with no box once, so that what it plays starts again. */
+  #exact-root#exact-root#exact-root [popover]:not(dialog):is([data-exact-dismissing="measure"], [data-exact-dismissing="measure-tl"], [data-exact-dismissing="measure-br"]) { transform: none !important; translate: none !important; scale: none !important; rotate: none !important; --exact-scale: 1 !important; --exact-scale-y: 1 !important; --exact-press-factor: 1 !important; transition: none !important; }
+  #exact-root#exact-root#exact-root [popover]:not(dialog):is([data-exact-dismissing="measure-tl"], [data-exact-dismissing="measure-br"]) { box-sizing: content-box !important; border: 0 !important; aspect-ratio: auto !important; position-area: var(--exact-dismissal-area) !important; position-try-fallbacks: none !important; width: var(--exact-dismissal-width) !important; height: var(--exact-dismissal-height) !important; min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important; }
+  #exact-root#exact-root#exact-root [popover]:not(dialog)[data-exact-dismissing="measure-tl"] { padding-right: 0 !important; padding-bottom: 0 !important; }
+  #exact-root#exact-root#exact-root [popover]:not(dialog)[data-exact-dismissing="measure-br"] { padding-top: 0 !important; padding-left: 0 !important; }
+  #exact-root [popover]:not(dialog):is([data-exact-dismissing="play"], [data-exact-dismissing="hold"]) { position: fixed !important; inset: var(--exact-dismissal-inset) !important; margin: 0 !important; position-area: none !important; position-try-fallbacks: none !important; position-visibility: always !important; box-sizing: border-box !important; width: var(--exact-dismissal-width) !important; height: var(--exact-dismissal-height) !important; min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important; padding: var(--exact-dismissal-padding) !important; transition: display var(--exact-dismissal-duration) allow-discrete, overlay var(--exact-dismissal-duration) allow-discrete !important; }
+  #exact-root [popover]:not(dialog, :popover-open):is([data-exact-dismissing="play"], [data-exact-dismissing="hold"]) { interactivity: inert; }
+  #exact-root [popover]:not(dialog)[data-exact-dismissing="restart"] { display: none !important; }
+  @media (prefers-reduced-motion: no-preference) {
+    #exact-root [popover]:not(dialog)[data-exact-dismissing="play"] { animation: var(--exact-dismissal-animation) !important; animation-timeline: var(--exact-dismissal-timeline, auto) !important; animation-range-start: var(--exact-dismissal-range-start, normal) !important; animation-range-end: var(--exact-dismissal-range-end, normal) !important; }
   }
   /* Gesture feedback is decorative, including when its opacity is zero. */
   [swipeIndicator="true"] { pointer-events: none; }

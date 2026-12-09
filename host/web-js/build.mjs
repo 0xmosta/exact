@@ -585,11 +585,13 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(wakelock ? ["import { install as wakelock } from './wakelock.js'; wakelock();"] : []),
   ...(drag ? [`import { install as drag } from './drag.js'; import { PropHooks as dragHooks, say as dragSay } from './rt.js'; drag({ PropHooks: dragHooks, say: dragSay, roles: ${dragRoles} });`] : []),
   ...(orientationlock ? ["import { install as orientationlock } from './orientationlock.js'; orientationlock();"] : []),
+  // Dialogs' and popovers' openings ordered, popovers placed and a dismissed one kept for its exit (navigation.js),
+  // ahead of the menu rows' listeners below, as the wasm host's glue.js orders them; a hatch's field composing
+  // (hatches.js).
+  ...(dialogs || pageModules ? ["import { dismissalLeaves, placePopovers, stampOpenings } from './navigation.js'; import { Hooks as popoverHooks, say as popoverSay } from './rt.js'; stampOpenings(); placePopovers(popoverSay); popoverHooks.dismissalLeaves = dismissalLeaves;"] : launchWeb.length || Object.keys(moduleFlag.extensions).length ? ["import { stampOpenings } from './navigation.js'; stampOpenings();"] : []), ...(pageModules ? ["import { watchComposing } from './hatches.js'; watchComposing();"] : []),
   // A prompt's Return, a grouped alert's message box and a menu row's popover (host/web): glue a plan with a dialog, an
   // alert, a menu or a popover needs on the page; until LLP 1047.002 commands.js carried them for every page.
   ...(dialogs ? ["import './prompt-glue.js'; import './alert-message.js'; import './menu-rows.js'; globalThis.exact?.menuRows?.();"] : []),
-  // Dialogs' and popovers' openings ordered, and popovers placed (navigation.js); a hatch's field composing (hatches.js).
-  ...(dialogs || pageModules ? ["import { placePopovers, stampOpenings } from './navigation.js'; stampOpenings(); placePopovers();"] : launchWeb.length || Object.keys(moduleFlag.extensions).length ? ["import { stampOpenings } from './navigation.js'; stampOpenings();"] : []), ...(pageModules ? ["import { watchComposing } from './hatches.js'; watchComposing();"] : []),
   // What this entry names from the runtime is what the bundle keeps (LLP 1047.002 D4). A production page names what
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev

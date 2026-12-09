@@ -128,8 +128,9 @@ function leave(n) {
   Portals?.rescue(n);
   const shell = n.nodeType === 1 && n.hasAttribute('data-exact-list-item') ? n : null;
   n = shell ? listRow(shell) : n;
-  if (n && !exiting(n)) Leave ? Leave(n) : sheetLeaves(n) || n.remove();
-  if (shell?.parentNode) unwrapListItem(shell);
+  if (n && !exiting(n) && !Hooks.dismissalLeaves?.(n)) Leave ? Leave(n) : sheetLeaves(n) || n.remove();
+  // A wrapper left leaving stays with its row (navigation.js `dismissalLeaves`).
+  if (shell?.parentNode && !exiting(shell)) unwrapListItem(shell);
 }
 function clear(a, b) {
   Paint?.list(a.parentNode);
@@ -473,7 +474,9 @@ export function each(p, list, key, row, pure, _region, sh) {
       if (globalThis.__exactRender && b) a.data = eachOpen(list.map(r => r.k));
       for (let i = 0; i < list.length; i++) list[i].at = i;
       // Every row goes and the region is all its parent holds: emptied at once, but not where the parent holds a modal
-      // route, which may leave (navigation.js `sheetLeaves`).
+      // route or a popover still shown for its exit, which may leave, or a child already leaving, such as a list's
+      // wrapper kept for its popover's exit, which `viewChildren` passes over (navigation.js `sheetLeaves`,
+      // `dismissalLeaves`).
       if (
         gone.size &&
         b &&
@@ -481,7 +484,8 @@ export function each(p, list, key, row, pure, _region, sh) {
         list.every(r => r.frag) &&
         !a.previousSibling &&
         !b.nextSibling &&
-        !viewChildren(parent).some(r => ['modal', 'popover'].includes(r.getAttribute('navigationPresentation')))
+        !viewChildren(parent).some(r => ['modal', 'popover'].includes(r.getAttribute('navigationPresentation')) || r.hasAttribute('data-exact-dismissing')) &&
+        ![...parent.children].some(exiting)
       ) {
         endAll(gone);
         Portals?.rescue(parent);

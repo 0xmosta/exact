@@ -1,6 +1,6 @@
 export { liveById, sheetLeaves, panelsOf, overPage, pushingList, isListRow, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, pageSaid, navigation, navigationRoots, focusStack, shownStacks, holdRoutes, routeInactive, NAV_ROOTS } from "./navigation/routes.js";
 export { treeWatch, withId } from "./navigation/watch.js";
-export { live, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem, authorRole, projectedRole, markMenuItems } from "./navigation/lists.js";
+export { live, markLeaving, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem, authorRole, projectedRole, markMenuItems } from "./navigation/lists.js";
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks, installClipPrecedence } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, scrollValues, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
@@ -15,6 +15,7 @@ export { isInputClick, pressPointerType, pressSample, dispatchPressCopy, clickFr
 export { modalLayers, openLayers, inertAncestor, stampOpenings } from "./navigation/layers.js";
 export { environment, resolveShortcuts, shortcutKeyboard, formatShortcut, launchPlatform, keyboardInset, preferKeyboardHeight, onKeyboard, fitVisualViewport, onVisualViewport, fold, foldEnv, foldBits, onFold, evenSegments, checkFold, preferFold, FOLD_EVENT, checkDisplayMode, preferDisplayMode, ANY_POINTERS, checkAnyInput, mergeAnyInput, preferAnyInput, rootFullscreen, preferences, screenOrientation, orientationCode, displayMode, UPDATES, updateCode, anyInputCode, handheld, onPreferences, checkPage, preferSteps, preparePrefer, watchRootFontSize, pageReporter, placeReporter, timeReporter, launchLocation, launchVisits, reportTime, reportPlace } from "./navigation/environment.js";
 export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers, moveDialogExitLast } from "./navigation/popover.js";
+export { appendExit, dismissalLeaves } from "./navigation/dismissal.js";
 export { containsFixed, drawnBox, knowsPopoverOpen, openPopover, topLayer, withOpenPopovers } from "./navigation/facts.js";
 export { appRootFontSize, readRootFontSize, fitText, noteFit, refitTexts, installFits } from "./navigation/type.js";
 export { noteSymbolEffect, playSymbolEffects, installSymbolEffects } from "./navigation/symbol.js";

@@ -434,7 +434,7 @@
   }
   /* A dialog or popover in the top layer is laid over the window wherever it sits in the tree, so it reads the
      window's insets on every edge (CSS Position 4, "Top layer"), unless it is a sheet, whose own rule follows. */
-  :where(#exact-root :is(:modal, :popover-open)) { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); }
+  :where(#exact-root :is(:modal, :popover-open, [popover][data-exact-dismissing])) { --exact-safe-area-inset-top: env(safe-area-inset-top, 0px); --exact-safe-area-inset-right: env(safe-area-inset-right, 0px); --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); --exact-safe-area-inset-left: env(safe-area-inset-left, 0px); }
   /* A fixed overlay inside the box above the bottom tab bar still reaches the window's bottom (LLP 1123 D17). */
   :where(#exact-root :is([data-exact-fixed], [style*="position:fixed"], [style*="position: fixed"])) { --exact-safe-area-inset-bottom: var(--exact-fixed-bottom, env(safe-area-inset-bottom, 0px)); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) > img { width: 1.375rem; height: 1.375rem; }
@@ -477,7 +477,7 @@
   /* Keep the parent check in a separate `:where()` before the sibling/`:has()` check so Blink rejects non-bar
      children without setting sibling-invalidation flags on unrelated containers; `@scope` or `@layer` would change
      cascade tie-breaking against later `:where()`, `*`, or `@layer` rules (#3088). */
-  :where(#exact-root [data-exact-bar-route] > :not(header[data-exact-clear], :where(:modal, :popover-open))):where(:is(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear])):not([data-exiting]) ~ :not([data-exact-list-item]:has(> header[data-exact-clear]))) { --exact-safe-area-inset-top: max(var(--exact-bar-band-top), var(--exact-bar-height, 0px)); }
+  :where(#exact-root [data-exact-bar-route] > :not(header[data-exact-clear], :where(:modal, :popover-open, [popover][data-exact-dismissing]))):where(:is(header[data-exact-clear], [data-exact-list-item]:has(> header[data-exact-clear])):not([data-exiting]) ~ :not([data-exact-list-item]:has(> header[data-exact-clear]))) { --exact-safe-area-inset-top: max(var(--exact-bar-band-top), var(--exact-bar-height, 0px)); }
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-clear]) { z-index: 1; margin-bottom: calc(-1 * var(--exact-bar-height)); background-color: transparent; border-bottom-color: transparent; }
   :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-clear="scrolled"]) { background-color: var(--exact-background); border-bottom-color: var(--exact-separator); }
   /* A level-1 heading in a route's bar stands where iOS draws its large title, in a bar that collapses as the page

@@ -25,7 +25,7 @@ test.each(['destroy', 'reload', 'editor replacement'])('beforeunload listeners e
     inputHandlers: { mouse: (el, kind, event, fire) => fire(36, ''), arrive() {} },
     keyEvent: null, prepareContexts() {}, listSelection: null, pendingStore: { flush() {} },
     focusAutofocus() {}, positionContexts() {}, markScrollDocument() {}, refreshSymbols() {}, syncLists() {},
-    forgetList() {}, followScroll() {}, sheetLeaves: () => false, dropSurface() {},
+    forgetList() {}, followScroll() {}, sheetLeaves: () => false, dismissalLeaves: () => false, dropSurface() {},
     markupPending: new WeakSet(), composing: new WeakSet(),
   });
   f.pieces.canvas2d = () => {};
@@ -82,7 +82,7 @@ test.each(['destroy', 'reload'])('a pan retires with its view on %s', async mode
     inputHandlers: { pan: (el, id) => Object.assign(() => {}, { retire: () => retired.push(id) }), arrive() {} },
     keyEvent: null, prepareContexts() {}, listSelection: null, pendingStore: { flush() {} },
     focusAutofocus() {}, positionContexts() {}, markScrollDocument() {}, refreshSymbols() {}, syncLists() {},
-    forgetList() {}, followScroll() {}, sheetLeaves: () => false, dropSurface() {},
+    forgetList() {}, followScroll() {}, sheetLeaves: () => false, dismissalLeaves: () => false, dropSurface() {},
     markupPending: new WeakSet(), composing: new WeakSet(),
   });
   f.pieces.canvas2d = () => {};
@@ -152,7 +152,7 @@ test('wasm scroll document forwards window scroll and scrollend only to live non
     writeIn: value => value,
     keyEvent: null, prepareContexts() {}, listSelection: null, pendingStore: { flush() {} },
     focusAutofocus() {}, positionContexts() {}, refreshSymbols() {}, syncLists() {},
-    forgetList() {}, followScroll() {}, sheetLeaves: () => false, dropSurface() {},
+    forgetList() {}, followScroll() {}, sheetLeaves: () => false, dismissalLeaves: () => false, dropSurface() {},
     markupPending: new WeakSet(), composing: new WeakSet(),
   });
   f.pieces.canvas2d = () => {};

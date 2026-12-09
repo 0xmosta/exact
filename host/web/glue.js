@@ -6,7 +6,7 @@ import { boot, loadRust, main, reportColors, replacements } from "./wasm/boot.js
 import { agentInputReady, agent, agentSettled } from "./wasm/agent.js";
 import { loadOnce, retryTransient, isTransientLoadError, isModuleFetchError, classifyScriptError, nextTry, armOnline, clearOnline, watchOnline } from './load-once.js';
 
-placePopovers();
+placePopovers(log);
 stampOpenings();
 // @ref LLP 1007 §3: the wasm DOM host and its live session state.
 export const host = { announcedKeyboard: 0 };

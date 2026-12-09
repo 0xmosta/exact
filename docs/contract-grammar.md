@@ -2938,6 +2938,20 @@ On the web, a modal `dialog` stays in the top layer while its
 animation. Reduced motion closes it immediately. An unpositioned modal
 dialog uses the browser’s viewport positioning.
 
+A popover closed on the web by Escape, a click outside, `hidePopover`,
+`togglePopover` or another popover's opening plays its
+`-exact-exit-animation` inert, in a browser with CSS `overlay` (Chromium). It
+stays where it stood as it closed, at the size it had, even if its invoker goes
+meanwhile. As an `if`'s exit does, the exit follows the animations it already
+plays, which keep running; it is the exit written as the popover closed,
+whatever its `toggle` action writes then. Its `toggle` reports `closed` and
+focus returns as the exit begins; opened again meanwhile, it and its contents
+play their entrances from the start. An `if` that removes it during the exit
+lets the exit finish. A popover inside another that closes without an exit
+goes with it, as a view inside a removed one plays no exit. Firefox and Safari
+close it at once and say so once in the journal; reduced motion closes it at
+once in every browser.
+
 A text field, a checkbox or another form control takes a tap or a click
 itself, so an ancestor's `press` does not fire, in the page or in a dialog.
 That is the platform's rule on macOS and iOS (a hand-built screen's control

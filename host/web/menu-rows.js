@@ -243,10 +243,12 @@ function menuRows() {
   };
   // An anchor-inset popover stays open while its source stays live in an active route
   // (authored `visibility: hidden`, `display: none`, or `inert` do not dismiss it);
-  // ordinary popovers keep the existing visibility check.
+  // ordinary popovers keep the existing visibility check, under which a source in a popover closed and still drawn
+  // for its exit (navigation/dismissal.js) is hidden.
   const sourceShown = (source, pop) => {
     if (!hasAttr(pop, "data-exact-anchor-inset")) {
-      return checkVis(source, { visibilityProperty: true });
+      const leaving = Element.prototype.closest.call(source, "[popover][data-exact-dismissing]:not(dialog)");
+      return checkVis(source, { visibilityProperty: true }) && !(leaving && !openPopover(leaving));
     }
     return connected(source) && live(source) && !routeInactive(source);
   };

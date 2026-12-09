@@ -1151,7 +1151,8 @@ export const backdropValue = (v, report = true) =>
  * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
  * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js);
  * `said(e, words)` whether an adopted element keeps the `data-exact-said` it was served, where its template's is
- * `words` (button-fill.js);
+ * `words` (button-fill.js); `dismissalLeaves(e)` whether a removed popover stays for the exit it began as it closed
+ * (navigation.js, installed with the popovers' glue by build.mjs);
  * `documentScroll.track(e)` an element that may be the page's scroller and `documentScroll.mark()` the page's marks
  * after a tree update (document-scroll.js), installed by a plan that can have one: without `?.` where an element
  * says `data-scrolldocument`, so a plan the compiler's rule missed fails at that element. */

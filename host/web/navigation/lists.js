@@ -37,9 +37,19 @@ const nodeTypeOf = (el) => {
   }
   return el.nodeType ?? 0;
 };
-// A view presence is taking out (presence-glue.js `exit`) is no input of the projection: it keeps what the last
-// projection wrote until it is removed. Attribute and parent walks also work in the server renderer's DOM.
+// A view presence is taking out (presence-glue.js `exit`), or a removed popover playing the exit it began as it closed
+// (dismissal.js), is no input of the projection: it keeps what the last projection wrote until it is removed.
+// Attribute and parent walks also work in the server renderer's DOM.
 export const leaving = (el) => hasAttr(el, "data-exiting");
+/** Marks `el` leaving: it takes no input, no accessibility, no focus and no ids, so a view re-created with the same key
+ * while it leaves is the only one with its names. The focus leaving it still names the ids it had (`exactExitId`). */
+export function markLeaving(el) {
+  el.setAttribute("data-exiting", "");
+  el.setAttribute("aria-hidden", "true");
+  el.inert = true;
+  for (const n of [el, ...el.querySelectorAll("[id]")]) { n.exactExitId = n.id; n.removeAttribute("id"); }
+  el.addEventListener("focusout", (event) => event.stopPropagation());
+}
 export const live = (el) => {
   for (let n = el; n; n = parentEl(n)) {
     if (leaving(n)) {
@@ -272,8 +282,9 @@ export function syncListItemRoles(el) {
     listItem(el);
   }
   if (el.hasAttribute("data-exact-list")) {
+    // A leaving wrapper (dismissal.js `dismissalLeaves`) keeps what it had: its row is leaving too.
     for (const w of el.children) {
-      if (w.hasAttribute("data-exact-list-item")) {
+      if (w.hasAttribute("data-exact-list-item") && !leaving(w)) {
         listItem(listRow(w), el);
       }
     }
