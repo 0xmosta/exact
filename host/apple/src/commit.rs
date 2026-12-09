@@ -54,6 +54,19 @@ impl<D: DataSource> Host<D> {
         self.commit_into(receipts, error, Batch::new())
     }
 
+    pub(super) fn commit_event(
+        &mut self,
+        receipts: &[Timed],
+        error: Option<String>,
+        strip_prevent: bool,
+    ) -> String {
+        let (mut batch, error) =
+            self.commit_tree_inner(receipts, error, Batch::new(), strip_prevent);
+        let arrange = self.arrange_after_commit(&mut batch);
+        self.group_after_commit(&mut batch);
+        self.commit_finish(batch, error.or(arrange))
+    }
+
     pub(super) fn commit_into(
         &mut self,
         receipts: &[Timed],
@@ -72,7 +85,17 @@ impl<D: DataSource> Host<D> {
         &mut self,
         receipts: &[Timed],
         error: Option<String>,
+        batch: Batch,
+    ) -> (Batch, Option<String>) {
+        self.commit_tree_inner(receipts, error, batch, false)
+    }
+
+    fn commit_tree_inner(
+        &mut self,
+        receipts: &[Timed],
+        error: Option<String>,
         mut batch: Batch,
+        strip_prevent: bool,
     ) -> (Batch, Option<String>) {
         let _roles = self.runner.bind_roles(); // Its own, crossing (LLP 1121 stage 5).
         let height_target_error = self.apply_receipts(receipts, &mut batch, true);
@@ -128,6 +151,9 @@ impl<D: DataSource> Host<D> {
         let commands = self.runner.take_commands();
         if !self.holds_told.quit_drain {
             for c in commands {
+                if strip_prevent && c.name == "preventDefault" {
+                    continue;
+                }
                 batch.command(&c.name, &c.args, c.source);
             }
         }

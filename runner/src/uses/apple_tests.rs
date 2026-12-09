@@ -701,3 +701,30 @@ fn show_file_links_quick_look_apart_from_share() {
     .unwrap();
     assert!(apple_uses(&computed_display).has(Capability::Grid));
 }
+
+#[test]
+fn dialog_cancel_prevents_default_distinguishes_cancelable_dialog_handlers() {
+    let blocking = contract::compile(
+        "component A\n  state dirty = true\n  action onCancel\n    if dirty\n      preventDefault()\n  view\n    dialog id=\"d\" cancel=onCancel\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(super::dialog_cancel_prevents_default(&blocking));
+
+    let via_helper = contract::compile(
+        "component A\n  action veto\n    preventDefault()\n  action onCancel\n    veto()\n  view\n    dialog id=\"d\" cancel=onCancel\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(super::dialog_cancel_prevents_default(&via_helper));
+
+    let passive = contract::compile(
+        "component A\n  state n = 0\n  action onCancel\n    n = n + 1\n  view\n    dialog id=\"d\" cancel=onCancel\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(!super::dialog_cancel_prevents_default(&passive));
+
+    let file_input = contract::compile(
+        "component A\n  action onCancel\n    preventDefault()\n  view\n    input type=\"file\" cancel=onCancel\n",
+    )
+    .unwrap();
+    assert!(!super::dialog_cancel_prevents_default(&file_input));
+}

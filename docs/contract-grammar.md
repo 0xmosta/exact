@@ -3005,16 +3005,19 @@ macOS and iOS, whether an action, an invoker button or Escape closed it. It take
 no payload. Closing an already-closed dialog fires nothing; removing a dialog or
 resetting the session does not fire `close`.
 
-A dialog's `cancel=action` runs on a user close request (Escape, Back, or a
-backdrop press under `closedby="any"`); `close(id)` and `command="close"` fire no
-`cancel`. On the web, Linux, Windows and Android, `cancel` runs before
-dismissal, and calling `preventDefault()` synchronously inside `cancel` (or an
-action it calls) keeps the dialog open; on the web it cancels the browser's
-`cancel` event, which keeps the dialog open when that event is cancelable. A
-`cancel` action that calls `close(id)` closes the dialog once, with one `close`.
-macOS, iOS, tvOS and Terminal do not keep the dialog open yet (UIKit alerts and
-action sheets on iOS and tvOS already dismiss before queuing `cancel`). Under
-HTML's
+A dialog's `cancel=action` runs on a user close request (Escape, Back, a
+backdrop press under `closedby="any"`, or an iOS sheet swipe); `close(id)` and
+`command="close"` fire no `cancel`. On the web (JS and wasm), macOS, iOS,
+tvOS, Linux, Windows and Android, `cancel` runs before dismissal, and calling
+`preventDefault()` synchronously inside `cancel` (or an action it calls) keeps
+the dialog open; on the web it cancels the browser's `cancel` event when that
+event is cancelable. A `cancel` action that calls `close(id)` closes the dialog
+once, with one `close`. On macOS, `NSAlert` likewise stays open on Escape or
+Command-period; on iOS and tvOS, an alert-shaped `dialog` whose `cancel` action
+calls `preventDefault()` presents in a sheet or top-layer dialog rather than
+`UIAlertController` so `cancel` can be asked before dismissal (a passive
+`cancel` without `preventDefault()` keeps the native `UIAlertController`).
+Terminal does not keep the dialog open yet. Under HTML's
 [close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure),
 a refusal consumes the window's history-action activation and Escape grants none,
 so a second Escape with no click or typed input between fires a noncancelable

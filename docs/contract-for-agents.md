@@ -7302,9 +7302,15 @@ another commit is evaluating and settling its writes (for instance, a script
 reached during settlement calling `requestClose()`) cannot be refused: the `cancel`
 action joins that commit and the dialog closes. Host commands such as
 `focus("<id>")` run after that phase, so a close request from a DOM `focus`
-listener runs in its own commit and can still be refused. macOS, iOS, tvOS and
-Terminal do not keep the dialog open yet (UIKit alerts and action sheets on iOS
-and tvOS already dismiss before queuing `cancel`).
+listener runs in its own commit and can still be refused. On macOS, iOS and
+tvOS, Escape, Command-period, tvOS Menu, a backdrop press under
+`closedby="any"` and an iOS sheet swipe ask `cancel` synchronously before
+dismissal and keep the dialog open when `cancel` calls `preventDefault()`
+(including `NSAlert` on macOS; on iOS and tvOS an alert-shaped `dialog` whose
+`cancel` calls `preventDefault()` presents as a sheet or top-layer dialog
+rather than `UIAlertController`, while a passive `cancel` keeps
+`UIAlertController`). Linux, Windows, Android and the web (JS and wasm) also
+keep the dialog open; Terminal does not yet.
 
 An alert that only tells ("Couldn't save the note." and OK) is a `text` and its
 one closing button, with no action: iOS's alert with that one button, macOS's

@@ -1088,7 +1088,27 @@ impl<D: DataSource> Host<D> {
                 }
             }
         }
+        if node.props.str(PropId::SemanticTag) == Some("dialog")
+            && self.cancel_prevents_default(node.id)
+        {
+            props.insert("cancelableCancel", "true".into());
+        }
         props
+    }
+
+    fn cancel_prevents_default(&self, view: ViewId) -> bool {
+        let Some(site) = self.runner.plan_site_of(view) else {
+            return false;
+        };
+        let plan = self.runner.plan();
+        plan.node(site)
+            .handlers
+            .iter()
+            .map(|h| plan.handler(h))
+            .any(|h| {
+                h.event == EventKind::Cancel
+                    && exact_runner::uses::action_prevents_default(plan, h.action)
+            })
     }
 }
 

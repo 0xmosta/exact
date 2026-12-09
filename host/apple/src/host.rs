@@ -1183,10 +1183,11 @@ impl<D: DataSource> Host<D> {
             self.last_event = Some(event.clone());
         }
         self.now_ms = now_ms.max(self.now_ms);
-        // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
+        let is_cancel = matches!(event.bare(), Event::Cancel);
         let a = self.runner.dispatch_at(view, event, self.now_ms);
+        let strip_prevent = is_cancel && self.runner.take_arrival_prevented() != Some(true);
         let error = a.error.map(|e| format!("{e:?}"));
-        let mut out = self.in_inert_entry(|host| host.commit(&a.receipts, error));
+        let mut out = self.in_inert_entry(|h| h.commit_event(&a.receipts, error, strip_prevent));
         if a.needs_apply {
             crate::batch::mark_needs_apply(&mut out);
         }

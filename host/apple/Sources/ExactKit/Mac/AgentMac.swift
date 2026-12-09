@@ -107,7 +107,7 @@ extension Agent {
         // A modal route in its sheet goes back as its stack does (`agentBack`).
         if let dialog = presenter.dialogs.active, !presenter.dialogs.routeActive {
             guard dialog.props["closedby"] != "none" else { return backReply(("dialog", "its closedby is \"none\"")) }
-            presenter.dialogs.close(dialog)
+            _ = presenter.dialogs.dismiss(dialog)
             return backReply(("dialog", ""))
         }
         return backReply(presenter.navigation.agentBack())

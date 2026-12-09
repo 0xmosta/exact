@@ -186,6 +186,7 @@ pub(crate) fn emit(
             "fieldControlSize",
             "documentScrollBy",
             "svgShapeFocus",
+            "dialogCancelPreventDefault",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -1048,6 +1049,13 @@ fn artifact_graph(
     {
         requires.insert("svgShapeFocus".into(), json!(true));
     }
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
+        && !target.contains("android")
+        && !target.contains("watchos")
+        && exact_runner::uses::dialog_cancel_prevents_default(plan)
+    {
+        requires.insert("dialogCancelPreventDefault".into(), json!(true));
+    }
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));
     }
@@ -1444,40 +1452,7 @@ fn declare(path: &Path, bytes: &[u8], declared: &mut Declared) -> Result<String,
 /// compiles before this bake reads the Contract, so the two disagree only
 /// when a source changed in between; at run time the canvas would fail to
 /// bind.
-fn surface_arguments(plan: &exact_plan::Plan, declared: &Declared) -> Result<(), String> {
-    let arguments = declared
-        .iter()
-        .map(|(surface, (names, _))| (surface.clone(), names.clone()))
-        .collect();
-    let missing = exact_plan::surface_arguments::undeclared(plan, &arguments);
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let each = missing.iter().map(|found| {
-        use exact_plan::surface_arguments::Undeclared;
-        let surface = found.surface();
-        let (names, product) = &declared[surface];
-        let has = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
-        match found {
-            Undeclared::Name { argument, .. } => format!("canvas surface `{surface}` passes `{argument}`, which the GPU product {product} does not declare (it declares {has})"),
-            Undeclared::Arity { passed, .. } => format!("canvas surface `{surface}` passes {passed} values by position, and the GPU product {product} declares {} argument{} ({has})", names.len(), if names.len() == 1 { "" } else { "s" }),
-        }
-    });
-    Err(format!(
-        "{}: a source changed after the GPU product compiled and before the Contract bake read it (an edit while the build ran); build again",
-        each.collect::<Vec<_>>().join("; ")
-    ))
-}
-
-/// Whether `plan` binds `compositionstart=` or `compositionend=`.
-pub(crate) fn binds_composition(plan: &exact_plan::Plan) -> bool {
-    plan.handlers.iter().any(|h| {
-        matches!(
-            h.event,
-            exact_plan::EventKind::Compositionstart | exact_plan::EventKind::Compositionend
-        )
-    })
-}
+pub(crate) use launch::{binds_composition, surface_arguments};
 
 fn hash(bytes: &[u8]) -> String {
     exact_update::sha256_hex(bytes)

@@ -1241,6 +1241,7 @@ package final class MenuHost {
     /// `closerequest`, what lowering implies for the shape. An action sheet
     /// and a popover are dismissed by a tap outside, so theirs is `any`.
     private func unconfirmable(_ pop: NodeView, modal: Bool) -> String? {
+        if isDialog(pop), modal, pop.props["cancelableCancel"] == "true" { return "cancel may call preventDefault()" }
         let (children, actions, cancels) = rows(of: pop, modal: modal)
         if cancels.count > 1 { return "\(cancels.count) cancels; at most one hide-only button" }
         // Only an alertdialog is a prompt; a plain `dialog` with a field is a

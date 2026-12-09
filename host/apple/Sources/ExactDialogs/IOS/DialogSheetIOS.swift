@@ -296,11 +296,15 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             NSLayoutConstraint.activate([keys.leadingAnchor.constraint(equalTo: view.leadingAnchor), keys.widthAnchor.constraint(equalToConstant: 1),
                                          keys.heightAnchor.constraint(equalToConstant: 1), keys.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)])
             #endif
+            #if os(tvOS)
+            installMenuCancel(on: view)
+            #endif
             self.view = view
             return
         }
         #if os(tvOS)
         view.backgroundColor = .white
+        installMenuCancel(on: view)
         #else
         ThemeRoles.adopt(view, from: host?.root)
         // Its presenter's tint, as the root's (LLP 1095 D4): a sheet sits outside it.
@@ -354,6 +358,13 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     override var keyCommands: [UIKeyCommand]? {
         [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escape))]
     }
+    #if os(tvOS)
+    private func installMenuCancel(on view: UIView) {
+        let menu = UITapGestureRecognizer(target: self, action: #selector(escape))
+        menu.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+        view.addGestureRecognizer(menu)
+    }
+    #endif
     @objc private func escape() { host?.closeRequest(self) }
     override func accessibilityPerformEscape() -> Bool { host?.closeRequest(self) ?? false }
     /// Sample UIKit's `OwnerUpdateIOS` for this dialog sheet, translating the controller-root
@@ -467,7 +478,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
               host?.closesOnBackdrop(self) == true else { return false }
         return !presented.convert(presented.bounds, to: container).contains(touch.location(in: container))
     }
-    @objc private func tappedBackdrop() { host?.closeRequest(self) }
+    @objc private func tappedBackdrop() { host?.backdropCloseRequest(self) }
 
     /// How far the dialog's content reaches below its top: a dialog its
     /// height caps (`HostBlock.Axis.fit`) overflows its box, and its
@@ -672,6 +683,9 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         /// Going off screen (`viewWillDisappear`): it hosts no popover meanwhile.
         var leaving = false
         var notifyClose = false
+        /// Same-turn deduplication between `backdropTap` and UIKit's dimming-view dismiss attempt.
+        var handledBackdropTap = false
+        var handledAttempt = false
         /// Its dim has begun to fade out with its exit animation.
         var backdropLeaving = false
         /// The dismissal of a sheet closed while UIKit was still presenting
@@ -822,6 +836,12 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
 
     private func live(_ node: NodeView) -> Bool { presenter?.views[node.id] === node }
     private func refuses(_ dialog: NodeView) -> Bool { NavigationRules.modalRefusesDismissal(closedby: dialog.props["closedby"]) }
+    /// Whether interactive sheet swipe dismissal must stop at
+    /// `presentationControllerDidAttemptToDismiss` (`closedby="none"`, or a
+    /// `cancel` handler that may call `preventDefault()`).
+    private func interceptsSwipe(_ dialog: NodeView) -> Bool {
+        refuses(dialog) || dialog.props["cancelableCancel"] == "true"
+    }
 
     /// Present `dialog` over `owner`. Its subtree leaves its authored parent
     /// for the sheet and comes back, hidden, when the sheet has gone.
@@ -871,8 +891,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         presenter.session?.natives.moved(dialog)
         controller.paintBackdrop()
         dialog.isHidden = false
-        controller.isModalInPresentation = refuses(dialog)
-        entry.presented.isModalInPresentation = refuses(dialog)
+        controller.isModalInPresentation = interceptsSwipe(dialog)
+        entry.presented.isModalInPresentation = interceptsSwipe(dialog)
         #if os(iOS)
         projectBar(entry)
         #endif
@@ -1034,10 +1054,30 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         guard let entry = entries.first(where: { $0.controller === controller }), !entry.closing else { return false }
         return entry.dialog.props["closedby"] == "any"
     }
+    /// Dispatches `cancel` synchronously before closing `entry`. Returns `false`
+    /// when `cancel` called `preventDefault()` and the dialog remains open.
+    @discardableResult
+    private func requestClose(_ entry: Entry) -> Bool {
+        guard entries.contains(where: { $0 === entry }), !entry.closing, !refuses(entry.dialog) else { return false }
+        if presenter?.cancelDialog(entry.dialog) == true { return false }
+        guard entries.contains(where: { $0 === entry }), !entry.closing, entry.matches(entry.dialog) else { return true }
+        entry.notifyClose = true
+        dismiss(entry, animated: !ExactEnv.agentFreezes, cancelled: false)
+        return true
+    }
+    /// A tap on the dimmed page (`closedby="any"`), deduplicated against UIKit's
+    /// dimming-view `presentationControllerDidAttemptToDismiss` in the same touch cycle.
+    func backdropCloseRequest(_ controller: DialogSheetController) {
+        guard let entry = entries.first(where: { $0.controller === controller }),
+              !entry.closing, !refuses(entry.dialog), !entry.handledAttempt else { return }
+        entry.handledBackdropTap = true
+        DispatchQueue.main.async { [weak entry] in entry?.handledBackdropTap = false }
+        requestClose(entry)
+    }
     /// A close request the person made outside UIKit's own gesture.
     @discardableResult func closeRequest(_ controller: DialogSheetController) -> Bool {
         guard let entry = entries.first(where: { $0.controller === controller }), !entry.closing, !refuses(entry.dialog) else { return false }
-        dismiss(entry, animated: !ExactEnv.agentFreezes, cancelled: true)
+        requestClose(entry)
         return true
     }
 
@@ -1049,14 +1089,14 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         if inTransition { return "the sheet is still moving: `clock settle` first" }
         guard let entry = entries.last(where: { !$0.closing }) else { return nil }
         if refuses(entry.dialog) { return "its closedby is \"none\"" }
-        dismiss(entry, animated: !ExactEnv.agentFreezes, cancelled: true)
+        requestClose(entry)
         return ""
     }
 
     // UIKit's own dismissal: the swipe down, and whatever else it gives a sheet.
     func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
         guard let entry = entries.first(where: { $0.presented === presentationController.presentedViewController }) else { return true }
-        return !entry.closing && !refuses(entry.dialog)
+        return !entry.closing && !interceptsSwipe(entry.dialog)
     }
     /// Its popovers leave its container while that is still in the window:
     /// UIKit's removal would make a field focused in one resign.
@@ -1086,8 +1126,15 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         }
     }
     func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
-        guard let entry = entries.first(where: { $0.presented === presentationController.presentedViewController }) else { return }
-        presenter?.session?.log("dialog \(entry.dialog.props["id"] ?? "?"): dismissal refused, closedby is none")
+        guard let entry = entries.first(where: { $0.presented === presentationController.presentedViewController }), !entry.closing else { return }
+        if refuses(entry.dialog) {
+            presenter?.session?.log("dialog \(entry.dialog.props["id"] ?? "?"): dismissal refused, closedby is none")
+            return
+        }
+        guard !entry.handledBackdropTap else { return }
+        entry.handledAttempt = true
+        DispatchQueue.main.async { [weak entry] in entry?.handledAttempt = false }
+        requestClose(entry)
     }
     /// End editing when the swipe starts so the keyboard leaves with the
     /// sheet, as `ModalHost` does. Letting go mid-swipe keeps it down.
@@ -1170,8 +1217,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
             if !live(dialog) || !entry.matches(dialog) || dialog.props["semanticTag"] != "dialog" || dialog.props["popover"] != nil || !shown {
                 dismiss(entry, animated: false, cancelled: false)
             } else {
-                assign(entry.controller, \.isModalInPresentation, refuses(dialog))
-                assign(entry.presented, \.isModalInPresentation, refuses(dialog))
+                assign(entry.controller, \.isModalInPresentation, interceptsSwipe(dialog))
+                assign(entry.presented, \.isModalInPresentation, interceptsSwipe(dialog))
                 #if os(iOS)
                 entry.controller.updateSheet(for: dialog)
                 projectBar(entry)

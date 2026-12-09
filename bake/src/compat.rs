@@ -418,6 +418,14 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["svgShapeFocus"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    // An older Apple binary always dismisses a dialog before `cancel` can call `preventDefault()`.
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
+        && !target.contains("watchos")
+        && shipped().any(exact_runner::uses::dialog_cancel_prevents_default)
+    {
+        compat.inputs["dialogCancelPreventDefault"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);

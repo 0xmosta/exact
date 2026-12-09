@@ -166,6 +166,70 @@ fn unsupported_bakes_refuse_composition_handlers_and_supported_ones_admit_them()
     );
 }
 
+#[test]
+fn dialog_cancel_prevent_default_separates_apple_cohorts() {
+    let dir = app("dialog_cancel_prevent_default");
+    let source = dir.join("app.contract");
+    let passive_src = r#"component App
+  state count = 0
+  action onCancel
+    count = count + 1
+  view
+    dialog id="d" cancel=onCancel
+      text "a"
+"#;
+    let blocking_src = r#"component App
+  state dirty = true
+  action onCancel
+    if dirty
+      preventDefault()
+  view
+    dialog id="d" cancel=onCancel
+      text "a"
+"#;
+    std::fs::write(&source, passive_src).unwrap();
+    let passive_bytes = contract::compile_path(&source).unwrap().encode();
+    std::fs::write(&source, blocking_src).unwrap();
+    let blocking_bytes = contract::compile_path(&source).unwrap().encode();
+
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
+    let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+
+    for (p, t) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+        ("ios", "aarch64-apple-tvos"),
+    ] {
+        std::fs::write(&source, passive_src).unwrap();
+        let installed = id(p, t).unwrap();
+        assert!(installed.inputs.get("dialogCancelPreventDefault").is_none());
+        let passive_graph =
+            crate::receipt::plan_graph(&passive_bytes, &installed.inputs, t, &dir).unwrap();
+        assert!(passive_graph["artifacts"][0]["requires"]["dialogCancelPreventDefault"].is_null());
+
+        std::fs::write(&source, blocking_src).unwrap();
+        let expanded = id(p, t).unwrap();
+        assert_eq!(
+            expanded.inputs["dialogCancelPreventDefault"],
+            serde_json::json!(true)
+        );
+        assert_ne!(expanded.id, installed.id, "{p}/{t}");
+        let blocking_graph =
+            crate::receipt::plan_graph(&blocking_bytes, &installed.inputs, t, &dir).unwrap();
+        assert_eq!(
+            blocking_graph["artifacts"][0]["requires"]["dialogCancelPreventDefault"],
+            serde_json::json!(true),
+            "{p}/{t}"
+        );
+    }
+
+    // Non-Apple cohorts stay unchanged.
+    std::fs::write(&source, blocking_src).unwrap();
+    let linux = id("linux", "x86_64-unknown-linux-gnu").unwrap();
+    assert!(linux.inputs.get("dialogCancelPreventDefault").is_none());
+}
+
 /// Real tables and set positions are admitted on graphical native hosts (and
 /// stamped into the native cohort), refused on watchOS, while a grid built
 /// from boxes stays refused by name on every non-web build.

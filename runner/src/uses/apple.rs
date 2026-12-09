@@ -15,7 +15,7 @@ use super::{
     SOUND_COMMANDS,
 };
 use exact_kernel::{NodeType, PropId, StyleId};
-use exact_plan::{BindingKind, BindingsRow, EventKind, Plan};
+use exact_plan::{ActionsId, BindingKind, BindingsRow, EventKind, Opcode, Plan, StrId};
 
 /// What `plan` uses on Apple: [`super::uses`], with [`Capability::Grid`] the grid
 /// rows' grammars and the grid algorithm together, which a grid row or a
@@ -454,6 +454,30 @@ fn has_link_menu(plan: &Plan) -> bool {
                         s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https")
                     })
             })
+    })
+}
+
+/// Whether an action's bytecode (with called actions already inlined) issues `preventDefault()`.
+pub fn action_prevents_default(plan: &Plan, action: ActionsId) -> bool {
+    crate::vm::instructions(plan.read_code(plan.code(plan.action(action).body)).0)
+        .flatten()
+        .any(|i| i.op == Opcode::Command && plan.str(StrId(i.args[0] as u32)) == "preventDefault")
+}
+
+/// Whether any `dialog` node binds a `cancel` handler whose bytecode calls `preventDefault()`.
+pub fn dialog_cancel_prevents_default(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let is_dialog = node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+            b.kind == BindingKind::Prop
+                && b.id == PropId::SemanticTag as u16
+                && constant_str(plan, plan.code(b.expr)) == Some("dialog")
+        });
+        is_dialog
+            && node
+                .handlers
+                .iter()
+                .map(|h| plan.handler(h))
+                .any(|h| h.event == EventKind::Cancel && action_prevents_default(plan, h.action))
     })
 }
 
