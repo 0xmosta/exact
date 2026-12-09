@@ -134,6 +134,8 @@ function dragLeg(opts) {
 }
 
 export const dragLegs = (opts) => [opts, ...(opts.path ?? [])].map(({ dx, dy, press = 0, over = 250, hold = 0, during = [] }) => ({ dx, dy, press, over, hold, during }));
+// A still drag whose first leg runs `during` ops adds `REACH_MS` to that hold under `--touch platform`.
+const stillReach = (legs, to) => (to === undefined && !legs.some(l => l.dx !== 0 || l.dy !== 0) && legs[0].during.length ? REACH_MS : 0);
 export function dragArguments(opts) {
   if (opts.into !== undefined && opts.into !== 'keyboard') throw new MalformedOperation('drag: into takes keyboard');
   if (opts.beforeInput !== undefined && typeof opts.beforeInput !== 'function') throw new MalformedOperation('drag: beforeInput is a function');
@@ -143,10 +145,12 @@ export function dragArguments(opts) {
     if (!leg || typeof leg !== 'object' || Object.keys(leg).some(k => !['dx', 'dy', 'over', 'hold', 'during'].includes(k))) throw new MalformedOperation('drag: a further leg takes dx, dy, over, hold and during');
     dragLeg(leg);
   }
-  for (const leg of dragLegs(opts)) if (!Array.isArray(leg.during) || leg.during.some(op => typeof op !== 'function')) throw new MalformedOperation('drag: during is an array of read functions');
-  if (dragLegs(opts).reduce((sum, l) => sum + (l.dx || l.dy ? l.over : 0), 0) > DRAG_BOUNDS.over) throw new MalformedOperation(`drag: path travel lasts past ${DRAG_BOUNDS.over} ms`);
-  const total = dragLegs(opts).reduce((sum, l) => sum + l.press + l.hold + (l.dx || l.dy ? l.over : 0), 0);
-  if (total > DRAG_BOUNDS.total) throw new MalformedOperation(`drag: the gesture lasts past ${DRAG_BOUNDS.total} ms`);
+  const legs = dragLegs(opts);
+  for (const leg of legs) if (!Array.isArray(leg.during) || leg.during.some(op => typeof op !== 'function')) throw new MalformedOperation('drag: during is an array of read functions');
+  if (legs.reduce((sum, l) => sum + (l.dx || l.dy ? l.over : 0), 0) > DRAG_BOUNDS.over) throw new MalformedOperation(`drag: path travel lasts past ${DRAG_BOUNDS.over} ms`);
+  const reach = stillReach(legs, opts.to);
+  const total = legs.reduce((sum, l) => sum + l.press + l.hold + (l.dx || l.dy ? l.over : 0), 0) + reach;
+  if (total > DRAG_BOUNDS.total) throw new MalformedOperation(`drag: the gesture lasts past ${DRAG_BOUNDS.total} ms${reach ? ` (${total} ms with ${reach} ms reach allowance for a still drag with during)` : ''}`);
 }
 
 /** The words of a drag's text: a quoted target or read, escapes included, is one word. */
@@ -276,7 +280,7 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
     // FRICTION 10) and its own `performanceNow()` reads a hold's length (#1333), as `tap down`, `clock +<ms> real`,
     // `tap up` does; the finger is held only as long as asked (`heldTick`). Under platform timing the clock is the
     // wall's already.
-    const reach = !moves && during.length ? REACH_MS : 0;
+    const reach = stillReach(legs);
     // The runner's offsets count the reach inside the first leg's hold; the clock counts only the time asked.
     const base = s.now, first = press + (dx || dy ? over : 0) + hold;
     const asked = (ms) => ms <= first + reach ? Math.min(ms, first) : ms - reach;

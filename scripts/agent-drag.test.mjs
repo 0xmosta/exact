@@ -791,6 +791,20 @@ test('a scripted drag validates every leg and its complete duration', async () =
   const { dragArguments } = await import('./agent-drag.mjs');
   expect(() => dragArguments({ dx: 0, dy: 40, hold: 300, path: [{ dx: 0, dy: -40, over: 0 }] })).toThrow('over > 0');
   expect(() => dragArguments({ dx: 0, dy: 40, hold: 6000, path: [{ dx: 0, dy: -40, hold: 6000 }] })).toThrow('gesture lasts past');
+  // A still drag with `during` on its first leg adds `REACH_MS` to that hold under `--touch platform`, so the total
+  // bound accounts for that reach allowance instead of sending > 10,000 ms to the touch runner.
+  const read = async () => 'ok';
+  expect(() => dragArguments({ dx: 0, dy: 0, hold: 9500, during: [read], path: [{ dx: 0, dy: 0, hold: 500 }] })).toThrow(/gesture lasts past 10000 ms.*reach allowance/);
+  expect(() => dragArguments({ dx: 0, dy: 0, hold: 9800, during: [read] })).toThrow(/gesture lasts past 10000 ms.*reach allowance/);
+  expect(() => parseDrag({ layout: read }, '0 0 hold 9500 during "layout row" then 0 0 hold 500')).toThrow(/gesture lasts past 10000 ms.*reach allowance/);
+  expect(() => dragArguments({ dx: 0, dy: 0, hold: 9500, during: [read], path: [{ dx: 0, dy: 0, hold: DRAG_BOUNDS.total - 9500 - REACH_MS }] })).not.toThrow();
+  expect(() => dragArguments({ dx: 0, dy: 0, hold: DRAG_BOUNDS.total - REACH_MS, during: [read] })).not.toThrow();
+  // Moving drags and still drags without first-leg `during` add no reach allowance and keep the full 10,000 ms budget.
+  expect(() => dragArguments({ dx: 0, dy: 0, hold: 9500, during: [read], path: [{ dx: 0, dy: 40, over: 200, hold: 300 }] })).not.toThrow();
+  expect(() => dragArguments({ dx: 0, dy: 0, hold: 9500, path: [{ dx: 0, dy: 0, hold: 500, during: [read] }] })).not.toThrow();
+  const d = tickDrive();
+  await expect(d.run({ dx: 0, dy: 0, hold: 9500, during: [read], path: [{ dx: 0, dy: 0, hold: 500 }] })).rejects.toThrow(/gesture lasts past 10000 ms.*reach allowance/);
+  expect(d.asked).toEqual([]);
 });
 
 
