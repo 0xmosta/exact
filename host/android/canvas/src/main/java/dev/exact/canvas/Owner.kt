@@ -426,15 +426,15 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         postMain { waiting.forEach { it(state > 0) } }
     }
 
-    /** The device's settings and secondary pointer reading ([Device]): told before [boot] so the host boots with them
-     * (the library loads here, not on the main thread), and whenever they change, when the host takes both in one
-     * preferences update and publishes what they changed. */
-    fun configure(device: Device, finePointer: Boolean) {
-        PointerWatch.noteDevice(device)
-        handler.post { device.tell(finePointer); if (watching) produce() }
+    /** The device's settings and secondary pointer capability bits ([Device]): told before [boot] so the host boots
+     * with them (the library loads here, not on the main thread), and whenever they change, when the host takes both
+     * in one preferences update and publishes what they changed. */
+    fun configure(device: Device, finePointer: Int) {
+        val seq = PointerWatch.beginDevice(device)
+        handler.post { device.tell(finePointer, seq); if (watching) produce() }
     }
-    /** Whether an enabled touchpad or external mouse is connected ([Device.reportsFinePointer]): a frame follows only a commit. */
-    fun finePointer(present: Boolean) { handler.post { if (Native.finePointer(present) && watching) produce() } }
+    /** Secondary pointer capability bits ([Device.reportsFinePointer]): a frame follows only a commit. */
+    fun finePointer(bits: Int) { handler.post { if (Native.finePointer(bits) && watching) produce() } }
 
     /** The device's colours ([Palette]): told before [boot] so the host's first frame is in them, and whenever they
      * change, when the host paints the page again. */

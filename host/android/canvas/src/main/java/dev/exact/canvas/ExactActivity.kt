@@ -865,12 +865,13 @@ open class ExactActivity : Activity() {
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
             @Suppress("DEPRECATION")
-            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != PointerWatch.lastDevice?.orientation) configure()
+            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != PointerWatch.currentDevice()?.orientation) configure()
         }
     }
     private fun pumpReader() { if (::view.isInitialized && view.started) view.pump() }
     internal fun refreshView() { if (::view.isInitialized) view.refresh() }
     private var stopContrastUpdates: (() -> Unit)? = null
+    private var stopDurationScaleUpdates: (() -> Unit)? = null
     private val screenReaderChanged = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { configure() }
 
     /** The device's colours as the host was last told them ([Palette]). */
@@ -882,7 +883,7 @@ open class ExactActivity : Activity() {
         if (!reads()) return
         val owner = view.owner
         val now = Device.read(this)
-        if (now != PointerWatch.lastDevice) {
+        if (!PointerWatch.isCurrent(now)) {
             val pointer = Device.reportsFinePointer(this, now.tv)
             if (owner != null) owner.configure(now, pointer)
             else { now.tell(pointer); if (stopped) Exact.mainThreadTurned() else view.refresh() }
@@ -945,6 +946,14 @@ open class ExactActivity : Activity() {
             a.addHighContrastTextStateChangeListener(mainExecutor, outline)
             val ui = stopContrastUpdates
             stopContrastUpdates = { ui?.invoke(); a.removeHighContrastTextStateChangeListener(outline) }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val scaleListener = android.animation.ValueAnimator.DurationScaleChangeListener {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) configure()
+                else root.post { if (nativeStarted) configure() }
+            }
+            android.animation.ValueAnimator.registerDurationScaleChangeListener(scaleListener)
+            stopDurationScaleUpdates = { android.animation.ValueAnimator.unregisterDurationScaleChangeListener(scaleListener) }
         }
         contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)
         contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24), false, settings)
@@ -1024,6 +1033,8 @@ open class ExactActivity : Activity() {
         if (reads() && !isChangingConfigurations) updateWidgets()
         stopContrastUpdates?.invoke()
         stopContrastUpdates = null
+        stopDurationScaleUpdates?.invoke()
+        stopDurationScaleUpdates = null
         contentResolver.unregisterContentObserver(settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(displayChanges)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.removeTouchExplorationStateChangeListener(screenReaderChanged)

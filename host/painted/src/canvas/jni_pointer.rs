@@ -15,11 +15,11 @@ macro_rules! canvas_jni_pointer {
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_finePointer(
             _: *mut JNIEnv,
             _: jclass,
-            present: jboolean,
+            bits: jint,
         ) -> jboolean {
-            let on = present != JNI_FALSE;
-            $crate::canvas::set_fine_pointer(on);
-            let committed = with(|h| h.set_fine_pointer(on)).unwrap_or(false);
+            let extra = bits as u8;
+            $crate::canvas::set_fine_pointer(extra);
+            let committed = with(|h| h.set_fine_pointer(extra)).unwrap_or(false);
             flag(committed)
         }
 

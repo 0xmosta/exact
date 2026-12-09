@@ -168,6 +168,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: _,
             scheme: _,
             device: _,
+            pending_device: _,
             #[cfg(any(target_os = "android", test))]
                 fine_pointer: _,
             text_scale: _,

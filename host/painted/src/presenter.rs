@@ -408,6 +408,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) scheme: (Option<bool>, bool),
     /// The device's settings as its shell last told them (LLP 1115.001 D3.1).
     device: Option<Device>,
+    /// A refused device report waiting to be retried when sent again or when the window moves.
+    pending_device: Option<Device>,
     #[cfg(any(target_os = "android", test))]
     fine_pointer: device::FinePointer,
     text_scale: f32,
@@ -793,6 +795,7 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: cfg!(target_os = "android").then_some((false, false, true)),
             scheme: (None, false),
             device: None,
+            pending_device: None,
             #[cfg(any(target_os = "android", test))]
             fine_pointer: Default::default(),
             text_scale: 1.0,

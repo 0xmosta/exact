@@ -70,13 +70,13 @@ impl Told {
 #[cfg(target_os = "android")]
 struct Configured {
     device: Option<Device>,
-    fine_pointer: bool,
+    fine_pointer: u8,
 }
 
 #[cfg(target_os = "android")]
 static CONFIGURED: std::sync::Mutex<Configured> = std::sync::Mutex::new(Configured {
     device: None,
-    fine_pointer: false,
+    fine_pointer: 0,
 });
 #[cfg(target_os = "android")]
 static WINDOW: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
@@ -85,25 +85,25 @@ static WINDOW: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
 /// next (the reader's `configure`, from any thread; a running host is told on
 /// its own by [`CanvasHost::configure`]).
 #[cfg(target_os = "android")]
-pub fn configure(device: &Device, fine_pointer: bool) {
+pub fn configure(device: &Device, fine_pointer: u8) {
     let mut state = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
     state.device = Some(device.clone());
     state.fine_pointer = fine_pointer;
 }
 
-/// Keep the latest secondary fine-pointer reading for the host that boots or
+/// Keep the latest secondary pointer capability bits for the host that boots or
 /// adopts next (`Native.finePointer`, from any thread).
 #[cfg(target_os = "android")]
-pub fn set_fine_pointer(present: bool) {
+pub fn set_fine_pointer(extra: u8) {
     CONFIGURED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .fine_pointer = present;
+        .fine_pointer = extra;
 }
 
 /// What the reader last said of the device and secondary pointer, atomically.
 #[cfg(target_os = "android")]
-pub(super) fn configured() -> (Option<Device>, bool) {
+pub(super) fn configured() -> (Option<Device>, u8) {
     let state = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
     (state.device.clone(), state.fine_pointer)
 }
@@ -141,9 +141,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// for the first time: the presenter applies both in one preferences update
     /// ([`crate::presenter::Presenter::set_device_with_pointer`]). Discards an
     /// undelivered primed first frame when the device changed or a reader
-    /// committed so the first draw paints with the current facts.
+    /// committed so the first draw paints with the current facts. Returns
+    /// whether the report committed without refusal.
     #[cfg(target_os = "android")]
-    pub fn configure(&mut self, device: &Device, fine_pointer: bool) {
+    pub fn configure(&mut self, device: &Device, fine_pointer: u8) -> bool {
         let (changed, error) = self.primed.configure(
             &mut self.p,
             &mut self.tracks,
@@ -156,23 +157,26 @@ impl<D: DataSource + Default> CanvasHost<D> {
                 self.painted_once = false;
             },
         );
+        let accepted = error.is_none();
         if let Some(e) = error {
             eprintln!("exact: device: {e}");
         }
         if changed {
             self.force = true;
         }
+        accepted
     }
 
-    /// Whether a mouse or touchpad is connected (LLP 1069.000 D1); whether a
-    /// reader committed ([`crate::presenter::Presenter::set_fine_pointer`]).
-    /// Discards an undelivered primed first frame if a reader committed.
-    pub fn set_fine_pointer(&mut self, present: bool) -> bool {
+    /// Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; LLP
+    /// 1069.000 D1); whether a reader committed
+    /// ([`crate::presenter::Presenter::set_fine_pointer`]). Discards an
+    /// undelivered primed first frame if a reader committed.
+    pub fn set_fine_pointer(&mut self, extra: u8) -> bool {
         let (committed, error) = self.primed.set_fine_pointer(
             &mut self.p,
             &mut self.tracks,
             &mut self.presents,
-            present,
+            extra,
             || {
                 self.painted = None;
                 self.moved = 0;

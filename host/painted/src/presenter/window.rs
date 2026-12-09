@@ -60,7 +60,11 @@ impl<D: DataSource> Presenter<D> {
         if geometry_changed {
             self.collection.advance_all();
         }
-        self.after_commit()
+        let error = self.after_commit();
+        if error.is_none() {
+            return self.retry_pending_device();
+        }
+        error
     }
 }
 
@@ -207,7 +211,11 @@ impl<D: DataSource> Presenter<D> {
         // A window that lays nothing out still changes what each owner reads of it, its keyboard first (D7)
         let synced = self.window.owner_syncs;
         let error = self.fit_window();
-        self.sync_owners_after(synced, error)
+        let error = self.sync_owners_after(synced, error);
+        if error.is_none() {
+            return self.retry_pending_device();
+        }
+        error
     }
 
     /// The window the shell last told, if it has told one.
