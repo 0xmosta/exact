@@ -246,27 +246,59 @@ pub(crate) fn mark(plan: &Plan, parts: &mut [Option<Parts>]) {
         if NodeType::from_wire(node.node_type) != Some(NodeType::Pressable) {
             continue;
         }
-        for (_, decls) in p.iter_mut().flat_map(|p| &mut p.media) {
-            let copies = mark_padding(decls);
-            let start = copies.contains("--exact-padding-inline-start:");
-            let both = copies.contains("--exact-padding-left:")
-                && copies.contains("--exact-padding-right:");
-            // A rule names its pair's sides one way (`exact_web::css::inline_side`).
-            debug_assert!(!(start && both), "{decls}");
-            decls.push_str(&copies);
-            // neutral.css reads a physical side's copy before the logical
-            // start's, so a rule voids the copies of the other form that the
-            // class or an earlier rule wrote. A logical start then holds in
-            // either direction, and a clear of both physical sides leaves the
-            // mark the sheet's padding, as the same clear alone does.
-            if start {
-                decls.push_str("--exact-padding-left:initial;--exact-padding-right:initial;");
-            }
-            if both {
-                decls.push_str("--exact-padding-inline-start:initial;");
+        if let Some(part) = p.as_mut() {
+            // Re-copy the class's inline padding after `modes.rs` writes its
+            // token `var()`s (`math_rows_in` rewrites `padding-*`, leaving
+            // earlier `--exact-padding-*` copies holding folded sentinels).
+            refresh_mark_padding(&mut part.css);
+            for (_, decls) in &mut part.media {
+                let copies = mark_padding(decls);
+                let start = copies.contains("--exact-padding-inline-start:");
+                let both = copies.contains("--exact-padding-left:")
+                    && copies.contains("--exact-padding-right:");
+                // A rule names its pair's sides one way (`exact_web::css::inline_side`).
+                debug_assert!(!(start && both), "{decls}");
+                decls.push_str(&copies);
+                // neutral.css reads a physical side's copy before the logical
+                // start's, so a rule voids the copies of the other form that the
+                // class or an earlier rule wrote. A logical start then holds in
+                // either direction, and a clear of both physical sides leaves the
+                // mark the sheet's padding, as the same clear alone does.
+                if start {
+                    decls.push_str("--exact-padding-left:initial;--exact-padding-right:initial;");
+                }
+                if both {
+                    decls.push_str("--exact-padding-inline-start:initial;");
+                }
             }
         }
     }
+}
+
+/// Replaces any earlier `--exact-padding-*` copies on a bare button's class
+/// with fresh copies of its final `padding-*` declarations (`mark_padding`).
+fn refresh_mark_padding(css: &mut String) {
+    if !css.contains("padding-left:")
+        && !css.contains("padding-right:")
+        && !css.contains("padding-inline-start:")
+    {
+        return;
+    }
+    let mut kept = String::with_capacity(css.len());
+    for (name, value) in crate::modes::declarations(css) {
+        if matches!(
+            name,
+            "--exact-padding-left" | "--exact-padding-right" | "--exact-padding-inline-start"
+        ) {
+            continue;
+        }
+        kept.push_str(name);
+        kept.push(':');
+        kept.push_str(value);
+        kept.push(';');
+    }
+    kept.push_str(&mark_padding(&kept));
+    *css = kept;
 }
 
 #[cfg(test)]

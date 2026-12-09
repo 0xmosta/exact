@@ -815,3 +815,73 @@ fn a_type_token_with_math_size_emits_css_math_on_web_js_and_wasm() {
         "{wasm_css}"
     );
 }
+
+#[test]
+fn a_bare_button_class_mark_padding_copies_math_var_in_dev_and_release() {
+    let dir = crate::TestDir::new("exact-web-js-button-mark-math");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  density = cozy | compact\n\ntheme\n  gutter: length = 12px\n  space.edge: length = 8px\n    when density=compact: 4px\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        r#"component App
+  view
+    column
+      button appearance="none" padding-left="calc(gutter * 2)"
+        text "Static"
+      button appearance="none" padding-inline-start="calc(space.edge * 2)"
+        text "Varying"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let dev = crate::emit::emit(&plan, false, true).unwrap();
+    assert!(
+        dev.css
+            .contains("padding-left:calc((var(--x-gutter)) * 2);")
+            && dev
+                .css
+                .contains("--exact-padding-left:calc((var(--x-gutter)) * 2);"),
+        "{}",
+        dev.css
+    );
+    assert!(
+        dev.css
+            .contains("padding-inline-start:calc((var(--x-space-edge)) * 2);")
+            && dev
+                .css
+                .contains("--exact-padding-inline-start:calc((var(--x-space-edge)) * 2);"),
+        "{}",
+        dev.css
+    );
+    assert!(
+        !dev.css.contains("700000") && !dev.css.contains("1400000"),
+        "sentinel leaked into dev CSS: {}",
+        dev.css
+    );
+
+    let release = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(
+        release.css.contains("padding-left:24px;")
+            && release.css.contains("--exact-padding-left:24px;"),
+        "{}",
+        release.css
+    );
+    assert!(
+        release
+            .css
+            .contains("padding-inline-start:calc((var(--x-space-edge)) * 2);")
+            && release
+                .css
+                .contains("--exact-padding-inline-start:calc((var(--x-space-edge)) * 2);"),
+        "{}",
+        release.css
+    );
+    assert!(
+        !release.css.contains("700000") && !release.css.contains("1400000"),
+        "sentinel leaked into release CSS: {}",
+        release.css
+    );
+}

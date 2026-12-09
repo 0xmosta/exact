@@ -432,161 +432,10 @@ pub struct Write {
     pub map: Option<&'static str>,
 }
 
-/// A bound value naming a colour role (LLP 1095 D2) as the role's CSS: each
-/// whole ident token that is a role's name or its WebKit `-apple-system-*`
-/// alias, so a role inside a gradient, a shadow or a shorthand is one too;
-/// the kernel's table, so literal and bound values agree. A `url()`, a
-/// string, a comment, a hash and a function's name are tokens of their own,
-/// and an ident is matched whole, so `context-fill`, `--exact-label` and
-/// `url(label.png)` stay as written.
-pub static SYSTEM_COLOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use exact_kernel::{ColorValue, COLOR_ROLES};
-    // `main` sets the web's column before it emits; a test process does here,
-    // so the map does not depend on which test builds it first.
-    #[cfg(test)]
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
-    let mut pairs = Vec::new();
-    for (i, r) in COLOR_ROLES.iter().enumerate() {
-        let mut css = String::new();
-        exact_kernel::gradient::color_css(&mut css, ColorValue::Role(i as u8));
-        // A CSS colour by its name; an Exact role as `-exact-<role>` (LLP
-        // 1081 D2), so a bare role name stays as written and is no colour.
-        let name = if exact_kernel::style::roles::is_css_system(r) {
-            r.name.to_ascii_lowercase()
-        } else {
-            format!("-exact-{}", r.name)
-        };
-        pairs.push(format!("{name:?}:{css:?}"));
-        if !r.alias.is_empty() {
-            pairs.push(format!("{:?}:{css:?}", r.alias));
-        }
-    }
-    format!(
-        r#"(M=>v=>typeof v==="string"?v.replace(/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w\\\u0080-\uffff]+\(?/gi,t=>M[t.toLowerCase()]??t):v)({{{}}})"#,
-        pairs.join(",")
-    )
-});
-
-/// [`SYSTEM_COLOR_MAP`] for a binding of `plan`, gated as the runner's
-/// `set_plan_style` is (LLP 1095 D3): a value with a `-exact-platform-color()` is
-/// admitted only as one of the plan's own string literals, and writes what
-/// the literal path writes for each of its functions; any other is refused
-/// (an invalid computed declaration: CSS unset, with a diagnostic). A site
-/// that says a refusal in its own words passes a function as the second
-/// argument, which the map returns the result of instead (`shape.js`'s faces).
-pub fn color_map(plan: &Plan) -> String {
-    let map = platform_map(plan);
-    match theme_map(plan) {
-        Some(theme) => format!("((T,M)=>(v,r)=>M(T(v),r))({theme},{map})"),
-        None => map,
-    }
-}
-
-/// @ref LLP 1095 D4 — a bound colour that names a theme entry, or a role the
-/// theme overrides, writes what the literal path writes for the entry: the
-/// kernel's CSS for the colour it stands for. `None` without a theme.
-fn theme_map(plan: &Plan) -> Option<String> {
-    if plan.theme.is_empty() {
-        return None;
-    }
-    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
-    let _profiles = exact_kernel::style::profiled::declarations(
-        plan.profiles
-            .iter()
-            .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
-    );
-    let [mut names, mut written, mut roles, mut written_roles] = [(); 4].map(|()| Vec::new());
-    let varying = crate::modes::properties(plan);
-    for row in &plan.theme {
-        let value = plan.str(row.value);
-        let Some(colour) = exact_kernel::ColorValue::parse_light_dark(value)
-            .or_else(|| exact_kernel::Color::parse(value).map(exact_kernel::ColorValue::Fixed))
-        else {
-            continue;
-        };
-        let role = plan.str(row.role);
-        // The tint's roles stay themselves (`ColorValue::themed`): the page's
-        // `--exact-accent` carries the theme's colour under an authored one.
-        if exact_kernel::style::roles::role(role).is_some_and(exact_kernel::style::roles::tint) {
-            continue;
-        }
-        let mut css = String::new();
-        exact_kernel::gradient::color_css(&mut css, colour);
-        // A token that varies by an app axis is its property (LLP 1121 D7).
-        let varies = varying.iter().find(|(n, _)| n == plan.str(row.name));
-        let text = match varies {
-            Some((_, prop)) => {
-                css = format!("var({prop})");
-                None
-            }
-            None => crate::modes::written_colour(value, colour),
-        };
-        let json = |s: &str| serde_json::to_string(s).unwrap();
-        let entry = |name: String, to: &mut Vec<String>, written: &mut Vec<String>| {
-            to.push(format!("{name}:{}", json(&css)));
-            written.extend(text.map(|text| format!("{name}:{}", json(text))));
-        };
-        entry(json(plan.str(row.name)), &mut names, &mut written);
-        if !role.is_empty() {
-            entry(
-                json(&role.to_ascii_lowercase()),
-                &mut roles,
-                &mut written_roles,
-            );
-        }
-    }
-    // A name is read where the kernel reads one, as it reads it: a shadow's
-    // colour as its bytes (`N`, a role `R`); a gradient's stop, and a
-    // `color-mix()`'s operand after its `in <space>`, as the text the plan
-    // carries (`X`, a role's override `Y`), so the browser interpolates a
-    // stop as the kernel does and mixes as the build's fold does (LLP 1095
-    // D10). A role drawn in the tint is in neither map, as it is in no
-    // kernel table: its row keeps the role. A `light-dark()` half names
-    // nothing (D1), but a mix in one is read; any other colour function is
-    // copied whole, and so is one that is a synthetic token's text, which is
-    // its name (LLP 1121 D3), as are a comment, a `url()` and a quoted
-    // string. `E` finds the end of a function or a mix's method by CSS's
-    // tokens: a parenthesis or a comma in a comment or a string is neither.
-    Some(format!(
-        r#"((N,X,R,Y,H)=>{{X=Object.assign({{}},N,X);Y=Object.assign({{}},R,Y);const F=/\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![-\w])(?:light-dark|color-mix|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|-exact-platform-color|(?:repeating-)?(?:linear|radial|conic)-gradient)\(/gi,T=/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w.\\\u0080-￿]+\(?/gi,M=(s,D,Q)=>s.replace(T,t=>Object.hasOwn(D,t)?H(D[t]):Object.hasOwn(Q,t.toLowerCase())?H(Q[t.toLowerCase()]):t),E=(v,j,c)=>{{let d=0;while(j<v.length){{const x=v[j++];if(x==="\\")j++;else if(x==="/"&&v[j]==="*"){{const e=v.indexOf("*/",j+1);if(e<0)return -1;j=e+2}}else if(x==='"'||x==="'"){{while(j<v.length&&v[j]!==x)j+=v[j]==="\\"?2:1;j++}}else if(x==="(")d++;else if(d&&x===")")d--;else if(!d&&x===c)return j}}return -1}},S=(v,k)=>{{let o="",at=0,m;const W=k===2?s=>s:k?s=>M(s,X,Y):s=>M(s,N,R);if(k===1&&/^(?:\s|\/\*[\s\S]*?\*\/)*in(?:\s|\/\*)/i.test(v)){{at=E(v,0,",");if(at<0)return v;o=v.slice(0,at)}}F.lastIndex=at;while((m=F.exec(v))){{if(m[0].slice(-1)!=="("){{o+=W(v.slice(at,m.index))+m[0];at=F.lastIndex;continue}}let j=E(v,F.lastIndex,")");const open=j<0;if(open)j=v.length;const f=v.slice(m.index,j),n=F.lastIndex-m.index,x=open?-1:/gradient\($/i.test(m[0])?2:["color-mix(","light-dark("].indexOf(m[0].toLowerCase());o+=W(v.slice(at,m.index))+(Object.hasOwn(N,f)?H(N[f]):x<0?f:f.slice(0,n)+S(f.slice(n,-1),x+1)+")");at=j;F.lastIndex=j}}return o+W(v.slice(at))}};return v=>typeof v!=="string"?v:S(v,0)}})({{{}}},{{{}}},{{{}}},{{{}}},{})"#,
-        names.join(","),
-        written.join(","),
-        roles.join(","),
-        written_roles.join(","),
-        // Whether a row read a token, which a mode boundary asks (modes.js).
-        match crate::modes::runtime(plan) {
-            true => "v=>((globalThis.exact??={}).$th=1,v)",
-            false => "v=>v",
-        }
-    ))
-}
-
-/// [`SYSTEM_COLOR_MAP`] behind the platform-colour gate.
-fn platform_map(plan: &Plan) -> String {
-    let admitted: Vec<String> = plan
-        .strings
-        .iter()
-        .filter(|s| s.contains(PLATFORM))
-        .map(|s| {
-            format!(
-                "{}:{}",
-                serde_json::to_string(s).unwrap(),
-                serde_json::to_string(&platform_css(s)).unwrap()
-            )
-        })
-        .collect();
-    if admitted.is_empty() {
-        return SYSTEM_COLOR_MAP.clone();
-    }
-    format!(
-        "((P,M)=>(v,r)=>typeof v===\"string\"&&v.includes(\"{PLATFORM}\")?Object.hasOwn(P,v)?M(P[v]):typeof r===\"function\"?r(v):{refused}:M(v))({{{}}},{m})",
-        admitted.join(","),
-        m = SYSTEM_COLOR_MAP.as_str(),
-        refused = invalid_unset("color")
-    )
-}
-
-const PLATFORM: &str = "-exact-platform-color(";
+mod colors;
+pub use colors::color_map;
+#[cfg(test)]
+use colors::SYSTEM_COLOR_MAP;
 
 /// A bound row whose code can push a metric's name (LLP 1115.002 D6: a
 /// sheet the compiler wrote, choosing between two by a flag) reads each as
@@ -693,41 +542,6 @@ pub(super) fn transition_entries(sampler: &str) -> String {
     format!("v=>{{const spring={spring};return v.replace(/\\/\\*[\\s\\S]*?\\*\\//g,\" \").split(/,(?![^(]*\\))/).map(t=>t.trim().replace(/[A-Z]+/g,c=>c.toLowerCase())).filter(t=>t&&!/(^|\\s)(--exact-\\S*|tint-color|exit-animation|layout-transition|press-scale|drag-timeline|symbol-rendering|symbol-palette|symbol-value|symbol-effect|press-haptic|content-transition|scroll-edge-effect|hover-effect|smart-invert|animation-trigger)(?=\\s|$)/i.test(t)).flatMap(t=>/spring\\(/i.test(t)?spring(t):[t]).map(t=>t.replace(/(^|\\s)-exact-tint-color(?=\\s|$)/i,\"$1--exact-tint\"))}}")
 }
 
-/// `text` with each `-exact-platform-color()` in it as its CSS (its `web` colour or
-/// its fallback), as the kernel writes a literal's.
-fn platform_css(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(PLATFORM) {
-        out.push_str(&rest[..at]);
-        let call = &rest[at..];
-        let mut depth = 0usize;
-        let end = call
-            .char_indices()
-            .find_map(|(i, c)| {
-                match c {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Some(i + 1);
-                        }
-                    }
-                    _ => {}
-                }
-                None
-            })
-            .unwrap_or(call.len());
-        match exact_kernel::ColorValue::parse_light_dark(&call[..end]) {
-            Some(c) => exact_kernel::gradient::color_css(&mut out, c),
-            None => out.push_str(&call[..end]),
-        }
-        rest = &call[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
 mod lengths;
 pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS, TEXT_STYLE_TABLE};
 
@@ -779,7 +593,7 @@ pub fn corner_list(id: StyleId) -> String {
 
 use bound::{
     invalid_unset, ANIMATION_RANGE_MAP, ANIMATION_RANGE_SILENT, CORNER_MAP, CURSOR_MAP,
-    OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP,
+    OUTLINE_STYLE_MAP, POSITION_AREA_MAP, SCHEME_MAP, Z_INDEX_MAP,
 };
 // Match the kernel's basic-shape subset for computed values too: the browser
 // also accepts relative units and calculations that the native parser refuses.
@@ -1000,6 +814,7 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
             with("--exact-accent", "v=>v==null||typeof v===\"string\"&&v.trim()===\"var(--exact-accent, AccentColor)\"?null:/^\\s*auto\\s*$/i.test(v)?\"AccentColor\":typeof v===\"string\"&&v.trim()===\"var(--exact-accent-text, AccentColorText)\"?\"AccentColorText\":v"),
             with("--exact-accent-said", "v=>typeof v===\"string\"&&/^\\s*auto\\s*$/i.test(v)?\"var(--exact-accent-design)\":null"),
         ],
+        StyleId::PositionArea => vec![with("position-area", &POSITION_AREA_MAP)],
         StyleId::PositionTryFallbacks => vec![with(
             "position-try-fallbacks",
             r#"v=>v==null||/^\s*none\s*$/i.test(v)||String(v).split(",").every(a=>{const w=a.replace(/[A-Z]/g,c=>c.toLowerCase()).split(/[\t\n\f\r ]+/).filter(Boolean);return w.length>0&&new Set(w).size===w.length&&w.every(t=>/^flip-(?:block|inline|start)$/.test(t))})?v:"invalid""#,

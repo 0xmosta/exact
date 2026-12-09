@@ -51,6 +51,18 @@ pub(super) static CURSOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock:
     )
 });
 
+// Match `PositionArea::from_css`: ASCII case/whitespace normalization in the
+// admitted keyword order (`StyleId::PositionArea.enum_names()`), plus empty or
+// `unset` clears; reject unadmitted CSS strings like `self-inline-start` or
+// reordered spellings.
+pub(super) static POSITION_AREA_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        r#"v=>{{if(v==null)return null;if(typeof v==="string"){{const n=v.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g,"").replace(/[ \t\n\r\f]+/g," ").replace(/[A-Z]/g,c=>c.toLowerCase());if(n===""||n==="unset")return"unset";if({:?}.includes(n))return n}}return {}}}"#,
+        StyleId::PositionArea.enum_names(),
+        invalid_unset("position-area")
+    )
+});
+
 // Bare-node `outline` / `outline-style` admits only `none` (and empty/`unset` to clear);
 // `solid` belongs in `:focus-visible` looks alone (LLP 1104 D6). Clears and refusals return
 // `null` so the inline property is removed rather than setting `outline-style: unset` (which

@@ -2710,6 +2710,7 @@ name = "exact-web-js"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-kernel",
  "exact-motion",
  "exact-plan",

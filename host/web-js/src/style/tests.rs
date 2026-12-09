@@ -1397,3 +1397,74 @@ console.log(JSON.stringify(out));"#,
         }
     }
 }
+
+#[test]
+fn a_bound_position_area_admits_only_schema_names_and_clears() {
+    let writes = style_writes(StyleId::PositionArea as u16, false, true).unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].name, "position-area");
+    let map = writes[0].map.expect("position-area guard map");
+    let runner = format!(
+        "v=>{{const j=[];globalThis.exact={{journal:j,now:()=>0}};return [({map})(v),j.length]}}"
+    );
+    let inputs: &[serde_json::Value] = &[
+        serde_json::Value::Null,
+        serde_json::json!(""),
+        serde_json::json!(" \t "),
+        serde_json::json!("unset"),
+        serde_json::json!(" UNSET "),
+        serde_json::json!("none"),
+        serde_json::json!("bottom"),
+        serde_json::json!("  BOTTOM\t SPAN-RIGHT  "),
+        serde_json::json!("block-end span-inline-end"),
+        serde_json::json!("BLOCK-START  INLINE-START"),
+        // Unadmitted CSS strings and non-strings must reject with journal + unset.
+        serde_json::json!("self-inline-start"),
+        serde_json::json!("span-right bottom"),
+        serde_json::json!("inherit"),
+        serde_json::json!("bottom span-right extra"),
+        serde_json::json!("top\u{00a0}left"),
+        serde_json::json!("bloc\u{212a}-end"),
+        serde_json::json!("bogus"),
+        serde_json::json!(42),
+    ];
+    let got: Vec<(serde_json::Value, usize)> = {
+        let script = format!(
+            "const f={runner},xs={};console.log(JSON.stringify(xs.map(f)));",
+            serde_json::to_string(inputs).unwrap()
+        );
+        let out = std::process::Command::new("bun")
+            .args(["-e", &script])
+            .output()
+            .expect("bun runs position-area guard");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(
+        got,
+        vec![
+            (serde_json::Value::Null, 0),
+            (serde_json::json!("unset"), 0),
+            (serde_json::json!("unset"), 0),
+            (serde_json::json!("unset"), 0),
+            (serde_json::json!("unset"), 0),
+            (serde_json::json!("none"), 0),
+            (serde_json::json!("bottom"), 0),
+            (serde_json::json!("bottom span-right"), 0),
+            (serde_json::json!("block-end span-inline-end"), 0),
+            (serde_json::json!("block-start inline-start"), 0),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+            (serde_json::json!("unset"), 1),
+        ]
+    );
+}
