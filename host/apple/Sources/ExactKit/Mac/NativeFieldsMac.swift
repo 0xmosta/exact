@@ -40,19 +40,61 @@ extension NodeView {
         let line = cssLine(in: proposed, font: font)
         return NSRect(x: appKit.minX, y: line.minY, width: appKit.width, height: line.height)
     }
-    /// Where NSTextFieldCell must draw a single-line input's text for its
-    /// glyphs to stand where CSS puts them. CSS centres the line box in the
-    /// content box (Chrome's inner editor) and puts the baseline half the
-    /// leading below the line box's top; the cell draws its line at the
-    /// rect's top, the baseline the font's ascent, rounded to a point,
-    /// below it (the field is flipped). The line box rounds in the window's
-    /// device pixels, as a textarea's and a paragraph's do (LLP 1008 §3), so
-    /// at 2x the baseline, and the rect's top, can be on a half point.
+    /// The rect a single-line cell passes to `select(withFrame:)` and
+    /// `edit(withFrame:)`: AppKit puts a borderless field's editor at the rect
+    /// it is given without calling `drawingRect(forBounds:)`, whereas a
+    /// bezeled or bordered cell calls `drawingRect(forBounds:)` itself and
+    /// would inset twice if given an already-inset rect.
+    func editorRect(for proposed: NSRect, framed: Bool) -> NSRect {
+        guard !framed else { return proposed }
+        return nativeEditorRect(in: proposed) ?? authoredEditorRect(proposed, in: proposed) ?? proposed
+    }
+    /// Where NSTextFieldCell must draw and edit a single-line input's text so
+    /// its glyphs stand where CSS puts them and stay stationary on focus
+    /// (LLP 1008 §3). CSS centres the line box in the content box (Chrome's
+    /// inner editor) and puts the baseline half the leading below the line
+    /// box's top; the cell draws its line at the rect's top, the baseline the
+    /// font's ascent, rounded to a point, below it (the field is flipped).
+    /// Snapping `top` to backing pixels and flooring the height to the field
+    /// editor's single-line height keeps AppKit's focus clip view aligned
+    /// without expanding or scrolling on focus.
     func cssLine(in box: NSRect, font: NSFont) -> NSRect {
-        let (above, below) = CSSLineBox.extents(font as CTFont, height: usedLineHeight, scale: pixelScale ?? 1)
+        guard box.height > 0 else { return NSRect(x: box.minX, y: box.minY, width: box.width, height: 0) }
+        let scale = max(1, pixelScale ?? 1)
+        let (above, below) = CSSLineBox.extents(font as CTFont, height: usedLineHeight, scale: scale)
         let baseline = box.minY + (box.height - above - below) / 2 + above
-        let top = max(box.minY, baseline - CSSLineBox.content(font as CTFont).0)
-        return NSRect(x: box.minX, y: top, width: box.width, height: max(0, min(box.maxY, baseline + below) - top))
+        let rawTop = max(box.minY, baseline - CSSLineBox.content(font as CTFont).0)
+        let top = max(box.minY, (rawTop * scale).rounded() / scale)
+        let cssHeight = ceil(max(0, min(box.maxY, baseline + below) - top) * scale) / scale
+        let height = max(cssHeight, Self.fieldEditorLineHeight(for: font, scale: scale))
+        return NSRect(x: box.minX, y: top, width: box.width, height: height)
+    }
+    private static let fieldLineProbe: (storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer) = {
+        let storage = NSTextStorage(), layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 10_000, height: 10_000))
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        return (storage, layout, container)
+    }()
+    private static var fieldLineHeights: [NSFont: CGFloat] = [:]
+    /// The minimum single-line height AppKit's field editor expands to for
+    /// `font`, rounded up to backing device pixels at `scale`.
+    private static func fieldEditorLineHeight(for font: NSFont, scale: CGFloat) -> CGFloat {
+        let raw: CGFloat
+        if let cached = fieldLineHeights[font] {
+            raw = cached
+        } else {
+            let probe = fieldLineProbe
+            probe.storage.setAttributedString(NSAttributedString(string: "Hg", attributes: [.font: font]))
+            probe.layout.ensureLayout(for: probe.container)
+            let fragment = probe.layout.numberOfGlyphs > 0
+                ? probe.layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).height : 0
+            let cell = (" " as NSString).size(withAttributes: [.font: font]).height
+            raw = max(fragment, cell, probe.layout.defaultLineHeight(for: font))
+            if fieldLineHeights.count >= 256 { fieldLineHeights.removeAll(keepingCapacity: true) }
+            fieldLineHeights[font] = raw
+        }
+        return ceil(raw * scale) / scale
     }
     static let editorPadding = NSTextView.fieldEditor().textContainer?.lineFragmentPadding ?? 0
     func layoutField() {
@@ -373,6 +415,14 @@ final class SearchFieldCell: NSSearchFieldCell {
     }
     override func searchTextRect(forBounds rect: NSRect) -> NSRect {
         fieldNode?.nativeEditorRect(in: rect) ?? super.searchTextRect(forBounds: rect)
+    }
+    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+    }
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawingAntialiased(node?.drawsAntialiased == true) { super.drawInterior(withFrame: cellFrame, in: controlView) }

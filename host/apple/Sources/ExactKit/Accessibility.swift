@@ -446,14 +446,16 @@ final class FieldCell: NSTextFieldCell {
         drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// A borderless cell puts the field editor at the rect it is given (the
-    /// field's bounds), not at its drawing rect: an author-drawn field's
-    /// editor gets its line's rect, so the text and the placeholder stand
-    /// where the cell draws them while it is edited too.
+    /// field's bounds), not at its drawing rect: pass the node's line rect for
+    /// borderless fields (authored and grouped/themed native alike) so the text
+    /// and placeholder stay aligned while editing.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + NodeView.ariaAttributes.filter { fieldNode?.ariaAttribute($0) != nil }.map { .init(rawValue: $0) }
@@ -499,10 +501,12 @@ final class SecureFieldCell: NSSecureTextFieldCell {
     }
     /// As `FieldCell`'s.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + NodeView.ariaAttributes.filter { fieldNode?.ariaAttribute($0) != nil }.map { .init(rawValue: $0) }
