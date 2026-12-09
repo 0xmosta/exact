@@ -56,6 +56,7 @@ const MODULES = {
     'host/web/navigation/tab-bar.js',
     'host/web/navigation/type.js',
     'host/web/navigation/urls.js',
+    'host/web/navigation/watch.js',
     'host/web/grant-admission.js',
   ],
 };

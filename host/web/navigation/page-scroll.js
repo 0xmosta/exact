@@ -6,6 +6,7 @@
 // offers that scroller here; the runtime's marker makes it the page's unless the app writes or follows its own offsets
 // (host/web-js/document-scroll.js `markDocument`).
 import { barUnderKeys } from "./tab-bar.js";
+import { descendantsWithId } from "./watch.js";
 
 /** Marks the scroller that is the page's in place of an authored `scroll document`. */
 export const PAGE = "data-exact-page-scroller";
@@ -67,7 +68,10 @@ const authored = (el) => el.getAttribute("data-scrolldocument") === "true";
 export function routeScroller(route) {
   const scrolls = (el) => el.hasAttribute(PAGE) || authored(el) || /^(auto|scroll)$/.test(getComputedStyle(el).overflowY), named = route.getAttribute("data-navigationscroll");
   if (named) {
-    return [...route.querySelectorAll(`[id="${CSS.escape(named)}"]`)].find(scrolls) ?? null;
+    // Among the document's elements with the id (watch.js), not by a query over the route, which reads every row it
+    // holds. A route out of the document is queried.
+    const own = descendantsWithId(route, named);
+    return own.find(scrolls) ?? null;
   }
   let level = [route];
   for (let depth = 0; depth < 8 && level.length && level.length <= 256; depth++) {

@@ -1,8 +1,8 @@
 // Prototype accessors so `<form>` controls named after DOM properties cannot shadow them in browser walks.
-let parentElGet, parentNodeGet, nodeTypeGet;
-const hasAttr = (el, name) => !!(el && (globalThis.Element?.prototype?.hasAttribute && el instanceof Element
+let parentElGet, parentNodeGet, nodeTypeGet, childrenGet;
+export const hasAttr = (el, name) => !!(el && (globalThis.Element?.prototype?.hasAttribute && el instanceof Element
   ? Element.prototype.hasAttribute.call(el, name) : el.hasAttribute?.(name)));
-const getAttr = (el, name) => !el ? null : (globalThis.Element?.prototype?.getAttribute && el instanceof Element
+export const getAttr = (el, name) => !el ? null : (globalThis.Element?.prototype?.getAttribute && el instanceof Element
   ? Element.prototype.getAttribute.call(el, name) : el.getAttribute?.(name) ?? null);
 const matchesEl = (el, sel) => !!(el && (globalThis.Element?.prototype?.matches && el instanceof Element
   ? Element.prototype.matches.call(el, sel) : el.matches?.(sel)));
@@ -13,6 +13,13 @@ const parentEl = (el) => {
     return parentElGet ? parentElGet.call(el) : el.parentElement ?? null;
   }
   return el.parentElement ?? null;
+};
+export const childrenOf = (el) => {
+  if (globalThis.Element?.prototype && el instanceof Element) {
+    childrenGet ??= Object.getOwnPropertyDescriptor(Element.prototype, "children")?.get ?? false;
+    if (childrenGet) return childrenGet.call(el);
+  }
+  return el.children ?? [];
 };
 const parentNodeOf = (el) => {
   if (!el) return null;

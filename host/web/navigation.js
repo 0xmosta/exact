@@ -1,9 +1,10 @@
-export { liveById, sheetLeaves, panelsOf, overPage, pushingList, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, pageSaid, navigation, focusStack, shownStacks, holdRoutes, routeInactive, NAV_ROOTS } from "./navigation/routes.js";
+export { liveById, sheetLeaves, panelsOf, overPage, pushingList, isListRow, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, pageSaid, navigation, navigationRoots, focusStack, shownStacks, holdRoutes, routeInactive, NAV_ROOTS } from "./navigation/routes.js";
+export { treeWatch, withId } from "./navigation/watch.js";
 export { live, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem, authorRole, projectedRole, markMenuItems } from "./navigation/lists.js";
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks, installClipPrecedence } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, scrollValues, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
-export { PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation/page-scroll.js";
+export { PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace, routeScroller } from "./navigation/page-scroll.js";
 export { canonical, cleanURL, dec, enc, fragmentOf, leavesApp, locationOf, mountedHref, withBase } from "./navigation/urls.js";
 export { linkHref, authoredHref, htmlAnchor, linkDestination, writeLinkHref, refreshLinkHref, refreshLinkHrefs, declaredScheme, navigableURL, openBlank, navigates, opaqueSandbox, dataURL, frameURL, pageGivenFiles, refuseURL, commitGuestOrigin, guestMessageAuthorized } from "./navigation/urls.js";
 export { refreshPreparedLinkHrefs } from "./navigation/urls.js";

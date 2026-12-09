@@ -394,7 +394,8 @@ export function memo(fn, t, name) {
   g.n = n;
   return g;
 }
-/** A binding probe's lazy cache; settlement leaves its errors to the tree update. */
+/** A lazy cache of `fn`, run again only after something it read changed. Settlement does not pull it, so its errors
+ * reach its reader: a binding probe's the tree update, a task's gate or key the commit's gate step (schedule.js). */
 export function bindingMemo(fn) {
   const n = node(fn);
   return () => read(n);

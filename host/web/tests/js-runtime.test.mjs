@@ -370,9 +370,9 @@ test('a refused commit that fails an owed read leaves nothing owed when it is re
   clock.agent = true;
   try {
     data.answer = source => source === 'twiceCount' ? { v: 1 } : null;
-    let count, fail, broken = true;
+    let count, fail; const broken = sig(true, 'b'); // the app's key, broken until a commit mends it
     commit(() => { count = res('twiceCount', 'twiceCount', () => [], undefined, undefined, 'n', 0); count(); });
-    gated(1000, act(() => {}), 1, 0, () => true, () => (broken && (count() === 99 || count.f()) ? NaN : 1), 'twice');
+    gated(1000, act(() => {}), 1, 0, () => true, () => (broken() && (count() === 99 || count.f()) ? NaN : 1), 'twice');
     data.answer = source => source === 'twiceCount' ? { v: 1 } : { promise: new Promise((_, no) => { fail = no; }) };
     const slot = sig(null), m = mut('twice-write', slot, [count], 'n');
     commit(() => M(m, 'save', [1]));
@@ -382,8 +382,7 @@ test('a refused commit that fails an owed read leaves nothing owed when it is re
     expect(journal.some(l => l.includes('refused the reads a refused commit owed'))).toBe(true);
     expect([count(), count.f()]).toEqual([1, true]);
     const k = sig(0, 'n');
-    broken = false; // the app's key is a key again: commits stand
-    act(() => W(k, 1))();
+    act(() => { W(broken, false); W(k, 1); })(); // the app's key is a key again: commits stand
     expect(k()).toBe(1);
   } finally { clock.agent = false; }
 });

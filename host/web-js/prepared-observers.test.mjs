@@ -256,7 +256,7 @@ test('dynamic package pictures wait for mount, survive intervening After passes,
     getBoundingClientRect: () => (connected ? { width: 48, height: 32 } : { width: 0, height: 0 }),
   };
   try {
-    globalThis.document = { querySelectorAll: () => (connected && attrs.has('data-exact-picture') ? [img] : []) };
+    globalThis.document = { getElementById: () => null, querySelectorAll: () => (connected && attrs.has('data-exact-picture') ? [img] : []) };
     globalThis.getComputedStyle = () => ({ objectFit: 'cover' });
     URL.createObjectURL = () => 'blob:mock-picture';
     URL.revokeObjectURL = () => {};
@@ -909,6 +909,7 @@ test('retired pictures skip adapters, image switches clear template tint and ref
       head: { append() {} },
       styleSheets: [],
       createElement: () => ({ textContent: '' }),
+      getElementById: () => null,
       querySelectorAll: sel => (sel === '#exact-root img[data-exact-picture]' ? imgs : []),
     };
 
@@ -1208,7 +1209,7 @@ test('v7 regressions: same-flush GPU order, immediate mount poison, dynamic ghos
     };
     URL.createObjectURL = () => `blob:dyn-ghost-${++seq}`;
     URL.revokeObjectURL = u => revoked.push(u);
-    globalThis.document = { querySelectorAll: () => [] };
+    globalThis.document = { getElementById: () => null, querySelectorAll: () => [] };
     globalThis.getComputedStyle = () => ({ objectFit: 'contain' });
     const makeDynImg = () => {
       const attrs = new Map();

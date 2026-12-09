@@ -8,6 +8,7 @@ import { afterAll, test, expect } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-hatches-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -15,6 +16,8 @@ stageHostHelpers(dir);
 writeFileSync(resolve(dir, 'hatches.js'), runtimeSource('hatches.js'));
 writeFileSync(resolve(dir, 'rt.js'), 'export const { onEnd, onMount, journal, clock, viewId, inflight, painted, time, paint, drive } = globalThis.rtStandIn;\n');
 writeFileSync(resolve(dir, 'native.js'), 'export const pageTable = () => { globalThis.pageTables = (globalThis.pageTables ?? 0) + 1; return globalThis.pageModule; };\n');
+// The navigation module's tree watch, real: the container hatches read routes through it.
+writeFileSync(resolve(dir, 'navigation.js'), `export { treeWatch } from ${JSON.stringify(fileURLToPath(new URL('../navigation/watch.js', import.meta.url)))};\n`);
 
 const ends = [], journal = [], clock = { now: 0, epoch: 1, timers: [], agent: true };
 const rt = globalThis.rtStandIn = { onEnd: f => ends.push(f), onMount: f => f(), journal, clock, viewId: e => e.id, inflight: { n: 0 }, painted: () => Promise.resolve(), time() {}, paint() {}, drive() {} };

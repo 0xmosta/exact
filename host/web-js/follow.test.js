@@ -103,3 +103,24 @@ test("a scroller a commit removed is let go", async () => {
   await s.commit();
   expect(s.F.followedScrolls.size).toBe(0);
 });
+
+// A keystroke in a long chat commits with the rows as they were (#3718): the follower lists them only after its
+// child list changed, and follows content that grew with no row resized (an image overflowing its row) at every commit.
+test("a commit that leaves a follower's child list as it was lists none of its rows and still follows its end", async () => {
+  const prior = globalThis.MutationObserver, records = [];
+  globalThis.MutationObserver = class { observe() {} disconnect() {} takeRecords() { return records.splice(0); } };
+  try {
+    const s = setup();
+    let listed = 0;
+    Object.defineProperty(s.el, "children", { get: () => (listed++, []) });
+    await s.commit({ props: { scrollFollowEnd: "true" } });
+    expect(listed).toBe(1);
+    for (let i = 0; i < 3; i++) await s.commit({ grow: 100 });
+    expect([listed, s.el.scrollTop]).toEqual([1, 1200]);
+    records.push({ type: "childList" });
+    await s.commit();
+    expect(listed).toBe(2);
+  } finally {
+    globalThis.MutationObserver = prior;
+  }
+});

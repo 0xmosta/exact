@@ -58,6 +58,9 @@ export function performShortcut(event, root, inertAncestor, backButton, focus = 
     const onArrowControl = el => el?.matches?.(ARROW_CONTROL) || el?.closest?.("[role=menu],[role=menubar]") != null;
     if (onArrowControl(focus) || path.some(onArrowControl)) return false;
   }
+  // A field being typed into keeps every key but Escape and, without AltGraph, a chord with Meta or Control (`matches`),
+  // so a key that can press no shortcut there reads nothing of the page, which costs more with every row it holds.
+  if (editing && (altGraph || !event.metaKey && !event.ctrlKey) && event.key?.toLowerCase() !== "escape") return false;
   const physical = physicalKeys(event, editing, altGraph);
   const matches = (chord) => {
     const parts = chord.split("+");

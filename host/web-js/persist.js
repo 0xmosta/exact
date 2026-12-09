@@ -11,6 +11,8 @@ import { After, statePrefix, W, recommit, say, Origin, usePersistCommit, deferFo
 
 const LIMIT = 16384, APP = statePrefix(), WINDOW = APP + '#window.', Kept = [], Initial = new Map(), BootRead = new Map(), PeerEvents = new Map();
 const NONFINITE = { NaN: NaN, Infinity: Infinity, '-Infinity': -Infinity };
+// A kept slot's value before its first encoding (`encoding`).
+const UNENCODED = Symbol();
 const UTF8 = new TextEncoder();
 const bytes = text => UTF8.encode(text).length;
 // Every UTF-16 code unit encodes to at most 3 UTF-8 bytes, so short strings skip TextEncoder.
@@ -110,7 +112,7 @@ export function keep(s, slot, t, windowScoped = false) {
   s.n.devPersist = rest !== undefined
     ? (restSize <= LIMIT && typeof carried === 'string' && encode(s.n.v, t) !== rest ? rest : 0)
     : last === null && carried === 1 ? 1 : undefined;
-  const k = { s, slot, t, area, key, last, saved, rest, restSize, unread, oversized: null, failed: null };
+  const k = { s, slot, t, area, key, last, saved, rest, restSize, unread, oversized: null, failed: null, encoded: UNENCODED, text: null };
   Kept.push(k);
   if (Kept.length === 1) {
     usePersistCommit(onCommitted);
@@ -257,9 +259,19 @@ function reconcile(area) {
   });
 }
 
+// The slot's value as stored. A value is never changed in place (a write that changes it makes a new one, shape.js
+// `eq`), so one a commit left as it was is not encoded again: a long persisted list costs a keystroke nothing.
+function encoding(k) {
+  if (!Object.is(k.s.n.v, k.encoded)) {
+    k.encoded = k.s.n.v;
+    k.text = encode(k.encoded, k.t);
+  }
+  return k.text;
+}
+
 function flush() {
   for (const k of Kept) {
-    const text = encode(k.s.n.v, k.t);
+    const text = encoding(k);
     if (text === k.failed) {
       // The storage event for a newer choice or removal may still be queued.
       try {

@@ -24,6 +24,9 @@ const stackPage = async (browser, options, source = read('../navigation.js')) =>
     navigation.connect(host, () => false, () => {});
     window.select = key => { document.getElementById('nav').setAttribute('navigationKey', key); navigation.project(host, () => {}); };
     window.unprojected = () => { navigation.project = () => {}; };
+    window.project = () => navigation.project(host, () => {});
+    // The generation of the host's tree (navigation/watch.js), which the passes after a commit compare.
+    window.generation = () => treeWatch(host).generation();
     window.settle = () => { for (const a of document.getAnimations()) a.finish(); };
     window.closeSheet = el => { if (!sheetLeaves(el)) el.remove(); };
     window.box = el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
@@ -657,6 +660,41 @@ for (const engine of ['chromium', 'firefox', 'webkit']) test(`${engine}: two she
       expect([name, got.stepped, got.running, got.marks]).toEqual([name, true, [], [null, null]]);
       for (const [i, expected] of [got.alone[0], got.alone[1] + 10, got.alone[2], got.alone[3] - took].entries()) expect(got.above[i], `${name} dimension ${i}`).toBeCloseTo(expected, 1);
     }
+    await page.close();
+  } finally { await browser.close(); }
+}, 90000);
+
+// The focus's arrival and picture discovery skip a commit whose tree is as the last one left it (#3718), and every
+// commit projects. Reading a stack of dialogs in the frame after a projection measures each alone (`sheetAlone` puts
+// its mark on and takes it off) and writes what the stack already has, which changes nothing.
+test('chromium: a stack of sheets read after each projection leaves the tree as it was', async () => {
+  const browser = await suiteBrowser('chromium');
+  try {
+    const page = await stackPage(browser, { viewport: { width: 1024, height: 1000 }, reducedMotion: 'reduce' });
+    const got = await page.evaluate(async () => {
+      const nav = document.getElementById('nav'), first = document.getElementById('first');
+      const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      // A dialog a component frames, which a read measures alone.
+      first.innerHTML = '<div><header><h2>Edit</h2><button>Save</button></header><div style="overflow:auto">Content</div></div>';
+      const over = nav.appendChild(first.cloneNode(true));
+      over.id = 'over'; over.setAttribute('navigationKey', '3');
+      const setAttribute = Element.prototype.setAttribute;
+      let measured = 0;
+      Element.prototype.setAttribute = function (name, value) {
+        if (name === 'data-exact-sheet-alone') measured++;
+        return setAttribute.call(this, name, value);
+      };
+      try {
+        select('3');
+        for (let i = 0; i < 2; i++) { project(); await frames(); settle(); }
+      } finally {
+        Element.prototype.setAttribute = setAttribute;
+      }
+      const at = generation();
+      for (let i = 0; i < 5; i++) { project(); await frames(); }
+      return [generation() - at, measured > 0];
+    });
+    expect(got).toEqual([0, true]);
     await page.close();
   } finally { await browser.close(); }
 }, 90000);

@@ -1435,3 +1435,20 @@ test("a plan without persisted slots drops the persist commit hook from its bund
   expect(withoutPersist).not.toContain("writesList");
   expect(withPersist).toMatch(/PersistCommit\s*\(/);
 });
+
+// A keystroke into a draft beside a long persisted history (#3718): the history is encoded once, not at each commit.
+test("a commit that leaves a persisted list as it was encodes none of it", () => {
+  const messages = Array.from({ length: 300 }, (_, i) => `message ${i}`);
+  const h = persistHarness([{ slot: "messages", initial: messages, t: ["[", "s"] }, { slot: "draft", initial: "", t: "s" }]);
+  const stringify = JSON.stringify;
+  let encoded = 0;
+  JSON.stringify = (...a) => (encoded++, stringify(...a));
+  try {
+    for (const draft of ["a", "ab", "abc"]) h.tab.commit(() => h.tab.write("draft", draft));
+  } finally {
+    JSON.stringify = stringify;
+  }
+  expect(encoded).toBe(3);
+  h.tab.commit(() => h.tab.write("messages", [...messages, "sent"]));
+  expect(h.snapshot().local.find(([key]) => key.endsWith(".messages"))?.[1]).toBe(JSON.stringify([...messages, "sent"]));
+});

@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
+import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
 import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -1147,14 +1147,21 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     if (route.hasAttribute("aria-modal") === nonmodal) nonmodal ? route.removeAttribute("aria-modal") : route.setAttribute("aria-modal", "true");
   };
   const syncDialogs = () => {
-    for (const route of root.querySelectorAll(":is([navigationPresentation], [data-exact-dialog]):not([data-exiting])")) {
-      if (route.parentElement.closest("[navigationBack]")) dialog(route);
+    const tree = treeWatch(root);
+    for (const route of new Set([...tree.carrying("navigationPresentation"), ...tree.carrying("data-exact-dialog")])) {
+      if (!Element.prototype.hasAttribute.call(route, "data-exiting") && route.parentElement.closest("[navigationBack]")) dialog(route);
     }
   };
   if (NAV_ROOTS) navigation.afterProject?.(projected => { if (projected === root && root.isConnected) syncDialogs(); });
+  // The tree's generation (watch.js) the last arrival started from: one over a tree that has not changed since finds
+  // every stack as it left it, so the focus has nowhere to follow.
+  let arrivedAt;
   const arrive = () => {
     if (!NAV_ROOTS) return;
-    const navs = root.querySelectorAll("[navigationBack]");
+    const at = treeWatch(root).generation();
+    if (at === arrivedAt) return;
+    arrivedAt = at;
+    const navs = navigationRoots(root);
     if (navs.length === 0) return;
     syncDialogs();
     const active = document.activeElement, by = recentPress();

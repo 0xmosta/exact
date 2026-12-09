@@ -1,6 +1,7 @@
 import { inertAncestor } from "./layers.js";
 import { withOpenPopovers } from "./facts.js";
 import { PAGE } from "./page-scroll.js";
+import { inTreeOrder, nodeType } from "./watch.js";
 
 // The eager scrollFollowEnd projection also belongs to this DOM controller.
 export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t)) {
@@ -64,6 +65,13 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
       }
     }
     rememberScroll(s);
+    // Listing the rows costs as many as the scroller holds, so they are listed again only once its child list has
+    // changed, where an observer reports that (each commit settles, a keystroke's included).
+    s.listChanged ||= !s.list || s.list.takeRecords().length > 0;
+    if (!s.listChanged) {
+      return;
+    }
+    s.listChanged = false;
     const children = [...s.el.children];
     if (children.length !== s.children.length || children.some((el, i) => el !== s.children[i])) {
       s.observer.disconnect();
@@ -79,6 +87,7 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
     if (old || !enabled) {
       if (old && !enabled) {
         old.observer.disconnect();
+        old.list?.disconnect();
         el.removeEventListener("scroll", old.scrolled);
         el.removeEventListener("scrollend", old.ended);
         el.removeEventListener("touchstart", old.touchStart);
@@ -103,8 +112,17 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
       touching: false,
       userScrolling: false,
       userQuiet: null,
-      children: []
+      children: [],
+      list: null,
+      listChanged: true
     };
+    // A DOM with no observer that reports (the differential driver's, a test's stand-in) lists the rows at each settle.
+    if (globalThis.MutationObserver?.prototype.takeRecords) {
+      s.list = new MutationObserver(() => {
+        s.listChanged = true;
+      });
+      s.list.observe(el, { childList: true });
+    }
     const markUserScroll = () => {
       s.userScrolling = true;
       cancel(s.userQuiet);
@@ -199,10 +217,53 @@ let clippedEls = new Set();
 /** Whether `scroll document` is currently locked behind a modal or inert layer. */
 export const isDocumentScrollLocked = () => scrollLocked;
 
-const openModals = () =>
-  typeof globalThis.document?.querySelectorAll === "function"
-    ? [...document.querySelectorAll(withOpenPopovers("dialog:modal", '[role="alertdialog"]:popover-open'))]
-    : [];
+// The open modals: of the document's dialogs and alertdialogs, those open now. Each lock asks each of them, so one that
+// opens or arrives with no attribute written (a popover shown, an open dialog moved in) is found as a query finds it.
+// They are kept from an observer's records, since a query over the whole document costs more with every row it holds.
+const MAY_BE_MODAL = 'dialog, [role="alertdialog"]';
+let mayBeModal = null, mayBeModalIn = null, mayBeModalWatch = null;
+const keepMayBeModal = (records) => {
+  const matches = (el) => Element.prototype.matches.call(el, MAY_BE_MODAL);
+  const within = (el) => Element.prototype.querySelectorAll.call(el, MAY_BE_MODAL);
+  for (const record of records) {
+    if (record.type === "attributes") {
+      // A node taken out is still reported until the records are next delivered.
+      if (matches(record.target) && mayBeModalIn.contains(record.target)) mayBeModal.add(record.target);
+      else mayBeModal.delete(record.target);
+      continue;
+    }
+    // Elements only, in any realm: one another window made and this document adopted fails this window's
+    // `instanceof Element`, and a text replaced holds no dialog. What left is a removed element or one it still holds.
+    for (const node of record.removedNodes) {
+      if (nodeType(node) !== 1 || mayBeModalIn.contains(node)) continue;
+      mayBeModal.delete(node);
+      for (const inner of within(node)) mayBeModal.delete(inner);
+    }
+    for (const node of record.addedNodes) {
+      if (nodeType(node) !== 1 || !mayBeModalIn.contains(node)) continue;
+      if (matches(node)) mayBeModal.add(node);
+      for (const inner of within(node)) mayBeModal.add(inner);
+    }
+  }
+};
+const openModals = () => {
+  const doc = globalThis.document;
+  if (typeof doc?.querySelectorAll !== "function") return [];
+  const selector = withOpenPopovers("dialog:modal", '[role="alertdialog"]:popover-open');
+  // A DOM whose observer does not report (the server renderer's, the differential driver's) is queried each time.
+  if (!globalThis.MutationObserver?.prototype.takeRecords) return [...doc.querySelectorAll(selector)];
+  if (mayBeModalIn !== doc) {
+    mayBeModalWatch?.disconnect();
+    mayBeModalIn = doc;
+    mayBeModal = new Set(doc.querySelectorAll(MAY_BE_MODAL));
+    mayBeModalWatch = new MutationObserver(keepMayBeModal);
+    mayBeModalWatch.observe(doc, { subtree: true, childList: true, attributeFilter: ["role"] });
+  }
+  keepMayBeModal(mayBeModalWatch.takeRecords());
+  const open = [...mayBeModal].filter((el) => Element.prototype.matches.call(el, selector));
+  // In tree order, as a query answers: a lock takes the last opened of them, and of two opened together the later.
+  return open.sort(inTreeOrder);
+};
 
 function canScrollInDirection(node, oy, ox, rtl, dx, dy) {
   const canY = (oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1;
