@@ -888,3 +888,61 @@ test('sticky boxes and their descendants compare at the translation expected by 
   // A 20-point offset in the transformed footer's local space can cancel 40 points in the scroller.
   expect(frameDifferences(capture(152, 220, 48), capture(112, 220, 88))).toEqual([]);
 });
+
+test('a refused rebuild retries until it applies, skips with a note if refusal persists, and still fails on malformed or transport errors', async () => {
+  const tree = { nodes: [{ id: 1, parent: null, type: 'View', props: {} }, { id: 2, parent: 1, type: 'Text', props: {} }] };
+  const boxes = reply({ 1: [0, 0, 390, 844], 2: [0, 10, 390, 20] }, allIn([1, 2]));
+  const held = "rebuild: the running plan did not boot again with the app's state";
+
+  const compare = async (onRebuild) => {
+    let rebuilds = 0;
+    const session = {
+      clock: async () => ({ settled: true }),
+      op: async ({ op }) => {
+        if (op === 'tree') return tree;
+        if (op === 'boxes') return boxes;
+        if (op === 'state') return { keyboard: { visible: false } };
+        if (op === 'rebuild') return onRebuild(++rebuilds);
+        return {};
+      },
+    };
+    const notes = [], failures = [];
+    jest.useFakeTimers();
+    try {
+      let settled = false;
+      const compared = compareWithFreshBuild(session, 'search', notes, failures).finally(() => { settled = true; });
+      for (let steps = 0; !settled && steps < 40; steps++) {
+        for (let ticks = 0; !settled && jest.getTimerCount() === 0 && ticks < 32; ticks++) await Promise.resolve();
+        if (!settled) jest.advanceTimersByTime(100);
+      }
+      await compared;
+    } finally {
+      jest.useRealTimers();
+    }
+    return { notes, failures, rebuilds };
+  };
+
+  // Thrown host error reply (as `operationReply` throws): retries until applied.
+  expect(await compare((n) => {
+    if (n <= 3) throw Object.assign(new Error(`rebuild: ${held}`), { reply: { error: held } });
+    return { rebuilt: true };
+  })).toEqual({ notes: [], failures: [], rebuilds: 4 });
+
+  // Persistent thrown host error reply becomes a documented skip note, not a failure.
+  expect(await compare(() => {
+    throw Object.assign(new Error(`rebuild: ${held}`), { reply: { error: held } });
+  })).toEqual({ notes: [`not compared with a fresh build: ${held}`], failures: [], rebuilds: 21 });
+
+  // Direct `{ error }` reply object also skips cleanly once retries expire.
+  expect(await compare(() => ({ error: held })))
+    .toEqual({ notes: [`not compared with a fresh build: ${held}`], failures: [], rebuilds: 21 });
+
+  // Malformed or transport errors fail immediately without retrying.
+  expect(await compare(() => {
+    throw Object.assign(new Error('rebuild: bad'), { malformed: true, reply: { malformed: true, error: 'bad' } });
+  })).toEqual({ notes: [], failures: ['search: the comparison with a fresh build: rebuild: bad'], rebuilds: 1 });
+
+  expect(await compare(() => {
+    throw new Error('carrier closed');
+  })).toEqual({ notes: [], failures: ['search: the comparison with a fresh build: carrier closed'], rebuilds: 1 });
+});

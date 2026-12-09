@@ -72,5 +72,46 @@ extension NavigationBarIOSTests {
         // In a scene's window UIKit moves the bar into search in a transition, and the blur waits for it (`HeaderSearch.resign`)
         until("the blur ends the field's editing") { !search.searchBar.searchTextField.isFirstResponder }
     }
+
+    /// #3897: typing into a bar's search field starts UIKit's search presentation transition;
+    /// `searchTransitioning` and `clock settle` wait for that transition to finish so an
+    /// immediate `rebuild` succeeds on the first try without leaking a queued replacement.
+    func testHeaderSearchPresentationSettlesBeforeRebuildAndRefusedRebuildQueuesNothing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents a search controller in a transition only in a scene window")
+        }
+        let session = try fixture("action-search", module: false)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        let search = try XCTUnwrap(route.navigationItem.searchController)
+        let barSearch = try XCTUnwrap(route.search)
+        let input = try node(session, "header-search")
+        let agent = Agent(session: session)
+
+        // Start typing directly in the bar's search field, launching UIKit's search presentation.
+        XCTAssertNil(agent.type(["id": Int(input.id), "text": "plank"])["error"])
+        XCTAssertTrue(search.searchBar.searchTextField.isFirstResponder)
+
+        // While the presentation transition is active, `searchTransitioning` and `hostsInTransition`
+        // report it and a refused `rebuild()` must not enqueue a delayed replacement.
+        if barSearch.presenting || search.transitionCoordinator != nil || route.transitionCoordinator != nil {
+            XCTAssertTrue(session.presenter.navigationHost.searchTransitioning)
+            XCTAssertTrue(agent.hostsInTransition)
+            if session.app.replacements.interactionHold != nil {
+                XCTAssertFalse(session.app.rebuild(), "rebuild refuses while UIKit's search transition holds")
+                XCTAssertNil(session.app.replacements.reason, "refused rebuild must not leave a queued replacement")
+            }
+        }
+
+        // `clock settle` waits until the search presentation transition ends so `rebuild()` succeeds at once.
+        let settled = agent.clock(["settle": true])
+        XCTAssertEqual(settled["settled"] as? Bool, true, "clock settle finishes after search presentation: \(settled)")
+        XCTAssertFalse(barSearch.presenting)
+        XCTAssertNil(search.transitionCoordinator)
+        XCTAssertNil(route.transitionCoordinator)
+        XCTAssertFalse(session.presenter.navigationHost.searchTransitioning)
+        XCTAssertTrue(session.app.rebuild(), "rebuild succeeds on the first try once clock settle returns")
+        XCTAssertNil(session.app.replacements.reason)
+    }
 }
 #endif

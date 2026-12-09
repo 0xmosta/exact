@@ -354,6 +354,18 @@ extension NavigationHost: NavigationHosting {
         #endif
     }
 
+    /// Whether an onscreen route's header search controller is mid-presentation or mid-dismissal,
+    /// matching UIKit's non-interactive `transitionCoordinator` that holds plan replacements (#3897).
+    var searchTransitioning: Bool {
+        controllers.values.contains { c in
+            guard c.viewIfLoaded?.window != nil, let search = c.search else { return false }
+            return search.presenting || search.dismissing
+                || search.controller.isBeingPresented || search.controller.isBeingDismissed
+                || search.controller.transitionCoordinator.map { !$0.isInteractive } == true
+                || c.transitionCoordinator.map { !$0.isInteractive } == true
+        }
+    }
+
     func floatingSearchKeyboard(in view: UIView) -> CGRect? {
         #if os(iOS)
         guard presenter.keyboardPolicy != "overlays-content" else { return nil }

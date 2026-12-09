@@ -34,10 +34,14 @@ package enum ReplacementCompletion: Equatable {
 extension ExactApp {
     /// The running plan applied again in every session with the app's state carried and every view built new: a
     /// fresh build of what the screens show, which the test runner compares with what the steps left (`rebuild`).
-    /// A delivered generation goes through the dev loop's path; otherwise each session applies the plan it booted
-    /// (`bootedPlan`, else the one baked into the library) as a host's plan replacement does, its focus kept.
+    /// Applies synchronously without queuing a held candidate so a refused rebuild never fires later on its own.
     func rebuild() -> Bool {
-        if let plan = lastPlan { return applyTogether(plan, label: "rebuild", resolver: resolver, token: selectedToken, identity: devGeneration, commit: { true }) == .applied }
+        if let plan = lastPlan {
+            guard !transaction, replacements.interactionHold(checkMarked: nil) == nil else { return false }
+            guard commitTogether(plan, label: "rebuild", resolver: resolver, token: selectedToken, identity: devGeneration, module: nil, letGo: false, heldFields: { _ in }, commit: { true }) == .applied else { return false }
+            for session in sessions where session.state != .destroyed { replacements.supersedeSessionBoot(for: session) }
+            return true
+        }
         let booted = sessions.filter { $0.booted && $0.state != .destroyed }
         let baked = booted.contains { $0.bootedPlan == nil } ? Runtime.bakedPlan() : Data()
         return !booted.isEmpty && booted.map { $0.apply($0.bootedPlan ?? baked, label: "rebuild") }.allSatisfy { $0 }

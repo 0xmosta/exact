@@ -22,9 +22,9 @@ export async function compareWithFreshBuild(s, name, notes, failures) {
  * person sees until something re-renders. The restart keeps the app's state but not a component's own `state`, so
  * the boxes are compared only when the tree it builds is the one the steps left (each node's type, props and focus);
  * otherwise `unkept` names the first node that differs. A screen that does not settle, a plan that does not
- * apply again (a request it must wait for), or a keyboard the fresh build does not raise or lower as the steps left
- * it, is `skipped`, with the reason. Returns `{ differences, unkept, skipped }`,
- * the outermost box first.
+ * apply again (a request or host transition that holds replacement past `rebuild`'s retries), or a keyboard
+ * the fresh build does not raise or lower as the steps left it, is `skipped`, with the reason. Returns
+ * `{ differences, unkept, skipped }`, the outermost box first.
  */
 export async function freshBuildDifferences(s) {
   const read = async () => {
@@ -39,8 +39,8 @@ export async function freshBuildDifferences(s) {
   const before = await read();
   if (!before) return { differences: [], skipped: 'the screen the test ended on did not settle' };
   const keysBefore = await keys();
-  const r = await s.op({ op: 'rebuild' });
-  if (r?.error) return { differences: [], skipped: r.error };
+  const refused = await rebuild(s);
+  if (refused) return { differences: [], skipped: refused };
   // What the fresh build sets off after it settles (the keyboard coming back for the focus it kept) is read
   // again until two reads agree; a box the host kept from before stays where it is
   let after = await read();
@@ -56,6 +56,27 @@ export async function freshBuildDifferences(s) {
   if (keysBefore !== await keys()) return { differences: [], skipped: `the keyboard ${keysBefore ? 'up' : 'down'} when the steps ended is not ${keysBefore ? 'up' : 'down'} in the fresh build` };
   const unkept = treeDifference(before.nodes, after.nodes);
   return { differences: unkept ? [] : frameDifferences(before, after), unkept };
+}
+
+/**
+ * Asks the host to rebuild, retrying briefly (up to two seconds) while the host refuses with an error reply
+ * (for example, a transient wall-clock UIKit transition holding replacement). `s.op` throws error replies via
+ * `operationReply`; malformed or transport errors still throw. Returns null once rebuilt, else the last refusal.
+ */
+async function rebuild(s) {
+  for (let tries = 0; ; tries++) {
+    let refusal = null;
+    try {
+      const r = await s.op({ op: 'rebuild' });
+      if (typeof r?.error === 'string') refusal = r.error;
+      else return null;
+    } catch (e) {
+      if (e?.malformed === true || typeof e?.reply?.error !== 'string') throw e;
+      refusal = e.reply.error;
+    }
+    if (tries >= 20) return refusal;
+    await new Promise((done) => setTimeout(done, 100));
+  }
 }
 
 /** `value` with every object's keys in order: a host may write a node's props in any order (a Swift dictionary has none). */

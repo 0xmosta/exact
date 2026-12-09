@@ -137,8 +137,8 @@ extension Agent {
         if presenter.carriedFocus?.tabMove == true { return true }
         #endif
         let navigation = presenter.navigation
-        // UIKit's move of a paired split's search ends by itself, unlike a swipe a finger holds
-        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
+        // UIKit's move of a bar's search ends by itself, unlike a swipe a finger holds
+        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || navigation.searchTransitioning || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
     }
 
     /// Under platform timing UIKit animates an alert's dismissal, and a

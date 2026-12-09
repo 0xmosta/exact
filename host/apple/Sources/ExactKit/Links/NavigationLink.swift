@@ -516,6 +516,8 @@ package protocol NavigationHosting: AnyObject {
     var changing: Bool { get }
     var transitioning: Bool { get }
     var hasInteractiveTransition: Bool { get }
+    /// Whether an onscreen route's header search controller is mid-presentation or mid-dismissal.
+    var searchTransitioning: Bool { get }
     var unanimated: Bool { get set }
     /// A batch inside `startViewTransition()`'s cross-fade: its pushes, pops and presentations land unanimated.
     var crossFading: Bool { get set }
@@ -901,6 +903,7 @@ package final class NoNavigation: NavigationHosting {
     package var changing: Bool { false }
     package var transitioning: Bool { false }
     package var hasInteractiveTransition: Bool { false }
+    package var searchTransitioning: Bool { false }
     package func isArriving(_ node: NodeView) -> Bool { false }
     package func defersAutofocus(_ node: NodeView) -> Bool { false }
 
