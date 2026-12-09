@@ -114,6 +114,7 @@ extension NodeView {
             }
             if materialView != nil || glassSlot != nil { sizeMaterial() }
             fitArrangement()
+            if self === presenter?.navigation.container { presenter?.navigation.fitOwner() }
             presenter?.menus.framed(self)
             presenter?.stickies.regridded(id)
         }

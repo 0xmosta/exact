@@ -505,7 +505,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         parent.addChild(nav)
         let mount = ownerMount(p.root)
         nav.view.frame = ownerFrame(nav, in: mount)
-        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        nav.view.autoresizingMask = []
         mount.addSubview(nav.view)
         nav.view.setPaintForeground(aboveAuthored: false)
         fitOwner()

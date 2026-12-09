@@ -413,7 +413,7 @@ extension NavigationHost {
         // Sized before it enters the window, where UIKit lays it out.
         let mount = ownerMount(root)
         view.frame = ownerFrame(holder, in: mount)
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.autoresizingMask = []
         mount.addSubview(view)
         if abortIfStale() { return }
         view.setPaintForeground(aboveAuthored: false)

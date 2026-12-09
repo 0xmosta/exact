@@ -206,9 +206,10 @@ extension Presenter {
             // A box is drawn past its frame by its reach and ancestor cover (LLP 1123 D13)
             reached = v.reached(place)
             let framed = reached?.frame ?? v.unreachedFrameInParent(at: place)
+            let frameChanged = v.frame != framed
             if v.kind == "native", framed.size != v.frame.size, Presenter.animationMayBeOpen, let natives = session?.natives {
                 natives.resize(v) { v.frame = framed }
-            } else if v.frame != framed {
+            } else if frameChanged {
                 v.frame = framed
             }
             if v.bounds.origin != .zero { v.bounds.origin = .zero }
@@ -220,6 +221,7 @@ extension Presenter {
                 v.more.appliedParentOrigin = nextParentOrigin
             }
             if originChanged { v.repositionChildrenForOriginChange() }
+            if frameChanged || originChanged, v === navigation.container { navigation.fitOwner() }
             if let parent = v.parentNode, v.hasFrameOutset || parent.cover != .zero {
                 if applying { owners.noteCoverDirty(parent.id) } else { v.syncAncestorsCover() }
             }

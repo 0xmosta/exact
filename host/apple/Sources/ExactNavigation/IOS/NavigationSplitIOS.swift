@@ -211,7 +211,7 @@ extension NavigationHost {
         parent.addChild(split.controller)
         let mount = ownerMount(p.root)
         split.controller.view.frame = ownerFrame(split.controller, in: mount)
-        split.controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        split.controller.view.autoresizingMask = []
         mount.addSubview(split.controller.view)
         split.controller.view.setPaintForeground(aboveAuthored: false)
         fitOwner()
