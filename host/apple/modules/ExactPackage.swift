@@ -1441,6 +1441,31 @@ public final class ExactAudioSession {
     }
 }
 
+/// Bounded reader for Apple's CMS-wrapped XML provisioning profiles (`embedded.mobileprovision` / `embedded.provisionprofile`).
+public enum ExactProvisioningProfile {
+    public static let maxBytes = 1024 * 1024
+    public enum ReadResult { case entitlements([String: Any]), missing, unreadable }
+
+    public static func read(at url: URL) -> ReadResult {
+        guard let handle = FileHandle(forReadingAtPath: url.path) else {
+            var status = stat()
+            return lstat(url.path, &status) != 0 && errno == ENOENT ? .missing : .unreadable
+        }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxBytes + 1),
+              let entitlements = parse(data) else { return .unreadable }
+        return .entitlements(entitlements)
+    }
+
+    public static func parse(_ data: Data) -> [String: Any]? {
+        guard data.count <= maxBytes, let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil),
+              let entitlements = (plist as? [String: Any])?["Entitlements"] as? [String: Any] else { return nil }
+        return entitlements
+    }
+}
+
 #if os(macOS)
 
 /// Shared by the display list and still capture (LLP 1178 D1–D3).

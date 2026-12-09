@@ -280,7 +280,14 @@ extension NodeView {
             || old["clip_path"] != s["clip_path"] || old["mask_image"] != s["mask_image"]
             || old["filter"] != s["filter"] || old["backdrop_filter"] != s["backdrop_filter"]
             || old["perspective"] != s["perspective"] else { return }
-        syncCoverAfterReachChange()
+        if presenter?.isApplying == true {
+            presenter?.ownerTerms.noteCoverDirty(id)
+            return
+        }
+        let next = requiredCover()
+        guard !NSEdgeInsetsEqual(next, cover) else { return }
+        setCover(next, forceFrame: false)
+        syncAncestorsCover()
     }
 
     /// Repaints the box's layer when its cover-only strip appears, changes, or disappears.

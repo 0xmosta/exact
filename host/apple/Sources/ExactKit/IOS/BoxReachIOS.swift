@@ -243,7 +243,13 @@ extension NodeView {
             || old["clip_path"] != s["clip_path"] || old["mask_image"] != s["mask_image"]
             || old["filter"] != s["filter"] || old["backdrop_filter"] != s["backdrop_filter"]
             || old["perspective"] != s["perspective"] else { return }
-        syncCoverAfterReachChange()
+        if presenter?.applying == true {
+            presenter?.owners.noteCoverDirty(id)
+            return
+        }
+        guard requiredCover() != cover else { return }
+        let chain = collectCoverChain(from: self)
+        applyCoverChainTopDown(chain)
     }
 
     /// The outsets past `laidOutBox` this view must cover so UIKit propagates safe-area insets
