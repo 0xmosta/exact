@@ -96,6 +96,7 @@ pub struct Bridge<D: DataSource> {
     /// Decoded static embedded plan cached across `plan_launch_viewport_flags`
     /// and the immediately following `boot_bytes` (consumed once at boot).
     pub(super) decoded_static_plan: Option<(usize, usize, exact_plan::Plan)>,
+    pub(super) asset_root: Option<std::path::PathBuf>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -155,6 +156,7 @@ impl<D: DataSource> Bridge<D> {
             row_reuse: false,
             binary_wire: false,
             decoded_static_plan: None,
+            asset_root: None,
             input: Vec::new(),
             output: Vec::new(),
         }
@@ -464,7 +466,7 @@ impl<D: DataSource> Bridge<D> {
         if let Some(refusal) = self.refuse_analysis() {
             return refusal;
         }
-        match self.boot_fresh(plan, data, hooks, width, height) {
+        match self.boot_fresh(plan, data, hooks, width, height, true) {
             Ok(batch) => self.emit(batch),
             Err(e) => self.refuse(&format!("boot: {e}")),
         }
@@ -507,7 +509,14 @@ impl<D: DataSource> Bridge<D> {
                 None => Ok(admitted),
             });
             match source.and_then(|source| {
-                self.boot_fresh(PlanBytes::Copied(&bytes), source, hooks, width, height)
+                self.boot_fresh(
+                    PlanBytes::Copied(&bytes),
+                    source,
+                    hooks,
+                    width,
+                    height,
+                    false,
+                )
             }) {
                 Ok(batch) => {
                     self.decoded_static_plan = None;
@@ -736,19 +745,6 @@ impl<D: DataSource> Bridge<D> {
         length
     }
 
-    /// Boot from the input buffer's first `len` bytes (a plan the app
-    /// fetched — the dev loop's restart).
-    pub fn prepare_plan(
-        &mut self,
-        len: usize,
-        data: D,
-        hooks: Hooks,
-        width: f32,
-        height: f32,
-    ) -> u32 {
-        self.prepare_plan_with_delivery(len, data, hooks, width, height, None)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_plan_carried(
         &mut self,
@@ -836,6 +832,7 @@ impl<D: DataSource> Bridge<D> {
                 }),
                 self.links.clone(),
                 fonts.map(|callback| (callback, fonts_ctx)),
+                self.asset_root.as_deref(),
                 move |runner| {
                     if native_timers {
                         runner.use_native_timers(true);
@@ -1443,6 +1440,7 @@ pub type Cell<D> = RefCell<Bridge<D>>;
 
 mod answers;
 mod boot;
+pub use boot::asset_root_from_bytes;
 mod canvas_performance;
 use boot::PreparedHost;
 pub(crate) use boot::TreeBase;

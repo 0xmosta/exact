@@ -388,6 +388,7 @@ impl<D: DataSource> Host<D> {
                 None,
                 crate::link::Links::ALL,
                 None,
+                None,
                 |_| Ok(()),
             )?;
             host.commit_boot();

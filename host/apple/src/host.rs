@@ -530,6 +530,7 @@ impl<D: DataSource> Host<D> {
             None,
             links,
             font_hook,
+            None,
             prepare,
         )
     }
@@ -554,6 +555,7 @@ impl<D: DataSource> Host<D> {
         previous: Option<&Self>,
         links: crate::link::Links<D>,
         font_hook: Option<(crate::measure::FontsFn, *mut std::ffi::c_void)>,
+        asset_root: Option<&std::path::Path>,
         prepare: impl FnOnce(&mut Runner<D>) -> Result<(), HostError>,
     ) -> Result<(Host<D>, String), HostError> {
         if let Some(json) = compat {
@@ -565,11 +567,7 @@ impl<D: DataSource> Host<D> {
             }
         }
         let entry_meta = match &plan_bytes {
-            PlanBytes::Entry(_, _, props, configuration)
-                if props.is_some() || configuration.is_some() =>
-            {
-                Some((*props, *configuration))
-            }
+            PlanBytes::Entry(_, _, p, c) if p.is_some() || c.is_some() => Some((*p, *c)),
             _ => None,
         };
         let plan = plan_bytes.decode().map_err(HostError::Plan)?;
@@ -580,16 +578,14 @@ impl<D: DataSource> Host<D> {
             )
             .map_err(HostError::Delivery)?;
         }
-        let entry_props = match entry_meta {
-            Some((props, configuration)) => {
-                Some(snapshot::slots(&plan, props, configuration).map_err(HostError::Layout)?)
-            }
-            None => None,
-        };
+        let entry_props = entry_meta
+            .map(|(props, configuration)| snapshot::slots(&plan, props, configuration))
+            .transpose()
+            .map_err(HostError::Layout)?;
         let carried = entry_props.as_ref().or(carried);
         // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8; LLP 1166.001 D3).
         crate::link::check_supported(&plan)?;
-        if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
+        if let Some(names) = crate::link::missing_in(&plan, crate::link::linked(), asset_root) {
             return Err(HostError::Unlinked(names));
         }
         // This archive links its grammars; every public boot links all (LLP 1047.001 D3; 1053.000 §2).

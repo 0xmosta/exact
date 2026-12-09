@@ -72,7 +72,8 @@ fn boot_vp(p: &[u8], h: f32, mode: u8, ps: &[Patch<'_>]) -> (Host<NoData>, Strin
         Ok(())
     };
     let (mut host, batch) = Host::boot_stored_after_decode_mode(
-        b, NoData, m, ll, vp, None, e, None, None, None, None, "/", f, r, l, None, lk, None, i,
+        b, NoData, m, ll, vp, None, e, None, None, None, None, "/", f, r, l, None, lk, None, None,
+        i,
     )
     .unwrap();
     host.commit_boot();

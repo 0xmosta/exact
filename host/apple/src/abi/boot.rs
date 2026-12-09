@@ -5,6 +5,14 @@ use crate::launch_preloads::StoreWatch;
 use exact_runner::DataSource;
 use std::sync::Arc;
 
+/// Decode an optional UTF-8 asset root path passed across the C ABI.
+pub fn asset_root_from_bytes(bytes: &[u8]) -> Option<std::path::PathBuf> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeBase {
     Empty,
@@ -109,6 +117,24 @@ impl<D: DataSource> Bridge<D> {
         }
         self.launch_facts.cold_entry = None;
         self.replace_host(host, batch)
+    }
+
+    /// Boot from the input buffer's first `len` bytes (a plan the app
+    /// fetched — the dev loop's restart).
+    pub fn prepare_plan(
+        &mut self,
+        len: usize,
+        data: D,
+        hooks: Hooks,
+        width: f32,
+        height: f32,
+    ) -> u32 {
+        self.prepare_plan_with_delivery(len, data, hooks, width, height, None)
+    }
+
+    /// Where bundled assets resolve on disk, for admission sniffing (`link::missing_in`).
+    pub fn set_asset_root(&mut self, root: Option<std::path::PathBuf>) {
+        self.asset_root = root;
     }
 
     /// Prepare with candidate delivery facts, without publishing them globally.
@@ -288,6 +314,7 @@ impl<D: DataSource> Bridge<D> {
         hooks: Hooks,
         width: f32,
         height: f32,
+        sniff_assets: bool,
     ) -> Result<String, String> {
         data.set_document_owner(self.document_owner);
         if let Some(compat) = self.compat {
@@ -337,8 +364,9 @@ impl<D: DataSource> Bridge<D> {
             .host
             .as_ref()
             .map(|host| host.runner().reboot_sequence());
+        let asset_root = sniff_assets.then_some(()).and(self.asset_root.as_deref());
         match exact_runner::time::launching_with(launch, || {
-            Host::boot_stored_after_decode(
+            Host::boot_stored_after_decode_mode(
                 plan,
                 data,
                 measurer,
@@ -353,8 +381,11 @@ impl<D: DataSource> Bridge<D> {
                 self.launch.as_deref().unwrap_or("/"),
                 self.start_on_frame,
                 self.region,
+                None,
+                None,
                 self.links.clone(),
                 fonts.map(|callback| (callback, fonts_ctx)),
+                asset_root,
                 move |runner| {
                     if native_timers {
                         runner.use_native_timers(true);

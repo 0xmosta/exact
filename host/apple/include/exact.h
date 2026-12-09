@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 27
+#define EXACT_ABI_VERSION 28
 
 #ifdef __cplusplus
 extern "C" {
@@ -534,24 +534,26 @@ uint32_t exact_baked_plan(ExactRuntime rt);
 
 /* Boot the plan baked into the library (or, exact_boot_plan, the input
  * buffer's first len bytes — the dev loop's restart, state carried) under a
- * viewport. Returns the first batch's length. A boot that fails leaves the
- * running app, if any, exactly as it was. */
-uint32_t exact_boot(ExactRuntime rt, float width, float height);
+ * viewport. `assets` is an optional UTF-8 asset root directory for sniffing
+ * bundled image assets at admission (LLP 1047.001 §9.6); NULL/0 skips disk
+ * reads (used for complete delivery generations). Returns the first batch's
+ * length. A boot that fails leaves the running app, if any, exactly as it was. */
+uint32_t exact_boot(ExactRuntime rt, float width, float height, const uint8_t *assets, size_t assets_len);
 /* Snapshot-only boot: concatenated plan bytes, UTF-8 kind, and optional props
  * and configuration JSON. Pure boot reads no store or secrets. Timeline refresh
  * is the only data step. */
-uint32_t exact_boot_entry(ExactRuntime rt, size_t plan, size_t kind, size_t props, size_t configuration, float width, float height);
+uint32_t exact_boot_entry(ExactRuntime rt, size_t plan, size_t kind, size_t props, size_t configuration, float width, float height, const uint8_t *assets, size_t assets_len);
 /* A configured widget's refresh receives its placement's configuration: the
  * input buffer's first `configuration` bytes, JSON, or its defaults when zero. */
 uint32_t exact_entry_timeline(ExactRuntime rt, double now_ms, double remaining_ms, size_t configuration, const uint8_t *receipt, size_t receipt_len, const uint8_t *module, size_t module_len);
 /* Gallery-only query: a fresh data seam and scratch store, no host activation. */
 uint32_t exact_refresh_entry(ExactRuntime rt, double now_ms, size_t configuration);
-uint32_t exact_boot_plan(ExactRuntime rt, size_t len, float width, float height);
+uint32_t exact_boot_plan(ExactRuntime rt, size_t len, float width, float height, const uint8_t *assets, size_t assets_len);
 /* First root's launch viewport flags without settlement (bit 0: literal
  * viewport-fit=cover, bit 1: navigation root taking the whole view). Input
  * plan bytes of length len, or the baked plan when len is zero. */
 uint32_t exact_plan_covers_viewport(ExactRuntime rt, size_t len);
-uint32_t exact_prepare_plan(ExactRuntime rt, uint64_t token, size_t len, float width, float height);
+uint32_t exact_prepare_plan(ExactRuntime rt, uint64_t token, size_t len, float width, float height, const uint8_t *assets, size_t assets_len);
 /* Check every participant and commit in one owner job, without intervening turns. */
 uint32_t exact_check_prepared(ExactRuntime rt);
 uint32_t exact_commit_plan(ExactRuntime rt);
@@ -560,7 +562,7 @@ uint32_t exact_commit_plan(ExactRuntime rt);
  * the binary; the caller admits the development origin or signed assets.
  * Requests in flight refuse it (`"requests":true`) unless let_go, nonzero
  * only for a dev generation past its settle window (LLP 1007 §6). */
-uint32_t exact_prepare_module(ExactRuntime rt, uint64_t token, size_t plan, size_t receipt, size_t module, float width, float height, uint32_t let_go);
+uint32_t exact_prepare_module(ExactRuntime rt, uint64_t token, size_t plan, size_t receipt, size_t module, float width, float height, uint32_t let_go, const uint8_t *assets, size_t assets_len);
 /* After first pixel: activate the data source (evaluate a TypeScript module)
  * without committing, so a presenter can run it off its own thread before
  * exact_data_ready. Optional; a no-op once activated. */

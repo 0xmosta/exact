@@ -461,6 +461,11 @@ package final class Runtime {
 
     private var profileResolver: AssetResolver?
     package func setProfileResolver(_ resolver: AssetResolver?) { on { profileResolver = resolver } }
+    private func withAssetRoot<R>(_ body: (UnsafePointer<UInt8>?, Int) -> R) -> R {
+        guard let resolver = profileResolver, !resolver.isComplete else { return body(nil, 0) }
+        var path = resolver.root.path
+        return path.withUTF8 { body($0.baseAddress, $0.count) }
+    }
 
     package func read(_ len: UInt32) -> Batch {
         // The runtime owns these bytes until its next call. The reader copies
@@ -484,14 +489,16 @@ package final class Runtime {
         return data.count
     }
     /// Boot the plan baked into the library under a viewport; the first batch.
-    package func boot(width: CGFloat, height: CGFloat) -> Batch { islands(on { replaced(read(exact_boot(rt, Float(width), Float(height)))) }) }
+    package func boot(width: CGFloat, height: CGFloat) -> Batch {
+        islands(on { replaced(read(withAssetRoot { exact_boot(rt, Float(width), Float(height), $0, $1) })) })
+    }
     /// Run the baked boot on the owner thread without blocking main, delivering
     /// the batch and island flags on the owner before main awaits completion.
     package func startBoot(width: CGFloat, height: CGFloat, completion: @escaping (Batch, UInt8, Bool) -> Void) {
         let rt = self.rt
         Owner.shared.post { [weak self] in
             guard let self else { return }
-            let batch = self.replaced(self.read(exact_boot(rt, Float(width), Float(height))))
+            let batch = self.replaced(self.read(self.withAssetRoot { exact_boot(rt, Float(width), Float(height), $0, $1) }))
             let svg = CoreExports.svgIslands?(rt) ?? 0
             let early = exact_evaluates_from_draw(rt) != 0
             completion(batch, svg, early)
@@ -525,7 +532,7 @@ package final class Runtime {
     package func bootPlan(_ bytes: Data, width: CGFloat, height: CGFloat) -> Batch {
         let batch = on { () -> Batch in
             let n = write(bytes)
-            return replaced(read(exact_boot_plan(rt, n, Float(width), Float(height))))
+            return replaced(read(withAssetRoot { exact_boot_plan(rt, n, Float(width), Float(height), $0, $1) }))
         }
         return islands(batch)
     }
@@ -536,7 +543,7 @@ package final class Runtime {
             let name = Data(kind.utf8)
             var payload = bytes; payload.append(name); payload.append(props ?? Data()); payload.append(configuration ?? Data())
             _ = write(payload)
-            return replaced(read(exact_boot_entry(rt, bytes.count, name.count, props?.count ?? 0, configuration?.count ?? 0, Float(width), Float(height))))
+            return replaced(read(withAssetRoot { exact_boot_entry(rt, bytes.count, name.count, props?.count ?? 0, configuration?.count ?? 0, Float(width), Float(height), $0, $1) }))
         }
         return islands(batch)
     }
@@ -560,7 +567,7 @@ package final class Runtime {
     package func preparePlan(_ bytes: Data, width: CGFloat, height: CGFloat, token: UInt64 = 0) -> Batch {
         return on {
             let n = write(bytes)
-            return read(exact_prepare_plan(rt, token, n, Float(width), Float(height)))
+            return read(withAssetRoot { exact_prepare_plan(rt, token, n, Float(width), Float(height), $0, $1) })
         }
     }
     package func commitPlan() -> Batch { islands(on { replaced(read(exact_commit_plan(rt))) }) }
@@ -585,7 +592,7 @@ package final class Runtime {
             payload.append(module.receipt)
             payload.append(module.bytecode)
             _ = write(payload)
-            return read(exact_prepare_module(rt, token, plan.count, module.receipt.count, module.bytecode.count, Float(width), Float(height), letGo ? 1 : 0))
+            return read(withAssetRoot { exact_prepare_module(rt, token, plan.count, module.receipt.count, module.bytecode.count, Float(width), Float(height), letGo ? 1 : 0, $0, $1) })
         }
     }
     /// Activates the data source without committing (`exact_prepare_data`); run it on the owner.

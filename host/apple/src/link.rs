@@ -789,30 +789,74 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
 }
 
 /// The capabilities `plan` uses that `linked` lacks, by name; `None` when
-/// it links them all. A `data:` image that is an SVG uses SVG, as the bake
-/// counts it, so a plan applied after the bake is held to the same rule; a
-/// bundled asset's bytes are the bake's alone to read. On the Mac, what its
-/// core presents itself ([`Uses::MAC_CORE`]) is never missing.
+/// it links them all. Calls [`missing_in`] with no asset root.
 pub fn missing(plan: &exact_plan::Plan, linked: Uses) -> Option<String> {
+    missing_in(plan, linked, None)
+}
+
+/// The capabilities `plan` uses that `linked` lacks, by name; `None` when
+/// it links them all. Sniffs every bundled image's bytes as `bake/src/link.rs`
+/// does: `data:` URLs always, and bundled assets under `asset_root` when given.
+/// On the Mac, what its core presents itself ([`Uses::MAC_CORE`]) is never missing.
+pub fn missing_in(
+    plan: &exact_plan::Plan,
+    linked: Uses,
+    asset_root: Option<&std::path::Path>,
+) -> Option<String> {
     let mut uses = exact_runner::uses::apple_uses(plan);
     if cfg!(target_os = "macos") {
         uses = uses.beyond(Uses::MAC_CORE);
     }
-    let data_svg = exact_runner::uses::image_sources(plan)
-        .iter()
-        .any(|source| {
-            source
-                .bundled()
-                .and_then(|name| name.strip_prefix("data:"))
-                .is_some_and(|url| {
-                    exact_runner::uses::data_url(url).is_none_or(|b| exact_svg_file::sniff(&b))
-                })
-        });
-    if data_svg {
+    let svg_caps = Uses::NONE.with(Capability::Svg).with(Capability::Effects);
+    if !svg_caps.beyond(linked).beyond(uses).is_empty() && bundles_svg(plan, asset_root) {
         uses = uses.with(Capability::Svg).with(Capability::Effects);
     }
     let missing = uses.beyond(linked);
     (!missing.is_empty()).then(|| missing.to_string())
+}
+
+/// Whether a bundled image source of `plan` is an SVG by bytes (`data:` always,
+/// and bundled files under `asset_root` when given). A source that cannot be
+/// decoded or read under `asset_root` counts as one, matching `bake/src/link.rs`.
+fn bundles_svg(plan: &exact_plan::Plan, asset_root: Option<&std::path::Path>) -> bool {
+    exact_runner::uses::image_sources(plan)
+        .iter()
+        .filter_map(|source| source.bundled())
+        .filter(|name| !name.is_empty())
+        .any(|name| {
+            if let Some(url) = name.strip_prefix("data:") {
+                exact_runner::uses::data_url(url).is_none_or(|b| exact_svg_file::sniff(&b))
+            } else if let Some(root) = asset_root {
+                read_bundled_prefix(root, name).is_none_or(|b| exact_svg_file::sniff(&b))
+            } else {
+                false
+            }
+        })
+}
+
+/// Read up to 4096 bytes of a regular bundled asset strictly inside `root`.
+fn read_bundled_prefix(root: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::path::Component;
+    let rel = std::path::Path::new(name.trim_start_matches('/'));
+    let mut components = rel.components();
+    if !matches!(components.next(), Some(Component::Normal(_)))
+        || !components.all(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let base = std::fs::canonicalize(root).ok()?;
+    let path = std::fs::canonicalize(base.join(rel)).ok()?;
+    if path == base || !path.starts_with(&base) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut prefix = Vec::new();
+    file.take(4096).read_to_end(&mut prefix).ok()?;
+    Some(prefix)
 }
 
 #[cfg(test)]
@@ -1341,5 +1385,75 @@ mod tests {
             .map(|_| ());
             assert!(booted.is_ok(), "{kind}: {booted:?}");
         }
+    }
+
+    #[test]
+    fn missing_in_sniffs_bundled_assets_and_blocks_escapes() {
+        let base = std::env::temp_dir().join(format!("exact-link-svg-{}", std::process::id()));
+        let root = base.join("bundle");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(base.join("outside.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(root.join("assets/a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(
+            root.join("assets/icon.svg"),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("assets/disguised.png"),
+            b"<?xml version=\"1.0\"?>\n<svg/>",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("outside.png"), root.join("assets/escape.png"))
+            .unwrap();
+
+        let images = Uses::NONE.with(Capability::Images);
+        let plan_for = |src: &str| {
+            contract::compile(&format!("component A\n  view\n    image \"{src}\"\n")).unwrap()
+        };
+        for (src, expected) in [
+            ("assets/a.png", None),
+            ("/assets/a.png", None),
+            ("assets/icon.svg", Some("effects, svg")),
+            ("/assets/icon.svg", Some("effects, svg")),
+            ("assets/disguised.png", Some("effects, svg")),
+            ("assets/missing.png", Some("effects, svg")),
+            ("../outside.png", Some("effects, svg")),
+            ("assets/escape.png", Some("effects, svg")),
+            ("data:image/png;base64,iVBORw0KGgo=", None),
+            ("data:image/svg+xml,%3Csvg%2F%3E", Some("effects, svg")),
+        ] {
+            let plan = plan_for(src);
+            assert_eq!(
+                missing_in(&plan, images, Some(&root)).as_deref(),
+                expected,
+                "{src}"
+            );
+            assert_eq!(missing_in(&plan, ALL, Some(&root)), None, "{src}");
+        }
+        assert_eq!(missing_in(&plan_for("assets/icon.svg"), images, None), None);
+        assert_eq!(
+            missing_in(&plan_for("assets/icon.svg"), Uses::NONE, Some(&root)).as_deref(),
+            Some("effects, svg, images")
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn c_header_abi_version_tracks_asset_root_admission() {
+        let header = include_str!("../include/exact.h");
+        let version: u32 = header
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("#define EXACT_ABI_VERSION"))
+            .expect("exact.h declares EXACT_ABI_VERSION")
+            .trim()
+            .parse()
+            .expect("EXACT_ABI_VERSION is a u32");
+        assert!(
+            version >= 28,
+            "EXACT_ABI_VERSION must be at least 28 for boot/prepare asset_root args, got {version}"
+        );
     }
 }
