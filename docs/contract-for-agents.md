@@ -10172,8 +10172,9 @@ scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). I
 animates in `keyframes`, `transition`, and `animation-timeline` on the web, iOS, tvOS,
 macOS, Linux, Windows and Android (on macOS an `iframe`, and a glass in a `glassGroup`,
 keep the list's translation, rotation and scale and draw upright; on Android a text field
-draws and takes touches with its box, but its selection handles, magnifier and
-accessibility bounds stay at the box's upright corner). In `keyframes` and `transition`,
+draws and takes touches with its box, and its view takes the box's translation, rotation
+and scale, leaving only a shear upright for its selection handles, magnifier and
+accessibility bounds). In `keyframes` and `transition`,
 matching primitives interpolate linearly (keeping `skewX`, `skewY` and `skew` distinct),
 `none` and shorter prefixes pad with identity functions when no `matrix()` remains,
 mismatched suffixes decompose via 2D matrix decomposition, and a singular mismatched

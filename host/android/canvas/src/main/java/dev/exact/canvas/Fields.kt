@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -37,8 +38,11 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -326,6 +330,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     private fun make(id: Int, generation: Int): Field {
         val text = bare(FieldText(context))
         text.node = id
+        text.pivotX = 0f; text.pivotY = 0f
         if (log) text.heard = { Log.i(TAG, "field $id keyboard: $it") }
         val port = Port(context)
         port.addView(text, LayoutParams(1, 1, Gravity.TOP or Gravity.LEFT))
@@ -754,9 +759,10 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     /** Each field where the stream draws it now: where it was painted, moved as its scroller's rows are (the reader
-     * moves them itself between exact2's paints, [Scrolling]). Called after every stream and every such move. */
+     * moves them itself between exact2's paints, [Scrolling]) and turned or scaled with its box's matrix. Called after
+     * every stream and every such move. */
     fun place() {
-        for (f in fields.values) if (f.group != 0) position(f)
+        for (f in fields.values) if (f.group != 0 || f.flags and PLACED != 0) position(f)
     }
 
     private fun position(f: Field) {
@@ -780,6 +786,9 @@ internal class Fields(context: Context) : FrameLayout(context) {
             if (f.port.translationY != f.atY) f.port.translationY = f.atY
             if (f.text.translationX != 0f) f.text.translationX = 0f
             if (f.text.translationY != 0f) f.text.translationY = 0f
+            if (f.text.rotation != 0f) f.text.rotation = 0f
+            if (f.text.scaleX != 1f) f.text.scaleX = 1f
+            if (f.text.scaleY != 1f) f.text.scaleY = 1f
             ranges.remove(f.id)
             return
         }
@@ -787,6 +796,35 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val gy = if (f.group != 0) view?.groupOffsetY(f.group) ?: 0f else 0f
         f.atX = (f.x + gx).roundToInt().toFloat()
         f.atY = (f.y + gy).roundToInt().toFloat()
+        // Decompose the drawn matrix into turn and scale about the view's corner (0, 0), leaving only a shear
+        // upright (LLP 1055.000 D5: Android views rotate and scale, never shear).
+        var canTransform = false
+        var rot = 0f; var sx = 1f; var sy = 1f; var mx = f.atX; var my = f.atY
+        if (view?.nativeOrigins?.transform(f.node, fieldToReader) == true) {
+            fieldToReader.getValues(fieldMatrixValues)
+            val a = fieldMatrixValues[Matrix.MSCALE_X]; val c = fieldMatrixValues[Matrix.MSKEW_X]
+            val b = fieldMatrixValues[Matrix.MSKEW_Y]; val d = fieldMatrixValues[Matrix.MSCALE_Y]
+            val p0 = fieldMatrixValues[Matrix.MPERSP_0]; val p1 = fieldMatrixValues[Matrix.MPERSP_1]
+            val lx = hypot(a, b); val ly = hypot(c, d)
+            val det = a * d - b * c
+            if (abs(p0) <= 1e-6f && abs(p1) <= 1e-6f &&
+                lx > 1e-4f && ly > 1e-4f &&
+                abs(det) > 1e-6f * lx * ly &&
+                abs(a * c + b * d) <= 1e-3f * lx * ly) {
+                canTransform = true
+                mx = fieldMatrixValues[Matrix.MTRANS_X]
+                my = fieldMatrixValues[Matrix.MTRANS_Y]
+                if (det < 0f && abs(b) <= 1e-4f * lx && a < 0f) {
+                    rot = 0f; sx = -lx; sy = ly
+                } else {
+                    rot = Math.toDegrees(atan2(b.toDouble(), a.toDouble())).toFloat()
+                    sx = lx; sy = if (det < 0f) -ly else ly
+                }
+                if (abs(rot) < 1e-4f) rot = 0f
+                if (abs(sx - 1f) < 1e-4f) sx = 1f
+                if (abs(sy - 1f) < 1e-4f) sy = 1f
+            }
+        }
         // The port is the field's box within its clip: Android gives a drag to the frontmost view under it that takes
         // drags, and looks no further than that view's children, so a port larger than its field would keep a drag
         // from the fields under it (LLP 1094.001 D5)
@@ -795,9 +833,16 @@ internal class Fields(context: Context) : FrameLayout(context) {
             view?.fieldVisible(f.node, f.w.toFloat(), f.h.toFloat(), fieldVis) == true) {
             if (fieldVis.isEmpty) { left = 0f; top = 0f; right = 0f; bottom = 0f }
             else { left = fieldVis.left; top = fieldVis.top; right = fieldVis.right; bottom = fieldVis.bottom }
-        } else if (f.clipW >= 0f) {
-            left = max(left, f.clipX); top = max(top, f.clipY)
-            right = min(right, f.clipX + f.clipW); bottom = min(bottom, f.clipY + f.clipH)
+        } else {
+            if (canTransform) {
+                fieldVis.set(0f, 0f, f.w.toFloat(), f.h.toFloat())
+                fieldToReader.mapRect(fieldVis)
+                left = fieldVis.left; top = fieldVis.top; right = fieldVis.right; bottom = fieldVis.bottom
+            }
+            if (f.clipW >= 0f) {
+                left = max(left, f.clipX); top = max(top, f.clipY)
+                right = min(right, f.clipX + f.clipW); bottom = min(bottom, f.clipY + f.clipH)
+            }
         }
         val px = left.roundToInt()
         val py = top.roundToInt()
@@ -814,7 +859,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val pxf = px.toFloat(); val pyf = py.toFloat()
         if (f.port.translationX != pxf) f.port.translationX = pxf
         if (f.port.translationY != pyf) f.port.translationY = pyf
-        val txf = f.atX - px; val tyf = f.atY - py
+        if (f.text.pivotX != 0f) f.text.pivotX = 0f
+        if (f.text.pivotY != 0f) f.text.pivotY = 0f
+        if (f.text.rotation != rot) f.text.rotation = rot
+        if (f.text.scaleX != sx) f.text.scaleX = sx
+        if (f.text.scaleY != sy) f.text.scaleY = sy
+        val txf = mx - pxf; val tyf = my - pyf
         if (f.text.translationX != txf) f.text.translationX = txf
         if (f.text.translationY != tyf) f.text.translationY = tyf
         snapshotRange(f)
@@ -940,8 +990,9 @@ internal class Fields(context: Context) : FrameLayout(context) {
         super.requestDisallowInterceptTouchEvent(disallow)
     }
 
-    private val fieldToReader = android.graphics.Matrix()
-    private val readerToField = android.graphics.Matrix()
+    private val fieldToReader = Matrix()
+    private val readerToField = Matrix()
+    private val fieldMatrixValues = FloatArray(9)
     private val point = FloatArray(2)
 
     /** Field [f]'s own coordinates from the reader's view, into [readerToField]: through the matrix the stream drew the

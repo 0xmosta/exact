@@ -265,7 +265,7 @@ pub struct PaintedBox {
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
     projective: Option<Box<ProjectiveHit>>,
-    affine: Option<(Transform, Rect4)>,
+    pub(crate) affine: Option<(Transform, Rect4)>,
     unpress: Option<Box<Transform>>,
     hit: Option<Box<presented::HitGeometry>>,
 }
