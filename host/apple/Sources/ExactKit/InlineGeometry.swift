@@ -500,12 +500,24 @@ extension NodeView {
 
 #if EXACT_AGENT
 extension Agent {
+    #if os(macOS)
     func inlineLayout() -> [[String: Any]] {
         presenter.inlineOwners.keys.sorted().compactMap { id in
             guard let r = presenter.inlineFrame(id) else { return nil }
             return ["id": Int(id), "x": Self.r2(r.minX), "y": Self.r2(r.minY), "w": Self.r2(r.width), "h": Self.r2(r.height)]
         }
     }
+    #else
+    func inlineLayout(scrolls: PresentedScrolls? = nil) -> [[String: Any]] {
+        let scrolls = scrolls ?? PresentedScrolls(presenter.viewport)
+        return presenter.inlineOwners.keys.sorted().compactMap { id in
+            guard let owner = presenter.textHost(id), let frame = presenter.inlineFrame(id) else { return nil }
+            let shift = scrolls.shift(of: owner)
+            let r = frame.offsetBy(dx: shift.x, dy: shift.y)
+            return ["id": Int(id), "x": Self.r2(r.minX), "y": Self.r2(r.minY), "w": Self.r2(r.width), "h": Self.r2(r.height)]
+        }
+    }
+    #endif
 }
 #endif
 

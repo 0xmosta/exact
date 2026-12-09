@@ -600,7 +600,7 @@ extension Agent {
                           "w": Agent.r2(r.width), "h": Agent.r2(r.height),
                           "radii": corners.map { [Double($0.width), Double($0.height)] }])
         }
-        nodes.append(contentsOf: inlineLayout())
+        nodes.append(contentsOf: inlineLayout(scrolls: shown))
         nodes.sort { ($0["id"] as? Int ?? 0) < ($1["id"] as? Int ?? 0) }
         // The page's environment (LLP 1012 §1): the insets the kernel was
         // given, and the keyboard's inset on the viewport, by the web's

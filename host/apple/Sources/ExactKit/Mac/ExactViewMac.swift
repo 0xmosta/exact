@@ -380,10 +380,16 @@ public final class ExactView: NSView {
             // A refused boot is terminal (LLP 1031 D8): the session says why
             // in `bootError`, and a layout does not ask again.
             if case .failed = session.state { return }
+            // Prime the resolved window span before boot so viewport units and
+            // `exactViewport()` see `windowSpan` on the first batch.
+            let bootScreen = resolvedScreen(for: size)
+            let primed = session.primeView(Runtime.ViewChange(screen: .some(bootScreen)),
+                                           fold: session.presenter.fold, displayScale: Double(scale))
             // An embedder's view boots the session at its first real size;
             // the standalone adapter booted it before the window showed.
             session.boot(size: size)
             guard session.booted else { return }
+            if primed { lastScreen = bootScreen }
         }
         var change = Runtime.ViewChange()
         let screen = resolvedScreen(for: size)
