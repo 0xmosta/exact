@@ -172,6 +172,8 @@ final class ShortcutMenu: NSMenu {
     /// if a removal here holds it or its restoration is still to be
     /// written. The host's sync sets its own items' state through this, so
     /// it never writes a state the removal then reverses.
+    /// Whether a removal here holds `item`: its chord is out of the lookup.
+    fileprivate func silences(_ item: NSMenuItem) -> Bool { removed.contains { $0.0 === item } }
     fileprivate func holdHidden(_ item: NSMenuItem, _ hidden: Bool) -> Bool {
         var held = false
         for index in removed.indices where removed[index].0 === item { removed[index].1 = hidden; held = true }
@@ -394,7 +396,25 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
     private var appWide: Set<UInt32> = []
     /// The command that is Settings… (LLP 1030.004 D5).
     private var settingsItem: UInt32?
-    init(presenter: Presenter) { self.presenter = presenter }
+    /// The items that show no chord: their command takes no key now and a
+    /// host item has the chord (`sync`).
+    private var yielding: Set<ObjectIdentifier> = []
+    private var sheetObservers: [NSObjectProtocol] = []
+    init(presenter: Presenter) {
+        self.presenter = presenter
+        super.init()
+        // A sheet beginning or ending on one of the session's windows changes
+        // which commands can take their key (`usable`), and not every sheet's
+        // owner syncs (an open panel's does not). The sheet is attached, or
+        // gone, once the call that posts this returns.
+        sheetObservers = [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                guard self?.presenter?.hosts(note.object as? NSWindow) == true else { return }
+                RunLoop.main.perform(inModes: [.common]) { self?.sync() }
+            }
+        }
+    }
+    deinit { sheetObservers.forEach(NotificationCenter.default.removeObserver) }
     /// The document is replaced: remove its menu items and restore host chords and standard items.
     func reset() {
         for item in Array(items.values) + [fileSeparator, settingsSeparator, editSeparator, viewSeparator] { item.menu?.removeItem(item) }
@@ -402,6 +422,7 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         itemSymbols.removeAll()
         appWide.removeAll()
         settingsItem = nil
+        yielding.removeAll()
         rekey([])
         release(keeping: [])
         for item in replaced { item.isHidden = item.identifier == DevMenu.zoomAlternate }
@@ -514,7 +535,7 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
     }
     fileprivate func menuEquivalent(_ item: NSMenuItem, matching event: NSEvent? = nil) -> String {
         guard let id = (item.representedObject as? NSNumber)?.uint32Value,
-              let view = presenter?.views[id],
+              let view = presenter?.views[id], !yielding.contains(ObjectIdentifier(item)),
               let shortcut = menuShortcut(view) else { return "" }
         if let event, !shortcut.matches(event) { return "" }
         // During a composition a chord without ⌘ is the input method's (`Presenter.passesComposition`).
@@ -539,6 +560,7 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         var concealed: [NSMenuItem] = []
         var live: Set<UInt32> = []
         var chords: [(NSMenuItem, Shortcut?)] = []
+        var idle: Set<ObjectIdentifier> = []
         appWide = []
         settingsItem = nil
         for view in nodes() {
@@ -568,6 +590,7 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
             let settings = placement == nil && shortcut?.key == "," && shortcut?.modifiers == .command && applicationMenu != nil
             if settings || ["about", "app", "help"].contains(placement ?? "") { appWide.insert(view.id) }
             item.isEnabled = enabled(view)
+            if !usable(view) { idle.insert(ObjectIdentifier(item)) }
             item.state = view.props["accessibilitySelected"] == "true" ? .on : .off
             // Placement follows declared semantics and standard chords, never
             // app names, test ids, or a second registry of commands.
@@ -609,16 +632,23 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         // another has takes it from that one. So the host's items give theirs
         // up before the app's take them, and get them back only once no
         // command claims them (studio diary R16).
-        let claimed = chords.compactMap { $0.1.map { ($0.keyEquivalent.lowercased(), $0.modifiers) } }
-        let standing = chords.filter { !$0.0.isHidden }.compactMap { $0.1.map { ($0.keyEquivalent.lowercased(), $0.modifiers) } }
+        // A command whose item more than its own `disabled` disables (inert,
+        // behind a modal dialog or a cover, under a sheet) takes no key, so
+        // it claims no chord: the host's item keeps it, as it does a key the
+        // page leaves alone. A disabled one still takes its key.
+        let taking = chords.filter { !idle.contains(ObjectIdentifier($0.0)) }
+        let claimed = taking.compactMap { $0.1.map { ($0.keyEquivalent.lowercased(), $0.modifiers) } }
+        let standing = taking.filter { !$0.0.isHidden }.compactMap { $0.1.map { ($0.keyEquivalent.lowercased(), $0.modifiers) } }
         rekey(rootProps("menuKeys"))
         release(keeping: claimed)
         claim(claimed)
         stepAside(standing: standing)
         let removals = Set(rootProps("menuRemove"))
+        yielding = yielders(chords, idle: idle, claimed: claimed)
         for (item, shortcut) in chords {
-            item.keyEquivalent = shortcut?.keyEquivalent ?? ""
-            item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
+            let shown = yielding.contains(ObjectIdentifier(item)) ? nil : shortcut
+            item.keyEquivalent = shown?.keyEquivalent ?? ""
+            item.keyEquivalentModifierMask = shown?.modifiers ?? []
         }
         if let windowMenu { place(windowItems, in: windowMenu, at: 0) }
         // After the menu's own items: AppKit's Send Feedback to Apple and
@@ -682,6 +712,16 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         }
         for menu in [fileMenu, applicationMenu, navigationMenu, editMenu, viewMenu, windowMenu, helpMenu] {
             (menu as? ShortcutMenu)?.removeStandardItems(removals)
+        }
+        // This sync's removals hold their items only now.
+        let settled = yielders(chords, idle: idle, claimed: claimed)
+        if settled != yielding {
+            for (item, shortcut) in chords where settled.contains(ObjectIdentifier(item)) != yielding.contains(ObjectIdentifier(item)) {
+                let shown = settled.contains(ObjectIdentifier(item)) ? nil : shortcut
+                item.keyEquivalent = shown?.keyEquivalent ?? ""
+                item.keyEquivalentModifierMask = shown?.modifiers ?? []
+            }
+            yielding = settled
         }
         // Go shows while it has an item to show, Back once `back` removed it.
         if let navigationMenu {
@@ -781,10 +821,39 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
             guard !claimed.contains(where: { Self.answers(host, key: key, mask, to: $0) }) else { return false }
             host.keyEquivalent = key
             host.keyEquivalentModifierMask = mask
-            host.isHidden = host.identifier == DevMenu.zoomAlternate
+            setHidden(host, host.identifier == DevMenu.zoomAlternate)
             replaced.removeAll { $0 === host }
             return true
         }
+    }
+    /// The idle commands' items to show no chord. AppKit's lookup stops at
+    /// the first item with the chord, enabled or not, so one shows none that
+    /// a usable command claims or that a host item answers in the lookup:
+    /// shown or hidden (a hidden item's chord still works), but not one a
+    /// removal holds.
+    private func yielders(_ chords: [(NSMenuItem, Shortcut?)], idle: Set<ObjectIdentifier>,
+                          claimed: [(String, NSEvent.ModifierFlags)]) -> Set<ObjectIdentifier> {
+        guard !idle.isEmpty else { return [] }
+        let menus = [fileMenu, applicationMenu, navigationMenu, editMenu, viewMenu, windowMenu, helpMenu].compactMap { $0 as? ShortcutMenu }
+        let held = hostItems().filter { item in !item.keyEquivalent.isEmpty && !menus.contains { $0.silences(item) } }
+        return Set(chords.filter { item, shortcut in
+            guard idle.contains(ObjectIdentifier(item)), let shortcut else { return false }
+            let chord = (shortcut.keyEquivalent.lowercased(), shortcut.modifiers)
+            return claimed.contains { Self.same($0, chord) }
+                || held.contains { Self.answers($0, key: $0.keyEquivalent, $0.keyEquivalentModifierMask, to: chord) }
+        }.map { ObjectIdentifier($0.0) })
+    }
+    /// The host's own items, in every menu of the bar.
+    private func hostItems() -> [NSMenuItem] {
+        guard let bar = fileMenu?.supermenu else { return [] }
+        var menus = bar.items.compactMap(\.submenu), found: [NSMenuItem] = []
+        while let menu = menus.popLast() {
+            for host in menu.items where !(host.target is ShortcutHost) {
+                if let sub = host.submenu { menus.append(sub) }
+                found.append(host)
+            }
+        }
+        return found
     }
     /// No chord twice in the bar: a host item whose chord a command declares
     /// gives it up and keeps its place (File ▸ New Window beside the app's
@@ -885,8 +954,10 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
     /// sheet and under a modal dialog, as Settings… and Check for Updates…
     /// are in a hand-built Mac app; `disabled`, `inert` and a full-screen
     /// route's cover over the button still disable it.
-    private func enabled(_ view: NodeView, key: Bool = false) -> Bool {
-        if view.disabled { return false }
+    private func enabled(_ view: NodeView, key: Bool = false) -> Bool { !view.disabled && usable(view, key: key) }
+    /// Whether `view`'s item would be enabled but for the command's own
+    /// `disabled`.
+    private func usable(_ view: NodeView, key: Bool = false) -> Bool {
         if appWide.contains(view.id) { return !view.authoredInert && presenter?.coverBlocks(view) != true }
         return !view.inert && (!key || view.window === NSApp.keyWindow) && view.window?.attachedSheet == nil
     }

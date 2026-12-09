@@ -507,5 +507,160 @@ final class MenuBarMacTests: XCTestCase {
         XCTAssertEqual(hiddenInLayout, [true, true], "nothing written inside the layout")
         XCTAssertEqual(hiddenWhileOpen, [true, false], "Zoom Out shows while the menu is open")
     }
+
+    /// An inert command takes no key, as on the web, where the browser's own
+    /// Copy then runs. So it takes no chord from the host's items either:
+    /// Edit ▸ Copy keeps ⌘C and shows, and the key reaches it, the focus in
+    /// a field. Once the command is not inert, it takes both back. A
+    /// disabled command still takes its key, pressing nothing, on every host.
+    func testAnInertCommandLeavesTheHostsItemItsChord() {
+        let presenter = Presenter(), window = window(presenter)
+        defer { window.close() }
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        presenter.root.addSubview(field)
+        window.makeFirstResponder(field)
+        let command = button(1, "Copy Link", "Meta+c", in: presenter)
+        var presses = 0
+        presenter.onPress = { _ in presses += 1 }
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let edit = bar.items.first { $0.submenu?.title == "Edit" }!.submenu!
+        // XCTest has no key window for the responder chain to enable Copy in.
+        edit.autoenablesItems = false
+        let copy = edit.items.first { $0.action == #selector(NSText.copy(_:)) && !($0.target is ShortcutHost) }!
+        var sent: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: edit, queue: nil) {
+            sent.append(($0.userInfo?["MenuItem"] as? NSMenuItem)?.title ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let chord = key("c", code: 8, window: window)
+        // The state, then the item showing ⌘C in Edit and the one AppKit's pass sends it to.
+        let states: [(String?, String, [String])] = [(nil, "Copy Link", ["Copy Link"]), ("inert", "Copy", ["Copy"]),
+                                                    (nil, "Copy Link", ["Copy Link"]), ("disabled", "Copy Link", [])]
+        for (state, shows, sends) in states {
+            command.props.removeValue(forKey: "inert"); command.props.removeValue(forKey: "disabled")
+            if let state { command.props[state] = "true" }
+            presenter.shortcuts.sync()
+            let label = state ?? "usable"
+            XCTAssertEqual(copy.isHidden, shows != "Copy", label)
+            XCTAssertEqual(copy.keyEquivalent, shows == "Copy" ? "c" : "", label)
+            XCTAssertEqual(edit.items.filter { !$0.isHidden && $0.keyEquivalent == "c" && $0.keyEquivalentModifierMask == .command }.map(\.title),
+                           [shows], label)
+            presses = 0
+            XCTAssertEqual(presenter.shortcuts.perform(chord), state != "inert", label)
+            XCTAssertEqual(presses, state == nil ? 1 : 0, label)
+            sent = []
+            XCTAssertTrue(bar.performKeyEquivalent(with: chord), label)
+            XCTAssertEqual(sent, sends, label)
+        }
+    }
+
+    /// A sheet on the window keeps its commands from their keys, so the
+    /// host's item has its chord while the sheet is up, whether or not the
+    /// sheet's owner syncs (an open panel's does not).
+    func testASheetGivesTheHostsItemItsChordWhileItIsUp() {
+        let presenter = Presenter()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = presenter.viewport
+        defer { window.close() }
+        button(1, "Copy Link", "Meta+c", in: presenter)
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let edit = bar.items.first { $0.submenu?.title == "Edit" }!.submenu!
+        let copy = edit.items.first { $0.action == #selector(NSText.copy(_:)) && !($0.target is ShortcutHost) }!
+        presenter.shortcuts.sync()
+        XCTAssertEqual(copy.keyEquivalent, "")
+        let sheet = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        window.beginSheet(sheet)
+        _ = waitFor("Copy has ⌘C under the sheet") { copy.keyEquivalent == "c" && !copy.isHidden }
+        window.endSheet(sheet)
+        sheet.close()
+        _ = waitFor("the command has ⌘C again") { copy.keyEquivalent == "" && copy.isHidden }
+    }
+
+    /// A removal ending gives back the host's item as it would be without
+    /// it: shown, once the command that stood in for it is inert.
+    func testARemovedItemComesBackAfterItsCommandTurnsInert() {
+        let presenter = Presenter(), window = window(presenter)
+        defer { window.close() }
+        let root = NodeView(id: 900, kind: "view", presenter: presenter)
+        root.props = ["menuRemove": "paste-and-match-style"]
+        presenter.views[root.id] = root
+        presenter.root.addSubview(root)
+        let command = button(1, "Paste as Text", "Alt+Shift+Meta+v", in: presenter, parent: root)
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let edit = bar.items.first { $0.submenu?.title == "Edit" }!.submenu!
+        let match = edit.items.first { $0.action == #selector(NSTextView.pasteAsPlainText(_:)) && !($0.target is ShortcutHost) }!
+        for inert in [true, false, true] {
+            if inert { command.props["inert"] = "true" } else { command.props.removeValue(forKey: "inert") }
+            presenter.shortcuts.sync()
+        }
+        // The removal keeps the host's item out of the lookup, so the inert
+        // command shows its chord, as it would beside no host item.
+        XCTAssertEqual(item(edit, 1)?.keyEquivalent, "v")
+        root.props.removeValue(forKey: "menuRemove")
+        presenter.shortcuts.sync()
+        XCTAssertFalse(match.isHidden)
+        XCTAssertEqual(match.keyEquivalent, "v")
+        XCTAssertEqual(item(edit, 1)?.keyEquivalent, "")
+    }
+
+    /// An inert command shows no chord a usable command takes: AppKit's
+    /// lookup would stop at its disabled item, ahead of the usable one's.
+    func testAnInertCommandYieldsItsChordToAUsableOne() {
+        let presenter = Presenter(), window = window(presenter)
+        defer { window.close() }
+        let page = button(1, "Search Page", "Meta+k", in: presenter)
+        button(2, "Search Dialog", "Meta+k", in: presenter)
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let file = bar.items.first { $0.submenu?.title == "File" }!.submenu!
+        // XCTest has no key window for `validateMenuItem` to enable a window's command in.
+        file.autoenablesItems = false
+        var sent: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: file, queue: nil) {
+            sent.append(($0.userInfo?["MenuItem"] as? NSMenuItem)?.title ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        page.props["inert"] = "true"
+        presenter.shortcuts.sync()
+        XCTAssertEqual([item(file, 1), item(file, 2)].map { $0?.keyEquivalent }, ["", "k"])
+        XCTAssertTrue(bar.performKeyEquivalent(with: key("k", code: 40, window: window)))
+        XCTAssertEqual(sent, ["Search Dialog"])
+        // A key that types no Latin letter finds the item by its physical key.
+        if KeyCodes.asciiCharacters(40, shift: false, option: false) == "k" {
+            sent = []
+            XCTAssertTrue(bar.performKeyEquivalent(with: key("ㅏ", code: 40, window: window)))
+            XCTAssertEqual(sent, ["Search Dialog"])
+        }
+        // Usable again, it shows the chord, as any two commands declaring one do.
+        page.props.removeValue(forKey: "inert")
+        presenter.shortcuts.sync()
+        XCTAssertEqual([item(file, 1), item(file, 2)].map { $0?.keyEquivalent }, ["k", "k"])
+    }
+
+    /// A hidden host item's chord still works (Go ▸ Back's ⌘[ while the app
+    /// has no navigation root), so an inert command shows none it answers,
+    /// and the key reaches the host's.
+    func testAnInertCommandYieldsToAHiddenHostItem() {
+        let presenter = Presenter(), window = window(presenter)
+        defer { window.close() }
+        let back = button(1, "Previous Page", "Meta+[", in: presenter)
+        back.props["inert"] = "true"
+        let bar = DevMenu.makeMenu(shortcuts: presenter.shortcuts, documents: false)
+        let go = bar.items.first { $0.submenu?.title == "Go" }!.submenu!
+        go.autoenablesItems = false
+        presenter.shortcuts.sync()
+        let host = go.items.first { $0.action == #selector(GoMenuTarget.back(_:)) }!
+        XCTAssertTrue(host.isHidden)
+        XCTAssertEqual(host.keyEquivalent, "[")
+        XCTAssertEqual(item(go, 1)?.keyEquivalent, "")
+        var sent: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: go, queue: nil) {
+            sent.append(($0.userInfo?["MenuItem"] as? NSMenuItem)?.title ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        XCTAssertTrue(bar.performKeyEquivalent(with: key("[", code: 33, window: window)))
+        XCTAssertEqual(sent, [host.title])
+    }
 }
 #endif
