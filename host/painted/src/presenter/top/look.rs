@@ -413,13 +413,26 @@ impl Layout {
             backend.push_clip(&Shape::rect(clip), ts);
         }
         let ripple = feedback.ripple.filter(|_| self.windows.is_none());
+        let hovered = feedback.hovered.filter(|i| {
+            self.windows.is_none()
+                && Some(*i) != feedback.focused
+                && Some(*i) != feedback.pressed
+                && ripple.map(|r| r.0) != Some(*i)
+        });
         let lit = feedback
             .focused
             .into_iter()
-            .chain(feedback.pressed.filter(|i| {
-                self.windows.is_none() && Some(*i) != feedback.focused && ripple.is_none()
-            }));
-        for target in lit.filter_map(|i| self.targets.get(i)) {
+            .map(|i| (i, STATE_LAYER))
+            .chain(
+                feedback
+                    .pressed
+                    .filter(|i| {
+                        self.windows.is_none() && Some(*i) != feedback.focused && ripple.is_none()
+                    })
+                    .map(|i| (i, STATE_LAYER)),
+            )
+            .chain(hovered.map(|i| (i, crate::paint::material::hover_opacity())));
+        for (target, opacity) in lit.filter_map(|(i, op)| Some((self.targets.get(i)?, op))) {
             let (shape, mut tint) = target.layer;
             if self.windows.is_some() {
                 let (x, y, w, h) = target.rect;
@@ -432,7 +445,7 @@ impl Layout {
             if let Some(palette) = self.contrast {
                 tint = palette.highlight;
             } else {
-                tint[3] = (f32::from(tint[3]) * STATE_LAYER).round() as u8;
+                tint[3] = (f32::from(tint[3]) * opacity).round() as u8;
             }
             backend.fill(&shape, tint, ts);
         }
@@ -465,7 +478,8 @@ impl Layout {
                                             t.node == *source
                                                 && t.enabled
                                                 && (feedback.focused == Some(i)
-                                                    || feedback.pressed == Some(i))
+                                                    || feedback.pressed == Some(i)
+                                                    || feedback.hovered == Some(i))
                                         })
                                 })
                                 .map(|p| p.highlighted_text)
@@ -488,7 +502,8 @@ impl Layout {
                                         && rect.1 >= t.rect.1
                                         && rect.1 < t.rect.1 + t.rect.3
                                         && (feedback.focused == Some(i)
-                                            || feedback.pressed == Some(i))
+                                            || feedback.pressed == Some(i)
+                                            || feedback.hovered == Some(i))
                                 })
                         })
                         .map_or(*color, |p| p.highlighted_text);

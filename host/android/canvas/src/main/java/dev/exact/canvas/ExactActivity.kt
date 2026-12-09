@@ -599,6 +599,7 @@ open class ExactActivity : Activity() {
         view.chrome = { c -> chrome(c) }
         view.asked = { r -> requests.perform(r) }
         view.owner = owner
+        view.hover.panes = { icon -> requests.surfaces?.pointerIcon(icon); view.bars?.pointerIcon(icon) }
         owner?.pointerIcon = view.hover::show
         requests.view = view
         Exact.answered = { view.onPublished() }

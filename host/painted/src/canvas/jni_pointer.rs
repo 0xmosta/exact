@@ -39,6 +39,38 @@ macro_rules! canvas_jni_pointer {
             with(|h| h.hover(x, y, pen != JNI_FALSE, left != JNI_FALSE, at));
         }
 
+        /// A mouse or pen hovering the window of surface `serial`, in pixels
+        /// from its top left, or leaving it (`left`) (`CanvasHost::surface_hover`).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_surfaceHover(
+            _: *mut JNIEnv,
+            _: jclass,
+            serial: jint,
+            x: jfloat,
+            y: jfloat,
+            pen: jboolean,
+            left: jboolean,
+            at: jlong,
+        ) {
+            with(|h| h.surface_hover(serial as u32, x, y, pen != JNI_FALSE, left != JNI_FALSE, at));
+        }
+
+        /// A mouse or pen hovering bar `which`, in pixels from its top left, or
+        /// leaving it (`left`) (`CanvasHost::bar_hover`).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_barHover(
+            _: *mut JNIEnv,
+            _: jclass,
+            which: jint,
+            x: jfloat,
+            y: jfloat,
+            pen: jboolean,
+            left: jboolean,
+            at: jlong,
+        ) {
+            with(|h| h.bar_hover(which, x, y, pen != JNI_FALSE, left != JNI_FALSE, at));
+        }
+
         /// The `PointerIcon` type for the view to show under the mouse or
         /// pen, after a turn: -1 for its own, `ICON_UNCHANGED` while it
         /// shows what it was last given (`CanvasHost::pointer_icon`).

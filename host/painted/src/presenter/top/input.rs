@@ -55,7 +55,12 @@ impl<D: DataSource> Presenter<D> {
             self.key_shows_ring(key);
         }
         match what {
-            0 => self.touched(),
+            0 => {
+                self.touched();
+                if pointer::tool_device(tool) != Some(PointerKind::Mouse) {
+                    self.clear_surface_hover(serial);
+                }
+            }
             2 if self.brush.winui_focus => self.brush.pointer_modality = true,
             _ => {}
         }
@@ -121,6 +126,90 @@ impl<D: DataSource> Presenter<D> {
             _ => {}
         }
     }
+    /// A mouse or pen above the screen hovering the window of surface `serial`,
+    /// at (`x`, `y`) points from the surface's top left, or leaving it (`None`).
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn surface_hover(
+        &mut self,
+        serial: u32,
+        kind: PointerKind,
+        at: Option<(f32, f32)>,
+        now_ms: f64,
+    ) -> Result<(), String> {
+        debug_assert_ne!(kind, PointerKind::Touch, "a finger hovers nothing");
+        self.advance_overdue(now_ms);
+        if self.top.open.as_ref().map(|o| o.serial) != Some(serial) {
+            return Ok(());
+        }
+        let held = self.held_down() || self.surface_pressed();
+        if !held {
+            self.pointer_kind = kind;
+            self.pointers.pen_above = kind == PointerKind::Pen && at.is_some();
+        }
+        let Some((x, y)) = at else {
+            self.clear_surface_hover(serial);
+            self.hover_point = None;
+            let error = self.hover_node_within(None, None, now_ms);
+            self.refresh_feedback();
+            return error.map_or(Ok(()), Err);
+        };
+        if held {
+            return Ok(());
+        }
+        self.sync_surface();
+        let Some(open) = self.top.open.as_mut().filter(|o| o.serial == serial) else {
+            return Ok(());
+        };
+        let (w, h) = open.layout.size;
+        let inside = x >= 0.0 && y >= 0.0 && x < w && y < h;
+        let raw = inside.then(|| open.layout.target_at(x, y)).flatten();
+        let enabled = raw.filter(|i| open.layout.targets[*i].enabled);
+        let root = open.node;
+        let hit = inside.then(|| raw.map(|i| open.layout.targets[i].node).unwrap_or(root));
+        if open.hovered != enabled {
+            open.hovered = enabled;
+            open.revision += 1;
+            self.executor.notify();
+        }
+        self.hover_point = None;
+        let error = self.hover_node_within(hit, Some(root), now_ms);
+        self.refresh_feedback();
+        error.map_or(Ok(()), Err)
+    }
+
+    /// Clear the visual hover state on surface `serial` if it is currently open.
+    pub(crate) fn clear_surface_hover(&mut self, serial: u32) {
+        if let Some(open) = self.top.open.as_mut().filter(|o| o.serial == serial) {
+            if open.hovered.take().is_some() {
+                open.revision += 1;
+                self.executor.notify();
+            }
+        }
+    }
+
+    /// CSS `cursor` at (`x`, `y`) points inside surface `serial`, or `Auto` if closed or outside.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn surface_cursor(&self, serial: u32, (x, y): (f32, f32)) -> exact_kernel::Cursor {
+        let Some(open) = self.top.open.as_ref().filter(|o| o.serial == serial) else {
+            return exact_kernel::Cursor::Auto;
+        };
+        let (w, h) = open.layout.size;
+        if x < 0.0 || y < 0.0 || x >= w || y >= h {
+            return exact_kernel::Cursor::Auto;
+        }
+        let node = open
+            .layout
+            .target_at(x, y)
+            .map(|i| open.layout.targets[i].node)
+            .unwrap_or(open.node);
+        self.host
+            .kernel()
+            .node(node)
+            .map_or(exact_kernel::Cursor::Auto, |n| {
+                n.computed_style(exact_kernel::StyleMask::INHERITED).cursor
+            })
+    }
+
     /// Enter a menu surface that a key opened, as HTML's popover focusing
     /// steps do: at its `autofocus` row where a key can land on one, else at
     /// its first row ([`Self::surface_edge`]). A select's list is entered at

@@ -279,6 +279,10 @@ object Native {
      * nanoseconds, or -1, so a stylus keeps one proximity identity across hover exit and touchdown. While a touch is
      * down ([touching]) a move hovers nothing; once the touch lets go, what rests there is hovered. */
     @JvmStatic external fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering surface [serial]'s window at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun surfaceHover(serial: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering bar [which] at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun barHover(which: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
     /** The [android.view.PointerIcon] type for the view to show under the mouse or pen, asked after each turn: the CSS
      * `cursor` there; [Hover.HIDE] for `cursor: none` (`TYPE_NULL`); -1 for the platform's own (`auto`, over a view
      * the page hosts, and once the pointer left); or [Hover.UNCHANGED] (0) while the view shows what it was last

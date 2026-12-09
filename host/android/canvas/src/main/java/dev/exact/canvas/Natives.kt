@@ -7,6 +7,8 @@ import android.graphics.RenderNode
 import android.net.Uri
 import android.view.Choreographer
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.SurfaceView
 import android.view.SurfaceHolder
 import android.view.TextureView
@@ -18,7 +20,6 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
-import kotlin.math.roundToInt
 
 /**
  * The platform elements of the stream (op 28: `video`, `iframe`, a native module's view). Each is a real Android view,
@@ -321,10 +322,7 @@ class Natives internal constructor(
         e.view.requestedFrameRate = own
     }
 
-    /** Moving a controller to where it is drawn ([placeControls]): not a change of its drawing. */
-    private var placing = false
-    private val placeMatrix = android.graphics.Matrix()
-    private val placePoint = FloatArray(2)
+    private val placement = HostedPlacement()
     private val bounds = NativeBounds(this, { byView[it]?.hidden == true }) { v -> byView[v]?.takeIf { it.kind == 2 || it.kind == 5 }?.node }
     private val hostedInsets = HostedInsetsDispatcher(this)
     private fun syncHostedInsets() = hostedInsets.sync(origins) { f -> for (e in elements.values) if (!e.parked && !e.hidden && e.kind != 3 && e.w > 0 && e.h > 0) f(e.view, e.node, e.w, e.h) }
@@ -345,16 +343,31 @@ class Natives internal constructor(
 
     /** A media controller's real bounds anchor its popups, focus and accessibility at its drawing (LLP 1042.001 D4).
      * A controller none of whose rows is drawn is moved off the window and hidden from accessibility. */
-    private fun placeControls() {
-        placing = true
-        try {
-            for (e in elements.values) {
-                if (e.kind != 0 || e.parked || players[e.view]?.lendable != false) continue
-                val drawn = position(e)
-                val access = if (drawn) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                if (e.view.importantForAccessibility != access) e.view.importantForAccessibility = access
-            }
-        } finally { placing = false }
+    private fun placeControls() = placement.moving {
+        for (e in elements.values) {
+            if (e.kind != 0 || e.parked || players[e.view]?.lendable != false) continue
+            val drawn = placement.positionControl(e.view, e.node, e.w, e.hidden, origins)
+            val access = if (drawn) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            if (e.view.importantForAccessibility != access) e.view.importantForAccessibility = access
+        }
+    }
+
+    /** Place module and hatch views at their drawn geometry before mouse/pen hover or pointer-icon resolution. */
+    private fun placeHosted() = placement.moving {
+        for (e in elements.values) {
+            if ((e.kind != 2 && e.kind != 5) || e.parked) continue
+            placement.positionHosted(e.view, e.node, e.w, e.h, e.hidden, origins)
+        }
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (Hover.pointer(event) != Hover.NONE) placeHosted()
+        return super.dispatchHoverEvent(event)
+    }
+
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+        if (Hover.pointer(event) != Hover.NONE) placeHosted()
+        return super.onResolvePointerIcon(event, pointerIndex)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -362,7 +375,7 @@ class Natives internal constructor(
     }
 
     override fun onDescendantInvalidated(child: View, target: View) {
-        if (placing) return
+        if (placement.placing) return
         if (child is SurfaceView) super.onDescendantInvalidated(child, target)
         val e = byView[child] ?: return
         e.dirty = true
@@ -401,11 +414,10 @@ class Natives internal constructor(
             // WebView records its hardware drawing through its own display list. The page supplies the placement.
             e.frameWindow!!.draw(c, e.view) { local -> drawChild(local, e.view, drawingTime) }
         } else if (!e.stale) {
-            // Draw through ViewGroup.drawChild when untranslated (except TextureView, which latches via draw(c))
+            // Draw through ViewGroup.drawChild (except TextureView, which latches via draw(c))
             // so View.updateDisplayListIfDirty clears PFLAG_INVALIDATED for subsequent invalidations.
-            if (e.view !is TextureView && e.view.parent === this && e.view.translationX == 0f && e.view.translationY == 0f) {
-                if (e.view.left != 0 || e.view.top != 0) c.translate(-e.view.left.toFloat(), -e.view.top.toFloat())
-                drawChild(c, e.view, drawingTime)
+            if (e.view !is TextureView && e.view.parent === this &&
+                placement.drawChildLocal(c, e.view) { local -> drawChild(local, e.view, drawingTime) }) {
             } else { e.view.computeScroll(); c.translate(-e.view.scrollX.toFloat(), -e.view.scrollY.toFloat()); e.view.draw(c) }
         }
         e.node.endRecording()
@@ -525,22 +537,11 @@ class Natives internal constructor(
         if (graph.publishing || version == placedVersion) return
         val since = placedVersion
         placedVersion = version
-        placing = true
-        try {
+        placement.moving {
             for (e in frameElements) {
                 if (!e.parked && graph.needsPlacement(e.node, since) && e.frameWindow!!.place(e.view, e.node, graph, e.hidden)) record(e)
             }
-        } finally { placing = false }
-    }
-    private fun position(e: Element): Boolean {
-        val drawn = !e.hidden && origins?.transform(e.node, placeMatrix) == true
-        placePoint.fill(0f)
-        if (drawn) placeMatrix.mapPoints(placePoint) else placePoint[0] = -(e.w + 100000f)
-        val x = placePoint[0].roundToInt().toFloat()
-        val y = placePoint[1].roundToInt().toFloat()
-        if (e.view.translationX != x) e.view.translationX = x
-        if (e.view.translationY != y) e.view.translationY = y
-        return drawn
+        }
     }
 
     internal fun placesFrame(view: View) = byView[view]?.frameWindow != null
@@ -666,6 +667,7 @@ class Natives internal constructor(
 
     private fun place(e: Element) {
         if (e.kind == 1) { e.frameWindow!!.reset(); placedVersion = -1 }
+        if (e.kind == 2 || e.kind == 5) placement.moving { placement.reset(e.view) }
         val sizing = e.sizing?.takeIf { it.wraps }
         e.view.layoutParams = sizing?.params(e.w, e.h) ?: if (e.kind == 1) LayoutParams(e.w, e.h, android.view.Gravity.TOP or android.view.Gravity.LEFT) else LayoutParams(e.w, e.h)
         if (sizing != null) sizing.measure() else e.view.measure(MeasureSpec.makeMeasureSpec(e.w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(e.h, MeasureSpec.EXACTLY))
@@ -802,18 +804,7 @@ class Natives internal constructor(
             target.tell("pictureinpictureerror", "no loaded URL-backed video at this id", "")
             return
         }
-        val hint = android.graphics.Rect(0, 0, e.w, e.h)
-        val transform = android.graphics.Matrix()
-        if (origins?.transform(e.node, transform) == true) {
-            val bounds = player.pictureBounds ?: android.graphics.RectF(hint)
-            if (!bounds.intersect(android.graphics.RectF(hint))) bounds.setEmpty()
-            transform.mapRect(bounds)
-            bounds.roundOut(hint)
-            val location = IntArray(2)
-            getLocationInWindow(location)
-            hint.offset(location[0], location[1])
-        } else hint.setEmpty()
-        host.start(target, player, hint)
+        host.start(target, player, placement.pictureHint(this, e.node, e.w, e.h, player.pictureBounds, origins))
     }
 
     private fun play(e: Element, inView: Boolean) {
@@ -1424,6 +1415,7 @@ class Natives internal constructor(
             }
             e.playing = false; e.inView = false; e.stale = false; e.started = false
         } else if (e.kind == 2 && module != null && (pool[e.module!!]?.size ?: 0) < modulePool && module.reset(e.view)) {
+            placement.moving { placement.park(e.view, e.w) }
             lifecycle.unbind(e.view)
             pool.getOrPut(e.module!!) { ArrayList() }.add(e.view)
         } else if (e.kind == 1 && e.partition == null && reuse && webPool.size < WEB_POOL && webs) {

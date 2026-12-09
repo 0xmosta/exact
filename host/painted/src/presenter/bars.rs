@@ -39,6 +39,7 @@ use super::*;
 use crate::paint::look::over;
 
 mod badge;
+mod hover;
 pub(super) mod look;
 mod sheet;
 use crate::paint::ripple::Ripple;
@@ -139,6 +140,8 @@ pub(super) struct State {
     /// The target a TV remote's focus is on, lit as a held one is (LLP
     /// 1115.001.003 D4): the bar, and its place among the targets.
     focused: Option<(i32, usize)>,
+    /// The target a mouse or pen hovers in a bar's pane.
+    hovered: Option<(i32, usize)>,
     /// Moved on whenever a bar's picture or frame changes.
     revision: u32,
     /// The revision the shell was last told, whether the bars were the
@@ -158,6 +161,7 @@ impl State {
         self.sheet_key = None;
         self.pressed = None;
         self.focused = None;
+        self.hovered = None;
         self.ripple = None;
     }
 
@@ -968,13 +972,14 @@ impl<D: DataSource> Presenter<D> {
         }
         let text = self.text.clone();
         let (now, still) = self.bar_clock();
-        let (ripple, focused) = (self.bars.ripple, self.bars.focused);
+        let (ripple, focused, hovered) = (self.bars.ripple, self.bars.focused, self.bars.hovered);
         let lit = |which: i32| -> Option<Lit> {
             match ripple.filter(|r| r.0 == which) {
                 Some((_, index, r)) => Some((index, Some((r, now, still)))),
                 None => focused.filter(|f| f.0 == which).map(|f| (f.1, None)),
             }
         };
+        let hovered_for = |which: i32| hovered.filter(|h| h.0 == which).map(|h| h.1);
         let px = |v: f32| (v * scale).round() as i32;
         let title_opacity = self.bars.title_opacity;
         let painter = self.bars.painter.as_mut()?;
@@ -991,16 +996,17 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             };
             let stream = painter.record(layout.size, scale, &mut |backend| {
-                if which == TOP {
-                    layout.paint_with_title_opacity(
-                        backend,
-                        &mut text.borrow_mut(),
-                        lit(which),
-                        title_opacity,
-                    )
-                } else {
-                    layout.paint(backend, &mut text.borrow_mut(), lit(which))
-                }
+                layout.paint_bar(
+                    backend,
+                    &mut text.borrow_mut(),
+                    lit(which),
+                    hovered_for(which),
+                    if which == TOP {
+                        title_opacity
+                    } else {
+                        TitleOpacity::OPAQUE
+                    },
+                )
             });
             out[0] += 1;
             out.extend([
@@ -1150,6 +1156,9 @@ impl<D: DataSource> Presenter<D> {
                 *m = pointer::tool_device(tool)
                     .unwrap_or(PointerKind::Touch)
                     .bit();
+                if pointer::tool_device(tool) != Some(PointerKind::Mouse) {
+                    self.clear_bar_hover(which);
+                }
             }
             2 if tool != 0 && self.pressed & bit != 0 => *m = (tool as u8) & 3,
             1 | 3 => {

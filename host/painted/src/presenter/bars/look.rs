@@ -543,6 +543,18 @@ impl Layout {
         lit: Option<Lit>,
         title_opacity: TitleOpacity,
     ) {
+        self.paint_bar(backend, engine, lit, None, title_opacity);
+    }
+
+    /// Paint the bar with an optional Material hover state layer (8%, LLP 1115.001 D11).
+    pub(in crate::presenter) fn paint_bar(
+        &self,
+        backend: &mut dyn Backend,
+        engine: &mut TextEngine,
+        lit: Option<Lit>,
+        hovered: Option<usize>,
+        title_opacity: TitleOpacity,
+    ) {
         let ts = Transform::identity();
         let all = Shape::rect((0.0, 0.0, self.size.0, self.size.1));
         backend.fill(&all, self.container, ts);
@@ -554,6 +566,14 @@ impl Layout {
                 Item::Badge(badge) => badge.paint(backend, engine, ts),
                 _ => {}
             }
+        }
+        if let Some(target) = hovered
+            .filter(|i| lit.map(|l| l.0) != Some(*i))
+            .and_then(|i| self.targets.get(i))
+        {
+            let (shape, mut tint) = target.layer;
+            tint[3] = (f32::from(tint[3]) * crate::paint::material::hover_opacity()).round() as u8;
+            backend.fill(&shape, tint, ts);
         }
         if let Some((target, ripple)) = lit.and_then(|(i, r)| Some((self.targets.get(i)?, r))) {
             let (shape, mut tint) = target.layer;

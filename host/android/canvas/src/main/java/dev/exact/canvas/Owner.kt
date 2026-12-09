@@ -716,7 +716,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * before an event that came first. Guarded by [lock]; the main thread writes only the open batch. */
     private var moves: ArrayList<TouchSample>? = null
     /** One hover for the exact thread ([Native.hover]): a point, or the pointer leaving the view. */
-    private class Hovering(val x: Float, val y: Float, val pen: Boolean, val left: Boolean, val at: Long)
+    private class Hovering(val kind: Int, val id: Int, val x: Float, val y: Float, val pen: Boolean, val left: Boolean, val at: Long)
     /** The hovers queued for the exact thread ([hover]), in order. A point after a point replaces it, as a leave after a
      * leave does, so the run alternates points and leaves: each time the pointer came over the view and left it is
      * heard, however far behind the exact thread is. At most [HOVERS] wait; past that the oldest point and leave go, so
@@ -783,23 +783,31 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * input and waiting for nothing. It joins the hovers still queued ([hovered]), so a thread behind the display takes
      * the pointer's latest point between its comings and goings, and one turn runs for each run of hovers between two
      * touch events or other input. */
-    fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) {
-        val told = Hovering(x, y, pen, left, at)
+    fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) = queueHover(0, 0, x, y, pen, left, at)
+    fun surfaceHover(serial: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) = queueHover(1, serial, x, y, pen, left, at)
+    fun barHover(which: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) = queueHover(2, which, x, y, pen, left, at)
+
+    private fun queueHover(kind: Int, id: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long) {
+        val told = Hovering(kind, id, x, y, pen, left, at)
         val queued = ArrayDeque<Hovering>(HOVERS)
         synchronized(lock) {
             val open = hovered
             val to = open ?: queued.also { hovered = it; moves = null }
-            if (to.lastOrNull()?.left == left) to.removeLast()
+            val last = to.lastOrNull()
+            if (last != null && last.kind == kind && last.id == id && last.left == left) to.removeLast()
             else if (to.size == HOVERS) { to.removeFirst(); to.removeFirst() }
             to.addLast(told)
             check(to.size <= HOVERS) { "${to.size} hovers queued" }
             if (open != null) return
         }
         handler.post {
-            // Once let go here, no later hover writes it: the next queues its own.
             val run = synchronized(lock) { if (hovered === queued) hovered = null; queued.toList() }
             check(run.isNotEmpty()) { "a queued hover with none" }
-            for (h in run) Native.hover(h.x, h.y, h.pen, h.left, h.at)
+            for (h in run) when (h.kind) {
+                1 -> Native.surfaceHover(h.id, h.x, h.y, h.pen, h.left, h.at)
+                2 -> Native.barHover(h.id, h.x, h.y, h.pen, h.left, h.at)
+                else -> Native.hover(h.x, h.y, h.pen, h.left, h.at)
+            }
             produce()
         }
     }
