@@ -689,14 +689,17 @@ pub(crate) fn body_after_boot_js(
         html.to_mut().insert_str(at, HeroImage::PRIORITY);
     }
     let mut root = String::with_capacity(document.root.len());
+    let mut held = String::with_capacity(document.held.len());
     if rendered.runtime_form {
         root.push_str(&html);
+        held.push_str(&document.held);
     } else {
         for_runtime(&mut root, &html, &js.classes);
+        for_runtime(&mut held, &document.held, &js.classes);
     }
     // The tokens `render.mjs` reads: the document, then the shell from its root.
     let style = js.rules.as_ref().map(|rules| {
-        let have = crate::page_style::tokens(&(root.clone() + &shell[js.at.root..]));
+        let have = crate::page_style::tokens(&(root.clone() + &held + &shell[js.at.root..]));
         crate::page_style::select(rules, &have)
     });
     let mut out = boot.map_or_else(
@@ -714,11 +717,12 @@ pub(crate) fn body_after_boot_js(
         |boot| boot.open(shell, js, document, late),
     );
     preload_image(&mut out, shell, document.hero_image.as_ref());
-    out.reserve(root.len() + rendered.checkpoint.len() + shell.len() - js.at.root);
+    out.reserve(root.len() + held.len() + rendered.checkpoint.len() + shell.len() - js.at.root);
     out.push_str(&root);
     let close = body_close_js(
         shell,
         js,
+        &held,
         &rendered.digest,
         rendered.activate,
         &rendered.wake,
@@ -795,14 +799,18 @@ pub(crate) fn body_open_js(
     out
 }
 
-/// [`body_js`] from the root's `</div>`: the rest of the shell, with the
-/// checkpoint in the entry's place. Its element names the page's path
-/// (`data-path`: the checkpoint's `location` as the runtime compares it
-/// with the browser's, [`canonical_location`](exact_web::document::canonical_location)
-/// without its query), which the capture script reads.
+/// [`body_js`] from the root's `</div>`: the `portal` holder `held`
+/// ([`Document::held`](exact_web::document::Document::held)), then the rest
+/// of the shell, with the checkpoint in the entry's place. Its element names
+/// the page's path (`data-path`: the checkpoint's `location` as the runtime
+/// compares it with the browser's,
+/// [`canonical_location`](exact_web::document::canonical_location) without
+/// its query), which the capture script reads.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn body_close_js(
     shell: &str,
     js: &Js,
+    held: &str,
     digest: &str,
     activate: exact_plan::ActivatePolicy,
     wake: &str,
@@ -817,8 +825,10 @@ pub(crate) fn body_close_js(
             .map_or(&canonical, |(path, _)| path),
     );
     let at = &js.at;
-    let mut out = String::with_capacity(shell.len() - at.root + checkpoint.len() + 256);
+    let mut out =
+        String::with_capacity(shell.len() - at.root + held.len() + checkpoint.len() + 256);
     out.push_str("</div>");
+    out.push_str(held);
     out.push_str(&shell[at.root_end..at.entry.start]);
     let wake = wake_attr(wake);
     let _ = std::fmt::Write::write_fmt(

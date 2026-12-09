@@ -302,8 +302,16 @@ element itself:
 | Linux, Windows | the same node | no video decoder: its state and `poster` carry, with no decoded frames; no flights | out of the tree |
 | Terminal | laid out where it is shown | no video | out of the tree |
 
-Not yet: a page rendered ahead (`render=build` or `request`) leaves the element out and
-builds the page afresh in the browser. On the native hosts a design-token colour inside
+A page the JS build renders ahead (`render=build`, `request` or `cached`) serves the
+element where it is shown and a placeholder where it is written; one shown nowhere is in
+the holder. The browser adopts it in place, keeping focus and a parked `iframe`'s page. A
+press on it made before the runtime starts goes once to where the element is written, as
+a live press would: where that takes a press it starts a page that waits for the reader's
+first press, and where it takes none it starts nothing, even inside a control it is shown
+in. A served page that does not match its plan, one with an element where placement would
+not put it included, is built afresh.
+
+Not yet: on the native hosts a design-token colour inside
 the element resolves in its declaration's modes, not its destination's (`color-scheme`
 and plain inheritance follow the destination). tvOS and watchOS have not been run;
 watchOS has no video. On Android a mover placed in a

@@ -202,7 +202,7 @@ const utcDate = new vm.Script(`{
  * (`exact_runner::activation::offers_tools`). */
 function infer(out) {
   const { waits: kinds, kept, tools } = out.activation;
-  const on = [...out.root.matchAll(/ data-exact-on="([^"]*)"/g)].flatMap(m => m[1].split(' '));
+  const on = [...(out.root + (out.held ?? '')).matchAll(/ data-exact-on="([^"]*)"/g)].flatMap(m => m[1].split(' '));
   const waits = !kept && !out.pending.length && !out.outstanding && !out.continuing && !out.open.length && !out.due && !out.zoned && on.every(k => kinds.includes(k));
   return waits ? (tools ? 'idle' : 'interaction') : 'eager';
 }
@@ -627,12 +627,14 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const path = esc(documentPath(canonical(checkpointLocation)), true);
         const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.effects?.length ? `,"effects":${JSON.stringify(out.effects)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
-        const style = `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n`;
+        const held = out.held ?? '';
+        const style = `<style data-exact-page>${select(rules, tokens(out.root + held + shell.slice(root)))}</style>\n`;
         // A page made per request that waits for the reader names its answers past 1 KB rather than holding them: they
         // are needed only once the reader acts, and the capture script fetches them with the runtime (LLP 1048.007 D10).
         const deferred = activeFaults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;
         const src = deferred ? ` data-src="${base}.exact/checkpoint/${deferAnswers(checkpoint)}.json"` : '';
-        const body = late => `${fields}\n${late}${style}${out.hero}<div id="exact-root"${rootAttrs}>${out.root}</div>${shell.slice(root + ROOT[0].length, entry)}`
+        // The `portal` holder follows the root, as the runtime keeps it (portal.js).
+        const body = late => `${fields}\n${late}${style}${out.hero}<div id="exact-root"${rootAttrs}>${out.root}</div>${held}${shell.slice(root + ROOT[0].length, entry)}`
           + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-path="${path}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.

@@ -48,13 +48,20 @@ impl RowKeys {
         }
         let keys = anchors.as_ref()?.control_keys(id)?;
         debug_assert!(!keys.is_empty());
-        let mut identity = site.to_string();
-        for (key, dup) in keys {
-            identity.push(' ');
-            identity.push_str(&served_key_text(key, *dup)?);
-        }
-        Some(identity)
+        instance_key(site, keys)
     }
+}
+
+/// The instance of plan site `site` inside the rows `keys`, outermost first,
+/// as `mount.js` `instanceKey` writes it: the site, then each row's served
+/// key, a space before each. `None` where a key has no served form.
+pub(super) fn instance_key(site: u32, keys: &[(Value, u32)]) -> Option<String> {
+    let mut identity = site.to_string();
+    for (key, dup) in keys {
+        identity.push(' ');
+        identity.push_str(&served_key_text(key, *dup)?);
+    }
+    Some(identity)
 }
 
 /// The typed key and its zero-based repeat in the form `served-keys.js` reads.

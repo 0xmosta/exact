@@ -3,7 +3,7 @@
 // only such a page carries any of them.
 import { checkpointFaults } from '../web/faults.js';
 import { authoredHref, clickFromInput } from './navigation.js';
-import { documents, REPLAY_SITE } from './mount.js';
+import { documents, REPLAY_SITE, Portals } from './mount.js';
 import { focusable, markOffered } from './focus.js';
 import { say } from './rt.js';
 import { canonical, documentPath } from './route-pattern.js';
@@ -136,10 +136,13 @@ const value_ = v => {
 // control conveys a press. A copied record, a retargeted click or a boolean carries none.
 const eventTarget = Object.getOwnPropertyDescriptor(Event.prototype, 'target').get;
 const consumedPresses = new WeakSet();
+// The element the capture script queued a press at `hit` for: the nearest of its shown ancestors that takes a press,
+// or on a page with `portal` a moved element, whose press is its declaration's (portal.js `captured`, LLP 1013.002 D7).
+const pressAt = hit => (Portals ? Portals.captured(hit) : hit?.closest('[data-exact-on~="press"]'));
 function capturedPress({ type, event, target }) {
   if (type !== 'click' || !event?.isTrusted || consumedPresses.has(event)) return false;
   try {
-    if (eventTarget.call(event)?.closest('[data-exact-on~="press"]') !== target) return false;
+    if (pressAt(eventTarget.call(event)) !== target) return false;
     if (event.type !== 'click' && !(event.type === 'keydown' && (event.key === 'Enter' || event.key === ' '))) return false;
     consumedPresses.add(event);
     return true;
@@ -147,7 +150,7 @@ function capturedPress({ type, event, target }) {
 }
 function replayClick(t, to) {
   const sample = t.sample ?? (t.type === 'click' && t.event?.type === 'click' ? t.event : undefined);
-  clickFromInput(to, capturedPress(t), sample);
+  clickFromInput(Portals ? Portals.replaysAt(to) : to, capturedPress(t), sample);
 }
 
 // Written false by build.mjs where the plan lacks a page module, any autofocus binding, or any focus/focusin handler

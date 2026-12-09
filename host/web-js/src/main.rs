@@ -52,6 +52,8 @@ mod owned_tests;
 mod paint;
 #[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod portal_tests;
 mod presence;
 #[cfg(test)]
 mod presence_tests;

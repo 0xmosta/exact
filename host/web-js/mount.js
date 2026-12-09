@@ -42,7 +42,7 @@ import {
   Origin,
 } from './rt.js';
 import { clock, agentMode } from './clock.js';
-import { at, mark, Mismatch } from './tree.js';
+import { at, mark, passed, Mismatch } from './tree.js';
 import { Leave, exiting } from './pieces.js';
 import { Resources } from './resources.js';
 import { conforms } from './shape.js';
@@ -75,7 +75,9 @@ export const adopting = () => Adopt;
 export let Portals = null;
 export const usePortals = p => (Portals = p);
 /** Adopt a rendered row under `w` (a virtualized list's, LLP 1048.001):
- * one that isn't this plan's projection is built afresh, alone. */
+ * one that isn't this plan's projection is built afresh, alone. On a page whose plan says `portal` the whole page is
+ * (LLP 1013.002 D7): a row cannot give back the elements it claimed, and one built afresh would show its mover beside
+ * the element the page served for it. */
 export function adoptRow(w, f) {
   const a = Adopt;
   Adopt = true;
@@ -89,6 +91,7 @@ export function adoptRow(w, f) {
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     if (!globalThis.__exactProduction) mismatch = true;
+    if (Portals) throw e;
     say(`list: a row built afresh: ${e.message}`);
     w.textContent = '';
     w.$n = undefined;
@@ -551,21 +554,32 @@ function buildRow(p, r, row, own, prepared, inputs) {
     row(p, r.item, r.index, r.k);
   }, own, prepared);
 }
-/** The site fixes a control's enclosing arms for this plan. Row keys supply the dynamic part of its identity. */
-export function controlSite(el, site) {
-  if (!globalThis.__exactRender && !RecordingControls) return;
+/** The served keys of the rows around the scope being built, outermost first; null where one has none. A row's scope
+ * holds its key while a page is rendered or adopted (`buildRow`, list.js `createRow`). */
+function rowKeys() {
   const keys = [];
   for (let s = Owner; s; s = s.up) {
     if (s.$row) {
       keys.push(s.$row.wrapper.getAttribute('data-listitemkey'));
     } else if (s.$eachKey !== undefined) {
       const [, repeat, kind, value] = /^(?:d(\d+):)?(string|number|boolean):([\s\S]*)$/.exec(s.$eachKey);
-      if (kind === 'string' && !value.isWellFormed()) return;
+      if (kind === 'string' && !value.isWellFormed()) return null;
       keys.push(servedKeyText(kind === 'string' ? value : kind === 'number' ? Number(value) : value === 'true', Number(repeat ?? 0)));
     }
   }
-  if (!keys.length || keys.includes(null)) return;
-  const id = `${site} ${keys.reverse().join(' ')}`;
+  return keys.includes(null) ? null : keys.reverse();
+}
+/** The instance of plan site `site` being built (document_keys.rs `instance_key`): the site, which fixes its component
+ * calls and arms, then its rows' keys; null where a key has no served form. */
+export function instanceKey(site, keys = rowKeys()) {
+  return keys && [site, ...keys].join(' ');
+}
+/** The site fixes a control's enclosing arms for this plan. Row keys supply the dynamic part of its identity. */
+export function controlSite(el, site) {
+  if (!globalThis.__exactRender && !RecordingControls) return;
+  const keys = rowKeys();
+  if (!keys?.length) return;
+  const id = instanceKey(site, keys);
   if (RecordingControls) RecordingControls.set(id, RecordingControls.has(id) ? null : el);
   else el.setAttribute(REPLAY_SITE, id);
 }
@@ -779,6 +793,8 @@ export function mount(f, after, defer) {
   const attempt = fresh => {
     let built = false;
     Adopt = !fresh && !!(checkpoint().kept && root.firstChild);
+    // A served document not adopted is not this boot's: its `portal` holder goes with its root.
+    if (!Adopt) Portals?.abandon();
     // Elapsed time continues from where a render's clock stopped.
     start = clock.start = performance.now() - clock.now;
     const adopting = Adopt;
@@ -790,12 +806,20 @@ export function mount(f, after, defer) {
       commit(
         () => {
           startLate();
+          // A page whose plan says `portal` adopts every row now (LLP 1013.002 D7): a waiting row is found by the
+          // physical ancestors of what the reader reached, which a moved element does not share with its declaration,
+          // and a deferred row holding a declaration or destination would leave early acts or rebuilds out of sync.
+          if (adopting && Portals) {
+            Portals.index(root);
+            AdoptBy = Infinity;
+          }
           buildView();
           for (const p of AdoptedLists) {
             let n = at(p);
-            while (n && n.nodeType !== 1) n = n.nextSibling;
+            while (n && (n.nodeType !== 1 || passed(n))) n = n.nextSibling;
             if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
           }
+          if (adopting) Portals?.claimed();
           built = true;
         },
         adopting ? 'adopt' : 'boot',
@@ -812,6 +836,7 @@ export function mount(f, after, defer) {
     }
     Adopted = adopting && built && booted !== false;
     if (!Adopted) Hooks.adopted?.(false);
+    if (adopting && !Adopted) Portals?.abandon();
     if (!globalThis.__exactProduction) endStage?.(Adopted);
     if (!built && adopting && !Refused?.deferBoot) {
       // The document isn't this plan's projection: build afresh (and say so).

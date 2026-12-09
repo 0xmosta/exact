@@ -201,6 +201,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
         lang: runner.page_lang().into(),
         dir: runner.direction().into(),
         root: String::new(),
+        held: String::new(),
         viewport_fit: first(exact_kernel::PropId::ViewportFit),
         interactive_widget: first(exact_kernel::PropId::InteractiveWidget),
         head: tree.head(),
@@ -266,6 +267,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
     let close = body_close_js(
         shell,
         js,
+        &document.held,
         &digest,
         activate,
         &wake,

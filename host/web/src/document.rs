@@ -50,6 +50,8 @@ mod page;
 use crate::css;
 #[path = "document_before.rs"]
 mod before;
+#[path = "document_portal.rs"]
+mod portal;
 use before::{first_prop, Before};
 pub use before::{tab_routes, HeroImage, TabRoutes};
 use exact_kernel::paint_order::{self, Child, Facts};
@@ -75,6 +77,10 @@ pub struct Document {
     /// What `#exact-root` holds: the roots' elements, in order, with no
     /// whitespace between elements (a parser keeps whitespace as text).
     pub root: String,
+    /// The hidden, inert holder of the `portal` elements shown nowhere, as
+    /// `portal.js` keeps it, right after `#exact-root` in the body (LLP
+    /// 1013.002 D7); empty where none is hidden.
+    pub held: String,
     /// The first root's `viewport-fit`, which the glue writes into the
     /// viewport meta (`syncViewportFit`).
     pub viewport_fit: Option<String>,
@@ -366,7 +372,7 @@ pub fn project_tree<D: DataSource>(
     let site_of = |id: ViewId| tree.node(id).and_then(|n| n.site);
     let anchors = (writing.js_target || writing.tables.is_some()).then(|| runner.anchors());
     let writing = Writing { anchors, ..writing };
-    let (out, keyframes, scroll_document, _, sent, hero_image, controls) = write(
+    let (out, held, keyframes, scroll_document, _, sent, hero_image, controls) = write(
         tree,
         tree.roots(),
         handlers,
@@ -390,6 +396,7 @@ pub fn project_tree<D: DataSource>(
         scroll_document,
         hero_image,
         root: out,
+        held,
         controls,
     };
     Ok((document, sent))
@@ -461,7 +468,7 @@ fn walk<D: DataSource>(
         .filter_map(|id| runner.press_writes_router(*id).map(|writes| (*id, writes)))
         .collect();
     let site_of = |id: ViewId| runner.plan_site_of(id);
-    let (out, keyframes, scroll_document, computed, _, hero_image, controls) = write(
+    let (out, held, keyframes, scroll_document, computed, _, hero_image, controls) = write(
         &src,
         &roots,
         handlers,
@@ -485,6 +492,7 @@ fn walk<D: DataSource>(
         lang: runner.page_lang().into(),
         dir: runner.direction().into(),
         root: out,
+        held,
         viewport_fit: first_prop(&src, &roots, PropId::ViewportFit),
         interactive_widget: first_prop(&src, &roots, PropId::InteractiveWidget),
         head: runner.head(),
@@ -497,9 +505,9 @@ fn walk<D: DataSource>(
     Ok((document, computed))
 }
 
-/// The roots' elements; the `@keyframes`, whether an element is the page's
-/// scroller, what was computed, what of the HTML the sink has not been
-/// handed yet, and [`Document::controls`].
+/// The roots' elements and [`Document::held`]; the `@keyframes`, whether an
+/// element is the page's scroller, what was computed, what of the HTML the
+/// sink has not been handed yet, and [`Document::controls`].
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn write<S: Source>(
     src: &S,
@@ -515,6 +523,7 @@ fn write<S: Source>(
     writing: Writing<'_>,
 ) -> Result<
     (
+        String,
         String,
         String,
         bool,
@@ -533,9 +542,12 @@ fn write<S: Source>(
         &lazy,
         writing.tables.map(|t| &t.media_assets),
     );
+    // The holder's movers are written too, their paint decided as a root's.
+    let hidden = writing.anchors.as_ref().map_or(&[][..], |a| a.hidden());
+    let isolation = isolation(src, &[roots, hidden].concat());
     let mut walk = Walk {
         src,
-        isolation: isolation(src, roots),
+        isolation,
         computed,
         fonts,
         handlers,
@@ -552,6 +564,7 @@ fn write<S: Source>(
         out: String::new(),
         links: 0,
         buttons: 0,
+        in_button: 0,
         hidden: 0,
         touch: 0,
         select: None,
@@ -572,11 +585,17 @@ fn write<S: Source>(
         protocol: document_url::origin_protocol(writing.origin),
     };
     for root in roots {
+        // A root is never placed (LLP 1013.002 D3): where it says `portal`,
+        // it follows its placeholder.
+        let placed = walk.placeholder(*root);
+        debug_assert!(!placed, "view {root}: a root is placed");
         walk.element(*root, None, symbol_style, false, None, false)?;
     }
+    let held = walk.holder(symbol_style)?;
     let rest = walk.out[walk.sent..].to_string();
     Ok((
         walk.out,
+        held,
         walk.keyframes.values().map(String::as_str).collect(),
         walk.scroll_document,
         walk.computed,
@@ -700,13 +719,16 @@ struct Walk<'r, 'w, S: Source> {
     keyframes: SortedMap<String, String>,
     out: String,
     /// Open `a` and `button` elements: the parser closes an open one when a
-    /// second starts inside it, and a button's containers are `<span>`s.
+    /// second starts inside it.
     links: u32,
     buttons: u32,
+    /// Open buttons around the element as declared, whose containers are
+    /// `<span>`s: one `portal` shows elsewhere keeps its declaration's.
+    in_button: u32,
     /// Open boxes that restrict touch (`element::restricts_touch`): a folded
     /// text under one is an inline box.
     touch: u32,
-    /// Open routes `navigation.project` hides.
+    /// Open routes `navigation.project` hides, and the `portal` holder.
     hidden: u32,
     /// The open `select`'s value, consumed by its first matching option.
     select: Option<String>,
@@ -760,7 +782,7 @@ impl<S: Source> Walk<'_, '_, S> {
             view: id,
             reason: reason.to_owned(),
         };
-        let tag = tag_of(&node, self.buttons > 0);
+        let tag = tag_of(&node, self.in_button > 0);
         match tag {
             "a" if self.links > 0 => return Err(refuse("a link inside a link")),
             "button" if self.buttons > 0 => return Err(refuse("a button inside a button")),
@@ -998,7 +1020,7 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         let row = if node.props.str(PropId::ListItemKey).is_some() {
             above.as_ref().and_then(|owner| {
-                virtual_row(src, &node, owner, in_menu, self.buttons > 0, &mut attrs)
+                virtual_row(src, &node, owner, in_menu, self.in_button > 0, &mut attrs)
             })
         } else {
             row
@@ -1044,6 +1066,11 @@ impl<S: Source> Walk<'_, '_, S> {
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
             tables.write(site.0, &node, &mut attrs, &mut style);
         }
+        // The runtime places a `portal` element by its key, with no `data-portal`.
+        let portal = self.portal_key(id);
+        if portal.is_some() {
+            attrs.retain(|(name, _)| name != "data-portal");
+        }
         // `attach`: the view id, and a tab stop for an element that hears
         // focus, blur or keys and is not one already. The node table holds
         // a template's `data-view` and `data-exact-on`, which these replace:
@@ -1053,6 +1080,9 @@ impl<S: Source> Walk<'_, '_, S> {
             attrs.push((name.into(), Some(value)));
         };
         own("data-view", id.to_string());
+        if let Some(Some(key)) = portal {
+            own("data-exact-portal", key);
+        }
         if let Some(kinds) = self.handlers.get(&id).filter(|kinds| !kinds.is_empty()) {
             self.controls.push(id);
             let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
@@ -1062,6 +1092,9 @@ impl<S: Source> Walk<'_, '_, S> {
             (self.site_of)(id).and_then(|site| self.keys.control_site(id, site.0, &self.anchors))
         {
             own("data-exact-replay", replay);
+        }
+        if self.pressed(id) {
+            attrs.push(("data-exact-portal-press".into(), None));
         }
         let hears = self.handlers.get(&id).map_or(&[][..], Vec::as_slice);
         // An authored `tabindex` is explicit and wins, a negative one
@@ -1147,6 +1180,7 @@ impl<S: Source> Walk<'_, '_, S> {
         let (link, button) = (element == "a", element == "button");
         self.links += u32::from(link);
         self.buttons += u32::from(button);
+        self.in_button += u32::from(button);
         let touch = restricts_touch(&node);
         self.touch += u32::from(touch);
         self.hidden += u32::from(route_hidden);
@@ -1155,7 +1189,8 @@ impl<S: Source> Walk<'_, '_, S> {
         let list = node.node_type == exact_kernel::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
         let child_menu = menu_for_children(&node, tag, in_menu);
-        for child in children.iter().copied() {
+        let (declared, arriving) = self.placed_children(id, &children);
+        for child in declared.iter().copied() {
             self.anchor(|anchors| anchors.before(child));
             let item = if list {
                 src.facts(child)
@@ -1163,7 +1198,7 @@ impl<S: Source> Walk<'_, '_, S> {
                     .map(|c| {
                         let role = list_item_role(&node, Some(&c));
                         // Top layers do not count as modal-card body rows (navigation.js).
-                        let layer = tag_of(&c, self.buttons > 0) == "dialog"
+                        let layer = tag_of(&c, self.in_button > 0) == "dialog"
                             || c.props.str(PropId::Popover).is_some();
                         (role, if layer { "=\"layer\"" } else { "" })
                     })
@@ -1175,22 +1210,35 @@ impl<S: Source> Walk<'_, '_, S> {
                     "<div role=\"{role}\" data-exact-list-item{marker} style=\"display:contents\">"
                 ));
             }
-            let handled = self.handlers.get(&child).is_some_and(|k| !k.is_empty());
-            let fold = only
-                && src
-                    .facts(child)
-                    .is_some_and(|c| folds(&c, &node, above.as_ref(), true, handled));
-            self.element(child, Some(id), symbol_style, fold, row, child_menu)?;
+            // A list's child is never placed (LLP 1013.002 D3); its
+            // placeholder is in its item, where the runtime's anchor is.
+            let placed = self.placeholder(child);
+            debug_assert!(
+                !(placed && item.is_some()),
+                "view {child}: a list's child is placed"
+            );
+            if !placed {
+                let handled = self.handlers.get(&child).is_some_and(|k| !k.is_empty());
+                let fold = only
+                    && src
+                        .facts(child)
+                        .is_some_and(|c| folds(&c, &node, above.as_ref(), true, handled));
+                self.element(child, Some(id), symbol_style, fold, row, child_menu)?;
+            }
             if item.is_some() {
                 self.out.push_str("</div>");
             }
         }
         self.anchor(|anchors| anchors.after(id));
+        for child in arriving {
+            self.moved(child, Some(id), symbol_style, row, child_menu)?;
+        }
         if let Some(outer) = outer {
             self.select = outer;
         }
         self.links -= u32::from(link);
         self.buttons -= u32::from(button);
+        self.in_button -= u32::from(button);
         self.touch -= u32::from(touch);
         self.hidden -= u32::from(route_hidden);
         self.out.push_str("</");

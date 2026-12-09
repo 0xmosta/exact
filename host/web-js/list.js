@@ -4,7 +4,7 @@ import { adoptVirtualRowPosition, scrollPadding, syncVirtualRow, syncVirtualRows
 import { inactive } from "./document.js";
 import { rt as runtime, probe } from './rt-link.js';
 import { collectionKey, resolveKey, installReveals } from './list-reveal.js';
-import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison } from "./rt.js";
+import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison, passed } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
 import { listKeyText as keyText, servedKeyText } from './served-keys.js';
@@ -1276,8 +1276,12 @@ export function vl(el, subject, key, row, o) {
   if (o.fixed) {
     let a, b; o.fixed[0](el);
     if (adopting()) {
-      // Each anchor is the served comment where it goes, or one made there for a page served without.
-      const anchor = at => at?.nodeType === 8 ? [at, at.nextSibling] : [el.insertBefore(document.createComment(''), at), at];
+      // Each anchor is the served comment where it goes, or one made there for a page served without. A served `portal`
+      // element before it is passed over, as every cursor does (tree.js `passed`).
+      const anchor = at => {
+        while (at && passed(at)) at = at.nextSibling;
+        return at?.nodeType === 8 ? [at, at.nextSibling] : [el.insertBefore(document.createComment(''), at), at];
+      };
       let at; [a, at] = anchor(el.$n === undefined ? el.firstChild : el.$n);
       while (at && (at.hasAttribute?.('data-listitemkey') || at.hasAttribute?.('data-exact-list-spacer') || at.hasAttribute?.('data-exact-list-slack'))) at = at.nextSibling;
       [b, at] = anchor(at); el.$n = at;

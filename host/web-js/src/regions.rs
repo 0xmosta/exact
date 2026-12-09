@@ -4,7 +4,8 @@
 
 use super::{surface_type_json, type_code, type_json, Em};
 use crate::code::{self, Frame, Scope};
-use exact_plan::{Plan, RegionKind};
+use exact_kernel::PropId;
+use exact_plan::{BindingKind, Plan, RegionKind};
 use std::fmt::Write as _;
 
 impl Em<'_> {
@@ -462,18 +463,24 @@ impl Em<'_> {
             None => {
                 let each = self.uses.rt("each");
                 let sh = self.shared_arm_js(arm, scope);
-                let pure_bit = if pure { 1 } else { 0 };
-                // A development build names the region, for inspect mode's
-                // instance paths (rt.js `Eaches`, LLP 1122 T2b).
-                let extra = match (self.dev_reload, sh) {
-                    (true, Some(sh)) => {
-                        format!(",{pure_bit},{},{sh}", scope.operand(r.to_string()))
-                    }
-                    (true, None) => format!(",{pure_bit},{}", scope.operand(r.to_string())),
-                    (false, Some(sh)) => format!(",{pure_bit},void 0,{sh}"),
-                    (false, None) if pure => ",1".into(),
-                    (false, None) => String::new(),
-                };
+                // `each`'s arguments after the row's builder, written up to the
+                // last one given: whether the key is pure; the region, which a
+                // development build names for inspect mode's instance paths
+                // (rt.js `Eaches`, LLP 1122 T2b); and the shared arm.
+                let tail = [
+                    pure.then(|| "1".to_owned()),
+                    self.dev_reload.then(|| scope.operand(r.to_string())),
+                    sh,
+                ];
+                let given = tail
+                    .iter()
+                    .rposition(Option::is_some)
+                    .map_or(0, |at| at + 1);
+                let mut extra = String::new();
+                for (at, arg) in tail.iter().take(given).enumerate() {
+                    let unsaid = if at == 0 { "0" } else { "void 0" };
+                    let _ = write!(extra, ",{}", arg.as_deref().unwrap_or(unsaid));
+                }
                 let params = format!("p,{item},{index}{row_key}");
                 let row =
                     self.mount_templates
@@ -557,6 +564,15 @@ fn string_name(plan: &Plan, slot: &exact_plan::SlotsRow, scope: &Scope) -> Strin
     } else {
         String::new()
     }
+}
+
+/// Whether plan node `node` says `portal`, literal or bound, as the runner
+/// reads it (`instance::portal`).
+pub(super) fn bears_portal(plan: &Plan, node: exact_plan::NodesId) -> bool {
+    (plan.node(node).bindings.iter()).any(|b| {
+        let b = plan.binding(b);
+        b.kind == BindingKind::Prop && b.id == PropId::Portal as u16
+    })
 }
 
 fn region_site(plan: &Plan, mut region: u32) -> u32 {

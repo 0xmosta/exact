@@ -14,6 +14,7 @@ fn a_js_pages_checkpoint_names_its_document_path() {
         let html = body_close_js(
             shell,
             &js,
+            "",
             "0",
             exact_plan::ActivatePolicy::Interaction,
             "",
@@ -60,6 +61,7 @@ fn a_streamed_page_marks_its_scroller_after_the_head() {
             lang: "en".into(),
             dir: "ltr".into(),
             root: "<div></div>".into(),
+            held: String::new(),
             viewport_fit: None,
             interactive_widget: None,
             head: Default::default(),
@@ -122,7 +124,8 @@ fn a_page_keeps_the_apps_head_entries_after_the_sheet() {
 /// script element: a script before the root (a `host.web.head` entry),
 /// one after it, an `--inline` shell's bundle in the entry's place, or
 /// all of them may spell the root, whole or only its opening tag, and
-/// the page's document and checkpoint still go in the shell's own.
+/// the page's document, the `portal` holder after it, and its checkpoint
+/// still go in the shell's own.
 #[test]
 fn the_shells_places_are_outside_its_scripts() {
     let head = "<script>const r = '<div id=\"exact-root\"></div>';</script>\n";
@@ -147,6 +150,8 @@ fn the_shells_places_are_outside_its_scripts() {
                 lang: "en".into(),
                 dir: "ltr".into(),
                 root: "<p>PAGE</p>".into(),
+                held: "<div data-exact-portals inert style=\"display:none\"><p>HELD</p></div>"
+                    .into(),
                 viewport_fit: None,
                 interactive_widget: None,
                 head: Default::default(),
@@ -177,8 +182,12 @@ fn the_shells_places_are_outside_its_scripts() {
         // for the capture script to load.
         assert!(!page.contains(entry), "{page}");
         assert!(page.contains(" data-entry=\"./app.js\""), "{page}");
+        // The `portal` holder follows the root, as portal.js keeps it.
         let root = page
-            .find("<div id=\"exact-root\"><p>PAGE</p></div>")
+            .find(concat!(
+                "<div id=\"exact-root\"><p>PAGE</p></div>",
+                "<div data-exact-portals inert style=\"display:none\"><p>HELD</p></div>"
+            ))
             .expect(&page);
         let checkpoint = "<script type=\"application/vnd.exact.checkpoint\"";
         assert_eq!(page.matches(checkpoint).count(), 1, "{page}");
@@ -282,6 +291,7 @@ fn wasm_page_emits_exact_state_meta_only_for_persisted_slots() {
             lang: "en".into(),
             dir: "ltr".into(),
             root: "<div></div>".into(),
+            held: String::new(),
             viewport_fit: None,
             interactive_widget: None,
             head: Default::default(),

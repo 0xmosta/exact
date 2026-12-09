@@ -1103,7 +1103,8 @@ component App
 - The destination is the first element with that `id` in declaration order in
   the app root. It must be a plain box (`box`, `view`, `column`, `row`, `spacer`,
   `main`, `section`, `article`, `aside`, `nav` or `footer` with no `role`,
-  `navigationKey` or `popover`) that its parent lays out. A list's row, a
+  `navigationKey` or `popover`) that its parent lays out and not inside a
+  `button`. A list's row, a
   table's part, a route's header item, a button's face, a dialog or a route
   can't receive content or move; the compiler refuses what it can prove.
 - The element goes after the destination's own children. An empty value
@@ -1120,8 +1121,9 @@ component App
 - Removing the declaration removes it; a new one starts fresh.
 - Hosts: the web, macOS, iOS and Android move the same element, and a playing
   video plays on through the move; Linux and Windows move it with no video
-  decoder. A page rendered ahead leaves it out and builds afresh. The
-  reference's "A `portal` element on each host" has each host's table.
+  decoder. A page the JS build renders ahead serves it where it is shown,
+  and the browser adopts it in place. The reference's "A `portal` element
+  on each host" has each host's table.
   `docs/recipes/keep-a-playing-video.md` is a card that opens into a detail;
   `apps/shared-elements`' Player and Flight screens show both forms.
 

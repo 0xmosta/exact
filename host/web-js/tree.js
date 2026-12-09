@@ -8,13 +8,13 @@ import { backdropValue as backdropCss } from './backdrop.js';
 import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
-const SVG = 'http://www.w3.org/2000/svg';
+const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
 const LINK_HREFS = true;
 const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
-    const e = adopt(p, tag, cls, attrs);
+    const e = adopt(p, tag, cls, attrs, ns);
     if (text !== 0 && tag !== 'textarea') {
       const n = e.firstChild;
       if (n?.nodeType !== 3) text && e.prepend(text);
@@ -93,15 +93,30 @@ export function cv(e) {
 export class Mismatch extends Refusal {}
 // The next node to adopt under `p`; insertions go before it and never move it.
 export const at = p => (p.$n === undefined ? (p.$n = p.firstChild) : p.$n);
-function adopt(p, tag, cls, attrs) {
-  let e = at(p);
-  while (e && e.nodeType !== 1) e = e.nextSibling;
-  const shell = e;
-  if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
-  if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
-    throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
+// A page served with `portal` elements (LLP 1013.002 D7): each stands where it is shown, its declaration claims it by
+// its key (portal.js `claim`), and every cursor passes over it. `Claimed`: the one the next `h` adopts.
+let Served = false,
+  Claimed = null;
+export const servedMovers = on => (Served = on);
+export const adoptNext = e => (Claimed = e);
+/** Whether a cursor that looks for a comment passes over `n`: a text's own value, or a served `portal` element. */
+export const passed = n => n.nodeType === 3 || (Served && n.$served);
+function adopt(p, tag, cls, attrs, ns) {
+  let e = Claimed;
+  if (e) {
+    Claimed = null;
+    if (e.localName !== tag || e.namespaceURI !== (ns ?? HTML))
+      throw new Mismatch(`adoption: a \`portal\` declares <${tag}>, its served element is <${e.localName}> in ${e.namespaceURI}`);
+  } else {
+    e = at(p);
+    while (e && (e.nodeType !== 1 || (Served && e.$served))) e = e.nextSibling;
+    const shell = e;
+    if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
+    if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
+      throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
+    p.$n = shell.nextSibling;
+  }
   adoptVirtualRowPosition(e);
-  p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
   if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
@@ -151,7 +166,7 @@ function adopt(p, tag, cls, attrs) {
 export function mark(p) {
   let n = at(p);
   // A served text's own value comes before the regions it holds.
-  while (n?.nodeType === 3) n = n.nextSibling;
+  while (n && passed(n)) n = n.nextSibling;
   const served = n?.nodeType === 8;
   p.$n = served ? n.nextSibling : n;
   return served ? n : p.insertBefore(document.createComment(''), n);
