@@ -45,8 +45,8 @@ let verifier;
 
 function exactBake() {
   const target = resolve(root, process.env.CARGO_TARGET_DIR ?? 'target');
-  if (verifier?.target === target) return verifier.binary;
   assertOwnTarget(target, root);
+  if (verifier?.target === target) return verifier.binary;
   const built = spawnSync('cargo', ['build', '--quiet', '--locked', '--offline', '-p', 'exact-bake', '--bin', 'exact-bake',
     '--target-dir', target, '--target', 'host-tuple', '--message-format=json-render-diagnostics'], {
     cwd: root, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600_000,

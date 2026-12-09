@@ -792,8 +792,8 @@ function sdkStage(source, lock, use) {
  * dependencies, or (`update`) rewrite it from that union. */
 export function sdkLock(source = gameRoot, {update = false, env = process.env} = {}) {
   const path = resolve(source, 'app/shells.lock');
-  const sdk = existsSync(path) ? readFileSync(path, 'utf8') : null;
-  const root = update ? rootLock(source) : '';
+  const sdk = existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : null;
+  const root = update ? rootLock(source).replaceAll('\r\n', '\n') : '';
   const lock = update && sdk ? withRootPins(sdk, root) : sdk;
   sdkStage(source, lock, stage => {
     let result = cargoMetadata(stage, update ? [] : ['--locked', '--offline'], env);

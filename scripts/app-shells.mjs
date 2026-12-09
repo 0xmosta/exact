@@ -1040,7 +1040,7 @@ export function packageGpuLock(sdk, own, attempt = 'merged', pins = {}) {
 export function settlePackageGpuLock(dir, sdk, own, label) {
   const options = { cwd: dir, env: cargoEnvironment(), encoding: 'utf8', maxBuffer: 1 << 26 };
   const failures = [];
-  const allowed = `${sdk}\n${lockBlocks(own).join('\n\n')}`;
+  const allowed = `${sdk.replaceAll('\r\n', '\n')}\n${lockBlocks(own).join('\n\n')}`;
   // The generated manifest carries the dependencies copied from game/Cargo.toml, including CLI pins.
   const manifest = Bun.TOML.parse(readFileSync(resolve(dir, 'Cargo.toml'), 'utf8'));
   const tables = [manifest.dependencies, manifest['build-dependencies'],
@@ -1079,7 +1079,7 @@ function repairOutside(dir, options, allowed) {
     if (!id) return outside;
     tried.add(id);
     const [name, version, source = ''] = id.split(' ');
-    const before = readFileSync(lockPath, 'utf8');
+    const before = readFileSync(lockPath, 'utf8').replaceAll('\r\n', '\n');
     const current = lockBlocks(before).find(b => field(b, 'name') === name && field(b, 'version') === version);
     const candidates = held.filter(b => field(b, 'name') === name && field(b, 'source') === source && series(field(b, 'version')) === series(version))
       .sort((a, b) => Bun.semver.order(field(b, 'version'), field(a, 'version')));
@@ -1318,7 +1318,7 @@ export async function bringPlatform(dir, platform, { report = null, os = process
 export const series = version => { const [major, minor, patch] = String(version).split('.'); return major !== '0' ? major : minor !== '0' ? `0.${minor}` : `0.0.${patch}`; };
 const seriesId = block => `${/^name = "([^"]+)"/m.exec(block)?.[1]} ${series(/^version = "([^"]+)"/m.exec(block)?.[1])}`;
 /** A lock's `[[package]]` tables in the file's order, without what precedes or follows them (the header, `[[patch.unused]]`). */
-export const lockBlocks = text => (text.match(/^\[\[package\]\]\n(?:(?!\[).*\n?)*/gm) ?? []).map(block => block.trimEnd());
+export const lockBlocks = text => (text.replaceAll('\r\n', '\n').match(/^\[\[package\]\]\n(?:(?!\[).*\n?)*/gm) ?? []).map(block => block.trimEnd());
 
 // A git source without its revision: one repository and reference, as a dependency entry writes it.
 const lockSource = pkg => (pkg.source ?? '').split('#', 1)[0];
@@ -1392,7 +1392,8 @@ const lockBlockId = block => `${/^name = "([^"]+)"/m.exec(block)[1]} ${/^version
 export function mergeLockBlocks(sdk, incoming, pinned = new Set()) {
   const held = new Map(lockBlocks(sdk).map(block => [lockSeriesSource(block), block]));
   const version = block => /^version = "([^"]+)"/m.exec(block)[1];
-  for (const block of incoming) {
+  for (const raw of incoming) {
+    const block = raw.replaceAll('\r\n', '\n');
     const id = lockSeriesSource(block), previous = held.get(id);
     if (!previous || pinned && !pinned.has(id) && Bun.semver.order(version(block), version(previous)) > 0
       && gpuVersionMatches(version(block), version(previous))) held.set(id, block);

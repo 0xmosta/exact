@@ -812,6 +812,22 @@ test('a worktree whose target resolves into another checkout is refused', async 
     assert.throws(() => contractCompiler(lane), /another checkout of this repository/);
     mkdirSync(resolve(root, 'private'));
     assertOwnTarget(resolve(root, 'private'), lane);
+    // Missing target directories inside another checkout (and dangling symlinks pointing there) are refused too.
+    assert.throws(() => assertOwnTarget(resolve(main, 'new-target/nested'), lane), /another checkout of this repository/);
+    symlinkSync(resolve(main, 'missing-target'), resolve(lane, 'dangling-target'));
+    assert.throws(() => assertOwnTarget(resolve(lane, 'dangling-target'), lane), /another checkout of this repository/);
+    assertOwnTarget(resolve(root, 'private-missing/sub'), lane);
+    // Cargo's build.build-dir (from env or .cargo/config.toml) is checked the same way.
+    const { scopeAppTarget } = await import('./sweep.mjs');
+    assert.throws(() => assertOwnTarget(resolve(root, 'private'), lane, { CARGO_BUILD_BUILD_DIR: resolve(main, 'missing-build') }), /build directory .* another checkout of this repository/);
+    assert.throws(() => scopeAppTarget({ dir: lane, target: resolve(root, 'private') }, { CARGO_BUILD_BUILD_DIR: resolve(main, 'missing-build') }), /build directory .* another checkout of this repository/);
+    mkdirSync(resolve(lane, '.cargo'), { recursive: true });
+    writeFileSync(resolve(lane, '.cargo/config.toml'), '[build]\nbuild-dir = "../main/cfg-build"\n');
+    assert.throws(() => assertOwnTarget(resolve(root, 'private'), lane, {}), /build directory .* another checkout of this repository/);
+    writeFileSync(resolve(lane, '.cargo/config.toml'), '[build]\nbuild-dir = "{workspace-root}/own-build"\n');
+    assertOwnTarget(resolve(root, 'private'), lane, {});
+    writeFileSync(resolve(lane, '.cargo/config.toml'), '[build]\ntarget-dir = "../main/cfg-target"\n');
+    assert.throws(() => assertOwnTarget(resolve(root, 'private'), lane, {}), /target directory .* another checkout of this repository/);
   } finally {
     if (previousTarget === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = previousTarget;
     rmSync(root, { recursive: true, force: true });

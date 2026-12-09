@@ -3,6 +3,7 @@
 // the platform's path module, a parameter so a test can pass `path.win32`.
 import nodePath, { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { takeLock } from '../host/web/build-lock.mjs';
@@ -480,17 +481,71 @@ function gitCheckoutOf(dir) {
   }
 }
 
-/** Refuse a target directory inside another checkout of the same repository:
- * worktrees sharing one target/ have failed with inputs that have no captured
- * source identity and with stale generated files. A private CARGO_TARGET_DIR
- * outside any checkout, or another repository's (an app consuming exact2 by
- * path), is fine. */
-export function assertOwnTarget(target, workspace) {
-  if (!existsSync(target)) return;
-  const real = realpathSync(target), mine = gitCheckoutOf(realpathSync(workspace)), theirs = gitCheckoutOf(real);
-  if (mine && theirs && theirs.common === mine.common && theirs.top !== mine.top) {
-    throw new Error(`target directory ${target} resolves to ${real}, inside ${theirs.top}, another checkout of this repository. Give ${mine.top} its own target/ (remove the symlink), or set CARGO_TARGET_DIR to a directory outside every checkout.`);
+function resolveThroughAncestor(target, seen = new Set()) {
+  const abs = resolve(target);
+  const tail = [];
+  for (let at = abs; ; ) {
+    if (existsSync(at)) return resolve(realpathSync(at), ...tail.reverse());
+    let link = null;
+    try { if (lstatSync(at).isSymbolicLink()) link = readlinkSync(at); } catch { /* absent */ }
+    if (link !== null) {
+      const key = `${at}\0${link}`;
+      if (seen.has(key)) return abs;
+      seen.add(key);
+      return resolveThroughAncestor(resolve(dirname(at), link, ...tail.reverse()), seen);
+    }
+    const parent = dirname(at);
+    if (parent === at) return abs;
+    tail.push(basename(at));
+    at = parent;
   }
+}
+
+function cargoConfiguredDir(workspace, key, envVar, env = process.env) {
+  const cargoHome = resolve(env.CARGO_HOME || resolve(homedir(), '.cargo'));
+  const expand = (raw, base) => resolve(base, raw
+    .replaceAll('{workspace-root}', workspace)
+    .replaceAll('{cargo-cache-home}', cargoHome)
+    .replaceAll('{workspace-path-hash}', 'workspace-path-hash'));
+  if (typeof env[envVar] === 'string' && env[envVar].trim()) return expand(env[envVar].trim(), workspace);
+  const configs = [];
+  for (let at = resolve(workspace); ; at = dirname(at)) {
+    configs.push(resolve(at, '.cargo/config.toml'), resolve(at, '.cargo/config'));
+    if (dirname(at) === at) break;
+  }
+  configs.push(resolve(cargoHome, 'config.toml'), resolve(cargoHome, 'config'));
+  for (const file of configs) {
+    if (!existsSync(file)) continue;
+    let parsed;
+    try { parsed = Bun.TOML.parse(readFileSync(file, 'utf8')); } catch { continue; }
+    const value = parsed?.build?.[key];
+    if (typeof value === 'string' && value.trim()) return expand(value.trim(), dirname(dirname(file)));
+  }
+  return null;
+}
+
+/** Refuse a target or build directory inside another checkout of the same repository:
+ * worktrees sharing one target/ or build-dir have failed with inputs that have no captured
+ * source identity and with stale generated files. Checks through the nearest existing
+ * ancestor so directories Cargo would create inside another checkout are refused too.
+ * A private CARGO_TARGET_DIR or CARGO_BUILD_BUILD_DIR outside any checkout, or another
+ * repository's (an app consuming exact2 by path), is fine. */
+export function assertOwnTarget(target, workspace, env = process.env) {
+  const mine = gitCheckoutOf(resolveThroughAncestor(workspace));
+  if (!mine) return;
+  const check = (dir, label, envName) => {
+    const real = resolveThroughAncestor(dir), theirs = gitCheckoutOf(real);
+    if (theirs && theirs.common === mine.common && theirs.top !== mine.top) {
+      throw new Error(`${label} ${dir} resolves to ${real}, inside ${theirs.top}, another checkout of this repository. Give ${mine.top} its own target/ (remove the symlink), or set ${envName} to a directory outside every checkout.`);
+    }
+  };
+  check(target, 'target directory', 'CARGO_TARGET_DIR');
+  if (!env.CARGO_TARGET_DIR) {
+    const configuredTarget = cargoConfiguredDir(workspace, 'target-dir', 'CARGO_TARGET_DIR', env);
+    if (configuredTarget) check(configuredTarget, 'target directory', 'CARGO_TARGET_DIR');
+  }
+  const buildDir = cargoConfiguredDir(workspace, 'build-dir', 'CARGO_BUILD_BUILD_DIR', env);
+  if (buildDir) check(buildDir, 'build directory', 'CARGO_BUILD_BUILD_DIR');
 }
 
 /** Refuse any repeated object member name at any depth in validated JSON `text`

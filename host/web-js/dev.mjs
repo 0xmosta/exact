@@ -194,11 +194,11 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
       if (code !== 0) {
         rmSync(stage, { recursive: true, force: true });
         try { attachRoots(webSourceRoots(shown, true), false); } catch { /* manifest or cargo metadata itself broken */ }
-        return done({ packages, error: said.slice(first >= 0 ? Math.min(first, Math.max(0, said.length - 12)) : -12).join('\n') || `build exited ${code}` });
+        return done({ packages, error: said.slice(first >= 0 ? Math.min(first, Math.max(0, said.length - 12)) : -12).join('\n') || `build exited ${code}`, ...(/^error \[rust-missing\]:/m.test(log) ? { rustMissing: true } : {}) });
       }
       let cargo, roots;
       try { roots = webSourceRoots(shown, true); cargo = cargoContractReads(roots, began); }
-      catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message }); }
+      catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message, ...(error?.rustMissing ? { rustMissing: error } : {}) }); }
       attachRoots(roots, true);
       if (changedContractReads(cargo).length) return setAside();
       const logic = readFileSync(resolve(stage, '.exact-dev-logic.json'), 'utf8').trim();
@@ -217,7 +217,7 @@ export function build(app, dist, keep = () => false, compiler = null, superseded
         writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: shown.id, name: shown.displayName },
           manifestSha256: appManifestDigest(shown), files: filesBuilt, sources: after === sources ? after : null,
           reads: { contract: contractReadReceipt(resolve(stage, '.gen')), cargo }, ...builtSettings(stage) }) + '\n');
-      } catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message }); }
+      } catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message, ...(error?.rustMissing ? { rustMissing: error } : {}) }); }
       // Once more after the watchers' events queued meanwhile are taken.
       setImmediate(() => {
         if (moved() || changedContractReads(cargo).length) return setAside();
@@ -343,7 +343,11 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     else console.log('the compiler warns of nothing now');
     warned = warnings.join('\n');
   };
-  if (error) console.log(`JS target: ${app.name} does not build; its errors show in the page\n${error}`);
+  const reportBuildError = (res, prefix) => {
+    const say = (line) => console.log(`${prefix}\n${line}`);
+    if (res.rustMissing?.say) res.rustMissing.say(false, '', say); else { if (res.rustMissing) process.exitCode ||= 1; say(res.error); }
+  };
+  if (error) reportBuildError(built, `JS target: ${app.name} does not build; its errors show in the page`);
   else console.log(`JS target: ${app.name} built in ${Date.now() - t0} ms`);
   warn(built.warnings);
   // Ready lines wait for the server to answer (and its doors), as a test or an agent connects on them.
@@ -749,7 +753,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     if (error) {
       for (const p of pendingEdits) edited.add(p);
       for (const p of pendingAppeared) appeared.add(p);
-      console.log(`build failed in ${Date.now() - t} ms; the page keeps the last good build\n${error}`); push({ error });
+      reportBuildError(built, `build failed in ${Date.now() - t} ms; the page keeps the last good build`); push({ error });
     }
     else if (built.kept) {
       const tokens = built.design.tokens.filter((t, i) => !same(t, from.tokens[i]));
@@ -1330,33 +1334,28 @@ for(;;){
           { cwd: root, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST: residentDist, EXACT_BAKE_OUTPUT: `${residentDist}-bake`, EXACT_LAUNCHER_PID: String(process.pid), EXACT_MAP_FD: '3' }, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
         // Its errors as before (piped, so a slow terminal holds it back), the
         // last of them kept: what a start that fails says to the client.
-        let errors = '';
+        let errors = '', errBuf = '', residentRustMissing = false;
         residentChild.stderr.pipe(process.stderr, { end: false });
-        residentChild.stderr.on('data', (d) => { errors = (errors + d).slice(-8000); });
-        // Its plans and their maps' cards, on the pipe given for that alone.
+        residentChild.stderr.on('data', (d) => { errors = (errors + d).slice(-8000); errBuf += d; const lines = errBuf.split('\n'); errBuf = lines.pop(); if (lines.some((l) => /^error \[rust-missing\]:/.test(l))) residentRustMissing = true; });
         let cards = '';
-        residentChild.stdio[3].on('data', (d) => {
-          cards += d; const lines = cards.split('\n'); cards = lines.pop();
-          for (const l of lines) { const card = mapCard(l); if (card) void residentMaps.keep(internal, card); }
-        });
+        residentChild.stdio[3].on('data', (d) => { cards += d; const lines = cards.split('\n'); cards = lines.pop(); for (const l of lines) { const card = mapCard(l); if (card) void residentMaps.keep(internal, card); } });
         let buf = '';
         residentChild.stdout.on('data', (d) => {
           buf += d; const lines = buf.split('\n'); buf = lines.pop();
           for (const l of lines) {
             console.log(`  [resident] ${l}`);
-            // A step it said failed before its first plan is the start's error;
-            // the resident stays, and builds again at an edit.
             if (l.startsWith(FAILED)) {
-              if (!starting.ready) { starting.failure = l.slice(FAILED.length); for (const w of starting.waiting) w(); starting.waiting.clear(); }
-            }
-            else if (l.startsWith(PHASE)) starting.phase = l.slice(PHASE.length);
+              const reason = l.slice(FAILED.length);
+              if (/error \[rust-missing\]:/.test(reason)) { residentRustMissing = true; if (!starting.ready) process.exitCode ||= 1; }
+              if (!starting.ready) { starting.failure = reason; for (const w of starting.waiting) w(); starting.waiting.clear(); }
+            } else if (l.startsWith(PHASE)) starting.phase = l.slice(PHASE.length);
             if (/^(?:plan ready|module generation ready|Rust generation \w+ ready)/.test(l)) { starting.ready = true; starting.failure = null; ok(internal); }
           }
         });
-        // At `close`, its last lines read: a failed step it said is the error.
         residentChild.on('close', (code) => {
+          if (/^error \[rust-missing\]:/m.test(errBuf)) residentRustMissing = true;
           const why = `the resident loop exited ${code}`;
-          if (!starting.ready && code && rustMissing()) process.exitCode ||= code;
+          if (!starting.ready && code && residentRustMissing) process.exitCode ||= code;
           if (!starting.ready) starting.failure ??= errors.trim() ? `${why}: ${gist(errors)}` : why;
           resident = null; residentChild = null; starting.ready = false; starting.phase = null; fail(new Error(why));
         });

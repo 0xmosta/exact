@@ -1075,6 +1075,10 @@ test('SDK graph drift is repaired by the async lock refresh before locked consum
     renameSync(lock, resolve(root, 'Cargo.lock'));
     writeFileSync(lock, before);
     assert.throws(() => sdkLock(sdk, {env}), /stale for the SDK/);
+    // CRLF line endings in both locks still parse registry blocks during the update retry.
+    const rootLockPath = resolve(root, 'Cargo.lock');
+    writeFileSync(rootLockPath, readFileSync(rootLockPath, 'utf8').replaceAll('\n', '\r\n'));
+    writeFileSync(lock, before.replaceAll('\n', '\r\n'));
     sdkLock(sdk, {update:true, env});
     sdkLock(sdk, {env});
     const updated = readFileSync(lock, 'utf8');
