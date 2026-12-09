@@ -1438,6 +1438,22 @@ final class NativeButtonsIOSTests: XCTestCase {
         }
     }
 
+    func testPointerEventsToggleDoesNotReapplyButtonConfiguration() throws {
+        let p = presenter(box(1) + native(2) + [["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]]],
+                          faces: [2: face("Go", style: "glass", ios: "glass")])
+        let b = try button(p, 2)
+        var marked = try XCTUnwrap(b.configuration)
+        marked.titlePadding = 13
+        b.configuration = marked
+        XCTAssertTrue(b.isUserInteractionEnabled)
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["pointer_events": "none"]]]))
+        XCTAssertFalse(b.isUserInteractionEnabled)
+        XCTAssertEqual(b.configuration?.titlePadding, 13)
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["pointer_events": "auto"]]]))
+        XCTAssertTrue(b.isUserInteractionEnabled)
+        XCTAssertEqual(b.configuration?.titlePadding, 13)
+    }
+
 }
 
 private final class NativeWorldLayoutProbe: UIView {

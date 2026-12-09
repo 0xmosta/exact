@@ -192,8 +192,8 @@ package final class NativeButtonIOS: UIButton {
         /// The applied padding (`NodeView.kernelPadding`, shared, not copied)
         var padding: [CGFloat?]
         /// Whether `other` draws the same: it differs at most in what only
-        /// accessibility reads (the face's label among them). A list's next
-        /// row of the same face sets no configuration on the button it reuses.
+        /// accessibility or hit-testing reads (the face's label, `pointer-events`).
+        /// A list's next row of the same face sets no configuration on the button it reuses.
         func draws(as other: Written) -> Bool {
             draws(as: other, ignoringTitle: false)
         }
@@ -204,7 +204,7 @@ package final class NativeButtonIOS: UIButton {
         }
         private func draws(as other: Written, ignoringTitle: Bool) -> Bool {
             guard raster == other.raster && accent == other.accent && tint == other.tint && destructive == other.destructive
-                && enabled == other.enabled && traits == other.traits && interactive == other.interactive && padding == other.padding else { return false }
+                && enabled == other.enabled && traits == other.traits && padding == other.padding else { return false }
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
             if ignoringTitle { face.title = nil; theirs.title = nil }
@@ -519,7 +519,6 @@ extension ControlHost {
             } else {
                 let (_, drawn, glass) = Self.configuration(face)
                 button.isEnabled = written.enabled
-                button.isUserInteractionEnabled = written.interactive
                 ButtonConfigurationIOS.apply(face, to: button, traits: button.traitCollection, accent: accent, destructive: destructive,
                                              padding: written.padding, raster: ButtonRasterIOS.image(face, lease: owner.raster))
                 button.drawn = drawn
@@ -531,6 +530,7 @@ extension ControlHost {
         } else if previous.map({ $0.active.properties(over: $0.face.rows) }) != written.active.properties(over: face.rows) {
             ButtonConfigurationIOS.syncActive(on: button)
         }
+        if previous?.interactive != written.interactive { button.isUserInteractionEnabled = written.interactive }
         if previous?.label != written.label { button.accessibilityLabel = written.label }
         if previous?.testId != written.testId { button.accessibilityIdentifier = written.testId }
         if previous?.selected != written.selected {
