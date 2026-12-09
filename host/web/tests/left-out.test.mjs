@@ -51,8 +51,8 @@ const piece = async (unused, file = 'input-glue.js') => {
 };
 
 test('a behaviour left out leaves none of its code in a production page', async () => {
-  const [keptNavigation, cutNavigation, rootlessNavigation, keptInput, cutInput, keptMenuRows, cutMenuRows] = await Promise.all([
-    navigation([]), navigation(NAVIGATION), navigation(['NAV_ROOTS']), piece([]), piece(INPUT), piece([], 'menu-rows.js'), piece(['ROVING'], 'menu-rows.js'),
+  const [keptNavigation, cutNavigation, rootlessNavigation, keptInput, cutInput, rootlessInput, keptMenuRows, cutMenuRows] = await Promise.all([
+    navigation([]), navigation(NAVIGATION), navigation(['NAV_ROOTS']), piece([]), piece(INPUT), piece(['NAV_ROOTS']), piece([], 'menu-rows.js'), piece(['ROVING'], 'menu-rows.js'),
   ]);
   for (const [marks, kept, cut] of [[NAVIGATION_MARKS, keptNavigation, cutNavigation], [INPUT_MARKS, keptInput, cutInput], [{ ROVING: 'menuArrow' }, keptMenuRows, cutMenuRows]]) {
     for (const [name, mark] of Object.entries(marks)) {
@@ -60,9 +60,13 @@ test('a behaviour left out leaves none of its code in a production page', async 
       expect(cut.includes(mark), name).toBe(false);
     }
   }
-  // Cutting NAV_ROOTS alone drops [navigationBack] scans while keeping site-header marking (BARS) and sheetLeaves (SHEETS).
+  // Cutting NAV_ROOTS alone drops [navigationBack] scans while keeping site-header marking (BARS) and sheetLeaves (SHEETS),
+  // and drops navigation/dialog tracking from input-glue.js without crossing the chunk boundary.
   expect(rootlessNavigation.includes('[navigationBack]')).toBe(false);
   expect(rootlessNavigation.includes('data-exact-site')).toBe(true);
+  expect(rootlessInput.includes('[navigationBack]')).toBe(false);
+  expect(rootlessInput.includes('navigationRoots')).toBe(false);
+  expect(rootlessInput.includes('focusStack')).toBe(false);
   await expect(bundleHostModule(ROOT, 'navigation.js', { unused: ['TOOLBARS'] })).rejects.toThrow('no longer has: TOOLBARS = true');
   await expect(piece(['TOOLBARS'])).rejects.toThrow('no longer has: TOOLBARS = true');
 });

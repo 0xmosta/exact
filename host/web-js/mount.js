@@ -49,6 +49,8 @@ import { at, mark, passed, isBoundary, Mismatch, adoptUnmarked } from './tree.js
 import { Leave, exiting } from './pieces.js';
 import { Resources } from './resources.js';
 import { conforms } from './shape.js';
+export const TASK_REGIONS = true;
+const DOCUMENTS = true, LISTS = true;
 // `Booting`: while the boot builds the view (`mount`); `start`: the page's time when it mounted, from which its wall
 // clock runs, null before then. It may be 0 or less: a paused test clock can read 0 at the mount, and an adopted
 // render's clock may have run longer than the page has.
@@ -60,10 +62,11 @@ export const booting = () => Booting && !Restoring;
 export let Adopt = false,
   // The parents whose rows a keyed list adopted: one holding rows past the list's (a page built ahead, opened at a
   // query it was not built at) is no projection of this plan either (`mount`).
-  AdoptedLists = new Set();
+  AdoptedLists = DOCUMENTS ? new Set() : null;
 let Replaying = false;
 /** Build fresh inside an adopted page (a virtualized list's rows). */
 export function unadopted(f) {
+  if (!DOCUMENTS) return f();
   const a = Adopt;
   Adopt = false;
   try {
@@ -73,7 +76,7 @@ export function unadopted(f) {
   }
 }
 /** Whether construction is adopting a rendered page. */
-export const adopting = () => Adopt;
+export const adopting = () => DOCUMENTS && Adopt;
 /** Placement by `portal` (portal.js), installed by a plan that says it. */
 export let Portals = null;
 export const usePortals = p => (Portals = p);
@@ -82,6 +85,7 @@ export const usePortals = p => (Portals = p);
  * (LLP 1013.002 D7): a row cannot give back the elements it claimed, and one built afresh would show its mover beside
  * the element the page served for it. */
 export function adoptRow(w, f) {
+  if (!DOCUMENTS) return f();
   const a = Adopt;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
@@ -112,7 +116,7 @@ export function adoptRow(w, f) {
 let HeadsMounted = 0,
   SyncHead = null;
 export function hd(p, fields) {
-  const t = Adopt ? mark(p) : p.appendChild(document.createComment(''));
+  const t = DOCUMENTS && Adopt ? mark(p) : p.appendChild(document.createComment(''));
   t.$exactTree = true;
   HeadsMounted++;
   SyncHead = syncHead;
@@ -120,7 +124,7 @@ export function hd(p, fields) {
   onEnd(head(t, fields, effect, After));
 }
 function range(p, expect) {
-  if (Adopt) {
+  if (DOCUMENTS && Adopt) {
     const a = mark(p, expect);
     return [a, null, a.data !== ''];
   }
@@ -131,11 +135,11 @@ function range(p, expect) {
 }
 function leave(n) {
   Portals?.rescue(n);
-  const shell = n.nodeType === 1 && n.hasAttribute('data-exact-list-item') ? n : null;
+  const shell = LISTS && n.nodeType === 1 && n.hasAttribute('data-exact-list-item') ? n : null;
   n = shell ? listRow(shell) : n;
   if (n && !exiting(n) && !Hooks.dismissalLeaves?.(n)) Leave ? Leave(n) : sheetLeaves(n) || n.remove();
   // A wrapper left leaving stays with its row (navigation.js `dismissalLeaves`).
-  if (shell?.parentNode && !exiting(shell)) unwrapListItem(shell);
+  if (LISTS && shell?.parentNode && !exiting(shell)) unwrapListItem(shell);
 }
 function clear(a, b) {
   Paint?.list(a.parentNode);
@@ -147,7 +151,7 @@ function clear(a, b) {
 }
 function fragment(parent) {
   const frag = document.createDocumentFragment();
-  frag.$listOwner = listOwner(parent);
+  if (LISTS) frag.$listOwner = listOwner(parent);
   frag.$parent = parent;
   return frag;
 }
@@ -169,8 +173,8 @@ function adoptArm(p, f, own, marked) {
 // plan owns a task (schedule.js `ownedTasks`); then what a commit that stands
 // runs to retire the preparations it superseded.
 export let PrepareTasks = null;
-export function taskRegions() { PrepareTasks = finishTaskScopes; }
-const PreparedScopes = new Set();
+export function taskRegions() { if (TASK_REGIONS) PrepareTasks = finishTaskScopes; }
+const PreparedScopes = TASK_REGIONS ? new Set() : null;
 /** Task owners follow the candidate regions, even while their DOM update waits. */
 export function taskScopeLive(s) {
   for (; s; s = s.up) if (s.gone || s.taskCurrent?.() === false) return false;
@@ -240,8 +244,8 @@ function armRegion(p, subject, a0, a1, matched, sh) {
       view(parent);
     } : view;
   };
-  const pending = new Map();
-  const ready = PrepareTasks ? memo(() => {
+  const pending = TASK_REGIONS ? new Map() : null;
+  const ready = TASK_REGIONS && PrepareTasks ? memo(() => {
     const want = choose();
     return untracked(() => {
       let made = null;
@@ -259,16 +263,16 @@ function armRegion(p, subject, a0, a1, matched, sh) {
     });
   }) : null;
   const currentScope = () => {
-    if (s && ready) {
+    if (TASK_REGIONS && s && ready) {
       const current = s;
       s.taskCurrent = () => ready().want === arm && s === current;
     }
   };
   effect(() => {
-    const next = ready?.(), want = next ? next.want : choose();
+    const next = TASK_REGIONS ? ready?.() : null, want = next ? next.want : choose();
     if (b && want === arm) return;
     arm = want;
-    if (!b) return untracked(() => {
+    if (DOCUMENTS && !b) return untracked(() => {
       if (marked) {
         const expected = want === 0 ? 'a0' : 'a1';
         if (a.data !== expected) throw new Mismatch(`adoption: expected region arm ${expected}, found ${a.data}`);
@@ -293,10 +297,10 @@ function armRegion(p, subject, a0, a1, matched, sh) {
     });
     untracked(() => {
       if (globalThis.__exactRender) a.data = want === 0 ? 'a0' : 'a1';
-      if (waitingArm) { cancelLazy(waitingArm); waitingArm = null; }
+      if (DOCUMENTS && waitingArm) { cancelLazy(waitingArm); waitingArm = null; }
       if (s) end(s);
       clear(a, b);
-      if (next?.made) {
+      if (TASK_REGIONS && next?.made) {
         next.made.used = true;
         s = next.made.s;
         pending.delete(want);
@@ -351,7 +355,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
     order = null,
     // This list's rows that wait for a slice, until it next changes.
     waiting = null;
-  const pending = new Map();
+  const pending = TASK_REGIONS ? new Map() : null;
   const prepare = () => {
     const items = list(),
       // rows go where the end anchor is: at an arm's top, `p` is the fragment the arm was built in
@@ -381,7 +385,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
       // shows its rendered values until then, and adopts at the current ones).
       // Another list's waiting rows keep their slices: no row's adoption reads
       // outside its own element.
-      if (b && waiting?.size) for (const x of [...waiting]) adoptLazy(x);
+      if (DOCUMENTS && b && waiting?.size) for (const x of [...waiting]) adoptLazy(x);
       // Keys that didn't move: new items to their rows, nothing else (LLP 1071.000 D2).
       if (pure && order && items.length === order.length) {
         let i = 0;
@@ -400,7 +404,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         gone = new Map(rows),
         seen = new Map();
       let adoptedKeys = null;
-      if (!b && marked) {
+      if (DOCUMENTS && !b && marked) {
         adoptedKeys = items.map((_, i) => {
           const k = rowKey(keyAt(i), next, seen);
           next.set(k, null);
@@ -416,7 +420,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         const k = adoptedKeys ? adoptedKeys[i] : rowKey(keyAt(i), next, seen);
         const inputs = guard ? [guard.n, ...(keyInputs?.[i] ?? [])] : null;
         if (k.startsWith('d')) journal.push(`each: repeated key ${k}`);
-        let r = rows.get(k) ?? pending.get(k);
+        let r = rows.get(k) ?? (TASK_REGIONS ? pending.get(k) : null);
         if (r?.s?.gone) r = null;
         if (r) {
           if (inputs && r.s) r.s.renderInputs = inputs;
@@ -424,7 +428,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
           r.old = r.at;
           if (!Object.is(r.item.n.v, item)) writeItem(r.item.n, item);
           if (r.index.n.v !== i) write(r.index.n, i);
-        } else if (!b) {
+        } else if (DOCUMENTS && !b) {
           // Adopting: the row's elements are in place, in item order.
           r = { k, item: sig(item), index: sig(i) };
           if (!marked && Booting) AdoptedLists.add(p);
@@ -469,8 +473,8 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         } else {
           r = { k, item: sig(item), index: sig(i) };
           const frag = fragment(parent);
-          r.s = buildRow(frag, r, row, own, !!PrepareTasks, inputs);
-          if (PrepareTasks) {
+          r.s = buildRow(frag, r, row, own, TASK_REGIONS && !!PrepareTasks, inputs);
+          if (TASK_REGIONS && PrepareTasks) {
             pending.set(k, r);
             const made = r;
             prepareScope(r.s, () => (prepared()?.next ?? rows).get(k) === made,
@@ -489,13 +493,13 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         }
         r.k = k;
         markRow(r);
-        if (PrepareTasks && r.s) r.s.taskCurrent = () => (prepared()?.next ?? rows).get(k) === r;
+        if (TASK_REGIONS && PrepareTasks && r.s) r.s.taskCurrent = () => (prepared()?.next ?? rows).get(k) === r;
         next.set(k, r);
       });
       return { next, gone, parent };
     });
   };
-  const prepared = PrepareTasks ? memo(prepare) : prepare;
+  const prepared = TASK_REGIONS && PrepareTasks ? memo(prepare) : prepare;
   effect(() => {
     const result = prepared();
     if (!result) return;
@@ -561,11 +565,11 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
                 row.frag = null;
               }
             }
-            const resync = batchScopes ? Hooks.virtualListsIn?.(batch) : null;
-            if (batchScopes) refreshPreparedLinkHrefs(batch);
+            const resync = TASK_REGIONS && batchScopes ? Hooks.virtualListsIn?.(batch) : null;
+            if (TASK_REGIONS && batchScopes) refreshPreparedLinkHrefs(batch);
             parent.insertBefore(batch, anchor);
             resync?.();
-            if (batchScopes) for (let j = batchScopes.length - 1; j >= 0; j--) mounted(batchScopes[j]);
+            if (TASK_REGIONS && batchScopes) for (let j = batchScopes.length - 1; j >= 0; j--) mounted(batchScopes[j]);
             anchor = first;
             batchRows = null;
             batchScopes = null;
@@ -575,9 +579,9 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
           const r = list[i];
           if (r.frag) {
             (batchRows ??= []).push(r);
-            if (r.s?.deferMount) (batchScopes ??= []).push(r.s);
+            if (TASK_REGIONS && r.s?.deferMount) (batchScopes ??= []).push(r.s);
             first = r.start;
-            pending.delete(r.k);
+            if (TASK_REGIONS) pending.delete(r.k);
             continue;
           }
           flush();
@@ -600,7 +604,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
       rows = next;
       Paint?.list(parent);
       if (b) Hooks.virtualRowChanged?.(parent);
-      b ??= mark(p, marked ? '/e' : undefined);
+      if (DOCUMENTS) b ??= mark(p, marked ? '/e' : undefined);
     });
   }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting?.size }); // for shared.js
 }
@@ -623,16 +627,16 @@ const overBudget = () => {
 };
 // `LazyLists` (each list's waiting rows), `LazyUnits` (waiting arms and `sl` subtrees), and `AdoptingLazy` are the
 // boot's autofocus's (focus.js `waitRows`), kept only where the plan can carry autofocus on a rendered document.
-const Lazy = [],
-  LazyRows = new Map(),
-  LazyLists = BOOT_AUTOFOCUS ? new Set() : null,
-  LazyUnits = BOOT_AUTOFOCUS ? new Set() : null;
+const Lazy = DOCUMENTS ? [] : null,
+  LazyRows = DOCUMENTS ? new Map() : null,
+  LazyLists = DOCUMENTS && BOOT_AUTOFOCUS ? new Set() : null,
+  LazyUnits = DOCUMENTS && BOOT_AUTOFOCUS ? new Set() : null;
 let LazyAt = 0,
   LazyTask = null,
   AdoptingLazy = 0;
 /** Adopt a single-element subtree in a later slice once the adoption budget is spent (LLP 1048.001 D5). */
 export function sl(p, f) {
-  if (!Adopt || Portals || !overBudget()) return f(p);
+  if (!DOCUMENTS || !Adopt || Portals || !overBudget()) return f(p);
   let e = at(p);
   while (e && (e.nodeType !== 1 || passed(e))) {
     if (isBoundary(e)) throw new Mismatch(`adoption: expected an element, found <!--${e.data}-->`);
@@ -646,6 +650,7 @@ let RecordingControls = null;
 export const REPLAY_SITE = 'data-exact-replay';
 /** Collect a replacement's control identities while its row builds. */
 export function recordControlSites(sites, build) {
+  if (!DOCUMENTS) return build();
   const was = RecordingControls;
   RecordingControls = sites;
   try {
@@ -656,7 +661,7 @@ export function recordControlSites(sites, build) {
 }
 function buildRow(p, r, row, own, prepared, inputs) {
   return scope(() => {
-    if (Adopt || RecordingControls || globalThis.__exactRender) Owner.$eachKey = r.k;
+    if ((DOCUMENTS && (Adopt || RecordingControls)) || globalThis.__exactRender) Owner.$eachKey = r.k;
     if (inputs) Owner.renderInputs = inputs;
     row(p, r.item, r.index, r.k);
   }, own, prepared);
@@ -696,15 +701,15 @@ export function instanceKey(site, keys = rowKeys()) {
 }
 /** The site fixes a control's enclosing arms for this plan. Row keys supply the dynamic part of its identity. */
 export function controlSite(el, site) {
-  if (!globalThis.__exactRender && !RecordingControls) return;
+  if (!globalThis.__exactRender && !(DOCUMENTS && RecordingControls)) return;
   const keys = rowKeys();
   if (!keys?.length) return;
   const id = instanceKey(site, keys);
-  if (RecordingControls) RecordingControls.set(id, RecordingControls.has(id) ? null : el);
+  if (DOCUMENTS && RecordingControls) RecordingControls.set(id, RecordingControls.has(id) ? null : el);
   else el.setAttribute(REPLAY_SITE, id);
 }
 /** Whether a rendered row still waits to be adopted. */
-export const rowsWait = () => LazyRows.size > 0;
+export const rowsWait = () => DOCUMENTS && LazyRows.size > 0;
 // Each list's waiting set holds its rows in ascending DOM order, so its first live row is its earliest.
 function waitingForAutofocus(el, inside) {
   if (!LazyLists.size && !LazyUnits.size) return false;
@@ -725,7 +730,7 @@ function waitingForAutofocus(el, inside) {
   }
   return false;
 }
-if (BOOT_AUTOFOCUS) waitRows(waitingForAutofocus, () => Booting || AdoptingLazy > 0);
+if (DOCUMENTS && BOOT_AUTOFOCUS) waitRows(waitingForAutofocus, () => Booting || AdoptingLazy > 0);
 // `x`: a waiting row's parent, row, builder, owner and its list's waiting rows.
 function lazy(x) {
   Paint?.wait(x[1].start);
@@ -871,6 +876,7 @@ function adoptLazy(x, defer = false) {
 // A language change adopts every waiting row, whose text is the render's (language-assets.js; a build with languages
 // exports this).
 function adoptAll() {
+  if (!DOCUMENTS) return;
   while (LazyAt < Lazy.length) adoptLazy(Lazy[LazyAt++]);
   settleSlice();
   lazyDone();
@@ -907,7 +913,7 @@ const Waiting = {
 /** A drag from outside the page sends none of the pointer events that adopt a waiting row, so the file drop guard adopts
  * the row on the drag's path before the drop owners choose a zone. Answers whether that row was built afresh. */
 export function adoptDropTarget(path) {
-  if (!LazyRows.size) return false;
+  if (!DOCUMENTS || !LazyRows.size) return false;
   for (const node of path) {
     const row = node.nodeType === 1 && LazyRows.get(node);
     if (!row) continue;
@@ -993,20 +999,20 @@ export function mount(f, after, defer) {
   // Ask again each page answer that read the store when the device's store holds the app's own entries, which the
   // render never had (LLP 1048.000 D6); `res` does so for one made later. A dev reload's carried answers have no page
   // checkpoint, so this rule does not apply to them, as in the runner's carried boot.
-  if (Store.map.size && checkpoint().kept) {
+  if (DOCUMENTS && Store.map.size && checkpoint().kept) {
     for (const r of Resources) {
       if (r.store && r.stand === 'page' && !r.fault) {
         r.baked = true;
       }
     }
   }
-  if (EARLY_FOCUS) checkpoint();
+  if (DOCUMENTS && EARLY_FOCUS) checkpoint();
   // The reader's acts are taken before the boot changes the document: emptying it blurs its focused field, which is no
   // act of the reader's.
-  const replay = Documents?.early(Waiting, root);
+  const replay = DOCUMENTS ? Documents?.early(Waiting, root) : null;
   // A document whose page links no reader (page-checkpoint.js: its plan renders none) is built afresh, as one
   // rendered at another location or without its named answers.
-  if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
+  if ((DOCUMENTS && checkpoint().afresh) || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
   const bootCause = Origin.current ?? (agentColdCall() ? Origin.modelTool() : Origin.cause());
   // End the view if its commit is refused after `scope` returns (the list check below, settlement, or its tree
@@ -1017,15 +1023,17 @@ export function mount(f, after, defer) {
   };
   const attempt = fresh => {
     let built = false;
-    Adopt = !fresh && !!(checkpoint().kept && root.firstChild);
+    Adopt = DOCUMENTS && !fresh && !!(checkpoint().kept && root.firstChild);
     // A served document not adopted is not this boot's: its `portal` holder goes with its root.
     if (!Adopt) Portals?.abandon();
     // Elapsed time continues from where a render's clock stopped.
     start = clock.start = performance.now() - clock.now;
-    const adopting = Adopt;
-    AdoptStart = performance.now();
-    AdoptBy = AdoptStart + ADOPT_MS;
-    AdoptArms = 0;
+    const adopting = DOCUMENTS && Adopt;
+    if (DOCUMENTS) {
+      AdoptStart = performance.now();
+      AdoptBy = AdoptStart + ADOPT_MS;
+      AdoptArms = 0;
+    }
     Booting = true;
     const endStage = !globalThis.__exactProduction && adopting ? stageConsole?.() : null;
     if (!globalThis.__exactProduction) setQuiet?.(2);
@@ -1036,40 +1044,44 @@ export function mount(f, after, defer) {
           // A page whose plan says `portal` indexes served movers before any site walks (LLP 1013.002 D7). Lists that
           // can declare or receive a mover, sit inside one, or hold a hatch/module pass `sync` to `each` so they adopt
           // whole during boot, while unrelated plain lists keep sliced adoption.
-          if (adopting && Portals) {
+          if (DOCUMENTS && adopting && Portals) {
             Portals.index(root);
           }
           buildView();
-          for (const p of AdoptedLists) {
-            let n = at(p);
-            while (n && (n.nodeType !== 1 || passed(n))) n = n.nextSibling;
-            if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
+          if (DOCUMENTS) {
+            for (const p of AdoptedLists) {
+              let n = at(p);
+              while (n && (n.nodeType !== 1 || passed(n))) n = n.nextSibling;
+              if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
+            }
           }
-          if (adopting) Portals?.claimed();
-          else if (checkpoint().afresh && !HeadsMounted) Documents?.resetHead?.();
+          if (DOCUMENTS && adopting) Portals?.claimed();
+          else if (DOCUMENTS && checkpoint().afresh && !HeadsMounted) Documents?.resetHead?.();
           built = true;
         },
         adopting ? 'adopt' : 'boot',
       ),
     );
     if (!globalThis.__exactProduction) setQuiet?.(0);
-    AdoptedLists.clear();
-    Adopt = false;
-    AdoptStart = AdoptBy = Infinity;
-    AdoptArms = 0;
-    if (!built || booted === false) {
-      Lazy.length = LazyAt = 0;
-      LazyRows.clear();
-      if (BOOT_AUTOFOCUS) {
-        LazyLists.clear();
-        LazyUnits.clear();
+    if (DOCUMENTS) {
+      AdoptedLists.clear();
+      Adopt = false;
+      AdoptStart = AdoptBy = Infinity;
+      AdoptArms = 0;
+      if (!built || booted === false) {
+        Lazy.length = LazyAt = 0;
+        LazyRows.clear();
+        if (BOOT_AUTOFOCUS) {
+          LazyLists.clear();
+          LazyUnits.clear();
+        }
       }
+      Adopted = adopting && built && booted !== false;
     }
-    Adopted = adopting && built && booted !== false;
     if (!Adopted) Hooks.adopted?.(false);
-    if (adopting && !Adopted) Portals?.abandon();
+    if (DOCUMENTS && adopting && !Adopted) Portals?.abandon();
     if (!globalThis.__exactProduction) endStage?.(Adopted);
-    if (!built && adopting && !Refused?.deferBoot) {
+    if (DOCUMENTS && !built && adopting && !Refused?.deferBoot) {
       // The document isn't this plan's projection: build afresh (and say so).
       say(`adoption abandoned ${Why}`);
       root.textContent = '';
@@ -1090,9 +1102,9 @@ export function mount(f, after, defer) {
   const finishMount = () => {
     // the runner's journal line (LLP 1012 logs)
     say(`boot: ${root.getElementsByTagName('*').length} nodes, epoch ${clock.epoch}`);
-    if (Adopted) say('adopted the document');
+    if (DOCUMENTS && Adopted) say('adopted the document');
     // Rows waiting are in flight, for the agent's `clock settle`.
-    if (Lazy.length) {
+    if (DOCUMENTS && Lazy.length) {
       inflight.n++;
       Documents?.hear(root, Waiting);
       LazyTask = post(slice);
@@ -1105,15 +1117,15 @@ export function mount(f, after, defer) {
     let replayed = false;
     Replaying = true;
     try {
-      if (BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
+      if (DOCUMENTS && BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
       else {
         autofocus(root);
-        replay?.();
+        if (DOCUMENTS) replay?.();
       }
       replayed = true;
     } finally {
       Replaying = false;
-      if (Adopted) Hooks.adopted?.(replayed);
+      if (DOCUMENTS && Adopted) Hooks.adopted?.(replayed);
     }
     return after?.();
   };
@@ -1132,7 +1144,7 @@ export function mount(f, after, defer) {
           data.skipBaked = false;
         }
         if (!ok) {
-          if (EARLY_FOCUS) replay?.(null);
+          if (DOCUMENTS && EARLY_FOCUS) replay?.(null);
           root.textContent = '';
           throw new Error(`boot refused ${Why}`);
         }
@@ -1140,7 +1152,7 @@ export function mount(f, after, defer) {
       });
       return null;
     }
-    if (EARLY_FOCUS) replay?.(null);
+    if (DOCUMENTS && EARLY_FOCUS) replay?.(null);
     // A boot whose settlement refused (a derive outside its type) is refused whole, as `Runner::boot` fails: nothing
     // shows.
     throw new Error(`boot refused ${Why}`);
@@ -1157,10 +1169,11 @@ export const READER = new Set(['exactViewport', 'exactPage']);
 export const documents = d => {
   Documents = d;
 };
-export const checkpoint = strict => (Checkpoint ??= Documents?.read(strict) ?? { kept: null });
+export const checkpoint = strict => (DOCUMENTS ? (Checkpoint ??= Documents?.read(strict) ?? { kept: null }) : { kept: null });
 /** A declared resource's page answer when it names `source` and fits `type` (a list's element's: each.js
  * `keptMember`). */
 export function keptAnswer(name, source, type) {
+  if (!DOCUMENTS) return undefined;
   const kept = checkpoint().kept?.get(name),
     answer = kept?.source === source ? kept.answers.find(a => a[4] === undefined) : undefined;
   return answer && (!type || conforms(answer[1], type)) ? answer : undefined;

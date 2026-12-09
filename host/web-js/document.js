@@ -22,7 +22,7 @@ import { rt as Link, probe } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { headTags } from "./head-tags.js";
 import { canonical } from "./route-pattern.js";
-import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation, say, After, Paint, useTraversal, pressFeedback, withTraversal } from "./rt.js";
+import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, TASK_REGIONS, routeAt, launchLocation, say, After, Paint, useTraversal, pressFeedback, withTraversal } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
  * reads (render.mjs), and the agent's `state.head`. */
@@ -320,7 +320,7 @@ function openDeferred() {
       if (!waiting) continue;
       Waiting.delete(e);
       if (dead(waiting.up)) continue;
-      if (waiting.prepared && !dead(waiting.prepared.s)) {
+      if (TASK_REGIONS && waiting.prepared && !dead(waiting.prepared.s)) {
         refreshPreparedLinkHrefs(waiting.prepared.shell);
         e.append(...waiting.prepared.shell.childNodes);
         Paint?.list(e);
@@ -335,7 +335,7 @@ function openDeferred() {
     WaitingRoutes.delete(e);
     e.removeAttribute('data-exact-unbuilt');
     if (dead(waiting.up)) continue;
-    if (waiting.prepared && !dead(waiting.prepared.s)) {
+    if (TASK_REGIONS && waiting.prepared && !dead(waiting.prepared.s)) {
       refreshPreparedLinkHrefs(waiting.prepared.shell);
       e.append(...waiting.prepared.shell.childNodes);
       Paint?.list(e);
@@ -345,7 +345,7 @@ function openDeferred() {
 }
 /** Validate a newly selected panel's or route's tasks before publishing the selection. */
 function prepareDeferred() {
-  if (!PrepareTasks) return;
+  if (!TASK_REGIONS || !PrepareTasks) return;
   for (const [map, pick, unadopt] of [[Waiting, () => toOpen(true), false], [WaitingRoutes, () => toOpenRoutes(true), true]]) {
     for (let open = pick(); open.length; open = pick()) {
       const e = open[0], waiting = map.get(e);

@@ -75,7 +75,7 @@ import { Resources, Mutations, renderHttp } from './resources.js';
 import { Hooks, Views } from './tree.js';
 import { KeyEvent, Propagating, setEvents, withEvent, bindEvent, deliverEvents, drainPublishedFocus } from './events.js';
 import { Pres, Present, Sh, Input, pressFeedback } from './pieces.js';
-import { Booting, start, checkpoint, PrepareTasks, Portals } from './mount.js';
+import { Booting, start, checkpoint, PrepareTasks, Portals, TASK_REGIONS } from './mount.js';
 export * from './clock.js';
 export * from './resources.js';
 export * from './tree.js';
@@ -464,6 +464,7 @@ function preparedScope(s = Owner) {
 /** Run `f` once every enclosing prepared scope has been inserted into the document, or now when mounting live.
  * An optional `key` coalesces repeated pre-mount updates for the same binding to the latest callback. */
 function onMount(f, key) {
+  if (!TASK_REGIONS) return f();
   const s = preparedScope();
   if (!s) return f();
   const map = (s.mounts ??= new Map());
@@ -482,7 +483,7 @@ function onMount(f, key) {
 /** Publish a prepared scope's mount hooks once its fragment is in the DOM (mount.js, document.js). Inside `flush()`
  * they wait until queued child effects have caught up, so a hook reads fresh state. */
 export function mounted(s) {
-  if (!s?.deferMount) return;
+  if (!TASK_REGIONS || !s?.deferMount) return;
   s.deferMount = false;
   const q = s.mounts;
   s.mounts = null;
@@ -862,7 +863,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   // Freeze releases streams and stops sequences even when the tree waits for a view transition.
   if (ok) {
     if (PersistCommit) PersistCommit(writesList);
-    PrepareTasks?.(); // retires the task preparations this commit superseded (mount.js)
+    if (TASK_REGIONS) PrepareTasks?.(); // retires the task preparations this commit superseded (mount.js)
     if (Sounds.frozen && Open.size) closeLetGo(inflight, say);
     if (Output && Sounds.frozen === true && !wasFrozen) Output.freeze(cmds, sound);
     else Sounds.committed?.(sound);

@@ -1,4 +1,4 @@
-import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination, menuRowFocusable } from './navigation.js';
+import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination, menuRowFocusable } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
 import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton, watchMenuHover } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -14,7 +14,7 @@ const WASM_HOST = true;
 // pan, a tablist's and a menu's keys, a radio group's, and keyboard shortcuts. The JS target's build writes false each
 // one its plan cannot make (input.flag), and the bundler drops its code. The hourly conformance check fails a page
 // holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
-const PRESS_PAINT = true, STATE_LOOKS = true, PANS = true, ROVING = true, RADIO_GROUPS = true, SHORTCUTS = true;
+const PRESS_PAINT = true, STATE_LOOKS = true, PANS = true, ROVING = true, RADIO_GROUPS = true, SHORTCUTS = true, NAV_ROOTS = true;
 const hearsPress = el => (el.exactHandlers ?? el.dataset?.exactOn?.split(" "))?.includes("press") === true;
 /** An element whose `press` the keyboard reaches only through its tabindex:
  * not one the browser activates itself (the wasm host's handler list, or the
@@ -1479,7 +1479,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
 // The visible Back that stands for a hidden route control. The hiding mark belongs only to bar items;
 // author-hidden controls keep their styles. Input uses only the selected route; geometry can read a covered route.
 export function backButton(el, selectedOnly = true) {
-  if (!el?.id || el.checkVisibility?.({ visibilityProperty: true }) !== false) return null;
+  if (!NAV_ROOTS || !el?.id || el.checkVisibility?.({ visibilityProperty: true }) !== false) return null;
   const route = el.closest("[navigationkey]"), nav = route?.parentElement?.closest("[navigationback]");
   if (!nav || nav.getAttribute("navigationBack") !== el.id || (selectedOnly && nav.getAttribute("navigationKey") !== route.getAttribute("navigationKey"))
     || route.querySelector(`[id="${CSS.escape(el.id)}"]`) !== el) return null;

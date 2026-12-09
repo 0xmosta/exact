@@ -447,12 +447,13 @@ export const forgetDetent = (route) => sheetDetents.delete(route);
  * (`ModalIOS.swift`, `stage/touch.rs`). Escape includes fullscreen sheets and focused inspectors (going Back one route
  * inside a sheet); an outside click targets modal sheets only (excluding fullscreen, non-modal inspectors, and
  * anchored route popovers) and dismisses the whole sheet. */
-const popoverOf = /* @__PURE__ */ Object.getOwnPropertyDescriptor(globalThis.HTMLElement?.prototype ?? {}, "popover")?.get;
+let popoverOf;
 
 export function watchSheetDismiss(root, api) {
   let pending = null;
   const hasTopLayer = () => !!document.querySelector("dialog:modal")
     || (knowsPopoverOpen() ? [...document.querySelectorAll(":popover-open")] : []).some((p) => {
+      if (popoverOf === undefined) popoverOf = Object.getOwnPropertyDescriptor(globalThis.HTMLElement?.prototype ?? {}, "popover")?.get ?? null;
       const mode = popoverOf ? popoverOf.call(p) : p.popover;
       return mode === "auto" || mode === "hint";
     });

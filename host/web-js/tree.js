@@ -6,14 +6,14 @@ import { Refusal } from './shape.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
 import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
-import { Adopt, adopting, PrepareTasks } from './mount.js';
+import { Adopt, adopting, PrepareTasks, TASK_REGIONS } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
-const LINK_HREFS = true;
+const LINK_HREFS = true, DOCUMENTS = true, LISTS = true;
 const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
-  if (Adopt) {
+  if (DOCUMENTS && Adopt) {
     const e = adopt(p, tag, cls, attrs, ns);
     if (Unmarked) Unmarked.push([e, cls, attrs]);
     if (text !== 0 && tag !== 'textarea') {
@@ -31,7 +31,7 @@ export function h(p, tag, cls, attrs, text, ns) {
     return e;
   }
   const e = ns ? document.createElementNS(ns, tag) : document.createElement(tag),
-    owner = listOwner(p);
+    owner = LISTS ? listOwner(p) : null;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
   if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
@@ -64,7 +64,7 @@ export function h(p, tag, cls, attrs, text, ns) {
   if (text !== 0) e.textContent = text;
   if (tag === 'iframe') Hooks.frame(e, attrs?.['data-app-src']);
   if (tag === 'button') oneActivation(e);
-  p.append(owner ? Hooks.listItem(e, owner) : e);
+  p.append(LISTS && owner ? Hooks.listItem(e, owner) : e);
   // an `audio` is the same media host (LLP 1042 §8)
   if (tag === 'video' || tag === 'audio') Media.media(e, attrs);
   Paint?.list(p);
@@ -82,7 +82,7 @@ export const hs = (p, tag, cls, attrs, text) => h(p, tag, cls, attrs, text, SVG)
 /** A canvas: the host's surface element under its children (`glue.js`). Adopted, its inline alignment goes, as a
  * spinner's: its class follows the live parent. */
 export function cv(e) {
-  if (Adopt) {
+  if (DOCUMENTS && Adopt) {
     e.style.removeProperty('justify-self');
     const s = at(e);
     if (s?.dataset?.surface !== undefined) {
@@ -93,7 +93,7 @@ export function cv(e) {
   const s = document.createElement('canvas');
   s.dataset.surface = '';
   s.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;z-index:-1';
-  if (Adopt) e.insertBefore(s, at(e));
+  if (DOCUMENTS && Adopt) e.insertBefore(s, at(e));
   else e.append(s);
 }
 // Adopt with a cursor per parent: match tags, restore classes and region anchors, and drop renderer view ids.
@@ -204,12 +204,12 @@ function adopt(p, tag, cls, attrs, ns) {
       e = e.nextSibling;
     }
     const shell = e;
-    if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
+    if (LISTS && e?.hasAttribute('data-exact-list-item')) e = listRow(e);
     if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
       throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
     p.$n = shell.nextSibling;
   }
-  adoptVirtualRowPosition(e);
+  if (LISTS) adoptVirtualRowPosition(e);
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
   if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
@@ -389,7 +389,7 @@ function writeValue(e, v, replace) {
 // A field can share a record with another editor. A change to another member
 // only reaches the widget when its own bound text changes.
 export function fieldValue(e, f) {
-  if (Unmarked) (e.$adoptProps ??= new Set()).add('value');
+  if (DOCUMENTS && Unmarked) (e.$adoptProps ??= new Set()).add('value');
   let accepted;
   const show = () => {
     if (writeValue(e, accepted, e.$field?.replace)) e.exactDecorations?.sync();
@@ -448,7 +448,7 @@ export function Pm(e, rules, baseZi) {
  * or omitted ARIA positions and counts when adoption reuses a served element from
  * another branch, keeping positions owned by virtualized lists. */
 export function Po(e, names) {
-  if (Adopt) for (const name of names) if (e.hasAttribute(name) && !(e.$listRoleOwner && (name === 'aria-posinset' || name === 'aria-setsize'))) e.removeAttribute(name);
+  if (DOCUMENTS && Adopt) for (const name of names) if (e.hasAttribute(name) && !(e.$listRoleOwner && (name === 'aria-posinset' || name === 'aria-setsize'))) e.removeAttribute(name);
 }
 // The role an element has natively, read from its live attributes (host/web/src/roles.rs `implicit_role`).
 const nativeRole = e => {
@@ -477,8 +477,8 @@ function writeRole(e, authored) {
  * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
  * `omits_empty`) so `""` removes the DOM attribute. */
 export function P(e, name, f, fallback) {
-  if (Unmarked) (e.$adoptProps ??= new Set()).add(e.namespaceURI === SVG ? name : name.toLowerCase());
-  if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
+  if (DOCUMENTS && Unmarked) (e.$adoptProps ??= new Set()).add(e.namespaceURI === SVG ? name : name.toLowerCase());
+  if (TASK_REGIONS && PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
@@ -572,7 +572,7 @@ export function P(e, name, f, fallback) {
       e.setAttribute(name, v);
       if (name.startsWith('data-exact-')) Paint?.facts(e);
     }
-    if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
+    if (LISTS && name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
     Hooks.virtualRowChanged?.(e, name);
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];
@@ -597,7 +597,7 @@ export function controlValue(e, f) {
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared, plain = false) {
-  if (Unmarked) e.$adoptKids = true;
+  if (DOCUMENTS && Unmarked) e.$adoptKids = true;
   markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }, plain);
 }
 /** Views by id, one id space for the agent and the GPU module (the web
@@ -1078,7 +1078,7 @@ export function invalidStyle(e, prop, v) {
 }
 export function S(e, prop, unit, f) {
   Probes?.bind(e, prop, unit, f);
-  let rendered = Adopt;
+  let rendered = DOCUMENTS && Adopt;
   const fx = effect(() => {
     css(e, prop, unit, f(), rendered);
     rendered = false;

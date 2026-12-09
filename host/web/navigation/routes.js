@@ -412,8 +412,8 @@ function unselectedWithin(nav, keepList) {
   const hit = selectIn(stacks, selectorOf(nav));
   if (!hit) return [];
   const { at, routes, index, route: top } = hit;
-  const inspecting = keepList && top?.getAttribute("data-exact-split") === "inspector";
-  const keepLeading = keepList && (!sheet(top) || inspecting);
+  const inspecting = SPLITS && keepList && top?.getAttribute("data-exact-split") === "inspector";
+  const keepLeading = SPLITS && keepList && (!sheet(top) || inspecting);
   const leading = (r) => { const c = r.getAttribute("data-exact-split"); return c === "list" || c === "middle"; };
   const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < index && r.getAttribute("data-exact-split") === "detail") : top;
   return [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== detail && !(keepLeading && leading(r)))];
@@ -992,7 +992,7 @@ export const closedNone = (route) => sheet(route) && route.getAttribute("closedb
  * inert, and an inspector's only while it holds the focus. A route pushed inside a sheet is its Back too, which goes
  * to the route before it in the sheet, as Android's Back does there. */
 export function shownSheet() {
-  if (NAV_ROOTS) for (const nav of navigationRoots(root).reverse()) {
+  if (NAV_ROOTS && SHEETS) for (const nav of navigationRoots(root).reverse()) {
     const hit = selectIn(stacksOf(nav), selectorOf(nav));
     const route = hit?.route, inSheet = !!hit && sheetAt(hit.routes, hit.index) >= 0;
     if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !contains(route, document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
@@ -1297,22 +1297,26 @@ export const navigation = {
           const off = !active && !(popover && covered);
           setRouteInactive(route, !active);
           setInert(route, off || arrivingRoutes.has(route) || !!route.authoredInert);
-          const column = !split ? null : index === found.leadingStart ? "list" : found.columns === 3 && index === 1 ? "middle" : index === inspector ? "inspector" : index < found.leadingStart || sheet(route) || shownIn[index] >= 0 ? null : "detail";
-          if (route.getAttribute("data-exact-split") !== column) {
-            column ? route.setAttribute("data-exact-split", column) : route.removeAttribute("data-exact-split");
+          if (SPLITS) {
+            const column = !split ? null : index === found.leadingStart ? "list" : found.columns === 3 && index === 1 ? "middle" : index === inspector ? "inspector" : index < found.leadingStart || sheet(route) || shownIn[index] >= 0 ? null : "detail";
+            if (route.getAttribute("data-exact-split") !== column) {
+              column ? route.setAttribute("data-exact-split", column) : route.removeAttribute("data-exact-split");
+            }
+            route.toggleAttribute("data-exact-split-inspector", column === "detail" && inspector >= 0);
+            route.style.setProperty("--exact-split", column ? `${split}px` : "");
+            route.style.setProperty("--exact-split-middle", column === "middle" ? `${found.middle}px` : "");
+            route.style.setProperty("--exact-split-detail", column === "middle" ? `${found.middle}px` : column ? `${found.detail}px` : "");
+            placeEdge(route, column === "list" || column === "middle" ? split : column === "detail" ? found.detail : null, routes[0]);
+            route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           }
-          route.toggleAttribute("data-exact-split-inspector", column === "detail" && inspector >= 0);
-          route.style.setProperty("--exact-split", column ? `${split}px` : "");
-          route.style.setProperty("--exact-split-middle", column === "middle" ? `${found.middle}px` : "");
-          route.style.setProperty("--exact-split-detail", column === "middle" ? `${found.middle}px` : column ? `${found.detail}px` : "");
-          SPLITS && placeEdge(route, column === "list" || column === "middle" ? split : column === "detail" ? found.detail : null, routes[0]);
-          route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           SHEETS && syncDialogFrame(route);
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
-          const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
-          const outerBar = outer ? headerOf(outer) : null;
-          route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
+          if (BARS) {
+            const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
+            const outerBar = outer ? headerOf(outer) : null;
+            route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
+          }
           clearBar(route);
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list

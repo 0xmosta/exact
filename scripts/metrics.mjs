@@ -264,12 +264,22 @@ if (process.argv.includes('--stress-url')) {
 // Mutation reply capture and event ordering (#3336): the ceilings match the measured production builds
 // after merging origin/main (61f6d03e71) (LLP 1047.002 D5.1). The commit finishes its command batch before
 // releasing queued sends. View-transition input replay lives in the lazy shared module.
+// Web-bytes cuts and D5.1 tripwire reset on 911c2a693: moved `NAV_ROOTS` local to input-glue.js and gated
+// `backButton` (fixing the cross-chunk navigation retention in video-player), made top-level DOM/TextEncoder
+// descriptors lazy in navigation/ and drag-accept.js, gated `AUTOFOCUS` (focus.js), `DOCUMENTS`/`LISTS`/
+// `TASK_REGIONS` (mount.js, tree.js, rt.js, document.js), `MARKUP_EDITOR` (commands.js), and remaining
+// `SPLITS`/`SHEETS`/`BARS` branches (routes.js). These cuts save 3,048 B on hello (below the prior 11,391 B
+// ceiling), 12,112 / 12,329 B on video-player, and 1,238–1,545 B on starter, realworld, and caltrain. Every
+// ceiling is reset to the measured production size per LLP 1047.002 D5.1, lowering hello and taking in the
+// features landed since e5edfe3b8d (`Origin` provenance #710, `treeWatch` index, sliced adoption and boundary
+// marks, unmarked arm scrubbing, menu focus/hover, share/checkpoint URL normalization, served autofocus /
+// early focus capture, `env(keyboard-inset-*)`, `fitVisualViewport`, keepalive, and reverse-scroller scroll lock).
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 11391, eager: 11391 },
-  starter: { target: 45 * 1024, entry: 65725, eager: 80052 },
-  realworld: { target: 45 * 1024, entry: 87322, eager: 110488 },
-  'video-player': { target: 17 * 1024, entry: 38355, eager: 46562 },
-  caltrain: { target: 25 * 1024, entry: 83637, eager: 124659 },
+  hello: { target: 14 * 1024, entry: 10915, eager: 10915 },
+  starter: { target: 45 * 1024, entry: 73729, eager: 88114 },
+  realworld: { target: 45 * 1024, entry: 95476, eager: 118764 },
+  'video-player': { target: 17 * 1024, entry: 39168, eager: 47154 },
+  caltrain: { target: 25 * 1024, entry: 92499, eager: 134350 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

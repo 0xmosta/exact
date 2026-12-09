@@ -350,8 +350,7 @@ vgen.bindConstants([['document.js', 'ORIGIN', manifest.app?.origin], ['elements.
 if (!devReload) vgen.write('modes.js', withoutDev(hostSrc(resolve(here, 'modes.js'))));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
 if (devReload) for (const f of inspectHooked) vgen.write(f, withInspectHooks(f, hostSrc(resolve(here, f))));
-const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null, parsed: parsedPlan() }), treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : []];
-if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
+const planWriters = writers(plan, [], { data: !planPath && Array.isArray(manifest.data) ? manifest.data : null, parsed: parsedPlan() });
 // A native module's names and extensions (modules.js, LLP 1133.002 D13), the app's web launch services, and whether
 // external code can write inside `#exact-root` (which keeps every plan-gated path live).
 const moduleFlag = existsSync(resolve(gen, 'modules.flag')) ? JSON.parse(readFileSync(resolve(gen, 'modules.flag'), 'utf8')) : { extensions: {}, sources: [] };
@@ -361,9 +360,15 @@ const otherWriter = pageModules ? 'its page module (modules/web/index.js), which
   : Object.keys(moduleFlag.extensions).length ? `its native module ${Object.keys(moduleFlag.extensions)[0]}'s view` : null;
 // A plan with no route rendered at build, per request or cached, nor a not-found one, is only served its shell (serve.rs).
 const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRouteTable(readFileSync(planFile)), documents = planRoutes.some(r => r.notfound || r.render !== 'client');
+const hasLists = !!(otherWriter || plan.includes('import"./list-items.js";') || plan.includes('./list.js')), hasTaskRegions = !!(otherWriter || plan.includes('ownedTasks'));
+const treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : [], ...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : []];
+if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
+const mountFlags = [...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : [], ...!hasTaskRegions ? ['TASK_REGIONS'] : []];
+if (mountFlags.length) vgen.write('mount.js', writeFalse(vgen.read('mount.js'), 'host/web-js/mount.js', mountFlags));
+if (!otherWriter && !existsSync(resolve(gen, 'editor.flag'))) vgen.write('commands.js', writeFalse(vgen.read('commands.js'), 'host/web-js/commands.js', ['MARKUP_EDITOR']));
 const hasAutofocus = !!(otherWriter || planWriters.writes('a:autofocus')), bootAutofocus = documents && hasAutofocus, earlyFocus = documents && (hasAutofocus || /\bonFocus(?:Within)?\b/.test(plan));
-// Gate boot autofocus and early-focus bookkeeping on rendered plans that need them.
-const focusFlags = [...!bootAutofocus ? ['BOOT_AUTOFOCUS'] : [], ...!earlyFocus ? ['EARLY_FOCUS'] : []];
+// Gate autofocus and early-focus bookkeeping on plans that need them.
+const focusFlags = [...!hasAutofocus ? ['AUTOFOCUS'] : [], ...!bootAutofocus ? ['BOOT_AUTOFOCUS'] : [], ...!earlyFocus ? ['EARLY_FOCUS'] : []];
 if (focusFlags.length) vgen.write('focus.js', writeFalse(vgen.read('focus.js'), 'host/web-js/focus.js', focusFlags));
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
@@ -731,9 +736,10 @@ vgen.write('page-checkpoint.js', localImports(checkpointFlags.length ? writeFals
 // The behaviours a flag says the plan cannot use (input.flag, navigation.flag; LLP 1047.002 D2.1, D4.2), which the page
 // leaves out; `left-out.json` names them for the hourly check (conform-cut.mjs).
 const unusedOf = flag => otherWriter ? [] : readFileSync(resolve(gen, flag), 'utf8').split('\n').filter(Boolean);
-writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedOf('navigation.flag'), ...unusedOf('input.flag')]));
+const unusedNav = unusedOf('navigation.flag'), unusedInput = unusedOf('input.flag');
+writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedNav, ...unusedInput]));
 // The web host's own pieces the runtime loads (glue.mjs).
-vgen.stageHostGlue(unusedOf('input.flag'));
+vgen.stageHostGlue([...unusedInput, ...unusedNav.includes('NAV_ROOTS') ? ['NAV_ROOTS'] : []]);
 // The input piece imports the dialog glue for the wasm host; this page imports it where the plan has a dialog (main.js,
 // above).
 {
@@ -742,7 +748,7 @@ vgen.stageHostGlue(unusedOf('input.flag'));
   vgen.write('input-glue.js', lines.reduce((text, line) => text.replace(line, ''), code));
 }
 // Keep navigation one runtime module and admission a separate lazy module on the JS target.
-vgen.write('navigation.js', await cachedHost('navigation.js', { grants: true, production, hrefBase: siteBase, unused: unusedOf('navigation.flag') }));
+vgen.write('navigation.js', await cachedHost('navigation.js', { grants: true, production, hrefBase: siteBase, unused: unusedNav }));
 
 const [grantModule, networkModule] = await Promise.all([
   import('../web/grant-admission.js'),
