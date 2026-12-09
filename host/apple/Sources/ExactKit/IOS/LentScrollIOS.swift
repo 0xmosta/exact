@@ -100,14 +100,14 @@ package final class LentScrollIOS {
         SafeAreaSteps.stepping {
             let before = view.adjustedContentInset, beforeOffset = view.contentOffset
             let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
-            let free = view.scrollsItself
+            let free = view.activeScrollAxes(under: before)
             view.contentInsetAdjustmentBehavior = b.adjustment
             view.automaticallyAdjustsScrollIndicatorInsets = b.adjustsIndicators
             view.contentInset = b.content
             view.verticalScrollIndicatorInsets = b.vertical
             view.horizontalScrollIndicatorInsets = b.horizontal
             let now = view.adjustedContentInset
-            let target = free ? beforeOffset : PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: view, clamped: true)
+            let target = ScrollInsetsIOS.offsetForAxes(CGPoint(x: left - now.left, y: top - now.top), in: view, keeping: beforeOffset, free: free, clamped: true)
             if !PixelGrid.same(view.contentOffset, target, in: view) { ScrollView.writingOffset { view.contentOffset = target } }
         }
     }

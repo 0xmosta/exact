@@ -74,7 +74,7 @@ extension NodeView {
         let beforeOffset = sv.contentOffset
         let beforeOrigin = Self.scrollScreenOrigin(sv)
         let top = beforeOffset.y + scrollTopInset(sv), left = beforeOffset.x + scrollLeftInset(sv)
-        let free = sv.scrollsItself
+        let free = sv.activeScrollAxes(under: sv.adjustedContentInset)
         SafeAreaSteps.stepping {
             var mark = presenter?.collections.portMark(id)
             defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }

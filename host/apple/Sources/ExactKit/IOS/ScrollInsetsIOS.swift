@@ -68,10 +68,10 @@ package struct ScrollInsetsIOS: Equatable {
             var mark = collectionNode.flatMap { $0.presenter?.collections.portMark($0.id) }
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
-            let before = scroll.adjustedContentInset, free = scroll.scrollsItself
+            let before = scroll.adjustedContentInset, free = scroll.activeScrollAxes(under: before)
             let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
             // A list that keeps its end and is there keeps it; the rest keep CSS `scrollTop` and `scrollLeft`
-            let atEnd = (scroll as? ScrollView).flatMap { !free && $0.restsAtEnd ? $0 : nil }
+            let atEnd = (scroll as? ScrollView).flatMap { !free.y && $0.restsAtEnd ? $0 : nil }
             // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets and
             // both policies
             if let own = scroll as? any SafeIndicators, !own.writtenWhole {
@@ -148,8 +148,8 @@ package struct ScrollInsetsIOS: Equatable {
             let now = scroll.adjustedContentInset
             if behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil {
                 let desired = CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top)
-                let unclamped = free ? beforeOffset : PixelGrid.offset(desired, in: scroll, clamped: false)
-                let target = free ? beforeOffset : PixelGrid.offset(desired, in: scroll, clamped: true)
+                let unclamped = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: false)
+                let target = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: true)
                 // Close the port mark at the unclamped offset before writing `contentOffset` so clamping does not shift `batchStart`
                 if let collectionNode, let m = mark { mark = nil; collectionNode.presenter?.collections.portMoved(collectionNode.id, since: m, at: unclamped) }
                 if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
@@ -188,7 +188,7 @@ package struct ScrollInsetsIOS: Equatable {
             var mark = collectionNode.flatMap { $0.presenter?.collections.portMark($0.id) }
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
-            let before = scroll.adjustedContentInset, free = scroll.scrollsItself
+            let before = scroll.adjustedContentInset, free = scroll.activeScrollAxes(under: before)
             let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
             scroll.contentInset = base.content
             scroll.verticalScrollIndicatorInsets = base.verticalIndicator
@@ -200,12 +200,19 @@ package struct ScrollInsetsIOS: Equatable {
             else { (scroll as? BandConsumer)?.allow(left: 0, right: 0) }
             let now = scroll.adjustedContentInset
             let desired = CGPoint(x: left - now.left, y: top - now.top)
-            let unclamped = free ? beforeOffset : PixelGrid.offset(desired, in: scroll, clamped: false)
-            let target = free ? beforeOffset : PixelGrid.offset(desired, in: scroll, clamped: true)
+            let unclamped = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: false)
+            let target = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: true)
             if let collectionNode, let m = mark { mark = nil; collectionNode.presenter?.collections.portMoved(collectionNode.id, since: m, at: unclamped) }
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: scroll.adjustedContentInset)
         }
+    }
+
+    static func offsetForAxes(_ desired: CGPoint, in scroll: UIScrollView, keeping before: CGPoint,
+                              free: (x: Bool, y: Bool), clamped: Bool) -> CGPoint {
+        guard !free.x || !free.y else { return before }
+        let aligned = PixelGrid.offset(desired, in: scroll, clamped: clamped)
+        return CGPoint(x: free.x ? before.x : aligned.x, y: free.y ? before.y : aligned.y)
     }
 
     /// What a scroll view held as the writer claimed it, which `release` gives back.
@@ -459,6 +466,20 @@ extension UIScrollView {
         if let room = (self as? ScrollView)?.implicitRevealRoom, room != 0 { inset.bottom -= room }
         return inset
     }
+
+    /// Axes UIKit is driving itself: `(false, false)` at rest, `(true, true)` while zooming, else allowed axes with range, bounce, or refresh.
+    package func activeScrollAxes(under inset: UIEdgeInsets) -> (x: Bool, y: Bool) {
+        guard scrollsItself else { return (false, false) }
+        if isZooming || isZoomBouncing || { if #available(iOS 17.4, tvOS 17.4, *) { isZoomAnimating } else { false } }() { return (true, true) }
+        let canX = allowsHorizontalScroll && (alwaysBounceHorizontal || contentSize.width + inset.left + inset.right > bounds.width + 0.5)
+        #if os(iOS)
+        let hasRefresh = refreshControl != nil
+        #else
+        let hasRefresh = false
+        #endif
+        return (canX, allowsVerticalScroll && (alwaysBounceVertical || contentSize.height + inset.top + inset.bottom > bounds.height + 0.5 || hasRefresh))
+    }
+
 }
 
 #if os(iOS) || os(tvOS)
@@ -474,7 +495,7 @@ extension NodeView {
         let beforeScreenOrigin: CGPoint?
         let top: CGFloat
         let left: CGFloat
-        let free: Bool
+        let free: (x: Bool, y: Bool)
         let portMark: ListPortMark?
     }
 
@@ -505,23 +526,27 @@ extension NodeView {
     /// `beforeOffset` only by any actual screen-origin change of `sv`'s scrollport. Runs `beforeWrite`
     /// with the unclamped target before writing `contentOffset`.
     func restoreScrollOffset(_ sv: UIScrollView, top: CGFloat, left: CGFloat,
-                             beforeOffset: CGPoint, beforeScreenOrigin: CGPoint?, free: Bool,
+                             beforeOffset: CGPoint, beforeScreenOrigin: CGPoint?, free: (x: Bool, y: Bool),
                              beforeWrite: (CGPoint) -> Void = { _ in }) {
-        let target: CGPoint
-        if free {
-            let shift = beforeScreenOrigin.flatMap { before in
+        let shift: CGPoint
+        if free.x || free.y {
+            shift = beforeScreenOrigin.flatMap { before in
                 Self.scrollScreenOrigin(sv).map { CGPoint(x: $0.x - before.x, y: $0.y - before.y) }
             } ?? .zero
-            target = CGPoint(x: beforeOffset.x + shift.x, y: beforeOffset.y + shift.y)
         } else {
-            target = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+            shift = .zero
         }
+        let aligned = (!free.x || !free.y)
+            ? PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+            : .zero
+        let target = CGPoint(x: free.x ? beforeOffset.x + shift.x : aligned.x,
+                             y: free.y ? beforeOffset.y + shift.y : aligned.y)
         beforeWrite(target)
         if !PixelGrid.same(sv.contentOffset, target, in: sv) {
             let previous = sv.contentOffset
             ScrollView.writingOffset { sv.contentOffset = target }
             // Workaround (`SmoothScrollRetargetIOS.swift`): keep the running animation's destination aligned with a screen-origin shift.
-            if free { SmoothScrollRetarget.offsetShifted(by: CGPoint(x: target.x - previous.x, y: target.y - previous.y), on: sv) }
+            if free.x || free.y { SmoothScrollRetarget.offsetShifted(by: CGPoint(x: target.x - previous.x, y: target.y - previous.y), on: sv) }
         }
     }
 
@@ -538,7 +563,7 @@ extension NodeView {
                                   beforeScreenOrigin: Self.scrollScreenOrigin(sv),
                                   top: sv.contentOffset.y + scrollTopInset(sv),
                                   left: sv.contentOffset.x + scrollLeftInset(sv),
-                                  free: sv.scrollsItself,
+                                  free: sv.activeScrollAxes(under: sv.adjustedContentInset),
                                   portMark: reachMoved ? presenter?.collections.portMark(id) : nil)
         if extras?.scrollTerms != nil, !reachGiven { more.reachGiven = true }
         if reachMoved { more.reach = next }

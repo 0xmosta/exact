@@ -924,7 +924,7 @@ final class ScrollInsetsIOSTests: XCTestCase {
         node.setReach(UIEdgeInsets(top: 24, left: 0, bottom: 0, right: 0))
         dragged.frame = node.scrollFrame
         node.restoreScrollOffset(dragged, top: 282, left: 0,
-                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeFixed, free: true)
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeFixed, free: (false, true))
         XCTAssertEqual(dragged.contentOffset.y, 200, accuracy: 0.5, "fixed screen origin produces zero offset jump mid-drag")
 
         // Case 2: scrollport screen origin shifts up by 58 pt (from y=82 to y=24) -> offset shifts by -58 so
@@ -937,7 +937,7 @@ final class ScrollInsetsIOSTests: XCTestCase {
         node.setReach(UIEdgeInsets(top: 58, left: 0, bottom: 0, right: 0))
         dragged.frame = node.scrollFrame
         node.restoreScrollOffset(dragged, top: 200, left: 0,
-                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeShifted, free: true)
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeShifted, free: (false, true))
         XCTAssertEqual(dragged.contentOffset.y, 142, accuracy: 0.5, "shifted screen origin compensates by exact delta")
     }
 
@@ -973,7 +973,7 @@ final class ScrollInsetsIOSTests: XCTestCase {
         let node = NodeView(id: 1, kind: "view", presenter: p)
         scroll.offsetWrites = 0
         node.restoreScrollOffset(scroll, top: fractional, left: 0,
-                                 beforeOffset: CGPoint(x: 0, y: fractional), beforeScreenOrigin: beforeOrigin, free: true)
+                                 beforeOffset: CGPoint(x: 0, y: fractional), beforeScreenOrigin: beforeOrigin, free: (false, true))
         XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "restoreScrollOffset preserves fractional offset")
         XCTAssertEqual(scroll.offsetWrites, 0, "restoreScrollOffset skips write when screen origin is unchanged")
 
