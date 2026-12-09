@@ -102,14 +102,14 @@ extension MenuHost {
 
     /// HTML's `show popover` close loop: closes what showing `pop` closes one entry at a time,
     /// revalidating `pop` and its kind after each close in case a blur handler mutated popovers.
-    func prepareShow(_ pop: NodeView, kind: PopoverKind, source: NodeView?, name: String? = nil) -> SettledShow? {
+    func prepareShow(_ pop: NodeView, kind: PopoverKind, source: NodeView?, name: String? = nil, allowInert: Bool = false) -> SettledShow? {
         let popRef = NodeRef(wrappedValue: pop)
         var expectedTail: [UInt32]?
         var extraRounds = 0
         let stepLimit = stacked(aboveModalOnly: true).count + Self.showPlanRounds * 4 + 1
         for _ in 0..<stepLimit {
             guard popRef.wrappedValue === pop, live(pop), name.map({ pop.props["id"] == $0 }) ?? true,
-                  pop.popoverKind == kind, !pop.inert, agentOpen[pop.id] == nil else { return nil }
+                  pop.popoverKind == kind, allowInert || !pop.inert, agentOpen[pop.id] == nil else { return nil }
             let liveSource = source.flatMap { live($0) ? $0 : nil }
             let open = stacked(aboveModalOnly: true)
             let direct = Set(directOpenAncestors(of: pop, source: liveSource, in: open).map(\.node.id))

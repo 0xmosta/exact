@@ -963,7 +963,7 @@ package final class MenuHost {
             guard let outer = open.popover, outer !== pop else { return false }
             return opener.map { $0.isDescendant(of: outer) } == true || pop.isDescendant(of: outer)
         }.max { $0.value.order < $1.value.order }?.key
-        guard let settled = prepareShow(pop, kind: kind, source: opener, name: name) else { return }
+        guard let settled = prepareShow(pop, kind: kind, source: opener, name: name, allowInert: invoked) else { return }
         let liveAncestor = (settled.ancestor ?? enclosing).flatMap { agentOpen[$0] != nil ? $0 : nil }
         opened += 1
         let entry = Lifted(source: source, popover: pop, name: name, kind: kind, stack: settled.stack, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)

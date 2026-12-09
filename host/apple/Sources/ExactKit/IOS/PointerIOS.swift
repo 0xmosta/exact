@@ -322,7 +322,10 @@ final class PointerRecognizer: UIGestureRecognizer {
                 handOffContact(for: key, leavingSubtree: nil)
             }
             if layoutHit?.isLive == false { presenter?.cancelledPressTouches.add(t) }
-            if let hit, let presenter, hit.live(in: presenter) == nil { presenter.cancelledPressTouches.add(t) }
+            if let hit, let presenter, hit.live(in: presenter) == nil {
+                contact.source = nil
+                presenter.cancelledPressTouches.add(t)
+            }
             // Prevented, the view it went down on takes no focus from this touch (LLP 1005 §3).
             if presenter?.defaultPrevented == true { presenter?.preventedTouches.add(t) }
             presenter?.defaultPrevented = false
@@ -610,10 +613,11 @@ extension NodeView {
 
 extension Presenter {
     /// Whether `view` (or a descendant of it) is the touched source of an active
-    /// pointer contact, so `NodePool` does not park/reuse it mid-touch.
+    /// pointer contact after `pointerdown`, so `NodePool` does not park/reuse it mid-drag
+    /// while synchronous `pointerdown` row replacement can still pool-reuse safely.
     func isTouchedSource(_ view: UIView) -> Bool {
         guard let hub = PointerHub.existing(self), !hub.active.isEmpty else { return false }
-        return hub.active.values.contains { $0.source === view || ($0.source?.isDescendant(of: view) == true) }
+        return hub.active.values.contains { !$0.inBegan && ($0.source === view || ($0.source?.isDescendant(of: view) == true)) }
     }
     /// Hand off any active contacts whose owning recognizer sits inside a view
     /// that just became hidden (`display: none`).
