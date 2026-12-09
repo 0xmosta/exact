@@ -50,7 +50,7 @@ impl<D: DataSource> Host<D> {
         self.paint.motion.adopt(kernel, keys, &mut self.engine);
     }
 
-    fn retire_paint(&mut self, retired: Vec<(u64, Property)>, batch: &mut Batch) {
+    pub(super) fn retire_paint(&mut self, retired: Vec<(u64, Property)>, batch: &mut Batch) {
         let mut views: BTreeMap<ViewId, bool> = BTreeMap::new();
         for (node, property) in retired {
             if let Some(view) = self.keys.get(&node_key(node)).copied() {

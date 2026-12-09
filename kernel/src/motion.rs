@@ -625,8 +625,9 @@ impl Kernel {
     /// moving is the row moving. A native button's is its centre with no size:
     /// the platform draws its chrome at its laid-out size, so only its place
     /// moves (LLP 1069.011 D6). `None` too while it or an ancestor is
-    /// `display: none`: it has no box, and one shown again is first seen, as
-    /// CSS starts no transition from `display: none`.
+    /// `display: none`, or while its last layout left it hidden or never laid
+    /// out: it has no box, and one shown again is first seen, as CSS starts no
+    /// transition from `display: none` (LLP 1063 D6).
     pub fn layout_box(&self, key: NodeKey) -> Option<Value> {
         let node = self.node_by_key(key)?;
         node.style
@@ -634,6 +635,10 @@ impl Kernel {
             .layout_transition
             .matching(Property::Layout)?;
         let arena = self.arena();
+        let flags = arena.flags(key.index);
+        if flags.has(crate::id::NodeFlags::HIDDEN) || flags.has(crate::id::NodeFlags::CREATED) {
+            return None;
+        }
         let mut slot = Some(key.index);
         while let Some(s) = slot {
             if arena.style(s).display == Display::None {

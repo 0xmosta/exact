@@ -242,19 +242,48 @@ impl<D: DataSource> Host<D> {
     }
 
     /// The readouts that came to take a bar's type, or stopped, outside the
-    /// commit that styled them (LLP 1141.004 D3): their subtrees' rows and
-    /// paragraphs sent again.
+    /// commit that styled them (LLP 1141.004 D3): their paint baselines snapped
+    /// to the new scheme, and their subtrees' rows and paragraphs sent again.
     fn send_bar_text(&mut self, batch: &mut Batch) {
         let roots = self.runner.kernel_mut().take_bar_text_flips();
         if roots.is_empty() {
             return;
         }
+        let mut nodes = Vec::new();
         let mut stack = roots;
         while let Some(id) = stack.pop() {
-            let Some(children) = self.runner.kernel().node(id).map(|n| n.children()) else {
+            let Some(node) = self.runner.kernel().node(id) else {
                 continue;
             };
-            stack.extend(children);
+            nodes.push((id, node.key));
+            stack.extend(node.children());
+        }
+        let retired = self.paint.motion.snap_nodes(
+            self.runner.kernel(),
+            nodes.iter().map(|&(_, key)| key),
+            &mut self.engine,
+        );
+        self.retire_paint(retired, batch);
+        for (id, _) in nodes {
+            if self.inline_runs.contains_key(&id) {
+                let shown = self.runner.kernel().node(id).and_then(|n| {
+                    let source = n.source_of(exact_kernel::StyleId::TextColor)?;
+                    let key = self.runner.kernel().node(source)?.key;
+                    self.paint.motion.shown(
+                        &self.engine,
+                        exact_kernel::motion::motion_node(key),
+                        exact_motion::Property::Color,
+                    )
+                });
+                match shown {
+                    Some(c) => {
+                        self.paint.runs.insert(id, c);
+                    }
+                    None => {
+                        self.paint.runs.remove(&id);
+                    }
+                }
+            }
             self.update(id, batch);
         }
         self.emit_paragraphs(batch);
