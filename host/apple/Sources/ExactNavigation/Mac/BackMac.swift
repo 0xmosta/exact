@@ -44,6 +44,23 @@ extension NavigationHost {
         return selection.at > (lower == 0 ? split.base : lower) ? (root, route) : nil
     }
 
+    /// The selected route while the inspector's column shows it beside the window's pushed route, with its root: a
+    /// pop of the window's route takes it too (the inspector, LLP 1127 §7), so Back goes from it past both.
+    private var inspectorSource: (root: NodeView, route: NodeView)? {
+        guard let selection, let inspector = split.activeInspectorRoute, selection.stack.indices.contains(selection.at),
+              selection.stack[selection.at] == inspector.id, let window = windowRoute, window.pushed else { return nil }
+        return (window.root, inspector)
+    }
+
+    /// Back beside the inspector's column: a history selection from the inspector's route to the visit beneath the
+    /// window's route, as iOS's Back there goes (`goBack(from:to:)`), where the inspector's route's own Back goes.
+    private var inspectorJump: (root: NodeView, from: String, to: String)? {
+        guard let selection, let (root, inspector) = inspectorSource, way(from: root, inspector) != nil,
+              let window = windowRoute, let at = selection.stack.firstIndex(of: window.route.id), at > 0,
+              let from = inspector.props["navigationKey"], let to = presenter.views[selection.stack[at - 1]]?.props["navigationKey"] else { return nil }
+        return (root, from, to)
+    }
+
     /// The Back controls a route declares: the live elements in it whose
     /// `id` is the root's `navigationBack`.
     private func backControls(in route: NodeView, of root: NodeView) -> [NodeView] {
@@ -59,7 +76,7 @@ extension NavigationHost {
     /// router's place beneath can, and a router op says so (the window's
     /// bar presents for it); `locationBeneath` comes with that op's batch.
     var backFacts: [UInt32] {
-        guard let (root, route) = pushedRoute else { return [offers(back: true) ? 1 : 0] }
+        guard let (root, route) = pushedRoute ?? inspectorSource else { return [offers(back: true) ? 1 : 0] }
         let controls: [UInt32] = backControls(in: route, of: root).flatMap { control -> [UInt32] in
             [control.id, (control.disabled ? 1 : 0) | (control.handlers.contains("press") ? 2 : 0)]
         }
@@ -156,7 +173,7 @@ extension NavigationHost {
     /// Whether Back goes now: a way back the root offers, and nothing modal
     /// over the page (a dialog in the top layer, a sheet on the window).
     var canGoBack: Bool {
-        guard back != nil, offers(back: true), presenter.alerts.modal == nil else { return false }
+        guard back != nil || inspectorJump != nil, offers(back: true), presenter.alerts.modal == nil else { return false }
         if let dialog = presenter.dialogs.active {
             return pushedRoute?.route === dialog && presenter.dialogs.routeActive && dialog.window?.attachedSheet == nil
         }
@@ -166,7 +183,14 @@ extension NavigationHost {
     /// The platform's Back, taken: the authored control pressed, else the
     /// root's `navigate` with the location beneath, else the runner's `back`.
     @discardableResult func goBack() -> Bool {
-        guard canGoBack, let how = back else { return false }
+        guard canGoBack else { return false }
+        if let jump = inspectorJump {
+            guard let session = presenter.session, let location = session.runtime.visitLocation(jump.to) else { return false }
+            if jump.root.handlers.contains("navigate") { session.navigate(location, at: jump.root) }
+            else { session.hostBack(from: jump.from, to: jump.to) }
+            return true
+        }
+        guard let how = back else { return false }
         if let (root, route) = pushedRoute { take(how, from: root, route) }
         else if case .navigate(let location) = how, let root = routerRoot { presenter.session?.navigate(location, at: root) }
         return true
@@ -314,7 +338,7 @@ extension NavigationHost {
 
     /// `state.navigation.back` (the agent): how Back goes now, or that it does not.
     var backObservation: Any {
-        guard canGoBack, let how = back else { return NSNull() }
+        guard canGoBack, let how = back ?? inspectorSource.flatMap({ way(from: $0.root, $0.route) }) else { return NSNull() }
         switch how {
         case .press(let id): return ["press": Int(id)]
         case .navigate(let location): return ["navigate": location]
