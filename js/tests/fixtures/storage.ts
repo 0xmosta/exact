@@ -184,6 +184,8 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
     try { await native!.later({op: 'ping'}); return {text: 'resolved'}; }
     catch (e: any) { return {text: [native!.available, sync, e.name, e.message].join('|')}; }
   }
+  // What a bake serving several hosts reads to tell a browser from a native host (__exact_binding.mjs `preconditionNow`).
+  if (op === 'browser-globals') return {text: `${typeof (globalThis as any).document}|${typeof (globalThis as any).WorkerGlobalScope}`};
   if (op === 'native-direct') return {text: String(native!.call({value}).text)}; // no bake branch
   // A package's synchronous form beside the app's own native module (native_later.rs).
   if (op === 'native-extension') return {text: String(native!.call({extension: 'pkg', sync: 'echo', args: {value}}).text)};

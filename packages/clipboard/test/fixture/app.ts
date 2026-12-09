@@ -13,6 +13,18 @@ const APNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACGFjVEwAAAACAAAAAP
 const HUGE_HEADER = 'iVBORw0KGgoAAAANSUhEUv//////////CAIAAABdlLlp';
 const BIG = 'iVBORw0KGgoAAAANSUhEUgAAIygAACMoCAIAAADit+XtAAAAC0lEQVR4nGNggAEAAAoAAX+AdF4AAAAASUVORK5CYII=';
 
+// Android's bound on one clipboard item's strings (expo/exact#1588): each string weighs the larger of its UTF-8 bytes
+// and two bytes for each UTF-16 unit.
+const BOUND = 256 * 1024;
+const weight = (s: string) => Math.max(new TextEncoder().encode(s).length, 2 * s.length);
+/** `unit` repeated, then ASCII, to weigh at most `target`, or one step past it when `over`. */
+const fill = (unit: string, target: number, over: boolean) => {
+  let s = unit.repeat(Math.floor(target / weight(unit)));
+  while (weight(s + 'a') <= target) s += 'a';
+  return over ? s + 'a' : s;
+};
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
 const bytes = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 const said = (e: unknown) => { const x = e as { name?: string; message?: string }; return `${x.name}: ${x.message}`; };
 
@@ -26,7 +38,7 @@ const sources: Sources = {
     return { text: answers.map((r, i) => r.status === 'rejected' ? r.reason.name : i === 2 ? typeof r.value : String(r.value)).join(' | ') };
   },
   supports: async () => ({ text: ['image/png', 'text/plain', 'text/html', 'image/svg+xml'].map(t => `${t}=${ClipboardItem.supports(t)}`).join(' ') }),
-  copy: async ([kind], _store, storage) => {
+  copy: async ([kind], _store, storage, native) => {
     const file = async (name: string, b64: string) => { const path = `app:/tmp/copy/${name}`; await storage.fs.mkdir('app:/tmp/copy').catch(() => {}); await storage.fs.writeFile(path, bytes(b64)); return path; };
     try {
       switch (kind) {
@@ -35,6 +47,12 @@ const sources: Sources = {
           return { text: [await items[0].getType('text/plain'), text].join(' | ') };
         }
         case 'readText': return { text: await readText() };
+        // The device's own clip, read by the fixture's Kotlin module (android-device.mjs): its HTML, which `read()` does not return.
+        case 'android-html': {
+          if (!native?.available) throw new Error('the Android clipboard receiver is unavailable');
+          return await native.later({ representation: 'text/html' }) as { text: string };
+        }
+        case 'token': return { text: await changeCount() };
         case 'read': {
           const items = await read();
           const parts = [];
@@ -57,6 +75,7 @@ const sources: Sources = {
           'text/html': '<p><b onclick="void 0">Résumé</b> <a href="javascript:void(0)">note</a><script type="application/json">discard</script></p>',
           'text/plain': 'Plain fallback',
         })]); break;
+        case 'later': await sleep(4000); await writeText('written after Home'); break;
         case 'expiry':
           // January 2000 in milliseconds would be in the future if read as seconds.
           await write([new ClipboardItem({ 'text/plain': 'ephemeral note' })], { apple: { localOnly: true, expirationDate: Date.UTC(2000, 0, 1) } });
@@ -81,6 +100,8 @@ const sources: Sources = {
           late('A');
           return { text: `${await a} | ${second}` };
         }
+        case 'promise-never': await write([new ClipboardItem({ 'text/plain': new Promise<string>(() => {}) })]); break;
+        case 'png-ungranted': await write([new ClipboardItem({ 'image/png': 'app:/elsewhere/red.png' })]); break;
         case 'refused-first': {
           // A write refused before it is sent supersedes nothing: A, still awaiting its data, lands.
           let late: (v: string) => void = () => {};
@@ -89,7 +110,22 @@ const sources: Sources = {
           late('A');
           return { text: `${await a} | ${refused}` };
         }
-        default: return { text: `no kind ${kind}` };
+        default: {
+          // `fill:<ascii|cjk|emoji|html>:<the label's weight>[:over]` fills Android's bound beside the clip's label.
+          const [word, unit, label, over] = kind.split(':');
+          if (word !== 'fill') return { text: `no kind ${kind}` };
+          const target = BOUND - Number(label);
+          if (unit === 'html') {
+            // The text differs over the bound, so a paste after the refused write shows that nothing of it landed.
+            const text = fill(over === 'over' ? 'b' : 'a', Math.floor(target / 2), false);
+            const html = fill('é', target - weight(text), over === 'over');
+            await write([new ClipboardItem({ 'text/plain': text, 'text/html': html })]);
+            return { text: `ok ${kind} ${weight(text) + weight(html)}` };
+          }
+          const text = fill({ ascii: 'a', cjk: '語', emoji: '🍋' }[unit] ?? 'a', target, over === 'over');
+          await writeText(text);
+          return { text: `ok ${kind} ${weight(text)}` };
+        }
       }
       return { text: `ok ${kind}` };
     } catch (e) {
@@ -98,4 +134,4 @@ const sources: Sources = {
   },
 };
 
-export const answer: Answer = (source, args, store, storage) => sources[source](args, store, storage);
+export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);

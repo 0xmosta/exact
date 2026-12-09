@@ -7898,9 +7898,11 @@ cleared again between two probes keeps the earlier token.
 Under the agent both methods use the session pasteboard by default. On
 other targets both reject `NotSupportedError`.
 
-On macOS, iOS and the web, a clipboard item can carry formatted text.
+On macOS, iOS, Android and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and
-plain-text fields.
+plain-text fields. Android's clip always carries plain text: without one, the
+item gets the text of the sanitized HTML (blocks on their own lines, cells
+separated by tabs), and `readText()` then answers it where Apple answers `""`.
 
 ```ts
 await write([new ClipboardItem({ "text/html": "<b>Note</b>", "text/plain": "Note" })]);
@@ -7909,8 +7911,41 @@ await write([new ClipboardItem({ "text/html": "<b>Note</b>", "text/plain": "Note
 Exact keeps text formatting, lists, tables and absolute HTTP, HTTPS and
 mailto links. It strips scripts, event handlers, styles and embedded resources
 before writing. Both the input and sanitized HTML must fit in 1 MiB of UTF-8.
+Android parses HTML with a strict tokenizer: it reads explicit, correctly
+nested end tags and the implied closes of `p`, `li`, `dd` and `dt`, and
+rejects with `NotAllowedError` what a browser would repair (a misnested end
+tag, text directly in a table, a table inside a paragraph, a second `body`,
+text after the body), CDATA, `svg`, `math`, `noscript` and a named character
+reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
-`ClipboardItem.supports("text/html")` as false. A web page whose Trusted
+`ClipboardItem.supports("text/html")` as false, and that bake reports
+`supports("image/png")` as false on every host.
+
+Android does not write `image/png` or data given as a promise yet
+(expo/exact#1588). A `write` that names `image/png` rejects with
+`NotAllowedError` ("Type image/png not supported on write."), also when its
+data is a promise, and one that gives a promise for text rejects with
+`NotSupportedError`. Both reject when `write` is called, before it takes its
+place, so an earlier write still waiting is not superseded, and nothing is
+awaited. Types are checked across the whole call first, then promises, then
+sizes. `@exact/clipboard` exports `writeSupport()` and its synchronous form
+`writeSupportSync()`, which answer what a write may hold: `{ types, promised }`.
+The synchronous form answers only inside a data answer, on a native host that
+installs a synchronous call (Android, and Apple with an app module); elsewhere
+it throws. A build for one target answers the question when it is built.
+A development build that serves several hosts asks `writeSupportSync()` when
+`write` is called. In a browser, or where the host installs no synchronous
+call (Windows, Linux: the call fails with "NotSupportedError: no app native
+module is installed for native.call"), it refuses nothing. Where it cannot
+ask for any other reason (outside an answer, in background work) or the
+answer is an error, it refuses what Android refuses: promised data and
+`image/png`. On Windows a build for Windows refuses `text/html` by type,
+before its size is checked; a development build serving several hosts lets
+the binding check the size first, and the Windows host then refuses the type. In
+a build for tvOS or Linux, where the package writes nothing, the binding
+checks no types or promises: a `write` within the size bounds rejects
+`NotSupportedError`, as before, and one over them still rejects `DataError`
+before it is sent. A web page whose Trusted
 Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
 to write HTML. Rust struct literals can omit unused clipboard item fields
 with `..Default::default()`.
@@ -7927,6 +7962,12 @@ await write([new ClipboardItem({ "text/plain": note })], {
 `localOnly` keeps the copy on the device. `expirationDate` is an absolute
 time in milliseconds since the Unix epoch. UIKit removes the item at expiry.
 macOS, Windows and the web ignore both words.
+
+Android holds one clipboard item's strings (its label, which is the app's
+name, the plain text and the HTML) to 256 KiB, each counted as
+the larger of its UTF-8 bytes and two bytes for each UTF-16 unit, since Binder
+carries the clip in one transaction; past it the write rejects with
+`DataError`. A write needs no focus: an app in the background may write.
 
 Data code writes images with [`@exact/clipboard`](contract-grammar.md#clipboard).
 Windows accepts an `app:/` PNG file, up to 64 MiB and 64,000,000 pixels;

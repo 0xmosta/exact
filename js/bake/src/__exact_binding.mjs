@@ -355,7 +355,11 @@ function binding(name, declaration, implementations, dom=()=>[], members={}, tar
     const args = params ? `{ ${platformOptions ? '...options, ' : ''}${params.join(', ')} }` : 'options';
     const body=`{ extension: ${JSON.stringify(extension)}, ${imported}${verb}: ${JSON.stringify(fn)}, args: ${args} }`;
     const takesKeyed=Object.values(entry.options ?? {}).some(t=>keyed(pathless(t)));
-    const made=takesKeyed || entry.sequence ? `ordered(${JSON.stringify(entry.sequence ?? null)}, ${body}${decoded})` : `call(${body}${decoded})`;
+    // A target the send does not support keeps the host's NotSupportedError: its record keys say nothing of it.
+    // The precondition is checked on every target, as the Contract check is (`precondition` throws).
+    const checked=entry.precondition===undefined ? '' : `, ${precondition(entry, declaration, extension, imported, keyed, target)}`;
+    const pre=entry.substitute?.unsupported?.includes(target) ? '' : checked;
+    const made=takesKeyed || entry.sequence ? `ordered(${JSON.stringify(entry.sequence ?? null)}, ${body}${pre && wired ? decoded || ', false' : decoded}${pre})` : `call(${body}${decoded})`;
     const result = keyedList ? `.then((items: ${itemShape}Result[]) => items.map(item => new ${itemShape}<${itemShape}Result>(Object.fromEntries(Object.entries(item).filter(([, v]) => v != null)))))` : entry.answers === null ? '.then(() => undefined)' : '';
     lines.push(`export function ${fn}(${signature}): Promise<${promised}> {`,
       `  return ${made}${result};`, '}');
@@ -473,6 +477,45 @@ function keyedClass(shape, keys, returned, supported) {
     '}'];
 }
 
+/** A `sequence` send's precondition (LLP 1133.006 D2, D8; expo/exact#1588): what a call may hold, `{types,
+ * promised}`, decided when the call is made and before it takes its place. A bake that knows its target answers it
+ * here: `types` are the call's record keys whose `targets` admit the target, `promised` the source substitute's for
+ * the target. A bake serving several hosts asks the source's synchronous form when the call is made
+ * (`preconditionNow`). */
+function precondition(entry, declaration, extension, imported, keyed, target) {
+  const source=(declaration.names ?? []).find(e=>e.source===entry.precondition);
+  const fields=source && declaration.shapes?.[String(source.answers)];
+  // What the Contract check accepts (contract/cli/src/declaration/precondition.rs): a non-empty `sequence`, one option
+  // of a keyed record shape (`"record"` an object), and a source with a non-empty synchronous name, no options, an
+  // answer of types and promised, and implementation targets, where it names them, that are a non-empty list.
+  const records=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).filter(r=>r && !Array.isArray(r));
+  const natives=source?.substitute?.implementationTargets;
+  const nativesOk=natives==null || (Array.isArray(natives) && natives.length>0 && natives.every(t=>typeof t==='string'));
+  if (typeof entry.sequence!=='string' || !entry.sequence || records.length!==1 || typeof source?.sync?.name!=='string' || !source.sync.name || !nativesOk || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
+    throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} needs a sequence, one keyed option, and a source of this interface with a synchronous form, no options, an answer of types and promised and, if it names them, some implementation targets`);
+  const record=records[0];
+  // A target's answer is its entry laid over the default, as the runner answers it (runner/src/runner/modules.rs
+  // `value_of`, `admit::overlay`: an object field merges, any other field replaces).
+  const overlay=(base, over)=>{
+    if (!over || typeof over!=='object' || Array.isArray(over) || !base || typeof base!=='object' || Array.isArray(base)) return over===undefined ? base : over;
+    const out={ ...base };
+    for (const [k, v] of Object.entries(over)) out[k]=overlay(base[k], v);
+    return out;
+  };
+  const answerOf=(t)=>overlay(source.substitute?.default ?? {}, source.substitute?.targets?.[t]) ?? {};
+  // The answers of the targets that answer natively: where the host cannot be asked, it may be one of them.
+  const answers=Array.isArray(natives) ? natives.map(answerOf)
+    : [source.substitute?.default ?? {}, ...Object.keys(source.substitute?.targets ?? {}).map(answerOf)];
+  if (target) {
+    const promised=answerOf(target).promised ?? true;
+    const types=Object.keys(record).filter(k=>!record[k]?.targets || record[k].targets.includes(target));
+    return `() => (${JSON.stringify({ types, promised })})`;
+  }
+  // Where the host cannot be asked: what every one of those answers admits.
+  const closed={ types: Object.keys(record).filter(k=>answers.every(a=>!Array.isArray(a.types) || a.types.includes(k))), promised: answers.every(a=>a.promised!==false) };
+  return `() => preconditionNow({ extension: ${JSON.stringify(extension)}, ${imported}sync: ${JSON.stringify(source.sync.name)}, args: {} }, ${JSON.stringify(closed)})`;
+}
+
 /** The calls taken in order (LLP 1133.006 D2): a call of a `sequence` supersedes the one before it that has not
  * gone to the module, which rejects `AbortError`; a keyed shape's data is read at the call (its views' bytes
  * copied) and awaited after, each key's bytes or text held to its `maxBytes`, and so is an option's. What is given
@@ -489,18 +532,33 @@ function ORDERED(shapes, keyed, wired, extension, names) {
     `const OPTION_BOUNDS: Record<string, Record<string, number>> = ${JSON.stringify(options)};`,
     // The host's bound counts the request's grants, URL and headers beside the body: they are left 64 KiB.
     'const MOST_REQUEST = 4 * 1024 * 1024 - 64 * 1024;',
-    'function utf8(s: string): number { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? (i++, 4) : 3; } return n; }',
+    'const ENCODER = typeof (globalThis as any).TextEncoder === "function" ? new (globalThis as any).TextEncoder() : null;',
+    // A surrogate pair is 4 bytes; a lone surrogate is U+FFFD's 3, as TextEncoder writes it, and the unit after it counts alone.
+    'function utf8(s: string): number {',
+    '  if (!s.length) return 0;',
+    '  if (ENCODER) { try { return ENCODER.encode(s).length; } catch {} }',
+    '  let bytes = 0;',
+    '  for (let i = 0; i < s.length; i++) {',
+    '    const c = s.charCodeAt(i);',
+    '    if (c >= 0xd800 && c <= 0xdbff) {',
+    '      const next = s.charCodeAt(i + 1);',
+    '      if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; i++; continue; }',
+    '    }',
+    '    bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : 3;',
+    '  }',
+    '  return bytes;',
+    '}',
     'const sizeOf = (d: any): number => d instanceof Uint8Array ? d.length : typeof d === "string" ? utf8(d) : 0;',
-    'const over = (name: string, t: string, d: any, most: number) => failed(`${name}: ${t} is ${sizeOf(d)} bytes, over ${most}${typeof d === "string" ? "" : ": pass an app:/ path"}`, "DataError");',
+    'const over = (name: string, t: string, d: any, size: number, most: number) => failed(`${name}: ${t} is ${size} bytes, over ${most}${typeof d === "string" ? "" : ": pass an app:/ path"}`, "DataError");',
     '/** What is given now, held to its bounds; a promise is held when it resolves (`settled`). */',
     'function bounded(v: any, name: string): void {',
-    '  for (const [o, most] of Object.entries(OPTION_BOUNDS[name] ?? {})) { const d = v?.[o]; if (d != null && typeof d.then !== "function" && sizeOf(d) > most) throw over(name, o, d, most); }',
+    '  for (const [o, most] of Object.entries(OPTION_BOUNDS[name] ?? {})) { const d = v?.[o]; if (d != null && typeof d.then !== "function") { const n = sizeOf(d); if (n > most) throw over(name, o, d, n, most); } }',
     '  const each = (x: any): void => {',
     '    if (Array.isArray(x)) return x.forEach(each);',
     '    if (!x || typeof x !== "object" || x instanceof Uint8Array) return;',
     '    if (typeof x.keyed !== "string") return Object.values(x).forEach(each);',
     '    const most = BOUNDS[x.keyed] ?? {};',
-    '    for (const t of Object.keys(x.items)) { const d = x.items[t]; if (d != null && typeof d.then !== "function" && most[t] != null && sizeOf(d) > most[t]) throw over(name, t, d, most[t]); }',
+    '    for (const t of Object.keys(x.items)) { const d = x.items[t]; if (d != null && typeof d.then !== "function" && most[t] != null) { const n = sizeOf(d); if (n > most[t]) throw over(name, t, d, n, most[t]); } }',
     '  };',
     '  each(v);',
     '}',
@@ -529,7 +587,7 @@ function ORDERED(shapes, keyed, wired, extension, names) {
     '    for (const t of Object.keys(v.items)) {',
     '      let d: any;',
     '      try { d = copied(await v.items[t]); } catch (e: any) { throw failed(`${name}: the data for ${t} was refused: ${e?.message ?? e}`, "NotAllowedError"); }',
-    '      if (most[t] != null && sizeOf(d) > most[t]) throw over(name, t, d, most[t]);',
+    '      if (most[t] != null) { const n = sizeOf(d); if (n > most[t]) throw over(name, t, d, n, most[t]); }',
     '      out[t] = d;',
     '    }',
     '    return out;',
@@ -537,9 +595,47 @@ function ORDERED(shapes, keyed, wired, extension, names) {
     '  if (v && typeof v === "object" && !(v instanceof Uint8Array)) { const o: any = {}; for (const f of Object.keys(v)) o[f] = await settled(v[f], name); return o; }',
     '  return v;',
     '}',
-    `function ordered(group: string | null, body: { extension: string; owner?: string; send?: string; source?: string; args: unknown }${wired ? ', bytes = false' : ''}): Promise<any> {`,
+    '// The door\'s refusal where the host installs no synchronous call at all (js/src/door.rs), word for word.',
+    'const NO_SYNCHRONOUS_CALL = "NotSupportedError: no app native module is installed for native.call";',
+    '/** A precondition asked of the host when the call is made, by a bake serving several hosts. In a browser, with no',
+    ' * sync global, and where the host has no synchronous call at all (a painted desktop), the host is not one a',
+    ' * precondition restricts, and nothing is refused. Any other failure (outside an answer, in background work, an',
+    ' * error or a malformed answer) refuses what the answers of the source\'s implementation targets refuse (`closed`). */',
+    'function preconditionNow(body: { extension: string; owner?: string; sync: string; args: unknown }, closed: { types: string[]; promised: boolean }): any {',
+    '  const g = globalThis as any;',
+    '  if (typeof g.document === "object" || typeof g.WorkerGlobalScope === "function") return null;',
+    '  if (typeof g.__exact_module_sync !== "function") return null;',
+    '  let v: any;',
+    '  try { v = g.__exact_module_sync(body); }',
+    '  catch (e: any) {',
+    '    const why = String(e?.message ?? e);',
+    '    if (why === NO_SYNCHRONOUS_CALL) return null;',
+    '    return { ...closed, why };',
+    '  }',
+    '  if (v && Array.isArray(v.types) && v.types.every((t: unknown) => typeof t === "string") && typeof v.promised === "boolean") return v;',
+    '  return { ...closed, why: `${body.extension}.${body.sync} answered ${JSON.stringify(v)}` };',
+    '}',
+    '/** The call refused by its precondition\'s answer: every type of the whole call first, before any value is read,',
+    ' * then promised data. */',
+    'function admitted(args: any, answer: any, name: string): void {',
+    '  if (!answer) return;',
+    '  const items: Record<string, unknown>[] = [];',
+    '  const each = (x: any): void => {',
+    '    if (Array.isArray(x)) return x.forEach(each);',
+    '    if (!x || typeof x !== "object" || x instanceof Uint8Array) return;',
+    '    if (typeof x.keyed !== "string") return Object.values(x).forEach(each);',
+    '    items.push(x.items);',
+    '  };',
+    '  each(args);',
+    '  const why = answer.why ? ` (a development build serving several hosts could not ask this one: ${answer.why})` : "";',
+    '  const type = items.flatMap(i => Object.keys(i)).find(t => !answer.types.includes(t));',
+    '  if (type !== undefined) answered({ error: "NotAllowedError", message: `Type ${type} not supported on write.${why}` }, name);',
+    '  const promised = items.some(i => Object.values(i).some((d: any) => d != null && typeof d.then === "function"));',
+    '  if (promised && !answer.promised) answered({ error: "NotSupportedError", message: `data given as a promise is not written on this host yet${why}` }, name);',
+    '}',
+    `function ordered(group: string | null, body: { extension: string; owner?: string; send?: string; source?: string; args: unknown }${wired ? ', bytes = false' : ''}, pre?: () => any): Promise<any> {`,
     '  const name = `${body.extension}.${body.send ?? body.source}`, args = taken(body.args);',
-    '  try { bounded(args, name); } catch (e) { return Promise.reject(e); }',
+    '  try { if (pre) admitted(args, pre(), name); bounded(args, name); } catch (e) { return Promise.reject(e); }',
     '  if (group === null) return settled(args, name).then(a => call({ ...body, args: sendable(a, name, body) }' + (wired ? ', bytes' : '') + '));',
     '  const n = (LATEST[group] = (LATEST[group] ?? 0) + 1);',
     '  SUPERSEDE[group]?.();',
