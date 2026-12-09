@@ -251,12 +251,14 @@ impl Images {
                 w.showing = w.asked;
                 self.bitmaps
                     .insert(id, Arc::new(Bitmap::decoded(pixels, natural, charge)));
+                self.loaded_dirty = true;
                 if let Some(view) = self.views.get_mut(&id) {
                     view.kernel_sized = true;
                     view.size_reported = true;
                     view.displayed_source = view.source.clone();
                     self.load_events.extend(view.settle(id, None));
                 }
+                self.sync_loaded();
                 vec![(id, Some((natural.0 as f32, natural.1 as f32)))]
             }
             Err(PackageError::Cancelled) => {
@@ -269,13 +271,14 @@ impl Images {
                 w.cancelled = false;
                 w.failed = true;
                 w.shown = false;
-                self.bitmaps.remove(&id);
+                self.loaded_dirty |= self.bitmaps.remove(&id).is_some();
                 if let Some(view) = self.views.get_mut(&id) {
                     view.kernel_sized = false;
                     view.size_reported = false;
                     view.displayed_source.clear();
                     self.load_events.extend(view.settle(id, Some(why)));
                 }
+                self.sync_loaded();
                 vec![(id, None)]
             }
             Err(PackageError::Refused(why)) => {
@@ -283,7 +286,7 @@ impl Images {
                 w.cancelled = false;
                 w.failed = false;
                 w.shown = false;
-                self.bitmaps.remove(&id);
+                self.loaded_dirty |= self.bitmaps.remove(&id).is_some();
                 if let Some(view) = self.views.get_mut(&id) {
                     view.kernel_sized = false;
                     view.size_reported = false;
@@ -298,6 +301,7 @@ impl Images {
                         });
                     }
                 }
+                self.sync_loaded();
                 vec![(id, None)]
             }
         }
@@ -327,6 +331,7 @@ impl Images {
                 }
                 w.shown = false;
                 let had_bitmap = self.bitmaps.remove(id).is_some();
+                self.loaded_dirty |= had_bitmap;
                 if let Some(view) = self.views.get_mut(id) {
                     let was_displayed = view.displayed_source == source && had_bitmap;
                     let had_size = view.kernel_sized || view.size_reported || was_displayed;
@@ -368,7 +373,7 @@ impl Images {
                 if revoked_ids.contains(&id) || view.displayed_source != source {
                     continue;
                 }
-                self.bitmaps.remove(&id);
+                self.loaded_dirty |= self.bitmaps.remove(&id).is_some();
                 view.lease = None;
                 view.displayed_source.clear();
                 if view.kernel_sized && !view.size_reported {
@@ -383,6 +388,7 @@ impl Images {
             self.package.retired.extend(retired);
         }
         self.settled = None;
+        self.sync_loaded();
         reports
     }
 }

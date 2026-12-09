@@ -136,7 +136,8 @@ impl<D: DataSource> Presenter<D> {
         if preserves_picture {
             self.picture_dirty |= had_damage;
         } else if self.last_frame_succeeded {
-            self.picture_dirty = false;
+            // `paint_frame` cleared `picture_dirty` before its post-paint `sync_images`,
+            // so pixels landed by that sync stay owed for the next frame.
             // A picture no display reports is shown when painted.
             if !self.presents {
                 let painted = self.host.painted_press_generation();
@@ -413,8 +414,13 @@ impl<D: DataSource> Presenter<D> {
         if self.last_frame_succeeded && target != FrameTarget::Geometry {
             self.frame_absence();
         }
+        let access_boxes_changed =
+            self.access_boxes_serial == 0 || !same_access_boxes(&self.boxes, &boxes);
         self.boxes = boxes;
         self.boxes_serial += 1;
+        if access_boxes_changed {
+            self.access_boxes_serial += 1;
+        }
         if self.last_frame_succeeded {
             self.boxes_page = page;
             self.ranges.shown.set(self.ranges.session());
@@ -492,6 +498,9 @@ impl<D: DataSource> Presenter<D> {
         }
         self.dirty = self.collection.pending();
         if self.last_frame_succeeded {
+            if target != FrameTarget::Geometry {
+                self.picture_dirty = false;
+            }
             self.image_paint_pending = false;
             if target != FrameTarget::Geometry && !reveal_probe && !self.images.reveal.in_screenshot
             {
@@ -499,8 +508,12 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         if !reveal_reports.is_empty() {
-            if let Some(e) = self.host.set_intrinsics(reveal_reports) {
+            let (err, moved) = self.host.set_intrinsics_changed(reveal_reports);
+            if let Some(e) = err {
                 self.host.log(e);
+            }
+            if moved {
+                self.dirty = true;
             }
         }
         if let Some(e) = self.sync_images() {
@@ -508,6 +521,22 @@ impl<D: DataSource> Presenter<D> {
         }
         pixmap
     }
+}
+
+pub(crate) fn same_access_boxes(
+    a: &[crate::paint::PaintedBox],
+    b: &[crate::paint::PaintedBox],
+) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.id == y.id
+                && x.rect == y.rect
+                && x.clip == y.clip
+                && x.scroll == y.scroll
+                && x.visible == y.visible
+                && x.pointer_hit == y.pointer_hit
+                && x.editing == y.editing
+        })
 }
 
 fn retained_surface(old: &Arc<Pixmap>, viewport: (f32, f32), scale: f32) -> Arc<Pixmap> {

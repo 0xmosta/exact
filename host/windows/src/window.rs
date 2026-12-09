@@ -851,7 +851,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
         }
         if repaint_owed || p.dirty() {
-            p.repaint();
+            p.repaint_picture();
         }
         if self.frame_limit.is_some_and(|limit| self.frames >= limit) {
             // Bounded measurements write their per-frame log after the timed run.

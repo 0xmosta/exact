@@ -87,8 +87,19 @@ impl Gate {
     /// Whether any unpaused, open session with a free delivery cell has a
     /// queued decode with live reveal interest ready to run.
     pub fn has_reveal_work(&self) -> bool {
+        if !self.inner.has_reveal.load(Ordering::Acquire) {
+            return false;
+        }
         let state = self.inner.state.lock().unwrap();
         let delivery_cells = state.delivery_cells;
+        let any_reveal_binding = state
+            .sessions
+            .values()
+            .any(|s| s.requests.values().any(|b| b.reveal));
+        if !any_reveal_binding {
+            self.inner.has_reveal.store(false, Ordering::Release);
+            return false;
+        }
         state.sessions.values().any(|s| {
             !s.closed
                 && !s.paused
@@ -343,12 +354,81 @@ impl RasterSession {
             .session_wake
             .wait_since_mod(observed, u64::MAX, timeout)
     }
+    /// Snapshot of requests parked on budget along with `(held, reserved, budget)`.
+    /// Lock-free when no request in this session has parked on budget.
+    pub fn budget_wait_notice(&self) -> Option<(Vec<u64>, u64, u64, u64)> {
+        if !self.owner.account.budget_wait.load(Ordering::Acquire) {
+            return None;
+        }
+        let state = self.owner.gate.inner.state.lock().unwrap();
+        let Some(session) = state.sessions.get(&self.id()) else {
+            self.owner
+                .account
+                .budget_wait
+                .store(false, Ordering::Release);
+            return None;
+        };
+        let mut ids = Vec::new();
+        for entry in session.entries.values() {
+            if matches!(entry.phase, Phase::Queued { budget: true }) {
+                ids.extend(entry.requests.iter().map(|id| id.get()));
+            }
+        }
+        if ids.is_empty() {
+            self.owner
+                .account
+                .budget_wait
+                .store(false, Ordering::Release);
+            return None;
+        }
+        ids.sort_unstable();
+        let usage = *self.owner.account.usage.lock().unwrap();
+        let held = usage.pinned_bytes + usage.retiring_bytes;
+        Some((ids, held, usage.reserved_bytes, self.budget()))
+    }
+    /// Monotonic counter incremented on session reset, pause, or shutdown.
+    pub fn clear_epoch(&self) -> u64 {
+        self.owner.account.clear_epoch.load(Ordering::Acquire)
+    }
+    /// Whether this session currently holds any completed decode waiting in a
+    /// delivery cell.
+    pub fn has_ready_deliveries(&self) -> bool {
+        let state = self.owner.gate.inner.state.lock().unwrap();
+        let Some(session) = state.sessions.get(&self.id()) else {
+            return false;
+        };
+        session.cells > 0
+            && session
+                .entries
+                .values()
+                .any(|e| matches!(e.phase, Phase::Ready { delivery: true, .. }))
+    }
     /// Same as [`Self::wait_session_since`], comparing the low 48 bits of the
     /// sequence counter (for compact C ABI packing).
     pub fn wait_session_since_mod48(&self, observed_low48: u64, timeout: Duration) -> u64 {
         self.owner
             .session_wake
             .wait_since_mod(observed_low48, 0xFFFF_FFFF_FFFF, timeout)
+    }
+}
+
+pub(super) fn enforce_cold_limit(s: &mut SessionState, garbage: &mut Garbage) {
+    if s.entries.len() <= COLD_ENTRIES {
+        return;
+    }
+    // Under the limit (most calls) nothing is gathered. Over it, the oldest
+    // `excess` are selected, not the whole list sorted; which go is the same.
+    let excess = s.cold_count().saturating_sub(COLD_ENTRIES);
+    if excess == 0 {
+        return;
+    }
+    let mut cold = s.cold();
+    if excess < cold.len() {
+        cold.select_nth_unstable(excess - 1);
+    }
+    for (_, key) in cold.into_iter().take(excess) {
+        remove_entry(s, key, garbage);
+        s.evicted += 1;
     }
 }
 
@@ -380,4 +460,45 @@ pub(super) fn demote_if_needed(s: &mut SessionState, key: RasterKey, ejected: &m
             ejected.push(req);
         }
     }
+}
+
+pub(super) fn validate(d: Demand) -> Result<(), Refusal> {
+    let natural = d.metadata.natural;
+    if natural.width == 0
+        || natural.height == 0
+        || d.key.pixels.width == 0
+        || d.key.pixels.height == 0
+    {
+        return Err(Refusal::InvalidDimensions);
+    }
+    if d.metadata.encoded_bytes > MAX_ENCODED_BYTES {
+        return Err(Refusal::EncodedLimit);
+    }
+    if d.metadata.header_bytes > MAX_HEADER_BYTES
+        || d.metadata.header_bytes > d.metadata.encoded_bytes
+    {
+        return Err(Refusal::HeaderLimit);
+    }
+    if u64::from(natural.width) * u64::from(natural.height) > MAX_SOURCE_PIXELS {
+        return Err(Refusal::SourcePixels);
+    }
+    // The variant names the output's storage, and with it the bytes a pixel
+    // costs (LLP 1100 D7); an unknown one is refused.
+    let bytes = variant::bytes_per_pixel(d.key.variant).ok_or(Refusal::InvalidDimensions)?;
+    let minimum = u64::from(d.key.pixels.width)
+        .checked_mul(bytes)
+        .ok_or(Refusal::Overflow)?;
+    let output = d
+        .cost
+        .stride
+        .checked_mul(u64::from(d.cost.height))
+        .ok_or(Refusal::Overflow)?;
+    if d.cost.height != d.key.pixels.height
+        || d.cost.stride < minimum
+        || d.cost.output_bytes != output
+    {
+        return Err(Refusal::InvalidDimensions);
+    }
+    d.cost.peak()?;
+    Ok(())
 }

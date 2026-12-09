@@ -4,6 +4,21 @@
 use super::*;
 
 impl Images {
+    pub(super) fn sync_loaded(&mut self) {
+        if !self.loaded_dirty {
+            return;
+        }
+        self.loaded_dirty = false;
+        self.loaded = self
+            .views
+            .iter()
+            .filter_map(|(id, view)| {
+                self.bitmaps
+                    .get(id)
+                    .map(|b| (view.displayed_source.clone(), b.natural()))
+            })
+            .collect();
+    }
     /// Pending work, including capacity waits; this is not an animation request.
     pub fn pending(&self) -> bool {
         self.pending_work(false)
@@ -38,7 +53,7 @@ impl Images {
                 && match v
                     .source_id
                     .as_ref()
-                    .and_then(|source| self.backend.prepared(source.id))
+                    .and_then(|source| source.prepared_if_live())
                 {
                     Some(Prepared::Ready(_)) => {
                         v.visible

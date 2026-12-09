@@ -212,6 +212,39 @@ impl Images {
         self.parts_submitted();
     }
 
+    pub(crate) fn reveal_eligible(&self) -> bool {
+        self.reveal.first_visible_frame_painted
+            && !self.boot_visible_only
+            && !self.reveal.in_screenshot
+            && self.decode_enabled
+            && self.reveal.has_carried_reveal()
+    }
+
+    /// Fast pre-paint pixel acceptance when geometry and DOM did not change
+    /// since the last sync and neither D6 reveal nor sharp parts are active.
+    pub(crate) fn accept_ready_without_walk(&mut self, scale: f32) -> Vec<Report> {
+        self.scale = scale;
+        if self.reveal.staged_ready.is_empty() && !self.backend.session.has_ready_deliveries() {
+            return Vec::new();
+        }
+        let accepting: HashSet<ViewId> = self
+            .views
+            .iter()
+            .filter_map(|(&id, v)| v.on_screen.then_some(id))
+            .collect();
+        let mut reports = Vec::new();
+        let mut landed = 0usize;
+        let mut parts_released = false;
+        self.drain_ready_deliveries(&accepting, &mut reports, &mut landed);
+        for id in accepting {
+            self.accept_ready_for_view(id, &mut parts_released, &mut reports, &mut landed);
+        }
+        if landed > 0 {
+            self.sync_loaded();
+        }
+        self.natural(reports)
+    }
+
     /// Before a non-geometry frame paints: take ready pixels for all visible
     /// pictures discovered by the read-only geometry walk, and — for a
     /// discrete-input reveal holding `decoding="sync"` pictures — run the
@@ -673,15 +706,7 @@ impl Images {
         self.reveal.cancel();
 
         if ready_landed > 0 || landed_count > 0 {
-            self.loaded = self
-                .views
-                .iter()
-                .filter_map(|(id, view)| {
-                    self.bitmaps
-                        .get(id)
-                        .map(|b| (view.displayed_source.clone(), b.natural()))
-                })
-                .collect();
+            self.sync_loaded();
         }
         (self.natural(reports), journal)
     }
@@ -735,47 +760,10 @@ impl Images {
             self.remove(pic.id);
         }
         let fit = crate::paint::object_fit_of(&node);
-        let view = self.views.entry(pic.id).or_insert_with(|| View {
-            key,
-            source: String::new(),
-            displayed_source: String::new(),
-            source_id: None,
-            request: None,
-            requested_demand: None,
-            accepted: None,
-            requested_for: (0., 0.),
-            requested_box_pixels: (0., 0.),
-            requested_fit: fit,
-            requested_rendering: Default::default(),
-            requested_scale: scale,
-            requested_device_scale: scale,
-            lease: None,
-            box_pixels: (0., 0.),
-            desired: (0., 0.),
-            scale,
-            visible: true,
-            on_screen: true,
-            rank: 1,
-            refusal: None,
-            symbol_size: None,
-            fit: None,
-            object_fit: fit,
-            rendering: Default::default(),
-            resized: false,
-            part: false,
-            retries: 0,
-            retry_at: None,
-            settled: false,
-            errored: false,
-            rejected: None,
-            assignment: 0,
-            size_reported: false,
-            kernel_sized: false,
-            displayed: true,
-            no_destination: false,
-            cleared: false,
-            sharp: Default::default(),
-        });
+        let view = self
+            .views
+            .entry(pic.id)
+            .or_insert_with(|| View::new(key, fit, scale));
         let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
         let border = node.style.border_widths();
         view.box_pixels = (
@@ -823,6 +811,7 @@ impl Images {
             view.requested_demand = None;
             view.source = source.to_owned();
             view.source_id = None;
+            view.cached_header = None;
             view.refusal = None;
             (view.retries, view.retry_at) = (0, None);
             (view.settled, view.errored) = (false, false);
@@ -832,7 +821,7 @@ impl Images {
             if source.is_empty() {
                 view.lease = None;
                 view.kernel_sized = false;
-                self.bitmaps.remove(&pic.id);
+                self.loaded_dirty |= self.bitmaps.remove(&pic.id).is_some();
             }
         }
     }
@@ -1014,6 +1003,7 @@ impl Images {
             return false;
         };
         self.bitmaps.insert(id, bitmap.clone());
+        self.loaded_dirty = true;
         let natural = bitmap.natural();
         if !std::mem::replace(&mut view.size_reported, true) {
             view.kernel_sized = true;
@@ -1021,6 +1011,7 @@ impl Images {
         }
         view.lease = Some(lease);
         view.accepted = Some(request);
+        view.accepted_epoch = self.backend.session.clear_epoch();
         view.displayed_source = view.source.clone();
         self.load_events.extend(view.settle(id, None));
         true

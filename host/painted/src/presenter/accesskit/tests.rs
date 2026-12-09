@@ -386,3 +386,49 @@ fn authored_set_positions_and_table_row_numbers_reach_accesskit() {
     assert_eq!(item7.position_in_set(), Some(6));
     assert_eq!(item7.size_of_set(), None);
 }
+
+#[test]
+fn bitmap_only_picture_updates_skip_accesskit_rebuild_and_geometry_repaint() {
+    let mut p = window(
+        r#"component App
+  state count = 0
+  action inc
+    count = count + 1
+  view
+    column width=320 height=240
+      button aria-label=`Tile ${count}` press=inc width=100 height=100
+        image "pictures/a.png" alt="" width="100%" height="100%" testId="pic"
+"#,
+    );
+    let _ = p.frame();
+    let mut tree = WindowTree::default();
+    let first = update(&mut tree, &mut p).expect("initial tree");
+    let tile_id = first
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Tile 0"))
+        .expect("tile button")
+        .0;
+    let pic_id = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("pic")[0]).unwrap().id
+    };
+
+    // Fixed-size image intrinsic update repaints pixels without moving any box.
+    assert!(p.apply_reports(vec![(pic_id, Some((512., 384.)))]));
+    assert!(p.dirty());
+    let _ = p.frame();
+    assert!(
+        update(&mut tree, &mut p).is_none(),
+        "bitmap-only repaint must not emit an AccessKit diff"
+    );
+
+    // Real accessibility state changes still publish immediately.
+    tree.action(&mut p, request(Action::Click, tile_id, None), 40.);
+    let _ = p.frame();
+    let changed = update(&mut tree, &mut p).expect("updated button label");
+    assert!(changed
+        .nodes
+        .iter()
+        .any(|(_, n)| n.label() == Some("Tile 1")));
+}

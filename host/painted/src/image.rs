@@ -129,9 +129,11 @@ struct View {
     source: String,
     displayed_source: String,
     source_id: Option<Arc<SourceOwner>>,
+    cached_header: Option<(u64, png_decode::Header)>,
     request: Option<(RequestId, PixelSize)>,
     requested_demand: Option<Demand>,
     accepted: Option<RequestId>,
+    accepted_epoch: u64,
     requested_for: (f32, f32),
     requested_box_pixels: (f32, f32),
     requested_fit: exact_kernel::ObjectFit,
@@ -308,6 +310,7 @@ pub struct Images {
     pub(crate) bar_sizes: BTreeMap<ViewId, (u32, exact_kernel::ObjectFit)>,
     /// Current loaded views and NATURAL pixel sizes; never traversal history.
     pub loaded: Vec<(String, (u32, u32))>,
+    loaded_dirty: bool,
     /// The views whose source's first picture has landed since the presenter
     /// last took them, with the node (its key, packed) and the source they
     /// landed for: each hears its `load` (LLP 1011 §4) if it is still that.
@@ -391,6 +394,7 @@ impl Images {
             status_sizes: BTreeMap::new(),
             bar_sizes: BTreeMap::new(),
             loaded: Vec::new(),
+            loaded_dirty: false,
             load_events: Vec::new(),
             boot_visible_only: false,
             decode_enabled: true,
@@ -563,47 +567,10 @@ impl Images {
             }
             let fit = crate::paint::object_fit_of(&node);
             let was_visible = self.views.get(id).is_some_and(|view| view.visible);
-            let view = self.views.entry(*id).or_insert_with(|| View {
-                key,
-                source: String::new(),
-                displayed_source: String::new(),
-                source_id: None,
-                request: None,
-                requested_demand: None,
-                accepted: None,
-                requested_for: (0., 0.),
-                requested_box_pixels: (0., 0.),
-                requested_fit: fit,
-                requested_rendering: Default::default(),
-                requested_scale: scale,
-                requested_device_scale: scale,
-                lease: None,
-                box_pixels: (0., 0.),
-                desired: (0., 0.),
-                scale,
-                visible: true,
-                on_screen: true,
-                rank: 1,
-                refusal: None,
-                symbol_size: None,
-                fit: None,
-                object_fit: fit,
-                rendering: Default::default(),
-                resized: false,
-                part: false,
-                retries: 0,
-                retry_at: None,
-                settled: false,
-                errored: false,
-                rejected: None,
-                assignment: 0,
-                size_reported: false,
-                kernel_sized: false,
-                displayed: true,
-                no_destination: false,
-                cleared: false,
-                sharp: Default::default(),
-            });
+            let view = self
+                .views
+                .entry(*id)
+                .or_insert_with(|| View::new(key, fit, scale));
             let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
             let border = node.style.border_widths();
             view.box_pixels = (
@@ -645,11 +612,12 @@ impl Images {
                 (view.retries, view.retry_at) = (0, None);
                 view.rejected = None;
                 view.source_id = None;
+                view.cached_header = None;
                 view.accepted = None;
                 view.lease = None;
                 view.refusal = None;
                 view.displayed_source.clear();
-                self.bitmaps.remove(id);
+                self.loaded_dirty |= self.bitmaps.remove(id).is_some();
                 let size = crate::paint::look::symbol_size(&node);
                 if view.source != source || view.symbol_size != Some(size) {
                     if view.source != source {
@@ -683,7 +651,7 @@ impl Images {
             view.visible = placement.visible;
             view.on_screen = placement.visible && placement.on_screen && view.displayed;
             view.rank = placement.rank;
-            view.sharp.shown = parts::shown(kernel, &node, &self.backend, view, placement.shown);
+            view.sharp.shown = parts::shown(kernel, &node, view, placement.shown);
             if !view.on_screen {
                 (view.retries, view.retry_at) = (0, None);
             }
@@ -702,8 +670,10 @@ impl Images {
                 // What it showed stays drawn until its new picture: whole, not a part.
                 if let Some(shown) = view.lease.as_ref().and_then(|l| l.payload::<Arc<Bitmap>>()) {
                     self.bitmaps.insert(*id, shown.clone());
+                    self.loaded_dirty = true;
                 }
-                (view.source_id, view.lease, view.refusal) = (None, None, None);
+                (view.source_id, view.cached_header, view.lease, view.refusal) =
+                    (None, None, None, None);
                 (view.retries, view.retry_at) = (0, None);
                 view.rejected = None;
                 if view.source != source {
@@ -752,9 +722,10 @@ impl Images {
                         .is_some_and(|source| source.in_flight_remote())
                 {
                     view.source_id = None;
+                    view.cached_header = None;
                 }
                 view.lease = None;
-                self.bitmaps.remove(id);
+                self.loaded_dirty |= self.bitmaps.remove(id).is_some();
             }
             let limit = source_limit(source);
             if source.len() > limit {
@@ -765,6 +736,7 @@ impl Images {
                 (view.retries, view.retry_at) = (0, None);
                 view.source.clear();
                 view.source_id = None;
+                view.cached_header = None;
                 view.refusal = Some(Refusal::DecodeFailed);
                 self.deferred += 1;
                 // A new assignment, refused: its `error` once, and the old
@@ -774,8 +746,10 @@ impl Images {
                     view.rejected = Some(digest);
                     view.assignment += 1;
                     (view.settled, view.errored) = (true, true);
+                    let removed = self.bitmaps.remove(id).is_some();
+                    self.loaded_dirty |= removed;
                     if view.lease.take().is_some()
-                        | self.bitmaps.remove(id).is_some()
+                        | removed
                         | view.size_reported
                         | view.kernel_sized
                     {
@@ -803,6 +777,7 @@ impl Images {
                 view.requested_demand = None;
                 view.source = source.to_owned();
                 view.source_id = None;
+                view.cached_header = None;
                 view.refusal = None;
                 (view.retries, view.retry_at) = (0, None);
                 (view.settled, view.errored) = (false, false);
@@ -814,7 +789,7 @@ impl Images {
                 if source.is_empty() {
                     view.lease = None;
                     view.kernel_sized = false;
-                    self.bitmaps.remove(id);
+                    self.loaded_dirty |= self.bitmaps.remove(id).is_some();
                     reports.push((*id, None));
                 }
             }
@@ -889,6 +864,7 @@ impl Images {
         }
         self.backend.forget_source(self.generation, source);
         self.settled = None;
+        self.sync_loaded();
     }
 
     fn remove(&mut self, id: ViewId) {
@@ -900,7 +876,7 @@ impl Images {
             }
             self.backend.session.retire_view(view.key);
         }
-        self.bitmaps.remove(&id);
+        self.loaded_dirty |= self.bitmaps.remove(&id).is_some();
         self.package.forget(id);
         self.load_events.retain(|e| e.id != id);
         self.journal.forget(id);
@@ -920,6 +896,7 @@ impl Images {
         }
         if self.views.is_empty() {
             self.loaded.clear();
+            self.loaded_dirty = false;
             return Vec::new();
         }
         // Compute each active source's best viewport order across its live views
@@ -927,7 +904,17 @@ impl Images {
         self.source_orders.clear();
         self.poll_order.clear();
         let screen = self.screen;
+        let device_scale = self.scale;
+        let clear_epoch = self.backend.session.clear_epoch();
+        let decode_enabled = self.decode_enabled;
+        let mut any_errored_uncleared = false;
         for (&id, view) in &self.views {
+            if view.errored && !view.cleared {
+                any_errored_uncleared = true;
+            }
+            if view.is_poll_settled(decode_enabled, clear_epoch, device_scale) {
+                continue;
+            }
             let urgent = view.on_screen
                 && screen.0 > 0.
                 && view.box_pixels.0 >= screen.0 * 0.9
@@ -939,28 +926,33 @@ impl Images {
             };
             self.poll_order.push((ord, id));
             if let Some(source) = &view.source_id {
-                let ord = if source.canvas.load(std::sync::atomic::Ordering::Relaxed) {
-                    ord.min(order::pack(Priority::Visible, 1))
-                } else {
-                    ord
-                };
-                self.source_orders
-                    .entry(source.id)
-                    .and_modify(|best| *best = (*best).min(ord))
-                    .or_insert(ord);
+                if view.cached_header.is_none_or(|(cid, _)| cid != source.id)
+                    || source.in_flight_remote()
+                {
+                    let ord = if source.canvas.load(std::sync::atomic::Ordering::Relaxed) {
+                        ord.min(order::pack(Priority::Visible, 1))
+                    } else {
+                        ord
+                    };
+                    self.source_orders
+                        .entry(source.id)
+                        .and_modify(|best| *best = (*best).min(ord))
+                        .or_insert(ord);
+                }
             }
         }
-        for view in self.views.values() {
-            if let Some(source) = &view.source_id {
-                if let Some(&ord) = self.source_orders.get(&source.id) {
-                    source.set_order(ord);
+        if !self.source_orders.is_empty() {
+            for &(_, id) in &self.poll_order {
+                if let Some(source) = self.views.get(&id).and_then(|v| v.source_id.as_ref()) {
+                    if let Some(&ord) = self.source_orders.get(&source.id) {
+                        source.set_order(ord);
+                    }
                 }
             }
         }
         self.poll_order.sort_unstable();
         let mut reports = Vec::new();
         let (mut waiting, mut parts_let_go, mut parts_reclaimed) = (Vec::new(), false, false);
-        let device_scale = self.scale;
         for idx in 0..self.poll_order.len() {
             let (ord, id) = self.poll_order[idx];
             let Some(mut view) = self.views.get_mut(&id) else {
@@ -976,24 +968,31 @@ impl Images {
             {
                 continue;
             }
-            if let Some(source) = view.source_id.as_ref().map(|s| s.id) {
-                let prepared = self.backend.prepared(source);
+            let mut prepared = None;
+            if let Some(source_owner) = view.source_id.as_ref() {
+                let source = source_owner.id;
+                let cached = view
+                    .cached_header
+                    .filter(|(cid, _)| *cid == source && source_owner.is_live_unmodified())
+                    .map(|(_, h)| Prepared::Ready(h));
+                prepared = cached.or_else(|| source_owner.prepared_if_live());
+                if let Some(Prepared::Ready(h)) = prepared {
+                    view.cached_header = Some((source, h));
+                }
                 if prepared.is_none() {
-                    // Another view of the same URL asked again: this one joins
-                    // that download and spends a retry too while on screen.
                     if view.on_screen {
                         view.retries += 1;
                     }
                     view.source_id = None;
+                    view.cached_header = None;
                     view.retry_at = None;
                 } else if view.retry_at.is_some_and(|at| Instant::now() >= at) {
                     view.retry_at = None;
-                    // Its download failed and its time to ask again has come:
-                    // the failed source is let go of, and asked for anew
-                    // below. (One that is no longer failed is left be.)
                     if matches!(prepared, Some(Prepared::Failed(_))) {
                         self.backend.evict(source);
                         view.source_id = None;
+                        view.cached_header = None;
+                        prepared = None;
                         view.retries += 1;
                     }
                 }
@@ -1060,6 +1059,10 @@ impl Images {
                     ord,
                 ) {
                     Ok(source) => {
+                        prepared = source.prepared_if_live();
+                        if let Some(Prepared::Ready(h)) = prepared {
+                            view.cached_header = Some((source.id, h));
+                        }
                         view.source_id = Some(source);
                         view.refusal = None;
                     }
@@ -1073,7 +1076,7 @@ impl Images {
                 }
             }
             let source = view.source_id.as_ref().unwrap().id;
-            let header = match self.backend.prepared(source) {
+            let header = match prepared {
                 Some(Prepared::Ready(header)) => header,
                 Some(Prepared::Failed(e)) => {
                     view.refusal = Some(e);
@@ -1127,7 +1130,7 @@ impl Images {
                 // Pixels it showed go cold in the cache, as out of view.
                 view.lease = None;
                 view.accepted = None;
-                self.bitmaps.remove(&id);
+                self.loaded_dirty |= self.bitmaps.remove(&id).is_some();
                 if self.decode_enabled {
                     if !std::mem::replace(&mut view.size_reported, true) {
                         let natural = header.metadata.natural;
@@ -1170,18 +1173,8 @@ impl Images {
                     .flatten();
                 let status = self.backend.session.status(request);
                 if let Some(lease) = staged {
-                    if let Some(bitmap) = lease.payload::<Arc<Bitmap>>() {
-                        self.bitmaps.insert(id, bitmap.clone());
-                        let natural = bitmap.natural();
-                        if !std::mem::replace(&mut view.size_reported, true) {
-                            view.kernel_sized = true;
-                            reports.push((id, Some((natural.0 as f32, natural.1 as f32))));
-                        }
-                        view.lease = Some(lease);
-                        view.accepted = Some(request);
-                        view.displayed_source = view.source.clone();
-                        self.load_events.extend(view.settle(id, None));
-                    }
+                    self.accept_lease(id, request, lease, &mut reports);
+                    view = self.views.get_mut(&id).expect("its view");
                 } else {
                     match status {
                         Some(RequestStatus::Ready) => {
@@ -1189,19 +1182,8 @@ impl Images {
                                 .then(|| self.backend.session.take_ready(request))
                                 .flatten()
                             {
-                                if let Some(bitmap) = lease.payload::<Arc<Bitmap>>() {
-                                    self.bitmaps.insert(id, bitmap.clone());
-                                    let natural = bitmap.natural();
-                                    if !std::mem::replace(&mut view.size_reported, true) {
-                                        view.kernel_sized = true;
-                                        reports
-                                            .push((id, Some((natural.0 as f32, natural.1 as f32))));
-                                    }
-                                    view.lease = Some(lease);
-                                    view.accepted = Some(request);
-                                    view.displayed_source = view.source.clone();
-                                    self.load_events.extend(view.settle(id, None));
-                                }
+                                self.accept_lease(id, request, lease, &mut reports);
+                                view = self.views.get_mut(&id).expect("its view");
                             }
                         }
                         Some(RequestStatus::Failed(e)) => {
@@ -1361,19 +1343,7 @@ impl Images {
                             Some(RequestStatus::Ready)
                         ) {
                             if let Some(lease) = self.backend.session.take_ready(request) {
-                                if let Some(bitmap) = lease.payload::<Arc<Bitmap>>() {
-                                    self.bitmaps.insert(id, bitmap.clone());
-                                    let natural = bitmap.natural();
-                                    if !std::mem::replace(&mut view.size_reported, true) {
-                                        view.kernel_sized = true;
-                                        reports
-                                            .push((id, Some((natural.0 as f32, natural.1 as f32))));
-                                    }
-                                    view.lease = Some(lease);
-                                    view.accepted = Some(request);
-                                    view.displayed_source = view.source.clone();
-                                    self.load_events.extend(view.settle(id, None));
-                                }
+                                self.accept_lease(id, request, lease, &mut reports);
                             }
                         }
                     }
@@ -1396,16 +1366,22 @@ impl Images {
         // A source that fails for good leaves no picture and no natural size,
         // a replaced source's old pixels included (LLP 1145 D5); a later
         // decode of a source that showed keeps what it showed.
-        for (id, view) in self.views.iter_mut() {
-            if view.errored && !view.cleared && view.displayed_source != view.source {
-                view.cleared = true;
-                let shown = view.lease.take().is_some() | self.bitmaps.remove(id).is_some();
-                if shown || view.size_reported || view.kernel_sized {
-                    view.kernel_sized = false;
-                    reports.push((*id, None));
+        if any_errored_uncleared
+            || (!self.poll_order.is_empty() && self.views.values().any(|v| v.errored && !v.cleared))
+        {
+            for (id, view) in self.views.iter_mut() {
+                if view.errored && !view.cleared && view.displayed_source != view.source {
+                    view.cleared = true;
+                    let removed = self.bitmaps.remove(id).is_some();
+                    self.loaded_dirty |= removed;
+                    let shown = view.lease.take().is_some() | removed;
+                    if shown || view.size_reported || view.kernel_sized {
+                        view.kernel_sized = false;
+                        reports.push((*id, None));
+                    }
+                    view.displayed_source.clear();
+                    view.size_reported = false;
                 }
-                view.displayed_source.clear();
-                view.size_reported = false;
             }
         }
         // A part let go for a waiting picture returns its bytes at the next
@@ -1414,15 +1390,7 @@ impl Images {
         if allow_release && !waiting.is_empty() && !parts_let_go && self.release_parked(&waiting) {
             reports.extend(self.poll_pass(false));
         }
-        self.loaded = self
-            .views
-            .iter()
-            .filter_map(|(id, view)| {
-                self.bitmaps
-                    .get(id)
-                    .map(|b| (view.displayed_source.clone(), b.natural()))
-            })
-            .collect();
+        self.sync_loaded();
         self.natural(reports)
     }
     /// Whether view `id`'s picture is asked for.
@@ -1445,6 +1413,7 @@ impl Images {
         self.status_sizes.clear();
         self.bar_sizes.clear();
         self.loaded.clear();
+        self.loaded_dirty = false;
         self.load_events.clear();
         self.generation = self.backend.generation();
         self.publisher = Publisher::new(&self.backend, self.generation);

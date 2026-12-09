@@ -351,9 +351,9 @@ impl State<'_, '_> {
             return;
         }
 
-        let paints_self =
-            super::visibility::paints_with(self.scene.kernel, self.scene.presented, id, None);
-        if paints_self {
+        if matches!(node.node_type, NodeType::Image | NodeType::Video)
+            && super::visibility::paints_with(self.scene.kernel, self.scene.presented, id, None)
+        {
             self.record_if_picture(&node, rect, ts, clip_rect, zoom);
         }
 

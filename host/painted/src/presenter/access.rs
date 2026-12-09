@@ -820,7 +820,7 @@ impl<D: DataSource> Presenter<D> {
         let bars = self.bars_revision();
         Key {
             epoch: self.host.kernel().epoch(),
-            boxes: self.boxes_serial,
+            boxes: self.access_boxes_serial,
             visibility: self.host.visibility_generation,
             scroll: (self.scroll.iter())
                 .map(|(id, at)| (*id, ten(at.0), ten(at.1)))
@@ -1202,6 +1202,34 @@ impl<D: DataSource> Presenter<D> {
         (state.nodes, state.host, state.pane, state.scale, state.told) =
             (nodes, host, pane, scale_bits, true);
         Some(out)
+    }
+
+    /// Update the cached accessibility tree for in-process desktop adapters
+    /// (AccessKit) without serializing the wire `Vec<i32>`. Returns whether
+    /// the published node list, host surface, or pane changed.
+    pub(crate) fn sync_access(&mut self, scale: f32, again: bool) -> bool {
+        let scale_bits = scale.to_bits();
+        let key = self.access_key(scale_bits);
+        if !again && self.access.told && self.access.key.as_ref() == Some(&key) {
+            return false;
+        }
+        let (nodes, host, pane) = self.access_tree();
+        self.access.key = Some(key);
+        let same = self.access.told && host == self.access.host;
+        let same_scale = self.access.scale == scale_bits;
+        if !again && same && same_scale && nodes == self.access.nodes && pane == self.access.pane {
+            return false;
+        }
+        let state = &mut self.access;
+        if again || host == 0 {
+            state.page = None;
+        } else if state.told && state.host == 0 {
+            state.page = Some((std::mem::take(&mut state.nodes), state.pane.0));
+        }
+        state.serial += 1;
+        (state.nodes, state.host, state.pane, state.scale, state.told) =
+            (nodes, host, pane, scale_bits, true);
+        true
     }
 
     /// Forget the last statement when the shell stops asking.

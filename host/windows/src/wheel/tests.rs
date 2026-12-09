@@ -1468,3 +1468,32 @@ fn agent_service_deadline_excludes_virtual_presenter_timers_and_keeps_native_wak
         .collect();
     assert_eq!(counts, vec![1., 1.]);
 }
+
+#[test]
+fn unhandled_cached_image_load_keeps_wheel_service_deadline_idle() {
+    use exact_painted::presenter::PainterChoice;
+    let dir = std::env::temp_dir().join(format!("exact-win-wheel-img-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut encoded = Vec::new();
+    let mut enc = png::Encoder::new(&mut encoded, 1, 1);
+    enc.set_color(png::ColorType::Rgba);
+    enc.write_header()
+        .unwrap()
+        .write_image_data(&[10, 80, 160, 255])
+        .unwrap();
+    std::fs::write(dir.join("a.png"), encoded).unwrap();
+    let plan = contract::compile(
+        "component App\n  view\n    image \"a.png\" alt=\"\" width=16 height=16\n",
+    )
+    .unwrap()
+    .encode();
+    let (mut p, w) =
+        Presenter::boot_with(&plan, (), (160., 80.), 1., dir.clone(), PainterChoice::Cpu).unwrap();
+    assert!(w.is_none(), "{w:?}");
+    let _ = p.frame();
+    let _ = p.wait_images(std::time::Duration::from_secs(5));
+    let _ = p.frame();
+    assert_eq!(service_deadline(&p, None, false), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

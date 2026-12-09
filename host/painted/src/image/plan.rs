@@ -1,6 +1,6 @@
 //! Decode sizing and resize thresholds for painted image views.
 use super::{png_decode, svg_picture, View};
-use exact_raster::{PixelSize, RasterSession, Refusal, SESSION_BYTES};
+use exact_raster::{PixelSize, RasterSession, Refusal, ViewKey, SESSION_BYTES};
 use png_decode::{DecodePlan, Header};
 
 /// Maximum long side of an ordinary `image-rendering: auto` decode.
@@ -276,4 +276,93 @@ pub(super) fn resize_changes_decode(
     let before = before.pixels.width.max(before.pixels.height);
     let after = after.pixels.width.max(after.pixels.height);
     u64::from(after) * 4 > u64::from(before) * 5 || u64::from(after) * 2 < u64::from(before)
+}
+
+impl View {
+    pub(super) fn new(key: ViewKey, fit: exact_kernel::ObjectFit, scale: f32) -> Self {
+        Self {
+            key,
+            source: String::new(),
+            displayed_source: String::new(),
+            source_id: None,
+            cached_header: None,
+            request: None,
+            requested_demand: None,
+            accepted: None,
+            accepted_epoch: 0,
+            requested_for: (0., 0.),
+            requested_box_pixels: (0., 0.),
+            requested_fit: fit,
+            requested_rendering: Default::default(),
+            requested_scale: scale,
+            requested_device_scale: scale,
+            lease: None,
+            box_pixels: (0., 0.),
+            desired: (0., 0.),
+            scale,
+            visible: true,
+            on_screen: true,
+            rank: 1,
+            refusal: None,
+            symbol_size: None,
+            fit: None,
+            object_fit: fit,
+            rendering: Default::default(),
+            resized: false,
+            part: false,
+            retries: 0,
+            retry_at: None,
+            settled: false,
+            errored: false,
+            rejected: None,
+            assignment: 0,
+            size_reported: false,
+            kernel_sized: false,
+            displayed: true,
+            no_destination: false,
+            cleared: false,
+            sharp: Default::default(),
+        }
+    }
+
+    /// Whether this view is already completely settled for the current poll
+    /// pass (either an accepted visible lease at identical box/fit/scale, or an
+    /// off-screen overscan view whose header is already cached and has no
+    /// pending request or retry) and needs zero lock traffic.
+    pub(super) fn is_poll_settled(
+        &self,
+        decode_enabled: bool,
+        clear_epoch: u64,
+        device_scale: f32,
+    ) -> bool {
+        if self.errored || self.source.is_empty() || self.symbol_size.is_some() {
+            return true;
+        }
+        let Some(source) = self.source_id.as_ref() else {
+            return false;
+        };
+        if !source.is_live_unmodified() {
+            return false;
+        }
+        if self.visible {
+            decode_enabled
+                && self.displayed
+                && !self.no_destination
+                && !self.part
+                && self.lease.is_some()
+                && self.accepted_epoch == clear_epoch
+                && self.request.is_some_and(|(r, _)| self.accepted == Some(r))
+                && self.requested_for == self.desired
+                && self.requested_box_pixels == self.box_pixels
+                && self.requested_fit == self.object_fit
+                && self.requested_rendering == self.rendering
+                && self.requested_scale == self.scale
+                && self.requested_device_scale == device_scale
+        } else {
+            self.displayed
+                && self.request.is_none()
+                && self.retry_at.is_none()
+                && self.cached_header.is_some_and(|(cid, _)| cid == source.id)
+        }
+    }
 }

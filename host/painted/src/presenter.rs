@@ -393,6 +393,7 @@ pub struct Presenter<D: DataSource> {
     boxes_page: (f32, f32),
     /// Bumped whenever `boxes` is replaced.
     boxes_serial: u64,
+    access_boxes_serial: u64,
     /// The fields `rangeFrame` reads, as painted beside `boxes`.
     ranges: std::rc::Rc<range_frame::Painted>,
     pub(crate) dirty: bool,
@@ -770,6 +771,7 @@ impl<D: DataSource> Presenter<D> {
             boxes: Vec::new(),
             boxes_page: (0., 0.),
             boxes_serial: 0,
+            access_boxes_serial: 0,
             ranges: Default::default(),
             dirty: true,
             picture_dirty: false,
@@ -929,6 +931,11 @@ impl<D: DataSource> Presenter<D> {
     /// Paint again at the next frame (a host whose surface came back).
     pub fn repaint(&mut self) {
         self.dirty = true;
+    }
+
+    /// Paint again at the next frame without invalidating painted box geometry.
+    pub fn repaint_picture(&mut self) {
+        self.picture_dirty = true;
     }
 
     /// Whether the picture is stale.

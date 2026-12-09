@@ -1202,3 +1202,87 @@ fn polling_a_canvas_picture_binds_the_canvases_session_roles() {
         assert!(p.poll_images());
     });
 }
+
+#[test]
+fn unhandled_image_loads_do_not_schedule_immediate_turn_or_dirty_layout_boxes() {
+    let source = r#"component App
+  state loads = 0
+  action onLoad
+    loads = loads + 1
+  view
+    column width=300 height=300 align-items="flex-start"
+      image "pictures/fixed.png" width=100 height=100 testId="fixed"
+      image "pictures/handled.png" width=100 height=100 load=onLoad testId="handled"
+      image "pictures/auto.png" testId="auto"
+"#;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (300., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let _ = p.frame();
+    let find = |p: &Presenter<()>, test_id: &str| {
+        let k = p.host().kernel();
+        let node = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap();
+        let packed = u64::from(node.key.index) | (u64::from(node.key.generation) << 32);
+        (node.id, packed, p.images.assignment(node.id).unwrap())
+    };
+    let (fixed_id, fixed_key, fixed_assign) = find(&p, "fixed");
+    let (handled_id, handled_key, handled_assign) = find(&p, "handled");
+    let (auto_id, _, _) = find(&p, "auto");
+
+    // Unhandled image load events must not trigger immediate wakes or defeat wheel coalescing.
+    p.images.load_events.push(LoadEvent {
+        id: fixed_id,
+        key: fixed_key,
+        source: "pictures/fixed.png".into(),
+        assignment: fixed_assign,
+        error: None,
+    });
+    assert_eq!(p.image_turn_due_in_ms(), None);
+    assert_eq!(p.non_idle_wake_due_ms(), None);
+
+    // Fixed-size intrinsic arrival schedules a pixel repaint without invalidating painted boxes.
+    let serial_before = p.boxes_serial;
+    assert!(p.apply_reports(vec![(fixed_id, Some((512., 384.)))]));
+    assert!(p.dirty(), "new pixels still owe a frame");
+    assert!(p.pictures_need_paint());
+    let _ = p.boxes();
+    assert_eq!(
+        p.boxes_serial, serial_before,
+        "fixed-size bitmap arrival must not trigger a Geometry repaint in boxes()"
+    );
+    let _ = p.frame();
+    assert!(!p.dirty());
+
+    // An image with a `load` handler still schedules an immediate turn and dispatches.
+    p.images.load_events.push(LoadEvent {
+        id: handled_id,
+        key: handled_key,
+        source: "pictures/handled.png".into(),
+        assignment: handled_assign,
+        error: None,
+    });
+    assert_eq!(p.image_turn_due_in_ms(), Some(0.0));
+    assert!(p.apply_reports(Vec::new()));
+    assert_eq!(
+        p.host().runner().slot("loads"),
+        Some(&exact_runner::Value::Number(1.0))
+    );
+
+    // An auto-sized image whose intrinsic report moves layout still updates painted boxes.
+    let serial_before = p.boxes_serial;
+    assert!(p.apply_reports(vec![(auto_id, Some((64., 32.)))]));
+    let auto_box = p
+        .boxes()
+        .iter()
+        .find(|b| b.id == auto_id)
+        .expect("auto image box");
+    assert_eq!((auto_box.rect.2, auto_box.rect.3), (64., 32.));
+    assert!(p.boxes_serial > serial_before);
+}

@@ -1076,18 +1076,7 @@ impl<D: DataSource> Host<D> {
         &mut self,
         sizes: impl IntoIterator<Item = (ViewId, Option<(f32, f32)>)>,
     ) -> Option<String> {
-        let mut error = None;
-        let mut changed = false;
-        for (view, size) in sizes {
-            match self.runner.kernel_mut().set_intrinsic_size(view, size) {
-                Ok(owed) => changed |= owed,
-                Err(e) => error = error.or(Some(format!("intrinsic: {e:?}"))),
-            }
-        }
-        if changed {
-            error = error.or(self.layout_unauthored().err());
-        }
-        error
+        self.set_intrinsics_changed(sizes).0
     }
 
     /// A symbol picture (`symbol:<role>`) a commit made, renewed or touched

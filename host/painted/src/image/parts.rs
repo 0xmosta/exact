@@ -160,7 +160,6 @@ fn shown_spans(
 pub(super) fn shown(
     kernel: &Kernel,
     node: &NodeRef<'_>,
-    backend: &Backend,
     v: &View,
     shown: super::order::Shown,
 ) -> SharpShown {
@@ -171,9 +170,13 @@ pub(super) fn shown(
         super::order::Shown::None => SharpShown::None,
         super::order::Shown::Stale => SharpShown::Stale,
         super::order::Shown::Box(shown) => {
-            let Some(Prepared::Ready(h)) =
-                v.source_id.as_ref().and_then(|s| backend.prepared(s.id))
-            else {
+            let header = v.cached_header.map(|(_, h)| h).or_else(|| {
+                match v.source_id.as_ref().and_then(|s| s.prepared_if_live()) {
+                    Some(Prepared::Ready(h)) => Some(h),
+                    _ => None,
+                }
+            });
+            let Some(h) = header else {
                 return SharpShown::None;
             };
             let n = h.metadata.natural;
@@ -529,7 +532,10 @@ impl Images {
         if (self.bitmaps.get(&id)).is_some_and(|b| part.is_some_and(|p| Arc::ptr_eq(b, p))) {
             match v.lease.as_ref().and_then(|l| l.payload::<Arc<Bitmap>>()) {
                 Some(ordinary) => self.bitmaps.insert(id, ordinary.clone()),
-                None => self.bitmaps.remove(&id),
+                None => {
+                    self.loaded_dirty = true;
+                    self.bitmaps.remove(&id)
+                }
             };
         }
         // What a frame drew returns with the next, which this paints.
@@ -625,6 +631,57 @@ impl Images {
     /// go. Whether a part let go because an ordinary picture or a canvas
     /// waits, whose bytes return at the next paint.
     pub(super) fn step_parts(&mut self) -> bool {
+        let screen = self.screen;
+        let mut candidates: Vec<(u64, ViewId)> = Vec::new();
+        for (&id, v) in &self.views {
+            let needs_step = v.sharp.asked.is_some()
+                || v.sharp.held.is_some()
+                || match v.sharp.shown {
+                    SharpShown::None | SharpShown::Stale => false,
+                    SharpShown::Part(_, _) => {
+                        self.decode_enabled
+                            && v.on_screen
+                            && !v.errored
+                            && v.sharp.refused != Some(v.assignment)
+                            && v.rendering == ImageRendering::Auto
+                            && v.scale > 0.
+                            && v.lease.as_ref().is_some_and(|l| {
+                                let k = l.key();
+                                v.source_id.as_ref().is_some_and(|s| {
+                                    k.source == s.id
+                                        && v.cached_header
+                                            .filter(|(cid, _)| *cid == s.id)
+                                            .map(|(_, h)| h)
+                                            .or_else(|| match s.prepared_if_live() {
+                                                Some(Prepared::Ready(h)) => Some(h),
+                                                _ => None,
+                                            })
+                                            .is_some_and(|h| {
+                                                !h.is_svg()
+                                                    && !h.animated
+                                                    && drawn_long(h, v) > cut(&k)
+                                            })
+                                })
+                            })
+                    }
+                };
+            if needs_step {
+                let urgent = v.on_screen
+                    && screen.0 > 0.
+                    && v.box_pixels.0 >= screen.0 * 0.9
+                    && v.box_pixels.1 >= screen.1 * 0.5;
+                let ord = if v.visible && v.displayed && !v.no_destination {
+                    v.packed_order(urgent)
+                } else {
+                    super::order::PACKED_UNPLACED
+                };
+                candidates.push((ord, id));
+            }
+        }
+        if candidates.is_empty() {
+            return false;
+        }
+        candidates.sort_unstable();
         let pressed = self.pressed();
         if let Some(bytes) = pressed {
             let let_go = self.let_go_parts(bytes);
@@ -632,16 +689,15 @@ impl Images {
                 return let_go;
             }
         }
-        let ids: Vec<_> = self.poll_order.iter().map(|&(_, id)| id).collect();
         // Track unclamped bytes already committed to decodes in flight and
         // queued parts so cancelling or replacing one view's queued part never
         // fabricates headroom past `reserved_bytes` or `parts_returning`.
         let s = &self.backend.session;
-        let queued: u64 = (self.views.keys()).map(|&id| self.queued_part(id)).sum();
+        let queued: u64 = candidates.iter().map(|&(_, id)| self.queued_part(id)).sum();
         let mut used = s.stats().reserved_bytes.saturating_add(queued);
         let blocked = pressed.is_some();
         let asked = |i: &Self, id| (i.views.get(&id)?.sharp.asked).map(|a| a.request);
-        for id in ids {
+        for (_, id) in candidates {
             // Its part waiting for a worker is its own to keep or replace.
             let (own, before) = (self.queued_part(id), asked(self, id));
             used = used.saturating_sub(own);
@@ -837,10 +893,20 @@ impl Images {
         let v = &self.views[&id];
         let ordinary =
             (v.lease.as_ref().map(RasterLease::key)).filter(|k| Some(k.source) == source);
-        let header = match source.and_then(|source| self.backend.prepared(source)) {
-            Some(Prepared::Ready(header)) => Some(header),
-            _ => None,
-        };
+        let header = v
+            .cached_header
+            .filter(|(cid, _)| Some(*cid) == source)
+            .map(|(_, h)| h)
+            .or_else(|| {
+                match v
+                    .source_id
+                    .as_ref()
+                    .and_then(|source| source.prepared_if_live())
+                {
+                    Some(Prepared::Ready(header)) => Some(header),
+                    _ => None,
+                }
+            });
         // (`on_screen` is of a displayed view.)
         let refused = v.sharp.refused == Some(v.assignment);
         let shows = self.decode_enabled

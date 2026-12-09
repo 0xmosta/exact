@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 mod release;
 #[path = "policy_reveal.rs"]
 mod reveal;
-use reveal::{demote_if_needed, has_reveal_interest, reclaim_for_decode, Garbage, Reclaim};
+use reveal::{
+    demote_if_needed, enforce_cold_limit, has_reveal_interest, reclaim_for_decode, validate,
+    Garbage, Reclaim,
+};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 fn identity() -> u64 {
@@ -281,6 +284,7 @@ impl State {
 struct GateInner {
     state: Mutex<State>,
     wake: Arc<Wake>,
+    has_reveal: AtomicBool,
 }
 
 /// One process-wide admission gate: bounded running decodes globally and
@@ -319,6 +323,7 @@ impl Gate {
             inner: Arc::new(GateInner {
                 state: Mutex::new(State::with_limits(running_limit, delivery_cells)),
                 wake: Arc::new(Wake::default()),
+                has_reveal: AtomicBool::new(false),
             }),
         }
     }
@@ -446,6 +451,7 @@ impl Gate {
                             let entry = session.entries.get_mut(&key).unwrap();
                             let was_waiting = matches!(entry.phase, Phase::Queued { budget: true });
                             entry.phase = Phase::Queued { budget: true };
+                            session.account.budget_wait.store(true, Ordering::Release);
                             if !was_waiting || reveal_only {
                                 parked_wakes.push(session.session_wake.clone());
                             }
@@ -687,6 +693,13 @@ impl RasterSession {
                 let was_reveal = b.reveal;
                 b.demand = demand;
                 b.reveal = reveal;
+                if reveal {
+                    self.owner
+                        .gate
+                        .inner
+                        .has_reveal
+                        .store(true, Ordering::Release);
+                }
                 let entry = session.entries.get_mut(&demand.key).unwrap();
                 if kept {
                     entry.retain = Retain::Kept;
@@ -715,14 +728,16 @@ impl RasterSession {
             e.requests.is_empty()
                 && matches!(&e.phase, Phase::Ready { image, .. } if image.output.pins() > 0)
         });
-        let subscriptions = session.requests.len()
-            + session.pinned_unsubscribed()
-            + 1
-            + usize::from(detached_previous)
-            - usize::from(previous.is_some())
-            - usize::from(reattached);
-        if subscriptions > SUBSCRIPTIONS {
-            return Err(Refusal::SubscriberLimit);
+        if session.requests.len() + session.entries.len() + 2 > SUBSCRIPTIONS {
+            let subscriptions = session.requests.len()
+                + session.pinned_unsubscribed()
+                + 1
+                + usize::from(detached_previous)
+                - usize::from(previous.is_some())
+                - usize::from(reattached);
+            if subscriptions > SUBSCRIPTIONS {
+                return Err(Refusal::SubscriberLimit);
+            }
         }
         let class = if reveal {
             AdmissionClass::Reveal
@@ -783,6 +798,13 @@ impl RasterSession {
         }
         session.requests.insert(id, Binding { demand, reveal });
         session.views.insert(demand.view, id);
+        if reveal {
+            self.owner
+                .gate
+                .inner
+                .has_reveal
+                .store(true, Ordering::Release);
+        }
         enforce_cold_limit(session, &mut garbage);
         drop(state);
         drop(garbage);
@@ -1361,6 +1383,7 @@ fn clear(gate: &Gate, id: u64, mode: Clear) {
         s.requests.clear();
         s.views.clear();
         s.requeued.clear();
+        s.account.clear_epoch.fetch_add(1, Ordering::Release);
         if s.closed && s.active.is_empty() {
             state.sessions.remove(&id);
         }
@@ -1439,60 +1462,4 @@ fn cancel_request(
         demote_if_needed(s, key, &mut ejected);
     }
     true
-}
-fn enforce_cold_limit(s: &mut SessionState, garbage: &mut Garbage) {
-    // Under the limit (most calls) nothing is gathered. Over it, the oldest
-    // `excess` are selected, not the whole list sorted; which go is the same.
-    let excess = s.cold_count().saturating_sub(COLD_ENTRIES);
-    if excess == 0 {
-        return;
-    }
-    let mut cold = s.cold();
-    if excess < cold.len() {
-        cold.select_nth_unstable(excess - 1);
-    }
-    for (_, key) in cold.into_iter().take(excess) {
-        remove_entry(s, key, garbage);
-        s.evicted += 1;
-    }
-}
-fn validate(d: Demand) -> Result<(), Refusal> {
-    let natural = d.metadata.natural;
-    if natural.width == 0
-        || natural.height == 0
-        || d.key.pixels.width == 0
-        || d.key.pixels.height == 0
-    {
-        return Err(Refusal::InvalidDimensions);
-    }
-    if d.metadata.encoded_bytes > MAX_ENCODED_BYTES {
-        return Err(Refusal::EncodedLimit);
-    }
-    if d.metadata.header_bytes > MAX_HEADER_BYTES
-        || d.metadata.header_bytes > d.metadata.encoded_bytes
-    {
-        return Err(Refusal::HeaderLimit);
-    }
-    if u64::from(natural.width) * u64::from(natural.height) > MAX_SOURCE_PIXELS {
-        return Err(Refusal::SourcePixels);
-    }
-    // The variant names the output's storage, and with it the bytes a pixel
-    // costs (LLP 1100 D7); an unknown one is refused.
-    let bytes = variant::bytes_per_pixel(d.key.variant).ok_or(Refusal::InvalidDimensions)?;
-    let minimum = u64::from(d.key.pixels.width)
-        .checked_mul(bytes)
-        .ok_or(Refusal::Overflow)?;
-    let output = d
-        .cost
-        .stride
-        .checked_mul(u64::from(d.cost.height))
-        .ok_or(Refusal::Overflow)?;
-    if d.cost.height != d.key.pixels.height
-        || d.cost.stride < minimum
-        || d.cost.output_bytes != output
-    {
-        return Err(Refusal::InvalidDimensions);
-    }
-    d.cost.peak()?;
-    Ok(())
 }

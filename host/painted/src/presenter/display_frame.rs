@@ -816,10 +816,15 @@ impl<D: DataSource> Presenter<D> {
                 let scale = picture.witness.scale;
                 let model_scroll = std::mem::take(&mut picture.witness.model_scroll);
                 self.brush.replace_presentation(picture.paint);
+                let access_boxes_changed = self.access_boxes_serial == 0
+                    || !super::content_region::same_access_boxes(&self.boxes, &picture.boxes);
                 self.boxes = picture.boxes;
                 self.keep_shown(pixels, f32::from_bits(scale));
                 self.boxes_page = picture.page;
                 self.boxes_serial += 1;
+                if access_boxes_changed {
+                    self.access_boxes_serial += 1;
+                }
                 self.ranges.shown.set(picture.session);
                 self.display.acknowledged = Some(Rc::new(picture.witness));
                 self.publish_ranges();

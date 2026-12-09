@@ -221,3 +221,102 @@ fn metadata_already_claimed_does_not_block_other_workers_decode_progress() {
         );
     });
 }
+
+#[test]
+fn all_live_source_cap_refuses_atomically_and_dead_indices_are_reclaimed() {
+    let backend = Backend::new();
+    let assets = Arc::new(Assets::embedded(Default::default()));
+    let generation = backend.generation();
+    let cap = SUBSCRIPTIONS + COLD_ENTRIES + 2;
+    let mut owners = Vec::new();
+    for n in 0..cap {
+        let owner = backend
+            .source(generation, &n.to_string(), &assets, false)
+            .unwrap();
+        *owner.prepared.lock().unwrap() = Prepared::Failed(Refusal::DecodeFailed);
+        owners.push(owner);
+    }
+    let next = backend.state.lock().unwrap().next_source;
+    assert!(matches!(
+        backend.source(generation, "overflow", &assets, false),
+        Err(Refusal::QueueFull)
+    ));
+    assert_eq!(backend.sources(), cap);
+    assert_eq!(backend.state.lock().unwrap().next_source, next);
+    drop(owners.pop());
+    // A metadata scan can briefly own the dropped source. Let it finish.
+    let start = std::time::Instant::now();
+    while backend.sources() == cap {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "hang, not a budget"
+        );
+        std::thread::yield_now();
+    }
+    let replacement = backend
+        .source(generation, "replacement", &assets, false)
+        .unwrap();
+    assert_eq!(replacement.id, next);
+    assert_eq!(backend.sources(), cap);
+}
+
+#[test]
+fn app_file_overwrite_removal_and_recreation_invalidate_cached_source() {
+    // `set_roots` moves the process's `app:/` directories.
+    if !crate::own_process() {
+        return;
+    }
+    let base = std::env::temp_dir().join(format!("exact-painted-app-stamp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let data = base.join("data");
+    let cache = base.join("cache");
+    let tmp = base.join("tmp");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    crate::picker::set_roots(data, cache.clone(), tmp);
+
+    // No worker reads this backend's sources: one that has failed failed at its ask.
+    let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+    let backend = Backend::for_workers_local(&workers);
+    let assets = Arc::new(Assets::embedded(Default::default()));
+    let generation = backend.generation();
+    let path = "app:/cache/avatar.png";
+    let disk = cache.join("avatar.png");
+    let staging = cache.join("avatar.png.next");
+
+    // A missing file fails at its ask and wakes its readers, who share the
+    // failure until the file appears.
+    let revision = *backend.revision.lock().unwrap();
+    let missing = backend.source(generation, path, &assets, false).unwrap();
+    assert!(matches!(
+        backend.prepared(missing.id),
+        Some(Prepared::Failed(Refusal::DecodeFailed))
+    ));
+    assert_eq!(*backend.revision.lock().unwrap(), revision + 1);
+    let shared = backend.source(generation, path, &assets, false).unwrap();
+    assert_eq!(shared.id, missing.id);
+    std::fs::write(&disk, b"aaaa").unwrap();
+    let first = backend.source(generation, path, &assets, false).unwrap();
+    assert_ne!(first.id, missing.id);
+
+    // Unchanged file reuses the cached source id.
+    let same = backend.source(generation, path, &assets, false).unwrap();
+    assert_eq!(same.id, first.id);
+
+    // Same-size atomic replace (new inode) invalidates even within the same clock tick.
+    std::fs::write(&staging, b"bbbb").unwrap();
+    std::fs::rename(&staging, &disk).unwrap();
+    let replaced = backend.source(generation, path, &assets, false).unwrap();
+    assert_ne!(replaced.id, first.id);
+
+    // Removal invalidates so deleted files never serve stale cached pixels.
+    std::fs::remove_file(&disk).unwrap();
+    let removed = backend.source(generation, path, &assets, false).unwrap();
+    assert_ne!(removed.id, replaced.id);
+    let gone = backend.source(generation, path, &assets, false).unwrap();
+    assert_eq!(gone.id, removed.id);
+
+    drop((missing, shared, first, same, replaced, removed, gone));
+    let _ = std::fs::remove_dir_all(&base);
+}

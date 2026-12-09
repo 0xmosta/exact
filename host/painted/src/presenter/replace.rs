@@ -109,6 +109,7 @@ impl<D: DataSource> Presenter<D> {
             boxes: _,
             boxes_page: _,
             boxes_serial: _,
+            access_boxes_serial: _,
             dirty: _,
             picture_dirty: _,
             image_paint_pending: _,
