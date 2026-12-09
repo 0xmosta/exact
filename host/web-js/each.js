@@ -75,6 +75,7 @@ export function resEach(name, source, list, key, args, type, elem, zero) {
   const remove = (k, e) => {
     members.delete(k);
     const r = e.g.r;
+    if (r.asks) (Resources.retired ??= Object.create(null))[name] = (Resources.retired[name] ?? 0) + r.asks;
     if (r.ticket) {
       Invocation.letGo(r.ticket);
       say(`forget ticket ${r.ticket.id} (${name})`);

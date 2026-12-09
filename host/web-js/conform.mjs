@@ -742,7 +742,7 @@ async function drive(t, report, targetFail, dir, ws, js) {
     let tree = await compare('boot');
     // What covers a tap is named by its view id where its element carries one, else by its tag: each page's own.
     const refusalReason = line => line.replace(/^(no view|view|checkbox|radio|select) \d+(?= |$)/, '$1').replace(/^tap #\d+ at \([^)]*\): /, 'tap: ')
-      .replace(/^tap: (?:node #\d+|[a-z][\w-]*)(?= covers its middle|, which holds it, is under the point)/, 'tap: a view');
+      .replace(/^tap: (?:node #\d+|[a-z][\w-]*)(?= covers (?:its middle|that point)|, which holds it, is under the point)/, 'tap: a view');
     // No refusal: malformed input is not a step, and after a failed CDP call the tap may or may not have been delivered.
     const notRefusal = e => e.malformed === true || cdpFailureContext(e) != null;
     // Once only the reference took a step, the two pages differ by that step:

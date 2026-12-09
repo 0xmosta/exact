@@ -156,6 +156,12 @@ test('agent diagnostics distinguish list members through reordering, removal and
     expect(empty.resourceStatus).toEqual({ single: before.resourceStatus.single });
     expect(empty.failed).toEqual({ single: 'singleton error' });
     expect(empty.failures).toEqual({ single: before.failures.single });
+    // A list member added, asked, and removed inside one perf window still counts its ask.
+    const perfBeforeEphemeral = await browser.perf();
+    await evaluate(() => fixture.change(['ephemeral']));
+    await finish('ephemeral');
+    await evaluate(() => fixture.change([]));
+    expect(perfDelta(perfBeforeEphemeral, await browser.perf()).resources).toEqual([{ name: 'items', asked: 1 }]);
   } finally { await browser?.close(); server.stop(true); }
 }, 30000);
 

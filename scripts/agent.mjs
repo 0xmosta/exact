@@ -725,13 +725,13 @@ export async function main(argv, injected = {}) {
           r = await s.tap(args[0], { drag });
         } else if (['drop', 'dragenter'].includes(args[1]) && !s.contact) {
           const tail = (named ? named[3] : trimmed.replace(/^\S+\s+\S+\s+/, '')).replace(/^\S+\s*/, '');
-          const [target, opts] = tapWords([args[0], args[1], ...dragInWords(tail)]);
+          const [target, opts] = tapWords([args[0], args[1], ...dragInWords(tail)], false, { quoted: !!named });
           r = await s.tap(target, opts);
         }
         // Every other form, strictly: the contact's phases (LLP 1035.003 D1) read as `tap move …`, `tap hold`,
         // `tap up`, `tap cancel` only while a contact is down; with none down those words are targets like any other.
         else {
-          const [target, { phase, ...opts }] = tapWords(args, !!s.contact);
+          const [target, { phase, ...opts }] = tapWords(args, !!s.contact, { quoted: !!named });
           r = target === null && !opts.midi ? await s.pointer(phase, opts) : await s.tap(target, opts);
         }
         break;

@@ -721,8 +721,20 @@ export function perfDelta(a, b, { partial = false } = {}) {
   const rows = read => { const by = new Map(); for (const r of read.resources ?? []) { const k = r.member ?? r.name, was = by.get(k); by.set(k, was ? { ...was, asked: was.asked + r.asked } : r); } return by; };
   const asked = rows(a);
   const resources = b.resources && [...rows(b)].map(([k, r]) => ({ ...r, asked: r.asked - (asked.get(k)?.asked ?? 0) })).filter(r => r.asked > 0);
-  // `walked`: the truncated read's, which is the one a refusal names (agent-test.mjs `perfExpectation`).
-  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), walked: a.truncated ? a.walked : b.walked, from: { seq: a.seq, clock: a.clock } };
+  // Asks of list members removed inside the window live in `resourceRetired` rather than in either read's live rows.
+  if (resources && (a.resourceRetired || b.resourceRetired)) {
+    const total = (read, name) => (read.resourceRetired?.[name] ?? 0) + (read.resources ?? []).reduce((n, r) => n + (r.name === name ? r.asked : 0), 0);
+    for (const name of new Set([...Object.keys(a.resourceRetired ?? {}), ...Object.keys(b.resourceRetired ?? {})])) {
+      const live = resources.reduce((n, r) => n + (r.name === name ? r.asked : 0), 0);
+      const removed = total(b, name) - total(a, name) - live;
+      if (removed > 0) resources.push({ name, asked: removed });
+    }
+  }
+  // `walked`: the truncated read's, or the greater when both were truncated (a first read can truncate on retired sites).
+  const walked = a.truncated && b.truncated
+    ? (a.walked != null && b.walked != null ? Math.max(a.walked, b.walked) : (a.walked ?? b.walked))
+    : a.truncated ? a.walked : b.walked;
+  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), walked, from: { seq: a.seq, clock: a.clock } };
 }
 
 function renderHatchPerf(r) {

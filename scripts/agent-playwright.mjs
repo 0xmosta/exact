@@ -553,8 +553,9 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
           if (guest.guest === true || guest.handled === true) { if (guest.error) throw new Error(guest.error); await frame(); return { ...guest, at: [x, y] }; }
         }
         const outOfBox = box != null && point != null && (point[0] < 0 || point[1] < 0 || point[0] >= box.w || point[1] >= box.h);
+        const placed = point != null || opts.x != null || opts.y != null;
         if (id != null && (['press', 'contextmenu', 'dblclick'].includes(kind) || (kind === 'hover' && outOfBox))) {
-          let why = await page.evaluate(({ id, x, y, outOfBox }) => { const view = globalThis.exact.views.get(id), el = globalThis.exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(x, y); return !el ? null : !hit ? 'outside' : el === hit || el.contains(hit) || (!outOfBox && hit.contains(el)) ? null : `${hit.dataset?.view ? `node #${hit.dataset.view}` : hit.tagName.toLowerCase()} covers its middle`; }, { id, x, y, outOfBox });
+          let why = await page.evaluate(({ id, x, y, outOfBox, placed }) => { const view = globalThis.exact.views.get(id), el = globalThis.exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(x, y); return !el ? null : !hit ? 'outside' : el === hit || el.contains(hit) || (!outOfBox && hit.contains(el)) ? null : `${hit.dataset?.view ? `node #${hit.dataset.view}` : hit.tagName.toLowerCase()} covers ${placed ? 'that point' : 'its middle'}`; }, { id, x, y, outOfBox, placed });
           if (why === 'outside') why = await page.evaluate(pageOutside, { id });
           if (why) throw new Error(`tap #${id} at (${x}, ${y}): ${why}`);
         }

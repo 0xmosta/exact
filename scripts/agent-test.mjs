@@ -324,6 +324,7 @@ export function perfExpectation(measured, st, resources = []) {
     if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
     if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
+    if (read.removed) return `\`expect perf ${said}\` cannot be counted: "${st.target}" left the screen during the \`perf\` block at line ${measured.line}`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)
       .map((x) => `${x.source?.status === 'compatible' ? `${x.source.file.split('/').pop()}:${x.source.line}` : `site ${x.site}`} ${count(x)}`);
@@ -1300,7 +1301,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
             current = st.line;
             measured = { line: st.line, components, whole: perfDelta(whole, await s.perf(), { partial: true }), under: new Map() };
-            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name), { partial: true }));
+            for (const [name, before] of under) {
+              let after;
+              try { after = await s.perf(name); } catch (e) { if (e?.transport || e?.malformed) throw e; }
+              measured.under.set(name, after ? perfDelta(before, after, { partial: true }) : { sites: [], removed: true, truncated: !!before.truncated, walked: before.walked });
+            }
             break;
           }
           case 'expect-perf': {

@@ -1208,6 +1208,10 @@ test('expect perf reads a resource\'s asks and a component\'s or a view\'s work'
   measured.whole = { ...measured.whole, truncated: true, walked: 513 };
   expect([at('query', 'channelList', '==', 6), at('built', 'member-sheet', '==', 5)]).toEqual([null, null]);
   expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page past a `perf` read\'s bounds (500 sites, 20000 views; 513 walked), which leaves sites out; name the `testId` of a view that holds fewer');
+  measured.under.set('gone-panel', { sites: [], removed: true, truncated: false, walked: 12 });
+  expect(at('built', 'gone-panel', '==', 0)).toBe('`expect perf built "gone-panel"` cannot be counted: "gone-panel" left the screen during the `perf` block at line 3');
+  measured.under.set('gone-big', { sites: [], removed: true, truncated: true, walked: 600 });
+  expect(at('built', 'gone-big', '==', 0)).toContain('600 walked');
 });
 
 test('a test scoped on macos runs under the mac alias and the sample host too', () => {

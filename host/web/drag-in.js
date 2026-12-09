@@ -36,6 +36,8 @@ const CONTENT_EDITABLE = ':is([contenteditable=""], [contenteditable="true" i], 
 /** A field that inserts a drop's text itself while it can be edited: a text input, a textarea or an editable element.
  * The agent's Chrome drop asks it too (scripts/agent-drag.mjs). */
 export const FIELDS = ':is(input:is(:not([type]), [type=text i], [type=search i], [type=url i], [type=tel i], [type=email i], [type=password i], [type=number i]), textarea, [contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i]):not(:disabled, [readonly])';
+/** An enabled `<input type="file">`, which takes a dropped file natively unless an Exact `drop` owner claims or refuses it. */
+export const FILE_INPUT = 'input[type=file i]:not(:disabled)';
 
 const COPY_ALLOWED = new Set(['copy', 'copyLink', 'copyMove', 'all', 'uninitialized']);
 
@@ -309,6 +311,13 @@ export function editableFieldAt(hit) {
     if (island && island !== field && field.contains?.(island)) return null;
   }
   return field;
+}
+
+/** Returns an enabled `<input type="file">` owning `hit`, else `null`. */
+export function fileInputAt(hit) {
+  if (!hit) return null;
+  const el = hit.nodeType === 3 ? hit.parentElement : hit;
+  return el?.closest?.(FILE_INPUT) ?? null;
 }
 
 /** Evaluates semantic verdict (`cancel` / `copy` / `forbidden`) for a specific `owner` node at `hit` (D2, D3).
@@ -1035,6 +1044,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     const meta = { rule: res.rule, reject: res.reject, types: dropOffer.types, lift: verifiedLift, retireLift: null };
     const offerTypesList = dropOffer.types;
     const offerHasText = dropOffer.items.some((it) => it.has_text);
+    const offerFileCount = ev.dataTransfer?.files?.length || dropOffer.items.filter((it) => it.has_file).length;
     dropOffer = null;
     meta.retireLift = () => {
       const l = verifiedLift;
@@ -1057,7 +1067,10 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     // Mirror documents-glue.js release order (D3): capture all crossings and every visit's leave record
     // BEFORE any handler runs, defer non-owner leaves until after taker claims, then dispatch enters/leaves.
     const rawRecords = earlyCrossings(state, ev.target, res, offerTypesList, point);
-    const nativeFieldKeeps = !taker && res.verdict === 'cancel' && Boolean(editableFieldAt(ev.target)) && offerHasText;
+    const nativeFileInput = fileInputAt(ev.target);
+    const nativeFieldKeeps = !taker && res.verdict === 'cancel'
+      && ((Boolean(editableFieldAt(ev.target)) && offerHasText)
+        || (Boolean(nativeFileInput) && offerFileCount > 0 && (Boolean(nativeFileInput.multiple) || offerFileCount === 1)));
     // `refused` and `faulted` (a crossing or leave of this release threw, which no driver counts as a refusal) come later
     const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
     const records = [], deferredLeaves = [];

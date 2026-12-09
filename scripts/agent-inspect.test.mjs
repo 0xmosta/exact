@@ -1252,3 +1252,101 @@ test('renderPerf renders non-finite hatch timings as unavailable instead of 0 ms
   expect(transcript).not.toContain('0 ms');
   expect(transcript).not.toContain('Infinity ms');
 });
+
+test('perfDelta keeps retired list-member asks and the larger truncated walk', () => {
+  const base = { plan: 'p1', generation: 1, incarnation: 1, seq: 1, clock: 0, sites: [] };
+  // Added, asked once, and removed inside the window: neither read lists the member, but `resourceRetired` records it.
+  expect(perfDelta(
+    { ...base, resources: [] },
+    { ...base, seq: 2, resources: [], resourceRetired: { items: 1 } },
+  ).resources).toEqual([{ name: 'items', asked: 1 }]);
+  // Existing member removed without asking again produces no phantom ask.
+  expect(perfDelta(
+    { ...base, resources: [{ name: 'items', member: 'items[a]', asked: 1 }] },
+    { ...base, seq: 2, resources: [], resourceRetired: { items: 1 } },
+  ).resources).toEqual([]);
+  // Existing member re-asked once and then removed inside the window counts 1 ask.
+  expect(perfDelta(
+    { ...base, resources: [{ name: 'items', member: 'items[a]', asked: 1 }] },
+    { ...base, seq: 2, resources: [], resourceRetired: { items: 2 } },
+  ).resources).toEqual([{ name: 'items', asked: 1 }]);
+  // Existing member removed and a fresh member with the same key added and asked once counts 1 ask.
+  expect(perfDelta(
+    { ...base, resources: [{ name: 'items', member: 'items[a]', asked: 1 }] },
+    { ...base, seq: 2, resources: [{ name: 'items', member: 'items[a]', asked: 1 }], resourceRetired: { items: 1 } },
+  ).resources).toEqual([{ name: 'items', asked: 1 }]);
+  // When both reads are truncated, `walked` is the greater walk rather than the first read's smaller one.
+  expect(perfDelta(
+    { ...base, truncated: true, walked: 20 },
+    { ...base, seq: 2, truncated: true, walked: 513 },
+    { partial: true },
+  )).toMatchObject({ truncated: true, walked: 513 });
+  expect(perfDelta(
+    { ...base, truncated: true, walked: 513 },
+    { ...base, seq: 2, truncated: true, walked: 20 },
+    { partial: true },
+  )).toMatchObject({ truncated: true, walked: 513 });
+  expect(perfDelta(
+    { ...base, truncated: true, walked: 20 },
+    { ...base, seq: 2, truncated: false, walked: 513 },
+    { partial: true },
+  )).toMatchObject({ truncated: true, walked: 20 });
+});
+
+test('a perf block that removes its own target still runs all following perf expectations', () => {
+  const root = join(import.meta.dir, '..'), scratch = join(root, 'target');
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, 'perf-removed-target-'));
+  try {
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  state open = true\n  view\n    text "ok"\n');
+    const file = join(dir, 'app.test.contract');
+    writeFileSync(file, [
+      'test "removed truncated target"',
+      '  perf',
+      '    tap "close"',
+      '  expect perf query items == 0',
+      '  expect perf built "panel" == 0',
+      '',
+    ].join('\n'));
+    const child = spawnSync(process.execPath, ['--eval', `
+      import { mock } from 'bun:test';
+      import * as agent from './scripts/agent.mjs';
+      mock.module('./scripts/agent.mjs', () => ({ ...agent, open: async () => {
+        let removed = false;
+        const base = { plan: 'p1', generation: 1, incarnation: 1, clock: 0, sites: [] };
+        return {
+          host: 'web', now: 0, session: 'a',
+          async close() {},
+          async clock() {},
+          async op() { return { lines: [] }; },
+          async state() { return { resources: { items: [] }, mutationRequests: 0 }; },
+          components() { return new Set(); },
+          async tap(target) { if (target === 'close') removed = true; return { delivery: 'platform' }; },
+          async perf(target) {
+            if (target === 'panel') {
+              if (removed) throw new Error('no view matches "panel"');
+              return { ...base, seq: 1, truncated: true, walked: 600 };
+            }
+            return removed
+              ? { ...base, seq: 2, resources: [], resourceRetired: { items: 1 }, truncated: false, walked: 5 }
+              : { ...base, seq: 1, resources: [], truncated: false, walked: 5 };
+          },
+        };
+      } }));
+      const { runTests } = await import('./scripts/agent-test.mjs');
+      const report = await runTests({
+        host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)},
+        url: 'http://fixture.invalid/',
+        env: { EXACT_AGENT_TIMING: 'agent' },
+      });
+      console.log(JSON.stringify(report));
+    `], { cwd: root, encoding: 'utf8', timeout: 60_000 });
+    expect(child.status, child.stderr || child.error?.message).toBe(0);
+    const report = JSON.parse(child.stdout);
+    expect(report.failed).toBe(1);
+    const failures = report.results[0].failures;
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toContain('query items counted 1');
+    expect(failures[1]).toContain('past a `perf` read\'s bounds (500 sites, 20000 views; 600 walked)');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

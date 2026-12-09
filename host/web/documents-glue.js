@@ -12,7 +12,7 @@
 // browser's do.
 import { coversPath } from './grant-admission.js';
 import { READ_BYTES, RESULT_LIMIT, parseReadRange, storageKey } from './storage-environment.js';
-import { applyHoverVerdict, carries, dragEvent, editableFieldAt, evaluateAt, hasTransferData, offerFromTransfer, stopPreGlueDropGuard } from './drag-in.js';
+import { applyHoverVerdict, carries, dragEvent, editableFieldAt, evaluateAt, fileInputAt, hasTransferData, offerFromTransfer, stopPreGlueDropGuard } from './drag-in.js';
 import { captureLiftForDrop, currentLift, endLift } from './page-drag.js';
 import { EARLY_DOCS, collectPasted, pickedRecord, validDocLeaf, validPickedSize } from './load-once.js';
 const handles = new Map(); // n → FileSystemHandle
@@ -977,12 +977,16 @@ function ensureTracking() {
     }
     const rawRecords = crossings(ev.target, evalResult, dropOffer);
     const offerHasText = dropOffer.items.some((it) => it.has_text);
+    const offerFileCount = ev.dataTransfer?.files?.length || dropOffer.items.filter((it) => it.has_file).length;
     dropOffer = null;
     // Any non-owner leave caused by a filtered ancestor yielding to a winning child (or to a native editable field
     // keeping native text insertion), or a child under/within the release leaving because it became disabled/refusing,
     // must not run before the taker or native field handles the drop (LLP 1094.002 D3). Enabled non-filtered
     // descendants left by moving off them keep pre-drop leave order.
-    const nativeFieldKeeps = !taker && evalResult.verdict === 'cancel' && Boolean(editableFieldAt(ev.target)) && offerHasText;
+    const nativeFileInput = fileInputAt(ev.target);
+    const nativeFieldKeeps = !taker && evalResult.verdict === 'cancel'
+      && ((Boolean(editableFieldAt(ev.target)) && offerHasText)
+        || (Boolean(nativeFileInput) && offerFileCount > 0 && (Boolean(nativeFileInput.multiple) || offerFileCount === 1)));
     // `refused` and `faulted` (a crossing or leave of this release threw, which no driver counts as a refusal) come later
     const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: evalResult.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
     const records = [], deferredLeaves = [];
