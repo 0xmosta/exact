@@ -64,9 +64,11 @@ extension NodeView {
         let outline = clipBox == nil && !materialClipsContent && frameHolder?.clipView == nil ? overflowShapedOutline() : nil
         #else
         // Keep the outline even where the layer's own radius rounds the
-        // corners, which `applyBoxMask` leaves to the radius: the picture is
-        // drawn as a batch ends, and `render(in:)` first displays the box's
-        // new style, which can change that radius.
+        // corners, which `applyBoxMask` leaves to the radius: a filtered
+        // box's clip is chosen as a batch ends, before the box displays its
+        // new style and its layer takes the new corners. It masks the
+        // picture, which `BoxFilter` draws with a partial radius cleared, or,
+        // under a lone `opacity()`, the box itself.
         let outline = clipBox == nil && !materialClipsContent ? shapedOutline() : nil
         #endif
         let image = style["mask_image"]

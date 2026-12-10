@@ -1274,28 +1274,41 @@ final class TextSelectionIOSTests: XCTestCase {
     }
 
     /// A box that clips with its layer's radius over its top corners alone cuts the shared selection surface at
-    /// those corners, not at the square ones below.
+    /// those corners, not at the square ones below, and along Apple's curve where the layer draws it.
     func testARadiusOverSomeCornersCutsTheSelectionOnlyThere() throws {
-        let p = mounted([
-            box(1, style: ["user_select": "text"]),
-            text(2, "First line"),
-            box(3, style: ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 18.0, "border_radius_top_right": 18.0]),
-            text(4, "Clipped"),
-            ["op": "children", "id": 3, "ids": [4]],
-            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
-            frame(1, 0, h: 220, w: 300), frame(2, 10, x: 10, w: 280),
-            frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 100, x: 0, w: 100),
-        ])
-        let clip = try node(p, 3)
-        clip.layer.displayIfNeeded()
-        XCTAssertNil(clip.layer.mask)
-        XCTAssertEqual(clip.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
-        let input = p.selectionHost.install(try node(p, 2))
-        let doc = try XCTUnwrap(input.document)
-        XCTAssertTrue(input.selectAllDocument())
-        let visible = try XCTUnwrap((doc.surface.layer.mask as? CAShapeLayer)?.path)
-        let shown = [(1, 1), (99, 1), (99, 99), (1, 99)].map { visible.contains(clip.convert(CGPoint(x: $0.0, y: $0.1), to: doc.surface)) }
-        XCTAssertEqual(shown, [false, false, true, true])
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 100), top = [CGSize(width: 18, height: 18), CGSize(width: 18, height: 18), .zero, .zero]
+        // Along the top edge, inside a circle of the radius but not yet inside Apple's curve, which leaves the side
+        // further from the corner: about a seventh of a point from each
+        let curve = CornerShape.continuous.outline(rect, top), circle = BorderPaint.roundedRect(rect, top)
+        let probe = CGPoint(x: 15.8, y: 0.28)
+        XCTAssertTrue(circle.contains(probe))
+        XCTAssertFalse(curve.contains(probe))
+        for continuous in [false, true] {
+            var clipping: [String: Any] = ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 18.0, "border_radius_top_right": 18.0]
+            if continuous { clipping["corner_shape"] = ["apple", "apple", "apple", "apple"] }
+            let p = mounted([
+                box(1, style: ["user_select": "text"]),
+                text(2, "First line"),
+                box(3, style: clipping),
+                text(4, "Clipped"),
+                ["op": "children", "id": 3, "ids": [4]],
+                ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+                frame(1, 0, h: 220, w: 300), frame(2, 10, x: 10, w: 280),
+                frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 100, x: 0, w: 100),
+            ])
+            let clip = try node(p, 3)
+            clip.layer.displayIfNeeded()
+            XCTAssertNil(clip.layer.mask)
+            XCTAssertEqual(clip.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+            XCTAssertEqual(clip.layer.cornerCurve, continuous ? .continuous : .circular)
+            let input = p.selectionHost.install(try node(p, 2))
+            let doc = try XCTUnwrap(input.document)
+            XCTAssertTrue(input.selectAllDocument())
+            let visible = try XCTUnwrap((doc.surface.layer.mask as? CAShapeLayer)?.path)
+            let shown = [CGPoint(x: 1, y: 1), CGPoint(x: 99, y: 1), CGPoint(x: 99, y: 99), CGPoint(x: 1, y: 99), probe]
+                .map { visible.contains(clip.convert($0, to: doc.surface)) }
+            XCTAssertEqual(shown, [false, false, true, true, !continuous], "continuous: \(continuous)")
+        }
     }
 
     /// expo/exact#2001: a paragraph inside a nested horizontal scroll stays on its

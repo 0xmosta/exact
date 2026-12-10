@@ -376,8 +376,10 @@ extension NodeView {
     /// Whether resizing this view's bounds requires `NodeLayer.display()` instead of plain `CALayer` / `boxBorder` sizing.
     func handleBoundsResize(from oldSize: CGSize) {
         guard oldSize != bounds.size else { return }
-        let clampedRadius = layer.cornerRadius > 0
-            && (min(oldSize.width, oldSize.height) < layer.cornerRadius * 2 + 1 || min(bounds.width, bounds.height) < layer.cornerRadius * 2 + 1)
+        // Display again on a resize across half the shorter side, within which alone `applyBoxLayer` gives the layer
+        // a radius, reading the box's own radius where the layer has none
+        let radius = layer.cornerRadius > 0 ? layer.cornerRadius : BorderPaint.hasRadius(style) ? cornerRadii(in: bounds).max() ?? 0 : 0
+        let clampedRadius = radius > 0 && (min(oldSize.width, oldSize.height) < radius * 2 + 1 || min(bounds.width, bounds.height) < radius * 2 + 1)
         if !boxLayerDisplayed || boxResizeDisplay || drawsPaint || kind == "image" || scroll != nil || clampedRadius || firstDraw != nil {
             setNeedsDisplay()
             return

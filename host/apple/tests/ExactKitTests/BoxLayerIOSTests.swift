@@ -167,6 +167,30 @@ final class BoxLayerIOSTests: XCTestCase {
         }
     }
 
+    /// The clip layer's radius follows a resize that changes it: a transparent row that grows back past twice its
+    /// radius, and a percentage radius on a box that shrinks. Its mask goes when the radius says the corners again.
+    func testTheClipLayersRadiusFollowsAResize() {
+        let row = node(["overflow_x": "clip", "overflow_y": "clip", "border_radius_top_left": 18, "border_radius_top_right": 18],
+                       size: CGSize(width: 264, height: 57))
+        var percent: NodeStyle = ["overflow_x": "clip", "overflow_y": "clip"]
+        percent["border_radius_top_left"] = ["pct": 20]; percent["border_radius_top_right"] = ["pct": 20]
+        let square = node(percent, size: CGSize(width: 100, height: 100))
+        XCTAssertEqual(square.layer.cornerRadius, 20)
+        func resize(_ n: NodeView, _ size: CGSize) {
+            n.frame.size = size
+            n.setNeedsLayout(); n.layoutIfNeeded(); n.layer.displayIfNeeded()
+        }
+        resize(row, CGSize(width: 264, height: 30))
+        XCTAssertEqual(row.layer.cornerRadius, 0, "past half the shorter side")
+        XCTAssertTrue(row.layer.mask is CAShapeLayer)
+        resize(row, CGSize(width: 264, height: 57))
+        XCTAssertEqual(row.layer.cornerRadius, 18, "within it again")
+        XCTAssertNil(row.layer.mask)
+        resize(square, CGSize(width: 80, height: 80))
+        XCTAssertEqual(square.layer.cornerRadius, 16, "20% of the new size")
+        XCTAssertNil(square.layer.mask)
+    }
+
     /// A flight writes its own radius over all four of a flying image's corners (`FlightsIOS.swift`), whatever the
     /// style rounds: the mask stays where that radius does not say the style's corners.
     func testALayerRadiusThatDoesNotSayTheCornersKeepsTheMask() {

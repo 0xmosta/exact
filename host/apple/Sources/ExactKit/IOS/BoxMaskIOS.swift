@@ -131,8 +131,10 @@ extension NodeView {
     /// corner it masks has its radius, each other corner is square, the
     /// radius is within Core Animation's limit of half the shorter side, and
     /// a corner shape, if any, is Apple's curve on a layer drawn with it.
-    /// `applyBoxLayer` gives a layer only such a radius, but a flight writes
-    /// its own over all four corners (`FlightsIOS.swift`).
+    /// The layer is compared with the style, not trusted: besides the
+    /// style's radius, which `applyBoxLayer` gives it, it can hold a field's
+    /// bezel radius or one a flight writes over all four corners
+    /// (`FlightsIOS.swift`).
     private func radiusSaysCorners(of clip: CALayer) -> Bool {
         let r = clip.cornerRadius
         guard clip.masksToBounds, r > 0, r <= min(clip.bounds.width, clip.bounds.height) / 2 else { return false }

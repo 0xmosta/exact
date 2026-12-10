@@ -539,15 +539,13 @@ extension NodeView {
         let paintBox = ownBox
         let coveredPastOwn = hasCoverPastOwn
         defer {
-            let percentRadius = style["border_radius"]?.string?.contains("%") == true
-                || style["border_radius_top_left"]?.string?.contains("%") == true
-                || style["border_radius_top_right"]?.string?.contains("%") == true
-                || style["border_radius_bottom_right"]?.string?.contains("%") == true
-                || style["border_radius_bottom_left"]?.string?.contains("%") == true
+            // A radius that is not a length in points (a percentage, a calculation) resolves against the box's size
+            let sizedRadius = [style["border_radius"], style["border_radius_top_left"], style["border_radius_top_right"],
+                               style["border_radius_bottom_right"], style["border_radius_bottom_left"]].contains { $0 != nil && $0?.number == nil }
             boxResizeDisplay = boxDrawn || boxGradient != nil || boxPattern != nil || boxBorder is CAShapeLayer || boxFill != nil
                 || shadowCaster != nil || insetCaster != nil || hasOwnBoxShadow || groupedShadowCard != nil || defaultSurfaceShadow != nil
                 || boxExtension != nil || extras?.lentFill != nil || scroll != nil || style["background_image"] != nil
-                || style["box_shadow"] != nil || style["corner_shape"] != nil || percentRadius || coveredPastOwn
+                || style["box_shadow"] != nil || style["corner_shape"] != nil || sizedRadius || coveredPastOwn
             syncEllipticalClip(); applyColorRanges()
         }
         let c0: CGColor?, c1: CGColor?, c2: CGColor?, c3: CGColor?
