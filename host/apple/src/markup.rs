@@ -132,6 +132,26 @@ fn face_paint(text: &str) -> serde_json::Value {
         .unwrap_or_default()
 }
 
+/// Register the Markdown and inline-atom text reader with `exact-kernel` so
+/// `read_runs`, `spoken_runs`, and `press_face` match the paragraph's pieces.
+pub(crate) fn link_reader() {
+    exact_kernel::text::link_markup_reader(read_markup);
+}
+
+fn read_markup(source: &str, markdown: bool, kinds: &str, faces: &str, spoken: bool) -> String {
+    let atoms = exact_markdown::Atoms::parse(kinds, faces);
+    let pieces = if markdown {
+        exact_markdown::pieces_with(source, &atoms)
+    } else {
+        exact_markdown::atom_pieces(source, &atoms)
+    };
+    if spoken {
+        exact_markdown::spoken(&pieces)
+    } else {
+        pieces.iter().map(|p| p.text.as_str()).collect()
+    }
+}
+
 /// Expand `len` bytes of Markdown at `text`, with the atoms behind
 /// `atoms` (zero for none). Writes the pieces' address and count and returns
 /// a handle; zero (and no pieces) for invalid input.

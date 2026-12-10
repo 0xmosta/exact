@@ -89,7 +89,7 @@ fn platform_ua_label() -> &'static str {
 /// Coarse, privacy-preserving default `User-Agent` (`<Name>/<version> (<OS>)`)
 /// derived from the binary's `compat.json` (no device model or OS build ID).
 pub(crate) fn default_user_agent_from_compat(compat: &str) -> String {
-    let receipt: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+    let receipt = crate::compat_json(compat).unwrap_or_default();
     let display_name = receipt["embedded"]["displayName"]
         .as_str()
         .map(sanitize_ua_token)
@@ -115,7 +115,7 @@ pub(crate) fn default_user_agent_from_compat(compat: &str) -> String {
 /// Record the app's default `User-Agent` from `compat.json` before portable
 /// transports open requests or WebSockets.
 pub(crate) fn configure_user_agent_from_compat(compat: &str) {
-    let receipt: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+    let receipt = crate::compat_json(compat).unwrap_or_default();
     let has_identity = receipt["embedded"]["displayName"]
         .as_str()
         .is_some_and(|s| !s.is_empty())
@@ -396,7 +396,7 @@ mod launch_preloads {
             return;
         }
         configure_user_agent_from_compat(compat);
-        let receipt: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+        let receipt = crate::compat_json(compat).unwrap_or_default();
         let grants = receipt["inputs"]["grantCeiling"]
             .as_str()
             .unwrap_or("")

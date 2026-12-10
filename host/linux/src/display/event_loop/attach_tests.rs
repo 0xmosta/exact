@@ -422,6 +422,9 @@ fn an_allowed_driver_reads_the_running_app_on_its_wall_clock_and_is_refused_the_
 #[test]
 fn only_a_development_build_not_owned_by_the_driver_listens_in_a_private_directory() {
     assert!(admitted(DEVELOPMENT, false).is_ok());
+    let with_sentinel = r#"{"inputs":{"keys":{"$serde_json::private::RawValue":{"public":"abc"}}},"embedded":{"trust":"development"}}"#;
+    assert!(serde_json::from_str::<serde_json::Value>(with_sentinel).is_err());
+    assert!(admitted(with_sentinel, false).is_ok());
     assert!(admitted(DEVELOPMENT, true)
         .unwrap_err()
         .contains("driver owns"));

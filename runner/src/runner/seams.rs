@@ -515,14 +515,16 @@ impl<D: DataSource> Runner<D> {
     /// leaves out, and every control of a host that never calls this, is
     /// `absent`.
     pub fn place_controls(&mut self, compat: &str) {
-        let Ok(compat) = serde_json::from_str::<Json>(compat) else {
+        let Some(controls) = crate::delivery::member(compat, "inputs")
+            .and_then(|inputs| crate::delivery::member(inputs, "controls"))
+        else {
             return;
         };
-        let rows = compat["inputs"]["controls"]
-            .as_array()
-            .into_iter()
-            .flatten();
+        let Ok(Json::Array(rows)) = serde_json::from_str::<Json>(controls) else {
+            return;
+        };
         let placed: serde_json::Map<String, Json> = rows
+            .iter()
             .filter_map(|c| {
                 Some((
                     c["control"]["kind"].as_str()?.to_owned(),
@@ -978,5 +980,36 @@ mod tests {
         assert!(r.presence_call(br#"{"op":"other"}"#, None).is_none());
         assert!(r.presence_list().is_empty() && r.take_presence_asks().is_empty());
         assert!(!r.presence_secrets() && r.presence_due_ms().is_none());
+    }
+
+    #[test]
+    fn place_controls_ignores_raw_value_sentinel_in_compat_keys() {
+        let source = r#"component App
+  state n = 0
+  action bump
+    n = n + 1
+  tool bump writes "Bump" = bump
+  view
+    text "Count"
+"#;
+        let mut plan = contract::compile(source).unwrap();
+        plan.add_control("quick_bump", Some(exact_plan::ToolsId(0)), "", "", "abc123");
+        let mut r = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let compat = r#"{"inputs":{"keys":{"$serde_json::private::RawValue":{"public":"abc"}},"controls":[{"control":{"kind":"quick_bump"},"placement":{"surface":"tray","state":"placed"}}]}}"#;
+        assert!(serde_json::from_str::<serde_json::Value>(compat).is_err());
+        r.place_controls(compat);
+        let state: serde_json::Value = serde_json::from_str(&crate::agent::state(&r)).unwrap();
+        assert_eq!(state["controls"][0]["kind"], "quick_bump", "{state}");
+        assert_eq!(
+            state["controls"][0]["placement"]["state"], "placed",
+            "{state}"
+        );
     }
 }

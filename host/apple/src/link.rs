@@ -54,6 +54,7 @@ pub struct Grammars {
     gradient_grammar: Option<fn()>,
     filter_grammar: Option<fn()>,
     clip_path_grammar: Option<fn()>,
+    markdown: Option<fn()>,
 }
 
 /// The gradient grammar and the serializer its values cross by.
@@ -132,6 +133,11 @@ impl Grammars {
             },
             // `clip-path` is the core's mask on Apple (`apple_uses`).
             clip_path_grammar: Some(exact_kernel::style::link_clip_path),
+            markdown: if uses.has(Capability::Markdown) {
+                Some(crate::markup::link_reader)
+            } else {
+                None
+            },
         }
     }
 
@@ -150,6 +156,7 @@ impl Grammars {
             self.gradient_grammar,
             self.filter_grammar,
             self.clip_path_grammar,
+            self.markdown,
         ]
         .into_iter()
         .flatten()
@@ -1124,6 +1131,8 @@ mod tests {
         assert!(none.transition_grammar.is_none() && none.gradient_grammar.is_none());
         assert!(with(Capability::Transitions).transition_grammar.is_some());
         assert!(with(Capability::Gradients).gradient_grammar.is_some());
+        assert!(none.markdown.is_none());
+        assert!(with(Capability::Markdown).markdown.is_some());
 
         // Reorder synthesizes `transition: translate -exact-spring(300,30,1)` and
         // `transition: none` on list rows at runtime (#1851), so virtualized and

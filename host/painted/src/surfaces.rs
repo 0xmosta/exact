@@ -688,7 +688,7 @@ impl Surfaces {
         let compat: Value = if updates.is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(compat).unwrap_or(Value::Null)
+            crate::compat_json(compat).unwrap_or(Value::Null)
         };
         for artifact in updates.iter().map(|u| artifact_of(&compat, &u.name)) {
             if !self.attempted.insert(artifact.clone()) {

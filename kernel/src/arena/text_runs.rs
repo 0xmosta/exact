@@ -274,6 +274,20 @@ impl NodeArena {
                     return "".into();
                 }
                 if run.inline.is_none() {
+                    let markdown = self.markup(leaf) == crate::text::Markup::Markdown;
+                    let atoms = self.has_atoms(leaf);
+                    if markdown || atoms {
+                        let markup_atoms = self.markup_atoms(leaf);
+                        if let Some(plain) = crate::text::read_markup(
+                            &run.text,
+                            markdown,
+                            markup_atoms.kinds,
+                            markup_atoms.faces,
+                            omit_aria_hidden,
+                        ) {
+                            return Cow::Owned(plain);
+                        }
+                    }
                     return run.text;
                 }
                 let props = self.props(leaf);
@@ -319,5 +333,54 @@ mod tests {
         arena.text_runs(p, &mut runs);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text, "override");
+    }
+
+    #[test]
+    fn read_runs_and_press_face_read_markdown_through_linked_reader() {
+        fn stub_reader(
+            source: &str,
+            markdown: bool,
+            _kinds: &str,
+            _faces: &str,
+            spoken: bool,
+        ) -> String {
+            if markdown {
+                let plain = source.replace("**", "");
+                if spoken && plain == "Save (S)" {
+                    return "Save".into();
+                }
+                return plain;
+            }
+            source.to_owned()
+        }
+        crate::text::link_markup_reader(stub_reader);
+
+        let mut arena = NodeArena::new();
+        let button = arena.alloc(1, NodeType::Pressable).unwrap();
+        let label = arena.alloc(2, NodeType::Text).unwrap();
+        arena.set_children(button, vec![label]);
+        arena.set_parent(label, Some(button));
+        arena.set_prop(label, PropId::Markup, "markdown".into());
+        arena.set_prop(label, PropId::Text, "**Save**".into());
+
+        // `text_runs` keeps raw Markdown source for measure and paint.
+        let mut runs = Vec::new();
+        arena.text_runs(label, &mut runs);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].text, "**Save**");
+
+        // `read_runs`, `spoken_runs`, and `press_face` read plain display text.
+        assert_eq!(arena.read_runs(label), vec![Cow::Borrowed("Save")]);
+        assert_eq!(arena.spoken_runs(label), vec![Cow::Borrowed("Save")]);
+        let face = arena.press_face(button).unwrap();
+        assert!(face.fits);
+        assert_eq!(face.title.as_deref(), Some("Save"));
+        assert_eq!(face.spoken_title, None);
+
+        // Spoken overrides propagate when spoken text differs from drawn text.
+        arena.set_prop(label, PropId::Text, "**Save** (S)".into());
+        let face = arena.press_face(button).unwrap();
+        assert_eq!(face.title.as_deref(), Some("Save (S)"));
+        assert_eq!(face.spoken_title.as_deref(), Some("Save"));
     }
 }

@@ -81,7 +81,7 @@ pub(crate) struct IncomingLinks {
 }
 
 fn compat_inputs(compat: &str) -> serde_json::Value {
-    serde_json::from_str::<serde_json::Value>(compat)
+    crate::compat_json(compat)
         .ok()
         .and_then(|value| value.get("inputs").cloned())
         .unwrap_or_default()

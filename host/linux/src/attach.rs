@@ -56,7 +56,7 @@ pub(crate) trait Person {
 /// affirmatively, and a launch the driver does not own. Missing or unknown
 /// trust leaves it off (`delivery::production` is false for those too).
 pub(crate) fn admitted(compat: &str, agent_carried: bool) -> Result<(), String> {
-    let json: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+    let json: serde_json::Value = exact_painted::compat_json(compat).unwrap_or_default();
     match json.pointer("/embedded/trust").and_then(|t| t.as_str()) {
         _ if agent_carried => Err("a launch the driver owns is never attached to".into()),
         Some("development") => Ok(()),

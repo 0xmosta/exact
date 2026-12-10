@@ -57,7 +57,7 @@ pub(super) fn run<D: DataSource + Default>(
     debug_assert!(!config.headless());
     // Consume and clear XDG_ACTIVATION_TOKEN before booting data crates or child processes.
     let startup_token = spec::take_startup_activation_token();
-    let receipt: serde_json::Value = serde_json::from_str(&config.compat).unwrap_or_default();
+    let receipt: serde_json::Value = exact_painted::compat_json(&config.compat).unwrap_or_default();
     let app_id = receipt["inputs"]["app"]
         .as_str()
         .filter(|id| !id.is_empty())
