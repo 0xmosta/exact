@@ -1,12 +1,32 @@
 #if os(iOS)
+import ImageIO
 import UIKit
 import XCTest
 @testable import ExactKit
 @testable import ExactImages
 
 /// LLP 1145 D6 on iOS: the pictures a batch affects take the results ready
-/// for them.
+/// for them, and a picture still decoding lands in a later frame.
 final class RasterRevealIOSTests: XCTestCase {
+    /// Counts the screen's frames, and keeps the first in which `shows` holds and when it was displayed.
+    private final class Frames: NSObject {
+        private(set) var count = 0
+        private(set) var shown: (frame: Int, at: CFTimeInterval)?
+        private let shows: () -> Bool
+        private var link: CADisplayLink?
+        init(_ screen: UIScreen, until shows: @escaping () -> Bool) {
+            self.shows = shows
+            super.init()
+            link = screen.displayLink(withTarget: self, selector: #selector(tick))
+            link?.add(to: .main, forMode: .common)
+        }
+        @objc private func tick(_ link: CADisplayLink) {
+            count += 1
+            if shown == nil, shows() { shown = (count, link.timestamp) }
+        }
+        func stop() { link?.invalidate() }
+    }
+
     private func makeAppPNG(in dir: URL, name: String, width: Int, height: Int) throws -> String {
         let url = dir.appendingPathComponent(name)
         let format = UIGraphicsImageRendererFormat()
@@ -62,6 +82,34 @@ final class RasterRevealIOSTests: XCTestCase {
         }
         XCTAssertEqual(loader.reveal.testReadyPixelScans, before,
                        "takeReadyPixels(under:) must return immediately without scanning interests when no delivery waits")
+    }
+
+    /// A measurement: how many of the screen's frames after its batch applied
+    /// a cold picture's pixels land, with no frame waiting for its decode.
+    func testAColdPictureABatchShowsLandsInALaterFrame() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "hosted test app required") }
+        ExactImages.install()
+        let session = ExactApp.shared.makeSession(label: "picture-lateness")
+        let presenter = session.presenter
+        let window = show(presenter, in: scene)
+        let frames = Frames(window.screen) { presenter.views[40]?.imageContentLayer?.contents != nil }
+        defer { frames.stop(); session.destroy(); window.isHidden = true }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lateness-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let appPath = try makeAppPNG(in: dir, name: "cold-\(UUID().uuidString).png", width: 64, height: 64)
+
+        // Load ImageIO first, so the measure is the picture's decode and not a fresh process's first use of the framework
+        let warm = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { _ in }
+        if let source = CGImageSourceCreateWithData(warm as CFData, nil) { _ = CGImageSourceCreateImageAtIndex(source, 0, nil) }
+        let applied = (frames: frames.count, at: CACurrentMediaTime())
+        session.applyNow(mountBatch(id: 40, source: appPath, size: 48))
+        let view = try XCTUnwrap(presenter.views[40])
+        XCTAssertNil(view.imageContentLayer?.contents, "the batch's own frame does not wait for the decode")
+        waitFor("the pixels land") { frames.shown != nil }
+        let shown = try XCTUnwrap(frames.shown)
+        print("picture lateness: pixels in frame \(shown.frame - applied.frames), \(String(format: "%.1f", (shown.at - applied.at) * 1000)) ms after the batch applied")
     }
 }
 #endif
