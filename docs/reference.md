@@ -644,7 +644,9 @@ host. All three take the same command line (LLP 1101.003; `--help` lists it):
 
 - The words are the launch location: a `/…` word is the location itself,
   any other word one path segment, and `--name value` the query parameter
-  `name=value` (`todo /active`, `harness --prompt "why?"`).
+  `name=value` (`todo /active`, `harness --prompt "why?"`). A `--name`
+  written last, or before a host flag (`--json`, `--print`, `-h` …) or `--`,
+  is `name=`; `--name=--json` passes `--json` as the value.
 - With `--print`, `--json`, or a pipe on stdin or stdout, the entry runs
   once: it lays out at `--columns` (else the terminal's width, `$COLUMNS`,
   80), runs until no request is pending, no `after` timer is armed and no
@@ -3543,6 +3545,9 @@ signal ended it. It reports a launch failure and a signal, and for a fatal signa
 names the crash reports it finds.
 A development iOS `--run` reuses the existing simulator build when nothing changed since
 that build, or only the Contract or TypeScript did; `--rebuild` forces a full native build.
+With a Rust data crate (`rust.data`) it also checks that the Contract still generates the
+Rust the build compiled (`shapes.rs`, `modules.rs`): a shape or data-source signature edit
+rebuilds.
 `--pick` chooses a simulator on a TTY, and `--logs` streams the simulator app's logs until
 Ctrl-C. `--logs` needs a simulator `--run`, and `--pick` takes neither `--device` nor `--json`.
 
