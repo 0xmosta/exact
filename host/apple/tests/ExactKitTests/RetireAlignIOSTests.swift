@@ -7,7 +7,7 @@ import XCTest
 
 /// Deterministic verification for #3285:
 /// 1. Subtree-once detachment on UIKit `op.destroy` (cutting per-descendant `removeFromSuperview()`).
-/// 2. Display-link-aligned landing for late-arriving async fills during active scroll/fling.
+/// 2. Landing at the next frame's start for late-arriving async fills while UIKit scrolls.
 final class RetireAlignIOSTests: XCTestCase {
     private var windows: [UIWindow] = []
 
@@ -19,10 +19,12 @@ final class RetireAlignIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeSession(label: String, size: CGSize = CGSize(width: 390, height: 844)) -> (ExactSession, UIWindow) {
+    /// A session whose viewport is in a window of `scene`, whose UI updates UIKit runs, or in a window of no scene
+    private func makeSession(label: String, size: CGSize = CGSize(width: 390, height: 844), in scene: UIWindowScene? = nil) -> (ExactSession, UIWindow) {
         let session = ExactApp.shared.makeSession(label: label)
         let p = session.presenter
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow()
+        window.frame = CGRect(origin: .zero, size: size)
         p.viewport.frame = window.bounds
         window.addSubview(p.viewport)
         window.makeKeyAndVisible()
@@ -266,8 +268,8 @@ final class RetireAlignIOSTests: XCTestCase {
     }
 
     /// Sets up a covered virtualized list fixture on `session` ready for fill-alignment tests.
-    private func makeCoveredListSession(label: String) -> (ExactSession, UIWindow) {
-        let (session, window) = makeSession(label: label, size: CGSize(width: 390, height: 600))
+    private func makeCoveredListSession(label: String, in scene: UIWindowScene? = nil) -> (ExactSession, UIWindow) {
+        let (session, window) = makeSession(label: label, size: CGSize(width: 390, height: 600), in: scene)
         let p = session.presenter
         p.apply(wireBatch([
             ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
@@ -315,8 +317,59 @@ final class RetireAlignIOSTests: XCTestCase {
         ])
     }
 
-    /// A late-arriving async fill (> frameDuration/3 past scroll callback) during
-    /// active scrolling defers to a one-shot display-link tick and lands at next frame start.
+    /// A late-arriving async fill (> frameDuration/3 past the scroll callback) while UIKit scrolls waits for UIKit's
+    /// next UI update of the viewport and lands in it, before the update is over. It asks nothing of the app's
+    /// clock, whose display link would run through the scroll (iOS and tvOS 18).
+    func testLateFillWhileUIKitScrollsLandsInItsNextUpdateAndAsksNoDisplayLink() throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateLink needs iOS 18") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit runs UI updates for a scene's windows") }
+        let prevAsync = ExactSession.asyncFills
+        ExactSession.asyncFills = true
+        defer { ExactSession.asyncFills = prevAsync }
+
+        let (session, _) = makeCoveredListSession(label: "align-update", in: scene)
+        defer { session.destroy() }
+        let p = session.presenter, aligner = session.published.aligner
+        var now: TimeInterval = 100.0
+        p.scrollPump.clock = { now }
+        aligner.scrollingOverrideForTests = true
+        aligner.frameDurationOverrideForTests = 1.0 / 120.0
+        p.scrollPump.scrolled(p.views[1])
+        now = 100.0045
+
+        var landedIds: [UInt32] = [], landedInAnUpdate: Bool?
+        session.onLandForTests = { kind, _ in
+            guard case .fill(let view) = kind else { return }
+            landedIds.append(view)
+            landedInAnUpdate = UIUpdateInfo.current(for: p.viewport) != nil
+        }
+        session.publishFillForTests(1, makeRowBatch(id: 500), lease: session.runtime.completionLease)
+        // The main queue's next block, after the one that parks the fill
+        var askedTheAppClock: Bool?
+        DispatchQueue.main.async { askedTheAppClock = aligner.asksAppClockForTests }
+        waitForMainQueue("the late fill parks")
+        XCTAssertEqual(aligner.deferredCountForTests, 1, "the late fill parks")
+        XCTAssertEqual(askedTheAppClock, false, "the parked fill asks for no display link")
+
+        // Nothing scrolls here, so the test asks UIKit for the update a scroll would bring
+        var landedBeforeEvents: Bool?
+        let updates = UIUpdateLink(view: p.viewport)
+        updates.addAction(to: .afterEventDispatch) { _, _ in landedBeforeEvents = landedBeforeEvents ?? !landedIds.isEmpty }
+        updates.requiresContinuousUpdates = true
+        updates.isEnabled = true
+        defer { updates.isEnabled = false }
+        waitFor("UIKit's next update of the viewport lands the fill") { landedBeforeEvents != nil }
+        XCTAssertEqual(landedIds, [1])
+        XCTAssertEqual(landedInAnUpdate, true, "the fill lands in one of UIKit's updates")
+        XCTAssertEqual(landedBeforeEvents, true, "before the update dispatches its events")
+        XCTAssertEqual(aligner.alignedLandCountForTests, 1)
+        XCTAssertEqual(aligner.immediateLandCountForTests, 0)
+        XCTAssertFalse(aligner.isArmedForTests, "the landing ends the wait")
+        XCTAssertNotNil(p.views[500], "the fill's row is mounted")
+    }
+
+    /// The schedule of iOS and tvOS 17, which have no update link: the late fill waits for the app clock's next
+    /// tick and lands first in it.
     func testLateFillDuringActiveScrollDefersToNextDisplayLinkTick() throws {
         let prevAsync = ExactSession.asyncFills
         ExactSession.asyncFills = true
@@ -327,6 +380,7 @@ final class RetireAlignIOSTests: XCTestCase {
         let p = session.presenter
         var now: TimeInterval = 100.0
         p.scrollPump.clock = { now }
+        session.published.aligner.usesAppClock = true
         session.published.aligner.scrollingOverrideForTests = true
         session.published.aligner.frameDurationOverrideForTests = 1.0 / 120.0 // 8.333 ms
 
@@ -533,11 +587,11 @@ final class RetireAlignIOSTests: XCTestCase {
             XCTAssertNotNil(session.presenter.views[604])
         }
 
-        // D. `destroy()` disarms FrameClock token cleanly with zero leaks.
+        // D. `destroy()` ends the parked fill's wait.
         do {
             let (session, _) = parkLateFill(label: "flush-destroy", rowId: 605)
             session.destroy()
-            XCTAssertFalse(session.published.aligner.isArmedForTests, "destroy disarms one-shot FrameClock user")
+            XCTAssertFalse(session.published.aligner.isArmedForTests, "destroy ends the wait")
         }
     }
 }

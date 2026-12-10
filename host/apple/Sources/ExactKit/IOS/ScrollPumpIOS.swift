@@ -408,7 +408,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
             guard owed || updateLink != nil else { return }
             let link = link(on: p.viewport)
             if link.isEnabled != owed { link.isEnabled = owed }
-            let requests = owed && !anyScroller(\.scrollsInUpdates)
+            let requests = owed && !scrollsInUpdates
             if link.requiresContinuousUpdates != requests { link.requiresContinuousUpdates = requests }
             let range = requests ? FrameClock.full(on: p.viewport.window?.screen) : .default
             if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }
@@ -440,11 +440,12 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         syncScreenRefreshInterval()
         presenter?.leaves?.dragBegan()
     }
-    /// Scroll timing in `clock()` units for display-link fill landing alignment.
+    /// Scroll timing in `clock()` units for a late fill's landing (`FillLandingAligner`)
     var lastScrollTime: TimeInterval { lastScroll }
     var currentTime: TimeInterval { clock() }
     var currentFrameDuration: TimeInterval { max(1.0 / 240.0, min(1.0 / 30.0, refreshInterval)) }
-    var isUserScrolling: Bool { scrollerMoves }
+    /// UIKit scrolls one of the scrollers in its UI updates, one every frame (`UIScrollView.scrollsInUpdates`)
+    var scrollsInUpdates: Bool { anyScroller(\.scrollsInUpdates) }
     package var isScrollingMotion: Bool { anyScroller(\.isScrollingMotion) }
     private var scrollerMoves: Bool { anyScroller(\.scrollsItself) }
     /// Whether `test` holds for a scroller a finger dragged or one of the presenter's, in a window: one that left
