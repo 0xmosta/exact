@@ -711,8 +711,9 @@ impl<'a> Cx<'a> {
         // Each callee, by name as written and declaration: its calls, the
         // statements their copies hold, the size of each when all are one,
         // and where the first is written.
-        let mut parts: BTreeMap<(&str, Option<Span>), (u128, u128, Option<u128>, Span)> =
-            BTreeMap::new();
+        type CalleeKey<'a> = (&'a str, Option<Span>);
+        type CalleeStats = (u128, u128, Option<u128>, Span);
+        let mut parts: BTreeMap<CalleeKey<'_>, CalleeStats> = BTreeMap::new();
         for (name, size, span) in &calls {
             let at = self.callee(name).map(|a| a.span);
             let part = parts

@@ -909,12 +909,8 @@ pub(super) fn cross_axis_x_eligible(
     // Reject if the trailing side's settled inset exceeds its reach (`e = 3` is already checked by
     // `diff_lead` in `axis_allows_cross_pass`), which would clip content laid out wider than the port.
     let edges = space.edges(arena, slot);
-    if settled_container_inset(terms, band, edges, 1).max(terms.keyboard[1])
-        > terms.reach[1] + tolerance
-    {
-        return false;
-    }
-    true
+    settled_container_inset(terms, band, edges, 1).max(terms.keyboard[1])
+        <= terms.reach[1] + tolerance
 }
 
 /// Settled container inset on edge `e` (top/right/bottom/left): explicit reservation or carried

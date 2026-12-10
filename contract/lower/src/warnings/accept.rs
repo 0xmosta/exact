@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 const HEAD: &str = "exact-accept";
 const ID: &str = "lower-accept-unused";
 
+type AcceptComment = (u32, Vec<(u32, String)>);
+
 /// The accept comments of the texts being compiled, and the warnings that
 /// reached the lines they apply to.
 #[derive(Default)]
 pub(super) struct Accepts {
     /// By (source, line below): the comment's words after `exact-accept`,
     /// each with its column, and the column of `exact-accept`.
-    comments: BTreeMap<(u32, u32), (u32, Vec<(u32, String)>)>,
+    comments: BTreeMap<(u32, u32), AcceptComment>,
     /// By (source, line below): the line of the `component` the comment is in.
     within: BTreeMap<(u32, u32), u32>,
     /// By (source, line below): why a comment there can accept nothing.

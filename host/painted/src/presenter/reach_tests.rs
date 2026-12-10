@@ -732,7 +732,7 @@ fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
   action deactivate
     active = false
   view
-    box testId="root" width="100%" height="100%" padding-top=50 background-color="#ffffff"
+    box testId="root" width="100%" height=750 margin-top=50 background-color="#ffffff" -exact-safe-area-reach="none"
       box testId="banner" width="100%" height=60 background-color="#ff0000" -exact-safe-area-reach=(active ? "top" : "none")
       scroll testId="port" width=300 height=200 overflow=(active ? "scroll" : "visible") -exact-scroll-content-inset="0 0 40 0"
         box width=300 height=500 background-color="#00ff00"
@@ -791,7 +791,7 @@ fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
 fn sync_reach_prunes_dead_nodes_and_bumps_generation_with_surviving_boxes() {
     let source = r##"component App
   view
-    box testId="root" width="100%" height="100%" padding-top=50 background-color="#ffffff"
+    box testId="root" width="100%" height=750 margin-top=50 background-color="#ffffff" -exact-safe-area-reach="none"
       row width="100%" height=60
         box testId="keep" width=100 height=60 background-color="#ff0000" -exact-safe-area-reach="top"
         box testId="gone" width=100 height=60 background-color="#0000ff" -exact-safe-area-reach="top"

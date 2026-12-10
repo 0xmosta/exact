@@ -1055,7 +1055,7 @@ fn scroll_metrics_tracks_presented_translation_and_safe_area_claims() {
   action read
     claimed = match scrollMetrics("claimed") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
   view
-    box width="100%" height="100%" padding-top=20
+    box width="100%" margin-top=20
       scroll id="claimed" width=200 height=100 -exact-safe-area-reach="top" -exact-scroll-content-inset="40 0 0 0" scroll=onClaimed
         box width=200 height=500
       button "Read" testId="read" press=read
