@@ -165,13 +165,10 @@ final class ContextPositionIOSTests: XCTestCase {
             ["op": "frame", "id": 10001, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
             ["op": "frame", "id": 10002, "x": 40.0, "y": 60.0, "w": 120.0, "h": 50.0],
         ]))
-        var bare = 0
         var delivered: [(UInt32, UInt32, String)] = []
-        p.onContextmenu = { _ in bare += 1 }
         p.onClipboard = { id, kind, line in delivered.append((id, kind, line)) }
         let reply = Agent(session: session).tap(["id": 10002, "contextmenu": true])
         XCTAssertNil(reply["error"], "\(reply)")
-        XCTAssertEqual(bare, 0, "must deliver through PointerSample, not bare 0,0 contextmenu")
         XCTAssertEqual(delivered.count, 1)
         XCTAssertEqual(delivered.first?.0, 10002)
         XCTAssertEqual(delivered.first?.1, 10)

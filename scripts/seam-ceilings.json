@@ -1080,8 +1080,8 @@
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: guard let root = presenter.root.subviews.first as? NodeView,",
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: guard let root = presenter.root.subviews.first as? NodeView,",
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: let root = container ?? presenter.root.subviews.first as? NodeView",
-        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }]",
-        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }",
+        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView)?.id }]",
+        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView)?.id }",
         "host/apple/Sources/ExactNavigation/IOS/NavigationPopGestureIOS.swift: current = presenter.authoredParent(of: cur) ?? cur.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: at = view.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: at = view.superview",
@@ -1111,7 +1111,7 @@
       ]
     },
     "synchronousBridgeReturns": {
-      "ceiling": 128,
+      "ceiling": 127,
       "sites": [
         "host/apple/Sources/ExactCore/Bridge.swift: func activities ( _ json : String ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func advance ( now : Double , untilRequest : Bool = false ) -> Batch",
@@ -1133,7 +1133,6 @@
         "host/apple/Sources/ExactCore/Bridge.swift: func command ( _ request : [ String : Any ] ) -> [ String : Any ]",
         "host/apple/Sources/ExactCore/Bridge.swift: func commitPlan ( ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func commitTogether ( _ runtimes : [ Runtime ] , commit : ( ) -> Bool ) -> ( batches : [ Batch ] ? , pending : Bool , requests : Bool )",
-        "host/apple/Sources/ExactCore/Bridge.swift: func contextmenu ( _ view : UInt32 , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func dataReady ( ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func dblclick ( _ view : UInt32 , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func deliverySync ( ) -> Batch",
@@ -1486,8 +1485,8 @@
         "host/apple/src/abi/exports.rs: exact_resize",
         "host/apple/src/abi/exports.rs: exact_role_keys",
         "host/apple/src/abi/exports.rs: exact_route_bar",
-        "host/apple/src/abi/exports.rs: exact_route_matches",
         "host/apple/src/abi/exports.rs: exact_route_facts",
+        "host/apple/src/abi/exports.rs: exact_route_matches",
         "host/apple/src/abi/exports.rs: exact_route_part",
         "host/apple/src/abi/exports.rs: exact_row_reuse",
         "host/apple/src/abi/exports.rs: exact_scheme",

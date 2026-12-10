@@ -892,12 +892,9 @@ final class PresenceIOSTests: XCTestCase {
         ], segments: [segmented(30, [31, 32])]))
         let control = try XCTUnwrap(p.segments.control(of: 30))
         control.layoutIfNeeded()
-        var bare = 0
         var delivered: [(UInt32, UInt32, String)] = []
-        p.onContextmenu = { _ in bare += 1 }
         p.onClipboard = { id, kind, line in delivered.append((id, kind, line)) }
         p.segmentHost.deliverLongPress(at: CGPoint(x: 120, y: 16), in: control)
-        XCTAssertEqual(bare, 0, "must deliver with PointerSample rather than bare 0,0 contextmenu")
         XCTAssertEqual(delivered.count, 1)
         XCTAssertEqual(delivered.first?.0, 32)
         XCTAssertEqual(delivered.first?.1, 10)

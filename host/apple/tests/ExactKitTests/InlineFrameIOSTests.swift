@@ -47,7 +47,7 @@ final class InlineFrameIOSTests: XCTestCase {
         window.layoutIfNeeded()
         let agent = Agent(session: session), id = NSNumber(value: 3)
         var contexts: [UInt32] = [], presses: [UInt32] = []
-        p.onContextmenu = { contexts.append($0) }
+        p.onClipboard = { id, kind, _ in if kind == 10 { contexts.append(id) } }
         p.onPress = { presses.append($0) }
         let reply = agent.tap(["id": id, "contextmenu": true])
         XCTAssertNil(reply["error"], "\(reply)")

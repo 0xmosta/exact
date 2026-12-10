@@ -102,7 +102,6 @@ enum ResetGate {
         "timerWaits(kinds:cutoff:mode:)": "a timer admission check answered `held` leaves nothing pending (TimerAdmissions); the next frame or update checks again, against the new runtime's waits",
         "timerWaitsAsync(kinds:cutoff:done:)": "an admission check sent to the owner, as `timerWaits`'s: nothing left pending, the next check admits",
         // Events on the old tree's views: as the gestures and inputs above.
-        "contextmenu(_:now:)": "a context menu asked of the old tree",
         "dblclick(_:now:)": "a double click on the old tree",
         "swipe(_:_:now:)": "a swipe on the old tree",
         "historySwipe(_:phase:direction:amount:client:now:)": "a history swipe's progress told to the old tree's root",

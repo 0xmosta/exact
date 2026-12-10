@@ -158,7 +158,7 @@ final class GlassGroupIOSTests: XCTestCase {
             ("submit", { p.onSubmit?(try on("submit")) }),
             ("paste", { p.onClipboard?(try on("paste"), 34, "Ada") }),
             ("key", { p.onKey?(try on("key"), KeyPress("a", code: "KeyA")) }),
-            ("contextmenu", { p.onContextmenu?(try on("contextmenu")) }),
+            ("contextmenu", { p.onClipboard?(try on("contextmenu"), 10, sample.line) }),
             ("swiperight", { p.onSwiperight?(try on("swiperight")) }),
             ("refresh", { p.onRefresh?(try on("refresh")) }),
             ("dblclick", { p.onDblclick?(try on("dblclick")) }),

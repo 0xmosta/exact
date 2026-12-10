@@ -808,7 +808,6 @@ public final class ExactSession {
         presenter.onFocusEvent = { [unowned self] id, kind, target, related, within in
             apply(runtime.focusEvent(id, entering: kind == "focusin", target: target, related: related, within: within, now: now()))
         }
-        presenter.onContextmenu = { [unowned self] id in applyInput(runtime.contextmenu(id, now: now()), at: id) }
         presenter.onSwiperight = { [unowned self] id in applyInput(runtime.swipe(id, .right, now: now()), at: id) }
         presenter.onRefresh = { [unowned self] id in applyInput(runtime.refresh(id, now: now()), at: id) }
         presenter.onPan = { [unowned self] id, dx, dy in applyInput(runtime.pan(id, dx: dx, dy: dy, now: now()), at: id) }

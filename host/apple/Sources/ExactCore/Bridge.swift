@@ -663,7 +663,6 @@ package final class Runtime {
         let payload = "\(target.utf8.count):\(target)" + (related.map { "\(within ? 2 : 1)\($0)" } ?? "0")
         return on { read(exact_dispatch(rt, view, (entering ? 46 : 47) | actMark, write(payload), now)) }
     }
-    package func contextmenu(_ view: UInt32, now: Double) -> Batch { on { read(exact_dispatch(rt, view, 10 | actMark, 0, now)) } }
     /// DOM's `beforeunload` (36) at a node that hears it (studio diary R17).
     package func beforeunload(_ view: UInt32, now: Double) -> Batch { on { read(exact_dispatch(rt, view, 36 | actMark, 0, now)) } }
 
