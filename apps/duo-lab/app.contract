@@ -1,4 +1,4 @@
-use ArrangementScreen, PaneViewport, Head, foldSpring, foldPaddingX, foldPaddingY from "./arrangement.contract"
+use ArrangementScreen, DuoPage, PaneSeparatorFade, PaneViewport, Head, paneSeparatorColor, foldSpring, foldPaddingX, foldPaddingY from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 use SafeAreaRoute from "./safe-areas/screens.contract"
 
@@ -151,9 +151,6 @@ fn lineOffsetY(v: PaneViewport): string = match v.segments.at(0) { case some(a) 
 // The posture in words, as a person holds the device
 fn postureSaid(v: Viewport): string = v.devicePosture == "folded" ? (v.horizontalViewportSegments == 2 ? "Folded like a book: two segments side by side" : v.verticalViewportSegments == 2 ? "Folded like a laptop: one segment above the other" : "Folded") : "Flat: one segment"
 
-shape DuoPage
-  platform: string
-
 component DuoLab
   resource page = exactPage() as shape DuoPage
   resource paneSupport = arrangementSupport() as shape ArrangementSupport
@@ -201,7 +198,7 @@ component DuoLab
   derive seamClear = twoAcross ? seamClearX(paneViewport) : twoDown ? seamClearY(paneViewport) : "0px"
   derive lineLeft = across ? (twoAcross ? lineOffsetX(paneViewport) : "-1px") : "0px"
   derive lineTop = across ? "0px" : (twoDown ? lineOffsetY(paneViewport) : "-1px")
-  derive lineColor = page.platform == "ios" ? "-exact-opaque-separator" : "-exact-separator"
+  derive lineColor = paneSeparatorColor(page.platform)
   // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
@@ -503,7 +500,7 @@ component DuoLab
                       column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=lineTop left=lineLeft right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid" : none) border-bottom=(across ? none : "-exact-hairline solid") border-right-color=lineColor border-bottom-color=lineColor testId="pane-line"
                         // Start the fade below the hairline so the shadow stays on one side
                         if page.platform == "ios" and not across
-                          column position="absolute" pointer-events="none" top=1 left=0 right=0 height=4 background-image=`linear-gradient(to bottom, ${lineColor}, transparent)` testId="pane-line-shadow"
+                          PaneSeparatorFade(color=lineColor, top=1, testId="pane-line-shadow")
                     // The sheet a claim opens, which UIKit places
                     dialog id=`fold-sheet-${entry.id}` testId="fold-sheet" width="100%" box-sizing="border-box"
                       header
