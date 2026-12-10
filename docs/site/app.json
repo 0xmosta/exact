@@ -14,12 +14,6 @@
     "web": {
       "head": [
         {
-          "link": {
-            "rel": "stylesheet",
-            "href": "/assets/scrollbar.css"
-          }
-        },
-        {
           "script": {
             "async": true,
             "src": "/assets/analytics.js"

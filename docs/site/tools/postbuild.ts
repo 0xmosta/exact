@@ -92,7 +92,8 @@ try {
     document.documentElement.dataset.sidebar = "hidden";
 } catch {}
 </script>`;
-const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(17px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{left:calc(-266px - var(--exact-safe-area-inset-left))!important;opacity:0!important;pointer-events:none!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{translate:0px 0!important;opacity:1!important;pointer-events:auto!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-frame]{left:calc(56px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,100vw))!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-layout]{padding-left:calc(clamp(20px,3vw,32px) + var(--exact-safe-area-inset-left) + 56px - clamp(0px,(${WIDE}px - 100vw)*1000,56px))!important}</style>`;
+const SCROLLBAR = `<style>${readFileSync(join(SITE, 'scrollbar.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()}</style>`;
+const PREPAINT = `${BASE}${preferences}${SCROLLBAR}<style>html{scroll-padding-top:max(17px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{left:calc(-266px - var(--exact-safe-area-inset-left))!important;opacity:0!important;pointer-events:none!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{translate:0px 0!important;opacity:1!important;pointer-events:auto!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-frame]{left:calc(56px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,100vw))!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-layout]{padding-left:calc(clamp(20px,3vw,32px) + var(--exact-safe-area-inset-left) + 56px - clamp(0px,(${WIDE}px - 100vw)*1000,56px))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {
@@ -240,6 +241,7 @@ const unhashedCachedAssets = readdirSync(DIST, { recursive: true, encoding: 'utf
   .filter(f => /\.(js|css)$/.test(f) && !f.startsWith('assets/') && !contentNamed.has(f));
 if (unhashedCachedAssets.length) throw new Error(`_headers caches every .js and .css file outside /assets/ as immutable, and routes.json does not list ${unhashedCachedAssets.join(', ')} as named by its content`);
 const CACHE_CONTENT_NAMED = '  Cache-Control: public, max-age=31536000, immutable';
+const contentNamedFonts = [...contentNamed].filter(f => f.startsWith('assets/fonts/'));
 
 writeFileSync(
   join(DIST, '_headers'),
@@ -259,8 +261,9 @@ writeFileSync(
     '/assets/*',
     '  ! Cache-Control',
     "# A font the browser must revalidate is requested again when the runtime replaces the page's sheet, and the text falls back when that answer is late.",
-    '/assets/fonts/*',
-    '  Cache-Control: public, max-age=604800',
+    '# The pages name each font by its content, so a font is cached for a year by its path alone: one rule per path, since a',
+    '# second rule matching the path would join its Cache-Control to this one.',
+    ...contentNamedFonts.flatMap(f => [`/${f}`, CACHE_CONTENT_NAMED]),
     ...(ORIGIN ? ['/.well-known/ard.json', '/.well-known/ai-catalog.json'].flatMap(path => [path, '  Content-Type: application/ai-catalog+json']) : []),
     '# A page by its path only: a pattern matching every path would retype the scripts, styles and fonts too.',
     ...pages.flatMap(p => [p.path, '  Content-Type: text/html; charset=utf-8']),
@@ -294,5 +297,5 @@ if (ORIGIN) {
   for (const file of ['ard.json', 'ai-catalog.json']) writeFileSync(join(DIST, '.well-known', file), `${JSON.stringify(catalog, null, 2)}\n`);
 }
 
-console.log(`${DIST}: head (favicon, stored choices, Markdown link, JSON-LD) on ${prepainted} pages, each page's Markdown link and JSON-LD in assets/head, _redirects (${rules.filter(rule => !rule.startsWith('#')).length} rules), _headers, ${pages.length} .md pages and 404.md, ${Object.keys(redirects).length} moved-page fallbacks, robots.txt, llms.txt, sitemap.md${ORIGIN ? ', sitemap.xml, .well-known/ard.json and .well-known/ai-catalog.json' : ''}`);
+console.log(`${DIST}: head (favicon, stored choices, scrollbar style, Markdown link, JSON-LD) on ${prepainted} pages, each page's Markdown link and JSON-LD in assets/head, _redirects (${rules.filter(rule => !rule.startsWith('#')).length} rules), _headers, ${pages.length} .md pages and 404.md, ${Object.keys(redirects).length} moved-page fallbacks, robots.txt, llms.txt, sitemap.md${ORIGIN ? ', sitemap.xml, .well-known/ard.json and .well-known/ai-catalog.json' : ''}`);
 if (!ORIGIN) console.log('  no origin: set it in constants/site.ts (or SITE_ORIGIN) for sitemap.xml, the agent catalog, canonical links and JSON-LD URLs');

@@ -101,7 +101,6 @@ shape NavItem
   href: string
   route: string
   depth: number
-  description: string
   parent: string
   children: number
 
@@ -139,9 +138,15 @@ shape Principle
   title: string
   description: string
 
+shape SuggestedPage
+  route: string
+  title: string
+  href: string
+  description: string
+
 shape NavSuggestion
   title: string
-  items: NavItem[]
+  items: SuggestedPage[]
 
 shape Nav
   tabs: NavTab[]

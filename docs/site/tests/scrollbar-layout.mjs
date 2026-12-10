@@ -168,7 +168,7 @@ export function registerScrollbarLayoutTests({ visit }) {
     try {
       for (const width of [840, 1280]) {
         const context = await chrome.newContext({ viewport: { width, height: 900 } });
-        await context.route('**/assets/scrollbar.css', async route => {
+        await context.route('**/reference/contract-grammar/built-in-tags', async route => {
           const response = await route.fetch();
           await route.fulfill({ response, body: (await response.text()).replaceAll('::-webkit-scrollbar', '.unstyled::-webkit-scrollbar') });
         });

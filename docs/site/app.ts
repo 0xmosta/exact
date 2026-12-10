@@ -1,7 +1,6 @@
 import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { pages } from './content/index.ts';
 import nav from './content/nav.ts';
-import moved from './content/redirects.ts';
 import { search } from './constants/search.ts';
 import type { markdownHeadings } from './tools/markdown-headings.ts';
 
@@ -151,6 +150,8 @@ const missing: Page = {
 
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
 
+const movedPages = async () => (await import('./content/redirects.ts')).default;
+
 const cleaned = (url: string) => {
   const path = url.split(/[?#]/)[0].replace(/^\/+/, '/').replace(/\/index\.html$/, '/').replace(/\.(html|md)$/, '');
   return path.length > 1 ? path.replace(/\/+$/, '') : path;
@@ -160,8 +161,9 @@ const cleaned = (url: string) => {
 // or .md, no trailing slash. A listed old path gives its page; a page's own path (reached with a trailing slash
 // or an extension) gives itself. Else the pages sharing the most words with the URL are suggested, as
 // expo/docs' worker/url-recovery.ts suggests them.
-function resolve(url: string): Result<'resolveMoved'> {
+async function resolve(url: string): Promise<Result<'resolveMoved'>> {
   if (!url) return { to: '', go: '', suggestions: [] };
+  const moved = await movedPages();
   const clean = cleaned(url);
   const go = (to: string) => ({ to, go: `${to}?from=${encodeURIComponent(clean)}`, suggestions: [] });
   if (moved.redirects[clean]) return go(moved.redirects[clean]);
@@ -193,7 +195,8 @@ async function textAt(url: string, cache?: RequestCache) {
   return await response.text();
 }
 
-function pageAt(given: string) {
+async function pageAt(given: string) {
+  const moved = await movedPages();
   const here = new URL(import.meta.url);
   const url = (given.startsWith('/') || /^https?:\/\//i.test(given)) && URL.canParse(given, here) ? new URL(given, here) : null;
   if (!url || ![here.origin, moved.origin].includes(url.origin)) throw new Error('path must start with "/", or be a URL of these docs.');
@@ -275,7 +278,7 @@ async function searchResults(query: string, limit: number) {
 const tools: Record<string, (path: string, text: string, count: number) => Promise<string>> = {
   search_docs: async (_path, query, limit) => JSON.stringify(await searchResults(query, limit)),
   get_page_markdown: async (given, section) => {
-    const { path, route } = pageAt(given);
+    const { path, route } = await pageAt(given);
     if (!section) return markdownAt(route);
     for (const cache of ['default', 'reload'] as const) {
       const { headings, digest } = await pageInfoAt(route, cache);
@@ -287,7 +290,7 @@ const tools: Record<string, (path: string, text: string, count: number) => Promi
     throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
   },
   get_page_info: async given => {
-    const { route } = pageAt(given);
+    const { route } = await pageAt(given);
     const { path, title, description, modificationDate, headings } = await pageInfoAt(route);
     return JSON.stringify({ path, title, description, modificationDate, headings: headings.map(({ level, text }) => ({ level, text })) });
   },
@@ -306,7 +309,7 @@ const sources: Sources = {
   resolveMoved: async ([url]): Promise<Result<'resolveMoved'>> => resolve(url),
   resolveToolPage: async ([given]): Promise<Result<'resolveToolPage'>> => {
     try {
-      return { url: pageAt(given).location, error: '' };
+      return { url: (await pageAt(given)).location, error: '' };
     } catch (error) {
       return { url: '', error: error instanceof Error ? error.message : String(error) };
     }

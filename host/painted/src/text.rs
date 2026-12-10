@@ -1288,7 +1288,7 @@ mod tests {
                 )),
                 Path::new(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../docs/site/assets/fonts/JetBrainsMono-Regular.ttf"
+                    "/tests/fonts/JetBrainsMono-Regular.ttf"
                 )),
             ],
             "DejaVu Sans",

@@ -234,7 +234,8 @@ writes each page's Markdown link and JSON-LD to `assets/head/<path>.json` (`asse
 the home page), and `assets/page-head.js`, which `host.web.head` loads, puts that file's tags in the
 head once the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs`
 compares every head tag but the style sheets, after a link and after Back, with a direct load of the
-page.
+page. Postbuild also writes `scrollbar.css` into every page's head as a `<style>`, so no style sheet
+request holds back the first paint.
 
 ## Markdown parity
 

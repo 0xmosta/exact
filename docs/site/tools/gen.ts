@@ -471,11 +471,11 @@ const groups = sections.filter(section => section.pages.some(p => !p.hidden && !
   id: `${g}`,
   title: section.title,
   tab: section.tab,
-  card: { id: `${g}`, title: section.card?.title ?? '', href: section.card ? firstPage(section)!.path : '', route: firstPage(section)!.route, depth: 0, description: section.card?.description ?? '', parent: '', children: 0 },
+  card: { id: `${g}`, title: section.card?.title ?? '', href: section.card ? firstPage(section)!.path : '', route: firstPage(section)!.route, depth: 0, parent: '', children: 0 },
   items: section.pages.filter(p => !p.hidden && !p.landing).flatMap(p => {
     const doc = bySource.get(p.source)!;
     const own = pages.filter(x => x.source === p.source);
-    return own.map(x => ({ id: x.route, title: x.route === p.route ? doc.title : x.title, href: x.path, route: x.route, depth: x.route === p.route ? 0 : 1, description: x.description, parent: x.route === p.route ? '' : p.route, children: x.route === p.route ? own.length - 1 : 0 }));
+    return own.map(x => ({ id: x.route, title: x.route === p.route ? doc.title : x.title, href: x.path, route: x.route, depth: x.route === p.route ? 0 : 1, parent: x.route === p.route ? '' : p.route, children: x.route === p.route ? own.length - 1 : 0 }));
   }),
 }));
 const sidebar = tabs.map(tab => groups.filter(group => group.tab === tab.id).flatMap(group => group.items));
@@ -576,7 +576,7 @@ const nav = {
     items: routes.map(route => {
       const item = groups.flatMap(group => group.items).find(each => each.route === route);
       if (!item) throw new Error(`searchSuggestions in constants/navigation.ts names ${route}, which no sidebar item has`);
-      return item;
+      return { route, title: item.title, href: item.href, description: pages.find(p => p.route === route)!.description };
     }),
   })),
 };

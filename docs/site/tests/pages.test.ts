@@ -263,9 +263,22 @@ test('Markdown, the worker and the files it does not see', async () => {
   expect([install.status, install.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
 });
 
-test("a font file has a cache lifetime, so the browser does not request it again when the runtime replaces the page's sheet", async () => {
-  const font = await fetch(`${origin}/assets/fonts/Inter-Regular.ttf`, { method: 'HEAD' });
-  expect([font.status, font.headers.get('Cache-Control')]).toEqual([200, 'public, max-age=604800']);
+test("a font named by its content is cached for a year, so the browser does not request it again when the runtime replaces the page's sheet", async () => {
+  const files: string[] = Object.values((await Bun.file(resolve(site, 'dist.pages/routes.json')).json()).files);
+  const fonts = files.filter(f => f.startsWith('assets/fonts/'));
+  expect(fonts.length).toBeGreaterThan(0);
+  for (const path of fonts) {
+    const font = await fetch(`${origin}/${path}`, { method: 'HEAD' });
+    expect([path, font.status, font.headers.get('Content-Type'), font.headers.get('Cache-Control')]).toEqual([path, 200, 'font/woff2', 'public, max-age=31536000, immutable']);
+  }
+  const unnamed = await fetch(`${origin}/assets/fonts/Inter-Regular.woff2`, { method: 'HEAD' });
+  expect([unnamed.status, unnamed.headers.get('Cache-Control')]).toEqual([200, null]);
+});
+
+test('a page links no style sheet, which would block its first paint, and carries the scrollbar style in its head', async () => {
+  const html = await (await fetch(`${origin}/docs/start`)).text();
+  expect(html).not.toContain('rel="stylesheet"');
+  expect(html).toContain('<style>:root { scrollbar-gutter: stable; }');
 });
 
 test("a root script and style sheet, named by their content, are cached for a year, and files under /assets/ get the host's default", async () => {
@@ -275,7 +288,6 @@ test("a root script and style sheet, named by their content, are cached for a ye
   expect(await cacheControlOf(files.find(f => f.endsWith('.js'))!)).toBe(immutable);
   expect(await cacheControlOf(files.find(f => f.endsWith('.css'))!)).toBe(immutable);
   expect(await cacheControlOf('assets/analytics.js')).toBeNull();
-  expect(await cacheControlOf('assets/scrollbar.css')).toBeNull();
 });
 
 test('prose mentioning exactStream does not bundle ts-stream or iframe CSS into the docs build', async () => {
