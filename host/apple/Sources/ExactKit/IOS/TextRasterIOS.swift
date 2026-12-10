@@ -1221,7 +1221,7 @@ extension Presenter {
         var result = node.bounds
         var ancestor: UIView? = node
         while let view = ancestor {
-            if view.isHidden || view.layer.opacity == 0 { return .zero }
+            if view.isHidden || view.alpha == 0 { return .zero }
             if view !== node && view.clipsTextRaster {
                 result = result.intersection(node.convert(view.bounds, from: view).insetBy(dx: -reach, dy: -reach))
             }

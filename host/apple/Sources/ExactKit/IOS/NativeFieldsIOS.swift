@@ -463,7 +463,7 @@ extension Presenter {
         // columns) and a field's words are laid out in the box again.
         if v.isParagraph {
             v.textRasterGeometryChanged()
-            if applying, !v.held, v.textRasterKey == nil { changedText.insert(v.id) }
+            if applying, v.textRasterKey == nil { changedText.insert(v.id) }
         }
         touched(v.id, textChanged: !v.isParagraph || !v.canRasterText)
         controls.faceChanged(v.id)

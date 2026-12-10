@@ -1,8 +1,37 @@
-// Subtree-once detachment for UIKit `op.destroy` batches (#3285): records
-// released views during the op loop and calls `removeFromSuperview()` once
-// per leaving subtree root instead of once per destroyed descendant.
+// A node's `destroy` op on UIKit, and the subtree-once detachment of the
+// views it releases (#3285): the op loop records them and calls
+// `removeFromSuperview()` once per leaving subtree root instead of once per
+// destroyed descendant.
 #if os(iOS) || os(tvOS)
 import UIKit
+import ExactCore
+
+extension Presenter {
+    func destroyOne(_ id: UInt32, contextReferencesChanged: inout Bool, deferredDetaches: inout DeferredDetaches) {
+        #if os(iOS)
+        if let src = views[id] ?? leaving[id]?.view, src.props["contextPopover"] != nil || src.hasInlineContextPopover { contextReferencesChanged = true }
+        #endif
+        owners.applied(BatchOp(op: .destroy, nodeID: id))
+        chrome.unplace(id)
+        if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
+        listRowDependencies?.forget(id)
+        views[id]?.holdGone()
+        elements.destroyed(id)
+        stickies.forget(id); fixedOverlay.forget(id, owner: views[id] ?? leaving[id]?.view, members: leaving[id]?.members ?? [])
+        tableGrid.forget(id)
+        flightHost.forget(id)
+        if flats.isFlat(id) { flats.destroy(id); return }
+        if endExit(id) { return }
+        if let view = views[id] { glassGroups.depart(view) }
+        // A collection's retired row parks for the next of its shape.
+        if let view = views[id], pool.retire(view) { return }
+        let retained = views[id].map { modals.retainsRemovedView($0) || navigation.retainsRemovedView($0) } == true
+        // Out of the map before out of the window: the editing-ended
+        // notification removal fires finds no view to send for.
+        guard let gone = release(id, { $0.forget() }) else { return }
+        if !retained { deferredDetaches.record(gone) }
+    }
+}
 
 struct DeferredDetaches {
     private var views: [NodeView] = []
