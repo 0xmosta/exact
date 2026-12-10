@@ -406,3 +406,54 @@ fn only_a_page_that_does_not_wait_for_interaction_names_its_webmcp_tools_before_
         assert_eq!(head.contains(WEBMCP_META), preload, "{head}");
     }
 }
+
+#[test]
+fn preloads_early_sends_webmcp_head_for_undeclared_route_offering_web_tools() {
+    use exact_plan::ActivatePolicy::{Idle, Interaction};
+    let src = "routes nav\n  home \"/\" render=build\n  quiet \"/quiet\" render=build activate=interaction\ncomponent App\n  state n = 0\n  action ping\n    n = n + 1\n  tool ping writes \"Ping.\" = ping\n  view\n    text \"Hello\"\n";
+    let plain = contract::compile(src).unwrap();
+    assert!(!preloads_early(&plain, "/"));
+    assert!(!preloads_early(&plain, "/quiet"));
+
+    let mut with_tool = plain.clone();
+    with_tool.set_tool_face(0, r#"{"doors":["web"]}"#);
+    assert!(preloads_early(&with_tool, "/"));
+    assert!(!preloads_early(&with_tool, "/quiet"));
+
+    // Offering web tools must still infer `Idle` (not `Inferred`/eager) on the undeclared route.
+    let (policy, wake) = crate::activation(
+        &with_tool,
+        "/",
+        &Default::default(),
+        &Default::default(),
+        false,
+        &Default::default(),
+        true,
+    );
+    assert_eq!(policy, Idle);
+    assert!(wake.is_empty());
+    let (quiet_policy, _) = crate::activation(
+        &with_tool,
+        "/quiet",
+        &Default::default(),
+        &Default::default(),
+        false,
+        &Default::default(),
+        true,
+    );
+    assert_eq!(quiet_policy, Interaction);
+
+    let shell = format!("<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n{WEBMCP_META}<title>App</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{{margin:0}}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n");
+    let js = Js::of(&shell).unwrap();
+    let head = head_js(
+        &shell,
+        &js,
+        "en",
+        "ltr",
+        preloads_early(&with_tool, "/"),
+        false,
+        false,
+    );
+    assert!(head.contains(WEBMCP_META), "{head}");
+    assert!(head.contains("modulepreload"), "{head}");
+}

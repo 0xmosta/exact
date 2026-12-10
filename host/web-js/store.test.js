@@ -1,6 +1,9 @@
 // The web JS target's store, with its persistence (store.js), as a page with a data module links it. Run alone, `bun test ./host/web-js/store.test.js`: reorder.test.js mocks rt.js for its process.
 import { test, expect, mock } from "bun:test";
+import { need } from '../../scripts/coverage.mjs';
+import { chromium } from '../../scripts/agent-launch.mjs';
 import { runtimeSource } from '../web/tests/stand-ins.mjs';
+const chromeTest = need('chrome', chromium().unavailable);
 
 // The build copies navigation.js and prompt-glue.js in from host/web and writes names.js.
 const nav = await import("../web/navigation.js");
@@ -914,7 +917,7 @@ test('the web-session recipe selects cookies or native storage at run time', asy
   }
 });
 
-test('the web-session recipe uses an HttpOnly cookie through sign-in, rotation and logout', async () => {
+chromeTest('the web-session recipe uses an HttpOnly cookie through sign-in, rotation and logout', async () => {
   const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { resolve } = await import('node:path');
@@ -993,7 +996,7 @@ export const answer: Answer = async (_source, _args, store) => {
   }
 }, 120000);
 
-test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to the browser with its existing cookie', async language => {
+chromeTest.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to the browser with its existing cookie', async language => {
   const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { resolve } = await import('node:path');

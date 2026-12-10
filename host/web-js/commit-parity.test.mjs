@@ -242,3 +242,133 @@ test('web-js permission grant settles held calls before held stops effects, matc
   expect(result.held).toEqual([]);
   expect(result.log.length).toBeGreaterThan(0);
 });
+
+test('web-js declared modules refuse non-finite showTrigger/checks before route and omit unsupported set records (#3527)', async () => {
+  const result = await inChrome(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    rt.data.grants = 'device.notifications purpose.notifications\ndevice.alarms\n';
+    let boundCalls = 0;
+    const bound = {
+      notifications: async () => ({
+        implementation: () => ({
+          showNotification: async () => { boundCalls++; return null; },
+          setAppBadge: async () => { boundCalls++; return null; },
+        }),
+      }),
+    };
+    modules({
+      'notifications.showNotification': [
+        'notifications.showNotification',
+        true,
+        {
+          effect: true,
+          permission: { name: 'notifications', denied: 'NotAllowedError' },
+          list: { state: 'notifications', key: 'tag', at: 'showTrigger', launch: 'notification' },
+        },
+        'u',
+        'always',
+        { title: 's', tag: ['?', 's'], showTrigger: ['?', 'n'] },
+      ],
+      'notifications.setAppBadge': [
+        'notifications.setAppBadge',
+        true,
+        {
+          effect: true,
+          checks: [{ min: { contents: 0 }, error: 'TypeError' }],
+          set: { state: 'badge', scope: 'app', from: 'contents', absent: 'flag', zero: null },
+        },
+        'u',
+        'never',
+        { contents: ['?', 'n'] },
+      ],
+      'dock.requestAttention': [
+        'dock.requestAttention',
+        true,
+        {
+          effect: true,
+          unsupported: ['web'],
+          set: { state: 'attention', from: 'critical', absent: false },
+        },
+        'u',
+        'never',
+        { critical: ['?', 'b'] },
+      ],
+      'alarms.scheduleAlarm': [
+        'alarms.scheduleAlarm',
+        true,
+        {
+          effect: true,
+          checks: [
+            { one: ['at', 'duration'], error: 'TypeError' },
+            { after: 'at', error: 'TypeError' },
+            { min: { duration: 1000, snooze: 1000 }, error: 'TypeError' },
+            { nonEmpty: ['title'], error: 'TypeError' },
+          ],
+          list: { state: 'alarms', key: 'tag' },
+        },
+        'u',
+        'never',
+        { tag: 's', title: 's', at: ['?', 'n'], duration: ['?', 'n'], snooze: ['?', 'n'] },
+      ],
+    }, bound);
+
+    const person = rt.Origin.person();
+    const send = (extension, sendName, args) =>
+      rt.Origin.as(person, () => rt.Origin.callData({ extension, send: sendName, args }, () => true, true));
+
+    // Bound route (agent = false): non-finite showTrigger and badge contents refuse TypeError before calling implementation.
+    rt.clock.agent = false;
+    const boundBadTrigger = await Promise.all([Infinity, -Infinity, NaN].map(v => send('notifications', 'showNotification', { title: 'Later', showTrigger: v })));
+    const boundBadBadge = await Promise.all([Infinity, -Infinity, NaN].map(v => send('notifications', 'setAppBadge', { contents: v })));
+    const boundCallsAfterBad = boundCalls;
+
+    // Agent/substitute route: same TypeError refusal, nothing listed, and declared() omits web-unsupported `attention`.
+    rt.clock.agent = true;
+    globalThis.exact.extensions.prefer({ permission: { notifications: 'granted' } });
+    const subBadTrigger = await Promise.all([Infinity, -Infinity, NaN].map(v => send('notifications', 'showNotification', { title: 'Later', showTrigger: v })));
+    const subBadAlarm = await Promise.all([
+      send('alarms', 'scheduleAlarm', { tag: 'two', title: 'Both', duration: 1000, at: Infinity }),
+      send('alarms', 'scheduleAlarm', { tag: 'one', title: 'Inf', at: Infinity }),
+      send('alarms', 'scheduleAlarm', { tag: 'nan', title: 'NaN', at: NaN }),
+      send('alarms', 'scheduleAlarm', { tag: 'dur', title: 'Dur', duration: Infinity }),
+      send('alarms', 'scheduleAlarm', { tag: 'snz', title: 'Snz', duration: 1000, snooze: NaN }),
+    ]);
+    const declared = globalThis.exact.extensions.declared();
+    return { boundBadTrigger, boundBadBadge, boundCallsAfterBad, subBadTrigger, subBadAlarm, declared };
+  });
+  expect(result.boundBadTrigger).toEqual([{ error: 'TypeError' }, { error: 'TypeError' }, { error: 'TypeError' }]);
+  expect(result.boundBadBadge).toEqual([{ error: 'TypeError' }, { error: 'TypeError' }, { error: 'TypeError' }]);
+  expect(result.boundCallsAfterBad).toBe(0);
+  expect(result.subBadTrigger).toEqual([{ error: 'TypeError' }, { error: 'TypeError' }, { error: 'TypeError' }]);
+  expect(result.subBadAlarm).toEqual(Array(5).fill({ error: 'TypeError' }));
+  expect(result.declared.notifications).toEqual([]);
+  expect(result.declared.alarms).toEqual([]);
+  expect(result.declared.badge).toBeNull();
+  expect('attention' in result.declared).toBe(false);
+});
+
+test('@exact/notifications web implementation refuses non-finite showTrigger directly', async () => {
+  const { implementation } = await import('../../packages/notifications/web/index.js');
+  const savedNotification = globalThis.Notification;
+  const savedSetTimeout = globalThis.setTimeout;
+  let timers = 0;
+  let constructed = 0;
+  try {
+    globalThis.Notification = class FakeNotification {
+      static permission = 'granted';
+      constructor() { constructed++; }
+      addEventListener() {}
+    };
+    globalThis.setTimeout = (...args) => { timers++; return savedSetTimeout(...args); };
+    const impl = implementation({ changed() {}, activation() {}, emit() {}, foreground: () => true });
+    for (const bad of [Infinity, -Infinity, NaN]) {
+      expect(await impl.showNotification({ title: 'Later', showTrigger: bad })).toEqual({ error: 'TypeError' });
+    }
+    expect(timers).toBe(0);
+    expect(constructed).toBe(0);
+  } finally {
+    globalThis.Notification = savedNotification;
+    globalThis.setTimeout = savedSetTimeout;
+  }
+});

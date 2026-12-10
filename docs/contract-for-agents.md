@@ -1028,32 +1028,43 @@ component-use chain wins and covers the providing component's whole view.
 The old view wrapper `provide name = expr` is refused. Use a small wrapper
 component if a subsection needs different values.
 
-`slot` declares a receiving component's one content slot. `children` places the
-caller's nodes in its view. The fill keeps its caller's variables and providers,
-not the receiving component's provider override. Do not invent named slots or
-render-function props.
+`slot` declares a receiving component's one content slot, and `children` places
+the caller's nodes in its view. The fill keeps its caller's variables and
+providers, not the receiving component's `provide` section. A `slot` section
+may also list indented `name = expr` or bare `name` entries (read in the
+receiving component's own scope) that fill matching `inject` fields of
+components in that use's fill at any depth, without reaching the receiving
+component's own view. An action listed under `slot` is typed from the receiving
+component itself, never from a fill, so any parameter not inferred there must
+declare its type. Using a component whose `slot` lists a name already supplied
+there by a `provide` section or another component's `slot` is refused
+(`syntax-slot-name-taken`), while nesting the same component reads the nearer
+use. Do not invent named slots or render-function props.
 
 ### Compound parts and copied components
 
-When you arrange a group's parts in a slot, hold the group's state in the caller
-and pass the current value and action to each part as props. Two groups that
-inject the same selection from one `provide` share that state, so place each
-group and its parts in their own caller component for independent selection.
+To share state across parts placed inside a slot without coupling sibling uses,
+hold the state in the receiving component and list the value and action under
+`slot` so each part reads them through `inject`; each use keeps independent
+state. Alternatively, hold the state in the caller and pass the current value
+and action to each part as props.
 
 ```contract
 component App
-  state format = "bold"
-  action setFormat(v: string)
-    format = v
   view
     ToggleGroup(label="Formatting")
-      ToggleItem(value="bold", label="Bold", current=format, onSelect=setFormat)
-      ToggleItem(value="italic", label="Italic", current=format, onSelect=setFormat)
+      ToggleItem(value="bold", label="Bold")
+      ToggleItem(value="italic", label="Italic")
 
 component ToggleGroup
   props
     label: string
+  state current = "bold"
+  action select(v: string)
+    current = v
   slot
+    groupValue = current
+    groupSelect = select
   view
     row role="group" aria-label=label gap=4
       children
@@ -1062,10 +1073,11 @@ component ToggleItem
   props
     value: string
     label: string
-    current: string
-    onSelect: action
+  inject
+    groupValue: string
+    groupSelect: action
   view
-    button label aria-pressed=(current == value) press=onSelect(value)
+    button label aria-pressed=(groupValue == value) press=groupSelect(value)
 ```
 
 If the app has an inline `theme`, [move it to the design file](#importing-a-shadcn-or-tailwind-theme)

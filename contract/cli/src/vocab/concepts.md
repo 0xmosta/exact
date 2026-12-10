@@ -949,10 +949,10 @@ component App
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
 
-A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
+A child `component` declares `props` as `name: type` lines (`action` takes a handler) and is called
+by name. The root is the first component. `slot` and `children` place indented fill nodes; `slot`
+may also list `name = expr` or bare `name` lines for its fill's `inject` fields (not the child's
+own view; exposed actions type uninferred parameters). Props are read-only.
 
 ```contract
 component App

@@ -409,17 +409,19 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         gone = new Map(rows),
         seen = new Map();
       let adoptedKeys = null;
-      if (DOCUMENTS && !b && marked) {
-        adoptedKeys = items.map((_, i) => {
-          const k = rowKey(keyAt(i), next, seen);
-          next.set(k, null);
-          return k;
-        });
-        next.clear();
-        const expected = eachOpen(adoptedKeys);
-        if (a.data !== expected || expected.startsWith('e!')) {
-          throw new Mismatch("adoption: a list's document does not match its items");
-        }
+      if (DOCUMENTS && !b) {
+        if (marked) {
+          adoptedKeys = items.map((_, i) => {
+            const k = rowKey(keyAt(i), next, seen);
+            next.set(k, null);
+            return k;
+          });
+          next.clear();
+          const expected = eachOpen(adoptedKeys);
+          if (a.data !== expected || expected.startsWith('e!')) {
+            throw new Mismatch("adoption: a list's document does not match its items");
+          }
+        } else if (Booting) AdoptedLists.add(p);
       }
       items.forEach((item, i) => {
         const k = adoptedKeys ? adoptedKeys[i] : rowKey(keyAt(i), next, seen);
@@ -436,7 +438,6 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         } else if (DOCUMENTS && !b) {
           // Adopting: the row's elements are in place, in item order.
           r = { k, item: sig(item), index: sig(i) };
-          if (!marked && Booting) AdoptedLists.add(p);
           if (single && i && !sync && overBudget()) {
             // Past the adoption's budget, a row of one element waits for a
             // slice (`lazy`); a press on it or a change to its list adopts it first.

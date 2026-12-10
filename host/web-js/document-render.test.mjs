@@ -204,13 +204,12 @@ component Rows
     } });
     let browser;
     try {
-      browser = await open({ host: 'web', url: server.url.href + '?kind=b' });
-      const journal = await browser.carrier.evaluate('globalThis.exact.journal');
-      expect([renderer, await browser.carrier.evaluate(rows), journal.some(l => /abandoned/.test(l))]).toEqual([renderer, 'b1b2', true]);
-      await browser.close(); browser = null;
-      browser = await open({ host: 'web', url: server.url.href });
-      const kept = await browser.carrier.evaluate('globalThis.exact.journal');
-      expect([renderer, await browser.carrier.evaluate(rows), kept.some(l => l.endsWith('adopted the document'))]).toEqual([renderer, 'a1a2b1b2', true]);
+      for (const [query, want, adopted] of [['?kind=b', 'b1b2', false], ['?kind=z', '', false], ['', 'a1a2b1b2', true]]) {
+        browser = await open({ host: 'web', url: server.url.href + query });
+        const journal = await browser.carrier.evaluate('globalThis.exact.journal');
+        expect([renderer, query, await browser.carrier.evaluate(rows), adopted ? journal.some(l => l.endsWith('adopted the document')) : journal.some(l => /abandoned/.test(l))]).toEqual([renderer, query, want, true]);
+        await browser.close(); browser = null;
+      }
     } finally { await browser?.close(); server.stop(true); }
   }, {}, {}, renderer);
 }, 180000);

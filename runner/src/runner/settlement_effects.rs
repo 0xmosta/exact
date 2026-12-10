@@ -14,6 +14,8 @@ struct SavedRow {
     stale: bool,
     fact_reader: bool,
     replay_unsafe: bool,
+    source_fault_value: bool,
+    fault_row: bool,
     refused_len: usize,
 }
 
@@ -21,7 +23,7 @@ struct SavedRow {
 #[derive(Default)]
 pub(super) struct PassEffects {
     keeps: Vec<(usize, Vec<Value>, Value)>,
-    failures: Vec<(usize, String, bool)>,
+    failures: Vec<(usize, String, bool, bool)>,
     inspections: Vec<(usize, ResourceWork)>,
     saved: Vec<SavedRow>,
 }
@@ -40,6 +42,8 @@ impl PassEffects {
             stale: row.stale,
             fact_reader: row.fact_reader,
             replay_unsafe: row.replay_unsafe,
+            source_fault_value: row.source_fault_value,
+            fault_row: row.fault_row,
             refused_len: r.keeping.refused.len(),
         });
     }
@@ -65,9 +69,15 @@ impl PassEffects {
     }
 
     /// Defer failure counting and journaling for `i` until `publish_settlement`.
-    pub(super) fn record_failure(&mut self, i: usize, message: String, overrun: bool) {
+    pub(super) fn record_failure(
+        &mut self,
+        i: usize,
+        message: String,
+        overrun: bool,
+        source_fault: bool,
+    ) {
         self.clear_row(i);
-        self.failures.push((i, message, overrun));
+        self.failures.push((i, message, overrun, source_fault));
     }
 
     /// Undo any side effects an earlier pass of this settlement recorded for `i`
@@ -86,6 +96,8 @@ impl PassEffects {
             row.stale = saved.stale;
             row.fact_reader = saved.fact_reader;
             row.replay_unsafe = saved.replay_unsafe;
+            row.source_fault_value = saved.source_fault_value;
+            row.fault_row = saved.fault_row;
             let mut idx = 0usize;
             r.keeping.refused.retain(|(row, ..)| {
                 let keep = idx < saved.refused_len || *row != i;
@@ -129,8 +141,8 @@ impl PassEffects {
 
     /// Commit the final pass's kept answers and failure counts/alerts.
     pub(super) fn publish<D: DataSource>(self, r: &mut Runner<D>) {
-        for (i, message, overrun) in self.failures {
-            r.count_failure(i);
+        for (i, message, overrun, source_fault) in self.failures {
+            r.count_failure_with(i, source_fault);
             let name = r.plan.str(r.resource_row(i).name);
             r.source_alert(lines::failed_now(name, &message), overrun);
         }

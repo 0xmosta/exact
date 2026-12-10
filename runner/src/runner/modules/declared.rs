@@ -244,10 +244,10 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn run_module_effect(&mut self, row: &ModulesRow, args: &[Value], cause: Cause) {
-        let mut args = self.args_json(row, args);
+        let (mut args, non_finite) = self.args_json_checked(row, args);
         self.clamp_bounds(row, &mut args);
         self.resolve_of(row, &mut args);
-        let _ = self.module_effect(row, args, None, cause);
+        let _ = self.module_effect(row, args, &non_finite, None, cause);
     }
 
     /// One call of a send that answers nothing, from Contract (`reply`
@@ -256,6 +256,7 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         row: &ModulesRow,
         args: Json,
+        non_finite: &[String],
         reply: Option<Arc<Mutex<Pending>>>,
         cause: Cause,
     ) -> Effect {
@@ -301,7 +302,7 @@ impl<D: DataSource> Runner<D> {
                 return Effect::Now(json!({ "error": "TypeError", "message": message }));
             }
         }
-        if let Some(refusal) = self.effect_refusal(row, &args) {
+        if let Some(refusal) = self.effect_refusal(row, &args, non_finite) {
             self.log(format!(
                 "{declared}: refused: {}",
                 refusal["error"].as_str().unwrap_or_default()
@@ -430,7 +431,7 @@ impl<D: DataSource> Runner<D> {
     /// target the send cannot run on (an answering send's, or one where the
     /// app binds another implementation over this name's), a declared check,
     /// or an `update` with nothing in the state it changes.
-    fn effect_refusal(&self, row: &ModulesRow, args: &Json) -> Option<Json> {
+    fn effect_refusal(&self, row: &ModulesRow, args: &Json, non_finite: &[String]) -> Option<Json> {
         let real = self.route(row) != super::Route::Substitute;
         if self.unsupported_here(row) {
             debug_assert!(
@@ -441,19 +442,25 @@ impl<D: DataSource> Runner<D> {
         }
         let now = self.time.epoch_at_zero + self.now_ms;
         let sub = self.substitute(row);
+        let is_non_finite = |o: &str| non_finite.iter().any(|k| k == o);
         for check in sub["checks"].as_array().into_iter().flatten() {
             let given = |o: &Json| o.as_str().map(|o| &args[o]).filter(|v| !v.is_null());
+            let present = |o: &Json| {
+                o.as_str()
+                    .is_some_and(|o| !args[o].is_null() || is_non_finite(o))
+            };
             let names = |k: &str| check[k].as_array().cloned().unwrap_or_default();
             let fails = if check["one"].is_array() {
-                names("one").iter().filter(|o| given(o).is_some()).count() != 1
-            } else if check["after"].is_string() {
-                given(&check["after"])
-                    .and_then(Json::as_f64)
-                    .is_some_and(|t| t <= now)
+                names("one").iter().filter(|o| present(o)).count() != 1
+            } else if let Some(after) = check["after"].as_str() {
+                is_non_finite(after) || args[after].as_f64().is_some_and(|t| t <= now)
             } else if let Some(min) = check["min"].as_object() {
                 (min.iter()).any(|(o, m)| {
-                    let v = args[o.as_str()].as_f64();
-                    v.zip(m.as_f64()).is_some_and(|(v, m)| v < m)
+                    is_non_finite(o)
+                        || args[o.as_str()]
+                            .as_f64()
+                            .zip(m.as_f64())
+                            .is_some_and(|(v, m)| v < m)
                 })
             } else {
                 (names("nonEmpty").iter())
@@ -463,6 +470,9 @@ impl<D: DataSource> Runner<D> {
                 return Some(json!({ "error": check["error"] }));
             }
         }
+        if sub["list"]["at"].as_str().is_some_and(is_non_finite) {
+            return Some(json!({ "error": "TypeError" }));
+        }
         if real {
             return None;
         }
@@ -471,9 +481,17 @@ impl<D: DataSource> Runner<D> {
 
     /// A data-code call of a send that answers nothing, substituted: it
     /// settles once the effect is done or refused.
-    pub(super) fn effect_call(&mut self, row: &ModulesRow, args: Json, cause: Cause) -> Dispatch {
+    pub(super) fn effect_call(
+        &mut self,
+        row: &ModulesRow,
+        args: Json,
+        non_finite: &[String],
+        cause: Cause,
+    ) -> Dispatch {
         let slot = Arc::new(Mutex::new(Pending::default()));
-        if let Effect::Now(answer) = self.module_effect(row, args, Some(slot.clone()), cause) {
+        if let Effect::Now(answer) =
+            self.module_effect(row, args, non_finite, Some(slot.clone()), cause)
+        {
             return Dispatch::Run(Work::Now(Box::new(move || response(&answer))));
         }
         Dispatch::Run(Work::Later(Box::new(move |reply| {
@@ -877,6 +895,9 @@ impl<D: DataSource> Runner<D> {
                 out.insert(state.to_owned(), Json::Array(entries));
             }
             if let Some(state) = sub["set"]["state"].as_str() {
+                if self.declared_unsupported_here(row) {
+                    continue;
+                }
                 let key = self.value_key(row, state);
                 let value = if sub["set"]["scope"] == "app" {
                     (app.as_ref()).and_then(|a| {
@@ -1285,6 +1306,10 @@ fn whole(value: &mut Json) {
 }
 
 #[cfg(test)]
+#[path = "declared_tests.rs"]
+mod declared_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::DataError;
@@ -1346,15 +1371,16 @@ mod tests {
         runner.set_module_target("android");
 
         // Substituted route: unsupported_here beats checks.
-        let sub_out = runner.effect_refusal(&row, &json!({ "contents": -1 }));
+        let sub_out = runner.effect_refusal(&row, &json!({ "contents": -1 }), &[]);
         assert_eq!(sub_out, Some(json!({ "error": "NotSupportedError" })));
 
         // Bound route: unsupported_here also beats checks and never invokes the handler.
         runner.bind_extensions(&["notifications"], &[]);
         assert!(matches!(runner.route(&row), super::super::Route::Real));
-        let bound_out = runner.effect_refusal(&row, &json!({ "contents": -1 }));
+        let bound_out = runner.effect_refusal(&row, &json!({ "contents": -1 }), &[]);
         assert_eq!(bound_out, Some(json!({ "error": "NotSupportedError" })));
-        let effect = runner.module_effect(&row, json!({ "contents": -1 }), None, Cause::none());
+        let effect =
+            runner.module_effect(&row, json!({ "contents": -1 }), &[], None, Cause::none());
         assert!(matches!(
             effect,
             super::Effect::Now(ref v) if v["error"] == "NotSupportedError"
@@ -1364,7 +1390,7 @@ mod tests {
         // On a supported target (ios), checks still refuse TypeError on the bound route.
         runner.set_module_target("ios");
         assert_eq!(
-            runner.effect_refusal(&row, &json!({ "contents": -1 })),
+            runner.effect_refusal(&row, &json!({ "contents": -1 }), &[]),
             Some(json!({ "error": "TypeError" }))
         );
     }

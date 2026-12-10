@@ -509,11 +509,21 @@ function binding(name, declaration, implementations, dom=()=>[], members={}, tar
   ));
   if (anyKeyed || (declaration.names ?? []).some(e=>e.sequence) || anyAbsentCall) lines.push(...ORDERED(shapes,keyed,wired,extension,declaration.names ?? [],clipboardOrdering));
   lines.push(
+    'function wireBody(body: { extension: string; owner?: string; source?: string; send?: string; args: unknown }): string {',
+    '  const nonFinite: string[] = [];',
+    '  let args: unknown = null;',
+    '  const text = JSON.stringify(body, function(this: any, k: string, v: any) {',
+    '    if (this === body && k === "args") args = v && typeof v === "object" && !Array.isArray(v) ? v : null;',
+    '    else if (this === args && k && typeof v === "number" && !Number.isFinite(v)) nonFinite.push(k);',
+    '    return v;',
+    '  });',
+    '  return nonFinite.length ? `${text.slice(0, -1)},"exact:nonFinite":${JSON.stringify(nonFinite)}}` : text;',
+    '}',
     `function call(body: { extension: string; owner?: string; source?: string; send?: string; args: unknown }${wired ? ', bytes = false' : ''}): Promise<any> {`,
     ...(wired ? ['  body = { ...body, args: toWire(body.args) };'] : []),
     '  const name = `${body.extension}.${body.source ?? body.send}`;',
     '  const via = (globalThis as any).__exact_module;',
-    `  const answer: Promise<any> = via ? via(body) : fetch("exact-native:", { method: "POST", body: JSON.stringify(body), exactIndependentHttp: { maxResponseBytes: ${extension === 'clipboard' ? '(body.send === "read" || body.send === "readText") ? 8388608 : 1048576' : '1048576'} } } as any)`,
+    `  const answer: Promise<any> = via ? via(body) : fetch("exact-native:", { method: "POST", body: wireBody(body), exactIndependentHttp: { maxResponseBytes: ${extension === 'clipboard' ? '(body.send === "read" || body.send === "readText") ? 8388608 : 1048576' : '1048576'} } } as any)`,
     '    .then((r: any) => r.text().then((t: string) => {',
     '      if (r.status === 200) return JSON.parse(t);',
     '      if (r.status === 500 && r.headers?.get("content-type")?.split(";", 1)[0].trim().toLowerCase() === "application/json") {',

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'rolldown/utils';
 import { check, configure, implementationFor, moduleInterfaces } from '../src/typescript.mjs';
-import { languageModelToolCheck, languageModelTools } from '../src/__exact_binding.mjs';
+import { languageModelToolCheck, languageModelTools, moduleBinding } from '../src/__exact_binding.mjs';
 
 test('literal model declarations follow only constants whose objects cannot escape or mutate', () => {
   const declaration='export type LanguageModelToolSchemas = [];';
@@ -336,6 +336,71 @@ test('overlapping source spreads in app.ts are refused while disjoint and non-so
       expect(msg, label).toMatch(pattern);
     }
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('generated bindings encode non-finite option keys and read option getters once (#3527)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-nonfinite-binding-'));
+  const savedFetch = globalThis.fetch;
+  const savedModule = globalThis.__exact_module;
+  const posted = [];
+  try {
+    const alarmsDecl = JSON.parse(readFileSync(resolve(import.meta.dir, '../../../packages/alarms/exact.json'), 'utf8'));
+    const notifyDecl = JSON.parse(readFileSync(resolve(import.meta.dir, '../../../packages/notifications/exact.json'), 'utf8'));
+    const alarmsPath = join(root, 'alarms.ts');
+    const notifyPath = join(root, 'notifications.ts');
+    writeFileSync(alarmsPath, moduleBinding('@exact/alarms', alarmsDecl, []));
+    writeFileSync(notifyPath, moduleBinding('@exact/notifications', notifyDecl, []));
+
+    delete globalThis.__exact_module;
+    globalThis.fetch = async (_url, init) => {
+      posted.push(JSON.parse(init.body));
+      return { status: 200, text: async () => 'null' };
+    };
+    const alarms = await import(alarmsPath);
+    const notify = await import(notifyPath);
+
+    // Finite getter: read once, no `exact:nonFinite` field.
+    let finiteReads = 0;
+    await notify.setAppBadge({ get contents() { return ++finiteReads; } });
+    expect(finiteReads).toBe(1);
+    expect(posted.at(-1)).toEqual({
+      extension: 'notifications',
+      send: 'setAppBadge',
+      args: { contents: 1 },
+    });
+
+    // Non-finite `at` beside `duration` via getter: read once, marked in `exact:nonFinite`.
+    let nonFiniteReads = 0;
+    await alarms.scheduleAlarm({
+      tag: 'two',
+      title: 'Both',
+      duration: 1000,
+      get at() { nonFiniteReads++; return Infinity; },
+    });
+    expect(nonFiniteReads).toBe(1);
+    expect(posted.at(-1)).toEqual({
+      extension: 'alarms',
+      send: 'scheduleAlarm',
+      args: { tag: 'two', title: 'Both', duration: 1000, at: null },
+      'exact:nonFinite': ['at'],
+    });
+
+    // Non-finite `showTrigger` (`Infinity`, `-Infinity`, `NaN`): marked in `exact:nonFinite`.
+    for (const bad of [Infinity, -Infinity, NaN]) {
+      await notify.showNotification({ title: 'Later', showTrigger: bad });
+      expect(posted.at(-1)).toEqual({
+        extension: 'notifications',
+        send: 'showNotification',
+        args: { title: 'Later', showTrigger: null },
+        'exact:nonFinite': ['showTrigger'],
+      });
+    }
+  } finally {
+    globalThis.fetch = savedFetch;
+    if (savedModule === undefined) delete globalThis.__exact_module;
+    else globalThis.__exact_module = savedModule;
     rmSync(root, { recursive: true, force: true });
   }
 });

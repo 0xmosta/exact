@@ -1459,7 +1459,13 @@ impl<D: DataSource> Runner<D> {
             let kept = Kept::Failure(failure, self.faults.source_failures(source) > before);
             return Ok((self.keep_now(i, args, kept, keep_order)?, true));
         }
-        pass_effects.record_failure(i, failure.message.clone(), failure.is_overrun());
+        let source_fault = self.source_fault_ask.take() == Some(i);
+        pass_effects.record_failure(
+            i,
+            failure.message.clone(),
+            failure.is_overrun(),
+            source_fault,
+        );
         self.resources[i].failed_args = Some(args.to_vec());
         self.resources[i].failed_why = Some(failure);
         Ok((RequestEffect::Answered, false))

@@ -484,16 +484,12 @@ impl<D: DataSource> Runner<D> {
 
     /// A call's arguments as JSON: its one options record, by field name.
     fn args_json(&self, row: &ModulesRow, args: &[Value]) -> Json {
-        let source = &self.plan.sources[row.source.0 as usize];
-        let (Some(arg), Some(param)) = (
-            args.first(),
-            self.plan.source_params.get(source.params.start as usize),
-        ) else {
-            return json!({});
-        };
-        (exact_js_value::Shape::from_plan(&self.plan, param.ty).ok())
-            .and_then(|shape| exact_js_value::to_json(arg, &shape).ok())
-            .unwrap_or(json!({}))
+        values::encode_args(&self.plan, row, args).0
+    }
+
+    /// [`Self::args_json`], plus the option names that held a non-finite number.
+    fn args_json_checked(&self, row: &ModulesRow, args: &[Value]) -> (Json, Vec<String>) {
+        values::encode_args(&self.plan, row, args)
     }
 
     /// The request's timeout, ms: the option its declaration's `timeout` names.
@@ -1138,7 +1134,8 @@ impl<D: DataSource> Runner<D> {
             // A send that answers nothing (LLP 1133.004 D5) settles once done,
             // as does one that lists what it answers (`region_list.rs`).
             if this.is_effect(&row) || this.lists_answer(&row) {
-                return Some(this.effect_call(&row, args, cause));
+                let non_finite = values::wire_non_finite(&v);
+                return Some(this.effect_call(&row, args, &non_finite, cause));
             }
             let held_args = args.clone();
             let timeout = this.timeout(&row, &args);

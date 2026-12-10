@@ -379,16 +379,19 @@ pub(crate) fn activate_js(activate: exact_plan::ActivatePolicy) -> &'static str 
     }
 }
 
-/// Whether a page at `location` names the entry's preloads in the head a
-/// server sends before its render: an `interaction` route fetches nothing
-/// before intent, and an undeclared one whose page may wait does not know
-/// yet, so it names them after its head once its render chose to run at
-/// once (`body_open_js`'s `late`, LLP 1048.007 D1).
+/// Whether a page at `location` names the entry's preloads (and
+/// `<meta name="exact-webmcp">`) in the head a server sends before its
+/// render: an `interaction` route fetches nothing before intent, and an
+/// undeclared one whose page may wait does not know yet, so it names them
+/// after its head once its render chose to run at once (`body_open_js`'s
+/// `late`, LLP 1048.007 D1). A plan that offers web tools never waits on an
+/// undeclared route (`activation` makes it `idle`), so both go early.
 pub(crate) fn preloads_early(plan: &exact_plan::Plan, location: &str) -> bool {
     match exact_web::document::route_at(plan, location).map(|route| route.activate) {
         Some(exact_plan::ActivatePolicy::Interaction) => false,
         None | Some(exact_plan::ActivatePolicy::Inferred) => {
-            crate::inference(plan, true).never_waits()
+            let inference = crate::inference(plan, true);
+            inference.never_waits() || inference.offers_tools()
         }
         Some(_) => true,
     }

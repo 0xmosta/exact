@@ -724,13 +724,14 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
     const given = o => args?.[o] != null;
     for (const c of row.sub.checks ?? []) {
       const fails = Array.isArray(c.one) ? c.one.filter(given).length !== 1
-        : typeof c.after === "string" ? typeof args?.[c.after] === "number" && args[c.after] <= now()
-        : c.min ? Object.entries(c.min).some(([o, m]) => typeof args?.[o] === "number" && args[o] < m)
+        : typeof c.after === "string" ? typeof args?.[c.after] === "number" && (!Number.isFinite(args[c.after]) || args[c.after] <= now())
+        : c.min ? Object.entries(c.min).some(([o, m]) => typeof args?.[o] === "number" && (!Number.isFinite(args[o]) || args[o] < m))
         : Array.isArray(c.nonEmpty) ? c.nonEmpty.some(o => typeof args?.[o] !== "string" || args[o] === "")
         : false;
       if (fails) return { error: c.error };
     }
-    return null;
+    const at = row.sub.list?.at;
+    return at && typeof args?.[at] === "number" && !Number.isFinite(args[at]) ? { error: "TypeError" } : null;
   };
   /** One call: done (`null`), refused (`{error}`), or held on the permission ticket until it is answered. */
   const effect = (row, args, from = Origin.cause(), scope = null) => withScope(scope, () => {
@@ -1232,7 +1233,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       const out = {};
       for (const row of byKey.values()) {
         if (row.sub.list) out[row.sub.list.state] = (lists.get(lists.state(row, row.sub.list.state)) ?? []).map(e => ({ ...e.fields, delivered: delivered(e), ref: e.ref, ...wk.fields(e) }));
-        if (row.sub.set) out[row.sub.set.state] = setValues.get(`${extensionOf(row)}/${row.sub.set.state}`) ?? null;
+        if (row.sub.set && !declaredUnsupported(row)) out[row.sub.set.state] = setValues.get(`${extensionOf(row)}/${row.sub.set.state}`) ?? null;
       }
       return out;
     },
