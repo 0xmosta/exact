@@ -53,6 +53,7 @@ import { buildRust, publishedSignature, rustBundle, rustPackage } from './rust.m
 import { appleProduction } from '../host/apple/link.mjs';
 import { androidProduction } from './android-abi.mjs';
 import { bakedEntryAssets, bakeOutput, buildBake, bakeTarget, readBake, readBuilds, classifyArtifacts, resolveApp } from './app.mjs';
+import { linuxBin } from './app-shells.mjs';
 import { writeAppleBatchReader } from '../kernel/build/apple-batch.mjs';
 import { streamBundle, unbundledTextures } from './texture-families.mjs';
 import { channelOf, channelOrigin, checkAppdropSigning, openOrigin, OriginUnavailable, sha256, streamPath, parseWebRoot, webRootPath, webRootStream, webReleasePath, validateChannel } from './origin.mjs';
@@ -207,6 +208,7 @@ export function holdBundles(bundle, builds, directory) {
  * launchable production sequence; publication returns the receipt for a
  * subsequent strict release bake. */
 export function buildFor(app, platform, sourceRoot, run) {
+  if (platform === 'linux') try { linuxBin(app); } catch (error) { refuse(error.message); }
   const target = bakeTarget(platform);
   const env = deployBakeEnv(app, sourceRoot);
   // By target, not platform: on a Mac the Linux host builds for this Mac's
@@ -651,6 +653,7 @@ async function deployCaptured(opts, capsule) {
     !knownStreams.some(s => s.platform === platform && s.cohort)
     || knownStreams.some(s => (s.platform === platform || s.platform === null) && (s.needsEvidenceBake || s.needsCohortBake))
   ));
+  if (nativeBakes.includes('linux')) try { linuxBin(app); } catch (error) { refuse(error.message); }
   const webOnly = app.manifest.game === undefined && !namesNative(app.manifest);
   log(`snapshot ${snapshot.id}${snapshot.sources.length > 1 ? ` (${snapshot.sources.map((source) => `${source.roles.join('+')} ${source.commit.slice(0, 7)}`).join(', ')})` : ''}${snapshot.dirty ? ' + uncommitted changes (--dirty)' : ''}; ${webOnly ? 'building the web root, no stream named,' : 'baking'} into ${run}`);
   const web = webOnly ? null : bake(app, run, exactRoot, sourceRoot, { wantOrigin });

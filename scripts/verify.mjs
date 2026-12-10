@@ -118,7 +118,10 @@ async function iosBuild(app) {
   let code;
   try {
     code = await buildFirst('ios', app, { say: (line) => { said.push(line); if (buildProgress(line)) console.error(line); } });
-    if (!code && existsSync(checkOut)) process.env.EXACT_BUILD_CHECKED = readFileSync(checkOut, 'utf8');
+    if (!code && existsSync(checkOut)) {
+      process.env.EXACT_BUILD_CHECKED = readFileSync(checkOut, 'utf8');
+      process.once('exit', () => rmSync(`${checkOut}.plan`, { recursive: true, force: true }));
+    } else rmSync(`${checkOut}.plan`, { recursive: true, force: true });
   } finally {
     if (prevOut === undefined) delete process.env.EXACT_BUILD_CHECK_OUT; else process.env.EXACT_BUILD_CHECK_OUT = prevOut;
     rmSync(checkOut, { force: true });

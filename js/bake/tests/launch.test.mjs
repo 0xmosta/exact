@@ -1197,3 +1197,16 @@ test('extensionless ./shared resolves mounted shared/index.ts over sibling share
     expect(both.modules).toContain('shared.json');
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 30000);
+
+test('app settings named EXACT_LAUNCH_OMIT or EXACT_BUN_LOADED are refused as reserved', async () => {
+  const { inlineSettings } = await import('../src/__exact_env.mjs');
+  const { parseSync } = await import('rolldown/utils');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-reserved-env-'));
+  try {
+    for (const reserved of ['EXACT_LAUNCH_OMIT', 'EXACT_BUN_LOADED']) {
+      writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ env: [reserved] }));
+      expect(() => inlineSettings(`const X = import.meta.env.${reserved} ?? 'x';`, dir, parseSync, {}))
+        .toThrow(`${reserved} is reserved for the build's internal setting list: rename the setting`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

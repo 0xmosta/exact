@@ -3,7 +3,7 @@
 // a builder reading it learns where the verbs are (`bun exact.mjs --help`), not this code. An
 // exact.mjs written before this file held all of it, and still runs; `bun exact.mjs update` thins it.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
@@ -739,7 +739,7 @@ if (verb === 'contract') {
     if (!found.length) { console.error(`no test file matches ${named}`); return log(2); }
     tests.push(...found);
   }
-  let buildCheck, build;
+  let buildCheck, build, checkedRun = null, snappedEnvPlan = null;
   const checksApple = drivesNative && host !== 'windows';
   if (drivesWeb || drivesNative || verb === 'verify' && ['web', 'ios', 'windows'].includes(host)) {
     const { resolveApp } = await import(resolve(exact2, 'scripts/app.mjs'));
@@ -749,6 +749,19 @@ if (verb === 'contract') {
     if (host !== 'web') await build.seed(host, { checkInDrive: checksApple });
     process.once('exit', code => build.close(code, buildCheck));
   }
+  const snapshotExplicitPlan = (source, into) => {
+    const plan = resolve(source);
+    try { if (!statSync(plan).isFile()) return null; } catch { return null; }
+    mkdirSync(into, { recursive: true });
+    const dest = resolve(into, basename(plan)), root = dirname(plan);
+    copyFileSync(plan, dest);
+    for (const name of ['override.json', 'app.module.json', 'app.hbc', 'app.plan.map.json', 'rust']) {
+      if (name === basename(plan)) continue;
+      const from = resolve(root, name);
+      if (existsSync(from)) cpSync(from, resolve(into, name), { recursive: true, dereference: true });
+    }
+    return dest;
+  };
   if (drivesWeb || drivesNative) {
     // A flag the drive does not take is refused before the build, not after it (scripts/help.mjs).
     // Its refusal ends here, so the command is logged like any other.
@@ -757,7 +770,12 @@ if (verb === 'contract') {
     const prepared = await prepare();
     if (prepared) return log(prepared);
     // A native test or agent run checks once, including its reloads (LLP 1012.001.000 D1).
-    const checked = checksApple ? resolve(tmpdir(), `exact-build-check-${process.pid}`) : null;
+    if (checksApple) {
+      checkedRun = mkdtempSync(resolve(tmpdir(), 'exact-build-check-run-'));
+      // Registered after `build.close` so native-reuse publication reads the checked plan before removal.
+      process.once('exit', () => rmSync(checkedRun, { recursive: true, force: true }));
+    }
+    const checked = checkedRun ? resolve(checkedRun, `exact-build-check-${process.pid}`) : null;
     if (checked) {
       rmSync(checked, { force: true });
       delete process.env.EXACT_BUILD_CHECKED;
@@ -785,6 +803,19 @@ if (verb === 'contract') {
       try { process.env.EXACT_BUILD_CHECKED = buildCheck = readFileSync(checked, 'utf8'); rmSync(checked); } catch {}
     }
     if (built) return log(await withCargoFault(built));
+    if (checkedRun) {
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '--plan' && rest[i + 1]) {
+          const snapped = snapshotExplicitPlan(rest[i + 1], resolve(checkedRun, `explicit-${i}`));
+          if (snapped) rest[i + 1] = snapped;
+          i++;
+        } else if (rest[i].startsWith('--plan=')) {
+          const snapped = snapshotExplicitPlan(rest[i].slice('--plan='.length), resolve(checkedRun, `explicit-${i}`));
+          if (snapped) rest[i] = `--plan=${snapped}`;
+        }
+      }
+      if (process.env.EXACT_PLAN) snappedEnvPlan = snapshotExplicitPlan(process.env.EXACT_PLAN, resolve(checkedRun, 'env-plan'));
+    }
     const refusal = verb === 'test' ? (await import(resolve(exact2, 'scripts/verify.mjs'))).appServer(dir)?.refusal : null;
     if (refusal) { console.error(`test: ${refusal}`); return log(1); }
   }
@@ -820,12 +851,13 @@ if (verb === 'contract') {
   // and serve.mjs run alone keep LAN (LLP 1023 D8).
   if (verb === 'serve' && !rest.includes('--lan')) rest.push('--loopback');
   if (jsonBuilt) return log(await jsonBuild(spawned, [resolve(exact2, verbs[verb][0]), ...verbs[verb].slice(1), ...rest], verb, reply));
+  const snappedPlanEnv = snappedEnvPlan ? { EXACT_PLAN: snappedEnvPlan } : null;
   if (verb !== 'test') return log(await withCargoFault(await script(verbs[verb], rest, 'inherit', verb === 'contract' && process.argv[1] ? {
     env: {
       ...contractLauncherEnv(relative(here, process.argv[1])),
       EXACT_CONTRACT_VARIANT: process.env.EXACT_VARIANT && process.env.EXACT_VARIANT_APP === realpathSync(dir) ? process.env.EXACT_VARIANT : '',
     },
-  } : undefined)));
+  } : snappedPlanEnv ? { env: snappedPlanEnv } : undefined)));
   // Each file's agent owns its server, so it can restart between that file's tests.
   // Multiple local web test files run inside one `agent.mjs` invocation so they share one browser pool.
   let failed = 0;
@@ -840,11 +872,11 @@ if (verb === 'contract') {
   for (const file of files.length ? files : [resolve(dir, 'app.test.contract')]) {
     if (files.length > 1 && !rest.includes('--json')) console.log(`# ${relative(process.cwd(), file)}`);
     const code = await script(verbs.test, ['--test', file, ...rest], checked ? [0, 1, 2, 'ipc'] : 'inherit', checked ? {
-      env: { EXACT_IOS_TEST_CHECKED: [...checked].map(entry => entry.join(':')).join(',') },
+      env: { ...snappedPlanEnv, EXACT_IOS_TEST_CHECKED: [...checked].map(entry => entry.join(':')).join(',') },
       piped: child => child.on('message', message => {
         if (typeof message?.checkedSimulatorAccessibility === 'string') checked.set(message.checkedSimulatorAccessibility, message.status);
       }),
-    } : undefined);
+    } : snappedPlanEnv ? { env: snappedPlanEnv } : undefined);
     if (stopped) return log(code || 128 + (constants.signals[stopped] ?? 0));
     failed = code || failed;
   }

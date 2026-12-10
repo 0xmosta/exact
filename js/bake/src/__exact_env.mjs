@@ -624,6 +624,7 @@ export function inlineSettings(code, app, parse, env = process.env, { launches =
     ? `app.json's "env": ${JSON.stringify(name)} is not a setting: write its name, or { "name": "API_BASE_URL", "launch": true } for one a launch may give`
     : `app.json's "env": ${JSON.stringify(name)} is not a setting's name (import.meta.env names are [A-Z][A-Z0-9_]*)`);
   for (const name of launch) if (name.startsWith('EXACT_')) refusals.push(`app.json's "env": ${name} is marked "launch": true, and a name that begins with EXACT_ is the host's: rename the setting`);
+  for (const name of declared) if (!launch.has(name) && (name === 'EXACT_BUN_LOADED' || name === 'EXACT_LAUNCH_OMIT')) refusals.push(`app.json's "env": ${name} is reserved for the build's internal setting list: rename the setting`);
   for (const name of launch) if (entries.some(entry => entry === name || entryName(entry) === name && entry.launch !== true)) refusals.push(`app.json's "env" names ${name} twice, once marked "launch": true: name it once`);
   const reads = [], parsed = new Map();
   for (const [file, source] of modules) {

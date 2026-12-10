@@ -11,10 +11,23 @@ const under = (root, file) => {
   return child === '' || (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep));
 };
 
-/** The nearest package's top-level tests; app directories keep their own input rules. */
+function hasPackageName(dir) {
+  const file = resolve(dir, 'package.json');
+  if (!existsSync(file)) return false;
+  try { const parsed = JSON.parse(readFileSync(file, 'utf8')); return typeof parsed?.name === 'string' && parsed.name.length > 0; }
+  catch { return true; }
+}
+
+/** The nearest package's top-level tests (skipping nested nameless package.json files); app directories keep their own input rules. */
 export function packageTests(dir) {
-  while (!existsSync(resolve(dir, 'app.json')) && !existsSync(resolve(dir, 'package.json')) && dirname(dir) !== dir) dir = dirname(dir);
-  return !existsSync(resolve(dir, 'app.json')) && existsSync(resolve(dir, 'package.json')) ? resolve(dir, 'test') : null;
+  let fallback = null;
+  while (!existsSync(resolve(dir, 'app.json'))) {
+    if (hasPackageName(dir)) return resolve(dir, 'test');
+    if (!fallback && existsSync(resolve(dir, 'package.json'))) fallback = resolve(dir, 'test');
+    if (dirname(dir) === dir) break;
+    dir = dirname(dir);
+  }
+  return existsSync(resolve(dir, 'app.json')) ? null : fallback;
 }
 
 /** The package an explicit watch reads: the watched directory when it is one, else the installed

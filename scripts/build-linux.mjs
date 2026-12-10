@@ -5,6 +5,7 @@
 // An app outside this checkout is named by EXACT_APP_DIR, as its exact.mjs sets it.
 import { spawnSync } from 'node:child_process';
 import { bakeTarget, bakeWatchEnv, buildBake, cargoEnvironment, carriesWebView, checkUpdateTrustGate, gpuModules, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, resolveApp } from './app.mjs';
+import { driveBuildEnv } from './agent-build.mjs';
 import { cargoBakeInputs, cargoLockPaths, lockReadingUnits, refreshWorkspaceBindings } from './cargo-dep-info.mjs';
 import { linuxBin } from './app-shells.mjs';
 import { placeLibrary, prepareLibrary } from './package-libraries.mjs';
@@ -33,7 +34,8 @@ try { library = prepareLibrary(app.dir, linuxBakeTarget); } catch (error) { cons
 // With what its bake watches named (`bakeWatchEnv`): unset, an absent settings file is a watched input that is gone.
 let built, web = null;
 withSlotSync('native-build', { label: `${app.name} (linux)`, worktree: app.dir }, () => {
-  const { env: buildEnv } = applyScaledBuildJobs({ ...process.env, ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target });
+  const launch = process.env.EXACT_UPDATE_TRUST === 'production' ? {} : process.env;
+  const { env: buildEnv } = applyScaledBuildJobs({ ...driveBuildEnv(app, process.env, launch), ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target });
   // What the build's plan can make; a build with no bake can change its plan, as a development build does.
   let bake = { trust: buildEnv.EXACT_UPDATE_TRUST ?? 'development' };
   if (app.hasGpu || gpuModules(app.manifest, 'linux').length) {

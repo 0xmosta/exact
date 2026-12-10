@@ -34,6 +34,7 @@ import { partitionWebRoots, webSourceRoots } from '../host/web/build.mjs';
 import { changedContractReads } from './web-build.mjs';
 import { CONFIG_JSON, DECLARATIONS, MODULE_FILE } from './module-graph.mjs';
 import { appModules, appSourceInputs } from './app-imports.mjs';
+import { ignoredPackageTest } from './file-dependencies.mjs';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 /** Poll host I/O until ready; a bound only ends a hung load. Return its last observation for diagnostics. */
 export async function pollUntil(read, ready, { bound = 60_000, interval = 50, now = Date.now, pause = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
@@ -1005,7 +1006,7 @@ const SCRIPT_TREE = /^(logic|data|gpu|render|art|assets|deck|modules)(\/|$)/;
  * helper script outside a script tree, a gitignored file, or a picture, log,
  * note, export or saved world is not an input. */
 export function notBuildInput(dir, keep = [], contracts = null, imports) {
-  const ignored = gitIgnored(dir, keep);
+  const ignored = gitIgnored(dir, keep), pkgTest = ignoredPackageTest(dir);
   const under = (path, roots) => roots.some(p => within(p, path));
   let manifest = ''; try { manifest = readFileSync(resolve(dir, 'app.json'), 'utf8'); } catch {}
   const inputs = imports === undefined ? appSourceInputs(dir) : null;
@@ -1016,7 +1017,7 @@ export function notBuildInput(dir, keep = [], contracts = null, imports) {
   };
   return path => {
     const rel = slashRelative(dir, path);
-    if ((AGENT_TREE.test(rel) && !under(path, keep)) || TEST_FILE.test(rel) || rel === DECLARATIONS) return true;
+    if ((AGENT_TREE.test(rel) && !under(path, keep)) || TEST_FILE.test(rel) || rel === DECLARATIONS || pkgTest(path)) return true;
     const native = INPUT_TREE.test(rel) || under(path, keep) || inCrate(path) || manifest.includes(rel);
     if (graph && MODULE_FILE.test(rel) && !CONFIG_JSON.test(rel) && !native && !graph.has(path)) return true;
     if (contracts && rel.endsWith('.contract') && rel !== 'app.contract' && !native && !contracts.has(path)) return true;

@@ -118,7 +118,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         p.image = { images[it] }
         p.animated = { animated[it] }
         p.native = { natives?.node(it) ?: fields?.node(it) }
-        fun row(id: Int) = rows[id]?.let { slots.refill(id); rowDrawings.drawn(it) }
+        fun row(id: Int) = rows[id]?.let { slots.refill(id); layers.refill(id) { lid -> slots.refill(Slots.layer(lid)) }; rowDrawings.drawn(it) }
         p.row = { id -> row(id) ?: pending[id]?.let { row(it) } }
         p.group = { id -> groupNode(id) }
         p.holder = { id -> scrolling.holder(id) }
@@ -1016,7 +1016,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         if (retirement.keepIfDrawn(id)) return false
         if (pending.containsKey(id)) cancelled.add(id)
         else { rows.remove(id)?.discardDisplayList(); tokens.remove(id) }
-        slots.gone(id)
+        slots.gone(id); layers.rowGone(id)
         return true
     }
 
