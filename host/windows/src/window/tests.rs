@@ -420,7 +420,7 @@ fn a_shown_window_reveals_the_still_its_canvas_asked_for() {
             ctx: &exact_canvas::Context2d,
             frame: &exact_canvas::Frame,
         ) -> Result<bool, exact_canvas::DrawError> {
-            ctx.clear_rect(0., 0., frame.width as f64, frame.height as f64);
+            ctx.clear_rect(0., 0., frame.width, frame.height);
             if let Some(path) = args.first().and_then(|v| v.as_str()) {
                 if !path.is_empty() {
                     ctx.draw_image_with_image_handle(path, 0., 0.)?;

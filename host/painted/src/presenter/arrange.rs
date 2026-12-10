@@ -142,6 +142,11 @@ impl<D: DataSource> Presenter<D> {
         let keep =
             matches!(candidate,Some(Candidate::Arrange(b)) if b.wrapper == old.binding.wrapper);
         if keep {
+            let list = self
+                .host
+                .kernel()
+                .node_by_key(old.binding.list)
+                .map(|n| n.id);
             if let Some(id) = self
                 .host
                 .kernel()
@@ -149,7 +154,11 @@ impl<D: DataSource> Presenter<D> {
                 .map(|n| n.id)
             {
                 self.set_collection_interaction(Some(id));
-                if let Some(e) = self.refine_collections() {
+                let refined = match list {
+                    Some(list) => self.refine_collection(list),
+                    None => self.refine_collections(),
+                };
+                if let Some(e) = refined {
                     return Err(e);
                 }
             }
@@ -168,7 +177,11 @@ impl<D: DataSource> Presenter<D> {
             return Ok(None);
         };
         self.set_collection_interaction(Some(pin));
-        if let Some(e) = self.refine_collections() {
+        let refined = match self.host.kernel().node_by_key(binding.list).map(|n| n.id) {
+            Some(list) => self.refine_collection(list),
+            None => self.refine_collections(),
+        };
+        if let Some(e) = refined {
             return Err(e);
         }
         let Some(mapping) = self.arrange_mapping(binding) else {
@@ -297,8 +310,7 @@ impl<D: DataSource> Presenter<D> {
         // A hold seek may advance a concurrent Height curve. Refine actual layout
         // before certifying this point, and never discard the other dirty properties.
         self.clamp_scroll();
-        self.queue_collections();
-        if let Some(e) = self.refine_collections() {
+        if let Some(e) = self.refine_collection(list) {
             return Err(e);
         }
         if !self.arrange_live(token) {
@@ -590,6 +602,10 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "arrange_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "arrange_mouse_tests.rs"]
+mod mouse_tests;
 
 #[cfg(test)]
 mod velocity_tests {

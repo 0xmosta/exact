@@ -706,7 +706,11 @@ mod tests {
             "\r", "\u{c}", "\u{b}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}",
         ] {
             let text = format!("a{sep}{sep}b");
-            assert_eq!(build(&mut engine, &text).hard, [0..text.len()], "{sep:?}");
+            assert_eq!(
+                build(&mut engine, &text).hard,
+                std::slice::from_ref(&(0..text.len())),
+                "{sep:?}"
+            );
         }
     }
 

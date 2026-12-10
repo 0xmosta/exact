@@ -273,15 +273,15 @@ mod tests {
     use exact_kernel::ViewId;
     use std::collections::BTreeMap;
 
-    fn box_summary(
-        boxes: &[PaintedBox],
-    ) -> Vec<(
+    type BoxSummary = (
         ViewId,
         bool,
         bool,
         (f32, f32, f32, f32),
         Option<(tiny_skia::Transform, (f32, f32, f32, f32))>,
-    )> {
+    );
+
+    fn box_summary(boxes: &[PaintedBox]) -> Vec<BoxSummary> {
         boxes
             .iter()
             .map(|b| (b.id, b.visible, b.pointer_hit, b.rect, b.affine))

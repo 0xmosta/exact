@@ -290,6 +290,12 @@ pub(super) struct StageBars {
     sheets: std::collections::BTreeMap<NodeKey, Rc<Tape>>,
 }
 
+type PopCache = (
+    (u64, u64),
+    Option<(NodeKey, NodeKey)>,
+    Vec<(NodeKey, NodeKey)>,
+);
+
 /// What the presenter keeps of its stage.
 #[derive(Default)]
 pub(super) struct State {
@@ -310,11 +316,7 @@ pub(super) struct State {
     blocks: Vec<ViewId>,
     zooms: Vec<zoom::Source>,
     /// The pairs a pop of the top route flies, with the pair-invalidating stamp and route pair of `remember_pops`.
-    pops: (
-        (u64, u64),
-        Option<(NodeKey, NodeKey)>,
-        Vec<(NodeKey, NodeKey)>,
-    ),
+    pops: PopCache,
     #[cfg(test)]
     pub(super) pops_rebuilds: usize,
     /// The kernel's layout pass after the stage's own last layout, and the last pass of a layout something else

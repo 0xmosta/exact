@@ -510,9 +510,11 @@ impl Icon {
                 &picture.rgba[row * picture.width as usize * 4..][..picture.width as usize * 4];
             let to = &mut argb[((top as usize + row) * width as usize + left as usize) * 4..]
                 [..picture.width as usize * 4];
-            for (to, from) in to.chunks_exact_mut(4).zip(from.chunks_exact(4)) {
+            let (to, _) = to.as_chunks_mut::<4>();
+            let (from, _) = from.as_chunks::<4>();
+            for (to, from) in to.iter_mut().zip(from) {
                 let pixel = u32::from_be_bytes([from[3], from[0], from[1], from[2]]);
-                to.copy_from_slice(&pixel.to_ne_bytes());
+                *to = pixel.to_ne_bytes();
             }
         }
         Icon {
@@ -1253,21 +1255,22 @@ impl Wheel {
             source,
             Some(wl_pointer::AxisSource::Finger | wl_pointer::AxisSource::Continuous)
         );
-        turned.then(|| {
-            if !touchpad && steps != (0, 0) {
-                Pointed::Wheel {
-                    lines: true,
-                    touchpad: false,
-                    x: steps.0 as f32,
-                    y: steps.1 as f32,
-                }
-            } else {
-                Pointed::Wheel {
-                    lines: false,
-                    touchpad,
-                    x: distance.0 as f32,
-                    y: distance.1 as f32,
-                }
+        if !turned {
+            return None;
+        }
+        Some(if !touchpad && steps != (0, 0) {
+            Pointed::Wheel {
+                lines: true,
+                touchpad: false,
+                x: steps.0 as f32,
+                y: steps.1 as f32,
+            }
+        } else {
+            Pointed::Wheel {
+                lines: false,
+                touchpad,
+                x: distance.0 as f32,
+                y: distance.1 as f32,
             }
         })
     }

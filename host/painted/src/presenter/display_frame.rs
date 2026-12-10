@@ -813,20 +813,20 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
             self.repaint();
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        if self
-            .display
-            .ahead
-            .as_ref()
-            .is_some_and(|id| Rc::ptr_eq(id, &frame.identity))
-        {
-            self.display.ahead = None;
-            if let Some(picture) = frame.identity.picture.borrow_mut().take() {
-                self.discard_picture(picture);
+        } else {
+            #[cfg(target_os = "linux")]
+            if self
+                .display
+                .ahead
+                .as_ref()
+                .is_some_and(|id| Rc::ptr_eq(id, &frame.identity))
+            {
+                self.display.ahead = None;
+                if let Some(picture) = frame.identity.picture.borrow_mut().take() {
+                    self.discard_picture(picture);
+                }
+                self.repaint();
             }
-            self.repaint();
         }
     }
 

@@ -324,9 +324,7 @@ fn a_commit_that_paint_moves_an_area_by_reads_the_areas_again() {
     let inset = format!(r#"{size} position="sticky" left=(inserted ? 0 : -1000)"#);
     let fixed = format!(r#"{size} position=(inserted ? "fixed" : "absolute") left=0 top=0"#);
     // Scaled by a quarter, it stays inside the pager's range.
-    let deep = format!(
-        r#"width=400 height=100 top=50 position="relative" translate=(inserted ? "0px 0px 100px" : "0px 0px 0px")"#
-    );
+    let deep = r#"width=400 height=100 top=50 position="relative" translate=(inserted ? "0px 0px 100px" : "0px 0px 0px")"#;
     let timeline = format!(
         r#"{size} animation="slide 1s linear both" animation-timeline="--read" animation-range="60px 100px""#
     );
@@ -344,13 +342,13 @@ fn a_commit_that_paint_moves_an_area_by_reads_the_areas_again() {
             "",
             "",
             "width=400 height=200 perspective=500",
-            &deep,
+            deep,
         ),
         (
             "translate-z around",
             "",
             "perspective=500",
-            &deep,
+            deep,
             "width=400 height=100",
         ),
         ("a scroll timeline", "", "", wrap, &timeline),

@@ -47,7 +47,7 @@ pub(super) fn screen_orientation(
     height: u32,
     turns: u32,
 ) -> exact_runner::ScreenOrientation {
-    let natural_portrait = if turns % 2 == 0 {
+    let natural_portrait = if turns.is_multiple_of(2) {
         height >= width
     } else {
         width >= height

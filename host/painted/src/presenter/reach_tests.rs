@@ -749,8 +749,10 @@ fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    let mut session = exact_kernel::SessionUpdate::default();
-    session.band = [50., 0., 0., 0.];
+    let session = exact_kernel::SessionUpdate {
+        band: [50., 0., 0., 0.],
+        ..Default::default()
+    };
     p.host
         .runner_mut()
         .kernel_mut()
@@ -806,8 +808,10 @@ fn sync_reach_prunes_dead_nodes_and_bumps_generation_with_surviving_boxes() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    let mut session = exact_kernel::SessionUpdate::default();
-    session.band = [50., 0., 0., 0.];
+    let session = exact_kernel::SessionUpdate {
+        band: [50., 0., 0., 0.],
+        ..Default::default()
+    };
     p.host
         .runner_mut()
         .kernel_mut()

@@ -146,10 +146,7 @@ fn walk(k: &Kernel, ids: &[ViewId], at: (f32, f32), on_pixel_grid: bool) -> Reve
             on_pixel_grid,
         })
         .collect();
-    RevealWalk {
-        pictures,
-        ..Default::default()
-    }
+    RevealWalk { pictures }
 }
 /// A frame: each part drawn where it holds what shows, then submitted.
 fn paint(i: &mut Images, k: &Kernel, ids: &[ViewId], stage: (f32, f32)) {

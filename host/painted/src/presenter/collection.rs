@@ -54,6 +54,8 @@ impl ModelScroll {
     }
 }
 
+type OwedScroll = (NodeKey, Option<(f32, f32)>, bool);
+
 #[derive(Default)]
 pub(super) struct State {
     cursors: BTreeMap<ViewId, Cursor>,
@@ -63,7 +65,7 @@ pub(super) struct State {
     scroll_events: VecDeque<(ViewId, NodeKey, bool)>,
     /// Scrollers whose input moved an anchor-corrected model ([`Presenter::owe_scroll`]): the
     /// offset the reader last saw reported, `None` when an earlier move's event was still queued.
-    owed_scrolls: BTreeMap<ViewId, (NodeKey, Option<(f32, f32)>, bool)>,
+    owed_scrolls: BTreeMap<ViewId, OwedScroll>,
     /// The list's own positions a reader's move carries onto its next input sequence.
     carried: BTreeMap<ViewId, ModelScroll>,
     /// The host runs a scroll's collection pass itself, after the frame it
@@ -976,12 +978,7 @@ impl<D: DataSource> Presenter<D> {
             // layout. Feed THIS port's new offset/sequence before sync_commit's
             // contact check, not an unrelated queued List first. No guard is
             // bypassed: deletion/reflow still fails during that feedback turn.
-            self.queue_collections();
-            if let Some(index) = self.collection.queue.iter().position(|id| *id == view) {
-                self.collection.queue.remove(index);
-                self.collection.queue.push_front(view);
-            }
-            error = error.or(self.refine_collections());
+            error = error.or(self.refine_collection(view));
         }
         error = error.or(if owned_edge {
             // Finish ordinary receipt effects/retirement without scheduling a
@@ -1119,6 +1116,16 @@ impl<D: DataSource> Presenter<D> {
         }
         self.scroll_end_moved(view, Completion::Glide);
         self.executor.notify();
+    }
+    /// Prioritize `view` ahead of other queued collections so its feedback
+    /// lands in this pass even when earlier lists sit ahead of it.
+    pub(super) fn refine_collection(&mut self, view: ViewId) -> Option<String> {
+        self.queue_collections();
+        if let Some(index) = self.collection.queue.iter().position(|id| *id == view) {
+            self.collection.queue.remove(index);
+            self.collection.queue.push_front(view);
+        }
+        self.refine_collections()
     }
     pub(super) fn refine_collections(&mut self) -> Option<String> {
         if self.collection.hold {

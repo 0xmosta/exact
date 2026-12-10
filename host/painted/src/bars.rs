@@ -757,9 +757,7 @@ impl<D: DataSource> Host<D> {
                         return None;
                     }
                     let kernel = self.runner.kernel();
-                    if kernel.host_block(id).is_none() {
-                        return None;
-                    }
+                    kernel.host_block(id)?;
                     let key = kernel.node(id)?.key;
                     let settled = snap.routes.get(&key)?;
                     if settled.band == band

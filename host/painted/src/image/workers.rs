@@ -130,7 +130,7 @@ impl SourceOwner {
             transient: false,
             after: None,
         });
-        let message = failure.message.clone();
+        let message = remote::redacted(&failure.message, &self.name);
         let transient = failure
             .transient
             .then(|| failure.after.unwrap_or_else(std::time::Instant::now));
@@ -144,7 +144,7 @@ impl SourceOwner {
         downloads.forget(&self.name, &body);
         eprintln!(
             "exact: image {}: {message}",
-            remote::without_query(&self.name)
+            super::journal::journal_source(&self.name)
         );
         *self.message.lock().unwrap() = Some(message);
     }
@@ -800,7 +800,7 @@ impl Backend {
                 let message = remote::redacted(&failure.message, &source.name);
                 eprintln!(
                     "exact: image {}: {message}",
-                    remote::without_query(&source.name)
+                    super::journal::journal_source(&source.name)
                 );
                 *source.message.lock().unwrap() = Some(message);
                 *source.transient.lock().unwrap() = failure

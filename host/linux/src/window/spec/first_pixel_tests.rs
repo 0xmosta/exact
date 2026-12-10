@@ -545,10 +545,12 @@ fn hidden_preload_completion_during_probe_keeps_its_wake() {
     }
 }
 
+type WakeCallback = Rc<RefCell<Option<Box<dyn FnOnce() + Send>>>>;
+
 #[derive(Clone)]
 struct SyncActivationData {
     loaded: Rc<Cell<bool>>,
-    wake: Rc<RefCell<Option<Box<dyn FnOnce() + Send>>>>,
+    wake: WakeCallback,
     clock_bump: Option<(Rc<Cell<f64>>, f64)>,
     active: bool,
 }

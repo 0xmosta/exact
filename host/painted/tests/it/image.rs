@@ -334,7 +334,7 @@ fn a_computed_symbol_that_draws_nothing_is_journalled_once_per_source() {
     assert!(error.is_none(), "{error:?}");
     let next = p.host().kernel().find_by_test_id("next")[0];
     let next = p.host().kernel().node_by_key(next).unwrap().id;
-    let mut said = |p: &mut Presenter<()>| {
+    let said = |p: &mut Presenter<()>| {
         for _ in 0..3 {
             p.frame();
         }

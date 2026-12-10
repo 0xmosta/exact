@@ -65,11 +65,11 @@ fn has_image_brand(ftyp: &[u8]) -> bool {
     if ftyp.len() < 8 || !(ftyp.len() - 8).is_multiple_of(4) {
         return false;
     }
-    let major = &ftyp[0..4];
-    let compat = &ftyp[8..];
-    std::iter::once(major)
-        .chain(compat.chunks_exact(4))
-        .any(|brand| BRANDS.iter().any(|known| known.as_slice() == brand))
+    let major: [u8; 4] = ftyp[0..4].try_into().unwrap();
+    let (compat, _) = ftyp[8..].as_chunks::<4>();
+    std::iter::once(&major)
+        .chain(compat)
+        .any(|brand| BRANDS.contains(&brand))
 }
 
 fn parse_pitm(payload: &[u8]) -> Option<u32> {
@@ -201,7 +201,7 @@ fn parse_meta(payload: &[u8]) -> Option<(f64, f64)> {
                 Some(Prop::Clap(cw, ch)) if *cw > 0 && *ch > 0 && *cw <= w && *ch <= h => {
                     (w, h) = (*cw, *ch);
                 }
-                Some(Prop::Irot(angle)) if matches!(angle, 1 | 3) => {
+                Some(Prop::Irot(1 | 3)) => {
                     std::mem::swap(&mut w, &mut h);
                 }
                 _ => {}

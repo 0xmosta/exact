@@ -509,3 +509,60 @@ fn same_shown_value_update_advances_baseline_before_type_changes_to_number() {
         "same-shown update followed by type=number in one advance must keep draft"
     );
 }
+
+#[test]
+fn root_key_focusing_node_on_tab_runs_tab_default_unless_prevented() {
+    let source = r#"component App
+  state block = false
+  state pressed = 0
+  action onKey(k: string)
+    if k == "Tab" || k == "Enter"
+      focus("second")
+      if block
+        preventDefault()
+  action hit
+    pressed = pressed + 1
+  action toggle
+    block = !block
+  view
+    column width=300 height=200 key=onKey
+      button "First" testId="first"
+      button "Second" id="second" testId="second" press=hit
+      button "Third" testId="third"
+      button "Block" testId="block" press=toggle
+"#;
+    let mut p = boot(source);
+    p.frame();
+    let (second, third, block) = (id(&p, "second"), id(&p, "third"), id(&p, "block"));
+    assert_eq!(p.focus(), None);
+
+    // Without preventDefault, Tab's default advances from the node the root key handler focused.
+    p.hardware_key("Tab", "Tab", true, false);
+    p.hardware_key("Tab", "Tab", false, false);
+    assert_eq!(
+        p.focus(),
+        Some(third),
+        "Tab default must advance past the node focused by the root key handler"
+    );
+
+    // Non-Tab key focusing a node must not run that node's default action (e.g. Enter pressing it).
+    p.set_focus(None, 10.);
+    p.hardware_key("Enter", "Enter", true, false);
+    p.hardware_key("Enter", "Enter", false, false);
+    assert_eq!(p.focus(), Some(second));
+    assert_eq!(
+        p.host.runner().slot("pressed"),
+        Some(&exact_runner::Value::Number(0.0))
+    );
+
+    // With preventDefault, Tab stays on the node the root key handler focused.
+    p.tap(block).unwrap();
+    p.set_focus(None, 20.);
+    p.hardware_key("Tab", "Tab", true, false);
+    p.hardware_key("Tab", "Tab", false, false);
+    assert_eq!(
+        p.focus(),
+        Some(second),
+        "preventDefault on root Tab must keep focus on the node the handler focused"
+    );
+}

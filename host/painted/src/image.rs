@@ -938,12 +938,15 @@ impl Images {
         let device_scale = self.scale;
         let clear_epoch = self.backend.session.clear_epoch();
         let session_budget = self.backend.session.budget();
-        let avail_upgrade = self
+        let avail_upgrade = if self
             .views
             .values()
             .any(|v| v.request.is_some() && v.budget_limited)
-            .then(|| session_budget.min(self.backend.session.unheld_bytes()))
-            .unwrap_or(0);
+        {
+            session_budget.min(self.backend.session.unheld_bytes())
+        } else {
+            0
+        };
         let decode_enabled = self.decode_enabled;
         let mut any_errored_uncleared = false;
         for (&id, view) in &self.views {

@@ -139,9 +139,10 @@ fn windows_a_smaller_plan_shares_a_resident_streamed_baseline_jpeg() {
     assert!(streamed.peak_bytes() < preferred.peak_bytes());
 
     let mut k = Kernel::with_monospace();
-    let mut style = StyleProps::default();
-    style.width = exact_kernel::Dimension::Points(320.);
-    style.height = exact_kernel::Dimension::Points(106.);
+    let mut style = StyleProps::default().with_rows(|rows| {
+        rows.width = exact_kernel::Dimension::Points(320.);
+        rows.height = exact_kernel::Dimension::Points(106.);
+    });
     style.mask.set(StyleId::Width);
     style.mask.set(StyleId::Height);
     // View 2 warms 384x128 as WIC_STREAMED_SRGB8.

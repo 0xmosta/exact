@@ -838,7 +838,16 @@ impl<D: DataSource> Presenter<D> {
             if let Some(e) = error {
                 eprintln!("exact: {e}");
             }
-            if prevented || self.focus.is_some() {
+            // Run commands the root `key` handler queued (such as `focus(...)`)
+            // before deciding whether the key's default runs from that focus.
+            self.run_commands_now();
+            if prevented {
+                return;
+            }
+            if self.focus.is_some() {
+                if name == "Tab" {
+                    self.key_default(name, code, repeat, now_ms);
+                }
                 return;
             }
             // Then the chord's clipboard event: a selection's `copy` goes
@@ -923,6 +932,15 @@ impl<D: DataSource> Presenter<D> {
         }
         // Before Space presses: during a menu's type-ahead it is one more letter.
         if self.type_ahead_key(id, name, now_ms) {
+            return;
+        }
+        if self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| n.node_type != NodeType::TextInput)
+            && self.focused_clipboard_key(id, chord, now_ms)
+        {
             return;
         }
         let Some(node) = self.host.kernel().node(id) else {

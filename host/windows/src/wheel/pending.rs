@@ -129,7 +129,7 @@ impl Pending {
         self.source.record_raw_mouse_wheel(x, y, at_ms);
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     pub fn record_touchpad_at(&mut self, at_ms: f64) {
         self.source.record_touchpad_at(at_ms);
     }

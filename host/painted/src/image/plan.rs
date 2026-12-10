@@ -52,14 +52,18 @@ pub(super) fn share_covering(
     if let Some(pixels) = covering(session, source, generation, variant, decode.pixels) {
         let adopted = (pixels != decode.pixels)
             .then(|| DecodePlan::new(header, (pixels.width, pixels.height)).ok())
-            .flatten()
-            .and_then(|p| {
-                #[cfg(windows)]
-                if variant == exact_raster::variant::WIC_STREAMED_SRGB8 {
-                    return p.streamed();
-                }
+            .flatten();
+        #[cfg(windows)]
+        let adopted = adopted.and_then(|p| {
+            if variant == exact_raster::variant::WIC_STREAMED_SRGB8 {
+                p.streamed()
+            } else {
                 Some(p.for_budget(budget))
-            })
+            }
+        });
+        #[cfg(not(windows))]
+        let adopted = adopted.map(|p| p.for_budget(budget));
+        let adopted = adopted
             .filter(|p| p.storage() == variant)
             .filter(|p| p.peak_bytes() <= budget)
             .unwrap_or(decode);
@@ -101,6 +105,7 @@ pub(super) fn plan_view(
     if view.rendering != exact_kernel::ImageRendering::Auto {
         let natural = header.metadata.natural;
         if let Ok(decode) = png_decode::DecodePlan::new(header, (natural.width, natural.height)) {
+            let decode = decode.for_budget(available);
             if decode.peak_bytes() <= available {
                 return Ok(decode);
             }
