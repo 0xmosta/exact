@@ -1,5 +1,6 @@
-import { lstatSync, readdirSync, readlinkSync, statSync, watch } from 'node:fs';
-import { resolve } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync, watch } from 'node:fs';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 
 import { readBuilds } from '../../scripts/app.mjs';
@@ -230,4 +231,94 @@ export function watchDirectoryInputs(directory, changed, { readNames = readdirSy
   poll.unref?.();
   // Reconcile a new subscription while still reporting edits to names both sets contain.
   return { updateNames() { scan(true, true); }, close() { closed = true; clearInterval(poll); watcher?.close(); entries.clear(); } };
+}
+
+export function emptyContractGraph() {
+  return { files: new Set(), dirs: new Set(), shallow: [], sources: new Set() };
+}
+
+/** Parse `contract sources` JSON into watched package files, directories, link parents and absolute sources (LLP 1091 D10). */
+export function parseContractGraph(stdout) {
+  const nearest = (path) => { while (!existsSync(path) && dirname(path) !== path) path = dirname(path); return path; };
+  try {
+    const graph = JSON.parse(stdout);
+    const files = new Set([...graph.sources.filter(s => s.origin === 'package').map(s => s.path), ...graph.consulted]);
+    // Either separator: `contract sources` prints the platform's paths.
+    const under = (d, root) => { const r = relative(root, d); return r === '' || (!r.startsWith('..') && !isAbsolute(r)); };
+    const inside = d => graph.packages.some(p => under(d, p.root)) || /(^|[\\/])node_modules([\\/]|$)/.test(d)
+      || graph.consulted.some(c => basename(c) === 'package.json' && dirname(c) === d);
+    // Watched where they really are: a watch root that is a link is refused.
+    const real = d => { try { return realpathSync(d); } catch { return d; } };
+    const dirs = new Set([...graph.packages.map(p => p.root), ...graph.consulted.map(c => nearest(dirname(c))).filter(inside)].map(real));
+    const shallow = new Map();
+    for (const c of graph.consulted) {
+      const match = [...c.matchAll(/[\\/]node_modules[\\/]/g)].pop();
+      if (match) {
+        const parent = c.slice(0, match.index);
+        if (!existsSync(resolve(parent, 'node_modules')) && existsSync(parent)) shallow.set(`${parent}\0node_modules`, [parent, 'node_modules']);
+      }
+      for (let dir = dirname(c); dirname(dir) !== dir; dir = dirname(dir)) {
+        try { if (lstatSync(dir).isSymbolicLink()) shallow.set(`${dirname(dir)}\0${basename(dir)}`, [dirname(dir), basename(dir)]); } catch {}
+      }
+    }
+    const sources = new Set([...graph.sources.filter(s => isAbsolute(s.path)).map(s => s.path), ...graph.consulted]);
+    return { files, dirs, shallow: [...shallow.values()], sources };
+  } catch { return emptyContractGraph(); }
+}
+
+/** Read `contract sources` once synchronously before listening, then refresh off the event loop so
+ * generation announcements and HTTP responses flush without waiting for `cargo run`. */
+export function createContractGraphReader({
+  contractPath,
+  root,
+  env,
+  spawnChild = spawn,
+  spawnSyncChild = spawnSync,
+  spawnOptions = {},
+  stopChild = child => { try { child.kill('SIGKILL'); } catch {} },
+}) {
+  let latest = emptyContractGraph(), inFlight = null, scheduled = null, dirty = false, closed = false;
+  const listeners = new Set();
+  const args = () => ['run', '-q', '-p', 'contract', '--', 'sources', typeof contractPath === 'function' ? contractPath() : contractPath];
+  const start = () => {
+    scheduled = null;
+    if (closed || inFlight) return;
+    let stdout = '';
+    const child = spawnChild('cargo', args(), { cwd: root, env, stdio: ['ignore', 'pipe', 'ignore'], ...spawnOptions });
+    inFlight = child;
+    child.stdout?.on('data', chunk => { stdout += chunk; });
+    const finish = () => {
+      if (inFlight !== child) return;
+      inFlight = null;
+      if (closed) return;
+      if (stdout.trim()) latest = parseContractGraph(stdout);
+      const pending = [...listeners];
+      if (!dirty) listeners.clear();
+      for (const listener of pending) listener(latest);
+      if (dirty && !closed) { dirty = false; start(); }
+    };
+    child.once('error', finish);
+    child.once('close', finish);
+  };
+  return {
+    current: () => latest,
+    readSync() {
+      const r = spawnSyncChild('cargo', args(), { cwd: root, env, encoding: 'utf8' });
+      latest = parseContractGraph(r.stdout ?? '');
+      return latest;
+    },
+    refresh(onGraph) {
+      if (closed) return;
+      if (onGraph) listeners.add(onGraph);
+      if (inFlight) { dirty = true; return; }
+      if (!scheduled) scheduled = setImmediate(start);
+    },
+    close() {
+      closed = true;
+      clearImmediate(scheduled); scheduled = null;
+      dirty = false; listeners.clear();
+      const child = inFlight; inFlight = null;
+      if (child) void stopChild(child);
+    },
+  };
 }

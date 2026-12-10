@@ -11,6 +11,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[path = "picker_agent.rs"]
+mod agent_roots;
 #[cfg(unix)]
 #[path = "picker_unix.rs"]
 mod unix;
@@ -321,29 +323,21 @@ pub fn know_roots(app_id: &str) {
 }
 
 /// The app's `data`, `cache` and `tmp` directories. A scripted drive
-/// without a scratch store has none; its picks land in a directory of this
-/// process's own, removed at its exit.
+/// without a scratch store has none; its picks land in a unique directory of
+/// this process's own, created exclusively and removed at its exit.
 pub fn roots() -> [PathBuf; 3] {
-    if let Some(r) = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        return r;
+    let mut guard = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = guard.as_ref() {
+        return r.clone();
     }
-    let base = agent_roots();
-    #[cfg(unix)]
-    ibex2::process::wait_at_exit(|| {
-        let _ = std::fs::remove_dir_all(agent_roots());
-    });
+    let base = agent_roots::fallback_base();
     let r = [
         base.join("data"),
         base.join("cache"),
         base.join("temporary"),
     ];
-    *ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.clone());
+    *guard = Some(r.clone());
     r
-}
-
-/// The directory of this process's own that [`roots`] falls back to.
-fn agent_roots() -> PathBuf {
-    std::env::temp_dir().join(format!("exact-agent-{}", std::process::id()))
 }
 
 /// Where an `app:/data|cache|tmp/…` path names (D7), for a file the host

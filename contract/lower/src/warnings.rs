@@ -213,7 +213,7 @@ pub(crate) fn with_text_styles(
         .structure()
         .walk_regions_with(start, warning_regions);
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
-    let (mut seen_buttons, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
+    let (mut seen_roles, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
     let mut owned = BTreeSet::new();
     let mut seen_route_flex = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
@@ -253,10 +253,14 @@ pub(crate) fn with_text_styles(
                     out.extend(said);
                 }
             }
-            // A later inline may be the first to produce a button warning.
+            // A later use of a component may be the first to warn, or warn for a different
+            // slot fill or `role` prop at the same component element span.
             out.extend(
                 roles::button(tag, attrs, visit, span, &guards)
-                    .filter(|w| seen_buttons.insert((w.id, w.span))),
+                    .chain(roles::dialog_role(tag, attrs, span))
+                    .chain(roles::level_without_heading(tag, attrs, span))
+                    .chain(roles::keys(attrs, visit, span, &controlled))
+                    .filter(|w| seen_roles.insert((w.id, w.span, w.message.clone()))),
             );
             // A later specialization of a component may be the first whose role reaches alertdialog.
             out.extend(
@@ -271,11 +275,6 @@ pub(crate) fn with_text_styles(
                 )
                 .filter(|w| seen_alert_font.insert(w.span)),
             );
-            if fresh {
-                out.extend(roles::dialog_role(tag, attrs, span));
-                out.extend(roles::level_without_heading(tag, attrs, span));
-                out.extend(roles::keys(attrs, visit, span, &controlled));
-            }
             if fresh {
                 line_height::multiplier(attrs, &mut out);
                 if tag == "video" && !has(attrs, "metadata") {
