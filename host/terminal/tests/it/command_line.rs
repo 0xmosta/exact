@@ -505,3 +505,32 @@ fn help_names_the_flags() {
     child.stdin.take().unwrap().write_all(b"").unwrap();
     assert!(child.wait().unwrap().success());
 }
+
+/// Issue #3984: a query flag with no value leaves its parameter empty and
+/// lets the following host flag (`--json`, `--print`, `--help`) take effect,
+/// while `--flag=--json` passes `--json` as the value.
+#[test]
+fn bare_query_flag_before_host_flag_keeps_host_flag() {
+    let source = "routes nav\n  home \"/\"\ncomponent App\n  derive speed = searchParam(top(nav), \"speed\")\n  derive scenario = searchParam(top(nav), \"scenario\")\n  view\n    column\n      text `speed=${speed} scenario=${scenario}`\n";
+    let path = entry("bare-query", source);
+
+    let out = run(&path, &["--speed", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let state = json(&out);
+    assert_eq!(state["derives"]["speed"], "");
+    assert_eq!(state["navigation"]["url"], "/?speed=");
+
+    let out = run(&path, &["--scenario", "--print"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "speed= scenario=\n");
+
+    let out = run(&path, &["--speed=--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "speed=--json scenario=\n");
+
+    let out = run(&path, &["--speed", "2", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let state = json(&out);
+    assert_eq!(state["derives"]["speed"], "2");
+    assert_eq!(state["navigation"]["url"], "/?speed=2");
+}
