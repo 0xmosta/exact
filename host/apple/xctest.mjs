@@ -745,7 +745,7 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null, native
  *  accessibility runtime held on for those runs. A simulator with a hinge boots closed, and a clone
  *  is a boot: the tests that say `missing("hinge", …)` run after that parallel hosted run, on the
  *  simulator itself, which is opened to 180° for them (`hingeFactory`, the Duo smoke's helper) and
- *  closed again. Tests needing real touches share one hosted process,
+ *  restored to its starting angle. Tests needing real touches run on the display they require and share a hosted process,
  *  one after another, except a test that says `missing("process", …)`: it runs before them, in a process
  *  of its own, on a touch runner no drive has used. The Canvas 2D GPU module's own run apart with it
  *  loaded (`canvasGpu`): loaded, every canvas draws on the GPU, and the others read the Core
@@ -784,15 +784,33 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   const hinged = hasSimulatorHinge({ type: deviceType });
   // Tests wait for UIKit's hinge report only on a simulator that has a hinge (Coverage.swift `foldKnown`)
   env = { ...env, TEST_RUNNER_EXACT_HAS_HINGE: hinged ? '1' : '0' };
-  const hingeOnly = hinged ? hostedTests(testDir, 'hinge').filter(t => appOnly.includes(t)) : [];
+  const hingeTests = hinged ? hostedTests(testDir, 'hinge') : [];
+  const hingeOnly = hingeTests.filter(t => appOnly.includes(t));
+  const unfoldedTouches = hingeTests.filter(t => touchOnly.includes(t));
   const hostedOnly = appOnly.filter(t => !hingeOnly.includes(t));
   // A touch test that says missing("process", …) runs in a hosted process of its own, before the touch tests that share one
   const ownProcess = hostedTests(testDir, 'process').filter(selected);
   const untouched = ownProcess.filter(t => !touchOnly.includes(t));
   if (untouched.length) throw new Error(`${untouched.join(', ')}: missing("process", …) without missing("touch", …); only the touch run gives a test a process of its own, so say both in the test`);
-  const closedTouch = hostedTests(testDir, 'hinge').filter(t => touchOnly.includes(t));
-  if (closedTouch.length) throw new Error(`${closedTouch.join(', ')}: missing("hinge", …) with missing("touch", …); the touch run's simulator is closed, so a test says one of them`);
   const failures = [];
+  const whenUnfolded = async runUnfolded => {
+    try {
+      const { withAccessibilityLock } = await import('./touches.mjs');
+      await withAccessibilityLock(udid, async () => {
+        const hinge = (hingeFactory ?? hingeHelper)(udid);
+        const startingAngle = Number.parseFloat(hinge('angle'));
+        if (!Number.isFinite(startingAngle) || startingAngle < 0 || startingAngle > 180) {
+          throw new Error(`Could not read the starting hinge angle of simulator ${udid}. Check that the iPhone Duo is booted and retry.`);
+        }
+        try {
+          if (startingAngle !== 180) hinge('fold', 180);
+          // A prerequisite missing on a simulator opened for the run fails the test
+          await runUnfolded({ ...env, TEST_RUNNER_EXACT_HINGE: '180', TEST_RUNNER_EXACT_REQUIRED: '1' });
+        } catch (error) { failures.push(error); }
+        finally { hinge('fold', startingAngle); }
+      });
+    } catch (error) { failures.push(error); }
+  };
   // A test still running at its allowance fails, and the run goes on with the next test in a new
   // process: a test that hangs (as a share sheet waiting on a simulator's `sharingd` can) costs its
   // allowance, not the rest of the run
@@ -826,20 +844,7 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
       if (hingeOnly.length) {
         // xcodebuild shut the simulator down to test on its clones
         if (hostedOnly.length) run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
-        const { simulatorDisplay } = await import('../../scripts/agent-launch.mjs');
-        const hinge = (hingeFactory ?? hingeHelper)(udid);
-        let folded = false;
-        const fold = degrees => simulatorDisplay(udid, () => { folded = true; hinge('fold', degrees); });
-        try {
-          await fold(180);
-          // The simulator was opened for these tests, so a prerequisite one lacks fails it (EXACT_REQUIRED)
-          testRun(hosted, hingeOnly.map(t => `-only-testing:${t}`), { ...env, TEST_RUNNER_EXACT_HINGE: '180', TEST_RUNNER_EXACT_REQUIRED: '1' }, false);
-        } catch (error) { failures.push(error); }
-        finally {
-          // With the display busy at the open, the hinge is another drive's and stays as it is
-          try { if (folded) await fold(0); }
-          catch (error) { failures.push(error); }
-        }
+        await whenUnfolded(unfoldedEnv => testRun(hosted, hingeOnly.map(t => `-only-testing:${t}`), unfoldedEnv, false));
       }
     } catch (error) { failures.push(error); }
     finally {
@@ -857,27 +862,28 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
       }
     }
   }
-  if (touchOnly.length) {
+  const runTouches = async (tests, runEnv, foldable = false) => {
+    const isolated = ownProcess.filter(t => tests.includes(t));
     let touches;
     try {
-      run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
       const { openTouches } = await import('./touches.mjs');
-      touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+      const options = { udid, appId: 'com.exact.testhost', ...(foldable ? { foldable } : {}) };
+      touches = await openTouches(options);
       // A test of its own takes a runner no drive has used: what an earlier keyboard leaves may be the runner's
-      if (ownProcess.length && touches.kept) {
+      if (isolated.length && touches.kept) {
         const failed = await touches.end();
         if (failed) throw failed;
-        touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+        touches = await openTouches(options);
       }
       // One runner takes each process's connections in turn, with the port and token handed off once
       const { port, token } = await touches.handoff();
-      const touchEnv = { ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token };
+      const touchEnv = { ...runEnv, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token };
       // Each test of its own first: after the shared process's keyboard tests the card's tap failed in a process of its
       // own too, on the same simulator and touch runner, so what they leave outlives the process. The simulator is a
       // fresh boot here when the hosted run went before, since xcodebuild shuts it down while it tests on clones. Run
       // the shared process only when it has tests: xcodebuild with no -only-testing runs every test
-      for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
-      const shared = touchOnly.filter(t => !ownProcess.includes(t));
+      for (const test of isolated) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
+      const shared = tests.filter(t => !isolated.includes(t));
       if (shared.length) testRun(hosted, shared.map(t => `-only-testing:${t}`), touchEnv, false);
     } catch (error) { failures.push(error); }
     finally {
@@ -891,6 +897,14 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
         }
       } catch (error) { failures.push(error); }
     }
+  };
+  if (touchOnly.length) {
+    try {
+      run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
+      const closedTouches = touchOnly.filter(t => !unfoldedTouches.includes(t));
+      if (closedTouches.length) await runTouches(closedTouches, env);
+      if (unfoldedTouches.length) await whenUnfolded(unfoldedEnv => runTouches(unfoldedTouches, unfoldedEnv, true));
+    } catch (error) { failures.push(error); }
   }
   if (!classes || classes.includes(gpuTests)) testRun(bare, [`-only-testing:${gpuTests}`], { ...env, TEST_RUNNER_EXACT_CANVAS_GPU_DYLIB: canvasGpu });
   // Warn of clones left over rather than fail: they fail no test
