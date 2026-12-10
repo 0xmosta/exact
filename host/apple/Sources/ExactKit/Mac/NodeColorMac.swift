@@ -45,6 +45,8 @@ extension NodeView {
             paragraphOwner.needsDisplay = true
             applyStyle(style)
             needsDisplay = true
+        } else {
+            refreshTextForAppearance()
         }
         presenter?.controls.appearanceChanged(self)
     }

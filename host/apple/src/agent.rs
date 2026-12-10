@@ -89,13 +89,18 @@ impl<D: DataSource> Host<D> {
             Some("state") => self.state_reply(request),
             Some("boxLayout") => self.box_layout_reply(),
             Some("clockCounts") => format!(
-                "{{\"inflight\":{},\"background\":{}{}}}",
+                "{{\"inflight\":{},\"background\":{}{}{}}}",
                 self.runner.in_flight().len(),
                 self.runner.background_operations(),
                 if exact_runner::json::field_bool(request, "data")
                     && self.runner.answer_timer_due_now()
                 {
                     ",\"answerTimerDue\":true"
+                } else {
+                    ""
+                },
+                if self.route_overflow_requested() {
+                    ",\"routeOverflowPending\":true"
                 } else {
                     ""
                 },

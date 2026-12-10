@@ -857,5 +857,64 @@ final class ScrollRoutingTests: XCTestCase {
         XCTAssertEqual(heard, [6], "nor does its old parent hear it")
         XCTAssertNil(p.views[6])
     }
+
+    /// A scroller with `overflow-x: hidden` and reversed horizontal overflow (`row-reverse` or `direction: rtl`)
+    /// still shifts its document by `-contentOrigin.x` so programmatic `scrollLeft` reaches the negative overflow.
+    func testReversedHiddenAxisShiftsDocumentForScriptScroll() throws {
+        _ = NSApplication.shared
+        let p = Presenter()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        defer { window.close() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "scroll",
+             "style": ["overflow_x": "hidden", "overflow_y": "auto", "direction": "rtl"]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 200, "h": 120],
+            ["op": "content", "id": 1, "w": 500, "h": 400, "x": -300, "y": 0],
+        ]))
+        let node = try XCTUnwrap(p.views[1]), sv = try XCTUnwrap(node.scroll), doc = try XCTUnwrap(sv.documentView)
+        XCTAssertFalse(sv.scrollsX)
+        XCTAssertTrue(sv.scrollsY)
+        XCTAssertEqual(sv.contentShift.x, 300, accuracy: 0.5, "reversed hidden X axis shifts document")
+        XCTAssertEqual(doc.bounds.origin.x, -300, accuracy: 0.5)
+        XCTAssertEqual(sv.contentView.bounds.minX, 300, accuracy: 0.5, "starts at scrollLeft = 0")
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollLeft": "-120"]]]))
+        XCTAssertEqual(sv.contentView.bounds.minX, 180, accuracy: 0.5, "script scrollLeft reaches reversed hidden overflow")
+        XCTAssertEqual(sv.contentView.bounds.minX - sv.contentShift.x - sv.scrollRange.minX, -120, accuracy: 0.5)
+    }
+
+    /// While AppKit runs a scroll gesture on a `ChainingScrollView`, `RangeClipView` holds any axis whose style
+    /// hides scrolling (`!scrollsX` / `!scrollsY`), while programmatic writes through `writingOffset` still land.
+    func testAppKitLiveScrollHoldsHiddenAxisOriginWhileAllowingScriptWrites() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let sv = scroller()
+        sv.scrollsX = false
+        sv.scrollsY = true
+        sv.documentView = FlippedView(frame: NSRect(x: 0, y: 0, width: 500, height: 600))
+        window.contentView = sv
+        sv.layoutSubtreeIfNeeded()
+        // A script sets scrollLeft on the hidden X axis first.
+        ChainingScrollView.writingOffset { sv.contentView.scroll(to: NSPoint(x: 75, y: 0)) }
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 75, accuracy: 0.5)
+        // During AppKit's live scroll, diagonal deltas move Y and leave the hidden X axis at 75.
+        sv.liveScrolling = true
+        defer { sv.liveScrolling = false }
+        let constrained = sv.contentView.constrainBoundsRect(NSRect(x: 140, y: 120, width: 200, height: 200))
+        XCTAssertEqual(constrained.origin.x, 75, accuracy: 0.5, "constrainBoundsRect holds hidden X")
+        XCTAssertEqual(constrained.origin.y, 120, accuracy: 0.5, "constrainBoundsRect allows scrolling Y")
+        sv.contentView.scroll(to: NSPoint(x: 140, y: 120))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 75, accuracy: 0.5, "scroll(to:) holds hidden X during live scroll")
+        XCTAssertEqual(sv.contentView.bounds.origin.y, 120, accuracy: 0.5, "scroll(to:) moves Y during live scroll")
+        sv.contentView.setBoundsOrigin(NSPoint(x: 10, y: 160))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 75, accuracy: 0.5, "setBoundsOrigin holds hidden X during live scroll")
+        XCTAssertEqual(sv.contentView.bounds.origin.y, 160, accuracy: 0.5, "setBoundsOrigin moves Y during live scroll")
+        // A host write through `writingOffset` still moves the hidden X axis even during live scrolling.
+        ChainingScrollView.writingOffset { sv.contentView.scroll(to: NSPoint(x: 40, y: 160)) }
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 40, accuracy: 0.5, "writingOffset lands on hidden X")
+    }
 }
 #endif

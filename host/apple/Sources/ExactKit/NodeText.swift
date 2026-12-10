@@ -333,12 +333,14 @@ extension NodeView {
                            theme: ThemeRoles.generation, system: SystemColor.generation, tint: resolvedTint)
     }
 
-    #if os(iOS) || os(tvOS)
-    /// A paragraph whose spec was cached off-window may have joined a window
-    /// with a different appearance (`traitCollectionDidChange` receives
-    /// `previous == nil` on first mount).
+    /// A paragraph whose spec was cached under another appearance, tint, theme
+    /// or system-colour generation is invalidated and repainted — including a
+    /// fixed-colour paragraph inheriting an ancestor's scheme-dependent
+    /// decoration, and an off-window paragraph joining a window with a
+    /// different appearance.
     func refreshTextForAppearance() {
         guard isParagraph, let cachedKey = cachedTextSpecKey else { return }
+        #if os(iOS) || os(tvOS)
         let traits = traitCollection
         let night = traits.userInterfaceStyle == .dark
         let contrast: Bool? = switch traits.accessibilityContrast {
@@ -351,14 +353,20 @@ extension NodeView {
         #else
         let elevated = false
         #endif
+        #else
+        let night = drawsDark, contrast = drawsHighContrast, elevated = drawsElevated
+        #endif
         let tint = textNeedsTint() ? viewTint : nil
         let key = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         guard cachedKey != key else { return }
         invalidateText()
+        #if os(iOS) || os(tvOS)
         setNeedsDisplay()
         presenter?.requestTextPublication()
+        #else
+        needsDisplay = true
+        #endif
     }
-    #endif
 
     package func paragraphSpec() -> Spec {
         // An inline run is not in the view hierarchy — its paragraph owns it

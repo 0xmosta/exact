@@ -181,9 +181,13 @@ package struct SplitRead {
 /// so a press that removes or recycles its row still answers for it; a link the
 /// row follows in the window attaches its row to the navigation batch it makes,
 /// as a press that writes the router.
+package struct SplitItem: Equatable {
+    package let key: String, offset: Int, link: String?, sectionRows: Int?
+    package init(key: String, offset: Int = 0, link: String? = nil, sectionRows: Int? = nil) { (self.key, self.offset, self.link, self.sectionRows) = (key, offset, link, sectionRows) }
+}
 package struct SplitPress: Equatable {
-    package let row: UInt32, list: UInt32, writesRouter: Bool?
-    package init(row: UInt32, list: UInt32, writesRouter: Bool?) { (self.row, self.list, self.writesRouter) = (row, list, writesRouter) }
+    package let row: UInt32, list: UInt32, writesRouter: Bool?, item: SplitItem?
+    package init(row: UInt32, list: UInt32, writesRouter: Bool?, item: SplitItem? = nil) { (self.row, self.list, self.writesRouter, self.item) = (row, list, writesRouter, item) }
 }
 
 /// Immutable composition services, installed before the runtime can serve a turn.
@@ -633,14 +637,14 @@ package final class Runtime {
     /// click count and device (`MouseEvent`, LLP 1021 D2). `splitRow`: the row
     /// of a split's list this press is, which the batch carries (`SplitPress`).
     package func press(_ view: UInt32, held: String = "", at client: CGPoint? = nil, input: PressInput? = nil,
-                       splitRow: (row: UInt32, list: UInt32)? = nil, now: Double) -> Batch {
+                       splitRow: (row: UInt32, list: UInt32, item: SplitItem?)? = nil, now: Double) -> Batch {
         let suffix = input.map { ",\($0.detail),\($0.pointerType)" } ?? ""
         let line = client.map { "\(Double($0.x)),\(Double($0.y)),\(held)\(suffix)" }
             ?? (input != nil ? "0,0,\(held)\(suffix)" : held)
         return on {
             let press = splitRow.map { row -> SplitPress in
                 let writes = exact_press_writes_router(rt, row.row)
-                return SplitPress(row: row.row, list: row.list, writesRouter: writes == 2 ? nil : writes == 1)
+                return SplitPress(row: row.row, list: row.list, writesRouter: writes == 2 ? nil : writes == 1, item: row.item)
             }
             var batch = read(exact_dispatch(rt, view, 0 | actMark, write(line), now))
             batch.splitPress = press

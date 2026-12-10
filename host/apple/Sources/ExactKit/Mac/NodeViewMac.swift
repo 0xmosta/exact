@@ -1145,8 +1145,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // Set with the style and not per event: elasticity is what AppKit
         // reads to decide whether a gesture may stretch past the end, and
         // writing it while one is in flight disturbs the machine it enables.
-        let ex: NSScrollView.Elasticity = bx == "contain" ? .allowed : bx == "none" ? .none : .automatic
-        let ey: NSScrollView.Elasticity = by == "contain" ? .allowed : by == "none" ? .none : .automatic
+        let ex: NSScrollView.Elasticity = !(ox == "scroll" || ox == "auto") ? .none : bx == "contain" ? .allowed : bx == "none" ? .none : .automatic
+        let ey: NSScrollView.Elasticity = !(oy == "scroll" || oy == "auto") ? .none : by == "contain" ? .allowed : by == "none" ? .none : .automatic
         if let sv = scroll, sv.horizontalScrollElasticity != ex { sv.horizontalScrollElasticity = ex }
         if let sv = scroll, sv.verticalScrollElasticity != ey { sv.verticalScrollElasticity = ey }
         let scrollbarWidth = s["scrollbar_width"]?.string ?? "auto"

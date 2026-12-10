@@ -1288,8 +1288,10 @@ public final class Agent {
                     wasBusy = busy
                 }
                 // A native completion can press an action, starting a request
-                // or queuing its answer's `then` during the wait above. Recheck
-                // the runner before claiming the fixed point (LLP 1012 §2).
+                // or queuing its answer's `then` during the wait above. Drain
+                // any posted route-overflow wake too so its diagnostic lands
+                // and does not mask a later throttle before rechecking (LLP 1012 §2).
+                if clockCounts().routeOverflowPending { session.apply(session.runtime.pump(now: landed)) }
                 let afterNative = max(landed, self.settle() ?? landed)
                 #if os(iOS) || os(tvOS)
                 let stillDeferred = presenter.deferredPresses.inFlight > 0
@@ -1397,10 +1399,11 @@ public final class Agent {
     }
 
     /// The two runner counts in a clock reply, from the same owner turn.
-    private func clockCounts(forData: Bool = false) -> (inflight: Int, background: Int, answerTimerDue: Bool) {
+    private func clockCounts(forData: Bool = false) -> (inflight: Int, background: Int, answerTimerDue: Bool, routeOverflowPending: Bool) {
         let data = Data(session.agent("{\"op\":\"clockCounts\",\"data\":\(forData)}").utf8)
         let counts = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0, counts?["answerTimerDue"] as? Bool ?? false)
+        return (counts?["inflight"] as? Int ?? 0, counts?["background"] as? Int ?? 0,
+                counts?["answerTimerDue"] as? Bool ?? false, counts?["routeOverflowPending"] as? Bool ?? false)
     }
 
     /// Whether the launch left work for a later main-queue turn.

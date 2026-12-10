@@ -113,7 +113,7 @@ extension NodeView {
                 x: min(max(saved.x + sv.contentShift.x + r.minX, r.minX), r.maxX),
                 y: min(max(saved.y + sv.contentShift.y + r.minY, r.minY), r.maxY))
             if sv.contentView.bounds.origin != target {
-                sv.contentView.scroll(to: target)
+                ChainingScrollView.writingOffset { sv.contentView.scroll(to: target) }
                 sv.reflectScrolledClipView(sv.contentView)
             }
         }
@@ -144,7 +144,7 @@ extension NodeView {
                 end.elementAnimation = nil; self?.endScroll()
             })
         } else {
-            sv.contentView.scroll(to: target)
+            ChainingScrollView.writingOffset { sv.contentView.scroll(to: target) }
             sv.reflectScrolledClipView(sv.contentView)
         }
     }
@@ -156,8 +156,8 @@ extension NodeView {
         let origin = scroll.kernelDocumentOrigin, o = contentGridOrigin, s = presenter?.gridScale ?? 1
         let visible = CGSize(width: port.width - (r.left + r.right) / z, height: port.height - (r.top + r.bottom) / z) // the laid-out port, no reach's (LLP 1123 D13)
         let newShift = CGPoint(
-            x: scroll.scrollsX && contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
-            y: scroll.scrollsY && contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
+            x: contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
+            y: contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
         var size = CGSize(width: max(PixelGrid.length(content.width, from: o, vertical: false, scale: s) - origin.x, visible.width + newShift.x),
                           height: max(PixelGrid.length(content.height, from: o, vertical: true, scale: s) - origin.y, visible.height + newShift.y)) // ending where its last edge is drawn (`PixelGridMac.swift`)
         if let height = presenter?.tables.feeds[id]?.sectionDocumentHeight { size.height = max(size.height, height) }
@@ -175,7 +175,7 @@ extension NodeView {
             let target = live ? desired : NSPoint(x: min(max(desired.x, range.minX), range.maxX), y: min(max(desired.y, range.minY), range.maxY))
             let at = scroll.contentView.bounds.origin, half = scroll.scrollReadBackHalfPixel
             if abs(at.x - target.x) > half || abs(at.y - target.y) > half {
-                scroll.contentView.scroll(to: target)
+                ChainingScrollView.writingOffset { scroll.contentView.scroll(to: target) }
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
         }

@@ -488,6 +488,23 @@ package final class ChainingScrollView: NSScrollView {
     var snap = ScrollSnap.State()
     /// Between AppKit's live scroll notifications: a gesture or its momentum moves it.
     var liveScrolling = false
+    /// Inside `super.scrollWheel(with:)`: AppKit may move the clip directly without a live-scroll notification.
+    private var appKitWheel = false
+    /// How many of the host's own offset writes are under way (`writingOffset`).
+    private static var offsetWrites = 0
+    /// Run a host or script scroll write without holding hidden axes (CSS `overflow: hidden` scrolls from a script alone).
+    package static func writingOffset(_ write: () -> Void) {
+        offsetWrites += 1
+        defer { offsetWrites -= 1 }
+        write()
+    }
+    /// Whether a clip write is AppKit's scroll gesture and must hold axes whose style hides scrolling.
+    var holdsHiddenAxes: Bool { Self.offsetWrites == 0 && (appKitWheel || liveScrolling) }
+    private func forwardWheelToAppKit(_ event: NSEvent) {
+        appKitWheel = true
+        defer { appKitWheel = false }
+        super.scrollWheel(with: event)
+    }
     /// When it last saw a wheel event (system uptime): a re-snap waits for its gesture.
     var wheelAt: TimeInterval = 0
     /// Mouse-wheel notches waiting to snap: where the first found it, and the snap.
@@ -550,7 +567,7 @@ package final class ChainingScrollView: NSScrollView {
                 if driver { Self.handedDriverWheel(self) }
                 Self.repostedWheel = event
                 NSApp.postEvent(event, atStart: true)
-                super.scrollWheel(with: first)
+                forwardWheelToAppKit(first)
                 return
             }
             if over { Self.unsentBegan = nil }
@@ -566,7 +583,7 @@ package final class ChainingScrollView: NSScrollView {
         case .appKit:
             collectionWillScroll?()
             if driver { Self.handedDriverWheel(self) }
-            super.scrollWheel(with: event)
+            forwardWheelToAppKit(event)
         case .chain:
             nextResponder?.scrollWheel(with: event)
         case .here:
@@ -607,8 +624,30 @@ extension NodeView {
 /// than a device pixel outside the range is that alignment, not an
 /// overscroll, and goes to the range's edge; an elastic overscroll is AppKit's.
 class RangeClipView: DropClipView {
+    /// A person's scroll leaves an axis the style hides where it is (CSS `overflow: hidden` scrolls from a
+    /// script alone, matching `ScrollView.bounds` on iOS): AppKit's writes through a gesture and its momentum
+    /// keep the offset there while it lies inside the axis's range, while host writes land through `writingOffset`.
+    private func holdHidden(_ proposed: NSPoint) -> NSPoint {
+        guard let scroll = enclosingScrollView as? ChainingScrollView, scroll.holdsHiddenAxes else { return proposed }
+        let r = scroll.scrollRange, old = bounds.origin
+        let inside = { (at: CGFloat, low: CGFloat, high: CGFloat) in at >= low - 0.5 && at <= max(low, high) + 0.5 }
+        return NSPoint(
+            x: !scroll.scrollsX && inside(old.x, r.minX, r.maxX) ? old.x : proposed.x,
+            y: !scroll.scrollsY && inside(old.y, r.minY, r.maxY) ? old.y : proposed.y)
+    }
+
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        let constrained = super.constrainBoundsRect(proposedBounds)
+        return NSRect(origin: holdHidden(constrained.origin), size: constrained.size)
+    }
+
+    override func setBoundsOrigin(_ newOrigin: NSPoint) {
+        super.setBoundsOrigin(holdHidden(newOrigin))
+    }
+
     override func scroll(to newOrigin: NSPoint) {
-        guard let document = documentView?.frame else { return super.scroll(to: newOrigin) }
+        let held = holdHidden(newOrigin)
+        guard let document = documentView?.frame else { return super.scroll(to: held) }
         let z = max(enclosingScrollView?.magnification ?? 1, 0.01)
         let pixel = 1 / (max(1, pixelScale ?? 1) * z), inset = contentInsets, size = bounds.size
         func clamp(_ origin: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
@@ -617,8 +656,8 @@ class RangeClipView: DropClipView {
             if origin > high, origin - high < pixel { return high }
             return origin
         }
-        super.scroll(to: NSPoint(x: clamp(newOrigin.x, document.minX - inset.left / z, document.maxX + inset.right / z - size.width),
-                                 y: clamp(newOrigin.y, document.minY - inset.top / z, document.maxY + inset.bottom / z - size.height)))
+        super.scroll(to: NSPoint(x: clamp(held.x, document.minX - inset.left / z, document.maxX + inset.right / z - size.width),
+                                 y: clamp(held.y, document.minY - inset.top / z, document.maxY + inset.bottom / z - size.height)))
     }
 }
 /// A clip whose scroll view AppKit scrolls on the main thread. Responsive

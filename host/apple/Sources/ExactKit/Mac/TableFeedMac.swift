@@ -362,7 +362,6 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     private var groupShapeChanged = false
     private var spacingBefore: [UInt32: CGFloat] = [:]
-    private var selectedOffset = 0
     private func isGroup(_ row: Int) -> Bool { windowedSections?.isHeader(row) ?? groupRows.contains(row) }
     private var sectionChildren: [UInt32: [NodeView]] = [:]
     private var parents: [UInt32: NodeView] = [:]
@@ -389,10 +388,11 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     /// changed none of it.
     private var stamp: [UInt64] = []
     var dirty = true
-    /// The selected item's key in a list the runner windows, its view in
+    /// The selected item's identity in a list the runner windows, its view in
     /// any other. The selection follows the item when rows before it come
-    /// and go.
-    private(set) var selectedKey: String?
+    /// and go, and survives a rebound row view (`renew`).
+    private(set) var selectedItem: SplitItem?
+    var selectedKey: String? { selectedItem?.key }
     private var selectedNode: UInt32?
     /// A row selected before the runner had made it (a key that jumps to
     /// the list's end): AppKit showed where it guessed the row is, and the
@@ -773,25 +773,18 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
         if recount { told.removeAll(keepingCapacity: true); (agreed, differed) = (0, 0) }
         // A row selected before it was made is its item's from now on.
-        if selectedKey == nil, selectedNode == nil, let row = row(at: table.selectedRow) { remember(row) }
+        if selectedItem == nil, selectedNode == nil, let row = row(at: table.selectedRow) { remember(row) }
         // The selected item, by its mounted row or the runner's logical key index.
         var disappeared = false
         let selected: Int?
-        if let key = selectedKey {
-            if let mounted = next.first(where: { ($0.sectionKey ?? $0.node.props["listItemKey"]) == key && $0.offsetInSection == selectedOffset })?.index {
-                selected = mounted
-            } else if let lookup = presenter.onListIndex {
-                selected = lookup(id, key).flatMap { index in
-                    guard let projection = windowedSections else { return index }
-                    let first = projection.firstRow(of: index), row = first + selectedOffset
-                    return row < projection.firstRow(of: index + 1) && !projection.isHeader(row) ? row : nil
-                }
-                if selected == nil {
-                    selectedKey = nil
-                    disappeared = true
-                }
-            } else {
-                selected = nil
+        if let item = selectedItem {
+            let found = resolve(item, in: next, presenter: presenter)
+            selected = found.index
+            if let matched = found.matchedRow {
+                remember(matched)
+            } else if selected == nil {
+                if !found.sectionExists || found.mountedSection || item.link == nil { selectedItem = nil }
+                disappeared = true
             }
         } else {
             selected = selectedNode.flatMap { node in next.first { $0.node.id == node }?.index }
@@ -837,7 +830,7 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
                 table.endUpdates()
             }
             if let scroll = list.scroll, let savedOrigin, scroll.contentView.bounds.origin != savedOrigin {
-                scroll.contentView.setBoundsOrigin(savedOrigin)
+                ChainingScrollView.writingOffset { scroll.contentView.setBoundsOrigin(savedOrigin) }
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
         } else if recount {
@@ -1101,10 +1094,44 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
     package func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
         self.row(at: row).map(\.node.drawnName).flatMap { $0.isEmpty ? nil : $0 }
     }
+    /// The item identity of a mounted row in a windowed list, or nil for a non-windowed list.
+    package func selectionItem(for row: Row) -> SplitItem? {
+        guard let key = row.sectionKey ?? row.node.props["listItemKey"] else { return nil }
+        return SplitItem(key: key, offset: row.offsetInSection, link: pressing(row)?.defaultLink,
+                         sectionRows: windowedSections?.rowCount(atRow: row.index))
+    }
+    /// The item identity of a mounted row whose press node (or ancestor) is `press`.
+    package func selectionItem(forPress press: UInt32) -> SplitItem? {
+        let node = presenter?.views[press]
+        guard let row = rows.first(where: { pressing($0)?.id == press || node?.isDescendant(of: $0.node) == true }) else { return nil }
+        return selectionItem(for: row)
+    }
+    private func resolve(_ item: SplitItem, in list: [Row], presenter: Presenter)
+        -> (index: Int?, mountedSection: Bool, sectionExists: Bool, matchedRow: Row?)
+    {
+        if let projection = windowedSections {
+            let inSection = list.filter { $0.sectionKey == item.key }
+            if !inSection.isEmpty {
+                let match = item.link.map { link in inSection.first { pressing($0)?.defaultLink == link } }
+                    ?? inSection.first { $0.offsetInSection == item.offset }
+                return (match?.index, true, true, match)
+            }
+            guard let index = presenter.onListIndex?(id, item.key) else { return (nil, false, false, nil) }
+            let first = projection.firstRow(of: index), nextFirst = projection.firstRow(of: index + 1)
+            if let expected = item.sectionRows, nextFirst - first != expected { return (nil, false, true, nil) }
+            let row = first + item.offset
+            let valid = row < nextFirst && !projection.isHeader(row) ? row : nil
+            return (valid, false, true, nil)
+        }
+        if let match = list.first(where: { ($0.sectionKey ?? $0.node.props["listItemKey"]) == item.key && $0.offsetInSection == item.offset }) {
+            return (match.index, true, true, match)
+        }
+        guard let index = presenter.onListIndex?(id, item.key) else { return (nil, false, false, nil) }
+        return (index, false, true, nil)
+    }
     private func remember(_ row: Row?) {
-        selectedOffset = row?.offsetInSection ?? 0
-        selectedKey = row?.sectionKey ?? row?.node.props["listItemKey"]
-        selectedNode = selectedKey == nil ? row?.node.id : nil
+        selectedItem = row.flatMap(selectionItem(for:))
+        selectedNode = selectedItem == nil ? row?.node.id : nil
     }
     /// Whether a row's press shows another screen of the app as a link
     /// does: its root is a root-relative link, which the keyboard presses
@@ -1128,6 +1155,30 @@ package final class TableFeed: NSObject, NSTableViewDataSource, NSTableViewDeleg
         // The person took the selection off its row (a Command-click): a
         // split's pane then shows nothing (LLP 1115.002 D4, SplitMac.swift).
         if row < 0 { presenter?.navigation.stackSplit.deselected(id) }
+    }
+    /// The split's word on the selection (SplitMac.swift): the owning item by
+    /// key, even when its row's view was rebound or is unmounted. True when
+    /// the table shows it or confirms the item is gone.
+    @discardableResult package func show(selectedItem item: SplitItem) -> Bool {
+        guard let presenter else { return false }
+        let found = resolve(item, in: rows, presenter: presenter)
+        if let matched = found.matchedRow {
+            remember(matched)
+        } else if found.sectionExists && (!found.mountedSection || found.index != nil) {
+            selectedItem = item
+            selectedNode = nil
+        } else {
+            selectedItem = nil
+            selectedNode = nil
+        }
+        let want = found.index.map { IndexSet(integer: $0) } ?? IndexSet()
+        if table.selectedRowIndexes != want {
+            let was = syncing
+            syncing = true
+            defer { syncing = was }
+            table.selectRowIndexes(want, byExtendingSelection: false)
+        }
+        return found.index != nil || !found.sectionExists || found.mountedSection
     }
     /// The split's word on the selection (SplitMac.swift): the owning row,
     /// else the current row for a detail no row owns, is selected, and with

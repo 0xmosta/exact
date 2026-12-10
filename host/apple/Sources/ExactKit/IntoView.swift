@@ -128,14 +128,20 @@ extension Presenter {
         let raw = NSPoint(x: min(max(current.x + dx, r.minX), r.maxX),
                           y: min(max(current.y + dy, r.minY), r.maxY))
         let snapped = target.snappedOrigin(raw, release: raw)
-        let to = snapped.map { clip.constrainBoundsRect(NSRect(origin: $0, size: clip.bounds.size)).origin } ?? raw
+        let to = snapped.map { origin in
+            var constrained = origin
+            ChainingScrollView.writingOffset { constrained = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin }
+            return constrained
+        } ?? raw
         if snapped == nil {
             if abs(to.x - current.x) > 0.5 { sv.snap.rested[0] = .init() }
             if abs(to.y - current.y) > 0.5 { sv.snap.rested[1] = .init() }
         }
         guard to != current else { return }
-        NSAnimationContext.runAnimationGroup { c in c.duration = 0; clip.animator().setBoundsOrigin(to) }
-        clip.scroll(to: to)
+        ChainingScrollView.writingOffset {
+            NSAnimationContext.runAnimationGroup { c in c.duration = 0; clip.animator().setBoundsOrigin(to) }
+            clip.scroll(to: to)
+        }
         sv.reflectScrolledClipView(clip)
     }
 
@@ -161,7 +167,8 @@ extension Presenter {
             let origin = NSPoint(
                 x: IntoView.aligned(inline, target: frame.minX, frame.maxX, port: port.minX, size: port.width, reversed: rtl) - (port.minX - clip.bounds.minX),
                 y: IntoView.aligned(block, target: frame.minY, frame.maxY, port: port.minY, size: port.height) - (port.minY - clip.bounds.minY))
-            let to = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin
+            var to = origin
+            ChainingScrollView.writingOffset { to = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin }
             moves.append((clip, owner, to))
             // Project the target at this clip's destination before aligning
             // its parent. The animator has not moved either clip yet.
@@ -193,8 +200,10 @@ extension Presenter {
                     })
                 }
             } else {
-                NSAnimationContext.runAnimationGroup({ c in c.duration = 0; clip.animator().setBoundsOrigin(to) })
-                clip.scroll(to: to)
+                ChainingScrollView.writingOffset {
+                    NSAnimationContext.runAnimationGroup({ c in c.duration = 0; clip.animator().setBoundsOrigin(to) })
+                    clip.scroll(to: to)
+                }
                 (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
             }
         }

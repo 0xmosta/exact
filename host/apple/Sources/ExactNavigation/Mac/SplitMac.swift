@@ -89,6 +89,8 @@ final class SplitHost {
         let middleWidth: CGFloat?
         /// The middle list's owning or current row for `detail`.
         let middleRow: UInt32?
+        /// The middle list's owning item key, kept across row reuse (`renew`).
+        let middleItem: SplitItem?
         /// The route `middleRow` owns, or nil where no row owns `detail`.
         let middleOwner: UInt32?
         /// The active column's placeholder box, which the detail pane shows while
@@ -103,6 +105,8 @@ final class SplitHost {
         let base: Int
         /// The primary list's owning row press, else its current press for a selection no row owns.
         let row: UInt32?
+        /// The primary list's owning item key, kept across row reuse (`renew`).
+        let item: SplitItem?
         /// The route `row` owns, by its press or its link, or owned before the list rebound the row's view to
         /// another item (LLP 1078). nil where no row owns the selection.
         let owner: UInt32?
@@ -195,7 +199,14 @@ final class SplitHost {
     /// where its stack's pane begins, with no row. `recycled`: the press's row
     /// was rebound to another item, so its route keeps the press, which marks
     /// no row and leaves none to the app's current one.
-    private var rowOf: [UInt32: (row: UInt32?, at: String?, list: UInt32?, recycled: Bool)] = [:]
+    private struct RowOwner {
+        var row: UInt32?
+        var item: SplitItem?
+        var at: String?
+        var list: UInt32?
+        var recycled: Bool
+    }
+    private var rowOf: [UInt32: RowOwner] = [:]
     /// The routes read as some pane's so far: one that comes as a row is
     /// pressed is that row's.
     private var seen = Set<UInt32>()
@@ -355,9 +366,11 @@ final class SplitHost {
         // A view the batch rebinds to another list item (`renew`, LLP 1078) is no longer the row a press picked: its
         // association keeps the route's place in the pane, with no row, as the batch's own press does
         let renewed = Set(batch.ops.lazy.filter { $0.op == .renew }.compactMap(\.nodeID))
-        for (route, entry) in rowOf where entry.row.map(renewed.contains) == true { rowOf[route] = (nil, entry.at, entry.list, true) }
-        if case .row(_, let row, let owner?)? = selected, renewed.contains(row) { selected = .item(of: owner) }
-        if case .row(_, let row, let owner?)? = selectedMiddle, renewed.contains(row) { selectedMiddle = .item(of: owner) }
+        for (route, entry) in rowOf where entry.row.map(renewed.contains) == true {
+            rowOf[route] = RowOwner(row: nil, item: entry.item, at: entry.at, list: entry.list, recycled: true)
+        }
+        if case .row(let table, _, let row, let owner?)? = selected, renewed.contains(row) { selected = .rebound(table: table, of: owner) }
+        if case .row(let table, _, let row, let owner?)? = selectedMiddle, renewed.contains(row) { selectedMiddle = .rebound(table: table, of: owner) }
         heardPress = batch.splitPress.map { ($0, renewed.contains($0.row) ? nil : $0.row) }
         guard let read = batch.split, read.sequence > heardSplit?.read.sequence ?? 0 else { return }
         heardSplit = heardSplit?.read.json == read.json ? heardSplit.map { HeardSplit(read, rule: $0.rule) } : HeardSplit(read)
@@ -413,6 +426,8 @@ final class SplitHost {
         guard let list, let rule else {
             if let list, held.values.contains(where: { $0.list == list.id }) { ended.insert(list.id) }
             shown = nil
+            self.selected = nil
+            self.selectedMiddle = nil
             return
         }
         ended.remove(list.id)
@@ -421,9 +436,17 @@ final class SplitHost {
         let detailStart = middle != nil ? 2 : 1
         let pane = detailStart < end ? Array(routes[detailStart..<end]) : []
         let detail = top >= detailStart ? routes[top] : nil
-        for (route, row) in rule.rows { rowOf[route] = (row, rule.locations[route], rule.list, false) }
+        func tableItem(_ row: UInt32?, in listID: UInt32?) -> SplitItem? {
+            guard let row, let listID else { return nil }
+            return presenter.tables.feeds[listID]?.selectionItem(forPress: row)
+        }
+        for (route, row) in rule.rows {
+            rowOf[route] = RowOwner(row: row, item: tableItem(row, in: rule.list) ?? rowOf[route]?.item, at: rule.locations[route], list: rule.list, recycled: false)
+        }
         if let middleRule {
-            for (route, row) in middleRule.rows { rowOf[route] = (row, middleRule.locations[route], middleRule.list, false) }
+            for (route, row) in middleRule.rows {
+                rowOf[route] = RowOwner(row: row, item: tableItem(row, in: middleRule.list) ?? rowOf[route]?.item, at: middleRule.locations[route], list: middleRule.list, recycled: false)
+            }
         }
         // A route that comes, or stands, with a row's press of either split list is that row's, where the press writes
         // the router: a row that only acts (a refresh) leaves the selection's row as it was.
@@ -435,26 +458,28 @@ final class SplitHost {
             if press.press.writesRouter != false, let target, (middle != nil || top == selected),
                !seen.contains(target.id) || rule.rows[target.id] == nil {
                 let row = rule.rows[target.id] ?? press.row
-                rowOf[target.id] = (row, rule.locations[target.id], press.press.list, row == nil)
+                let item = tableItem(row, in: press.press.list) ?? press.press.item
+                rowOf[target.id] = RowOwner(row: row, item: item, at: rule.locations[target.id], list: press.press.list, recycled: row == nil)
             }
         } else if let press, let middleRule, press.press.list == middleRule.list {
             if press.press.writesRouter == false { self.selectedMiddle = nil }
             if press.press.writesRouter != false, let detail, top == selected,
                !seen.contains(detail.id) || middleRule.rows[detail.id] == nil {
                 let row = middleRule.rows[detail.id] ?? press.row
-                rowOf[detail.id] = (row, middleRule.locations[detail.id], press.press.list, row == nil)
+                let item = tableItem(row, in: press.press.list) ?? press.press.item
+                rowOf[detail.id] = RowOwner(row: row, item: item, at: middleRule.locations[detail.id], list: press.press.list, recycled: row == nil)
             }
         }
         // One that has moved since (`replace` keeps a route's id) to where no row's press or link took it
         // keeps its place in the pane and loses its row association (LLP 1127 D3).
         for (route, entry) in rowOf where entry.row != nil || entry.recycled {
             if let at = entry.at, let now = middleRule?.locations[route] ?? rule.locations[route], now != at {
-                rowOf[route] = (nil, now, entry.list, false)
+                rowOf[route] = RowOwner(row: nil, item: nil, at: now, list: entry.list, recycled: false)
             }
         }
         seen.formUnion(routes[1..<end].map(\.id))
         // Only an association made in each list counts: another list that becomes a split's has its own rows.
-        func ours(_ route: UInt32, in listID: UInt32?) -> (row: UInt32?, at: String?, list: UInt32?, recycled: Bool)? {
+        func ours(_ route: UInt32, in listID: UInt32?) -> RowOwner? {
             rowOf[route].flatMap { $0.list == listID ? $0 : nil }
         }
         let primaryBase: Int
@@ -467,7 +492,7 @@ final class SplitHost {
         let primaryHasTarget = middle != nil || detail != nil
         let primaryCurrent = primaryHasTarget && primaryOwner?.row == nil && primaryOwner?.recycled != true ? rule.current : nil
         let base: Int
-        let middleOwner: (row: UInt32?, at: String?, list: UInt32?, recycled: Bool)?
+        let middleOwner: RowOwner?
         let middleCurrent: UInt32?
         if let middleRule {
             base = top >= 2 ? stride(from: top, through: 2, by: -1).first { ours(routes[$0].id, in: middleRule.list) != nil } ?? 2 : 2
@@ -481,10 +506,10 @@ final class SplitHost {
         let placeholderID = middleRule != nil ? middleRule?.placeholder : rule.placeholder
         shown = Shown(root: root, list: list, triple: rule.triple, table: rule.list, width: rule.width.map { CGFloat($0) },
                       middle: middle, middleTable: middleRule?.list, middleWidth: middleRule?.width.map { CGFloat($0) },
-                      middleRow: middleOwner?.row ?? middleCurrent,
+                      middleRow: middleOwner?.row ?? middleCurrent, middleItem: middleOwner?.item,
                       middleOwner: middleOwner.flatMap { $0.row != nil || $0.recycled ? routes[base].id : nil },
                       placeholder: placeholderID, routes: pane, detail: detail, base: base,
-                      row: primaryOwner?.row ?? primaryCurrent,
+                      row: primaryOwner?.row ?? primaryCurrent, item: primaryOwner?.item,
                       owner: primaryOwner.flatMap { $0.row != nil || $0.recycled ? routes[primaryBase].id : nil })
         wantController()
     }
@@ -501,6 +526,8 @@ final class SplitHost {
         presentedInspector = nil
         pageRoute = nil
         shown = nil
+        selected = nil
+        selectedMiddle = nil
         schedule()
     }
 
@@ -809,26 +836,34 @@ final class SplitHost {
     /// (`TableFeed.sync`), as an AppKit table keeps its selection through a scroll.
     private func select(_ shown: Shown) {
         let primaryTarget = shown.middle ?? shown.detail
-        selectTable(shown.table, target: primaryTarget?.id, lastTarget: lastPrimaryTarget, row: shown.row, owner: shown.owner, told: &selected)
-        selectTable(shown.middleTable, target: shown.detail?.id, lastTarget: lastDetail, row: shown.middleRow, owner: shown.middleOwner, told: &selectedMiddle)
+        selectTable(shown.table, target: primaryTarget?.id, lastTarget: lastPrimaryTarget, row: shown.row, item: shown.item, owner: shown.owner, told: &selected)
+        selectTable(shown.middleTable, target: shown.detail?.id, lastTarget: lastDetail, row: shown.middleRow, item: shown.middleItem, owner: shown.middleOwner, told: &selectedMiddle)
     }
-    private func selectTable(_ table: UInt32?, target: UInt32?, lastTarget: UInt32?, row: UInt32?, owner: UInt32?, told: inout Told?) {
+    private func selectTable(_ table: UInt32?, target: UInt32?, lastTarget: UInt32?, row: UInt32?, item: SplitItem?, owner: UInt32?, told: inout Told?) {
         guard let table, let feed = presenter.tables.feeds[table] else { return }
         if target == nil {
             if lastTarget != nil { feed.show(selected: nil) }
             told = nil
+        } else if let item {
+            if told != .item(table: table, detail: target, item, of: owner) {
+                if feed.show(selectedItem: item) { told = .item(table: table, detail: target, item, of: owner) }
+            }
         } else if row == nil {
-            if let owner, told == .item(of: owner) { return }
+            if let owner, told == .rebound(table: table, of: owner) { return }
             if told != nil { feed.show(selected: nil) }
             told = nil
-        } else if let row, told != .row(detail: target, row, of: owner) {
+        } else if let row, told != .row(table: table, detail: target, row, of: owner) {
             // Told once for a target and its row, and again until the row is mounted: not on every batch of a scroll.
-            if feed.show(selected: row) { told = .row(detail: target, row, of: owner) }
+            if feed.show(selected: row) { told = .row(table: table, detail: target, row, of: owner) }
         }
     }
-    /// What a table was last told of: a target, its row and the route that row owns, or, once the list rebound
-    /// the row's view to another item, that route alone, whose item the table still holds.
-    private enum Told: Equatable { case row(detail: UInt32?, UInt32, of: UInt32?), item(of: UInt32) }
+    /// What a table was last told of: a target and its item key or row view,
+    /// or a rebound row view without an item key.
+    private enum Told: Equatable {
+        case row(table: UInt32, detail: UInt32?, UInt32, of: UInt32?)
+        case item(table: UInt32, detail: UInt32?, SplitItem, of: UInt32?)
+        case rebound(table: UInt32, of: UInt32)
+    }
     private var selected: Told?
     private var selectedMiddle: Told?
 

@@ -150,5 +150,237 @@ extension SplitMacTests {
         session.presenter.press(try node("show-early").id)
         XCTAssertEqual(split.summary["row"] as? Int, Int(try node("early-z").id))
     }
+
+    /// A two-tab split app whose primary tab's table is virtualized (400 rows) and whose second tab has its own
+    /// split list, so tests can cover rebound selection across non-routing clicks, switching to another split and
+    /// returning, and a press whose own batch rebinds its row.
+    private func keyedTableSplitSource() -> String {
+        let items = (0..<400).map(String.init).joined(separator: ", ")
+        return """
+        routes nav
+          tab library "/"
+            big "/big/:id"
+          tab other "/other"
+            note "/note/:id"
+
+        component App
+          state refreshes = 0
+          action pick(name: string)
+            nav = select(nav, name)
+          action follow(url: string)
+            nav = go(nav, url)
+          action back
+            nav = back(nav)
+          action openBig(id: string)
+            nav = push(nav, path("big", id))
+          action refresh
+            refreshes = refreshes + 1
+          action openNote(id: string)
+            nav = push(nav, path("note", id))
+          view
+            main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%" display="flex" flex-direction="column"
+              column flex=1 min-height=0 position="relative"
+                for t in nav.tabs key=t.name
+                  column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+                    for e in t.stack key=e.id
+                      if e.name == "library"
+                        column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-library"
+                          header display="flex"
+                            text `Library ${refreshes}` role="heading" aria-level=1 testId="title-library"
+                            button press=refresh testId="header-refresh"
+                              text "Refresh"
+                          list virtualized=true estimated-item-height=32 flex=1 min-height=0 testId="books"
+                            for id in [\(items)] key=id
+                              row press=openBig(`${id}`) height=32 testId=`row-${id}`
+                                text `Book ${id}`
+                      if e.name == "big"
+                        column navigationKey=`${e.id}` position="absolute" inset=0 testId=`route-big-${e.params.id}`
+                          text `Big ${e.params.id}`
+                      if e.name == "other"
+                        column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-other"
+                          list testId="notes" flex=1 min-height=0
+                            for id in ["x", "y"] key=id
+                              row press=openNote(id) height=32 testId=`note-${id}`
+                                text `Note ${id}`
+                      if e.name == "note"
+                        column navigationKey=`${e.id}` position="absolute" inset=0 testId=`route-note-${e.params.id}`
+                          text `Note detail ${e.params.id}`
+              row role="tablist"
+                button press=pick("library") role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") testId="tab-library"
+                  text "Library"
+                button press=pick("other") role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") testId="tab-other"
+                  text "Other"
+        """
+    }
+
+    /// Crediting a Mac split table press by its item key survives `renew` across: (1) clicking a row whose press
+    /// writes no router, and (2) returning to the split after another split told its own table.
+    func testReboundTableRowKeepsSelectionAcrossNonRoutingClickAndAnotherSplit() throws {
+        let session = try boot(tabs: true, size: CGSize(width: 1000, height: 500), source: keyedTableSplitSource())
+        session.runtime.useRowReuse(true)
+        let columns = compose(ExactView(session: session), width: 1000, sidebar: false)
+        let list = try node("books")
+        let feed = try XCTUnwrap(session.presenter.tables.feeds[list.id])
+        settle("initial windowed rows") { self.has("row-0") && feed.row(at: 0) != nil }
+        let firstView = try node("row-0").id
+
+        // Open detail for item 0.
+        XCTAssertTrue(feed.pressRow(0))
+        XCTAssertTrue(try node("route-big-0").superview === columns.detailPane)
+        XCTAssertEqual(feed.table.selectedRow, 0)
+        XCTAssertEqual(feed.selectedKey, "n:0")
+
+        // Scroll to the end so row-0's view is rebound (`renew`) to another item.
+        window?.makeFirstResponder(nil)
+        let scroll = try XCTUnwrap(list.scroll), clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: (scroll.documentView?.frame.height ?? 0) - clip.bounds.height))
+        scroll.reflectScrolledClipView(clip)
+        settle("row-0 view rebound and row-398 mounted") {
+            (session.presenter.views[firstView].map { $0.props["testId"] != "row-0" } ?? true)
+                && feed.row(at: 398) != nil
+        }
+
+        // Case 1: AppKit selects a clicked non-routing row (398), and a non-routing press in this split list
+        // restores selection to rebound item 0 instead of leaving row 398 selected beside the detail.
+        feed.table.selectRowIndexes(IndexSet(integer: 398), byExtendingSelection: false)
+        XCTAssertEqual(feed.table.selectedRow, 398)
+        let refreshButton = try node("header-refresh")
+        session.presenter.press(refreshButton.id, splitList: list.id)
+        XCTAssertEqual(try node("title-library").props["text"], "Library 1")
+        XCTAssertTrue(try node("route-big-0").superview === columns.detailPane)
+        XCTAssertEqual(feed.table.selectedRow, 0, "non-routing row click restores rebound item 0")
+        XCTAssertEqual(feed.selectedKey, "n:0")
+
+        // Case 2: Switch to the other tab's split (which tells its own table), clear our table as if another
+        // split touched it, then return to library and confirm item 0 is selected again.
+        session.presenter.press(try node("tab-other").id)
+        let otherFeed = try XCTUnwrap(session.presenter.tables.feeds[try node("notes").id])
+        XCTAssertTrue(otherFeed.pressRow(0))
+        XCTAssertEqual(otherFeed.table.selectedRow, 0)
+        feed.show(selected: nil)
+        XCTAssertEqual(feed.table.selectedRow, -1)
+
+        session.presenter.press(try node("tab-library").id)
+        XCTAssertTrue(try node("route-big-0").superview === columns.detailPane)
+        XCTAssertEqual(feed.table.selectedRow, 0, "returning to split restores rebound item 0")
+        XCTAssertEqual(feed.selectedKey, "n:0")
+    }
+
+    /// Case 3: a press whose own batch rebinds (`renew`) its pressed row still credits its item key and keeps it selected.
+    func testPressWhoseOwnBatchRebindsRowKeepsItemSelected() throws {
+        let session = try boot(tabs: true, size: CGSize(width: 1000, height: 500), source: keyedTableSplitSource())
+        let columns = compose(ExactView(session: session), width: 1000, sidebar: false)
+        let list = try node("books")
+        let feed = try XCTUnwrap(session.presenter.tables.feeds[list.id])
+        settle("row-0 mounted") { self.has("row-0") && feed.row(at: 0) != nil }
+        let pressedNode = try node("row-0")
+        let item = try XCTUnwrap(feed.selectionItem(forPress: pressedNode.id))
+        XCTAssertEqual(item.key, "n:0")
+
+        // Build the real navigation batch for pressing row-0 and inject a `renew` of row-0 into that same batch.
+        let navRoot = try node("app")
+        var batch = session.runtime.navigate(navRoot.id, "/big/0", now: session.now())
+        batch.ops.insert(BatchOp(op: .renew, nodeID: pressedNode.id), at: 0)
+        batch.splitPress = SplitPress(row: pressedNode.id, list: list.id, writesRouter: true, item: item)
+        session.apply(batch)
+        XCTAssertTrue(try node("route-big-0").superview === columns.detailPane)
+        XCTAssertEqual(feed.table.selectedRow, 0, "item 0 stays selected when its own press batch rebinds its row")
+        XCTAssertEqual(feed.selectedKey, "n:0")
+    }
+
+    /// Case 4: removing a link from an unmounted windowed section clears selection instead of shifting it to the
+    /// link that takes its offset, while removing an earlier link still re-selects the surviving link on remount.
+    func testRemovingLinkFromUnmountedWindowedSectionDoesNotTransferSelection() throws {
+        let sections = (0..<200).map(String.init).joined(separator: ", ")
+        let source = """
+        routes nav
+          library "/"
+            book "/book/:id"
+
+        component App
+          state dropA = false
+          action follow(url: string)
+            nav = go(nav, url)
+          action back
+            nav = back(nav)
+          action removeA
+            dropA = true
+          action restoreA
+            dropA = false
+          view
+            main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%" display="flex" flex-direction="column"
+              for e in stack(nav) key=e.id
+                if e.name == "library"
+                  column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-library"
+                    header display="flex"
+                      text "Sections" role="heading" aria-level=1 flex=1
+                      button press=removeA testId="remove-a"
+                        text "Remove A"
+                      button press=restoreA testId="restore-a"
+                        text "Restore A"
+                    list virtualized=true estimated-item-height=96 flex=1 min-height=0 testId="books"
+                      for s in [\(sections)] key=`s${s}`
+                        section
+                          header
+                            text `Section ${s}` height=24
+                          if s > 0 || !dropA
+                            link href=`/book/${s}-a` height=32 testId=`row-${s}-a`
+                              text `Link ${s}-a`
+                          link href=`/book/${s}-b` height=32 testId=`row-${s}-b`
+                            text `Link ${s}-b`
+                if e.name == "book"
+                  column navigationKey=`${e.id}` position="absolute" inset=0 testId=`route-book-${e.params.id}`
+                    text `Book ${e.params.id}`
+        """
+        let session = try boot(tabs: false, size: CGSize(width: 1000, height: 500), source: source)
+        let columns = compose(ExactView(session: session), width: 1000, sidebar: false)
+        let list = try node("books")
+        let feed = try XCTUnwrap(session.presenter.tables.feeds[list.id])
+        settle("windowed sections mounted") { feed.windowedSections != nil && self.has("row-0-a") && feed.row(at: 1) != nil }
+
+        // Select link 0-a (row 1 = offset 1 in section s0).
+        XCTAssertTrue(feed.pressRow(1))
+        XCTAssertTrue(try node("route-book-0-a").superview === columns.detailPane)
+        XCTAssertEqual(feed.table.selectedRow, 1)
+        XCTAssertEqual(feed.selectedKey, "s:s0")
+
+        // Scroll to the end so s0 is unmounted.
+        window?.makeFirstResponder(nil)
+        let scroll = try XCTUnwrap(list.scroll), clip = scroll.contentView
+        let endY = (scroll.documentView?.frame.height ?? 0) - clip.bounds.height
+        clip.scroll(to: NSPoint(x: 0, y: endY))
+        scroll.reflectScrolledClipView(clip)
+        settle("s0 unmounted") { !self.has("row-0-a") && !self.has("row-0-b") }
+        XCTAssertEqual(feed.table.selectedRow, 1, "unchanged unmounted section keeps selection at row 1")
+
+        // Remove link 0-a from unmounted s0: link 0-b now occupies offset 1, and must NOT inherit selection.
+        session.presenter.press(try node("remove-a").id)
+        XCTAssertEqual(feed.table.selectedRow, -1, "removing a link from an unmounted section must not pass selection to link 0-b")
+
+        // Scroll back to top so s0 remounts with only [header, link 0-b]: selection stays cleared.
+        clip.scroll(to: .zero)
+        scroll.reflectScrolledClipView(clip)
+        settle("s0 remounted without 0-a") { self.has("row-0-b") && !self.has("row-0-a") }
+        XCTAssertEqual(feed.table.selectedRow, -1, "scrolling back to s0 does not select link 0-b")
+        XCTAssertNil(feed.selectedKey)
+
+        // Restore 0-a, select link 0-b (row 2), unmount s0, remove 0-a, then remount s0: link 0-b re-selects at row 1.
+        session.presenter.press(try node("restore-a").id)
+        settle("0-a restored") { self.has("row-0-a") && self.has("row-0-b") && feed.row(at: 2) != nil }
+        XCTAssertTrue(feed.pressRow(2))
+        XCTAssertTrue(try node("route-book-0-b").superview === columns.detailPane)
+        XCTAssertEqual(feed.table.selectedRow, 2)
+        window?.makeFirstResponder(nil)
+        clip.scroll(to: NSPoint(x: 0, y: endY))
+        scroll.reflectScrolledClipView(clip)
+        settle("s0 unmounted for 0-b") { !self.has("row-0-a") && !self.has("row-0-b") }
+        session.presenter.press(try node("remove-a").id)
+        XCTAssertEqual(feed.table.selectedRow, -1, "unmounted section size change clears tentative offset selection")
+        clip.scroll(to: .zero)
+        scroll.reflectScrolledClipView(clip)
+        settle("s0 remounted with 0-b at row 1") { self.has("row-0-b") && !self.has("row-0-a") }
+        XCTAssertEqual(feed.table.selectedRow, 1, "surviving link 0-b re-selects at its new offset when s0 remounts")
+        XCTAssertEqual(feed.selectedKey, "s:s0")
+    }
 }
 #endif
