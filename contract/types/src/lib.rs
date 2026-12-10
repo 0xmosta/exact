@@ -645,10 +645,44 @@ pub(crate) fn fits(
     })
 }
 
+/// Bound on expression nesting during type inference (`MAX_TREE_DEPTH` plus
+/// inlining wrappers, keeping debug stack frames well under 2 MiB).
+const MAX_EXPR_DEPTH: u32 = 192;
+
+thread_local! {
+    static INFER_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+struct InferDepthGuard(u32);
+
+impl InferDepthGuard {
+    fn enter(span: Span) -> Result<Self, TypeError> {
+        let prev = INFER_DEPTH.with(|d| d.get());
+        if prev >= MAX_EXPR_DEPTH {
+            return err(
+                "type-expr-depth",
+                format!(
+                    "expression nests more than {MAX_EXPR_DEPTH} levels deep: split it into `derive`s"
+                ),
+                span,
+            );
+        }
+        INFER_DEPTH.with(|d| d.set(prev + 1));
+        Ok(Self(prev))
+    }
+}
+
+impl Drop for InferDepthGuard {
+    fn drop(&mut self) {
+        INFER_DEPTH.with(|d| d.set(self.0));
+    }
+}
+
 /// Infer an expression's type in `scope`, refusing one no value of could
 /// cross every target ([`Shapes::bounded`]): `some`, `map` and the roster's
 /// options and lists are where an inferred type grows.
 pub fn infer(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
+    let _guard = InferDepthGuard::enter(e.span())?;
     let t = infer_unbounded(e, scope, shapes)?;
     shapes.bounded(&t, e.span())?;
     Ok(t)
@@ -743,118 +777,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
             }
         }
-        Expr::Call(name, args, span) => {
-            if name == "path" && !shapes.fns.contains_key(name) {
-                routes::expand_path(args, *span, scope, shapes)?;
-                return Ok(Ty::String);
-            }
-            if !shapes.fns.contains_key(name) && strings::is_text_call(name, *span, scope, shapes) {
-                return strings::check_call(args, *span, scope, shapes);
-            }
-            if let Some(t) = failure::check(name, args, *span, scope) {
-                return t;
-            }
-            if records::is_record_call(name, shapes) {
-                return records::infer_record(name, args, *span, scope, shapes);
-            }
-            if let Some((params, ret)) = shapes.fns.get(name) {
-                // A `fn` (LLP 1017 P5): typed like a roster call.
-                if args.len() != params.len() {
-                    return err(
-                        "type-arity",
-                        checks::call_arity(name, args.len(), params)
-                            + &shadows::note(name, None, shapes),
-                        *span,
-                    );
-                }
-                for (i, (arg, want)) in args.iter().zip(params).enumerate() {
-                    let t = infer(arg, scope, shapes)?;
-                    if !checks::accepts_expr(want, arg, &t, scope, shapes) {
-                        return err(
-                            "type-argument",
-                            format!(
-                                "{} expects `{want}`, given `{t}`{}{}",
-                                contract_syntax::idioms::argument(name, i),
-                                shadows::note(name, None, shapes),
-                                records::nominal_note(want, &t, shapes)
-                            ),
-                            arg.span(),
-                        );
-                    }
-                }
-                return Ok(ret.clone());
-            }
-            // @ref LLP 1038 D3 — adding roster names must not capture existing
-            // scoped action/prop references, e.g. a reader's `open(path)` handler.
-            if let Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) =
-                calls::callee(name, *span, scope, shapes)
-                    .filter(|_| !routes::value_call(name, args, scope, shapes))
-            {
-                component::action_call(name, target, params, args, *span, scope, shapes)?
-            } else if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
-                return lists::infer_call(f, args, *span, scope, shapes);
-            } else if let Some(f) = Stdlib::from_name(name) {
-                routes::not_the_router(f, args, scope, shapes, *span)?;
-                routes::require_table(f, shapes, *span)?;
-                geometry::check_call(f, args, scope, *span)?;
-                // Trailing optional parameters (`slice`'s `end`) may be
-                // omitted from a call the roster resolved; lowering fills
-                // their defaults (LLP 1088 D2).
-                if !(f.min_arity()..=f.params().len()).contains(&args.len()) {
-                    return err(
-                        "type-arity",
-                        checks::call_arity(
-                            name,
-                            args.len(),
-                            f.params().iter().enumerate().map(|(i, spec)| {
-                                let optional = if i >= f.min_arity() { "?" } else { "" };
-                                format!("{}{optional}", checks::roster_spelling(f, spec))
-                            }),
-                        ),
-                        *span,
-                    );
-                }
-                let mut given = Vec::with_capacity(args.len());
-                for (i, (arg, spec)) in args.iter().zip(f.params()).enumerate() {
-                    let Some(spec) =
-                        literals::check_argument(f, i, spec, args, *span, shapes, &mut given)?
-                    else {
-                        continue;
-                    };
-                    let t = infer(arg, scope, shapes)?;
-                    given.push(t.clone());
-                    if !checks::roster_accepts(f, spec, &t) {
-                        // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
-                        let text = if f == Stdlib::At && i == 0 && t.is_string() {
-                            ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"
-                        } else {
-                            ""
-                        };
-                        return err_if_unknown(
-                            &t,
-                            "type-argument",
-                            format!(
-                                "{} expects `{}`, given `{t}`{text}",
-                                contract_syntax::idioms::argument(name, i),
-                                checks::roster_spelling(f, spec)
-                            ),
-                            arg.span(),
-                        );
-                    }
-                }
-                routes::location(f, args, scope, shapes)?;
-                literals::check_required(f, args, *span)?;
-                match (f, given.first()) {
-                    // `first(list<T>)` is `option<T>` (LLP 1054.000 C4).
-                    (Stdlib::First, Some(Ty::List(item))) => Ty::Option(item.clone()),
-                    // `at(list<T>, number)` is `option<T>` (LLP 1006 §3).
-                    (Stdlib::At, Some(Ty::List(item))) => Ty::Option(item.clone()),
-                    _ => Ty::from_roster(f.returns()),
-                }
-            } else {
-                return Err(calls::unknown_function(name, scope, shapes, *span));
-            }
-        }
+        Expr::Call(name, args, span) => return infer_call(name, args, *span, scope, shapes),
         Expr::Unary(op, inner, span) => {
             if let Some(e) = calls::unquoted_token(*op, inner, scope, *span) {
                 return Err(e);
@@ -875,95 +798,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
             }
         }
-        Expr::Binary(op, a, b, span) => {
-            let (ta, tb) = if matches!(op, BinOp::Eq | BinOp::Ne) {
-                (enums::operand(a, b, scope, shapes)?, enums::operand(b, a, scope, shapes)?)
-            } else {
-                (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
-            };
-            if matches!(op, BinOp::Eq | BinOp::Ne) {
-                held::compared(&ta, &tb, *span)?;
-            }
-            // An operand still `?` (a derive not yet settled in the fixpoint)
-            // defers the whole expression; the fixpoint retries it.
-            if ta == Ty::Unknown || tb == Ty::Unknown {
-                return Ok(match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Ty::Unknown,
-                    _ => Ty::Bool,
-                });
-            }
-            match op {
-                BinOp::Add => match (&ta, &tb) {
-                    (Ty::Number, Ty::Number) => Ty::Number,
-                    (a, b) if a.is_string() && b.is_string() => Ty::String,
-                    // @ref LLP 1116.016 D5 — `"Total: " + n` is a template.
-                    (a, b)
-                        if (a.is_string() && matches!(b, Ty::Number | Ty::Bool))
-                            || (b.is_string() && matches!(a, Ty::Number | Ty::Bool)) =>
-                    {
-                        return err(
-                            "type-operand",
-                            format!("`+` joins two strings, given `{ta}` and `{tb}`: write a template, `` `Total: ${{n}}` `` for `\"Total: \" + n`"),
-                            *span,
-                        )
-                    }
-                    _ => {
-                        return err(
-                            "type-operand",
-                            format!(
-                                "`+` needs two numbers or two strings, given `{ta}` and `{tb}`"
-                            ),
-                            *span,
-                        )
-                    }
-                },
-                BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                    if ta != Ty::Number || tb != Ty::Number {
-                        return err(
-                            "type-operand",
-                            format!("arithmetic needs numbers, given `{ta}` and `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Number
-                }
-                // Two strings compare as JavaScript's `IsLessThan` does: in
-                // UTF-16 code-unit order (LLP 1088 D1).
-                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    if !(ta == Ty::Number && tb == Ty::Number || ta.is_string() && tb.is_string()) {
-                        return err(
-                            "type-operand",
-                            format!(
-                                "comparison needs two numbers or two strings, given `{ta}` and `{tb}`"
-                            ),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-                BinOp::Eq | BinOp::Ne => {
-                    if ta.unify(&tb).is_none() {
-                        let note = records::nominal_note(&ta, &tb, shapes);
-                        return err(
-                            "type-operand",
-                            format!("cannot compare `{ta}` with `{tb}`{note}"),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-                BinOp::And | BinOp::Or => {
-                    if ta != Ty::Bool || tb != Ty::Bool {
-                        return err(
-                            "type-operand",
-                            format!("`{op:?}` needs bools, given `{ta}` and `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-            }
-        }
+        Expr::Binary(op, a, b, span) => return infer_binary(*op, a, b, *span, scope, shapes),
         Expr::Ternary(..) | Expr::Match { .. } => {
             let (ta, tb) = arms(e, scope, shapes, infer)?;
             ta.unify(&tb).ok_or_else(|| disagree(e, &ta, &tb, shapes))?
@@ -990,6 +825,221 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 "an arrow function is only the callback of `map`, `filter` or `sortBy`: `xs.map((item, index) => …)`, `sortBy(xs, item => key)`",
                 *span,
             )
+        }
+    })
+}
+
+#[inline(never)]
+fn infer_call(
+    name: &str,
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
+    if name == "path" && !shapes.fns.contains_key(name) {
+        routes::expand_path(args, span, scope, shapes)?;
+        return Ok(Ty::String);
+    }
+    if !shapes.fns.contains_key(name) && strings::is_text_call(name, span, scope, shapes) {
+        return strings::check_call(args, span, scope, shapes);
+    }
+    if let Some(t) = failure::check(name, args, span, scope) {
+        return t;
+    }
+    if records::is_record_call(name, shapes) {
+        return records::infer_record(name, args, span, scope, shapes);
+    }
+    if let Some((params, ret)) = shapes.fns.get(name) {
+        // A `fn` (LLP 1017 P5): typed like a roster call.
+        if args.len() != params.len() {
+            return err(
+                "type-arity",
+                checks::call_arity(name, args.len(), params) + &shadows::note(name, None, shapes),
+                span,
+            );
+        }
+        for (i, (arg, want)) in args.iter().zip(params).enumerate() {
+            let t = infer(arg, scope, shapes)?;
+            if !checks::accepts_expr(want, arg, &t, scope, shapes) {
+                return err(
+                    "type-argument",
+                    format!(
+                        "{} expects `{want}`, given `{t}`{}{}",
+                        contract_syntax::idioms::argument(name, i),
+                        shadows::note(name, None, shapes),
+                        records::nominal_note(want, &t, shapes)
+                    ),
+                    arg.span(),
+                );
+            }
+        }
+        return Ok(ret.clone());
+    }
+    // @ref LLP 1038 D3 — adding roster names must not capture existing
+    // scoped action/prop references, e.g. a reader's `open(path)` handler.
+    if let Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) =
+        calls::callee(name, span, scope, shapes)
+            .filter(|_| !routes::value_call(name, args, scope, shapes))
+    {
+        component::action_call(name, target, params, args, span, scope, shapes)
+    } else if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
+        lists::infer_call(f, args, span, scope, shapes)
+    } else if let Some(f) = Stdlib::from_name(name) {
+        routes::not_the_router(f, args, scope, shapes, span)?;
+        routes::require_table(f, shapes, span)?;
+        geometry::check_call(f, args, scope, span)?;
+        // Trailing optional parameters (`slice`'s `end`) may be
+        // omitted from a call the roster resolved; lowering fills
+        // their defaults (LLP 1088 D2).
+        if !(f.min_arity()..=f.params().len()).contains(&args.len()) {
+            return err(
+                "type-arity",
+                checks::call_arity(
+                    name,
+                    args.len(),
+                    f.params().iter().enumerate().map(|(i, spec)| {
+                        let optional = if i >= f.min_arity() { "?" } else { "" };
+                        format!("{}{optional}", checks::roster_spelling(f, spec))
+                    }),
+                ),
+                span,
+            );
+        }
+        let mut given = Vec::with_capacity(args.len());
+        for (i, (arg, spec)) in args.iter().zip(f.params()).enumerate() {
+            let Some(spec) = literals::check_argument(f, i, spec, args, span, shapes, &mut given)?
+            else {
+                continue;
+            };
+            let t = infer(arg, scope, shapes)?;
+            given.push(t.clone());
+            if !checks::roster_accepts(f, spec, &t) {
+                // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
+                let text = if f == Stdlib::At && i == 0 && t.is_string() {
+                    ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"
+                } else {
+                    ""
+                };
+                return err_if_unknown(
+                    &t,
+                    "type-argument",
+                    format!(
+                        "{} expects `{}`, given `{t}`{text}",
+                        contract_syntax::idioms::argument(name, i),
+                        checks::roster_spelling(f, spec)
+                    ),
+                    arg.span(),
+                );
+            }
+        }
+        routes::location(f, args, scope, shapes)?;
+        literals::check_required(f, args, span)?;
+        Ok(match (f, given.first()) {
+            // `first(list<T>)` is `option<T>` (LLP 1054.000 C4).
+            (Stdlib::First, Some(Ty::List(item))) => Ty::Option(item.clone()),
+            // `at(list<T>, number)` is `option<T>` (LLP 1006 §3).
+            (Stdlib::At, Some(Ty::List(item))) => Ty::Option(item.clone()),
+            _ => Ty::from_roster(f.returns()),
+        })
+    } else {
+        Err(calls::unknown_function(name, scope, shapes, span))
+    }
+}
+
+#[inline(never)]
+fn infer_binary(
+    op: BinOp,
+    a: &Expr,
+    b: &Expr,
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
+    let (ta, tb) = if matches!(op, BinOp::Eq | BinOp::Ne) {
+        (
+            enums::operand(a, b, scope, shapes)?,
+            enums::operand(b, a, scope, shapes)?,
+        )
+    } else {
+        (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
+    };
+    if matches!(op, BinOp::Eq | BinOp::Ne) {
+        held::compared(&ta, &tb, span)?;
+    }
+    // An operand still `?` (a derive not yet settled in the fixpoint)
+    // defers the whole expression; the fixpoint retries it.
+    if ta == Ty::Unknown || tb == Ty::Unknown {
+        return Ok(match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Ty::Unknown,
+            _ => Ty::Bool,
+        });
+    }
+    Ok(match op {
+        BinOp::Add => match (&ta, &tb) {
+            (Ty::Number, Ty::Number) => Ty::Number,
+            (a, b) if a.is_string() && b.is_string() => Ty::String,
+            // @ref LLP 1116.016 D5 — `"Total: " + n` is a template.
+            (a, b)
+                if (a.is_string() && matches!(b, Ty::Number | Ty::Bool))
+                    || (b.is_string() && matches!(a, Ty::Number | Ty::Bool)) =>
+            {
+                return err(
+                    "type-operand",
+                    format!("`+` joins two strings, given `{ta}` and `{tb}`: write a template, `` `Total: ${{n}}` `` for `\"Total: \" + n`"),
+                    span,
+                )
+            }
+            _ => {
+                return err(
+                    "type-operand",
+                    format!("`+` needs two numbers or two strings, given `{ta}` and `{tb}`"),
+                    span,
+                )
+            }
+        },
+        BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            if ta != Ty::Number || tb != Ty::Number {
+                return err(
+                    "type-operand",
+                    format!("arithmetic needs numbers, given `{ta}` and `{tb}`"),
+                    span,
+                );
+            }
+            Ty::Number
+        }
+        // Two strings compare as JavaScript's `IsLessThan` does: in
+        // UTF-16 code-unit order (LLP 1088 D1).
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            if !(ta == Ty::Number && tb == Ty::Number || ta.is_string() && tb.is_string()) {
+                return err(
+                    "type-operand",
+                    format!("comparison needs two numbers or two strings, given `{ta}` and `{tb}`"),
+                    span,
+                );
+            }
+            Ty::Bool
+        }
+        BinOp::Eq | BinOp::Ne => {
+            if ta.unify(&tb).is_none() {
+                let note = records::nominal_note(&ta, &tb, shapes);
+                return err(
+                    "type-operand",
+                    format!("cannot compare `{ta}` with `{tb}`{note}"),
+                    span,
+                );
+            }
+            Ty::Bool
+        }
+        BinOp::And | BinOp::Or => {
+            if ta != Ty::Bool || tb != Ty::Bool {
+                return err(
+                    "type-operand",
+                    format!("`{op:?}` needs bools, given `{ta}` and `{tb}`"),
+                    span,
+                );
+            }
+            Ty::Bool
         }
     })
 }

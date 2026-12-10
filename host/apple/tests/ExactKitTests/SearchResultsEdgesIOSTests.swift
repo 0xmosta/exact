@@ -1306,6 +1306,75 @@ extension SearchLevelsIOSTests {
         XCTAssertFalse(resultsScroll.scrollsToTop, "closed results disable scrollsToTop")
     }
 
+    /// Detail-column split search results open with a large title on iOS 26 and iPad (deferring pre-iOS-27
+    /// top scroll-view selection until the detail stack lays out in a window) and filter top safe-area stretch
+    /// during a pull past the resting top, matching `NavigationHost.filterOwnerUpdate` on routes.
+    func testTheResultsLargeTitleOpensAndFiltersPullStretchBeforeIOS27AndOnIPad() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents search and its keyboard in a window scene")
+        }
+        let (fixture, window, _, resultsView) = try editingDetailResults()
+        let results = try XCTUnwrap(fixture.search.results)
+        let detail = fixture.split.detail
+        let listNode = try fixture.node("results-list")
+        let list = try XCTUnwrap(listNode.scrollView)
+        let title = try XCTUnwrap(results.navigationItem.title)
+        let inline = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: detail.navigationBar.traitCollection).pointSize
+
+        func shownTitleSizes() -> [CGFloat] {
+            var sizes: [CGFloat] = [], pending: [(view: UIView, clip: CGRect)] = [(detail.view, window.bounds)]
+            while let (view, clip) = pending.popLast() {
+                guard !view.isHidden, view.alpha > 0.01 else { continue }
+                let frame = view.convert(view.bounds, to: window)
+                if let label = view as? UILabel, label.text == title, clip.intersects(frame) { sizes.append(label.font.pointSize) }
+                pending += view.subviews.map { ($0, view.clipsToBounds ? clip.intersection(frame) : clip) }
+            }
+            return sizes
+        }
+        func hasLargeTitle() -> Bool { shownTitleSizes().contains { $0 > inline } }
+
+        XCTAssertTrue(detail.topViewController === results, fixture.searchFacts)
+        XCTAssertEqual(results.navigationItem.largeTitleDisplayMode, .always, fixture.searchFacts)
+        XCTAssertTrue(results.contentScrollView(for: .top) === list, fixture.searchFacts)
+        waitFor("large title opens on first show") { hasLargeTitle() }
+
+        // Establish resting top band at top of results list.
+        let topOffset = CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top)
+        list.setContentOffset(topOffset, animated: false)
+        window.layoutIfNeeded()
+        let owner = try XCTUnwrap(fixture.session.presenter.navigation.sampleSearchResults())
+        let restingSample = try XCTUnwrap(fixture.session.presenter.owners.sampleSearchResultsUpdate(session: fixture.session))
+        let restingTop = try XCTUnwrap(restingSample.update.band?.top)
+        XCTAssertGreaterThan(restingTop, 0, "resting detail results sit below the navigation bar")
+        XCTAssertEqual(listNode.scrollOrigin, list.adjustedContentInset.top, accuracy: 0.5,
+                       "scrollOrigin records resting top inset")
+        XCTAssertEqual(results.restingIncomingTop?.top ?? -1, restingTop, accuracy: 0.5,
+                       "restingIncomingTop records resting top band")
+
+        // Pull past top and feed a stretched top safe-area sample (as UIKit stretches large titles on pull before iOS 27).
+        list.setContentOffset(CGPoint(x: topOffset.x, y: topOffset.y - 60), animated: false)
+        var stretched = restingSample.update
+        stretched.band?.top = restingTop + 30
+        if var m = stretched.margins { m.root.top += 30; stretched.margins = m }
+        if !stretched.chain.isEmpty, let top = stretched.chain[0].target.insets?.top {
+            stretched.chain[0].target.insets?.top = top + 30
+        }
+        if var ordinary = resultsView.ordinaryBand { ordinary.top = restingTop + 30; resultsView.ordinaryBand = ordinary }
+        results.filterSearchResultsUpdate(&stretched, view: owner.view)
+        XCTAssertEqual(stretched.band?.top ?? -1, restingTop, accuracy: 0.5,
+                       "pulling past top must hold resting band.top (\(restingTop)), got \(stretched.band?.top ?? -1)")
+        XCTAssertEqual(stretched.margins?.root.top ?? -1, restingSample.update.margins?.root.top ?? -2, accuracy: 0.5,
+                       "pull stretch is subtracted from root layout margins")
+        XCTAssertEqual(stretched.chain.first?.target.insets?.top ?? -1,
+                       restingSample.update.chain.first?.target.insets?.top ?? -2, accuracy: 0.5,
+                       "pull stretch is subtracted from owner chain target insets")
+        XCTAssertEqual(resultsView.ordinaryBand?.top ?? -1, restingTop, accuracy: 0.5,
+                       "ordinaryBand.top stays held across pull stretch")
+        XCTAssertEqual(listNode.scrollOrigin, list.adjustedContentInset.top, accuracy: 0.5,
+                       "pull stretch leaves resting scrollOrigin intact")
+        list.setContentOffset(topOffset, animated: false)
+    }
+
     /// Detail-placed search results open on "Fuji" (after `path`, a fixture mode, when given), the keys up: the
     /// fixture, its window, the search field and the results' view.
     private func editingDetailResults(_ path: String? = nil) throws -> (Fixture, UIWindow, UISearchTextField, UIView) {

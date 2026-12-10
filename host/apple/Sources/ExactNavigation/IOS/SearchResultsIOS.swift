@@ -4,7 +4,7 @@ import ExactKit
 import UIKit
 
 #if os(iOS)
-final class HeaderSearchResults: UIViewController {
+final class HeaderSearchResults: UIViewController, SearchResultsOwnerFilter {
     private weak var hostRef: NavigationHost?
     var host: NavigationHost? {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
@@ -17,6 +17,9 @@ final class HeaderSearchResults: UIViewController {
     private let mount = PresentationMount()
     private var focusedBeforeChange = false
     private weak var movingAccessibilityFocus: UIView?
+    private var topSelectionWaits = false
+    private(set) weak var topScrollNode: NodeView?
+    var restingIncomingTop: NavigationHost.RestingIncomingTop?
 
     init(host: NavigationHost, owner: RouteController) {
         self.hostRef = host
@@ -35,6 +38,14 @@ final class HeaderSearchResults: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if view.window != nil, let nav = navigationController, parent === host?.split?.detail {
+            host?.stacks[ObjectIdentifier(nav)]?.laidOutInWindow = true
+            if topSelectionWaits {
+                let prior = contentScrollView(for: .top)
+                registerTopEdge()
+                if contentScrollView(for: .top) !== prior { nav.navigationBar.setNeedsLayout() }
+            }
+        }
         visibilityChanged()
         host?.presenter.owners.publishSearchResults()
     }
@@ -193,6 +204,15 @@ final class HeaderSearchResults: UIViewController {
         }
     }
 
+    /// Whether these detail-column results are a large-title root not yet laid out in a window with their stack
+    /// (matching `RouteController.waitsForInitialTitleLayout` before iOS 27).
+    func waitsForInitialTitleLayout(in nav: UINavigationController?) -> Bool {
+        guard let nav, nav.viewControllers.first === self,
+              navigationItem.largeTitleDisplayMode == .always, nav.navigationBar.prefersLargeTitles,
+              let stack = host?.stacks[ObjectIdentifier(nav)] else { return false }
+        return stack.laidOutInWindow ? topSelectionWaits && viewIfLoaded?.window == nil : nav.viewIfLoaded?.window == nil
+    }
+
     /// Selects the scroller the kernel registers on the results' top edge (LLP 1123 rule 4) as the controller's content
     /// scroll view there while they are the detail column's, as a table view controller's own table is: the column's
     /// bar collapses their large title and takes its scroll edge appearance as it scrolls. None where no scroller meets
@@ -202,10 +222,31 @@ final class HeaderSearchResults: UIViewController {
         guard let host else { return }
         let presenter = host.presenter
         let inDetail = parent != nil && parent === host.split?.detail
-        let scroll = inDetail ? root.flatMap { presenter.owners.edgeScrollers[$0.id]?.top }.flatMap { presenter.views[$0]?.scrollView } : nil
+        let node = inDetail ? root.flatMap { presenter.owners.edgeScrollers[$0.id]?.top }.flatMap { presenter.views[$0] } : nil
+        if topScrollNode !== node {
+            topScrollNode = node
+            restingIncomingTop = nil
+        }
+        let rawScroll = node?.scrollView
+        let scroll: UIScrollView?
+        if #unavailable(iOS 27.0), let nav = parent as? UINavigationController, inDetail {
+            topSelectionWaits = rawScroll != nil && waitsForInitialTitleLayout(in: nav)
+            scroll = topSelectionWaits ? nil : rawScroll
+        } else {
+            topSelectionWaits = false
+            scroll = rawScroll
+        }
         if contentScrollView(for: .top) !== scroll {
             setContentScrollView(scroll, for: .top)
             presenter.syncScrollsToTop()
+        }
+    }
+
+    func filterSearchResultsUpdate(_ update: inout OwnerUpdateIOS, view: UIView) {
+        host?.filterResultsOwnerUpdate(&update, for: self, view: view)
+        if view === mount, let top = update.band?.top, var ordinary = viewIfLoaded?.ordinaryBand {
+            ordinary.top = top
+            viewIfLoaded?.ordinaryBand = ordinary
         }
     }
 

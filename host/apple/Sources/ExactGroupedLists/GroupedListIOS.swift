@@ -732,7 +732,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// Each section's header and footer exist only where it has the text.
     private func layout() -> UICollectionViewLayout {
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
-        configuration.contentInsetsReference = collection.insetsReferences[0] ?? .automatic
+        configuration.contentInsetsReference = collection.insetsReferences[0] ?? GroupedCollectionView.defaultLayoutInsetsReference
         let layout = GroupedLayout(sectionProvider: { [weak self] index, environment in
             guard let self else { return nil }
             var c = UICollectionLayoutListConfiguration(appearance: listAppearance)

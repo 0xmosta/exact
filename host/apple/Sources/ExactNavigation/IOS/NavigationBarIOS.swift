@@ -245,7 +245,8 @@ extension NavigationHost {
     func layoutNavigation(_ stack: UIViewController) {
         #if os(iOS)
         if #unavailable(iOS 27.0), let nav = stack as? UINavigationController,
-           let top = nav.topViewController as? RouteController, top.waitsForInitialTitleLayout(in: nav) { return }
+           (nav.topViewController as? RouteController)?.waitsForInitialTitleLayout(in: nav) == true
+               || (nav.topViewController as? HeaderSearchResults)?.waitsForInitialTitleLayout(in: nav) == true { return }
         #endif
         stack.view.layoutIfNeeded()
     }

@@ -13,6 +13,16 @@ extension HeaderSearch: BarSearchOwner {
 }
 #endif
 
+protocol PulledTopOwner: AnyObject {
+    var restingIncomingTop: NavigationHost.RestingIncomingTop? { get set }
+}
+
+extension RouteController: PulledTopOwner {}
+
+#if os(iOS)
+extension HeaderSearchResults: PulledTopOwner {}
+#endif
+
 extension RouteController: RouteSurface {
     var safeAreaPending: Bool { safeAreaNeedsLayout }
     var headerSearchEditor: UIView? {
@@ -105,7 +115,15 @@ extension NavigationHost: NavigationHosting {
         return false
     }
 
+    typealias RestingIncomingTop = (config: UInt64, top: CGFloat, regionTop: CGFloat?)
+
     func syncScrollOrigin(for node: NodeView) {
+        #if os(iOS)
+        if let results = pairedSearch?.results, results.topScrollNode === node {
+            syncResultsScrollOrigin(of: results)
+            return
+        }
+        #endif
         let direct = (ViewPresentation.controller(for: node, layout: true) as? RouteController)
             .flatMap { $0.collapseScroll === node ? $0 : nil }
         guard let c = direct ?? controllers.values.first(where: { $0.collapseScroll === node }) else { return }
@@ -168,35 +186,84 @@ extension NavigationHost: NavigationHosting {
             return
         }
         guard !search else { return }
+        let barless = !barAbove
         #if os(iOS)
         let refreshing = sv.refreshControl?.isRefreshing == true
         #else
         let refreshing = false
         #endif
-        if commit, settled, !c.safeAreaNeedsLayout {
+        filterPulledTop(
+            &update, owner: c, view: view, node: node, sv: sv, barless: barless, refreshing: refreshing,
+            settled: settled && !c.safeAreaNeedsLayout, commit: commit,
+            syncOrigin: { syncScrollOrigin(of: c) }
+        )
+    }
+
+    #if os(iOS)
+    func syncResultsScrollOrigin(of results: HeaderSearchResults) {
+        guard results.viewIfLoaded?.window != nil, let nav = split?.detail, results.parent === nav,
+              nav.transitionCoordinator == nil, !transitionOpen,
+              let node = results.topScrollNode, let sv = node.scrollView else { return }
+        let barless = nav.isNavigationBarHidden
+        let inset = sv.adjustedContentInset.top
+        let inline = results.navigationItem.largeTitleDisplayMode != .always || barless
+        let refreshing = sv.refreshControl?.isRefreshing == true
+        guard inset > 0 || barless else { return }
+        if Self.restsAtTop(sv) {
+            node.scrollOrigin = inset
+        } else if Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless) || refreshing {
+            // Pulled past top or refreshing: hold the resting title origin.
+        } else if inline || (node.scrollOrigin == 0 && sv.contentOffset.y <= -inset + 0.5) {
+            node.scrollOrigin = inset
+        }
+    }
+
+    func filterResultsOwnerUpdate(_ update: inout OwnerUpdateIOS, for results: HeaderSearchResults, view: UIView) {
+        guard let nav = split?.detail, results.parent === nav,
+              let node = results.topScrollNode, let sv = node.scrollView else {
+            results.restingIncomingTop = nil
+            return
+        }
+        let settled = nav.transitionCoordinator == nil && !transitionOpen
+        let barless = nav.isNavigationBarHidden
+        let refreshing = sv.refreshControl?.isRefreshing == true
+        filterPulledTop(
+            &update, owner: results, view: view, node: node, sv: sv, barless: barless, refreshing: refreshing,
+            settled: settled, commit: true,
+            syncOrigin: { syncResultsScrollOrigin(of: results) }
+        )
+    }
+    #endif
+
+    private func filterPulledTop(
+        _ update: inout OwnerUpdateIOS, owner: any PulledTopOwner, view: UIView, node: NodeView, sv: UIScrollView,
+        barless: Bool, refreshing: Bool, settled: Bool, commit: Bool,
+        syncOrigin: () -> Void
+    ) {
+        guard let rawTop = update.band?.top, let config = update.configuration else { return }
+        if commit, settled {
             // A configuration change while not refreshing invalidates any prior title origin so a stale
             // portrait/landscape origin cannot misclassify pulls or title expansion in the new configuration.
-            if let prior = c.restingIncomingTop, prior.config != config, !refreshing {
+            if let prior = owner.restingIncomingTop, prior.config != config, !refreshing {
                 node.scrollOrigin = 0
             }
-            syncScrollOrigin(of: c)
+            syncOrigin()
         }
-        let barless = !barAbove
         let topEffect = update.contributions.reduce(CGFloat(0)) { $0 + $1.effect.top }
         let incomingTop = max(0, rawTop - topEffect)
         let stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless)
         let regionTop = update.barRegions.first.flatMap { $0?.distance }
         if !stretched && !refreshing {
-            guard commit, settled, !c.safeAreaNeedsLayout else { return }
-            if Self.restsAtTop(sv) || c.restingIncomingTop?.config != config {
-                c.restingIncomingTop = (config, incomingTop, regionTop)
-            } else if let existing = c.restingIncomingTop, existing.config == config {
+            guard commit, settled else { return }
+            if Self.restsAtTop(sv) || owner.restingIncomingTop?.config != config {
+                owner.restingIncomingTop = (config, incomingTop, regionTop)
+            } else if let existing = owner.restingIncomingTop, existing.config == config {
                 let bestRegion = regionTop.map { r in existing.regionTop.map { max($0, r) } ?? r } ?? existing.regionTop
-                c.restingIncomingTop = (config, max(existing.top, incomingTop), bestRegion)
+                owner.restingIncomingTop = (config, max(existing.top, incomingTop), bestRegion)
             }
             return
         }
-        guard let resting = c.restingIncomingTop, resting.config == config, incomingTop > resting.top else {
+        guard let resting = owner.restingIncomingTop, resting.config == config, incomingTop > resting.top else {
             return
         }
         let excess = incomingTop - resting.top

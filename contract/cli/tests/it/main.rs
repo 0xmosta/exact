@@ -95,6 +95,7 @@ mod duo_lab;
 mod duplicate_dialog_id;
 mod entropy;
 mod enum_prop_literals;
+mod expr_depth;
 mod fetch_faults;
 mod first;
 mod fixed_beside;
