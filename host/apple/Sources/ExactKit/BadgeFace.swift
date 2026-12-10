@@ -59,20 +59,22 @@ package struct BadgeFace: Equatable {
     /// `accent-color` is the bar's own tint, not the face's (a title's route).
     package init?(box: NodeView, authored: Bool = false, container: CGSize? = nil, barOwner: NodeView? = nil) {
         guard box.channels("background_color") != nil else { return nil }
-        var text = "", symbol: String?, ink: NodeView?, pictured: NodeView?
+        var text = "", symbol: String?, foundSymbol: NodeView?, foundText: NodeView?, pictured: NodeView?
         // Shown parts only: a part hidden as authored, or one `visibility`
         // hides (a paragraph keeps a run that computes `visible`), is not drawn.
         func walk(_ node: NodeView) {
             for child in node.childNodes where child.style["display"]?.string != "none"
                 && !(child.isParagraph ? !child.paintsParagraph : child.kind == "image" && child.cssVisibilityHidden) {
-                if child.kind == "image", let name = child.faceSymbol { symbol = symbol ?? name; ink = ink ?? child }
-                else if child.kind == "image", child.imageSource != nil { pictured = pictured ?? child }
-                else if child.isParagraph, text.isEmpty { text = child.drawnContent; ink = ink ?? child }
+                if child.kind == "image", let name = child.faceSymbol {
+                    if symbol == nil { symbol = name; foundSymbol = child }
+                } else if child.kind == "image", child.imageSource != nil { pictured = pictured ?? child }
+                else if child.isParagraph, text.isEmpty { text = child.drawnContent; foundText = child }
                 else { walk(child) }
             }
         }
         walk(box)
         guard !text.isEmpty || symbol != nil || pictured != nil else { return nil }
+        let ink = foundSymbol ?? foundText
         let key = "text_color"
         func colours(_ dark: Bool) -> [[Double]] {
             [box.carriedChannels("background_color", dark: dark) ?? [0, 0, 0, 0], ink?.carriedChannels(key, dark: dark) ?? (dark ? [1, 1, 1, 1] : [0, 0, 0, 1])]
@@ -115,7 +117,7 @@ package struct BadgeFace: Equatable {
         }
         textSize = writtenNumber("font_size").map { CGFloat($0) } ?? min(size.width, size.height) * 0.42
         textWeight = writtenNumber("font_weight").map(Int.init) ?? 500
-        let shares = [box.style["background_color"]?.tintAlpha, ink?.style[key]?.tintAlpha]
+        let shares = [box.tintShare(for: "background_color"), ink?.tintShare(for: key)]
         self.shares = shares
         accents = barOwner.map { owner in
             [shares[0] == nil ? nil : box.accent(below: owner), shares[1] == nil ? nil : ink?.accent(below: owner)]
@@ -156,7 +158,7 @@ package struct BadgeFace: Equatable {
         darkScheme = node.drawsDark
         textSize = size.width * 0.42
         textWeight = 500
-        let share = node.style["text_color"]?.tintAlpha
+        let share = node.tintShare(for: "text_color")
         shares = [nil, share]
         accents = [nil, share == nil ? nil : node.accent(below: barOwner ?? node)]
         #endif

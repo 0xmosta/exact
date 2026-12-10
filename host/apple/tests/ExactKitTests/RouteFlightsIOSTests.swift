@@ -3,6 +3,7 @@ import UIKit
 import XCTest
 @testable import ExactKit
 @testable import ExactFlights
+@testable import ExactGroupedLists
 @testable import ExactNavigation
 
 /// LLP 1013.004 D1, D3: across UIKit's push, the name both routes hold once
@@ -898,6 +899,56 @@ final class RouteFlightsIOSTests: XCTestCase {
         XCTAssertTrue(p.flights.isEmpty, "nothing should fly to the new duplicate node 99")
         XCTAssertEqual((p.flightHost as? BuiltInFlights)?.holds.count, 0, "consumed hold cleared")
         waitFor("pop finishes") { nav.transitionCoordinator == nil }
+    }
+
+    /// A zoom source or landing lookup (`zoomNode`) lays out a grouped list inside the route that
+    /// still needs layout so a custom row changed while its route was covered sits in its cell
+    /// instead of under its hidden section.
+    func testZoomNodeMaterializesGroupedListNeedingLayout() throws {
+        ExactGroupedLists.install()
+        let p = Presenter()
+        let model = GroupedListModel(style: "inset-grouped", sections: [
+            .init(view: 2, header: nil, footer: nil, rows: [.init(view: 10, custom: true)]),
+        ])
+        let groupedHost = try XCTUnwrap(p.groupedLists as? GroupedListHost)
+        groupedHost.model = { id in id == 1 ? model : nil }
+        let offscreen = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        p.apply(wireBatch([
+            ["op": "create", "id": 100, "kind": "view", "props": ["navigationKey": "list"]],
+            ["op": "create", "id": 1, "kind": "list", "props": ["listStyle": "inset-grouped"], "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "section"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["id": "photo-row"]],
+            ["op": "children", "id": 100, "ids": [1]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 2, "ids": [10]],
+            ["op": "roots", "ids": [100]],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 390.0, "h": 600.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 390.0, "h": 80.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 390.0, "h": 80.0],
+        ]))
+        let route = try XCTUnwrap(p.views[100]), section = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[10])
+        offscreen.addSubview(route)
+        let scroller = try XCTUnwrap(p.groupedLists?.scroller(for: 10), "grouped list owns the custom row")
+        XCTAssertTrue(section.isHidden, "authored section is hidden while the grouped list draws")
+        XCTAssertTrue(row.isDescendant(of: section), "out of a window, the custom row stays at home under its hidden section")
+
+        // Return the route to a window without running a layout pass first, as UIKit may do when
+        // asking the zoom transition's sourceViewProvider on pop/dismiss.
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        window.rootViewController?.view.addSubview(route)
+        scroller.setNeedsLayout()
+        XCTAssertTrue(scroller.layer.needsLayout())
+
+        let found = p.zoomNode(named: "photo-row", in: route, includeRoot: true)
+        XCTAssertTrue(found === row)
+        XCTAssertFalse(scroller.layer.needsLayout(), "zoomNode laid out the grouped list needing layout")
+        XCTAssertFalse(row.isDescendant(of: section), "the custom row moved out of its hidden section into its cell")
+        XCTAssertTrue(row.isDescendant(of: scroller), "the custom row sits inside the grouped list's collection view")
     }
 }
 #endif

@@ -640,6 +640,46 @@ final class FaceSymbolIOSTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sides["large"]!, sides["regular"]!, "as UIKit sizes the symbol")
         XCTAssertLessThanOrEqual(sides["small"]!, sides["regular"]!)
     }
+
+    /// `ButtonConfigurationIOS.observation` reports how the symbol is actually coloured: `"tint"` when
+    /// `-exact-tint-color` or hierarchical/palette rendering applies, `"multicolor"` for multicolor SF
+    /// Symbols (which ignore written tint), `"glass"` for untinted regular glass, and `"title"` otherwise.
+    @MainActor func testObservationReportsSymbolTintAndRenderingAccurately() throws {
+        let green = BatchValue.array([.number(52), .number(199), .number(89), .number(255)])
+        let accent = BatchValue.object(["sys": .string("@tint"), "c": .array([.number(0), .number(122), .number(255), .number(255)])])
+        func drawn(_ f: ButtonFace, enabled: Bool = true) -> String? {
+            let b = NativeButtonIOS(configuration: ControlHost.configuration(f).0)
+            b.isEnabled = enabled
+            ButtonConfigurationIOS.apply(f, to: b, traits: b.traitCollection, accent: nil)
+            return (ButtonConfigurationIOS.observation(f, button: b)["symbol.-exact-tint-color"] as? [String: Any])?["drawn"] as? String
+        }
+
+        var plain = face("star.fill", title: "Save"); plain.ios = "bordered"; plain.iosBefore26 = "bordered"
+        XCTAssertEqual(drawn(plain), "title", "untinted non-glass button draws in title foreground")
+
+        var tinted = plain; tinted.rows.symbol["tint_color"] = green
+        XCTAssertEqual(drawn(tinted), "tint", "written literal -exact-tint-color on enabled non-glass button")
+        XCTAssertEqual(drawn(tinted, enabled: false), "tint", "written literal -exact-tint-color on disabled button")
+
+        var accentTinted = plain; accentTinted.rows.symbol["tint_color"] = accent
+        XCTAssertEqual(drawn(accentTinted), "tint", "written AccentColor -exact-tint-color on enabled non-glass button")
+
+        var hierarchical = plain; hierarchical.rows.symbol["symbol_rendering"] = .string("hierarchical")
+        XCTAssertEqual(drawn(hierarchical), "tint", "hierarchical rendering draws in button tint")
+
+        var palette = plain; palette.rows.symbol["symbol_rendering"] = .string("palette")
+        XCTAssertEqual(drawn(palette), "tint", "palette rendering draws in button tint")
+
+        var multicolor = tinted; multicolor.rows.symbol["symbol_rendering"] = .string("multicolor")
+        XCTAssertEqual(drawn(multicolor), "multicolor", "multicolor SF Symbol keeps its layers and ignores written tint")
+
+        if #available(iOS 26.0, *), LinkedDesign.liquidGlass {
+            var glass = face("star.fill", title: "Save"); glass.ios = "glass"; glass.iosBefore26 = "glass"
+            XCTAssertEqual(drawn(glass), "glass", "untinted regular glass keeps glass ink")
+            var tintedGlass = glass; tintedGlass.rows.symbol["tint_color"] = green
+            XCTAssertEqual(drawn(tintedGlass), "tint", "tinted regular glass reports tint")
+        }
+    }
 }
 
 /// A grouped list's standard cell led by an svg-only icon, beside an SF Symbol's row.

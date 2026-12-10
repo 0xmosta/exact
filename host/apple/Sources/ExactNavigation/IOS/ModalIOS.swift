@@ -848,9 +848,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             // UIKit still shows them. `prepare` samples it just before.
             let resolve: (UIView, NodeView?) -> CGRect? = { [weak presenter = presenterRef, weak route] zoomed, sourceView in
                 guard let presenter, let route, let name = route.props["navigationSource"],
-                      let target = presenter.views.values.filter({
-                          $0.props["id"] == name && $0.window != nil && $0.isDescendant(of: route)
-                      }).min(by: { $0.id < $1.id }) else { return nil }
+                      let target = presenter.zoomNode(named: name, in: route, includeRoot: false) else { return nil }
                 // Before the viewer's own pixels land, the source's image (the
                 // view UIKit zooms from) is the same photo.
                 let source = sourceView.flatMap(Self.zoomImage)
@@ -866,10 +864,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
                 guard let presenter, let route, let preceding,
                       presenter.views[preceding.id] === preceding,
                       let name = route.props["navigationSource"] else { return nil }
-                return presenter.views.values.filter {
-                    $0.props["id"] == name && $0.window != nil &&
-                        ($0 === preceding || $0.isDescendant(of: preceding))
-                }.min(by: { $0.id < $1.id })
+                return presenter.zoomNode(named: name, in: preceding, includeRoot: true)
             })
             // Hidden until UIKit's zoom has it: on a device a frame could be
             // drawn with the presented view in place at full size before the

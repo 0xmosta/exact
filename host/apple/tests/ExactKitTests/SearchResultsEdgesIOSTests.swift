@@ -1196,6 +1196,37 @@ extension SearchLevelsIOSTests {
         XCTAssertFalse(field.isFirstResponder, "the agent's tap beside the route ends the editing")
     }
 
+    /// Under a page viewport (`resizes-visual` or a scrolling navigation root), a route sits in a
+    /// `Viewport` inside its controller's `PresentationMount`. A tap beside a route set in from its
+    /// block lands on that `Viewport` and must end editing through the agent just as a finger does.
+    func testATapOnARoutesPageViewportBesideItEndsTheEditing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents the stack in a window scene") }
+        let fixture = try boot()
+        let window = try XCTUnwrap(self.window)
+        XCTAssertTrue(fixture.session.navigate("/margin-route"))
+        XCTAssertTrue(fixture.session.navigate("/book/a"))
+        fixture.settle("the book route is in place")
+        let route = try fixture.node("book-a")
+        let controller = try XCTUnwrap(fixture.session.presenter.navigationHost.controllers[route.id])
+        controller.usesPageViewport = true
+        controller.mount()
+        controller.view.layoutIfNeeded()
+        let viewport = try XCTUnwrap(controller.contentViewport, "the route sits in its page Viewport")
+        XCTAssertTrue(viewport.superview is PresentationMount)
+        XCTAssertFalse(NodeView.landing(viewport).inHostedController, "a route's page viewport is Exact's ground, not UIKit's")
+
+        let field = try XCTUnwrap(try fixture.node("route-field").field)
+        let point = viewport.convert(CGPoint(x: 20, y: viewport.bounds.midY), to: window)
+        XCTAssertTrue(window.hitTest(point, with: nil) === viewport, "beside the route the touch lands on its page viewport")
+        let node = try XCTUnwrap(NodeView.innermost(viewport))
+        XCTAssertTrue(field.becomeFirstResponder())
+        fixture.settle("the field edits")
+        let local = node.convert(point, from: window)
+        XCTAssertNil(fixture.agent.tap(["id": Int(node.id), "at": [Double(local.x), Double(local.y)]])["error"])
+        fixture.settle("the agent's tap lifts")
+        XCTAssertFalse(field.isFirstResponder, "the agent's tap beside a page-viewport route ends the editing")
+    }
+
     /// Detail-placed search results open on "Fuji" (after `path`, a fixture mode, when given), the keys up: the
     /// fixture, its window, the search field and the results' view.
     private func editingDetailResults(_ path: String? = nil) throws -> (Fixture, UIWindow, UISearchTextField, UIView) {

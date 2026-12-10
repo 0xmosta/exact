@@ -550,5 +550,45 @@ final class TintDimmingIOSTests: XCTestCase {
         dim(p, false)
         assertChannels(try resolved(), red, "theme accent returns once dimming ends")
     }
+
+    /// `AccentColor` beneath `accent-color: Highlight` draws at a fifth of the inherited tint (and
+    /// dims with UIKit behind an alert) across boxes, text, symbols, UIKit controls, and badges;
+    /// clearing `accent-color: Highlight` restores full-strength tint.
+    func testAccentColorUnderHighlightDrawsAtHighlightShareAndDims() throws {
+        let highlight: [String: Any] = ["sys": "@tint/0.2", "c": [0, 122, 255, 51]]
+        let p = presenter([
+            ["op": "create", "id": 1, "kind": "view", "style": ["accent_color": highlight, "written": ["accent_color"]]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["background_color": tint, "written": ["background_color"]]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Hello"], "style": ["text_color": tint]],
+        ] + icon(4, ["text_color": tint]) + [
+            ["op": "children", "id": 1, "ids": [2, 3, 4]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 120.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 60.0, "h": 40.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 40.0, "w": 100.0, "h": 24.0],
+            ["op": "roots", "ids": [1]],
+        ])
+        p.viewport.tintColor = color(red)
+        let box = try XCTUnwrap(p.views[2]), label = try XCTUnwrap(p.views[3]), sym = try symbolNode(p.views[4])
+        let fifthRed = Array(red.prefix(3)) + [51]
+
+        assertChannels(try fill(box), fifthRed, "box fill in AccentColor under Highlight")
+        assertChannels(try runChannels(label), fifthRed, "text in AccentColor under Highlight")
+        assertChannels(try symbolInkChannels(sym, original: true), fifthRed, "symbol in AccentColor under Highlight")
+        let uiInk = try XCTUnwrap(label.uiColor("text_color")).resolvedColor(with: label.traitCollection)
+        assertChannels(try components(uiInk.cgColor), fifthRed, "uiColor in AccentColor under Highlight")
+
+        dim(p, true)
+        let dimmedRed = uikitGrey(red, uikitAlpha: true)
+        let fifthDimmed = Array(dimmedRed.prefix(3)) + [Int((Double(dimmedRed[3]) * 0.2).rounded())]
+        assertChannels(try fill(box), fifthDimmed, "box fill dimmed under Highlight")
+        assertChannels(try runChannels(label), fifthDimmed, "text dimmed under Highlight")
+        dim(p, false)
+        assertChannels(try fill(box), fifthRed, "box fill restored after dimming")
+
+        // Clearing Highlight restores full-strength tint across descendants immediately.
+        p.apply(wireBatch([["op": "style", "id": 1, "style": [:]]]))
+        assertChannels(try fill(box), red, "box fill returns to full tint when Highlight is removed")
+        assertChannels(try runChannels(label), red, "text returns to full tint when Highlight is removed")
+    }
 }
 #endif

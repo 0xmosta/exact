@@ -42,18 +42,27 @@ extension NodeView {
         let filtered = heldFilter ?? (presenter?.fieldSelections.inputSource == id && fieldIsTextEntry)
         if (f.text ?? "").utf16.elementsEqual(value.utf16) { pendingValue = nil; return }
         if f.markedTextRange != nil || presenter?.fieldSelections.holdsCompositionValue(self) == true { pendingFiltered = filtered; pendingValue = value; return }
-        let direction = filtered ? presenter?.fieldSelections.current(self).direction : nil
         pendingValue = nil
         toldText = nil
-        guard let edit = minimalTextEdit(from: f.text ?? "", to: value) else { return }
-        var selection = NSRange(location: (f.text ?? "").utf16.count, length: 0)
+        replaceFieldText(value, in: f, filtered: filtered) { f.text = $0 }
+    }
+
+    /// Replaces `f`'s text with `value` via `write`, carrying the caret through the changed middle
+    /// and clearing native undo actions (`docs/contract-grammar.md`). Shared by page fields and
+    /// header search fields.
+    package func replaceFieldText(_ value: String, in f: UITextField, filtered: Bool? = nil, write: (String) -> Void) {
+        let current = f.text ?? ""
+        guard let edit = minimalTextEdit(from: current, to: value) else { return }
+        let isFiltered = filtered ?? (presenter?.fieldSelections.inputSource == id && fieldIsTextEntry)
+        let direction = isFiltered ? presenter?.fieldSelections.current(self).direction : nil
+        var selection = NSRange(location: current.utf16.count, length: 0)
         if let r = f.selectedTextRange {
             selection = NSRange(location: f.offset(from: f.beginningOfDocument, to: r.start), length: f.offset(from: r.start, to: r.end))
         }
         // Native undo ranges describe the buffer being replaced.
         f.undoManager?.removeAllActions()
-        f.text = value
-        let carried = carrySelection(selection, through: edit, filtered: filtered)
+        write(value)
+        let carried = carrySelection(selection, through: edit, filtered: isFiltered)
         if let start = f.position(from: f.beginningOfDocument, offset: carried.location), let end = f.position(from: start, offset: carried.length) {
             f.selectedTextRange = f.textRange(from: start, to: end)
         }

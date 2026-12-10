@@ -527,5 +527,81 @@ final class TintEdgesIOSTests: XCTestCase {
         try alert { try check() }
         try check()
     }
+
+    /// `BadgeFace.init(box:)` draws the symbol when a box holds both a text and a symbol, so `ink`
+    /// must come from the symbol rather than an earlier text in the box.
+    func testBadgeFaceReadsInkFromSymbolOverPrecedingText() throws {
+        let p = mount()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [0, 0, 0, 255]]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "A"], "style": ["text_color": [255, 0, 0, 255]]],
+            ["op": "create", "id": 3, "kind": "image", "props": ["imageSource": "symbol:sf/square.fill", "symbolName": "square.fill"],
+             "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let face = try XCTUnwrap(BadgeFace(box: try XCTUnwrap(p.views[1])))
+        XCTAssertEqual(face.symbol, "square.fill")
+        XCTAssertEqual(face.light[1].map { Int($0.rounded()) }, [0, 255, 0, 255],
+                       "the symbol draws in the symbol's green colour, not the preceding text's red")
+    }
+
+    /// A title glyph coloured in the tint (`tint_color: AccentColor`, inheriting the bar's tint or
+    /// carrying its own authored accent below the route) dims with UIKit behind an alert and returns
+    /// once the alert closes.
+    func testATitleGlyphInTheTintDimsBehindAnAlert() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "an alert needs a scene window") }
+        let p = mount()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 3, "kind": "view", "style": ["display": "flex", "flex_direction": "row"]],
+            ["op": "create", "id": 4, "kind": "image", "props": ["imageSource": "symbol:sf/star.fill", "symbolName": "star.fill"],
+             "style": ["tint_color": tint, "written": ["tint_color"]]],
+            ["op": "create", "id": 5, "kind": "text", "props": ["accessibilityRole": "heading", "text": "Chat"]],
+            ["op": "create", "id": 6, "kind": "image", "props": ["imageSource": "symbol:sf/bolt.fill", "symbolName": "bolt.fill"],
+             "style": ["tint_color": tint, "accent_color": [0, 255, 0, 255], "written": ["tint_color", "accent_color"]]],
+            ["op": "children", "id": 3, "ids": [4, 5, 6]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let nav = p.navigationHost.makeNavigation(first: nil)
+        nav.setViewControllers([route], animated: false)
+        window.rootViewController = nav
+        controller = route
+        nav.navigationBar.tintColor = red
+        let header = try XCTUnwrap(p.views[2]), heading = try XCTUnwrap(p.views[5])
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertEqual(group.titleGlyphs.count, 2)
+        XCTAssertEqual(group.titleGlyphs[0].tintShare, 1)
+        XCTAssertEqual(group.titleGlyphs[1].tintShare, 1)
+        let title = HeaderTitleView(host: p.navigationHost)
+        title.update(group, title: "Chat")
+        route.navigationItem.titleView = title
+        nav.view.layoutIfNeeded()
+        waitFor("the title is in the bar") { title.window != nil && title.title.attributedText != nil }
+
+        func glyphColor(at index: Int) throws -> [Double] {
+            let attr = try XCTUnwrap(title.title.attributedText)
+            let c = try XCTUnwrap(attr.attribute(.foregroundColor, at: index, effectiveRange: nil) as? UIColor)
+                .resolvedColor(with: title.title.traitCollection)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(c.getRed(&r, green: &g, blue: &b, alpha: &a))
+            return [r, g, b, a].map { Double($0) * 255 }
+        }
+        let trailingIndex = try XCTUnwrap(title.title.attributedText).length - 1
+        assertColor(try glyphColor(at: 0), red)
+        assertColor(try glyphColor(at: trailingIndex), green)
+        try alert {
+            XCTAssertEqual(title.tintAdjustmentMode, .dimmed)
+            let dimmedRed = dimmed(red), dimmedGreen = dimmed(green)
+            assertColor(try glyphColor(at: 0), dimmedRed, alpha: Double(dimmedRed.cgColor.alpha) * 255)
+            assertColor(try glyphColor(at: trailingIndex), dimmedGreen, alpha: Double(dimmedGreen.cgColor.alpha) * 255)
+        }
+        assertColor(try glyphColor(at: 0), red)
+        assertColor(try glyphColor(at: trailingIndex), green)
+    }
 }
 #endif

@@ -104,7 +104,7 @@ extension NodeView {
         while let current = view {
             if let node = current as? NodeView {
                 let action = node.style["touch_action"]?.string ?? "auto"
-                if !(action == "auto" || action == "manipulation" || action.hasSuffix("pinch-zoom")) { return false }
+                if !(action == "auto" || action == "manipulation" || action.split(separator: " ").contains("pinch-zoom")) { return false }
             }
             view = current.superview
         }

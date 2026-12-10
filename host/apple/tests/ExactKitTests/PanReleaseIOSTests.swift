@@ -692,5 +692,56 @@ final class PanReleaseIOSTests: XCTestCase {
         XCTAssertEqual(child.swipeHandoffX, 0)
     }
 
+    /// Synthetic `tap … drag` matches UIKit's pan admission: a drag mostly along an axis a scroller
+    /// hides or has no range on moves nothing (`scrolledBy: [0, 0]`), while an along-axis drag scrolls.
+    func testSyntheticScrollDragRefusesOffAxisAndNoRangeDrags() throws {
+        let session = ExactApp.shared.makeSession(label: "synthetic-drag-admit-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        window.rootViewController = UIViewController()
+        p.viewport.frame = window.bounds
+        window.rootViewController?.view.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "auto"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view", "style": ["overflow_x": "auto", "overflow_y": "auto"]],
+            ["op": "create", "id": 4, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "roots", "ids": [1, 3]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0],
+            ["op": "content", "id": 1, "w": 200.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 800.0],
+            ["op": "frame", "id": 3, "x": 200.0, "y": 0.0, "w": 200.0, "h": 200.0],
+            ["op": "content", "id": 3, "w": 200.0, "h": 800.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 200.0, "h": 800.0],
+        ]))
+        let vertical = try XCTUnwrap(p.views[1]?.scroll)
+        let twoAxis = try XCTUnwrap(p.views[3]?.scroll)
+        let agent = Agent(session: session)
+
+        // Mostly horizontal (-150, -60) on overflow-y: auto moves nothing (hidden x axis).
+        var reply = agent.tap(["id": 1, "scrollDrag": [-150.0, -60.0], "ms": 0.0])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertEqual(reply["scrolledBy"] as? [Double], [0.0, 0.0])
+        XCTAssertEqual(vertical.contentOffset.y, 0, accuracy: 0.5)
+
+        // Mostly horizontal (-150, -60) on overflow: auto with zero horizontal range also moves nothing.
+        reply = agent.tap(["id": 3, "scrollDrag": [-150.0, -60.0], "ms": 0.0])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertEqual(reply["scrolledBy"] as? [Double], [0.0, 0.0])
+        XCTAssertEqual(twoAxis.contentOffset.y, 0, accuracy: 0.5)
+
+        // Mostly vertical (-40, -150) scrolls vertically as expected.
+        reply = agent.tap(["id": 1, "scrollDrag": [-40.0, -150.0], "ms": 0.0])
+        XCTAssertNil(reply["error"], "\(reply)")
+        let moved = try XCTUnwrap(reply["scrolledBy"] as? [Double])
+        XCTAssertEqual(moved[0], 0, accuracy: 0.5)
+        XCTAssertGreaterThan(moved[1], 100)
+        XCTAssertGreaterThan(vertical.contentOffset.y, 100)
+    }
+
 }
 #endif

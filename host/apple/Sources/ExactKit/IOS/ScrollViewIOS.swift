@@ -315,7 +315,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     }
     package func clearPendingRewrite() { rewriteOwed = false }
     package var hasPendingRewrite: Bool { rewriteOwed && rewrite != nil && window != nil }
-    private var rewriteOwed = false
+    private var rewriteOwed = false, platformAdjustment = UIEdgeInsets.zero
     #if os(iOS)
     package override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -525,6 +525,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
         guard !NodeView.probingScroll else { return }
+        let a = adjustedContentInset, c = contentInset
+        let platform = UIEdgeInsets(top: a.top - c.top, left: a.left - c.left, bottom: a.bottom - c.bottom, right: a.right - c.right)
+        if platform != platformAdjustment { platformAdjustment = platform; if ScrollInsetsIOS.writing == 0 { scheduleRewrite() } }
         setNeedsLayout()
         scrollingNode?.scrollInsetMoved(self)
         SafeAreaSteps.react(self) { [weak self] in self?.insetsSettled() }

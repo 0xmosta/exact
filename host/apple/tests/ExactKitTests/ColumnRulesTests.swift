@@ -153,14 +153,14 @@ final class ColumnRulesTests: XCTestCase {
     }
 
     #if !os(macOS)
-    /// A paragraph paints its own text, which its scroller does not move, and its rules stay with the text.
+    /// A paragraph paints its own text, so `overflow: auto`/`scroll` creates no empty `ScrollView`:
+    /// its rules stay in the paragraph's own layer and overflow clips at its box (matching AppKit).
     func testAScrollingParagraphKeepsItsRules() throws {
         let (p, node) = try container(columns: [[0, 10, 56, 140, 1], [72, 10, 56, 140, 1], [144, 10, 56, 140, 1]], scrolls: true, kind: "text")
+        XCTAssertNil(node.scroll, "a paragraph creates no scroll view")
         XCTAssertEqual(ruleLayers(node.layer).count, 1)
-        XCTAssertTrue(ruleLayers(scrollLayer(node)).isEmpty)
-        let before = try ruleFrames(node)
-        try scroll(node, to: CGPoint(x: 32, y: 24))
-        XCTAssertEqual(try ruleFrames(node), before)
+        XCTAssertTrue(node.overflowClips, "overflow: scroll clips the paragraph box")
+        XCTAssertTrue(node.layer.masksToBounds)
         withExtendedLifetime(p) {}
     }
     #endif
@@ -436,4 +436,30 @@ final class ColumnRulesTests: XCTestCase {
         XCTAssertEqual(restoredRules.zPosition, 0)
         try assertOrder([gradient, border, restoredRules, negLayer, zeroLayer], in: host, "restored rank-0 order")
     }
+
+    #if os(iOS) || os(tvOS)
+    /// On iOS, a multi-column paragraph with `overflow: auto` must not wrap itself in an empty
+    /// scroll view (matching AppKit's `ownScroller`): it clips its overflow and column rules instead.
+    func testMultiColumnParagraphWithOverflowAutoClipsWithoutScrollView() throws {
+        let p = Presenter()
+        var style = shown
+        style["overflow_x"] = "auto"
+        style["overflow_y"] = "auto"
+        style["column_count"] = 2.0
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "text", "props": ["text": "One two three four five six"]],
+            ["op": "style", "id": 1, "style": style],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 100.0, "h": 40.0],
+            ["op": "columns", "id": 1, "columns": [[0, 0, 40, 40, 1], [52, 0, 40, 40, 1], [104, 0, 40, 40, 1]]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let node = try XCTUnwrap(p.views[1])
+        XCTAssertNil(node.scroll, "a paragraph with overflow: auto creates no UIScrollView")
+        XCTAssertFalse(node.scrollDormant, "a paragraph is never a dormant scroller")
+        XCTAssertTrue(node.overflowClips, "a paragraph with overflow: auto clips its box")
+        node.needScroll()
+        XCTAssertNil(node.scroll, "needScroll() still creates no UIScrollView for a paragraph")
+        XCTAssertTrue(node.layer.masksToBounds, "the paragraph's layer clips overflow and out-of-bounds column rules")
+    }
+    #endif
 }

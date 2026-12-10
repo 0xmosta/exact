@@ -1319,11 +1319,15 @@ extension NodeView {
     /// a package's screen and a native view's safe-area controller (LLP 1123 D15) included, but a route's own view, the
     /// mount its controller shows (`RouteController`), is Exact's ground beside a route that does not fill its block.
     package static func landing(_ view: UIView) -> (node: NodeView?, inHostedController: Bool) {
-        let routeGround = view is PresentationMount && view.next is UIViewController
-        var at: UIView? = view, hosted = false
+        var at: UIView? = view, prior: UIView?, hosted = false, routeGround = false
         while let candidate = at {
             if let node = candidate as? NodeView { return (node, hosted && !routeGround) }
+            if candidate is PresentationMount, candidate.next is UIViewController,
+               candidate === view || (prior === view && view is Viewport) {
+                routeGround = true
+            }
             hosted = hosted || candidate.next is UIViewController
+            prior = candidate
             at = candidate.superview
         }
         return (nil, hosted && !routeGround)

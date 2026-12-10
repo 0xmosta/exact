@@ -69,7 +69,15 @@ struct HeaderTitle: Equatable {
         let name: String
         let before: Bool
         let light: [Double]?, dark: [Double]?
-        var source: String { "\(name)/\(before)/\(light ?? [])/\(dark ?? [])" }
+        let tintShare: Double?
+        let accent: UIColor?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.name == rhs.name && lhs.before == rhs.before && lhs.light == rhs.light
+                && lhs.dark == rhs.dark && lhs.tintShare == rhs.tintShare && lhs.accent === rhs.accent
+        }
+        var source: String {
+            "\(name)/\(before)/\(light ?? [])/\(dark ?? [])/\(tintShare ?? -1)/\(accent.map { "\(ObjectIdentifier($0))" } ?? "")"
+        }
     }
     /// What VoiceOver reads for the subtitle: the glyph line's `aria-label`
     /// when it has one (a timer's "1w" means little alone), else its spoken
@@ -185,9 +193,12 @@ struct HeaderTitle: Equatable {
                     headingImages.append(child)
                     guard !child.cssVisibilityHidden else { continue }
                     let tinted = child.ownColor("tint_color") != nil
+                    let share = tinted ? child.tintShare(for: "tint_color") : nil
                     titleGlyphs.append(TitleGlyph(name: name, before: before,
                         light: tinted ? child.carriedChannels("tint_color", dark: false) : nil,
-                        dark: tinted ? child.carriedChannels("tint_color", dark: true) : nil))
+                        dark: tinted ? child.carriedChannels("tint_color", dark: true) : nil,
+                        tintShare: share,
+                        accent: share == nil ? nil : child.accent(below: barOwner)))
                 }
             }
         }
@@ -597,11 +608,15 @@ final class HeaderTitleView: UIControl {
     override func tintColorDidChange() {
         super.tintColorDidChange()
         drawAvatar(tintChanged: true)
+        drawTitleLine(tintChanged: true)
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { drawAvatar(tintChanged: true) }
+        if window != nil {
+            drawAvatar(tintChanged: true)
+            drawTitleLine(tintChanged: true)
+        }
     }
 
     /// The avatar drawn in the tint the title has in its bar. `tintChanged`: only a face with a
@@ -647,7 +662,18 @@ final class HeaderTitleView: UIControl {
         return out
     }
 
-    private static func titleLine(_ group: HeaderTitle, text: String, font: UIFont, colour: UIColor) -> NSAttributedString {
+    /// Rebuilds the attributed title line so any tint-coloured title glyph follows the bar's
+    /// current tint and UIKit's dimmed state behind an alert (matching `drawAvatar`).
+    private func drawTitleLine(tintChanged: Bool = false) {
+        guard let (group, text) = shown, !group.titleGlyphs.isEmpty else { return }
+        if tintChanged, !group.titleGlyphs.contains(where: { $0.tintShare != nil }) { return }
+        let view = window == nil ? nil : title
+        title.attributedText = Self.titleLine(group, text: text, font: title.font, colour: shownInk ?? title.textColor,
+                                              dimmed: tintAdjustmentMode == .dimmed, in: view)
+    }
+
+    private static func titleLine(_ group: HeaderTitle, text: String, font: UIFont, colour: UIColor,
+                                  dimmed: Bool = false, in view: UIView? = nil) -> NSAttributedString {
         let out = NSMutableAttributedString()
         func append(_ glyph: HeaderTitle.TitleGlyph) {
             guard let image = FaceSymbol.image(glyph.name, points: font.pointSize,
@@ -658,7 +684,23 @@ final class HeaderTitleView: UIControl {
             }
             let symbol = NSMutableAttributedString(attachment: attachment)
             symbol.addAttribute(.foregroundColor, value: colour, range: NSRange(location: 0, length: symbol.length))
-            if let light = glyph.light, let dark = glyph.dark {
+            if let share = glyph.tintShare {
+                let ink: UIColor
+                if let own = glyph.accent {
+                    ink = UIColor { traits in
+                        let c = own.resolvedColor(with: traits)
+                        return dimmed ? c.dimmedTint(share: share) : share < 1 ? c.withAlphaComponent(share) : c
+                    }
+                } else if let view {
+                    ink = UIColor { [weak view] traits in
+                        let c = (view?.tintColor ?? .tintColor).resolvedColor(with: traits)
+                        return share < 1 ? c.withAlphaComponent(share) : c
+                    }
+                } else {
+                    ink = SystemColor.tint(share)
+                }
+                symbol.addAttribute(.foregroundColor, value: ink, range: NSRange(location: 0, length: symbol.length))
+            } else if let light = glyph.light, let dark = glyph.dark {
                 symbol.addAttribute(.foregroundColor, value: UIColor { TextEngine.color($0.userInterfaceStyle == .dark ? dark : light) },
                     range: NSRange(location: 0, length: symbol.length))
             }
@@ -712,8 +754,12 @@ final class HeaderTitleView: UIControl {
             title.font = HeaderFamily(id: id, engine: engine).font(title.font)
         }
         #endif
-        title.attributedText = group.titleGlyphs.isEmpty ? nil : Self.titleLine(group, text: text, font: title.font, colour: title.textColor)
-        if group.titleGlyphs.isEmpty { title.text = text }
+        if group.titleGlyphs.isEmpty {
+            title.attributedText = nil
+            title.text = text
+        } else {
+            drawTitleLine()
+        }
         subtitle.attributedText = Self.line(group, font: subtitle.font, colour: subtitle.textColor)
         subtitle.isHidden = group.subtitle.isEmpty
         texts.isHidden = text.isEmpty && group.titleGlyphs.isEmpty && group.subtitle.isEmpty

@@ -410,7 +410,7 @@ extension NodeView {
 
     private func resolvedTint(share: CGFloat, traits: UITraitCollection) -> UIColor {
         let base = tintColor.resolvedColor(with: traits)
-        return share >= 1 ? base : base.withAlphaComponent(base.cgColor.alpha * share)
+        return share >= 1 ? base : base.withAlphaComponent(share)
     }
 
     func resolveMonochromeInk(traits: UITraitCollection) -> UIColor {
@@ -512,14 +512,15 @@ extension NodeView {
         switch modeName {
         case "hierarchical":
             let ink = inkTintShare.map { resolvedTint(share: $0, traits: traits) }
-                ?? (drawnSymbolInk ?? tintColor).resolvedColor(with: traits)
+                ?? drawnSymbolInk?.resolvedColor(with: traits)
+                ?? resolvedTint(share: CGFloat(accentTintShare), traits: traits)
             modeCode = 1
             resolvedColors = [ink]
             effectiveConfig = shapeConfig.applying(UIImage.SymbolConfiguration(hierarchicalColor: ink))
             recordedTint = ink
         case "palette":
             let palette = (style["symbol_palette"]?.array ?? []).compactMap { c -> UIColor? in
-                if let alpha = c.tintAlpha { return resolvedTint(share: CGFloat(alpha), traits: traits) }
+                if let alpha = c.tintAlpha { return resolvedTint(share: CGFloat(alpha * accentTintShare), traits: traits) }
                 return c.channels(dark: traits.userInterfaceStyle == .dark, contrast: drawsHighContrast, elevated: drawsElevated)
                     .map(TextEngine.color)?.resolvedColor(with: traits)
             }
@@ -538,7 +539,8 @@ extension NodeView {
             }
         case "multicolor":
             let tint = inkTintShare.map { resolvedTint(share: $0, traits: traits) }
-                ?? (drawnSymbolInk ?? tintColor).resolvedColor(with: traits)
+                ?? drawnSymbolInk?.resolvedColor(with: traits)
+                ?? resolvedTint(share: CGFloat(accentTintShare), traits: traits)
             modeCode = 3
             resolvedColors = [tint]
             effectiveConfig = shapeConfig.applying(UIImage.SymbolConfiguration.preferringMulticolor())

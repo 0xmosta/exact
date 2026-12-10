@@ -65,14 +65,6 @@ extension Presenter {
         return candidates.values.filter { draws($0, in: route) }
     }
 
-    private func materializeGrouped(_ nodes: some Sequence<NodeView>, in route: UIView) {
-        for node in nodes {
-            guard let scroller = groupedLists?.scroller(for: node.id),
-                  scroller.layer.needsLayout(), scroller.isDescendant(of: route) else { continue }
-            scroller.layoutIfNeeded()
-        }
-    }
-
     private func draws(_ node: NodeView, in route: UIView) -> Bool {
         // One flying in its page is its route's where it lands: `liftFlight` hides `slot`,
         // so check the flying node's own visibility and walk ancestors above `slot`.

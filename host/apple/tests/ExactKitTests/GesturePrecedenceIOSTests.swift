@@ -324,6 +324,26 @@ final class GesturePrecedenceIOSTests: XCTestCase {
         }
     }
 
+    /// LLP 1057.001 §4: the agent's recognized pinch must also refuse handles whose `touch-action`
+    /// allows `pinch-zoom`, matching real touches (`--touch platform`).
+    func testRecognizedPinchRequiresTouchActionToExcludePinchZoom() throws {
+        for (handleAction, clipAction, allowed) in [("auto", "auto", false), ("manipulation", "auto", false),
+                                                    ("pinch-zoom", "auto", false), ("pan-y pinch-zoom", "auto", false),
+                                                    ("pinch-zoom pan-y", "auto", false), ("none", "auto", true),
+                                                    ("pan-x pan-y", "auto", true), ("auto", "pan-y", true)] {
+            let (p, handle) = photo(handle: handleAction, clip: clipAction)
+            let refusal = TransformDragHold.recognizedPinch(handle, scale: 2, focal: .zero)
+            if allowed {
+                XCTAssertNotEqual(refusal, "pinch is disabled while touch-action allows pinch-zoom",
+                                  "\(handleAction) under \(clipAction) excludes pinch-zoom")
+            } else {
+                XCTAssertEqual(refusal, "pinch is disabled while touch-action allows pinch-zoom",
+                               "\(handleAction) under \(clipAction) must refuse recognized pinch")
+            }
+            withExtendedLifetime(p) {}
+        }
+    }
+
     /// The photo (clip 1, photo 2, handle 3; 300 by 150) as a page of a
     /// sideways pager (4, 300 by 200) twice its width, `touchAction` on the handle, the clip and the
     /// pager; `room` false makes the pager exactly one page wide.

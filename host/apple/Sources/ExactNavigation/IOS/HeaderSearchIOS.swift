@@ -260,7 +260,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         } else {
             dropHeldValue()
             field?.toldText = nil
-            if differs { writeBarText(query) }
+            if differs { writeBarText(query, rewrite: true) }
             // No projection follows a write the bar takes itself (`valueWritten`), and a write may drop a held value
             // the hiding read.
             applyClosedHiding()
@@ -278,12 +278,24 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// The text the bar holds: what it shows, or the value it owes over marked text.
     private var heldText: String { (valueOwed ? value : nil) ?? controller.searchBar.text ?? "" }
 
-    /// Writing the bar's text must not report its caret move as the person's selection.
-    private func writeBarText(_ text: String) {
+    /// Writing the bar's text must not report its caret move as the person's selection; an app's
+    /// rewrite carries the caret through the changed middle and clears native undo actions as a page
+    /// field does (`NodeView.replaceFieldText`).
+    private func writeBarText(_ text: String, rewrite: Bool = false) {
+        let editor = controller.searchBar.searchTextField
+        let assign: (String) -> Void = { [self] in controller.searchBar.text = $0 }
+        let apply = { [self] in
+            if rewrite, let field {
+                field.replaceFieldText(text, in: editor, write: assign)
+            } else {
+                editor.undoManager?.removeAllActions()
+                assign(text)
+            }
+        }
         if let host {
-            host.presenter.fieldSelections.quietly { controller.searchBar.text = text }
+            host.presenter.fieldSelections.quietly(apply)
         } else {
-            controller.searchBar.text = text
+            apply()
         }
     }
 

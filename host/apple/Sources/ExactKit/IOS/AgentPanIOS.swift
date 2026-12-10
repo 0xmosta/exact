@@ -437,6 +437,32 @@ extension Agent {
         MainActor.assumeIsolated { HeldState.input(at: win.hitTest(p, with: nil)) } // the finger's accepted down: real input, which lets a held state go
         let scrollsX = (sv as? ScrollView)?.scrollsX ?? false, scrollsY = (sv as? ScrollView)?.scrollsY ?? true
         let o = sv.contentOffset
+        // Match UIKit's pan admission: no pan begins when the drag lies mostly along an axis the
+        // scroll view hides or has no range on, or where touch-action / input ownership refuses it.
+        let move = CGPoint(x: CGFloat(delta[0]), y: CGFloat(delta[1]))
+        let admitted: Bool = {
+            guard move != .zero else { return true }
+            let horizontal = abs(move.x) > abs(move.y)
+            if let scroll = sv as? ScrollView,
+               !scroll.admitsPan(velocity: .zero, translation: move, start: scroll.convert(p, from: nil), chain: false) {
+                return false
+            }
+            guard horizontal ? scrollsX : scrollsY else { return false }
+            let i = sv.adjustedContentInset
+            let range = horizontal
+                ? sv.contentSize.width + i.left + i.right - sv.bounds.width
+                : sv.contentSize.height + i.top + i.bottom - sv.bounds.height
+            #if os(iOS)
+            let hasRefresh = sv.refreshControl != nil
+            #else
+            let hasRefresh = false
+            #endif
+            return range > 0.5 || (horizontal ? sv.alwaysBounceHorizontal : (sv.alwaysBounceVertical || hasRefresh))
+        }()
+        if !admitted {
+            return ["tapped": Int(v.id), "at": [Agent.r2(start.x), Agent.r2(start.y)], "scrolledBy": [0.0, 0.0],
+                    "delivery": "recognized", "native": "scroll", "refreshed": false]
+        }
         // A drag ends a smooth correction, as a wheel does (LLP 1070.000 §11).
         if let owner = sv.superview as? NodeView, presenter.collections.animating.contains(owner.id) { presenter.collections.animationEnded(owner.id, dragging: true) }
         let held = HeldNode(v), generation = session.generation

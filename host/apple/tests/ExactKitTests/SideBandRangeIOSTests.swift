@@ -108,11 +108,15 @@ final class SideBandRangeIOSTests: XCTestCase {
             }
         }
 
-        // Content wider than the port keeps that range for a script, and a lift drifting along it still leaves UIKit's
-        // rest as it is
+        // Content wider than the port keeps that range for a script, rewrites D14's side inset so UIKit's
+        // `.automatic` adjustment does not double it, and a lift drifting along it still leaves UIKit's rest as it is
         p.press(try node("wide").id)
-        waitFor("the page's content is wide", cap: 5) { !agent.nativeInFlight() && abs(((try? scroll("page"))?.contentSize.width ?? 0) - 2000) < 0.5 }
+        waitFor("the page's content is wide and its side insets stay single", cap: 5, facts: {
+            "safe area \(host.view.safeAreaInsets), page \(String(describing: (try? scroll("page"))?.adjustedContentInset)), width \(String(describing: (try? scroll("page"))?.contentSize.width))"
+        }) { settled() && abs(((try? scroll("page"))?.contentSize.width ?? 0) - 2000) < 0.5 }
         let page = try scroll("page")
+        XCTAssertEqual(page.adjustedContentInset.right, host.view.safeAreaInsets.right, accuracy: 0.5, "D14 rewrites the right band instead of doubling UIKit's adjustment")
+        XCTAssertEqual(page.adjustedContentInset.left, host.view.safeAreaInsets.left, accuracy: 0.5, "D14 rewrites the left band instead of doubling UIKit's adjustment")
         page.contentOffset.y = page.contentSize.height / 2
         lifts(page, "the page with wide content")
     }

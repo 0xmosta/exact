@@ -141,8 +141,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var style: NodeStyle = [:] {
         didSet {
             textStyleEpoch &+= 1
-            let hadDec = (tintFlags & 0b10000) != 0
-            tintFlags &= ~0b10011
+            let hadDec = (tintFlags & 0b10000) != 0, hadHighlight = (tintFlags & 0b100000) != 0
+            tintFlags &= ~0b110011
             if oldValue["text_decoration_line"] != style["text_decoration_line"]
                 || oldValue["text_decoration_style"] != style["text_decoration_style"]
                 || oldValue["text_decoration_color"] != style["text_decoration_color"]
@@ -152,15 +152,24 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             let hasDec = style["text_decoration_line"]?.string.map { !$0.isEmpty && $0 != "none" } ?? false
             if hasDec { tintFlags |= 0b10000 }
             if hadDec != hasDec { presenter?.decoratedNodeCount += hasDec ? 1 : -1 }
+            let hasHighlight = (style["accent_color"]?.tintAlpha ?? 1) < 1
+            if hasHighlight { tintFlags |= 0b100000 }
+            if hadHighlight != hasHighlight { presenter?.highlightAccentCount += hasHighlight ? 1 : -1 }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
             var f: UInt8 = 0
-            if kind != "text" && ((ox == "clip" && oy == "visible") || (ox == "visible" && oy == "clip")) { f |= 1 }
-            if ox == "hidden" || ox == "clip" || oy == "hidden" || oy == "clip" { f |= 2 }
-            if ox == "scroll" || ox == "auto" { f |= 4 }
-            if oy == "scroll" || oy == "auto" { f |= 8 }
+            if kind == "text" {
+                // Paragraphs paint their own text and have no child views to scroll (AppKit `ownScroller`):
+                // any non-visible overflow clips the box instead of wrapping it in an empty scroll view.
+                if ox != "visible" || oy != "visible" { f |= 2 }
+            } else {
+                if (ox == "clip" && oy == "visible") || (ox == "visible" && oy == "clip") { f |= 1 }
+                if ox == "hidden" || ox == "clip" || oy == "hidden" || oy == "clip" { f |= 2 }
+                if ox == "scroll" || ox == "auto" { f |= 4 }
+                if oy == "scroll" || oy == "auto" { f |= 8 }
+            }
             overflowFlags = f
         }
     }
@@ -680,6 +689,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter?.dragIn?.dropped(self)
         #endif
         if hasDecorationLine { presenter?.decoratedNodeCount -= 1; tintFlags &= ~0b10000 }
+        if (tintFlags & 0b100000) != 0 { presenter?.highlightAccentCount -= 1; tintFlags &= ~0b100000 }
         untrackExtension()
         destroyEmbedded()
         web = nil
@@ -1225,7 +1235,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     func syncScroll() {
         let sx = (overflowFlags & 4) != 0, sy = (overflowFlags & 8) != 0
-        let scrolls = !isTextControl && (sx || sy)
+        let scrolls = kind != "text" && !isTextControl && (sx || sy)
         if scrolls { syncClipBox(false) }
         if extras?.scrollportHolder != nil { ScrollportBars.raise(in: self) }
         if scrolls && scroll == nil && !scrollWaits && !groupedOwner {
