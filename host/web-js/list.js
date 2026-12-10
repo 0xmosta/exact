@@ -782,9 +782,27 @@ class Collection {
    * CSS Flexbox lays none around an item that is not displayed (sizing.rs `sync_undisplayed`), and its extent is
    * nothing; shown again, it is measured again. Whether one changed. */
   syncUndisplayed() {
+    if (this.gap <= 0) {
+      let changed = false;
+      for (const m of this.mounted) {
+        if (!m.undisplayed) continue;
+        m.undisplayed = false; m.wrapper.style.display = "flex"; changed = true;
+        this.index.invalidateRow(m.key);
+      }
+      if (!changed) return false;
+      this.visibleRangePending = owesVisibleRange(this, find, prefixT);
+      this.emit(); this.revision++;
+      this.shownAgain?.disconnect();
+      return true;
+    }
+    // Batch all computed-style reads before mutating wrapper display to avoid N interleaved style recalcs.
+    const next = this.mounted.map(m => {
+      const root = m.wrapper.firstElementChild;
+      return !!root && getComputedStyle(root).display === "none";
+    });
     let changed = false;
-    for (const m of this.mounted) {
-      const root = m.wrapper.firstElementChild, none = this.gap > 0 && !!root && getComputedStyle(root).display === "none";
+    for (let i = 0; i < this.mounted.length; i++) {
+      const m = this.mounted[i], none = next[i];
       if (!!m.undisplayed === none) continue;
       m.undisplayed = none; m.wrapper.style.display = none ? "none" : "flex"; changed = true;
       // A row of no extent leaves the window; the list revives it at the estimate when its rows may change (`zeros`).

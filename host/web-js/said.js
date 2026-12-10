@@ -16,11 +16,19 @@ export function halves(v) {
   return null;
 }
 
+let themeDirty = false;
+function flushThemeColor() {
+  if (!themeDirty) return;
+  themeDirty = false;
+  syncThemeColor();
+}
+
 /** The root's bound background `v` when the browser reads it as a colour opaque in both schemes, which makes it the
  * page's canvas (canvas.rs); else null, and the shell's canvas stays. A clear reads back as a CSS-wide keyword, which
  * names no colour. */
 export function canvasColor(v) {
-  if (!After.includes(syncThemeColor)) After.push(syncThemeColor);
+  themeDirty = true;
+  if (!After.includes(flushThemeColor)) After.push(flushThemeColor);
   const t = v == null ? "" : normal("background-color", String(v));
   return t && !/^\s*(unset|initial|inherit|revert|revert-layer)\s*$/i.test(t) && (halves(t) ?? [t]).every(h => alpha(h.trim()) >= 1) ? v : null;
 }
