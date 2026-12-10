@@ -407,8 +407,16 @@ impl<D: DataSource> Host<D> {
         self.emit_paragraphs(batch);
         for key in reconcile_fields {
             if let Some(node) = self.runner.kernel().node_by_key(key) {
-                let value = exact_kernel::control::bound_value(node.node_type, node.props);
-                batch.props(node.id, &[("value", value.into_owned())], &[]);
+                // A textarea is sent its value as written: the Markdown editor
+                // keeps its source's CR (LLP 1045), matching `paragraph.rs`.
+                let value = if node.node_type == NodeType::TextInput
+                    && node.props.str(PropId::SemanticTag) == Some("textarea")
+                {
+                    node.props.str(PropId::Value).unwrap_or("").to_owned()
+                } else {
+                    exact_kernel::control::bound_value(node.node_type, node.props).into_owned()
+                };
+                batch.props(node.id, &[("value", value)], &[]);
             }
         }
         self.repaint_renewed(&repaint, batch);
@@ -484,5 +492,65 @@ impl<D: DataSource> Host<D> {
         }
         self.present(&mut batch, false);
         self.finish_checked(batch, error, error_prefix, true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_kernel::MonospaceMeasurer;
+    use exact_runner::{DataError, Event};
+
+    struct NoData;
+    impl DataSource for NoData {
+        fn query(
+            &mut self,
+            source: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+    }
+
+    #[test]
+    fn reconciled_textarea_keeps_raw_cr_and_crlf_while_input_strips_line_breaks() {
+        let app = "component App\n  state body = \"a\\u{000D}\\nb\\u{000D}c\"\n  state line = \"x\\u{000D}\\ny\"\n  action ignore(next: string)\n    body = body\n    line = line\n  view\n    column\n      textarea value=body input=ignore testId=\"ta\"\n      input value=line input=ignore testId=\"inp\"\n";
+        let plan = contract::compile(app).unwrap().encode();
+        let (mut host, _) = Host::boot(
+            &plan,
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            300.0,
+            200.0,
+        )
+        .unwrap();
+        let view = |host: &Host<NoData>, test_id: &str| {
+            let k = host.runner.kernel();
+            k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+        };
+        let ta = view(&host, "ta");
+        let inp = view(&host, "inp");
+
+        let ta_batch: serde_json::Value =
+            serde_json::from_str(&host.dispatch(ta, Event::Input("edited".into()))).unwrap();
+        let ta_value = ta_batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|op| op["op"] == "props" && op["id"] == ta)
+            .and_then(|op| op["set"]["value"].as_str());
+        assert_eq!(ta_value, Some("a\r\nb\rc"));
+
+        let inp_batch: serde_json::Value =
+            serde_json::from_str(&host.dispatch(inp, Event::Input("edited".into()))).unwrap();
+        let inp_value = inp_batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|op| op["op"] == "props" && op["id"] == inp)
+            .and_then(|op| op["set"]["value"].as_str());
+        assert_eq!(inp_value, Some("xy"));
     }
 }

@@ -69,6 +69,7 @@ export function watchProfiles({ app, udid, like, installed = installedProfiles()
   const describeGrants = ([exact, wildcard]) => `${exact} or the wildcard ${wildcard}`;
   const requirements = [
     ['must be unexpired', p => profileMisfit(p)],
+    ['must target iOS', p => iosProfile(p) ? null : `targets ${p.platforms.join(', ')}, not iOS`],
     [`must belong to the iPhone app's team ${like.team}`, p => p.team === like.team ? null : "team differs from the iPhone app's"],
     [`must share the iPhone app's App ID prefix (${like.prefix})`, p => p.prefix === like.prefix ? null : "App ID prefix differs from the iPhone app's"],
     [`must use the ${METHODS[like.method]} signing method`, p => p.method === like.method ? null : `uses the ${METHODS[p.method]} signing method`],
@@ -86,7 +87,7 @@ export function watchProfiles({ app, udid, like, installed = installedProfiles()
   const ids = [watch, ...(watchEntries(app, () => {}).length ? [widgetId({ id: watch })] : [])];
   const selected = [];
   for (const id of ids) {
-    const candidates = profilesFor(id, installed).filter(iosProfile).sort(byExpiry);
+    const candidates = profilesFor(id, installed).sort(byExpiry);
     const evaluated = candidates.map(p => [p, requirements.map(([, mismatch]) => mismatch(p)).filter(Boolean)]);
     const found = evaluated.find(([, failures]) => !failures.length)?.[0];
     if (found) {

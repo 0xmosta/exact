@@ -84,14 +84,7 @@ impl<D: DataSource> Bridge<D> {
         }
     }
 
-    pub(super) fn replace_host(&mut self, mut host: crate::host::Host<D>, batch: String) -> String {
-        // As the session stands now: the app's module may have been prepared
-        // while this candidate waited to commit.
-        if self.should_hold_modules() {
-            host.runner_mut().hold_modules();
-        } else {
-            host.runner_mut().release_modules();
-        }
+    pub(super) fn replace_host(&mut self, host: crate::host::Host<D>, batch: String) -> String {
         if self.host.is_some() {
             // Bump generation under the lock and signal on the same main-queue
             // path as reads so no outgoing worker can enqueue behind the reset.
@@ -100,6 +93,16 @@ impl<D: DataSource> Bridge<D> {
         self.clear_view_bindings();
         let batch = crate::host::Host::ending(self.host.replace(host), batch);
         self.rebind();
+        // As the session stands now: the app's module may have been prepared
+        // while this candidate waited to commit.
+        let hold = self.should_hold_modules();
+        if let Some(host) = self.host.as_mut() {
+            if hold {
+                host.runner_mut().hold_modules();
+            } else {
+                host.runner_mut().release_modules();
+            }
+        }
         batch
     }
 
@@ -395,6 +398,7 @@ impl<D: DataSource> Bridge<D> {
             .host
             .as_ref()
             .map(|host| host.runner().reboot_sequence());
+        let hold_modules = self.should_hold_modules() || self.bound.is_some();
         let asset_root = sniff_assets.then_some(()).and(self.asset_root.as_deref());
         match exact_runner::time::launching_with(launch, || {
             Host::boot_stored_after_decode_mode(
@@ -418,6 +422,9 @@ impl<D: DataSource> Bridge<D> {
                 fonts.map(|callback| (callback, fonts_ctx)),
                 asset_root,
                 move |runner| {
+                    if hold_modules {
+                        runner.hold_modules();
+                    }
                     if native_timers {
                         runner.use_native_timers(true);
                         runner.set_live_clock(wall.map(preferences::sampler));

@@ -443,3 +443,86 @@ component App
     );
     assert_eq!(generation, 0);
 }
+
+#[test]
+fn content_region_activation_waits_for_the_app_module_instead_of_the_substitute() {
+    let source = r#"use requestReview from "@exact/store-review"
+
+component App
+  state active = false
+  action activate
+    active = true
+    requestReview()
+  view
+    column width="100%" height="100%"
+      view id="owner" width=320 height=200 overflow-x="hidden" overflow-y="hidden"
+        view id="content" width="100%" height="100%"
+          text (active ? "ready" : "idle")
+        text "loading" id="pending"
+"#;
+    let plan = compile(source);
+    let region = crate::content_region::ContentRegionRegistration {
+        activate: Some("activate"),
+        owner: "owner",
+        content: "content",
+        pending: "pending",
+    };
+
+    // Fresh boot: activation statement waits until `bind_extensions`, never reaching the substitute.
+    REVIEWS.set(0);
+    let mut bridge = Bridge::new();
+    bridge.set_app_module(Some(review), None, std::ptr::null_mut());
+    bridge.set_content_region(Some(region));
+    bridge.boot(&plan, ReviewSource::Ready, Hooks::none(), 390., 844.);
+    assert!(bridge.host.is_some(), "content region boot must succeed");
+    assert_eq!(
+        REVIEWS.get(),
+        0,
+        "boot activation must wait for module bind"
+    );
+    assert_eq!(substitute_reviews(&bridge), 0);
+
+    let len = bridge.input_write(b"store-review");
+    bridge.bind_extensions(len);
+    assert_eq!(
+        REVIEWS.get(),
+        1,
+        "bind delivers the held activation statement"
+    );
+    assert_eq!(substitute_reviews(&bridge), 0);
+
+    // Plan reload after extensions are already bound: candidate holds during activation,
+    // and `commit_plan` rebinds before releasing so the reload's statement also reaches the module.
+    bridge.input_write(&plan);
+    bridge.prepare_plan(plan.len(), ReviewSource::Ready, Hooks::none(), 390., 844.);
+    assert!(bridge.prepared.is_some());
+    assert_eq!(REVIEWS.get(), 1);
+    assert_eq!(substitute_reviews(&bridge), 0);
+    bridge.commit_plan();
+    assert_eq!(
+        REVIEWS.get(),
+        2,
+        "rebound replacement delivers activation to module"
+    );
+    assert_eq!(substitute_reviews(&bridge), 0);
+
+    // Plan prepared before `bind_extensions`, then bound before `commit_plan`:
+    // `replace_host` rebinds before releasing so the candidate's held activation
+    // statement reaches the module, never the substitute.
+    REVIEWS.set(0);
+    let plain = compile("component App\n  view\n    text \"Hi\"\n");
+    let mut bridge2 = Bridge::new();
+    bridge2.set_app_module(Some(review), None, std::ptr::null_mut());
+    bridge2.boot(&plain, ReviewSource::Ready, Hooks::none(), 390., 844.);
+    bridge2.set_content_region(Some(region));
+    bridge2.input_write(&plan);
+    bridge2.prepare_plan(plan.len(), ReviewSource::Ready, Hooks::none(), 390., 844.);
+    assert!(bridge2.prepared.is_some());
+    assert_eq!(REVIEWS.get(), 0);
+    let len = bridge2.input_write(b"store-review");
+    bridge2.bind_extensions(len);
+    assert_eq!(REVIEWS.get(), 0);
+    bridge2.commit_plan();
+    assert_eq!(REVIEWS.get(), 1);
+    assert_eq!(substitute_reviews(&bridge2), 0);
+}

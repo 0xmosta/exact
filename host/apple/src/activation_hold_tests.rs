@@ -347,3 +347,158 @@ component App
     );
     assert_eq!(sends.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn peer_store_write_before_activation_reasks_declared_source_while_leaving_module_reader_for_data_ready(
+) {
+    use crate::store::{KeptStore, Platform};
+    use exact_runner::StoreWrite;
+
+    let plan = contract::compile(
+        r#"shape Profile
+  name: string
+shape Text
+  value: string
+source profile() as shape Profile
+  url "https://api.example/me"
+  header "Authorization" "Bearer {secret:token}"
+component App
+  resource me = profile() as shape Profile else empty(name="guest")
+  resource favourite = favourite() as shape Text else empty(value="placeholder")
+  view
+    text `${me.name} ${favourite.value}`
+"#,
+    )
+    .unwrap()
+    .encode();
+
+    struct SplitSource {
+        ready: bool,
+        asks: Arc<AtomicUsize>,
+    }
+    impl DataSource for SplitSource {
+        fn grants(&self) -> &str {
+            "secret.keep token\nsecret.keep favourite"
+        }
+        fn ready(&self) -> bool {
+            self.ready
+        }
+        fn activate(&mut self) -> Result<(), DataError> {
+            self.ready = true;
+            Ok(())
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!()
+        }
+        fn answer(
+            &mut self,
+            store: &mut exact_runner::Store,
+            name: &str,
+            _: &[Value],
+        ) -> Result<exact_runner::Answer, DataError> {
+            self.asks.fetch_add(1, Ordering::SeqCst);
+            Ok(exact_runner::Answer::Now(Value::record(vec![Value::str(
+                if name == "favourite" {
+                    store.get("favourite").unwrap_or("none")
+                } else {
+                    "other"
+                },
+            )])))
+        }
+    }
+
+    crate::store::PLATFORM
+        .with(|p| *p.borrow_mut() = Some(Arc::new(ibex2::secrets::MemoryStore::new())));
+    let bindings = crate::store::endow("secret.keep token\nsecret.keep favourite").unwrap();
+    crate::store::PLATFORM.with(|p| *p.borrow_mut() = None);
+    let platform = Platform::of(&bindings);
+    platform
+        .write(&StoreWrite {
+            durable: false,
+            name: "token".into(),
+            value: Some(b"old-token".to_vec()),
+        })
+        .unwrap();
+    platform
+        .write(&StoreWrite {
+            durable: false,
+            name: "favourite".into(),
+            value: Some(b"boot-fav".to_vec()),
+        })
+        .unwrap();
+
+    let asks = Arc::new(AtomicUsize::new(0));
+    let (mut host, _) = Host::boot_stored(
+        &plan,
+        SplitSource {
+            ready: false,
+            asks: asks.clone(),
+        },
+        Box::new(MonospaceMeasurer::default()),
+        300.,
+        200.,
+        None,
+        platform.snapshot(Vec::new()).values,
+        Some(platform.clone()),
+    )
+    .unwrap();
+
+    // Boot asks the declared source immediately with the initial token, and holds the module reader.
+    let boot_reqs = host.runner.take_requests();
+    assert_eq!(boot_reqs.len(), 1);
+    assert!(boot_reqs[0]
+        .request
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v == "Bearer old-token"));
+    assert_eq!(asks.load(Ordering::SeqCst), 0);
+
+    // Peer writes both secrets before `activate_data`.
+    platform
+        .write(&StoreWrite {
+            durable: false,
+            name: "token".into(),
+            value: Some(b"new-token".to_vec()),
+        })
+        .unwrap();
+    platform
+        .write(&StoreWrite {
+            durable: false,
+            name: "favourite".into(),
+            value: Some(b"peer-fav".to_vec()),
+        })
+        .unwrap();
+
+    let refreshed: serde_json::Value = serde_json::from_str(&host.refresh_store()).unwrap();
+    assert!(refreshed["error"].is_null(), "{refreshed}");
+    assert_eq!(refreshed["storeActivationPending"], true);
+    let pre_reqs = host.runner.take_requests();
+    assert_eq!(
+        pre_reqs.len(),
+        1,
+        "declared store reader must re-ask immediately before activation"
+    );
+    assert!(pre_reqs[0]
+        .request
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Authorization" && v == "Bearer new-token"));
+    assert_eq!(
+        asks.load(Ordering::SeqCst),
+        0,
+        "module-backed reader stays deferred until data_ready"
+    );
+
+    // Activation asks the module-backed reader with the updated secret and does not re-ask `profile`.
+    let activated: serde_json::Value = serde_json::from_str(&host.activate_data()).unwrap();
+    assert!(activated["error"].is_null(), "{activated}");
+    assert_eq!(asks.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        host.runner.resource("favourite"),
+        Some(&Value::record(vec![Value::str("peer-fav")]))
+    );
+    assert!(
+        host.runner.take_requests().is_empty(),
+        "already-refreshed declared source is not asked a second time at activation"
+    );
+}

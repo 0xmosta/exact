@@ -366,7 +366,7 @@ impl<D: DataSource> Host<D> {
     fn share_temp_dir(&mut self) -> std::path::PathBuf {
         self.app_roots()
             .map(|[_, _, temporary]| temporary)
-            .unwrap_or_else(|| crate::picker::roots()[2].clone())
+            .unwrap_or_else(|| crate::picker::roots_for(self.runner.data_ref().app_id())[2].clone())
     }
 
     fn land(

@@ -13,7 +13,9 @@ use exact_kernel::id::NodeKey;
 use exact_kernel::motion::MotionSync;
 use exact_kernel::{Kernel, NodeType};
 use exact_motion::animation::Keyframe;
-use exact_motion::{AnimationPlay, Easing, Engine, LinearStop, PlayedCurve, Property, Value};
+use exact_motion::{
+    AnimationPlay, Easing, Engine, Keyframes, LinearStop, PlayedCurve, Property, Value,
+};
 use std::fmt::Write as _;
 
 /// One CA keyframe track: key times, values and a cubic per segment.
@@ -48,27 +50,16 @@ const HAIR: f64 = 1e-4;
 /// own keyframe's value, as the engine samples it at the keyframe's offset:
 /// an interval that ends elsewhere (a `linear()` extrapolated past its last
 /// stop) keeps its end a hair before the boundary ([`begin`]).
-fn forward(frames: &[Keyframe], default: &Easing, property: Property, underlying: Value) -> Track {
-    let mut pts: Vec<(f64, Option<&Easing>, Value)> = frames
-        .iter()
-        .filter_map(|f| {
-            f.values
-                .iter()
-                .find(|(p, _)| *p == property)
-                .map(|(_, v)| (f.offset, f.easing.as_ref(), *v))
-        })
-        .collect();
-    if pts.first().is_none_or(|p| p.0 > 0.0) {
-        pts.insert(0, (0.0, None, underlying));
-    }
-    if pts.last().is_none_or(|p| p.0 < 1.0) {
-        pts.push((1.0, None, underlying));
-    }
+fn forward(
+    keyframes: &Keyframes,
+    default: &Easing,
+    property: Property,
+    underlying: Value,
+) -> Track {
+    let mut pts = keyframes.track(property, underlying, false, default);
     if property == Property::Rotate {
         for (_, _, v) in &mut pts {
-            *v = exact_motion::rotation::presented(exact_motion::rotation::with_axis(
-                *v, underlying,
-            ));
+            *v = exact_motion::rotation::presented(*v);
         }
     }
     let mut t = Track {
@@ -79,11 +70,11 @@ fn forward(frames: &[Keyframe], default: &Easing, property: Property, underlying
     for w in pts.windows(2) {
         let (a, b) = (&w[0], &w[1]);
         // Two keyframes at one offset: the later one holds from there, which
-        // the next interval's start says.
+        // the next interval's start (or the offset-1 hold below) says.
         if b.0 <= a.0 {
             continue;
         }
-        let easing = a.1.unwrap_or(default);
+        let easing = a.1;
         // Core Animation interpolates colours in the display's colour space,
         // not CSS's sRGB: a colour interval is sampled every sixteenth, so
         // its own interpolation only bridges near neighbours.
@@ -101,6 +92,12 @@ fn forward(frames: &[Keyframe], default: &Easing, property: Property, underlying
                 }
             }),
         }
+    }
+    // Multiple keyframes at offset 1 whose timing functions differ stay
+    // separate in `Keyframes::track`; the last holds at 1 (Web Animations 1).
+    let n = pts.len();
+    if n >= 2 && pts[n - 2].0 >= 1.0 {
+        begin(&mut t, pts[n - 1].0, pts[n - 1].2);
     }
     t
 }
@@ -352,7 +349,7 @@ fn spec(
     let a = &play.animation;
     // Keyframes and the underlying value are in the author's units (a dash
     // offset in `pathLength` units); CA's are the path's own.
-    let fwd = forward(&a.keyframes.0, &a.easing, p, base);
+    let fwd = forward(&a.keyframes, &a.easing, p, base);
     let (track, period, repeat) = match a.direction {
         exact_motion::Direction::Normal => (fwd, a.duration, a.iterations),
         exact_motion::Direction::Reverse => (reversed(&fwd), a.duration, a.iterations),
@@ -931,7 +928,7 @@ pub(crate) fn transition_specs(
                     dark: Vec::new(),
                     lists: Vec::new(),
                 };
-                let ends = [end(0.0, t.from), end(1.0, t.to)];
+                let ends = Keyframes(std::sync::Arc::from([end(0.0, t.from), end(1.0, t.to)]));
                 (*duration, forward(&ends, easing, p, t.from))
             }
             PlayedCurve::Frames { duration, values } => {

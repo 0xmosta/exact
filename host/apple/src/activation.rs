@@ -106,13 +106,17 @@ impl<D: DataSource> Host<D> {
         self.activation_failed = false;
         self.data_activated = true;
         self.store_activation_pending = true;
-        let mut changed = exact_runner::StoreChange::default();
+        let mut changed = exact_runner::StoreChange {
+            any: false,
+            read: std::mem::take(&mut self.pre_activation_store_read),
+        };
         let mut error = None;
         if self.store_refresh_pending {
             if let Some(read) = self.read_shared_store(false) {
                 match self.runner.adopt_store(read.values.clone()) {
                     Ok(adopted) => {
-                        changed = adopted;
+                        changed.any |= adopted.any;
+                        changed.read |= adopted.read;
                         self.store_read_finished(read);
                     }
                     Err(refused) => error = Some(format!("store changed: {refused:?}")),
@@ -153,9 +157,32 @@ impl<D: DataSource> Host<D> {
             return self.quiet_reply("\"unchanged\":true");
         }
         if !self.data_activated {
-            self.store_refresh_pending = true;
-            self.store_activation_pending = true;
-            return self.store_commit(None, None, true);
+            // A declared source never waits for the data module (LLP 1162.001 D4):
+            // apply peer writes now so declared store readers ask at once, while
+            // unready module readers stay deferred for `data_ready_after_store`.
+            if self.runner.plan().fetches.is_empty() {
+                self.store_refresh_pending = true;
+                self.store_activation_pending = true;
+                return self.store_commit(None, None, true);
+            }
+            let read = self.read_shared_store(retry_only).expect("endowed store");
+            return match self.runner.store_changed(
+                read.values.clone(),
+                exact_plan::PersistScope::App,
+                None,
+            ) {
+                Ok(receipt) => {
+                    self.store_read_finished(read);
+                    self.pre_activation_store_read |= receipt.is_some();
+                    self.store_activation_pending = true;
+                    self.store_commit(receipt, None, true)
+                }
+                Err(error) => {
+                    self.store_refresh_pending = true;
+                    self.store_activation_pending = true;
+                    self.store_commit(None, Some(format!("store changed: {error:?}")), false)
+                }
+            };
         }
         let read = self.read_shared_store(retry_only).expect("endowed store");
         let result = if self.store_activation_pending {

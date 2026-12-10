@@ -793,6 +793,7 @@ impl<D: DataSource> Bridge<D> {
         let (fonts, fonts_ctx) = (self.fonts, self.fonts_ctx);
         let control_text = self.control_text;
         let native_timers = self.native_timers;
+        let hold_modules = self.should_hold_modules() || self.bound.is_some();
         let wall = self.live_clock;
         let ctx = hooks.ctx;
         let launch = self.launch();
@@ -823,6 +824,9 @@ impl<D: DataSource> Bridge<D> {
                 fonts.map(|callback| (callback, fonts_ctx)),
                 self.asset_root.as_deref(),
                 move |runner| {
+                    if hold_modules {
+                        runner.hold_modules();
+                    }
                     if native_timers {
                         runner.use_native_timers(true);
                         runner.set_live_clock(wall.map(preferences::sampler));

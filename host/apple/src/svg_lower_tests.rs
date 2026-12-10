@@ -359,3 +359,56 @@ component App
         "standalone glass box pulsing over opacity=1 stays lowered to CA"
     );
 }
+
+#[test]
+fn repeated_100_percent_keyframes_merge_equal_easings_and_hold_the_last_block() {
+    exact_motion::link_animations();
+    // One 100% block omits timing-function (inheriting `linear`), the later one
+    // names `linear`: `Keyframes::track` merges them so the single interval ends at 0.9.
+    let merged_kf = exact_motion::Keyframes::parse(
+        "0%{opacity:0}100%{opacity:0.2}100%{opacity:0.9;animation-timing-function:linear}",
+    )
+    .unwrap();
+    let merged = forward(
+        &merged_kf,
+        &Easing::Linear,
+        Property::Opacity,
+        Value::scalar(1.0),
+    );
+    assert_eq!(merged.times, vec![0.0, 1.0]);
+    assert_eq!(merged.values, vec![Value::scalar(0.0), Value::scalar(0.9)]);
+
+    // Two 100% blocks with differing timing functions stay separate in `Keyframes::track`:
+    // the interval approaches 0.2 and offset 1 holds 0.9, matching `Animation::value_at`.
+    let distinct_kf = exact_motion::Keyframes::parse(
+        "0%{opacity:0}100%{opacity:0.2;animation-timing-function:ease-in}100%{opacity:0.9;animation-timing-function:ease-out}",
+    )
+    .unwrap();
+    let distinct = forward(
+        &distinct_kf,
+        &Easing::Linear,
+        Property::Opacity,
+        Value::scalar(1.0),
+    );
+    assert_eq!(distinct.times.len(), 3);
+    assert_eq!(distinct.times[0], 0.0);
+    assert!(distinct.times[1] > 0.99 && distinct.times[1] < 1.0);
+    assert_eq!(distinct.times[2], 1.0);
+    assert!((distinct.values[1].x - 0.2).abs() < 1e-3);
+    assert_eq!(distinct.values[2], Value::scalar(0.9));
+
+    // A single 100% block with a `linear()` easing that ends past 1 keeps its
+    // extrapolated end value rather than clamping to the 100% keyframe's value.
+    let extrap_kf = exact_motion::Keyframes::parse(
+        "0%{opacity:0;animation-timing-function:linear(0, 1.2)}100%{opacity:1}",
+    )
+    .unwrap();
+    let extrap = forward(
+        &extrap_kf,
+        &Easing::Linear,
+        Property::Opacity,
+        Value::scalar(1.0),
+    );
+    assert_eq!(extrap.times.last(), Some(&1.0));
+    assert!((extrap.values.last().unwrap().x - 1.2).abs() < 1e-6);
+}

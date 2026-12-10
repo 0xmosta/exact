@@ -200,8 +200,10 @@ test.skipIf(process.platform === 'win32')('Linux Apple Cargo resolves the LLVM o
   mkdirSync(tools, { recursive: true });
   mkdirSync(resolve(root, 'installed/version'));
   symlinkSync('installed/version', resolve(root, 'active'));
-  const bin = `${relative(process.cwd(), root)}/active/../tools with spaces`;
-  const absolute = `${process.cwd()}/${bin}`;
+  const rel = relative(process.cwd(), root);
+  const bin = `${rel || '.'}/active/../tools with spaces`;
+  const cwd = process.cwd();
+  const absolute = `${cwd.endsWith('/') ? cwd : `${cwd}/`}${bin}`;
   for (const tool of ['llvm-lipo', 'llvm-strip']) {
     writeFileSync(resolve(tools, tool), '#!/bin/sh\nprintf "%s\\n" "${0##*/}"\n', { mode: 0o755 });
   }

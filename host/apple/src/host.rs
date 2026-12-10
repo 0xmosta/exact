@@ -377,6 +377,7 @@ pub struct Host<D: DataSource> {
     pub(crate) activation_failed: bool,
     store_refresh_pending: bool,
     store_activation_pending: bool,
+    pre_activation_store_read: bool,
     store_retry_names: Vec<String>,
     /// The session's wake (`listen`), which a pending activation leaves with the data source.
     preload_wake: exact_runner::PreloadWake,
@@ -676,6 +677,9 @@ impl<D: DataSource> Host<D> {
         if let Some(compat) = compat {
             runner.place_controls(compat);
         }
+        // Install fonts, control text and any boot-time runner mode (such as
+        // holding modules) before the region's activation action or first layout.
+        prepare(&mut runner)?;
         if let Some(action) = region.and_then(|r| r.activate) {
             runner.act(action, Vec::new()).map_err(HostError::Runner)?;
         }
@@ -683,8 +687,6 @@ impl<D: DataSource> Host<D> {
             .regions
             .boot(runner.kernel_mut(), region, native)
             .map_err(HostError::Layout)?;
-        // Install the candidate catalog before first text measurement.
-        prepare(&mut runner)?;
         let font_hook =
             font_hook.map(|(callback, ctx)| (callback, ctx, runner.runtime_font_count()));
         let has_heads = runner
@@ -793,6 +795,7 @@ impl<D: DataSource> Host<D> {
             activation_failed: false,
             store_refresh_pending,
             store_activation_pending: false,
+            pre_activation_store_read: false,
             store_retry_names: Vec::new(),
             preload_wake: Default::default(),
             doc_watch: None,
@@ -960,7 +963,7 @@ impl<D: DataSource> Host<D> {
         let picked = op.as_deref() == Some("pickedPath");
         exact_runner::agent::answer(&mut self.runner, request).map(|(reply, _)| {
             if picked {
-                crate::picker::with_files(reply)
+                crate::picker::with_files_for(self.runner.data_ref().app_id(), reply)
             } else {
                 reply
             }
@@ -1017,7 +1020,12 @@ impl<D: DataSource> Host<D> {
         crate::picker::empty_fresh_tree(source.app_id(), source.grants())?;
         // What `app:/` names for the picker and an image's source (LLP
         // 1069.002 D4, D7); the last launch's picks go.
-        crate::picker::set_roots(data.clone(), cache.clone(), temporary.clone());
+        crate::picker::set_roots_for(
+            source.app_id(),
+            data.clone(),
+            cache.clone(),
+            temporary.clone(),
+        );
         source.configure_storage(data, cache, temporary)
     }
 
