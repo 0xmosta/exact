@@ -724,7 +724,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Whether a change action is due by `now_ms`.
-    fn change_due_by(&self, now_ms: f64) -> bool {
+    pub(super) fn change_due_by(&self, now_ms: f64) -> bool {
         (self.timers.iter().enumerate())
             .any(|(i, t)| self.timer_row(i).change && t.next_ms <= now_ms)
     }
@@ -1252,6 +1252,15 @@ impl<D: DataSource> Runner<D> {
             let ticket = self.next_ticket;
             let action = self.timer_row(i).action;
             let result = self.fire_timer(i, nominal, at, if live { now_ms } else { at }, false);
+            // A list whose edges waited for this action asks for its report
+            // whatever the action did: one refused commits nothing that
+            // would release it
+            if change {
+                if let Err(error) = self.release_held_edges() {
+                    self.poison();
+                    return Advanced::stopped(receipts, self.now_ms, Some(error));
+                }
+            }
             match result {
                 Ok(Some(receipt)) => receipts.push(Timed {
                     at_ms: self.now_ms,

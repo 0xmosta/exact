@@ -79,7 +79,7 @@ export function deliverEvents(c, ev, d) {
     }
     if (pendingEdge != null) {
       if (!d.Lists.has(c.view)) pendingEdge = null;
-      else if (d.inactive(c.el)) {
+      else if (d.inactive(c.el) || d.changeDue()) {
         c.rearm(pendingEdge);
         if (!d.Held.has(c)) d.Held.add(c);
         pendingEdge = null;

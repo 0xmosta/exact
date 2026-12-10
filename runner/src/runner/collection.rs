@@ -10,7 +10,10 @@ impl<D: DataSource> Runner<D> {
     /// The edges a report on list `view` reached, offered to its handlers
     /// once each, start before end ([`Runner::collection_feedback_filled`]):
     /// a person's act's dispatches where `act` says its report is one (LLP
-    /// 1123 D6), and bare where the edge was held or deferred.
+    /// 1123 D6), and bare where the edge was held or deferred. They wait
+    /// while the list's route is covered, and while a change action is due,
+    /// which may move the list: its next report offers them from where the
+    /// action left it (LLP 1092 D14).
     pub(super) fn collection_edges_linked(
         &mut self,
         view: ViewId,
@@ -18,7 +21,8 @@ impl<D: DataSource> Runner<D> {
         act: bool,
         result: &mut Advanced,
     ) {
-        if self.inactive(view) {
+        let covered = self.inactive(view);
+        if covered || self.change_due_by(self.now_ms) {
             let tree = self.tree.as_mut().expect("booted");
             if let Some((prev, _)) = edges.visible_range {
                 tree.restore_visible_range(view, prev);
@@ -28,15 +32,17 @@ impl<D: DataSource> Runner<D> {
             }
             if !self.held_edges.contains(&view) {
                 self.held_edges.push(view);
-                let name = match (edges.visible_range.is_some(), edges.first) {
-                    (_, Some(EventKind::Reachstart)) => "reachstart",
-                    (_, Some(EventKind::Reachend)) => "reachend",
-                    (true, None) => "visiblerangechange",
-                    _ => unreachable!("collection event"),
-                };
-                self.log(format!(
-                    "{name} view {view} waits: its list is on a covered route; it is offered when the route shows"
-                ));
+                if covered {
+                    let name = match (edges.visible_range.is_some(), edges.first) {
+                        (_, Some(EventKind::Reachstart)) => "reachstart",
+                        (_, Some(EventKind::Reachend)) => "reachend",
+                        (true, None) => "visiblerangechange",
+                        _ => unreachable!("collection event"),
+                    };
+                    self.log(format!(
+                        "{name} view {view} waits: its list is on a covered route; it is offered when the route shows"
+                    ));
+                }
             }
             return;
         }
@@ -69,7 +75,7 @@ impl<D: DataSource> Runner<D> {
                             .collection_data_generation(view);
                         if gen_after.is_none() {
                             pending_edge = None;
-                        } else if self.inactive(view) {
+                        } else if self.inactive(view) || self.change_due_by(self.now_ms) {
                             let tree = self.tree.as_mut().expect("booted");
                             tree.rearm_collection_edge(view, first);
                             if !self.held_edges.contains(&view) {
@@ -245,14 +251,15 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// After an ordinary commit: a list whose edge waited under a covered
-    /// route asks its host for a report once the route shows, which offers
-    /// the edge it reaches then.
+    /// route, or for a due change action, asks its host for a report once
+    /// the route shows and none is due, which offers the edge it reaches then.
     pub(super) fn release_held_edges_linked(&mut self) -> Result<(), RunnerError> {
+        let change_due = self.change_due_by(self.now_ms);
         for view in std::mem::take(&mut self.held_edges) {
             if !self.tree.as_ref().expect("booted").has_collection(view) {
                 continue;
             }
-            if self.inactive(view) {
+            if change_due || self.inactive(view) {
                 self.held_edges.push(view);
             } else {
                 self.tree
