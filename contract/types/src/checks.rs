@@ -179,6 +179,13 @@ pub(super) fn call_arity<P: std::fmt::Display>(
     )
 }
 
+/// Where a list's key goes, for a `key=` written as one where it is not.
+pub const LIST_KEY: &str = "a list's key goes on its `for`: `for item in items key=item.id`";
+
+/// What `key=` is on an element, for one written as a list's key or an id.
+pub const KEY_HANDLER: &str =
+    "on an element `key=` is the key handler (`key=act` calls `action act(key: string)`)";
+
 /// Describe unknown props and declared choices after the first unknown is found.
 pub(super) fn unknown_props(component: &Component, args: &[Attr], span: Span) -> TypeError {
     let mut seen = BTreeSet::new();
@@ -218,10 +225,15 @@ pub(super) fn unknown_props(component: &Component, args: &[Attr], span: Span) ->
         }
         _ => String::new(),
     };
+    let list_key = if unknown.iter().any(|name| name == "`key`") {
+        format!("; {LIST_KEY}")
+    } else {
+        String::new()
+    };
     TypeError::rejected(
         "type-unknown-prop",
         format!(
-            "`{}` has no {noun} {}; {choices}{hint}",
+            "`{}` has no {noun} {}; {choices}{list_key}{hint}",
             component.name,
             unknown.join(", ")
         ),
@@ -1383,7 +1395,11 @@ fn handler_action(
                     scope.component()
                 ),
                 None if shapes.fns.contains_key(name) => {
-                    format!("`{name}` is a `fn`, not an action: {names}")
+                    let key = match attr {
+                        "key" => format!("; {KEY_HANDLER}, and {LIST_KEY}"),
+                        _ => String::new(),
+                    };
+                    format!("`{name}` is a `fn`, not an action: {names}{key}")
                 }
                 None => return None,
             };
