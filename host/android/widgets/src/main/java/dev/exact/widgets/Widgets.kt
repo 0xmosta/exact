@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.os.Parcel
 import android.os.SystemClock
@@ -44,8 +43,30 @@ internal object Widgets {
     /** The content margin a side, in dp, which the entry is laid out inside (D3). */
     const val INSET = 16f
 
-    private val thread = HandlerThread("exact-widgets").apply { start() }
-    private val worker = Handler(thread.looper)
+    /** Worker-thread stack size (8 MiB), matching `:canvas` (`OWNER_STACK_BYTES`) and `exact_runner::OWNER_STACK_BYTES`. */
+    internal const val WORKER_STACK_BYTES = 8L shl 20
+
+    /** [Thread] with an explicit stack size running its own [Looper] in place of `HandlerThread` (~1 MiB on Android). */
+    private class WorkerThread(name: String, stackSize: Long) : Thread(null, null, name, stackSize) {
+        @Volatile private var prepared: Looper? = null
+        private val ready = java.util.concurrent.CountDownLatch(1)
+        override fun run() {
+            try {
+                Looper.prepare()
+                prepared = checkNotNull(Looper.myLooper()) { "$name thread prepared no looper" }
+            } finally { ready.countDown() }
+            Looper.loop()
+        }
+        val looper: Looper get() {
+            var interrupted = false
+            while (true) try { ready.await(); break } catch (_: InterruptedException) { interrupted = true }
+            if (interrupted) currentThread().interrupt()
+            return checkNotNull(prepared) { "$name thread died before preparing its looper" }
+        }
+    }
+
+    private val thread = WorkerThread("exact-widgets", WORKER_STACK_BYTES).apply { start() }
+    internal val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private var warm = false
 

@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
 import { chromium, suiteBrowser, webNeeds } from '../../scripts/agent-launch.mjs';
@@ -9,6 +9,7 @@ import { EXE } from '../../scripts/paths.mjs';
 import { serveBuildTree } from '../web/serve.mjs';
 import { createServer } from 'node:http';
 import { renderedPages } from './rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const axBrowserOptions = { needs: ['accessibility'], args: ['--force-renderer-accessibility'] };
 const engines = ['chromium', 'firefox', 'webkit'];

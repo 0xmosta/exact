@@ -11,6 +11,7 @@ import { builtFile } from './content-names.mjs';
 import { renderer, sitePages } from './render.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const engineTest = await engineTests();
 

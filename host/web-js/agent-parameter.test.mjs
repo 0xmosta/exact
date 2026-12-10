@@ -13,6 +13,7 @@ import { webCompiler } from './module.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { agentSeed, storageKey } from '../web/storage-environment.js';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 // The tests that parse HTML or open pages in Chromium, skipped where it is missing

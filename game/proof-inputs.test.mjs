@@ -6,6 +6,7 @@ import {resolve, dirname, relative} from 'node:path';
 import {tmpdir} from 'node:os';
 import {agreePins, pinRecorder, copyProofProducts, withProofBuild, buildInputHash, ensureBuildReceipt, ensureLinuxReceipts, pinInputs, proofInputFiles, proofInputReader, proofInputs} from './proof.mjs';
 import {writeFixtureFile} from './tests/proof-helpers.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('receipts issued before directory checks rebuild once even when source and artifact digests still match', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'proof-receipt-version-')), receipt = resolve(dir, 'build.sha256');

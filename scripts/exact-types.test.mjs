@@ -14,6 +14,7 @@ import { modulesMissing, modulesRefusal } from './paths.mjs';
 import { createApp } from '../game/new.mjs';
 import { ROOT, hostTriple } from './tools.mjs';
 import { spawnOwned, stopAll } from './test-children.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 afterEach(() => stopAll());
 

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { chromium, suiteBrowser, webkitHome } from '../../scripts/agent-launch.mjs';
 import * as playwright from 'playwright-core';
 import { engineTests } from '../../scripts/coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 // A render has no launch locale: it reads the base table, whose name and direction are the page's `lang` and `dir`
 // (LLP 1060 D4), as the native render host writes them (host/render/src/page.rs). The manifest's `lang` is the page's

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 
 test('a setting checks as a string across build values, native launches and web bundles', async () => {
   const {check,configure,injectBackendOrigin,staticFacts} = await import('../src/typescript.mjs');

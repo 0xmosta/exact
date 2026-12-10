@@ -10,6 +10,7 @@ import { open } from './agent.mjs';
 import { serveBuildTree } from '../host/web/serve.mjs';
 import { fileURLToPath } from 'node:url';
 import { engineTests, notApplicable } from './coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 const engineTest = await engineTests(['chromium']);
 const linuxHostTest = notApplicable(['darwin', 'linux'].includes(process.platform) ? null : 'headless Linux host runs on macOS and Linux');

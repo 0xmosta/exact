@@ -2,10 +2,11 @@
 // document-agent.test.mjs, which the async lane leaves out: scripts/async.mjs LEFT_OUT) so the lane runs it.
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { open, textOf } from '../../scripts/agent.mjs';
 import { webCompiler } from './module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 /** `read(page, nodes)` over a page of the contract `view`, built for the JS target: its own app with no served
  * document, or with `render` (`js`, `rust`) Caltrain's build of that contract, served as that renderer wrote it;

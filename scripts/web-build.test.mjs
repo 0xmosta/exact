@@ -14,6 +14,7 @@ import { bakeTarget, buildBake, pendingBuildInputs, resolveApp } from './app.mjs
 import { pinned } from './test-workspace.mjs';
 import { receiptChanges, webChanges, webInputDigests, webInputPresent } from './agent-launch.mjs';
 import { replaceBuild } from '../host/web/serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // A recorded input in a tree the build copies whole is still one only when no part of its path from the tree's root is a
 // link, as the copy requires; elsewhere the build reads through links.

@@ -1017,7 +1017,7 @@ open class ExactActivity : Activity() {
         nativeStarted = false
         modulePhase = 1; moduleOwners?.move(modulePhase)
         requests.foreground(false)
-        if (reads()) Auth.stopped()
+        if (reads()) Auth.stopped(isInMultiWindowMode)
         // A replaced activity's stop can come after its successor's start: the page is the successor's to hide.
         if (reads()) Exact.hidden(true)
         if (reads()) pads.background()
@@ -1066,7 +1066,7 @@ open class ExactActivity : Activity() {
         picture.pageReady()
         modulePhase = 3; moduleOwners?.move(modulePhase)
         natives?.lifecycle?.event(ViewLifecycle.RESUME)
-        Auth.resumed()
+        Auth.resumed(isInMultiWindowMode)
         requests.resumed()
         Extensions.resumed()
         CallsPush.onActivityResumed(applicationContext)

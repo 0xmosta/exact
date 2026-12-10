@@ -1,6 +1,6 @@
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { open } from '../../scripts/agent.mjs';
 import { webCompiler } from './module.mjs';
 import { localImports } from './glue.mjs';
 import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 // LLP 1016.000 D10, end to end on the web JS target: an app downloads a file
 // into its store (`exactBodyTo`), then uploads it as a resource's stream with

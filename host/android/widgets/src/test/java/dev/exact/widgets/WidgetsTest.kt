@@ -110,4 +110,31 @@ class WidgetsTest {
         assertEquals("""{"station":"Keep"}""", Store.configuration(context, 9))
         assertTrue(storeDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
     }
+
+    private fun jvmRequestedStackSize(thread: Thread): Long {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val offset = unsafeClass.getMethod("objectFieldOffset", java.lang.reflect.Field::class.java)
+        val getLong = unsafeClass.getMethod("getLong", Any::class.java, Long::class.javaPrimitiveType)
+        val direct = Thread::class.java.declaredFields.firstOrNull { it.name == "stackSize" }
+        if (direct != null) return getLong.invoke(unsafe, thread, offset.invoke(unsafe, direct)) as Long
+        val getObject = unsafeClass.getMethod("getObject", Any::class.java, Long::class.javaPrimitiveType)
+        val holderField = Thread::class.java.getDeclaredField("holder")
+        val holder = checkNotNull(getObject.invoke(unsafe, thread, offset.invoke(unsafe, holderField)))
+        val holderStack = holder.javaClass.getDeclaredField("stackSize")
+        return getLong.invoke(unsafe, holder, offset.invoke(unsafe, holderStack)) as Long
+    }
+
+    @Test
+    fun the_worker_runs_on_an_8_mib_looper_thread() {
+        val thread = Widgets.worker.looper.thread
+        assertEquals("exact-widgets", thread.name)
+        assertEquals(8L shl 20, Widgets.WORKER_STACK_BYTES)
+        assertTrue("worker must not use Android's ~1 MiB HandlerThread", thread !is android.os.HandlerThread)
+        assertEquals(0L, jvmRequestedStackSize(Thread("default-stack")))
+        assertEquals(Widgets.WORKER_STACK_BYTES, jvmRequestedStackSize(thread))
+        val ran = ArrayBlockingQueue<Thread>(1)
+        Widgets.worker.post { ran.put(Thread.currentThread()) }
+        assertEquals(thread, ran.poll(5, TimeUnit.SECONDS))
+    }
 }

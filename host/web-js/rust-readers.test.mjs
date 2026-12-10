@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { webCompiler } from './module.mjs';
 import { createGrantSet, createRequestExecutor } from './admission.js';
 import { developmentStoreName, suiteBrowser } from '../../scripts/agent-launch.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const ROOT = resolve(import.meta.dir, '../..');
 // A fixture's setup can throw before the `try` that removes its directory.

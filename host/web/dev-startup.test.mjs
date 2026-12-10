@@ -19,6 +19,7 @@ import { checkWebPlanBuffers } from '../web-js/module.mjs';
 import { createCargoWatcher } from '../web-js/dev-incremental.mjs';
 import { sealEnvelope } from '../../scripts/deploy.mjs';
 import { createHash } from 'node:crypto';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 afterEach(() => stopAll());

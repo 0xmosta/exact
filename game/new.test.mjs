@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGame } from './new.mjs';
 import { directoryRegistry } from '../scripts/test-workspace.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // Exercise the copied files unchanged, including their manifests and shared bake.
 test('a newly generated game builds, reports empty pins and captures without editing', async () => {

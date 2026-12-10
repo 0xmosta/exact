@@ -3,6 +3,7 @@
 // commits and origin handles (`scripts/deploy.mjs`, `scripts/origin.mjs`).
 // `bun test ./scripts/deploy.test.mjs`.
 import { expect, test } from 'bun:test';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 // These cases run cargo (the filesystem tool, bakes, locks). A shell whose PATH
 // omits rustup's bin directory still finds it there; without cargo, say so.
 const cargoBin = `${process.env.CARGO_HOME ?? `${process.env.HOME}/.cargo`}/bin`;

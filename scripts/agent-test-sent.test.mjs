@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runTests, sentExpectation } from './agent-test.mjs';
 import { engineTests } from './coverage.mjs';
+mkdirSync(join(import.meta.dir, '../target'), { recursive: true });
 
 const engineTest = await engineTests(['chromium']);
 

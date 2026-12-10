@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { rootOf, tokens } from './page-style.mjs';
 import { renderedPages } from './rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const target = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'));

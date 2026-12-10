@@ -14,6 +14,7 @@ import { webCompiler } from '../../web-js/module.mjs';
 import { hostFixtureFile } from './glue-fixture.mjs';
 import { runtimeSource, stageHostHelpers } from './stand-ins.mjs';
 import { runtimeHarness } from './js-runtime-harness.mjs';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 
 const { unavailable } = chromium(), chromeTest = need('chrome', unavailable);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');

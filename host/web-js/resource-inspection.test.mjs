@@ -1,6 +1,6 @@
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 import { test as bunTest, expect } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -9,6 +9,7 @@ import { perfDelta } from '../../scripts/agent-inspect.mjs';
 import { browserMissing } from '../../scripts/agent-playwright.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { webCompiler } from './module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 const test = need('chrome', chromium().unavailable, { test: bunTest });
 
 function runtimeServer(development = false, names = [[], [], []], types = [[], [], []], map = null) {

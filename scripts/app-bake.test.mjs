@@ -14,6 +14,7 @@ import { classifyArtifacts, buildBake, bakeOutput, bakeTarget, pendingBuildInput
 import { pinned } from './test-workspace.mjs';
 import { fileURLToPath } from 'node:url';
 import { packageStaticTrees } from '../host/web/serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('a package takes the app\'s named static trees whole, without Finder metadata', () => {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-static-package-')));

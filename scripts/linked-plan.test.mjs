@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { bakeTarget } from './app.mjs';
 import { pinned } from './test-workspace.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 const inheritedTarget = process.env.CARGO_TARGET_DIR;
 beforeEach(() => { delete process.env.CARGO_TARGET_DIR; });

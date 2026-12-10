@@ -8,6 +8,7 @@ import { need } from '../../scripts/coverage.mjs';
 import { webCompiler } from './module.mjs';
 import { stageHostHelpers } from '../web/tests/stand-ins.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const chromeTest = need('chrome', chromium().unavailable);
 const root = resolve(import.meta.dir, '../..');

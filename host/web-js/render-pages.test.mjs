@@ -6,6 +6,7 @@ import { webCompiler } from './module.mjs';
 import { buildTreeFile } from '../web/serve.mjs';
 import { generationOf } from '../web/generations.mjs';
 import { builtFile } from './content-names.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const contract = (call, extra = '') => `routes nav

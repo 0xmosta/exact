@@ -4,7 +4,7 @@
 // the router still holds it at the entry's address, and is a new visit there where the app has left it or moved it
 // (routes.js `popped`); and a move to another page closes the popovers a light dismiss would.
 import { test, expect, beforeAll, afterAll } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -12,6 +12,7 @@ import { serveBuildTree } from '../web/serve.mjs';
 import { webCompiler } from './module.mjs';
 import { sitePages } from './render.mjs';
 import { renderedPages } from './rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const SOURCE = `routes nav
   home "/"

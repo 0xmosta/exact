@@ -14,6 +14,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { bundleHostModule } from './glue.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const chromeTest = need('chrome', chromium().unavailable);
 

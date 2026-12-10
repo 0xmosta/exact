@@ -18,6 +18,7 @@ import { serveBuildTree } from '../host/web/serve.mjs';
 import { sitePages } from '../host/web-js/render.mjs';
 import { fileURLToPath } from 'node:url';
 import { engineTests } from './coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 const engineTest = await engineTests();
 // A fixture's build can fail before the `try` that removes its directory.

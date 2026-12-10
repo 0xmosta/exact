@@ -12,6 +12,7 @@ import { appSources, assetCards, captureAssets, webEnvelope } from './serve.mjs'
 import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { WEB_TOOLCHAIN } from '../../scripts/app.mjs';
 import { toolEnv } from '../../scripts/tools.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const write = (dir, file, text) => {

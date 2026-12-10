@@ -12,6 +12,7 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { webCompiler } from './module.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { scrollFollowers } from '../web/navigation.js';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 // Stage an isolated copy of host/web-js with navigation.js and names.js so
 // process-global `mock.module('./rt.js', ...)` in sibling test files cannot

@@ -1,4 +1,4 @@
-import { test, expect, mock, spyOn } from 'bun:test';
+import { beforeAll, test, expect, mock, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, statSync, utimesSync } from 'node:fs';
 import { createServer, get as httpGet } from 'node:http';
@@ -14,8 +14,18 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { patchLines } from '../../scripts/app.mjs';
 import { pinned } from '../../scripts/test-workspace.mjs';
 
+const ROOT = resolve(import.meta.dir, '../..');
+beforeAll(() => {
+  mkdirSync(resolve(ROOT, 'target'), { recursive: true });
+  const compiler = webCompiler();
+  if (compiler.cmd === 'cargo') {
+    const built = spawnSync('cargo', ['build', '-q', '-p', 'exact-web-js'], { cwd: ROOT, env: compiler.env, encoding: 'utf8' });
+    if (built.status !== 0) throw new Error(built.stderr || built.error?.message || 'cargo build -p exact-web-js failed');
+    compiler.done?.();
+  }
+}, 300_000);
+
 test('a media-only page applies its audio policy while activation waits and preserves a claim when the agent loads', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/audio-session-'));
   const dist = resolve(dir, 'dist');
   let browser, server;
@@ -59,7 +69,6 @@ test('a media-only page applies its audio policy while activation waits and pres
 }, 60000);
 
 test.each([[false, false], [true, false], [true, true]])('a list first opened offline uses prepared chunks without evaluating them at boot (production: %s, interaction: %s)', async (production, interaction) => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/offline-list-')), dist = resolve(dir, 'dist');
   let browser, server;
   try {
@@ -141,7 +150,6 @@ function deferredList(entryCode) {
 }
 
 test('authored import() chunks load on demand while build splits and their shared chunks stay prepared', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/authored-prepare-')), dist = resolve(dir, 'dist');
   let browser, server;
   const writeExt = (ext, source, code) => {
@@ -234,7 +242,6 @@ test('authored import() chunks load on demand while build splits and their share
 }, 60000);
 
 test('an app with no authored import() prepares every non-eager build chunk, including container hatches', () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/no-authored-prepare-')), dist = resolve(dir, 'dist');
   try {
     mkdirSync(resolve(dir, 'modules/web'), { recursive: true });
@@ -262,7 +269,6 @@ test('an app with no authored import() prepares every non-eager build chunk, inc
 }, 60000);
 
 test.each([false, true])('named focus, blur, scheme, clipboard and haptic commands work (production: %s)', async production => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/linked-commands-'));
   const dist = resolve(dir, 'dist');
   let browser, server;
@@ -357,7 +363,6 @@ test.each([
   ['kept answers with no arguments', [1, 2], false, false, true],
   ['title alone', null, true],
 ])('rendered checkpoints keep the declared resource types: %s', async (_label, ids, titleFirst, streaming = false, keeps = false) => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/resource-render-'));
   const previousApp = process.env.EXACT_APP_DIR, itemText = id => keeps ? 'item' : `item ${id}`;
   let server, browser;
@@ -468,7 +473,6 @@ test.each([
 });
 
 test.each([false, true])('optional hook warnings are confined to authored imports (authored: %s)', authored => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(root, 'target/web-js-warnings-'));
@@ -509,7 +513,6 @@ export const answer = () => value as never;
 
 
 test('the web build resolves drawing exports through the module graph', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..');
   const dir = mkdtempSync(resolve(root, 'target/web-js-exports-')), out = resolve(dir, 'dist');
   const base = "export const grants = '';\nexport const answer = () => 'answer';\n";
@@ -580,7 +583,6 @@ test('the web build resolves drawing exports through the module graph', async ()
 }, 60000);
 
 test('a mount whose own tsconfig.json extends a file outside it builds for the web', () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(root, 'target/web-js-mount-tsconfig-')), app = resolve(dir, 'app');
@@ -605,7 +607,6 @@ test('a mount whose own tsconfig.json extends a file outside it builds for the w
 }, 30000);
 
 test('production pages and lazy host modules ignore agent facts, storage and entropy parameters', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(root, 'target/web-js-agent-'));
@@ -845,7 +846,6 @@ test('web-build --json reports the trust the JS target built under, not the envi
 // serves it so; `serve` (serve.mjs as the verb runs it) renders a `render=request` route's page for each request and
 // keeps a `cached` one's.
 test('web-build --out writes a site that serve.mjs serves by the hosting rule, rendering request and cached routes', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-site-')), app = resolve(dir, 'site'), out = resolve(app, 'dist');
   let server, serve;
@@ -1025,7 +1025,6 @@ test('web-build --out writes a site that serve.mjs serves by the hosting rule, r
 // LLP 1153 D3.4: a home route rendered on a server is rendered by `serve`, though every build writes an index.html
 // (the shell, which a static host serves), and so is a notfound route declared so, with 404.
 test.each(['request', 'cached'])('serve renders home "/" render=%s and a notfound route rendered so', async (policy) => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-site-home-')), app = resolve(dir, 'site'), out = resolve(app, 'dist');
   let serve;
@@ -1075,7 +1074,6 @@ test('serve preserves the retry delay for unfinished pages, request and cached, 
 
 /** The test app `site` in `app` with `source` as its app.contract and a data source `note`. */
 test('host.web.head is in the head of the shell, a page built ahead, one rendered per request and the 404 page, once', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-site-head-')), app = resolve(dir, 'site'), out = resolve(app, 'dist');
   let serve;
@@ -1110,7 +1108,6 @@ test('host.web.head is in the head of the shell, a page built ahead, one rendere
 // An `--inline` shell holds the bundle in its entry's place, after the root, and the bundle carries the app's text: a
 // text and a head script that spell the root are both outside the shell's own places (render.mjs `blanked`).
 test('a page built from an --inline shell is composed in the shell\'s own root and entry, whatever its scripts spell', () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-site-inline-')), app = resolve(dir, 'site'), out = resolve(app, 'dist');
   try {
@@ -1136,7 +1133,6 @@ test('a page built from an --inline shell is composed in the shell\'s own root a
 // A title holds text, not tags: an app named "Learn <script> tags" is written `&lt;script>` in the shell's title, and a
 // head entry's attribute value holding `<script>` is escaped too; the renderers find the shell's own root and entry.
 test('an app whose name or head entry spells a script tag renders its pages in the shell\'s own root', () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-site-title-')), app = resolve(dir, 'site'), out = resolve(app, 'dist');
   try {
@@ -1168,7 +1164,6 @@ test("compiled Markdown goes before the shell's own entry, whatever the head's s
 // The render realm runs no code from a string by any route (#128): the module's `Function` and `eval` throw Hermes's
 // error, and a function's own `constructor` throws the realm's EvalError, as under the render server's CSP.
 test('a page rendered at build runs no code from a string, by any name or through a function\'s constructor', () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const dir = mkdtempSync(resolve(root, 'target/site-strings-')), app = resolve(dir, 'site'), out = resolve(app, 'dist');
   try {
@@ -1201,7 +1196,6 @@ test('a page rendered at build runs no code from a string, by any name or throug
 }, 300_000);
 
 test('authored names cannot capture the eval stand-in in rendered pages or the page bundle', async () => {
-  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/eval-bindings-'));
   const app = resolve(dir, 'site'), out = resolve(app, 'dist');
   let browser, server;

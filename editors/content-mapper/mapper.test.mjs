@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { open } from './test/lsp.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 // TypeScript 7.1's own `tsc` (content mappers are new in 7.1): `EXACT_TSC71` names it. Without it these tests say so and pass.
 const tsc = process.env.EXACT_TSC71, root = resolve(import.meta.dir, '../..');

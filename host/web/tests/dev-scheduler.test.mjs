@@ -19,6 +19,7 @@ import {need} from '../../../scripts/coverage.mjs';
 import { fileURLToPath } from 'node:url';
 import { bundleHostModule } from '../../web-js/glue.mjs';
 import { scriptParts, unreached } from './script-parts.mjs';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 const {unavailable}=chromium();
 // A test that edits an app's files and writes them back also puts their
 // times back, so a later test's build-freshness check is not tripped.

@@ -1,10 +1,11 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
 import { judge, line } from '../../scripts/agent-check.mjs';
 import { largestText } from '../../scripts/verify.mjs';
 import { webCompiler } from './module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const inPanel = source => source.replace(/^( {6,})/gm, '  $1').replace(/(    main.*)\n/, `$1
       row role="tablist"

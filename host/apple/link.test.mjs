@@ -19,6 +19,7 @@ import { placeMacDylibs } from './bundle.mjs';
 import { keepRoster, keptRoster, probeDigest } from './arms.mjs';
 import { writeDataKeys } from './data-keys.mjs';
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 test.skipIf(process.platform !== 'darwin')('static SwiftPM XCFrameworks have one owner across app Swift and implementations', async () => {
   useXcode();

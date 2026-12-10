@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { open } from '../../scripts/agent.mjs';
 import { CONTRACT, heldApp, holdingServer } from '../../scripts/held-fixture.mjs';
 import { webCompiler } from './module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const scratch = () => {

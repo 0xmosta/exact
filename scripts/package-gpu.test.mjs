@@ -12,6 +12,7 @@ import { bakeTarget, carriesWebView, HOST_DEV, linuxBinary, linuxBuild, linuxWeb
 import { ANDROID_TARGET, androidBinary, androidBuild } from './agent-android.mjs';
 import { bakedPlans, linuxPlanBinary, webChanges, webNeeds } from './agent-launch.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('package GPU device requirements reach the module inputs', () => {
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-requirements-'));

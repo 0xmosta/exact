@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve, toNamespacedPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appServer, requestServer, serverChoice, serverUrl } from './app-server.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // Rust records Windows source paths in the extended-length form.
 function sourceRecord(dir, modules = ['app.ts']) {

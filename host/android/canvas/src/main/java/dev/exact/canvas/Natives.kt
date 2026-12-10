@@ -505,7 +505,8 @@ class Natives internal constructor(
         val e = elements[id] ?: return
         e.layers.remove(layer)
         e.updateRows()
-        if (e.layers.isEmpty() && e.directRows.isEmpty()) releaseUnpainted(e)
+        // Release is deferred to [unrowed] at the end of stream ingestion so another layer or
+        // top-layer record in the same frame can claim the element without recreating it.
     }
 
     /** A kept layer is drawn by another row without another set of its drawing. */
@@ -634,6 +635,8 @@ class Natives internal constructor(
         e.wanted = props
         if (e.kind == 1 && e.hidden != hidden) placedVersion = -1
         if (hidden) {
+            // Unpark a lazy-row view moved to held row 0 so it receives its updated props while hidden.
+            if (e.parked && (row == 0 || audio && (w <= 0 || h <= 0))) unpark(e)
             // Its size and view stay as they were shown, so showing it again only places the same player. A module's
             // view is invisible meanwhile, out of touch and accessibility, as iOS hides it.
             if (!e.hidden && !e.parked) {

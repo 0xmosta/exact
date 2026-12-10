@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { runtimeHarness } from '../web/tests/js-runtime-harness.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const { chromium: test } = await engineTests(['chromium']);
 const source = `routes nav

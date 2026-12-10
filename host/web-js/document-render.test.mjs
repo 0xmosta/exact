@@ -327,7 +327,7 @@ component Home
 }, 180000);
 
 test('the render context reports UTC independently of the machine zone', async () => {
-  const dir = mkdtempSync(resolve(import.meta.dir, '../../target/place-render-test-'));
+  mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true }); const dir = mkdtempSync(resolve(import.meta.dir, '../../target/place-render-test-'));
   try {
     mkdirSync(resolve(dir, '.gen'));
     writeFileSync(resolve(dir, '.gen/page-style.json'), '[]');
@@ -679,7 +679,7 @@ component Bars
 // without moving.
 test('pages rendered ahead of time scroll the selected route before they adopt, and adopt without moving', async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
-  const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/prerender-scroll-test-')), servers = {};
+  const root = resolve(import.meta.dir, '../..'); mkdirSync(resolve(root, 'target'), { recursive: true }); const dir = mkdtempSync(resolve(root, 'target/prerender-scroll-test-')), servers = {};
   try {
     const source = resolve(dir, 'app.contract');
     writeFileSync(source, `routes nav

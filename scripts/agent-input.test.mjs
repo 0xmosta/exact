@@ -8,6 +8,7 @@ import { main, open } from './agent.mjs';
 import { sessionInput } from './agent-input.mjs';
 import { tapWords } from './agent-keys.mjs';
 import { launchFacts } from './agent-launch.mjs';
+mkdirSync(join(import.meta.dir, '../target'), { recursive: true });
 
 test('authored tap points reach the session and report the line that failed', () => {
   const target = 'reader pad';

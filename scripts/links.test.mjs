@@ -3,10 +3,11 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { androidLinkFilters, androidLinkNotes, appleComponents, appleLinkDomains, claimedOrigin, defaultScope, linkClaims, processedId, webAuthCallback } from './links.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 const webAuthCallbackOf = (url, manifest) => webAuthCallback(new URL(url), manifest);
 import { appleAssociation, androidStatements, elsewhereFiles, writeLinkFiles } from '../host/web/association.mjs';
 

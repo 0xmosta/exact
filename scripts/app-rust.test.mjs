@@ -15,6 +15,7 @@ import { resolveApp } from './app.mjs';
 import { linkCheckout } from './paths.mjs';
 import { linkable } from './linked-plan.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('a failed generated web module build releases the checkout (#3684)', () => {
   const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-module-lease-')));

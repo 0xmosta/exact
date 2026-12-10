@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages } from './rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const chromeTest = need('chrome', chromium().unavailable);
 const HINTS = ['spellcheck', 'autocapitalize', 'autocorrect', 'enterkeyhint', 'inputmode'];

@@ -15,6 +15,7 @@ import { receiptChanges } from './agent-launch.mjs';
 import { pinned } from './test-workspace.mjs';
 import { need, notApplicable } from './coverage.mjs';
 import { spawnSync as appleSpawnSync } from '../host/apple/toolchain.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // These cases run cargo (the filesystem tool, bakes, locks). A shell whose PATH
 // omits rustup's bin directory still finds it there; without cargo, say so.

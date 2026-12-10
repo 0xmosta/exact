@@ -9,6 +9,7 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { EXE } from '../../scripts/paths.mjs';
 import { withLook } from '../web/look.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const engineTest = await engineTests(['chromium']);
 const ROOT = resolve(import.meta.dir, '../..');

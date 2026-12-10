@@ -216,4 +216,26 @@ class NativeLayersTest {
             natives.destroyAll()
         }
     }
+
+    @Test fun replacingALayerPreservesItsNativeViewWhenTheSameFrameMovesItElsewhere() {
+        with(Fixture()) {
+            // Layer 7 alone holds the view; moving it to the unrowed top layer in the same frame keeps the view.
+            ingest(ref + layer(7, native("red")))
+            assertEquals(1, creates)
+            assertEquals(0, destroys)
+            assertEquals(Color.BLUE, pixel(layer(7, identity) + native("blue")))
+            assertEquals("same view handles move to top layer", 1, creates)
+            assertEquals(0, destroys)
+
+            // Moving it back into layer 7, then from layer 7 into layer 8 in one frame keeps the same view.
+            ingest(ref + layer(7, native("red")))
+            assertEquals(1, creates)
+            assertEquals(0, destroys)
+            ingest(layer(7, identity) + intArrayOf(29, 8) + layer(8, native("green")))
+            assertEquals("same view handles move between layers", 1, creates)
+            assertEquals(0, destroys)
+            assertEquals(Color.GREEN, pixel(intArrayOf(29, 8)))
+            natives.destroyAll()
+        }
+    }
 }

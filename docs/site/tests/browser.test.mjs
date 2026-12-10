@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -1321,7 +1321,7 @@ test('WebMCP navigation is unavailable while the search dialog is modal', () => 
 
 for (const mode of ['default', '--loopback', '--lan']) {
   test(`start serves the published site on the requested port (${mode})`, async () => {
-    const fixture = mkdtempSync(resolve(import.meta.dir, '../../../target/docs-start-'));
+    mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true }); const fixture = mkdtempSync(resolve(import.meta.dir, '../../../target/docs-start-'));
     let child;
     try {
       cpSync(resolve(import.meta.dir, '..'), fixture, { recursive: true, preserveTimestamps: true, filter: path => !path.split('/').some(part => ['node_modules', 'target', '.exact'].includes(part)) });

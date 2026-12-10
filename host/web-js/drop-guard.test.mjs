@@ -6,6 +6,7 @@ import { engineTests } from '../../scripts/coverage.mjs';
 import { glueDeclarations, wasmSource } from '../web/tests/glue-fixture.mjs';
 import { guardFileDrops } from '../web/drag-input.js';
 import { createDocument } from './dom.js';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const engines = ['chromium', 'firefox', 'webkit'];
