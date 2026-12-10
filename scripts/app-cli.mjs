@@ -222,14 +222,18 @@ export function webBuildFailure(stderr) {
   const bundlerError = (l) => /^\[(?:[A-Z][A-Z0-9_]*\] \S|plugin [^\]]+\])/.test(plain(l).trimStart());
   const kept = (l) => failed.said.has(l) || marker.test(l.trim()) || bundlerError(l) || /\): error TS\d+:|^(?:Error: )?(?:tsconfig: |module outside captured app: |source links are not captured: )|^note: /.test(l) || ambientDiagnostic(l) || compilerError(l) || packageRefusal(l) || /\bunoptimized$|\bnot on PATH\b|import\.meta\.env/.test(l);
   const message = [];
+  const typeCheckEnd = lines.findLastIndex((l) => /^error: .*failed the type check\b/.test(l));
   let last = -1; // the last line taken
   for (let i = 0; i < lines.length; i++) {
     if (failed.said.has(lines[i])) { message.push(lines[i]); last = i; continue; }
     if (!kept(lines[i])) continue;
     // The type check says its error above its closing line (host/web-js/build.mjs), in whatever form the checker or
     // its launch failed in: the lines since the last one taken are that error, so a form no pattern here knows is
-    // still said (LLP 1156.006.000 D16). Bun's trace stays out.
-    if (/^error: .*failed the type check\b/.test(lines[i])) message.push(...lines.slice(last + 1, i).filter((l) => l.trim() && !/^\s+at |^Bun v\d/.test(l)).slice(-40));
+    // still said (LLP 1156.006.000 D16). Flush preceding unkept lines before trailing `note:` lines too, so a note
+    // (`nodeNote`, `mountNote`, `sourceNames`, `refusal`) never drops a preceding multiline diagnostic's continuations.
+    if (/^error: .*failed the type check\b/.test(lines[i]) || (/^note: /.test(lines[i]) && i < typeCheckEnd)) {
+      message.push(...lines.slice(last + 1, i).filter((l) => l.trim() && !/^\s+at |^Bun v\d|^app\.contract\.d\.ts: /.test(l)).slice(-40));
+    }
     message.push(bundlerError(lines[i]) ? plain(lines[i]) : lines[i]);
     last = i;
     if (/^\[plugin [^\]]+\]/.test(plain(lines[i]).trimStart()) && lines[i + 1]?.trim() && !/^\s+at |^Bun v\d/.test(lines[i + 1])) {

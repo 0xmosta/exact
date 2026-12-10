@@ -16,10 +16,11 @@ import { createRequire } from 'node:module';
 export const ENV_FILES = ['.env.local', '.env'];
 const NAME = /^[A-Z][A-Z0-9_]*$/;
 
-// Shared by the settings scan and the bundles. Rolldown adds the import kind and `default` conditions.
+// Shared by the settings scan and the bundles. Matches TypeScript's `bundler` extensionless order
+// (explicit `.json` still resolves); Rolldown adds the import kind and `default` conditions.
 export const moduleResolution = {
   mainFields: ['browser', 'module', 'main'], aliasFields: [['browser']], conditionNames: ['browser'],
-  extensions: ['.tsx', '.ts', '.jsx', '.js', '.json'],
+  extensions: ['.ts', '.tsx', '.js', '.jsx'],
   extensionAlias: {'.js':['.js','.ts','.tsx'], '.jsx':['.jsx','.tsx'], '.mjs':['.mjs','.mts'], '.cjs':['.cjs','.cts']},
 };
 

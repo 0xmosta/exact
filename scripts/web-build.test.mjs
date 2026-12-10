@@ -606,12 +606,14 @@ test('paired module capture includes bytecode named only by the embedded receipt
 test('JS Rust producers generate privately and read grants and host imports from their captured module', async () => {
   const { copyBytes } = await import('../host/web-js/glue.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/web-js/build.mjs'), 'utf8');
-  const start = source.indexOf('if (rustLinked) {\n  mkdirSync');
+  const start = source.indexOf('if (rustLinked) {\n');
+  expect(start).toBeGreaterThan(-1);
   const body = source.slice(start, source.indexOf('// The granted secrets:', start));
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-owner-')), out = resolve(dir, 'out'), gen = resolve(out, '.gen');
   try {
     let read, inspected;
-    const env = { resolve, mkdirSync, copyBytes,
+    const shippedWasm = resolve(out, 'rust/wasm/app.module.wasm');
+    const env = { resolve, mkdirSync, copyBytes, shippedWasm, rustSourcesSha: null, app: 'test',
       rustLinked: true, devReload: true, production: false, devLogic: [], out, ts: false,
       normalizeGrants: () => ({ entries: [] }),
       builtModule() {
@@ -622,7 +624,7 @@ test('JS Rust producers generate privately and read grants and host imports from
       moduleHostImports(path) { inspected = [path, readFileSync(path, 'utf8')]; return { loader: 'rust-data.js', clock: false, sha256: 'captured' }; },
     };
     await new Function('env', `return (async () => {const {${Object.keys(env).join(',')}} = env; let moduleStorage, rustGrants, rustHost, rustGrantSet; ${body}})();`)(env);
-    expect(read).toEqual([resolve(out, 'rust/wasm/app.module.wasm'), 'captured']);
+    expect(read).toEqual([shippedWasm, 'captured']);
     expect(inspected).toEqual(read);
     expect(env.devLogic).toEqual([['rust', 'captured']]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -841,6 +843,25 @@ test('webBuildFailure keeps TypeScript errors in files whose names start with wa
   expect(webBuildFailure(stderr)).toEqual([
     'warning: real warning',
     [first, second, note, closing].join('\n'),
+  ]);
+});
+
+test('webBuildFailure preserves multiline TS diagnostic continuations before trailing notes', () => {
+  const ts2322 = [
+    "app.ts(10,3): error TS2322: Type '{ a: string; }' is not assignable to type '{ a: number; }'.",
+    "  Types of property 'a' are incompatible.",
+    "    Type 'string' is not assignable to type 'number'.",
+  ];
+  const note1 = "note: 'node:fs' is Node's built-in: a data module runs on Hermes and in the browser.";
+  const note2 = "note: Result<…> and Args<…> take a source's name: 'items'";
+  const closing = "error: app: app.ts failed the type check every host's build runs";
+  expect(webBuildFailure(['app.contract.d.ts: updated', ...ts2322, '', note1, note2, closing].join('\n'))).toEqual([
+    'app.contract.d.ts: updated',
+    [...ts2322, note1, note2, closing].join('\n'),
+  ]);
+  // Without a closing type-check failure, an unrelated note does not pull earlier progress lines.
+  expect(webBuildFailure(['unrelated progress line', 'note: heads up', 'error: build failed'].join('\n'))).toEqual([
+    ['note: heads up', 'error: build failed'].join('\n'),
   ]);
 });
 

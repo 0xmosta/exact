@@ -40,8 +40,7 @@ if (import.meta.main && process.argv[2] === 'see') {
 }
 if (import.meta.main && process.argv[2] === 'status' && !process.argv.includes('--help')) {
   const {readStatus, formatStatus} = await import('../game/status.mjs');
-  const {resolve} = await import('node:path');
-  console.log(formatStatus(readStatus(resolve(process.argv[3] ?? '.'))));
+  await writeFd(1, `${formatStatus(readStatus(resolve(process.argv[3] ?? '.')))}\n`);
   process.exit(0);
 }
 if (import.meta.main) launcherRuns();
@@ -53,7 +52,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
 import { packageGrantAdvice } from './grant-advice.mjs';
-import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, parseManifest, physicalPath, writeStream } from './paths.mjs';
+import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, parseManifest, physicalPath, writeFd, writeFdSync, writeStream } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, oneModulePerCall, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
@@ -71,7 +70,6 @@ const { androidLockCommand, usesHermes, crateManifest, androidSdk, androidSdkPac
 const { hermesAndroidBundle } = await import('./hermes-android.mjs');
 const { guardFlags, helpText } = await import('./help.mjs');
 const { checkWarningLine, checkWarnings, contractHelpRequested, contractSourceDir, dirTargetsWeb, lockApp, targetsWeb, typeDiagnostics } = await import('./app-cli.mjs');
-const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
 // Snapback's client (snapback4/) is optional: a checkout without it builds every app that does not mount it.
 const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url)) ? await import('../snapback4/web/device-build.mjs') : null;
 const { generate: gameVocabulary } = await import('../game/vocab.mjs');
@@ -1371,14 +1369,14 @@ export function docs(words, say = console.log) {
 }
 async function main(argv) {
   const [verb, name, ...rest] = argv;
-  if (verb === 'tamber') { console.error('exact: rename the tamber verb to forma: use `exact forma`'); return process.exit(2); }
-  if (!verb || verb === '--help' || verb === '-h' || verb === 'help') return console.log(USAGE);
-  if (verb !== 'contract' && argv.some(arg => arg === '--help' || arg === '-h')) return console.log(helpText(verb, { all: argv.includes('all') }) ?? USAGE);
+  if (verb === 'tamber') { writeFdSync(2, 'exact: rename the tamber verb to forma: use `exact forma`\n'); return process.exit(2); }
+  if (!verb || verb === '--help' || verb === '-h' || verb === 'help') return writeFd(1, `${USAGE}\n`);
+  if (verb !== 'contract' && argv.some(arg => arg === '--help' || arg === '-h')) return writeFd(1, `${helpText(verb, { all: argv.includes('all') }) ?? USAGE}\n`);
   if (verb === 'game' && name === 'vocab') return import('../game/vocab.mjs').then(m => m.main(rest));
   if (verb === 'status' || verb === 'web' && rest.includes('--ready')) {
     const {readStatus, formatStatus, waitReady} = await import('../game/status.mjs');
     const dir = name ? resolve(name) : process.cwd();
-    if (verb === 'status') return console.log(formatStatus(readStatus(dir)));
+    if (verb === 'status') return writeFd(1, `${formatStatus(readStatus(dir))}\n`);
     const row = await waitReady(dir, {timeout:Number(rest.includes('--timeout') ? rest[rest.indexOf('--timeout') + 1] : 600)});
     return console.log(`READY ${row.url}`);
   }
@@ -1437,6 +1435,7 @@ async function main(argv) {
   if (verb === 'backend') {
     const dir = resolve(name), parent = resolve(dir, '..');
     const source = readFileSync(resolve(dir, 'app.ts'), 'utf8');
+    const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
     const origin = backendOrigin(dir) ?? literalBackendOrigin(source, (await import('rolldown/utils')).parseSync);
     if (!origin) throw new Error('exact backend: app.ts needs a literal const origin (bun exact.mjs snapback --port N writes it)');
     const url = new URL(origin);
@@ -1458,12 +1457,13 @@ async function main(argv) {
     console.log(wireSnapback(dir, { port: port < 0 ? null : args[port + 1] ?? '', online: args.includes('--online') ? true : null, artifactOnly: args.includes('--artifact-only'), rebuild: args.includes('--rebuild') }));
     app.manifest = readManifest(dir, basename(dir));
     const updated = readFileSync(resolve(dir, 'app.ts'), 'utf8');
+    const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
     const nextOrigin = backendOrigin(dir) ?? literalBackendOrigin(updated, (await import('rolldown/utils')).parseSync);
     await snapbackDevice.devicePreflight(app, nextOrigin ? [nextOrigin] : []);
     return;
   }
   if (verb === 'dev') { if (!name) { console.error('exact dev: name an app (exact list)'); process.exit(2); } const r = spawnSync(process.execPath, [resolve(ROOT, 'host/web/dev.mjs'), '--app', name, ...rest], { stdio: 'inherit' }); process.exit(r.status ?? 1); }
-  if (!['run', 'install', 'uninstall', 'release', 'appstore'].includes(verb)) { console.error(`exact: no verb ${verb}\n\n${USAGE}`); process.exit(2); }
+  if (!['run', 'install', 'uninstall', 'release', 'appstore'].includes(verb)) { writeFdSync(2, `exact: no verb ${verb}\n\n${USAGE}\n`); process.exit(2); }
   if (!name) { console.error(`exact ${verb}: name an app (exact list)`); process.exit(2); }
   // An app outside the repository (EXACT_APP_DIR, or a path): a bare `run` of one that names no native platform runs
   // its web loop, on any OS; otherwise the Mac is named the first time (LLP 1153 D1.2).
@@ -1495,5 +1495,5 @@ async function main(argv) {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { await main(process.argv.slice(2)); }
-  catch (e) { console.error(`exact: ${e.message}`); process.exit(1); }
+  catch (e) { writeFdSync(2, `exact: ${e.message}\n`); process.exit(1); }
 }

@@ -2,7 +2,7 @@
 // never matches a path `resolve` made there, whose separator is `\`; these take
 // the platform's path module, a parameter so a test can pass `path.win32`.
 import nodePath, { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -584,3 +584,39 @@ export function parseManifest(text, reviver) {
 
 /** Wait for `stream.write` to flush buffered pipe bytes before an immediate `process.exit`, leaving write errors unchanged. */
 export const writeStream = (stream, text) => (!text?.length ? Promise.resolve() : new Promise((done) => stream.write(text, () => done())));
+
+const WRITE_WAIT = new Int32Array(new SharedArrayBuffer(4));
+const RETRY_WRITE = new Set(['EAGAIN', 'EWOULDBLOCK', 'EINTR']);
+
+/** Write `text` directly to descriptor `fd` without touching `process.stdout`/`process.stderr`,
+ * keeping inherited blocking pipes blocking while draining already non-blocking pipes on EAGAIN. */
+export async function writeFd(fd, text) {
+  if (!text?.length) return;
+  const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text));
+  for (let off = 0; off < buf.length; ) {
+    try {
+      const n = writeSync(fd, buf, off, buf.length - off);
+      if (n <= 0) await new Promise((done) => setTimeout(done, 1));
+      else off += n;
+    } catch (e) {
+      if (RETRY_WRITE.has(e?.code)) { await new Promise((done) => setTimeout(done, 1)); continue; }
+      return;
+    }
+  }
+}
+
+/** Synchronous counterpart of `writeFd` for synchronous CLI refusal/exit paths (`guardFlags`, `reportBuilt`). */
+export function writeFdSync(fd, text) {
+  if (!text?.length) return;
+  const buf = Buffer.isBuffer(text) ? text : Buffer.from(String(text));
+  for (let off = 0; off < buf.length; ) {
+    try {
+      const n = writeSync(fd, buf, off, buf.length - off);
+      if (n <= 0) Atomics.wait(WRITE_WAIT, 0, 0, 1);
+      else off += n;
+    } catch (e) {
+      if (RETRY_WRITE.has(e?.code)) { Atomics.wait(WRITE_WAIT, 0, 0, 1); continue; }
+      return;
+    }
+  }
+}

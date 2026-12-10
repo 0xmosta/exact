@@ -6,7 +6,6 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import '../../scripts/installed.mjs';
-import { rolldown } from 'rolldown';
 import { parseSync, Visitor } from 'rolldown/utils';
 
 const insertHash = (name, hash) => {
@@ -397,6 +396,7 @@ export function splitLanguages(plan, files, out, parsed = null) {
 export async function languageHead(gen, names, storage, entry, plugins = []) {
   const input = resolve(gen, 'language-head.js');
   writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${JSON.stringify('./' + entry)});`);
+  const { rolldown } = await import('rolldown');
   const build = await rolldown({ input, plugins, tsconfig: false, treeshake: { moduleSideEffects: false } });
   try {
     const {output} = await build.generate({format: 'iife', minify: true, codeSplitting: false});
