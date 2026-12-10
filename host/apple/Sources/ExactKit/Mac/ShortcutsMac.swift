@@ -481,15 +481,17 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
         guard let placement = placement(view), placement != "none", placement != "status" else { return nil }
         return chords.first { $0.modifiers.contains(.control) }
     }
-    /// The commands `wanted` accepts, in id order. `wanted` is asked before
-    /// the rest, so a cheap test spares the others most of it.
+    /// The commands `wanted` accepts, in document order, as the menus list
+    /// them. `wanted` is asked before the rest, so a cheap test spares the
+    /// others most of it, and only those it accepts are ordered.
     private func nodes(where wanted: (NodeView) -> Bool = { _ in true }) -> [NodeView] {
         guard let presenter else { return [] }
         #if DEBUG
         testListings += 1
         #endif
         let ids = presenter.chrome.ids("accessibilityKeyShortcuts").union(presenter.chrome.ids("menuPlacement")).union(presenter.toolbar.commands)
-        return ids.sorted().compactMap { presenter.views[$0] }.filter { wanted($0) && isCommand($0, presenter) }
+        let commands = Array(ids.filter { id in presenter.views[id].map { wanted($0) && isCommand($0, presenter) } ?? false })
+        return presenter.chrome.inTreeOrder(commands).compactMap { presenter.views[$0] }
     }
     /// Whether `view` is a command: a shown button that declares a chord or
     /// menu, or one of the window toolbar's own.

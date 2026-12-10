@@ -662,5 +662,76 @@ final class MenuBarMacTests: XCTestCase {
         XCTAssertTrue(bar.performKeyEquivalent(with: key("[", code: 33, window: window)))
         XCTAssertEqual(sent, [host.title])
     }
+    /// A menu lists its items in document order, as a web page lists its buttons: a button
+    /// mounted after the others but written first, the buttons a `for` makes from data as
+    /// the data inserts and reorders them, and a component's button. So does the Dock menu,
+    /// and of two commands sharing a chord in one layer, the first in the document takes it.
+    func testMenusListTheirItemsInDocumentOrder() throws {
+        let plan = try TableFixture.plan("""
+        component App
+          state items = ["Two", "Three"]
+          state early = false
+          action noop
+            early = early
+          action showEarly
+            early = true
+          action insert
+            items = ["Two", "Two and a half", "Three"]
+          action reorder
+            items = ["Three", "Two and a half", "Two"]
+          view
+            main width="100%" height="100%"
+              if early
+                button "One" -exact-menu="file dock" aria-keyshortcuts="Meta+j" press=noop
+              for i in items key=i
+                button i -exact-menu="file dock" press=noop
+              Entry(label="From a component", run=noop)
+              button "Last" -exact-menu="file dock" aria-keyshortcuts="Meta+j" press=noop
+              button "show early" press=showEarly testId="t-early"
+              button "insert" press=insert testId="t-insert"
+              button "reorder" press=reorder testId="t-reorder"
+        component Entry
+          props
+            label: string
+            run: action
+          view
+            button label -exact-menu="file dock" press=run
+        """)
+        let session = ExactApp.shared.makeSession(label: "menu-order")
+        defer { session.destroy() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = ExactView(session: session)
+        XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 400, height: 400)).error)
+        window.orderFront(nil)
+        let p = session.presenter
+        func settle() { for _ in 0..<10 { window.displayIfNeeded(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) } }
+        settle()
+        let file = DevMenu.makeMenu(shortcuts: p.shortcuts, documents: false, develop: false).items[1].submenu!
+        func listed() -> [String] {
+            p.shortcuts.sync()
+            return file.items.filter { $0.representedObject is NSNumber }.map(\.title)
+        }
+        func tap(_ id: String) throws {
+            let v = try XCTUnwrap(p.views.values.first { $0.props["testId"] == id })
+            XCTAssertNil(session.agentInstance.tap(["id": Int(v.id)])["error"])
+            settle()
+        }
+        XCTAssertEqual(listed(), ["Two", "Three", "From a component", "Last"])
+        try tap("t-early")
+        XCTAssertEqual(listed(), ["One", "Two", "Three", "From a component", "Last"], "a later mount written first")
+        try tap("t-insert")
+        XCTAssertEqual(listed(), ["One", "Two", "Two and a half", "Three", "From a component", "Last"], "an insert")
+        try tap("t-reorder")
+        let order = ["One", "Three", "Two and a half", "Two", "From a component", "Last"]
+        XCTAssertEqual(listed(), order, "a reorder")
+        XCTAssertEqual(p.dockButtons().map { p.menus.title(of: $0) }, order, "the Dock menu")
+
+        var presses: [UInt32] = []
+        p.onPress = { presses.append($0) }
+        XCTAssertTrue(p.shortcuts.perform(key("j", code: 38, window: window)))
+        XCTAssertEqual(presses.compactMap { p.views[$0].map { p.menus.title(of: $0) } }, ["One"], "the first in the document takes a shared chord")
+    }
 }
 #endif

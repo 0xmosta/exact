@@ -63,13 +63,51 @@ package struct ChromeIndex {
     mutating func place(_ parent: UInt32, _ ids: [UInt32]) {
         placed += ids.count - (children[parent]?.count ?? 0)
         children[parent] = ids.isEmpty ? nil : ids
+        #if os(macOS)
+        for (index, id) in ids.enumerated() { places[id] = (parent, index) }
+        #endif
     }
     mutating func place(roots ids: [UInt32]) {
         placed += ids.count - roots.count
         roots = ids
+        #if os(macOS)
+        for (index, id) in ids.enumerated() { places[id] = (nil, index) }
+        #endif
     }
+    #if os(macOS)
+    /// Where `children` or `roots` last put each node: its parent (none for a root) and its
+    /// index there. An entry a later op made stale no longer matches those lists.
+    private var places: [UInt32: (parent: UInt32?, index: Int)] = [:]
+    /// `ids` in tree order, each placed by its indexes from a root down, so a few nodes are
+    /// ordered without a walk of the tree. A node no root reaches goes last, by id.
+    func inTreeOrder(_ ids: [UInt32]) -> [UInt32] {
+        guard ids.count > 1 else { return ids }
+        func path(_ id: UInt32) -> [Int]? {
+            var path: [Int] = [], at = id
+            while let place = places[at], path.count <= placed {
+                let siblings = place.parent.map { children[$0] ?? [] } ?? roots
+                guard place.index < siblings.count, siblings[place.index] == at else { return nil }
+                path.append(place.index)
+                guard let parent = place.parent else { return path.reversed() }
+                at = parent
+            }
+            return nil
+        }
+        return ids.map { (id: $0, path: path($0)) }.sorted { a, b in
+            switch (a.path, b.path) {
+            case let (x?, y?): return x.lexicographicallyPrecedes(y)
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.id < b.id
+            }
+        }.map(\.id)
+    }
+    #endif
     mutating func unplace(_ id: UInt32) {
         if let gone = children.removeValue(forKey: id) { placed -= gone.count }
+        #if os(macOS)
+        places[id] = nil
+        #endif
     }
     func childIDs(of id: UInt32) -> [UInt32] { children[id] ?? [] }
     /// Visits the nodes under the roots in tree order (preorder) until `done` answers true.
