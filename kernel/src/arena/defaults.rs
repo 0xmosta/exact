@@ -601,7 +601,9 @@ impl NodeArena {
         if matches!(ty, NodeType::Control | NodeType::TextInput) {
             return false;
         }
-        if self.bar_text.start.is_some() && self.hosted_readout(child) {
+        if self.bar_text.start.is_some()
+            && (self.hosted_readout(child) || self.bar_overrides_implied_color(child))
+        {
             return false;
         }
         if parent.is_alert_parent || parent.is_mac_menu_parent || parent.is_tablist {
@@ -819,6 +821,14 @@ impl NodeArena {
         out
     }
 
+    #[inline]
+    fn own_row_ignored(&self, slot: u32, id: StyleId) -> bool {
+        let own = &self.styles[slot as usize];
+        !own.written.has(id)
+            && ((id == StyleId::FontSize && self.control_size_overrides_implied_font(slot))
+                || (id == StyleId::TextColor && self.bar_overrides_implied_color(slot)))
+    }
+
     /// The slot whose own row supplies `id` for `slot`: the slot itself when
     /// it sets the row; for a row the schema marks inherited, the nearest
     /// logical ancestor that does; `None` when the initial value applies
@@ -827,11 +837,7 @@ impl NodeArena {
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
-            if own.mask.has(id)
-                && !(id == StyleId::FontSize
-                    && !own.written.has(StyleId::FontSize)
-                    && self.control_size_overrides_implied_font(s))
-            {
+            if own.mask.has(id) && !self.own_row_ignored(s, id) {
                 return Some(s);
             }
             if self
@@ -922,11 +928,7 @@ impl NodeArena {
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
-            if own.mask.has(id)
-                && !(id == StyleId::FontSize
-                    && !own.written.has(StyleId::FontSize)
-                    && self.control_size_overrides_implied_font(s))
-            {
+            if own.mask.has(id) && !self.own_row_ignored(s, id) {
                 return own;
             }
             if check_starts && !own.written.has(id) {
@@ -992,11 +994,7 @@ impl NodeArena {
         let mut cur = Some(slot);
         while let Some(s) = cur {
             let own = &self.styles[s as usize];
-            if own.mask.has(id)
-                && !(id == StyleId::FontSize
-                    && !own.written.has(StyleId::FontSize)
-                    && self.control_size_overrides_implied_font(s))
-            {
+            if own.mask.has(id) && !self.own_row_ignored(s, id) {
                 return None;
             }
             if self
@@ -1062,16 +1060,24 @@ impl NodeArena {
         rows: StyleMask,
         mut copy: impl FnMut(&'a StyleProps, StyleMask, CascadeSource),
     ) {
-        let own = &self.styles[slot as usize];
-        let own_mask = if rows.has(StyleId::FontSize)
-            && own.mask.has(StyleId::FontSize)
-            && !own.written.has(StyleId::FontSize)
-            && self.control_size_overrides_implied_font(slot)
-        {
-            own.mask.minus(StyleMask::of(StyleId::FontSize))
-        } else {
-            own.mask
+        let effective_mask = |s: u32, style: &StyleProps, want: StyleMask| {
+            let mut mask = style.mask;
+            if want.has(StyleId::FontSize)
+                && mask.has(StyleId::FontSize)
+                && self.own_row_ignored(s, StyleId::FontSize)
+            {
+                mask = mask.minus(StyleMask::of(StyleId::FontSize));
+            }
+            if want.has(StyleId::TextColor)
+                && mask.has(StyleId::TextColor)
+                && self.own_row_ignored(s, StyleId::TextColor)
+            {
+                mask = mask.minus(StyleMask::of(StyleId::TextColor));
+            }
+            mask
         };
+        let own = &self.styles[slot as usize];
+        let own_mask = effective_mask(slot, own, rows);
         let mut pending = rows.intersect(StyleMask::INHERITED).minus(own_mask);
         if pending.is_empty() {
             return;
@@ -1109,15 +1115,7 @@ impl NodeArena {
                     }
                 }
             }
-            let mask = if pending.has(StyleId::FontSize)
-                && ancestor.mask.has(StyleId::FontSize)
-                && !ancestor.written.has(StyleId::FontSize)
-                && self.control_size_overrides_implied_font(p)
-            {
-                ancestor.mask.minus(StyleMask::of(StyleId::FontSize))
-            } else {
-                ancestor.mask
-            };
+            let mask = effective_mask(p, ancestor, pending);
             let found = pending.intersect(mask);
             if !found.is_empty() {
                 copy(ancestor, found, CascadeSource::Row(p));

@@ -1090,12 +1090,18 @@ impl<D: DataSource> Runner<D> {
     /// A call from data code (LLP 1133.002 D14): a native request whose body
     /// names a module's source or send, `{"extension": …, "source": …,
     /// "args": {…}}`, admitted here as a Contract read or send is, before any
-    /// module. `None` for any other body.
+    /// module. Any body carrying an `extension` key that is not a declared call
+    /// is refused here rather than forwarded to the host. `None` for any other body.
     fn module_call_linked(&mut self, native: &crate::Request) -> Option<Dispatch> {
         let body = &native.body;
         let v: Json = serde_json::from_slice(body).ok()?;
-        let extension = v.get("extension")?.as_str()?;
-        let (declared, send) = super::module_seam::declared_call(&v)?;
+        let raw_extension = v.get("extension")?;
+        let (Some(extension), Some((declared, send))) = (
+            raw_extension.as_str().filter(|s| !s.is_empty()),
+            super::module_seam::declared_call(&v),
+        ) else {
+            return Some(super::module_seam::unsupported_call());
+        };
         let owner = v["owner"]
             .as_str()
             .map(|s| format!("#{s}"))

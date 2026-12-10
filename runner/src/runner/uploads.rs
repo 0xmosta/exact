@@ -281,11 +281,16 @@ impl<D: DataSource> Runner<D> {
             self.uploads.unmark(ticket);
             for i in 0..self.resources.len() {
                 let name = self.plan.str(self.resource_row(i).name);
-                let shows = (self.resources[i].failed_args.as_ref()).is_some_and(|failed| {
-                    let identity = self.upload_identity(i, failed);
-                    left.iter()
-                        .any(|(r, args)| r == name && args[..] == *identity)
-                });
+                let cut_off = self.resources[i]
+                    .failed_why
+                    .as_ref()
+                    .is_some_and(|w| w.reason() == "interrupted");
+                let shows = cut_off
+                    && (self.resources[i].failed_args.as_ref()).is_some_and(|failed| {
+                        let identity = self.upload_identity(i, failed);
+                        left.iter()
+                            .any(|(r, args)| r == name && args[..] == *identity)
+                    });
                 if shows {
                     self.force_refresh(i);
                 }

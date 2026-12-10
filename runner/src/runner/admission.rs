@@ -86,7 +86,29 @@ impl<D: DataSource> Runner<D> {
     /// Marks each resource in `owed` failed, with the refusal as the
     /// reason: it keeps what it shows and is not asked again until `refresh`.
     pub(super) fn give_up(&mut self, owed: &[usize], why: &RunnerError) {
+        let mut expanded = Vec::with_capacity(owed.len());
         for &i in owed {
+            if self.is_family(i) {
+                self.refresh_next.retain(|r| *r != i);
+                self.forget_untraced(i);
+                let before = expanded.len();
+                for m in self.plan.resources.len()..self.resources.len() {
+                    if self
+                        .member(m)
+                        .is_some_and(|row| !row.gone && row.family == i)
+                        && !expanded.contains(&m)
+                    {
+                        expanded.push(m);
+                    }
+                }
+                if expanded.len() == before && !expanded.contains(&i) {
+                    expanded.push(i);
+                }
+            } else if !expanded.contains(&i) {
+                expanded.push(i);
+            }
+        }
+        for i in expanded {
             self.mark_member_dirty(i);
             self.inspect_request(i);
             self.resources[i].failed_args = self
@@ -380,7 +402,22 @@ impl<D: DataSource> Runner<D> {
         why: Failure,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let cause = self.ticket_cause(ticket);
-        self.as_cause(cause, |r| r.release_failed(ticket, target, why))
+        self.as_cause(cause, |r| {
+            r.release_failed_inner(ticket, target, why, false)
+        })
+    }
+
+    /// [`Self::release_failed_as_asked`] for a ticket whose data module
+    /// retired before its reply: an upload whose start was not yet heard
+    /// waits for the host's word (`uploads_started`) rather than unmarking.
+    pub(super) fn release_failed_retired(
+        &mut self,
+        ticket: u64,
+        target: Target,
+        why: Failure,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let cause = self.ticket_cause(ticket);
+        self.as_cause(cause, |r| r.release_failed_inner(ticket, target, why, true))
     }
 
     /// A reply the source failed to take (it threw, ran over its budget, or
@@ -396,6 +433,16 @@ impl<D: DataSource> Runner<D> {
         ticket: u64,
         target: Target,
         why: Failure,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        self.release_failed_inner(ticket, target, why, false)
+    }
+
+    fn release_failed_inner(
+        &mut self,
+        ticket: u64,
+        target: Target,
+        why: Failure,
+        retired: bool,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let ended = self.pending.remove_ticket(ticket);
         if let Target::Resource(i) = target {
@@ -420,7 +467,15 @@ impl<D: DataSource> Runner<D> {
                     self.resources[i].replay_unsafe |= p.replay_unsafe;
                 }
                 let args = if p.sent { &p.args } else { p.source_args() };
-                (Some(args.to_vec()), p.ask_again, p.write, p.upload, p.sent)
+                let ask_host = retired && p.upload && !p.sent && !p.refused && p.refusal.is_none();
+                (
+                    Some(args.to_vec()),
+                    p.ask_again,
+                    p.write,
+                    p.upload,
+                    p.sent,
+                    ask_host,
+                )
             }
             None => Default::default(),
         };
@@ -433,10 +488,11 @@ impl<D: DataSource> Runner<D> {
         ticket: u64,
         target: Target,
         why: Failure,
-        (failed_args, ask_again, write, upload, sent): (
+        (failed_args, ask_again, write, upload, sent, ask_host): (
             Option<Vec<Value>>,
             super::resources::AskAgain,
             Option<u64>,
+            bool,
             bool,
             bool,
         ),
@@ -455,7 +511,11 @@ impl<D: DataSource> Runner<D> {
                 // An upload's failure is never asked again at its arguments,
                 // unless it never reached the network (D10).
                 if upload {
-                    self.upload_over(ticket, sent, super::UploadEnd::Failed(why.clone()));
+                    if ask_host {
+                        self.upload_let_go(ticket);
+                    } else {
+                        self.upload_over(ticket, sent, super::UploadEnd::Failed(why.clone()));
+                    }
                 }
                 self.resources[i].failed_args = failed_args;
                 self.resources[i].failed_why = Some(why);

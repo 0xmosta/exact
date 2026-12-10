@@ -116,9 +116,30 @@ impl<D: DataSource> Runner<D> {
     /// its instances' requests need.
     pub(super) fn boot_owned(&mut self, receipt: &mut CommitReceipt) -> Result<(), RunnerError> {
         self.owned_launch = true;
-        let owners = self.tree.as_ref().expect("booted").owners();
-        let asked = self.reconcile_owned(&owners);
+        let result = (|| {
+            let owners = self.tree.as_ref().expect("booted").owners();
+            let asked = self.reconcile_owned(&owners)?;
+            if !asked {
+                self.reconcile_tasks(&owners)?;
+                return Ok(());
+            }
+            drop(owners);
+            // Keep `owned_launch` and checkpoint `page_answers` alive across
+            // the boot's chained owned renders so a gated resource whose
+            // prerequisite settles on render 1 can adopt its checkpoint answer
+            // once its gate opens on render 2.
+            let next = self.render_owned(true, |tree, u| tree.update(u))?;
+            *receipt = merged(std::mem::take(receipt), next);
+            Ok(())
+        })();
         self.owned_launch = false;
+        for r in 0..self.resources.len() {
+            if self.resources[r].owned.as_ref().is_some_and(|o| o.launch) {
+                if let Some(o) = self.resources[r].owned.as_mut() {
+                    o.launch = false;
+                }
+            }
+        }
         // The first frame's launch asks are made: their marks go, as the
         // boot's own do (`boot_inner`), so a later forced ask is a refresh.
         self.launch.clear();
@@ -129,14 +150,7 @@ impl<D: DataSource> Runner<D> {
                 self.resources[i].page_answers = None;
             }
         }
-        if !asked? {
-            self.reconcile_tasks(&owners)?;
-            return Ok(());
-        }
-        drop(owners);
-        let next = self.render_owned(true, |tree, u| tree.update(u))?;
-        *receipt = merged(std::mem::take(receipt), next);
-        Ok(())
+        result
     }
 
     /// After a render: each live instance's requests' gates and arguments,
@@ -171,7 +185,15 @@ impl<D: DataSource> Runner<D> {
                         !o.gone && std::ptr::eq(o.storage.as_ptr(), Rc::as_ptr(&owner.storage))
                     })
                 });
-                let page_path = mine.is_none().then_some(owner.path.as_str());
+                let waiting_launch_page = self.owned_launch
+                    && mine.is_some_and(|r| {
+                        self.resources[r]
+                            .state
+                            .as_ref()
+                            .is_none_or(|s| s.placeholder && s.asleep)
+                    });
+                let page_path =
+                    (mine.is_none() || waiting_launch_page).then_some(owner.path.as_str());
                 let want = self.owned_want(site, &owner.frames, page_path)?;
                 let r = match mine {
                     Some(r) => {
@@ -231,7 +253,12 @@ impl<D: DataSource> Runner<D> {
         if changed {
             self.settle(false)?;
             for r in 0..self.resources.len() {
-                if self.resources[r].owned.as_ref().is_some_and(|o| o.launch) {
+                let still_waiting = self.owned_launch
+                    && self.resources[r]
+                        .state
+                        .as_ref()
+                        .is_none_or(|s| s.placeholder && s.asleep);
+                if !still_waiting && self.resources[r].owned.as_ref().is_some_and(|o| o.launch) {
                     if let Some(o) = self.resources[r].owned.as_mut() {
                         o.launch = false;
                     }
@@ -347,6 +374,51 @@ impl<D: DataSource> Runner<D> {
             self.mark_member_dirty(r);
         }
         self.sync_pending_flags();
+    }
+
+    /// Seed `work.states[slot]` from `page_answers` or a held geometry state
+    /// when a member or launch owned row first enters open settlement (including
+    /// a launch owned row waking from its initial placeholder sleep).
+    pub(super) fn seed_work_state(
+        &mut self,
+        i: usize,
+        slot: usize,
+        launch: bool,
+        args: &[Value],
+        force: &mut Vec<usize>,
+        work: &mut super::settlement::Work,
+    ) {
+        let adopt_launch_placeholder = launch
+            && work.states[slot]
+                .as_ref()
+                .is_some_and(|s| s.placeholder && s.asleep);
+        if work.states[slot].is_some() && !adopt_launch_placeholder {
+            return;
+        }
+        let seeded = if adopt_launch_placeholder {
+            let mut seeded_force = Vec::new();
+            let state = self.seed_member(i, args, Some(&mut seeded_force));
+            if state.is_some() {
+                force.retain(|f| *f != i);
+                for f in seeded_force {
+                    if !force.contains(&f) {
+                        force.push(f);
+                    }
+                }
+            }
+            state
+        } else {
+            self.seed_member(i, args, Some(force))
+        };
+        if let Some(state) = seeded {
+            work.states[slot] = Some(state);
+        } else if work.states[slot].is_none() {
+            work.states[slot] = self.held_state(i);
+        }
+        if self.resources[i].awaiting {
+            work.awaiting[slot] = true;
+            work.pending_res[slot] = true;
+        }
     }
 
     /// Copy what each live instance request's row shows into its instance's

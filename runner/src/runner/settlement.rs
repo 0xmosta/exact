@@ -1,5 +1,7 @@
 //! Resource and derive settlement, split from the runner's commit shell.
 
+#[path = "settlement_effects.rs"]
+mod effects;
 #[path = "settlement_work.rs"]
 mod work;
 pub(super) use work::{
@@ -105,6 +107,7 @@ impl<D: DataSource> Runner<D> {
         // A later store pass must keep the first ask's refresh policy and overrun streak.
         let mut refreshing = force.clone();
         let mut retired = super::writes::Retired::new();
+        let mut pass_effects = effects::PassEffects::default();
         let mut passes = 0;
         let mut keep_order = 0usize;
         let mut limit = None;
@@ -433,16 +436,13 @@ impl<D: DataSource> Runner<D> {
                         work.sort_runtime_order();
                         // Refresh each element once; marked in-flight members keep an equal
                         // request's ticket and bypass cache only when the request changes.
-                        if force.contains(&i) {
-                            for &m in &order {
-                                if !refreshing.contains(&m) {
-                                    refreshing.push(m);
-                                    if waiting.binary_search(&m).is_err() {
-                                        force.push(m);
-                                    }
-                                }
-                            }
-                        }
+                        self.propagate_family_refresh(
+                            i,
+                            &order,
+                            waiting,
+                            &mut force,
+                            &mut refreshing,
+                        );
                         leaving.extend(gone);
                         lists.insert(
                             i,
@@ -541,24 +541,12 @@ impl<D: DataSource> Runner<D> {
                         self.replace_effect(&mut work.effects[slot], idle);
                         work.pending_res[slot] = upload;
                         work.awaiting[slot] = false;
-                        if let Some(waiting) = &mut self.resources[i].waiting {
-                            waiting.slept = true;
-                        }
-                        // A new instance sleeps on the page's answer at the
-                        // arguments it wants, while the boot holds the page's
-                        // answers, as a declared resource does (LLP
-                        // 1035.005.004 D8). Its ask is dropped: a closed gate
-                        // asks nothing. One a host's held geometry brings back
-                        // sleeps on its held state.
-                        let paged = (want.as_ref())
-                            .filter(|_| work.states[slot].is_none())
-                            .and_then(|w| self.seed_member(i, &w.args, None));
-                        self.clear_failed(i);
-                        self.forget_deferred(i);
-                        let kept = work.states[slot]
-                            .take()
-                            .or(paged)
-                            .or_else(|| self.held_state(i));
+                        let kept = pass_effects.closed_state(
+                            self,
+                            i,
+                            &mut work.states[slot],
+                            want.as_ref().map(|w| w.args.as_slice()),
+                        );
                         let state = match kept {
                             Some(mut s) => {
                                 if let Some(v) = updated_placeholder.filter(|_| s.placeholder) {
@@ -702,19 +690,9 @@ impl<D: DataSource> Runner<D> {
                         args = want.args;
                     }
                     work.resource_args[slot] = args.clone();
-                    // @ref LLP 1048.000 D6 — give an element that a boot from
-                    // a page makes the page's answer at its arguments, and
-                    // what it read, to which its arguments' provenance below
-                    // adds, as to a declared resource's; and one a host's held
-                    // geometry brings back its held state (`measured.rs`).
-                    if work.states[slot].is_none() {
-                        let seeded = self.seed_member(i, &args, Some(&mut force));
-                        work.states[slot] = seeded.or_else(|| self.held_state(i));
-                        if self.resources[i].awaiting {
-                            work.awaiting[slot] = true;
-                            work.pending_res[slot] = true;
-                        }
-                    }
+                    // @ref LLP 1048.000 D6 — give a member or launch owned row
+                    // its page's answer at its arguments, or a held geometry state.
+                    self.seed_work_state(i, slot, launch, &args, &mut force, work);
                     // Store provenance follows the values used to form a
                     // resource query, including through derives. Such a
                     // resource is device data just like a direct reader.
@@ -767,6 +745,7 @@ impl<D: DataSource> Runner<D> {
                     // @ref LLP 1027.005 D3/D4 — only a persisted boot seed, or an entry waiting
                     // for its identity, ignores context, and only for known, equal identifying
                     // arguments (`kept_wait`). A refused commit restores `states` and the row.
+                    pass_effects.note_open(self, i);
                     let (kept_seed, hold, kept_slept) = if i < declared {
                         let kept = self.admit_kept(
                             i,
@@ -1008,12 +987,14 @@ impl<D: DataSource> Runner<D> {
                             // Asked again in a later pass: an earlier
                             // `Later` answer was never handed out.
                             self.replace_effect(&mut work.effects[slot], RequestEffect::None);
+                            pass_effects.clear_row(i);
                             work.pending_res[slot] = self.resources[i].pending;
                             self.store.take_topics();
                             self.store.take_secret_reads();
                             self.resources[i].ask_fact_reader = false;
                             let reconciling = self.reconciling.contains(&i);
                             self.reconciling.retain(|r| *r != i);
+                            pass_effects.note_inspection(self, i);
                             self.inspect_request(i);
                             // An upload's arguments answer as it ended (D10).
                             let ledger = self.ledger_answer(i, mark.as_ref());
@@ -1063,6 +1044,7 @@ impl<D: DataSource> Runner<D> {
                                         crate::failure::Failure::of(&e),
                                         held_at.filter(|_| valid_args),
                                         &mut keep_order,
+                                        &mut pass_effects,
                                     )?;
                                     force.retain(|forced| *forced != i);
                                     work.effects[slot] = eff;
@@ -1195,6 +1177,7 @@ impl<D: DataSource> Runner<D> {
                                             failure,
                                             held_at,
                                             &mut keep_order,
+                                            &mut pass_effects,
                                         )?;
                                     kept
                                 }
@@ -1245,6 +1228,7 @@ impl<D: DataSource> Runner<D> {
                                                 why,
                                                 held_at,
                                                 &mut keep_order,
+                                                &mut pass_effects,
                                             )?;
                                     }
                                     kept
@@ -1289,7 +1273,7 @@ impl<D: DataSource> Runner<D> {
                                         self.resources[i].ask_fact_reader;
                                     self.resources[i].replay_unsafe = false;
                                     self.note_answered(i);
-                                    self.keep_answer(i, &args, &v);
+                                    pass_effects.keep_answer(i, args.clone(), v.clone());
                                     if !from_ledger {
                                         origin = self.writes.tick();
                                     }
@@ -1427,6 +1411,7 @@ impl<D: DataSource> Runner<D> {
                         asleep: false,
                         slept,
                     });
+                    pass_effects.note_inspection(self, i);
                     self.inspected_success(i, generation);
                     work.settled_res[slot] = true;
                     work.current_res[slot] =
@@ -1471,6 +1456,8 @@ impl<D: DataSource> Runner<D> {
             // A list's refresh went to its members, and a member that leaves is owed
             // none; what a pass asked of it is never handed out.
             force.retain(|i| !lists.contains_key(i) && !leaving.contains(i));
+            self.reconciling
+                .retain(|i| !lists.contains_key(i) && !leaving.contains(i));
             for &m in &leaving {
                 if let Some(slot) = work.slot(m) {
                     self.replace_effect(&mut work.effects[slot], RequestEffect::None);
@@ -1488,6 +1475,7 @@ impl<D: DataSource> Runner<D> {
                 &retired,
                 force,
                 mutations_unsynced,
+                pass_effects,
             );
             return Ok(());
         }

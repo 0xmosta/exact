@@ -319,6 +319,13 @@ impl<D: DataSource> Runner<D> {
             match (state, waits) {
                 ("granted" | "unknown" | "denied", Waits::Permission) if admits || !fails => {
                     self.retire_hold(hold);
+                    // A data-code call let go while waiting on this permission
+                    // releases here rather than claiming a value ticket or
+                    // replacing a live arrival write.
+                    if self.data_call_let_go(token) && !sub["ceremony"].is_object() {
+                        self.release_let_go(token, &row);
+                        continue;
+                    }
                     // A call that needs another permission too asks it next
                     // (`getUserMedia(audio=true, video=true)`, LLP 1133.009 D3).
                     if admits && self.ask_next(&row, send, token, name, &args) {

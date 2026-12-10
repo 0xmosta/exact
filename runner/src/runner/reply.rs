@@ -161,6 +161,15 @@ impl<D: DataSource> Runner<D> {
             return Ok(None);
         }
         if let Some(message) = self.failed_tickets.remove(&ticket) {
+            // An upload's start (or message) arriving before the retired
+            // executor's failure confirms the upload reached the network (LLP 1016.000 D10).
+            if let Some(p) = self.pending.get_mut(ticket).filter(|p| p.upload) {
+                if matches!(&outcome, Outcome::Message(m) if m.upload_started())
+                    || (p.stream.is_some() && !outcome.messages().is_empty())
+                {
+                    p.sent = true;
+                }
+            }
             let result = self.executor_failed(ticket, message);
             self.data.dropped_reply(&mut self.store, &outcome);
             return result;

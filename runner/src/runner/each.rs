@@ -605,6 +605,7 @@ impl<D: DataSource> Runner<D> {
             || crate::native_geometry::is_geometry(self.plan.str(row.source))
             || !self.source_ready(self.plan.str(row.source))
             || force.contains(&i)
+            || self.reconciling.contains(&i)
             || refreshing.contains(&i)
             || ordinary == Some(i)
             || (self.store.revision() != base.store_revision && prev.has_wildcard_store_reader())

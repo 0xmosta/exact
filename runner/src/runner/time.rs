@@ -857,6 +857,9 @@ impl<D: DataSource> Runner<D> {
         }
         let (events, error) = self.deliver_module_events();
         receipts.extend(events);
+        if error.is_some() && !self.poisoned {
+            self.announced.put_back(Vec::new());
+        }
         (receipts, error)
     }
 

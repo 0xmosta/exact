@@ -255,10 +255,11 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
   // after a commit, a held one answers its `stopped` (else its `cancel`) and a forwarded one is cancelled at its
   // implementation, as a Contract send's is.
   const dataCalls = new Set();
+  const letGo = h => release(h, h.row.sub.stopped ?? h.row.sub.cancel ?? { error: "AbortError" });
   After.push(() => {
     for (const h of held.filter(h => h.waits === "value" && h.send && !h.kept())) {
       say(`device ${capability(h)} ${h.ticket} retired: its call was let go`);
-      release(h, h.row.sub.stopped ?? h.row.sub.cancel ?? { error: "AbortError" });
+      letGo(h);
     }
     for (const c of [...dataCalls]) if (!c.kept()) { dataCalls.delete(c); say(`cancel ${c.key} request ${c.request}: its call was let go`); c.impl.cancel(c.request); }
   });
@@ -1080,7 +1081,8 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       if (h.permission !== name) continue;
       const p = permissionNamed(h.row, h.permission), fails = denialFails(p, h.args) && !(h.send && h.row.sub.deniedAnswers);
       if (state === "denied" && fails) { release(h, { error: p.denied }); continue; }
-      if ((state !== "granted" && !(state === "denied" && !fails)) || h.waits !== "permission") continue;
+      if ((state !== "granted" && state !== "denied") || h.waits !== "permission") continue;
+      if (h.send && !h.kept() && !h.row.sub.ceremony) { say(`${h.row.key}: its call was let go`); letGo(h); continue; }
       // A call that needs another permission too asks it next (`getUserMedia(audio=true, video=true)`).
       const next = permissionOf(h.row, h.args);
       if (next && next.name !== name) {

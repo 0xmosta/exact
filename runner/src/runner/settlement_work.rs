@@ -1190,6 +1190,7 @@ impl<D: DataSource> Runner<D> {
         retired: &super::super::writes::Retired,
         force: Vec<usize>,
         mutations_unsynced: bool,
+        pass_effects: super::effects::PassEffects,
     ) {
         let declared = self.plan.resources.len();
         let n = self.resources.len();
@@ -1417,6 +1418,7 @@ impl<D: DataSource> Runner<D> {
         // that can ask it (LLP 1054.000.000 D2).
         self.refresh_next = force;
         debug_assert!(self.reconciling.is_empty(), "{:?}", self.reconciling);
+        pass_effects.publish(self);
         self.clear_dirty_members();
     }
 
@@ -1449,6 +1451,7 @@ impl<D: DataSource> Runner<D> {
         failure: crate::failure::Failure,
         hold: Option<u64>,
         keep_order: &mut usize,
+        pass_effects: &mut super::effects::PassEffects,
     ) -> Result<(RequestEffect, bool), RunnerError> {
         if let Some(before) = hold {
             self.source_fault_ask = None;
@@ -1456,7 +1459,9 @@ impl<D: DataSource> Runner<D> {
             let kept = Kept::Failure(failure, self.faults.source_failures(source) > before);
             return Ok((self.keep_now(i, args, kept, keep_order)?, true));
         }
-        self.record_failure(i, args.to_vec(), failure);
+        pass_effects.record_failure(i, failure.message.clone(), failure.is_overrun());
+        self.resources[i].failed_args = Some(args.to_vec());
+        self.resources[i].failed_why = Some(failure);
         Ok((RequestEffect::Answered, false))
     }
 

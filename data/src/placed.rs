@@ -222,6 +222,7 @@ enum Stage {
     Yielded {
         outer: Option<u64>,
         child: Option<u64>,
+        stream: bool,
     },
 }
 
@@ -1465,3 +1466,7 @@ mod tests;
 #[cfg(test)]
 #[path = "placed/facts_tests.rs"]
 mod facts_tests;
+
+#[cfg(test)]
+#[path = "placed/upload_tests.rs"]
+mod upload_tests;

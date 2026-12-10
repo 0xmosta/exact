@@ -1090,3 +1090,42 @@ test('context.asset answers a file the generation has under assets/, by LLP 1067
     });
   } finally { await browser?.close(); server.stop(true); }
 });
+
+test('let-go data-code arrival write waiting on permission releases without replacing a live write', async () => {
+  const server = moduleServer();
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const out = await page.evaluate(async () => {
+      const rt = await import('/host/web-js/rt.js');
+      const { modules } = await import('/host/web-js/modules.js');
+      rt.clock.agent = true;
+      const arrival = { field: 'field', from: 'tags', status: 'nfcStatus', scan: 'scan', write: 'write', lock: 'makeReadOnly', reading: 'reading', readingerror: 'readingerror' };
+      const sub = { permission: { name: 'nfc', status: 'nfcStatus', field: 'state', denied: 'NotAllowedError' }, arrival };
+      modules({ lockTag: ['nfc.makeReadOnly', true, sub, 's', 'always'], writeTag: ['nfc.write', true, sub, 's', 'always'] }, {}, {});
+      let droppedKept = true, liveResolved = null;
+      const livePromise = exact.extensions.call(
+        { extension: 'nfc', send: 'makeReadOnly', origin: 'app', args: {} },
+        () => true,
+      );
+      livePromise.then(v => { liveResolved = v; });
+      const droppedPromise = exact.extensions.call(
+        { extension: 'nfc', send: 'write', origin: 'app', args: { message: { records: [{ recordType: 'text', data: 'old' }] } } },
+        () => droppedKept,
+      );
+      const permTicket = exact.extensions.holds()[0].ticket;
+      droppedKept = false;
+      const ans = exact.extensions.answer({ op: 'tap', ticket: permTicket, choice: 'allow' });
+      const dropped = await droppedPromise;
+      await Promise.resolve();
+      const heldAfter = exact.extensions.holds().map(h => ({ name: h.name, request: h.device.args.request }));
+      return { ans, dropped, liveResolved, heldAfter };
+    });
+    expect(out.ans.error).toBeUndefined();
+    expect(out.dropped).toEqual({ error: 'AbortError' });
+    expect(out.liveResolved).toBeNull();
+    expect(out.heldAfter).toEqual([{ name: 'nfc.makeReadOnly', request: 'makeReadOnly' }]);
+  } finally { await browser?.close(); server.stop(true); }
+});

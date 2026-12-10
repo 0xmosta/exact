@@ -826,16 +826,6 @@ impl<D: DataSource> Runner<D> {
         self.resources[i].source_fault_failure = false;
     }
 
-    pub(super) fn record_failure(&mut self, i: usize, args: Vec<Value>, failure: Failure) {
-        self.count_failure(i);
-        self.source_alert(
-            super::lines::failed_now(self.plan.str(self.resource_row(i).name), &failure.message),
-            failure.is_overrun(),
-        );
-        self.resources[i].failed_args = Some(args);
-        self.resources[i].failed_why = Some(failure);
-    }
-
     pub(super) fn clear_resource_readers(&mut self, i: usize) {
         let r = &self.resources[i];
         if r.store_reader

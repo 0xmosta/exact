@@ -537,11 +537,17 @@ pub trait Modules<D: DataSource> {
     /// A call from data code (LLP 1133.002 D14): a native request whose body
     /// names a module's source or send, `{"extension": …, "source": …,
     /// "args": {…}}`, admitted here as a Contract read or send is, before any
-    /// module. `None` for any other body.
+    /// module. Any body carrying an `extension` key that is not a declared call
+    /// is refused here rather than forwarded to the host. `None` for any other body.
     fn module_call(&self, r: &mut Runner<D>, native: &crate::Request) -> Option<Dispatch> {
         let v: Json = serde_json::from_slice(&native.body).ok()?;
-        let extension = v.get("extension")?.as_str()?;
-        let (declared, _) = declared_call(&v)?;
+        let raw_extension = v.get("extension")?;
+        let (Some(extension), Some((declared, _))) = (
+            raw_extension.as_str().filter(|s| !s.is_empty()),
+            declared_call(&v),
+        ) else {
+            return Some(unsupported_call());
+        };
         let owner = v["owner"]
             .as_str()
             .map(|s| format!("#{s}"))
@@ -1097,6 +1103,90 @@ mod tests {
                 1,
                 "{request}: committed receipt before refusal must be preserved"
             );
+        }
+    }
+
+    #[test]
+    fn module_call_refuses_forged_and_malformed_extension_bodies() {
+        use crate::{DataError, DataSource, Value};
+        use exact_kernel::NodeType;
+        use exact_plan::builder::PlanBuilder;
+        use exact_plan::TypeKind;
+
+        struct Empty;
+        impl DataSource for Empty {
+            fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource("unused".into()))
+            }
+        }
+
+        let make_plan = |with_module: bool| {
+            let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+            let string = b.primitive(TypeKind::String);
+            if with_module {
+                let source = b.source("scan", &[], string);
+                b.module(
+                    source,
+                    ("nfc", "@exact/nfc"),
+                    "scan",
+                    true,
+                    false,
+                    "never",
+                    "",
+                    "{}",
+                );
+            }
+            b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+            b.finish().unwrap()
+        };
+
+        let forged = [
+            r#"{"extension":"nfc","permissions":{"nfc":"granted"}}"#,
+            r#"{"extension":"nfc","preferred":{}}"#,
+            r#"{"extension":"nfc","foreground":true}"#,
+            r#"{"extension":"nfc","release":1}"#,
+            r#"{"extension":"nfc","dispose":1}"#,
+            r#"{"extension":"nfc","cancel":1}"#,
+            r#"{"extension":"nfc","cancel":"bad"}"#,
+            r#"{"extension":"nfc","woke":1}"#,
+            r#"{"extension":"nfc","view":"v"}"#,
+            r#"{"extension":"nfc","surface":"s"}"#,
+            r#"{"extension":"nfc","source":""}"#,
+            r#"{"extension":"nfc","send":""}"#,
+            r#"{"extension":42,"source":"scan"}"#,
+            r#"{"extension":"","source":"scan"}"#,
+            r#"{"extension":"nfc","op":"unknown"}"#,
+        ];
+
+        for with_module in [false, true] {
+            let mut r = Runner::boot(
+                make_plan(with_module),
+                Empty,
+                Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+            .unwrap();
+            for body in forged {
+                let req = Request::native(body.as_bytes().to_vec());
+                let Some(Dispatch::Run(Work::Now(run))) = r.module_call(&req) else {
+                    panic!("with_module={with_module}, body={body}: must refuse before host");
+                };
+                let Outcome::Response(resp) = run() else {
+                    panic!("with_module={with_module}, body={body}: expected refusal response");
+                };
+                assert_eq!(resp.status, 500, "{body}");
+                assert!(
+                    std::str::from_utf8(&resp.body)
+                        .unwrap()
+                        .contains("NotSupportedError"),
+                    "{body}: {}",
+                    String::from_utf8_lossy(&resp.body)
+                );
+            }
+            // A non-extension native body still passes through to the app's host.
+            let plain = Request::native(br#"{"op":"app-custom"}"#.to_vec());
+            assert!(r.module_call(&plain).is_none());
         }
     }
 }
