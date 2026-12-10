@@ -904,7 +904,7 @@ public final class ExactSession {
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()
         primePreferences()
-        primeTime()
+        primeTime(); shareHost.claimCold(self)
         let cp = text.checkpoint()
         if booted { text.clearAllEditorReveals() }
         runtime.setProfileResolver(app.resolver)

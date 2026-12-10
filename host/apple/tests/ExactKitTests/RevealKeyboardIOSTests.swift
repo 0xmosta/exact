@@ -669,6 +669,89 @@ final class RevealKeyboardIOSTests: XCTestCase {
         XCTAssertGreaterThan(scroll.contentOffset.x, 100, "off-port editing area still reveals horizontally")
     }
 
+    /// A target taller than the visible port converges to the `UIScrollView.scrollRectToVisible`
+    /// fixed point (far edge aligned to the port's far edge) without alternating between top and
+    /// bottom across repeated reveal passes over a grouped list or scroll view.
+    func testRevealOnTallTargetConvergesWithoutAlternating() throws {
+        // Measure UIKit's converged fixed point for a 300 pt rect in a 200 pt scroll view.
+        let oracle = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        oracle.contentSize = CGSize(width: 300, height: 1200)
+        oracle.contentOffset = .zero
+        let rect = CGRect(x: 0, y: 400, width: 300, height: 300)
+        oracle.scrollRectToVisible(rect, animated: false)
+        let firstOracleY = oracle.contentOffset.y
+        oracle.scrollRectToVisible(rect, animated: false)
+        XCTAssertEqual(oracle.contentOffset.y, firstOracleY, accuracy: 0.5, "UIKit's scrollRectToVisible fixed point")
+        XCTAssertEqual(firstOracleY, 500, accuracy: 0.5)
+
+        let session = ExactApp.shared.makeSession(label: "reveal-tall-target")
+        let p = session.presenter
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let window = UIWindow(frame: p.viewport.frame)
+        window.addSubview(p.viewport)
+        window.isHidden = false
+        defer { window.isHidden = true; session.destroy() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "input", "props": ["multiline": "true"]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
+            ["op": "content", "id": 2, "w": 300.0, "h": 1200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 300.0, "h": 1200.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 400.0, "w": 300.0, "h": 300.0],
+        ]))
+        let scroll = try XCTUnwrap(p.views[2]?.scroll)
+        let tall = try XCTUnwrap(p.views[4])
+
+        // Verify both plain `show` and writer-held `showWriterHeld` converge across 3 passes from every start.
+        for writerHeld in [false, true] {
+            scroll.writtenWhole = writerHeld
+            for startY in [CGFloat(0), 450, 500, 800] {
+                scroll.contentOffset = CGPoint(x: 0, y: startY)
+                p.reveal(tall)
+                let after1 = scroll.contentOffset.y
+                XCTAssertEqual(after1, firstOracleY, accuracy: 0.5, "writerHeld=\(writerHeld) start=\(startY) pass 1")
+                p.reveal(tall)
+                XCTAssertEqual(scroll.contentOffset.y, after1, accuracy: 0.5, "writerHeld=\(writerHeld) start=\(startY) pass 2 stays fixed")
+                p.reveal(tall)
+                XCTAssertEqual(scroll.contentOffset.y, after1, accuracy: 0.5, "writerHeld=\(writerHeld) start=\(startY) pass 3 stays fixed")
+            }
+        }
+        scroll.writtenWhole = false
+
+        // Grouped list (`GroupedScroller`): the 3-pass loop inside a single `reveal` must converge without alternating.
+        let layout = UICollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 300, height: 1200)
+        let grouped = TallRevealGroupedScroller(frame: CGRect(x: 0, y: 0, width: 300, height: 200), collectionViewLayout: layout)
+        grouped.contentSize = CGSize(width: 300, height: 1200)
+        window.addSubview(grouped)
+        defer { grouped.removeFromSuperview() }
+        let groupedField = NodeView(id: 99, kind: "input", presenter: p)
+        groupedField.frame = CGRect(x: 0, y: 400, width: 300, height: 300)
+        grouped.addSubview(groupedField)
+        for startY in [CGFloat(0), 450, 500, 800] {
+            grouped.contentOffset = CGPoint(x: 0, y: startY)
+            grouped.offsetWrites = []
+            p.reveal(groupedField)
+            XCTAssertEqual(grouped.contentOffset.y, firstOracleY, accuracy: 0.5, "grouped start=\(startY) settles on fixed point")
+            XCTAssertLessThanOrEqual(grouped.offsetWrites.count, 1, "grouped start=\(startY) converges without alternating: \(grouped.offsetWrites)")
+        }
+    }
+
+}
+
+private final class TallRevealGroupedScroller: UICollectionView, GroupedScroller {
+    var scrollingNode: NodeView? { nil }
+    var offsetWrites: [CGFloat] = []
+    override var contentOffset: CGPoint {
+        didSet { if abs(contentOffset.y - oldValue.y) > 0.5 { offsetWrites.append(contentOffset.y) } }
+    }
 }
 private final class KeyboardGuideSampler: NSObject {
     let inspect: () -> Void

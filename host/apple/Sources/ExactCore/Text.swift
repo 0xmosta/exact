@@ -989,7 +989,8 @@ package final class TextEngine {
     }
 
     package func layout(_ shape: TextShape, width: CGFloat, breaks: Paragraph? = nil, ranges: [CFRange]? = nil) -> Paragraph {
-        let spec = shape.spec, typesetter = shape.typesetter, insets = shape.lineInsets
+        let spec = shape.spec, typesetter = shape.typesetter
+        var insets = shape.lineInsets
         let length = shape.identity.utf16Count
         let strut = spec.strut ?? spec.runs.first
         func extents(_ run: Run) -> TextLineBox { TextLineBox(font(run) as CTFont, height: run.lineHeight, scale: lineScale, baselineOffset: run.baselineOffset, textKit: spec.textKitLines) }
@@ -1037,19 +1038,19 @@ package final class TextEngine {
             }
             plan.prepare(text, length: length, emergency: spec.emergencyBreaks, keepsZeroWidth: keepsZeroWidth, textKit: spec.textKitLines)
         }
-        func next(_ plan: inout LineBreakPlan, _ start: Int, _ room: Double) -> Int {
+        func next(_ plan: inout LineBreakPlan, _ start: Int, _ room: Double, _ active: LineInsets) -> Int {
             plan.next(typesetter, source: shape.attributed, text: text, start: start, room: room, offerWidth: width,
-                      breakWord: spec.overflowWrap != 0, length: length, insets: insets)
+                      breakWord: spec.overflowWrap != 0, length: length, insets: active)
         }
         // What a line's trailing spaces add to its width that the box's measure leaves out, in its `room`
         func removed(_ line: CTLine, _ room: CGFloat) -> CGFloat {
             TextEngine.uncountedTrailingWidth(line, whiteSpace: spec.whiteSpace, source: shape.attributed, room: room,
                                               keepsZeroWidth: keepsZeroWidth)
         }
-        func made(_ range: CFRange) -> CTLine {
-            let offset = spec.textKitLines ? Double(insets.at(range.location).width) : 0
+        func made(_ range: CFRange, _ active: LineInsets) -> CTLine {
+            let offset = spec.textKitLines ? Double(active.at(range.location).width) : 0
             let raw = offset != 0 ? CTTypesetterCreateLineWithOffset(typesetter, range, offset) : CTTypesetterCreateLine(typesetter, range)
-            return TextEngine.finishedLine(raw, source: shape.attributed, range: range, justify: nil, offset: offset)
+            return TextEngine.finishedLine(raw, source: shape.attributed, range: range, justify: nil, offset: offset, insets: active)
         }
         // CSS `text-wrap-style: balance` (TextBreaks.swift): the lines before the first forced break.
         let balanced = spec.balance && spec.lineClamp == 0 && !plan.boundaries.isEmpty && width > 0
@@ -1057,6 +1058,7 @@ package final class TextEngine {
                            line: made, removed: removed, next: next, typesetter: typesetter, source: shape.attributed) : nil
         while start < length {
             if spec.lineClamp > 0 && lines.count == spec.lineClamp { break }
+            let isBalancedLine = balanced.map { lines.count < $0.counts.count } ?? false
             var count: Int
             if let breaks, lines.count < breaks.lines.count {
                 count = CTLineGetStringRange(breaks.lines[lines.count]).length
@@ -1074,26 +1076,35 @@ package final class TextEngine {
             } else {
                 // CSS `text-indent` takes its room from the first line only,
                 // a list item's indent from each of its lines.
-                count = next(&plan, start, limit - Double(insets.at(start).width))
+                count = next(&plan, start, limit - Double(insets.at(start).width), insets)
             }
             if count <= 0 { count = length - start }
+            let indent = insets.at(start).width
+            let room = limit - Double(indent)
+            let forceMove = isBalancedLine && balanced.map { lines.count + 1 < $0.counts.count } == true
+            if spec.wraps {
+                insets.moveSpaceStartIfNeeded(typesetter: typesetter, start: start, end: start + count, length: length,
+                                              room: room, force: forceMove)
+            }
             let range = CFRangeMake(start, count)
             let oldLine = previous.flatMap { lines.count < $0.lines.count ? $0.lines[lines.count] : nil }
+            let sameMoved = previous.map { prev in
+                prev.insets.movedSpaceStarts.contains(start) == insets.movedSpaceStarts.contains(start)
+                    && prev.insets.movedSpaceStarts.contains(start + count) == insets.movedSpaceStarts.contains(start + count)
+            } ?? false
             var line: CTLine
             // Ordinary CTLines depend on this immutable shape and their exact
             // source range. Width-dependent ellipses never enter this path.
             // A justified one also depends on the width, so it is made again.
-            if spec.align != 3, let oldLine, CTLineGetStringRange(oldLine).location == start, CTLineGetStringRange(oldLine).length == count {
+            if spec.align != 3, sameMoved, let oldLine, CTLineGetStringRange(oldLine).location == start, CTLineGetStringRange(oldLine).length == count {
                 line = oldLine
             } else {
-                line = made(range)
+                line = made(range, insets)
             }
             var clamps = false
             // A word too long for its line keeps its width in layout, as CSS
             // measures it; only what is drawn ends in "…".
             var natural: CGFloat?
-            let indent = insets.at(start).width
-            let room = limit - Double(indent)
             if spec.lineClamp > 0 && lines.count + 1 == spec.lineClamp
                 && Self.clampsLast(line, start: start, count: count, length: length, width: room) {
                 if start + count == length { natural = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
@@ -1282,7 +1293,8 @@ package final class TextEngine {
             if piece.hyphenated { line = Self.inkedSoftHyphen(line, source: source, range: range) }
             let leaves = TextEngine.breakRoom(endingAt: NSMaxRange(piece.range), in: source) // the next piece's
             let cloned = cloneInsets.cloneStart(at: piece.range.location) + cloneInsets.cloneEnd(endingAt: NSMaxRange(piece.range), text: text, length: text.length)
-            widest = max(widest, CSSLineBox.layoutWidth(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - leaves + cloned) + indent + piece.indent + (edgeStarts[piece.range.location] ?? 0))
+            let startRoom = (edgeStarts[piece.range.location] ?? 0) + (cloneInsets.spaceEdgeStarts[piece.range.location]?.room ?? 0)
+            widest = max(widest, CSSLineBox.layoutWidth(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - leaves + cloned) + indent + piece.indent + startRoom)
             indent = 0
         }
         residency.putMinimum(identity, width: widest)

@@ -474,4 +474,38 @@ final class ShareAckTests: XCTestCase {
         let combining = "/share?\u{0301}&_exact_share=forged&keep=1#frag"
         XCTAssertEqual(ExactSession.stripShareIdParam(combining), "/share?\u{0301}&keep=1#frag")
     }
+
+    func testBootPlanClaimsColdShare() {
+        let previous = ShareLink.installed
+        let spy = ColdShareSpy()
+        ShareLink.installed = spy
+        defer { ShareLink.installed = previous }
+        let session = ExactApp.shared.makeSession(label: "boot-plan-cold-share")
+        defer { session.destroy() }
+        _ = session.boot(plan: Data(), size: CGSize(width: 320, height: 480))
+        XCTAssertEqual(spy.coldClaims, 1, "boot(plan:size:) must claim any cold share just as boot(size:) does")
+    }
+}
+
+private final class ColdShareSpy: ShareHosting {
+    var coldClaims = 0
+    func share(_ session: ExactSession, _ args: [Any], source: UInt32?) {}
+    func claimCold(_ session: ExactSession) { coldClaims += 1 }
+    func land(_ session: ExactSession) {}
+    func claimPending(_ session: ExactSession) {}
+    func acknowledgeShare(_ session: ExactSession, ticket: UInt64, id: String, issued: SessionLease) {}
+    func cancelShareAck(_ session: ExactSession, ticket: UInt64) {}
+    func reconcileAfterBoot(_ session: ExactSession) {}
+    func sessionDestroyed(_ session: ExactSession) {}
+    #if os(iOS)
+    func shareLink(_ url: URL, from view: UIView, at rect: CGRect, log: @escaping (String) -> Void) {}
+    #endif
+    #if EXACT_AGENT
+    func answered(_ session: ExactSession, _ reply: [String: Any]) {}
+    func receive(_ session: ExactSession, _ request: [String: Any]) -> [String: Any] { [:] }
+    #if os(iOS)
+    func agentBack(_ session: ExactSession) -> Bool { false }
+    func arriving(_ session: ExactSession) -> Bool { false }
+    #endif
+    #endif
 }

@@ -381,7 +381,7 @@ struct TextRasterJob {
             lines = ranges.map {
                 let inset = insets.at($0.location).width
                 return TextEngine.finishedLine(CTTypesetterCreateLine(typesetter, $0), source: source, range: $0,
-                                               justify: justifies ? Double(box.width - inset) : nil)
+                                               justify: justifies ? Double(box.width - inset) : nil, insets: insets)
             }
         }
         // First pixels reuse plain range lines; apply the clamp on both paths.

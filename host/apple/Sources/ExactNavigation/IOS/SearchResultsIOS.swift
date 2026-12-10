@@ -203,7 +203,10 @@ final class HeaderSearchResults: UIViewController {
         let presenter = host.presenter
         let inDetail = parent != nil && parent === host.split?.detail
         let scroll = inDetail ? root.flatMap { presenter.owners.edgeScrollers[$0.id]?.top }.flatMap { presenter.views[$0]?.scrollView } : nil
-        if contentScrollView(for: .top) !== scroll { setContentScrollView(scroll, for: .top) }
+        if contentScrollView(for: .top) !== scroll {
+            setContentScrollView(scroll, for: .top)
+            presenter.syncScrollsToTop()
+        }
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -246,6 +249,7 @@ final class HeaderSearchResults: UIViewController {
             owner.search?.returnAccessibilityFocus()
         }
         focusedBeforeChange = false
+        if wasVisible != visible { host.presenter.syncScrollsToTop() }
     }
 
     /// The results lie at their allocation: the kernel's content root clears their ordinary band, and D14's writer

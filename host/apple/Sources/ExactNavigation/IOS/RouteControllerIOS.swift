@@ -220,13 +220,16 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         while let parent = held.parent, parent !== nav { held = parent }
         return to === held && !held.isMovingToParent && !nav.viewControllers.contains(from)
     }
+    var hasAppeared = false
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appearing = false
+        hasAppeared = true
         #if os(iOS)
         if #unavailable(iOS 27.0) { finishInitialTitleLayout() }
         #endif
         appeared?()
+        host?.presenter.flushPendingFocus()
     }
     required init?(coder: NSCoder) { nil }
 
@@ -764,6 +767,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.viewDidDisappear(animated)
         // A transition that made it appear was cancelled
         appearing = false
+        hasAppeared = false
         #if os(iOS)
         // Off the screen, the route leaves its scene's background hold too
         backgroundedScene = nil

@@ -484,6 +484,25 @@ extension NavigationHost: NavigationHosting {
         return presenter.authored(node, inside: route.node)
     }
 
+    func defersHeaderSearchFocus(_ target: NodeView) -> Bool {
+        #if os(iOS)
+        guard target.headerField != nil,
+              let route = controllers.values.first(where: { $0.search?.field === target }),
+              route.viewIfLoaded?.window?.windowScene != nil else { return false }
+        return !route.hasAppeared
+        #else
+        return false
+        #endif
+    }
+
+    #if os(iOS)
+    var splitSearchResultsScroll: UIScrollView? {
+        guard modalNavigation == nil, let split, let results = pairedSearch?.results,
+              split.detail.topViewController === results, results.exposed else { return nil }
+        return results.contentScrollView(for: .top)
+    }
+    #endif
+
     #if os(iOS)
     func titleSurface(for node: NodeView) -> (any UIView & TitleMenuSurface)? { projectedTitle(for: node) }
     #endif
@@ -615,6 +634,21 @@ extension NavigationHost: NavigationHosting {
             }
         }
         return titles
+    }
+
+    func projectedSearchObjects() -> [(id: UInt32, object: AnyObject)] {
+        var out: [(id: UInt32, object: AnyObject)] = []
+        guard !ExactEnv.authoredChrome else { return out }
+        for route in controllers.values {
+            guard let search = route.search, let field = search.field,
+                  presenter.views[field.id] === field else { continue }
+            let id = field.id
+            out.append((id, search.bindEditor()))
+            if #available(iOS 26.0, *), route.navigationItem.searchController === search.controller {
+                out.append((id, route.navigationItem.searchBarPlacementBarButtonItem))
+            }
+        }
+        return out
     }
     #endif
 
@@ -856,7 +890,9 @@ extension NavigationHost: NavigationHosting {
             guard visited.insert(ObjectIdentifier(object)).inserted else { return }
             if let view = object as? UIView, view !== window,
                view.window !== window || !view.isHitTestVisible || view.isDescendant(of: content) { return }
-            let id = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
+            let id = (object as? UIView)?.accessibilityIdentifier
+                ?? (object as? UIAccessibilityElement)?.accessibilityIdentifier
+                ?? (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
             let matchesIdentifier = identifier != nil && id == identifier
             let namedButton = (id?.isEmpty ?? true) && object.accessibilityTraits.contains(.button)
                 && !object.accessibilityTraits.contains(.notEnabled) && labels.contains(object.accessibilityLabel ?? "")

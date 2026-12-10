@@ -437,7 +437,8 @@ package final class Presenter {
             session?.log("pending focus cancelled: its target or route was replaced")
             return
         }
-        guard (pending.node.headerField ?? pending.node).window != nil, Self.sized(pending.node) else { return }
+        guard (pending.node.headerField ?? pending.node).window != nil, Self.sized(pending.node),
+              !navigation.defersHeaderSearchFocus(pending.node) else { return }
         pendingFocus = nil
         deliveringFocus = true
         focus(pending.node, selectText: pending.selectText, preventScroll: pending.preventScroll)
@@ -535,8 +536,10 @@ package final class Presenter {
         // UIKit may not announce its next transition until after the outgoing
         // sheet starts dismissing. The selected route's editor already exists,
         // but cannot receive focus until its controller mounts it in a window.
-        if !deliveringFocus, (navigation.defersFocus && !navigation.isArriving(target)) || modals.defersFocus || shown.window == nil {
-            pendingFocus = (target, target.props["id"], selectText, preventScroll, navigation.defersFocus
+        let headerDefer = navigation.defersHeaderSearchFocus(target)
+        if !deliveringFocus, (navigation.defersFocus && !navigation.isArriving(target)) || modals.defersFocus || shown.window == nil || headerDefer {
+            pendingFocus = (target, target.props["id"], selectText, preventScroll, headerDefer
+                ? "the header search route has not appeared" : navigation.defersFocus
                 ? "navigation is still transitioning" : modals.defersFocus
                 ? "the sheet is still presenting" : "the target is not mounted")
             flushPendingFocus()

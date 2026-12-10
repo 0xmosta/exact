@@ -31,7 +31,8 @@ extension NodeView {
         // No outline where the clip's own radius rounds the corners: Core
         // Animation resizes that clip with the layer as a resize animates,
         // while a mask's path keeps the size it was built at.
-        let outline = radiusSaysCorners(of: clipLayer ?? layer) ? nil : shapedOutline()
+        let target = clipLayer ?? layer
+        let outline = radiusSaysCorners(of: target) ? nil : shapedOutline(for: target)
         let effect = materialView, image = style["mask_image"]
         // Most boxes are masked by nothing and never were: they keep no state
         // (an associated object, about 0.5 KB a view) to learn so.
@@ -115,16 +116,22 @@ extension NodeView {
 
     /// The border box's outline when the node clips its overflow and one
     /// radius on all four corners cannot say it (`ClipPath.swift`).
-    func shapedOutline() -> CGPath? {
+    func shapedOutline(for target: CALayer? = nil) -> CGPath? {
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
         let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
         guard clipsToBounds || clipLayer != nil else { return nil }
+        let target = target ?? clipLayer ?? layer
         if let shape = CornerShape(style["corner_shape"]),
-           !(shape.isAppleContinuous && (clipLayer?.cornerRadius ?? layer.cornerRadius) > 0) {
+           !(shape.isAppleContinuous && target.cornerRadius > 0) {
             return roundedPath(in: bounds).cgPath
         }
-        return ellipticalClip
+        // A flight writes its own radius over all four corners (`FlightsIOS.swift`),
+        // so keep a uniform-corner outline off flying views. Also wait until
+        // `applyBoxLayer` has decided the layer's radius so plain rounded boxes
+        // do not build a mask before their first display.
+        let flying = flightLook != nil || presenter?.flightHost.slot(of: self) != nil
+        return ellipticalClipPath(clips: true, uniform: !flying && target.cornerRadius == 0 && (boxDrawn || boxLayerDisplayed))
     }
 
     /// Whether `clip` clips the box's corners as the style rounds them: each

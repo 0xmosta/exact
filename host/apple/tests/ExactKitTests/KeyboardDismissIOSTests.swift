@@ -522,6 +522,50 @@ final class KeyboardDismissIOSTests: XCTestCase {
         XCTAssertFalse(p.revealOwed, "\(events)")
     }
 
+    /// Focusing a header search field right after `boot` (via a hatch's `focusNode` or `autofocus`)
+    /// defers until its `RouteController` has appeared so iOS 26.5 carries the field above the keys
+    /// instead of leaving it behind them in the bottom bar.
+    func testHeaderSearchFocusBeforeRouteAppearanceDefersAndRestsAboveKeys() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit carries a bar search onto keys only in a scene") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("integrated bottom-bar search is iOS 26's") }
+        let plan = try fixturePlan("BAR_FIELD_DRAG")
+        for viaAutofocus in [false, true] {
+            let session = ExactApp.shared.makeSession(label: viaAutofocus ? "bar-search-autofocus" : "bar-search-focus-boot")
+            let view = ExactView(session: session), host = UIViewController()
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.endEditing(true); window.isHidden = true; session.destroy() }
+            let sampler = KeyboardSampleIOS.install(in: window)
+            host.view.addSubview(view)
+            XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+            view.frame = host.view.bounds
+            view.layoutIfNeeded()
+            let p = session.presenter
+            let route = try XCTUnwrap(p.navigationHost.primaryNavigation?.topViewController as? RouteController)
+            let searchNode = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "search" })
+            if viaAutofocus {
+                p.launchAutofocusReleased = true
+                searchNode.props["autofocus"] = "true"
+                p.syncAccessibility()
+            } else {
+                p.focusNode(searchNode)
+            }
+            if !route.hasAppeared {
+                XCTAssertTrue(p.pendingFocusNode === searchNode, "focus holds until route controller appears (autofocus=\(viaAutofocus))")
+            }
+            waitFor("route appears and search field edits above the keyboard", cap: 15) {
+                guard route.hasAppeared, let field = route.search?.controller.searchBar.searchTextField,
+                      field.isFirstResponder, let sample = sampler.sample, sample.docked else { return false }
+                return KeyboardDrag.carriedOnKeys(field, item: route.navigationItem, keys: sample.frame, in: window)
+            }
+            let field = try XCTUnwrap(route.search?.controller.searchBar.searchTextField)
+            let keys = try XCTUnwrap(sampler.sample).frame
+            XCTAssertTrue(KeyboardDrag.carriedOnKeys(field, item: route.navigationItem, keys: keys, in: window),
+                          "autofocus=\(viaAutofocus): field \(field.convert(field.bounds, to: window)) must rest above keys \(keys)")
+        }
+    }
+
     /// `fixture`'s plan booted in a window of its own in `scene`, with a touch runner and the window's keyboard sampler,
     /// all ended with the test.
     private func booted(_ fixture: String, in scene: UIWindowScene) throws -> (ExactSession, Fingers, KeyboardSampleIOS, TouchRunner) {

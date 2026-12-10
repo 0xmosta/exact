@@ -419,6 +419,10 @@ package protocol NavigationHosting: AnyObject {
     var routeSurfaces: [UInt32: any RouteSurface] { get }
     var primaryRouteSurfaces: [any RouteSurface] { get }
     var activeRouteSurface: (any RouteSurface)? { get }
+    #if os(iOS)
+    /// The top-edge scroll view of split search results while they occupy the detail column.
+    var splitSearchResultsScroll: UIScrollView? { get }
+    #endif
     var activeKey: String? { get }
     var primaryOwner: UIViewController? { get }
     var bootHolder: (any BootHolding)? { get }
@@ -517,6 +521,9 @@ package protocol NavigationHosting: AnyObject {
 
     // Focus and transitions: separate answers, each read where it is read today.
     var defersFocus: Bool { get }
+    /// Whether `target` is a header search field whose route controller has not yet appeared in a scene window
+    /// (on iOS 26.5 UIKit leaves a toolbar search field focused before `viewDidAppear` behind the keyboard).
+    func defersHeaderSearchFocus(_ target: NodeView) -> Bool
     var inTransition: Bool { get }
     var changing: Bool { get }
     var transitioning: Bool { get }
@@ -659,6 +666,8 @@ package protocol NavigationHosting: AnyObject {
     /// sheet's, with the id of the node whose element `tree --ax` joins it to: the heading it shows, or the group its
     /// title view presses. A failure where the title lookup reached its limit.
     func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)]
+    /// Each route header's projected search field (and iOS 26+ placement button) with its authored `input` id.
+    func projectedSearchObjects() -> [(id: UInt32, object: AnyObject)]
     #endif
     /// The tabs a route's search scope control shows, by segment; nil when
     /// `segments` is no route's scope control.
@@ -854,6 +863,9 @@ package final class NoNavigation: NavigationHosting {
     package var routeSurfaces: [UInt32: any RouteSurface] { [:] }
     package var primaryRouteSurfaces: [any RouteSurface] { [] }
     package var activeRouteSurface: (any RouteSurface)? { nil }
+    #if os(iOS)
+    package var splitSearchResultsScroll: UIScrollView? { nil }
+    #endif
     package var activeKey: String? { nil }
     package var primaryOwner: UIViewController? { nil }
     package var bootHolder: (any BootHolding)? { nil }
@@ -901,6 +913,7 @@ package final class NoNavigation: NavigationHosting {
     package func listPress(_ row: UInt32, in list: UIView, _ press: () -> Void) { press() }
 
     package var defersFocus: Bool { syncing || mounting }
+    package func defersHeaderSearchFocus(_ target: NodeView) -> Bool { false }
     package var inTransition: Bool { defersFocus }
     package var changing: Bool { false }
     package var transitioning: Bool { false }
@@ -1004,6 +1017,7 @@ package final class NoNavigation: NavigationHosting {
     package func bottomItem(_ id: UInt32) -> (UIBarButtonItem, UINavigationController)? { nil }
     package func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)] { [] }
     package func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] { [] }
+    package func projectedSearchObjects() -> [(id: UInt32, object: AnyObject)] { [] }
     #endif
     package func searchScopeTabs(of segments: UISegmentedControl) -> [UInt32]? { nil }
     #endif

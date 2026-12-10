@@ -1266,5 +1266,72 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertGreaterThan(bars.vertical.maxX, 112, "the indicators are back at the box's edge")
         XCTAssertGreaterThan(bars.horizontal.maxY, 112)
     }
+
+    /// A drawn box (for example one with a dashed border) sets no layer `cornerRadius`, so
+    /// clipping overflow with four equal circular radii builds a uniform rounded mask outline
+    /// instead of clipping children square, while keeping that outline off flying views.
+    func testDrawnBoxWithFourEqualRadiiClipsChildrenRoundedAndSkipsMaskInFlight() throws {
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let dashed: [String: Any] = [
+            "background_color": [255, 255, 255, 255],
+            "border_radius": 32.0,
+            "border_width": 2.0,
+            "border_color_top": [0, 0, 0, 255],
+            "border_style_top": "dashed", "border_style_right": "dashed",
+            "border_style_bottom": "dashed", "border_style_left": "dashed",
+            "overflow_x": "hidden", "overflow_y": "hidden",
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [0, 255, 0, 255]]],
+            ["op": "create", "id": 2, "kind": "view", "style": dashed],
+            ["op": "create", "id": 3, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 20.0, "w": 120.0, "h": 120.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 120.0, "h": 120.0],
+        ]))
+        let root = try XCTUnwrap(p.views[1])
+        let box = try XCTUnwrap(p.views[2])
+        window.layoutIfNeeded()
+        box.layer.displayIfNeeded()
+        XCTAssertTrue(box.boxDrawn, "dashed border is drawn in draw(_:)")
+        XCTAssertEqual(box.layer.cornerRadius, 0, "drawn box leaves layer.cornerRadius at 0")
+        XCTAssertNotNil(box.layer.mask, "four equal radii on a drawn overflow-clipping box get a rounded mask")
+
+        func rgb(at point: CGPoint) throws -> [Int] {
+            let bitmap = try XCTUnwrap(Bitmap.blank(width: 200, height: 200))
+            Capture.draw(root, scale: 1, into: bitmap)
+            let bytes = try XCTUnwrap(bitmap.bytes).assumingMemoryBound(to: UInt8.self)
+            let offset = (Int(point.y) * bitmap.bytesPerRow) + Int(point.x) * 4
+            return [Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2])]
+        }
+        // Inside the clipped corner of the 120x120 box at (20,20) with r=32: (22,22) lies outside the arc.
+        XCTAssertEqual(try rgb(at: CGPoint(x: 22, y: 22)), [0, 255, 0], "corner outside rounded radius is clipped to background")
+        XCTAssertEqual(try rgb(at: CGPoint(x: 80, y: 80)), [255, 0, 0], "center shows red child")
+
+        // With an outer shadow (`clipBox != nil`), the mask clips `clipBox.layer`.
+        var shadowed = dashed
+        shadowed["box_shadow"] = [["o": [0, 4], "b": 8, "s": 0, "c": [0, 0, 0, 80]]]
+        p.apply(wireBatch([["op": "style", "id": 2, "style": shadowed]]))
+        window.layoutIfNeeded()
+        box.layer.displayIfNeeded()
+        let clipBox = try XCTUnwrap(box.clipBox)
+        XCTAssertEqual(clipBox.layer.cornerRadius, 0)
+        XCTAssertNotNil(clipBox.layer.mask, "shadowed drawn box clips its clipBox rounded")
+
+        // While flying, a uniform-corner outline stays off so the flight's own radius owns the corners.
+        box.flightLook = FlightLook(image: box.bounds, contentClip: box.bounds)
+        XCTAssertNil(box.shapedOutline(), "flight keeps uniform outline off")
+        box.flightLook = nil
+        XCTAssertNotNil(box.shapedOutline(), "after flight ends, uniform outline returns")
+    }
 }
 #endif

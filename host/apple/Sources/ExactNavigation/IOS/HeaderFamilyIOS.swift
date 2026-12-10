@@ -108,7 +108,7 @@ struct HeaderFamily {
 
     /// An app can change one field on a copy of the item appearance. Import just
     /// its edits into the native slot, including removal of an attribute.
-    static func nativeEdit(_ edit: Appearance?, after last: Appearance?, base: Appearance) -> Appearance? {
+    static func nativeEdit(_ edit: Appearance?, after last: Appearance?, base: Appearance, ownFonts: Bool = true) -> Appearance? {
         guard let edit else { return nil }
         let last = last ?? base
         let result = edit.copy()
@@ -119,7 +119,7 @@ struct HeaderFamily {
             let before = last[keyPath: path], after = edit[keyPath: path], underlying = base[keyPath: path]
             var values = after
             for key in Set(before.keys).union(after.keys).union(underlying.keys) {
-                let owned = key == .font && (titleAttributes.contains(path) || itemAttributes.contains(path))
+                let owned = ownFonts && key == .font && (titleAttributes.contains(path) || itemAttributes.contains(path))
                 let unchanged = (before[key] as? NSObject)?.isEqual(after[key]) ?? (after[key] == nil)
                 if owned || unchanged { values[key] = underlying[key] }
             }

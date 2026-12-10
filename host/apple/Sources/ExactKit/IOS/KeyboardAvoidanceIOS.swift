@@ -201,11 +201,14 @@ extension Presenter {
         var visible = sv.pageBounds.inset(by: owner?.scrollPortInsets(sv) ?? sv.implicitPortInsets)
         visible.size.height = max(0, visible.height - covered)
         let (field, cell) = shown(node, rect: rect, in: sv, fitting: visible.height)
-        let r = Self.aired(field, in: visible, air: cell ? 0 : 8, scale: sv.traitCollection.displayScale)
+        let air: CGFloat = !cell && field.height <= visible.height + 0.5 ? min(8, max(0, (visible.height - field.height) / 2)) : 0
+        let r = Self.aired(field, in: visible, air: air, scale: sv.traitCollection.displayScale)
         var o = sv.contentOffset
-        if r.maxY > visible.maxY { o.y += r.maxY - visible.maxY } else if r.minY < visible.minY { o.y -= visible.minY - r.minY }
-        if !editingFitsHorizontally(node, rect: rect, in: sv, visible: visible, scale: sv.traitCollection.displayScale) {
-            if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
+        if visible.height > 0 {
+            o.y += Self.revealShift(lo: r.minY, hi: r.maxY, visLo: visible.minY, visHi: visible.maxY)
+        }
+        if visible.width > 0, !editingFitsHorizontally(node, rect: rect, in: sv, visible: visible, scale: sv.traitCollection.displayScale) {
+            o.x += Self.revealShift(lo: r.minX, hi: r.maxX, visLo: visible.minX, visHi: visible.maxX)
         }
         // A field at the end of the content, under a bar pinned over it, has no
         // offset that shows it above the bar: the scroller takes room below
@@ -287,10 +290,10 @@ extension Presenter {
 
         var o = CGPoint(x: startX, y: startY)
         if visible.height > 0 {
-            if r.maxY > visible.maxY { o.y += r.maxY - visible.maxY } else if r.minY < visible.minY { o.y -= visible.minY - r.minY }
+            o.y += Self.revealShift(lo: r.minY, hi: r.maxY, visLo: visible.minY, visHi: visible.maxY)
         }
         if visible.width > 0, !editingFitsHorizontally(node, rect: rect, in: sv, visible: visible, scale: scale) {
-            if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
+            o.x += Self.revealShift(lo: r.minX, hi: r.maxX, visLo: visible.minX, visHi: visible.maxX)
         }
 
         let canGrantRoom = keyboardShown && canFitTarget && raisedByPinned
@@ -414,6 +417,17 @@ extension Presenter {
         let slack = 0.5 / max(1, scale)
         let whole = target.minY >= visible.minY - slack && target.maxY <= visible.maxY + slack
         return whole ? target : target.insetBy(dx: 0, dy: -air)
+    }
+
+    /// Scroll offset shift along one axis to bring `[lo, hi]` into `[visLo, visHi]`.
+    /// When the target is larger than the port (`hi - lo > visHi - visLo`), aligns its far edge
+    /// (`hi` to `visHi`), the fixed point of `UIScrollView.scrollRectToVisible`, so repeated reveal
+    /// passes over a grouped list converge without alternating between top and bottom.
+    private static func revealShift(lo: CGFloat, hi: CGFloat, visLo: CGFloat, visHi: CGFloat) -> CGFloat {
+        if hi - lo > visHi - visLo { return hi - visHi }
+        if hi > visHi { return hi - visHi }
+        if lo < visLo { return lo - visLo }
+        return 0
     }
 }
 

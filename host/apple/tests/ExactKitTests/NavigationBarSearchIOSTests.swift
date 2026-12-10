@@ -156,5 +156,63 @@ extension NavigationBarIOSTests {
         XCTAssertNil(home.search)
         XCTAssertNil(home.navigationItem.searchController)
     }
+
+    /// A single stack's resting header search field (in UIKit's bottom bar on iOS 26+ as well as
+    /// stacked under a title) joins to its authored `input` node and reports its `testId` in `tree --ax`.
+    func testSingleStackSearchFieldJoinsToInputAndReportsTestIdInAxTree() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "UIKit lays out a single stack's bottom-bar search only in a scene")
+        }
+        let plan = try fixturePlan("BAR_FIELD_DRAG")
+        let session = ExactApp.shared.makeSession(label: "single-stack-search-ax")
+        sessions.append(session)
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        host.view.addSubview(view)
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let p = session.presenter
+        waitFor("search attached to route") {
+            (p.navigationHost.primaryNavigation?.topViewController as? RouteController)?.search != nil
+        }
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        let search = try XCTUnwrap(route.search)
+        let input = try XCTUnwrap(search.field)
+        input.props["accessibilityLabel"] = "Search Chats"
+        search.dress()
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.2))
+
+        func assertSearchJoined(_ label: String) throws {
+            let ax = p.axElements(roots: p.accessibilitySurfaces)
+            let elems = (ax["elements"] as? [[String: Any]]) ?? []
+            let fieldElem = try XCTUnwrap(elems.first {
+                ($0["role"] as? String) == "textbox" && ($0["name"] as? String) == "Search Chats"
+            }, "\(label): missing Search Chats textbox in \(elems)")
+            XCTAssertEqual(fieldElem["id"] as? UInt32, input.id, "\(label): joins to input #\(input.id), not root: \(fieldElem)")
+            XCTAssertEqual(fieldElem["via"] as? String, "owner", "\(label): joined by owner: \(fieldElem)")
+            XCTAssertEqual(fieldElem["testId"] as? String, "search", "\(label): reports authored testId: \(fieldElem)")
+        }
+
+        // Resting bottom-bar (integrated) placement on iOS 26+.
+        try assertSearchJoined("bottom-bar")
+
+        // Stacked under title placement too.
+        route.navigationItem.preferredSearchBarPlacement = .stacked
+        nav.view.layoutIfNeeded()
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        try assertSearchJoined("stacked")
+
+        // Also verify `native.identifier` reads a UIView's accessibilityIdentifier when it differs from testId.
+        search.bindEditor().accessibilityIdentifier = "custom-hatch-search-id"
+        let ax = p.axElements(roots: p.accessibilitySurfaces)
+        let elems = (ax["elements"] as? [[String: Any]]) ?? []
+        let fieldElem = try XCTUnwrap(elems.first { ($0["id"] as? UInt32) == input.id })
+        XCTAssertEqual((fieldElem["native"] as? [String: Any])?["identifier"] as? String, "custom-hatch-search-id")
+    }
 }
 #endif

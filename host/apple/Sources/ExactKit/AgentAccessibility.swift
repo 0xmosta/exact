@@ -244,6 +244,12 @@ extension Presenter {
                                     affects: .nodes([id])))
             }
         }
+        for (id, object) in navigation.projectedSearchObjects() {
+            w.projections[ObjectIdentifier(object)] = id
+            if let backing = (object as? UIBarButtonItem)?.agentBackingView {
+                w.projections[ObjectIdentifier(backing)] = id
+            }
+        }
         if w.nativeTabBar is UITabBar, let items = navigation.tabController?.tabBar.items {
             w.tabControls = Set(items.compactMap { $0.agentBackingView.map(ObjectIdentifier.init) })
             w.tabItems = items.count
@@ -611,7 +617,12 @@ extension Presenter {
         e["interactive"] = forced == nil && (o.accessibilityRespondsToUserInteraction || editable || names.contains("button") || names.contains("link") || names.contains("adjustable"))
         if let actions = o.accessibilityCustomActions, !actions.isEmpty { e["actions"] = actions.prefix(16).compactMap { cut($0.name) } }
         native["role"] = names
-        if let ident = (o as? UIAccessibilityIdentification)?.accessibilityIdentifier, ident != axTestId(id) { native["identifier"] = cut(ident) }
+        if let ident = (o as? UIView)?.accessibilityIdentifier
+            ?? (o as? UIAccessibilityElement)?.accessibilityIdentifier
+            ?? (o as? UIAccessibilityIdentification)?.accessibilityIdentifier,
+           !ident.isEmpty, ident != axTestId(id) {
+            native["identifier"] = cut(ident)
+        }
         // A data table's rows and columns, and a cell's first row, rows, first column and columns, as Android's reader says them.
         if o.accessibilityContainerType == .dataTable, let table = obj as? UIAccessibilityContainerDataTable {
             native["collection"] = [table.accessibilityRowCount(), table.accessibilityColumnCount()]

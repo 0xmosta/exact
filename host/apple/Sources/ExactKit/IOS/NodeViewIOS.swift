@@ -1381,15 +1381,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         drewFallbackText = false
         repaintThrough(); syncDrawnRange()
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        if !cssVisibilityHidden, Capture.drawsCanvases, kind == "canvas", let picture = canvases?.picture(of: self) {
-            // A canvas nested under a canvas painted through its surface: its
-            // picture into the ancestor's capture (LLP 1014); its own Metal
-            // layer is not seen there.
-            ctx.saveGState()
-            clipToClipBox(ctx)
-            UIImage(cgImage: picture).draw(in: laidOutBox)
-            ctx.restoreGState()
-        }
         // The first pixel is on its way: the GPU module may load now (LLP
         // 1009 D4), on the next turn (LLP 1014's readback fixture found a
         // batch's own attempt too early).
@@ -1410,6 +1401,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             let radii = BorderPaint.radii(style, in: box)
             let styles = ["top", "right", "bottom", "left"].map { style["border_style_" + $0]?.string ?? "solid" }
             BorderPaint.paint(ctx, box: box, widths: widths, colors: colors, radii: radii, styles: styles, shape: CornerShape(style["corner_shape"]))
+        }
+        if !cssVisibilityHidden, Capture.drawsCanvases, kind == "canvas", let picture = canvases?.picture(of: self) {
+            // A canvas nested under a canvas painted through its surface: its
+            // picture composites over the node's own drawn box, matching the
+            // Metal view's display order (LLP 1014).
+            ctx.saveGState()
+            clipToClipBox(ctx)
+            UIImage(cgImage: picture).draw(in: laidOutBox)
+            ctx.restoreGState()
         }
         // The pixels are drawn only where no layer shows them, or where a capture draws a pixelated image's samples
         let drawsImage = imageLayer == nil || (flightLook == nil && Capture.capturing && ImageLink.pixelated?.owns(imageLayer) == true)

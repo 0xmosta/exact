@@ -1281,6 +1281,31 @@ extension SearchLevelsIOSTests {
         XCTAssertFalse(field.isFirstResponder, "the agent's tap beside a page-viewport route ends the editing")
     }
 
+    /// Status-bar taps target split search results' top-edge scroller while the results occupy
+    /// the detail column, and return to the active route's scroller once search closes.
+    func testStatusBarTapTargetsSplitSearchResultsInDetailColumn() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents split search only in a window scene")
+        }
+        let fixture = try boot(regular: true, detailSearch: true)
+        let presenter = fixture.session.presenter
+        let results = try XCTUnwrap(fixture.search.results)
+        try fixture.openQuery("Fuji")
+        fixture.settle("the split search results occupy the detail column")
+        XCTAssertTrue(fixture.split.detail.topViewController === results, fixture.searchFacts)
+        let resultsScroll = try XCTUnwrap(results.contentScrollView(for: .top), fixture.searchFacts)
+        XCTAssertTrue(presenter.scrollsToTopTarget() === resultsScroll, "status-bar tap targets split search results")
+        XCTAssertTrue(resultsScroll.scrollsToTop, "results scroller enables scrollsToTop")
+        let other = presenter.navigationHost.activeRouteSurface.flatMap { presenter.navigationHost.contentScrollView(of: $0) }
+        if let other, other !== resultsScroll {
+            XCTAssertFalse(other.scrollsToTop, "covered route scroller yields scrollsToTop while results show")
+        }
+        fixture.search.closeFromAgent()
+        fixture.settle("search closes and detail route returns")
+        XCTAssertFalse(presenter.scrollsToTopTarget() === resultsScroll, "closed results stop owning status-bar tap")
+        XCTAssertFalse(resultsScroll.scrollsToTop, "closed results disable scrollsToTop")
+    }
+
     /// Detail-placed search results open on "Fuji" (after `path`, a fixture mode, when given), the keys up: the
     /// fixture, its window, the search field and the results' view.
     private func editingDetailResults(_ path: String? = nil) throws -> (Fixture, UIWindow, UISearchTextField, UIView) {
