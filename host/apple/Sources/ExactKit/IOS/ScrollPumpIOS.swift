@@ -427,7 +427,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         if let link = updateLink as? UIUpdateLink { return link }
         let link = UIUpdateLink(view: viewport)
         // The end of an update is where UIKit leaves time for work deferred from it, until the update's deadline
-        link.addAction(to: .afterUpdateComplete) { [weak self] _, info in self?.slice(until: info.completionDeadlineTime) }
+        link.addAction(to: .exactUpdateEnd) { [weak self] _, info in self?.slice(until: info.completionDeadlineTime) }
         updateLink = link
         return link
     }
@@ -597,5 +597,17 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         updateRasterTravel()
     }
 
+}
+
+@available(iOS 18, tvOS 18, *)
+extension UIUpdateActionPhase {
+    /// iOS 18 never delivers `.afterUpdateComplete` (expo/exact#4028); fall back to `.afterCATransactionCommit`
+    /// before iOS/tvOS 26 so deferred scroll slices, Frame Health, and update recording still run each update.
+    package static var exactUpdateEnd: UIUpdateActionPhase {
+        exactUpdateEnd(atLeast26: { if #available(iOS 26, tvOS 26, *) { true } else { false } }())
+    }
+    package static func exactUpdateEnd(atLeast26: Bool) -> UIUpdateActionPhase {
+        atLeast26 ? .afterUpdateComplete : .afterCATransactionCommit
+    }
 }
 #endif

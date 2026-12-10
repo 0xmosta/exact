@@ -1028,5 +1028,17 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertTrue(pump.asksForFrames, "endBatch wakes the pump when fillPending remains after batch close")
         XCTAssertTrue(pump.requestsUpdates)
     }
+
+    func testUpdateEndPhaseFallsBackBeforeIOS26() {
+        if #available(iOS 18, tvOS 18, *) {
+            XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd(atLeast26: false) === UIUpdateActionPhase.afterCATransactionCommit)
+            XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd(atLeast26: true) === UIUpdateActionPhase.afterUpdateComplete)
+            if #available(iOS 26, tvOS 26, *) {
+                XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd === UIUpdateActionPhase.afterUpdateComplete)
+            } else {
+                XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd === UIUpdateActionPhase.afterCATransactionCommit)
+            }
+        }
+    }
 }
 #endif

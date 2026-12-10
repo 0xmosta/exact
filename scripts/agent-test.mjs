@@ -668,6 +668,7 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
     .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
   // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
   // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
+  const scope = testScope(host);
   const unlaunched = (t) => testUnlaunched(t, host);
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {

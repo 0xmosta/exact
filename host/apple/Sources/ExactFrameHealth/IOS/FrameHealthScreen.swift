@@ -97,7 +97,7 @@ final class FrameHealthScreen {
         for phase in [UIUpdateActionPhase.afterCATransactionCommit, .afterLowLatencyCATransactionCommit] {
             link.addAction(to: phase) { [weak self] _, _ in self?.committed(at: CACurrentMediaTime()) }
         }
-        link.addAction(to: .afterUpdateComplete) { [weak self] _, info in self?.completed(presented: info.estimatedPresentationTime) }
+        link.addAction(to: .exactUpdateEnd) { [weak self] _, info in self?.completed(presented: info.estimatedPresentationTime) }
         link.isEnabled = true
         self.link = link
         // The thread wakes before any other observer runs and waits after every one has
