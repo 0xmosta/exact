@@ -691,3 +691,62 @@ fn link_href_and_role_admission_matches_design_matrix() {
         assert!(frag.contains("\"role\":\"link\""), "{tid}: {frag}\n{js}");
     }
 }
+
+#[test]
+fn bound_panel_href_preserves_authored_and_default_tabindex() {
+    let plan = contract::compile(
+        r#"component App
+  state url = "/first"
+  state ti = -1
+  view
+    column
+      link id="authored" href=url target="hud" windowKind="panel" tabindex=-1 testId="authored"
+        text "Authored"
+      link id="default" href=url target="hud" windowKind="panel" testId="default"
+        text "Default"
+      link id="bound" href=url target="hud" windowKind="panel" tabindex=ti testId="bound"
+        text "Bound"
+"#,
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    let node_frag = |tid: &str| -> &str {
+        let marker = format!("\"data-testid\":\"{tid}\"");
+        let pos = js
+            .find(&marker)
+            .unwrap_or_else(|| panic!("no {tid}:\n{js}"));
+        let start = js[..pos].rfind("h(").unwrap_or(0);
+        let end = js[pos..].find(");").map_or(js.len(), |n| pos + n);
+        &js[start..end]
+    };
+    assert!(
+        node_frag("authored").contains("\"tabindex\":\"-1\""),
+        "{}",
+        node_frag("authored")
+    );
+    assert!(
+        node_frag("default").contains("\"tabindex\":\"0\""),
+        "{}",
+        node_frag("default")
+    );
+    assert!(
+        !node_frag("bound").contains("\"tabindex\":"),
+        "{}",
+        node_frag("bound")
+    );
+    // PanelHref never emits a `P(e, "tabindex", ...)` binding from `url`;
+    // only the explicitly bound `tabindex=ti` emits one, with `"0"` fallback.
+    let tabindex_bindings: Vec<&str> = js
+        .match_indices(",\"tabindex\",")
+        .map(|(at, _)| &js[at.saturating_sub(8)..(at + 40).min(js.len())])
+        .collect();
+    assert_eq!(tabindex_bindings.len(), 1, "{tabindex_bindings:?}\n{js}");
+    assert!(
+        tabindex_bindings[0].contains("s_1"),
+        "{tabindex_bindings:?}\n{js}"
+    );
+    assert!(
+        tabindex_bindings[0].contains(",\"0\")"),
+        "{tabindex_bindings:?}\n{js}"
+    );
+}

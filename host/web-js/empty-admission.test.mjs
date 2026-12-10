@@ -73,13 +73,20 @@ export const answer: Answer = ${usesFetch ? `async () => {
       ['isLocalNetwork', ['192.168.1.1']], ['isCloudMetadata', ['169.254.169.254']],
     ]) expect(stub[name](...args), name).toEqual(parser[name](...args));
     for (const name of ['createGrantSet', 'scopedGrantSet', 'unionGrantSets']) expect(stub[name](empty, 'app.ts'), name).toEqual(empty);
-    // A grant brings the parser back.
+    // A grant brings the parser back, while `faults.js` stays dropped from the production build.
     app('net.fetch https://api.example');
-    const granted = build(resolve(dir, 'granted'), ['--production']);
+    const grantedOut = resolve(dir, 'granted');
+    const granted = build(grantedOut, ['--production']);
     expect(granted.admission).toContain('function validateGrantSet');
     expect(granted.entry).toContain(PARSER);
     expect(granted.entry).toContain(REQUESTS);
-    expect(existsSync(resolve(dir, 'granted/.gen/ts-fetch-refused.js'))).toBe(false);
+    expect(granted.entry).not.toContain(FAULTS);
+    expect(Object.keys(JSON.parse(readFileSync(resolve(grantedOut, '.gen/modules.json'), 'utf8')))).not.toContain('faults.js');
+    expect(Object.values(JSON.parse(readFileSync(resolve(grantedOut, '.gen/module-bytes.json'), 'utf8'))).flatMap(Object.keys)).not.toContain('faults.js');
+    for (const file of readdirSync(grantedOut).filter(name => name.endsWith('.js'))) {
+      expect(readFileSync(resolve(grantedOut, file), 'utf8'), file).not.toContain(FAULTS);
+    }
+    expect(existsSync(resolve(grantedOut, '.gen/ts-fetch-refused.js'))).toBe(false);
     if (!usesFetch) return;
     let ungranted = 0;
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {

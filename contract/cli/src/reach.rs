@@ -65,7 +65,9 @@ impl ManifestScope {
         let targets = *self.targets.get_or_init(|| {
             contract_lower::platform_reach::targets_mask_for(&self.dir, profile, target)
         });
-        contract_lower::WarningSelection::new(limit, sources).with_targets(targets)
+        contract_lower::WarningSelection::new(limit, sources)
+            .with_targets(targets)
+            .with_profile(profile)
     }
 }
 

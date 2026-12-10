@@ -131,27 +131,48 @@ fn pruned_branches_and_discarded_slots_keep_their_behaviour() {
 }
 
 #[test]
-fn anchor_insets_keep_accompanying_enum_checks() {
-    let src = "component App\n  view\n    column\n      Card(left=\"1ch\", fallback=\"flip-block\")\ncomponent Card\n  props\n    left: enum<\"1ch\", \"2ch\">\n    fallback: enum<\"flip-block\", \"none\">\n  view\n    column popover=\"auto\" left=left top=\"anchor(bottom)\" position-try-fallbacks=fallback\n";
-    let errors = contract::compile_path_source_all(Path::new("app.contract"), src, false)
-        .err()
-        .expect("enum insets and fallbacks are refused");
+fn anchor_insets_align_inline_and_named_enums() {
+    let valid_accompanying = "component App\n  view\n    column\n      Card(left=\"1ch\", fallback=\"flip-block\")\ncomponent Card\n  props\n    left: enum<\"1ch\", \"2ch\">\n    fallback: enum<\"flip-block\", \"none\">\n  view\n    column popover=\"auto\" left=left top=\"anchor(bottom)\" position-try-fallbacks=fallback\n";
+    let written_accompanying = "component App\n  view\n    column\n      Card()\ncomponent Card\n  view\n    column popover=\"auto\" left=\"1ch\" top=\"anchor(bottom)\" position-try-fallbacks=\"flip-block\"\n";
+    assert_eq!(
+        contract::compile(valid_accompanying).unwrap().encode(),
+        contract::compile(written_accompanying).unwrap().encode(),
+        "valid accompanying inline enum props match written literals"
+    );
+
+    let bad_accompanying = "component App\n  view\n    column\n      Card(left=\"10%\", fallback=\"flip-inline\")\ncomponent Card\n  props\n    left: enum<\"1ch\", \"10%\">\n    fallback: enum<\"flip-block\", \"flip-inline\">\n  view\n    column popover=\"auto\" left=left top=\"anchor(bottom)\" position-try-fallbacks=fallback\n";
+    let errors =
+        contract::compile_path_source_all(Path::new("app.contract"), bad_accompanying, false)
+            .err()
+            .expect("invalid inline enum insets and fallbacks are refused");
     assert_eq!(errors.len(), 2, "{errors:?}");
     for (error, name) in errors.iter().zip(["left", "position-try-fallbacks"]) {
         assert_eq!(error.id, "lower-anchor-inset", "{error}");
         assert!(error.message.contains(name), "{error}");
     }
 
+    let written_inset = "component App\n  view\n    column\n      Card()\ncomponent Card\n  view\n    column popover=\"auto\" top=\"anchor(bottom)\"\n";
     let enum_inset = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: enum<\"anchor(top)\", \"anchor(bottom)\">\n  view\n    column popover=\"auto\" top=pos\n";
-    let plan = contract::compile(enum_inset).expect("inline enum keeps its ordinary inset");
-    assert!(has_style(&plan, StyleId::Top));
-    assert!(!has_style(&plan, StyleId::AnchorTop));
-
     let named_enum = "enum Edge\n  \"anchor(top)\"\n  \"anchor(bottom)\"\ncomponent App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: Edge\n  view\n    column popover=\"auto\" top=pos\n";
-    let plan = contract::compile(named_enum).expect("named enum substitutes as literal");
-    assert!(has_style(&plan, StyleId::AnchorTop));
-    assert!(!has_style(&plan, StyleId::Top));
+    let written_plan = contract::compile(written_inset).expect("written anchor builds");
+    let inline_plan = contract::compile(enum_inset).expect("inline enum builds anchor inset");
+    let named_plan = contract::compile(named_enum).expect("named enum builds anchor inset");
+    assert!(has_style(&inline_plan, StyleId::AnchorTop));
+    assert!(!has_style(&inline_plan, StyleId::Top));
+    assert!(has_style(&named_plan, StyleId::AnchorTop));
+    assert!(!has_style(&named_plan, StyleId::Top));
+    assert_eq!(inline_plan.encode(), written_plan.encode());
+    assert_eq!(term_err(enum_inset), "terminal-anchor-inset");
     assert_eq!(term_err(named_enum), "terminal-anchor-inset");
+
+    let non_popover_inline = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: enum<\"anchor(top)\", \"anchor(bottom)\">\n  view\n    column top=pos\n";
+    let non_popover_named = "enum Edge\n  \"anchor(top)\"\n  \"anchor(bottom)\"\ncomponent App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: Edge\n  view\n    column top=pos\n";
+    let inline_err =
+        contract::compile(non_popover_inline).expect_err("non-popover inline enum refused");
+    let named_err =
+        contract::compile(non_popover_named).expect_err("non-popover named enum refused");
+    assert_eq!(inline_err.id, "lower-anchor-inset");
+    assert_eq!(inline_err.message, named_err.message);
 }
 
 #[test]

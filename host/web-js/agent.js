@@ -675,13 +675,31 @@ export function install(exact, { passive = false } = {}) {
             const gpuPending = await settleGpu(true);
             if (gpuPending.length) return gpuPendingReply(req, gpuPending);
             world = exact.gpu?.clock?.(true) ?? {};
-            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due));
+            const settleTo = () => Math.max(
+              exact.clock.now,
+              anim.settle(),
+              world.settleAt ?? 0,
+              ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due),
+            );
+            const at = exact.clock.now, epoch = exact.clock.epoch;
+            let to = settleTo();
             for (let stops = 0; ; stops++) {
-              const before = exact.inflight.n, held = stops < 4096 && performance.now() < end;
-              const step = worldStep(to), stopped = exact.advance(step, false, held ? () => exact.inflight.n > before : undefined);
+              const before = exact.inflight.n, beforeEpoch = exact.clock.epoch, held = stops < 4096 && performance.now() < end;
+              const step = worldStep(to), stopped = exact.advance(
+                step,
+                false,
+                held ? () => exact.inflight.n > before || exact.clock.epoch !== beforeEpoch : undefined,
+              );
               if (typeof stopped === 'string') { seek(); return { error: `clock: ${stopped}`, clock: exact.clock.now }; }
               if (!stopped && step >= to) break;
               while (exact.inflight.n > unwaited() && performance.now() < end) await new Promise(r => setTimeout(r, 1));
+              // A timed commit can remove or shorten motion (or start new motion): sync animations
+              // at this instant and recompute `to` before advancing farther (#3242).
+              if (exact.clock.epoch !== beforeEpoch) {
+                seek();
+                world = exact.gpu?.clock?.(true) ?? {};
+                to = settleTo();
+              }
             }
             // Quiet, unless this round's work set a scroller moving: two frames tell (its first event comes at the
             // next frame's rendering step); then the next round waits for it and runs what it fired.

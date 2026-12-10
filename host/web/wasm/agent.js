@@ -1043,7 +1043,7 @@ async function clock(request) {
         return gpuPendingReply(request, pending);
       }
     }
-    const to = settle ? Math.max(settleCandidate(), world.settleAt ?? host.agentClock) : request.to;
+    let to = settle ? Math.max(settleCandidate(), world.settleAt ?? host.agentClock) : request.to;
     if (!(to >= host.agentClock)) {
       return { error: `the clock cannot go backwards (${host.agentClock} → ${to})` };
     }
@@ -1053,8 +1053,10 @@ async function clock(request) {
       const worlds = globalThis.exact.gpu?.clock?.(false), nextTick = worlds?.nextTickAt;
       let worldAt = worlds?.reply?.world?.length || nextTick > host.agentClock ? Math.min(to, nextTick > host.agentClock ? nextTick : to, host.flowDue > host.agentClock ? host.flowDue : to) : to;
       if (HAS_PACKAGE_VIEWS && host.packageViews && steps < 4096) worldAt = Math.min(worldAt, Math.max(host.agentClock, host.packageViews.nextDue));
-      // while a view declares a layout transition, each due time is a batch of its own, which presence plays from that time (as the native hosts lay out there), in stops apart from the 4096
-      const layout = host.flowDue != null && host.flowDue < to && stops < 36e3 && presence.live?.tracking(), sensing = host.wasm.exact_sensor_inputs?.() ? host.agentClock + 1e3 / 60 : Infinity, at = Math.min(layout ? Math.max(host.flowDue, host.agentClock) : to, sensing, worldAt), waited = (host.flowDue != null && host.flowDue <= at || host.flowLanding) && await waitForInflight(deadline) && await mediaAttached(deadline, host.sizes), held = waited && steps < 4096;
+      // While a view declares a layout transition, or while `clock settle` crosses due timers,
+      // each due time is a batch of its own so presence plays and settlement is rechecked at that
+      // instant before seeking farther (#3242), in stops apart from the 4096 request cap.
+      const timed = host.flowDue != null && host.flowDue < to && stops < 36e3 && (settle || presence.live?.tracking()), dueAt = timed ? Math.max(host.flowDue, host.agentClock) : Infinity, sensing = host.wasm.exact_sensor_inputs?.() ? host.agentClock + 1e3 / 60 : Infinity, at = Math.min(dueAt, to, sensing, worldAt), waited = (host.flowDue != null && host.flowDue <= at || host.flowLanding) && await waitForInflight(deadline) && await mediaAttached(deadline, host.sizes), held = waited && steps < 4096;
       // a canvas the substitute feeds a sensor steps a display frame at a time, that frame's samples handed it first (LLP 1133.013 D6)
       if (sensing !== Infinity) {
         globalThis.exact.gpu?.sensors?.(JSON.parse(readOut(host.wasm.exact_sensor_events(at))));
@@ -1074,10 +1076,23 @@ async function clock(request) {
         }
         continue;
       }
+      if (settle && at < to && at >= dueAt) {
+        if (!await waitForInflight(deadline) || !await mediaAttached(deadline, host.sizes)) {
+          break;
+        }
+        if (gpuInPlay()) {
+          const pending = await settleGpu(true);
+          if (pending.length) {
+            return gpuPendingReply(request, pending);
+          }
+        }
+        world = globalThis.exact.gpu?.clock?.(true) ?? {};
+        to = Math.max(host.agentClock, settleCandidate(), world.settleAt ?? host.agentClock);
+      }
       if (!held && at >= to) {
         break;
       }
-      if (layout && !(host.flowDue != null && host.flowDue <= at)) {
+      if (timed && !(host.flowDue != null && host.flowDue <= at)) {
         stops++;
       } else {
         steps++;

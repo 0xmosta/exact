@@ -679,19 +679,7 @@ pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, V
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    if file.components.first().map(|c| c.name.as_str()) != Some(entry.component.as_str()) {
-        return Err(vec![CompileError {
-            pass: "watch",
-            id: "watch-component".to_owned(),
-            message: format!(
-                "app.json's watch.component is `{}`, which is not the first component of {}; make it the first, or name the first",
-                entry.component, entry.source
-            ),
-            span: Span::default(),
-            file: Some(path.clone().into_boxed_path()),
-            related: Box::default(),
-        }]);
-    }
+    watch::check_component(&file, &path, entry).map_err(|e| vec![e])?;
     compile_path_warned(
         &path,
         &src,

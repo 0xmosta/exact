@@ -308,7 +308,9 @@ pub(crate) fn project_with_media(
                     || crate::emit::admitted_on_the_page(row.id))
             {
                 if let Some(prop) = PropId::from_wire(row.id).filter(|p| {
-                    decides_tag(plan, &node, *p) || crate::emit::admitted_on_the_page(row.id)
+                    *p != PropId::PanelHref
+                        && (decides_tag(plan, &node, *p)
+                            || crate::emit::admitted_on_the_page(row.id))
                 }) {
                     if let Ok(name) = prop_name(NodeType::from_wire(node.node_type).unwrap(), prop)
                     {
@@ -434,6 +436,13 @@ fn each_rows(plan: &Plan, sites: &crate::emit::Sites) -> Vec<usize> {
 /// The DOM prop name the live host gives `prop` on a node of `node_type`,
 /// found by projecting a lone node with and without a sample value.
 pub fn prop_name(node_type: NodeType, prop: PropId) -> Result<String, String> {
+    if prop == PropId::PanelHref {
+        return Err(format!(
+            "prop {} has no DOM name on {}",
+            prop.name(),
+            node_type.name()
+        ));
+    }
     let keys = |with: bool| -> Result<Vec<String>, String> {
         let mut k = template::kernel();
         let id: ViewId = 1;

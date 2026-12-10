@@ -784,7 +784,11 @@ fn clock_within<D: DataSource>(
     }
     let (mut rounds, mut hatch_drains) = (0, 0);
     loop {
-        let (landed, e) = sensors::clock_framed(p, to, deadline);
+        let (landed, e) = if settle_to_end {
+            clock_settle_framed(p, &mut to, deadline)
+        } else {
+            sensors::clock_framed(p, to, deadline)
+        };
         if let Some(e) = e {
             let mut s = String::from("{\"error\":");
             exact_runner::json::quote(&format!("clock: {e}"), &mut s);
@@ -887,6 +891,54 @@ fn clock_within<D: DataSource>(
         }
         to = next;
     }
+}
+
+/// [`sensors::clock_framed`] during `clock settle`, stopping at each timed commit
+/// before `to` so motion removed or shortened by a timer ends at that commit's
+/// instant instead of seeking past it (#3242), while preserving request and frame order.
+fn clock_settle_framed<D: DataSource>(
+    p: &mut Presenter<D>,
+    to: &mut f64,
+    deadline: std::time::Instant,
+) -> (f64, Option<String>) {
+    for _ in 0..4096 {
+        let now = p.host().now();
+        let Some(due) = p
+            .host()
+            .runner()
+            .timer_due_ms()
+            .into_iter()
+            .chain(p.hatch_instant(*to))
+            .filter(|due| *due < *to)
+            .reduce(f64::min)
+        else {
+            return sensors::clock_framed(p, *to, deadline);
+        };
+        let step = due.max(now);
+        let (landed, e) = sensors::clock_framed(p, step, deadline);
+        if e.is_some() || landed < step {
+            return (landed, e);
+        }
+        if p.pending() && !wait_for_replies(p, deadline) {
+            return (p.host().now(), None);
+        }
+        if p.dirty() {
+            let _ = p.frame();
+        }
+        p.sync_surfaces();
+        let world = p.worlds(serde_json::json!({"op":"clock","settle":true}));
+        p.sync_surfaces();
+        let now = p.host().now();
+        *to = world
+            .iter()
+            .filter(|w| w["quiescent"] == false)
+            .filter_map(|w| w["settleAt"].as_f64())
+            .fold(now.max(settle(p).unwrap_or(now)), f64::max);
+        if now >= *to && !p.host().timer_due_by(*to) {
+            return (now, None);
+        }
+    }
+    sensors::clock_framed(p, *to, deadline)
 }
 
 /// [`clock_stepped`], stopping at each hatch instant on the way (LLP

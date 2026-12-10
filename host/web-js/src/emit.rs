@@ -1178,8 +1178,16 @@ impl Em<'_> {
                 let _ = write!(self.out, "$portal({e},{f},{site});");
                 continue;
             }
-            // tvOS's focus guide has no DOM property, whether literal or bound.
-            if b.kind == BindingKind::Prop && b.id == PropId::FocusGuide as u16 {
+            // tvOS's focus guide and a panel link's URL have no DOM property,
+            // whether literal or bound (`PanelHref` only supplies the static
+            // default `tabindex="0"` when unauthored, and its panel command
+            // owns activation).
+            if b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::FocusGuide | PropId::PanelHref)
+                )
+            {
                 continue;
             }
             // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props, a tip (LLP 1035.006.000 D4)

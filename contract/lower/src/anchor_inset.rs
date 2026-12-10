@@ -36,8 +36,15 @@ fn inset(name: &str) -> bool {
     ) || SIDES.contains(&name)
 }
 
+fn unwrap_typed(mut value: &Expr) -> &Expr {
+    while let Expr::Typed(inner, _, _) = value {
+        value = inner;
+    }
+    value
+}
+
 fn literal_query(a: &Attr) -> bool {
-    inset(&a.name) && matches!(&a.value, Expr::Str(text, _) if names_anchor(text))
+    inset(&a.name) && matches!(unwrap_typed(&a.value), Expr::Str(text, _) if names_anchor(text))
 }
 
 fn refusal_error(a: &Attr, reason: &str) -> LowerError {
@@ -48,23 +55,15 @@ fn refusal_error(a: &Attr, reason: &str) -> LowerError {
     }
 }
 
-fn is_none(mut value: &Expr) -> bool {
-    while let Expr::Typed(inner, _, _) = value {
-        value = inner;
-    }
-    matches!(value, Expr::None(_))
+fn is_none(value: &Expr) -> bool {
+    matches!(unwrap_typed(value), Expr::None(_))
 }
 
 /// Refuse an `anchor()` query that reached plain inset validation (a literal
 /// branch inside a conditional or bound expression, or an unbuilt literal
 /// checked directly by lint).
 pub(crate) fn refuse_value(a: &Attr, span: Span) -> Result<(), LowerError> {
-    // A query an inline `enum<…>` prop was given stays an ordinary inset, as
-    // it was before its literal was checked (`filter_folded` leaves it too).
-    if matches!(a.value, Expr::Typed(..)) {
-        return Ok(());
-    }
-    if !matches!(a.value, Expr::Str(..)) {
+    if !matches!(unwrap_typed(&a.value), Expr::Str(..)) {
         return err(
             "lower-anchor-inset",
             format!(
@@ -96,7 +95,7 @@ pub(crate) fn style(a: &Attr) -> Result<(), LowerError> {
 
 /// The cold anchor row and canonical CSS spelling an admitted literal block inset lowers into.
 pub(crate) fn row(a: &Attr) -> Option<(StyleId, &'static str)> {
-    let Expr::Str(value, _) = &a.value else {
+    let Expr::Str(value, _) = unwrap_typed(&a.value) else {
         return None;
     };
     let parsed = AnchorInset::parse(value)?;
@@ -191,7 +190,7 @@ pub(crate) fn check(
             out.skip.push(i);
             continue;
         }
-        let Expr::Str(value, _) = &a.value else {
+        let Expr::Str(value, _) = unwrap_typed(&a.value) else {
             out.errors.push(refusal_error(a, "a bound value"));
             out.skip.push(i);
             continue;
@@ -266,8 +265,7 @@ pub(crate) fn check(
             }
             continue;
         }
-        let literal =
-            |word: &str| matches!(&a.value, Expr::Str(v, _) if v.trim().eq_ignore_ascii_case(word));
+        let literal = |word: &str| matches!(unwrap_typed(&a.value), Expr::Str(v, _) if v.trim().eq_ignore_ascii_case(word));
         let none = is_none(&a.value);
         let reason = match name {
             "position-area" if conditional => "combining position-area with anchor()",
@@ -431,7 +429,8 @@ fn check_accompanying(attrs: &[Attr], is_substituted: &impl Fn(&Expr) -> bool, o
 }
 
 fn plain(row: StyleId, value: &Expr) -> bool {
-    if is_none(value) {
+    let value = unwrap_typed(value);
+    if matches!(value, Expr::None(_)) {
         return true;
     }
     match value {

@@ -202,6 +202,34 @@ pub struct Advised {
     pub clocks: Vec<CompileError>,
 }
 
+/// Whether `a` and `b` name the same source file, handling relative paths,
+/// symlinks, and unsaved `--stdin` paths whose parent directory exists.
+fn same_entry_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Ok(ca), Ok(cb)) = (a.canonicalize(), b.canonicalize()) {
+        return ca == cb;
+    }
+    let norm = |p: &Path| {
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().ok()?.join(p)
+        };
+        let parent = abs.parent()?.canonicalize().ok()?;
+        Some(parent.join(abs.file_name()?))
+    };
+    norm(a).zip(norm(b)).is_some_and(|(na, nb)| na == nb)
+}
+
+/// The app's declared watch entry when `path` is that entry's source file.
+fn watch_entry_for(root: &Path, path: &Path) -> Option<crate::manifest::WatchEntry> {
+    let manifest = crate::Manifest::find(root).ok()??;
+    let entry = manifest.watch().ok()??;
+    same_entry_path(&root.join(&entry.source), path).then_some(entry)
+}
+
 /// Compile and collect CLI advice from one source load. Syntax refusals still
 /// allow partial checking, but suppress advice about the incomplete program.
 ///
@@ -211,6 +239,11 @@ pub struct Advised {
 /// terminal`, which measures a GUI source on the terminal host (LLP 1121
 /// stage 11 C). A terminal entry compiles through
 /// [`crate::compile_path_terminal`], which refuses it.
+///
+/// When `path` matches `app.json`'s `watch.source` (and `profile` is not
+/// `Profile::Terminal`), lowering uses `Profile::Watch`, applies watch
+/// admission (`watch::check` and `watch.component`) as refusals, and scopes
+/// warnings to watchOS.
 pub fn compile_path_advised(
     path: &Path,
     mapped: bool,
@@ -236,6 +269,14 @@ pub fn compile_path_advised(
             };
         }
     };
+    let watch_entry = (profile != Profile::Terminal)
+        .then(|| watch_entry_for(&root, path))
+        .flatten();
+    let profile = if watch_entry.is_some() {
+        Profile::Watch
+    } else {
+        profile
+    };
     let (surfaces, clocks) = if refused.errors.is_empty() {
         (
             surface_advice(&root, &file, &sources),
@@ -245,14 +286,29 @@ pub fn compile_path_advised(
         (Err(refused.errors.clone()), Vec::new())
     };
     let mut warnings = Vec::new();
+    let mut watch_errors = Vec::new();
     if profile == Profile::Terminal {
         let unadmitted = crate::terminal::check(&file).err().unwrap_or_default();
         warnings.extend(unadmitted.into_iter().map(|e| CompileError {
             pass: "warning",
             ..sources.resolve(e)
         }));
+    } else if profile == Profile::Watch && refused.errors.is_empty() {
+        if let Err(unadmitted) = crate::watch::check(&file) {
+            watch_errors.extend(unadmitted.into_iter().map(|e| sources.resolve(e)));
+        }
+        if let Some(entry) = &watch_entry {
+            if let Err(err) = crate::watch::check_component(&file, path, entry) {
+                watch_errors.push(err);
+            }
+        }
     }
-    let manifest = crate::reach::ManifestScope::main(&root);
+    let manifest = if profile == Profile::Watch {
+        crate::reach::ManifestScope::resolve(path, &root, Some(&root))
+            .unwrap_or_else(|_| crate::reach::ManifestScope::main(&root))
+    } else {
+        crate::reach::ManifestScope::main(&root)
+    };
     let selection = manifest.warning_selection(
         warning_limit,
         sources.texts.iter().map(AsRef::as_ref),
@@ -272,6 +328,14 @@ pub fn compile_path_advised(
         None,
         &mut refused,
     );
+    let compiled = match (watch_errors.is_empty(), compiled) {
+        (true, res) => res,
+        (false, Ok(_)) => Err(watch_errors),
+        (false, Err(mut errs)) => {
+            errs.extend(watch_errors);
+            Err(CompileError::distinct(errs, usize::MAX))
+        }
+    };
     let mut omitted = selection.omitted();
     if !refused.errors.is_empty() {
         warnings.clear();

@@ -47,6 +47,9 @@ final class TabController: UITabBarController {
     /// Transient hook used while a declining legacy `tabContainer` offer runs to detect UIKit's
     /// first-responder rebase walk during involuntary view removal (`removeFromSuperview`).
     var onFirstResponderRebaseQuery: (() -> Void)?
+    /// The search tab whose `automaticallyActivatesSearch` was turned off in place; re-enabling
+    /// it on iOS 27's vertical rail replaces the `UISearchTab` rather than toggling back (#3326).
+    var searchTabDeactivatedID: ObjectIdentifier?
     let mark = TabMark()
     #endif
 
@@ -830,15 +833,126 @@ extension NavigationHost {
     /// among the others, as UIKit's default is.
     func followSearchTab() {
         #if os(iOS)
-        guard #available(iOS 26.0, *), let index = builtSearch, let tab = builtTabs[index] as? UISearchTab,
+        guard #available(iOS 26.0, *), let index = builtSearch,
               let root = (tabSplits[tabPanels[index]]?.list ?? routesStack(index))?.stackRoutes.first as? RouteController else { return }
         // A built root with no field, or one that lost it, is a landing page
         let activates = root.search?.field?.props["autofocus"].map { $0 != "false" } ?? false
-        guard tab.automaticallyActivatesSearch != activates else { return }
+        let state: (tabID: ObjectIdentifier, needsUpdate: Bool)? = {
+            guard let tab = builtTabs[index] as? UISearchTab else { return nil }
+            return (ObjectIdentifier(tab), tab.automaticallyActivatesSearch != activates)
+        }()
+        guard let state, state.needsUpdate else { return }
+        // Measured on iOS 27.2 (iPhone Duo vertical rail, #3326): toggling
+        // `automaticallyActivatesSearch` true -> false -> true on the same
+        // `UISearchTab` raises UIKit's `NSInternalInconsistencyException`
+        // ("View has already been loaned out"). Only replace the `UISearchTab`
+        // when re-enabling after it was turned off in place; initial enable and
+        // turning off stay in place and keep the `UISearchTab` identity.
+        if #available(iOS 27.0, *), activates, let container = tabController as? TabController,
+           tabOwner === container, container.searchTabDeactivatedID == state.tabID {
+            if replaceSearchTab(in: container, at: index, activates: activates) {
+                presenter.session?.log("navigation: the search tab activates its field when selected")
+                return
+            }
+        }
+        guard let tab = builtTabs[index] as? UISearchTab else { return }
         tab.automaticallyActivatesSearch = activates
+        if let container = tabController as? TabController, tabOwner === container {
+            container.searchTabDeactivatedID = activates ? nil : state.tabID
+        }
         presenter.session?.log("navigation: the search tab \(activates ? "activates its field when selected" : "is a landing page")")
         #endif
     }
+
+    #if os(iOS)
+    /// Rebuild the search `UISearchTab` with `automaticallyActivatesSearch = activates`
+    /// so iOS 27's rail never re-loans a previously returned search tab view (#3326).
+    @available(iOS 27.0, *)
+    private func replaceSearchTab(in container: TabController, at index: Int, activates: Bool) -> Bool {
+        guard tabPanels.indices.contains(index), builtTabs.indices.contains(index) else { return false }
+        let panel = tabPanels[index]
+        guard tabStacks[panel] != nil else { return false }
+        let expectedGen = tabHandoff.generation
+        let firstResponder = Self.findFirstResponder(in: container.view)
+        let detached: (
+            snapshot: BuiltTabSnapshot,
+            otherTabs: [UITab],
+            displayPosition: Int,
+            wasSelected: Bool,
+            selectedOther: UITab?,
+            compact: [String]?,
+            prominent: String?
+        )? = autoreleasepool {
+            guard let old = builtTabs[index] as? UISearchTab else { return nil }
+            let currentOrder = container.tabs
+            guard let position = currentOrder.firstIndex(where: { $0 === old }) else { return nil }
+            let snapshot = BuiltTabSnapshot(old)
+            let wasSelected = container.selectedTab === old
+            let selectedOther = wasSelected ? nil : container.selectedTab
+            let compact = container.compactTabIdentifiers
+            let prominent = container.prominentTabIdentifier
+            let others = currentOrder.filter { $0 !== old }
+            UIView.performWithoutAnimation {
+                withMutedTabProxy {
+                    if others.isEmpty {
+                        Self.clearTabsWithPlaceholder(container)
+                    } else {
+                        if wasSelected { container.selectedTab = others[0] }
+                        container.setTabs(others, animated: false)
+                    }
+                }
+            }
+            // Drop Exact's reference to `old` inside this pool so UIKit releases
+            // `old`'s `UIViewController.tab` association before creating the replacement.
+            builtTabs[index] = NSNull()
+            return (snapshot, others, position, wasSelected, selectedOther, compact, prominent)
+        }
+        guard let detached else { return false }
+        guard tabHandoff.generation == expectedGen, tabController === container,
+              var searchNav = tabStacks[panel] else { return false }
+        var unpinnedNavs: [UINavigationController] = []
+        if searchNav.tab != nil {
+            guard let entry = unpinSingleStack(panel: panel, old: searchNav, expectedGen: expectedGen) else { return false }
+            retireUnpinnedOriginal(entry)
+            guard tabHandoff.generation == expectedGen, tabController === container else { return false }
+            searchNav = entry.replacement
+            unpinnedNavs = entry.replacementNavs
+        }
+        let replacement = UISearchTab { _ in searchNav }
+        detached.snapshot.apply(to: replacement)
+        replacement.automaticallyActivatesSearch = activates
+        builtTabs[index] = replacement
+        container.searchTabDeactivatedID = nil
+        var rebuiltOrder = detached.otherTabs
+        let insertAt = min(detached.displayPosition, rebuiltOrder.count)
+        rebuiltOrder.insert(replacement, at: insertAt)
+        UIView.performWithoutAnimation {
+            withMutedTabProxy {
+                container.setTabs(rebuiltOrder, animated: false)
+                container.compactTabIdentifiers = detached.compact
+                if detached.wasSelected {
+                    container.selectedTab = replacement
+                } else if let selectedOther = detached.selectedOther,
+                          rebuiltOrder.contains(where: { $0 === selectedOther }) {
+                    container.selectedTab = selectedOther
+                }
+                container.prominentTabIdentifier = detached.prominent
+            }
+        }
+        if let firstResponder, !firstResponder.isFirstResponder,
+           Self.responderWindow(firstResponder) != nil, firstResponder.canBecomeFirstResponder,
+           Self.responderIsDescendant(firstResponder, of: container.view) {
+            firstResponder.becomeFirstResponder()
+        }
+        if !replayingHatches {
+            for newNav in unpinnedNavs {
+                guard tabHandoff.generation == expectedGen, tabController === container else { break }
+                prepareUnpinnedNav(newNav)
+            }
+        }
+        return true
+    }
+    #endif
 
     /// Whether tab `index` has a place in the bar UIKit shows, rather than
     /// a row of More's list: UIKit fills a phone's bar with the first tabs

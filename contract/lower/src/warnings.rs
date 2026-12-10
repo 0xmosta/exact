@@ -68,6 +68,7 @@ pub struct WarningSelection {
     accepted: accept::Accepts,
     omitted: std::cell::Cell<usize>,
     targets: u16,
+    profile: crate::Profile,
 }
 
 impl WarningSelection {
@@ -79,7 +80,19 @@ impl WarningSelection {
             accepted: accept::Accepts::read(sources),
             omitted: std::cell::Cell::new(0),
             targets: crate::platform_reach::ALL_PLATFORMS,
+            profile: crate::Profile::Web,
         }
+    }
+
+    /// Set the lowering profile whose warnings are collected.
+    pub fn with_profile(mut self, profile: crate::Profile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The lowering profile for this warning collection.
+    pub fn profile(&self) -> crate::Profile {
+        self.profile
     }
 
     /// Set the bitmask of hosts the owning app ships (computed from the
@@ -199,9 +212,15 @@ pub(crate) fn with_text_styles(
     let checking = contract_checking::Checking::new(checked);
     let checked_view = checking.expanded();
     let controlled = roles::controlled(&checked_view);
-    let targets = crate::icons::shipped();
+    let watch = selection.profile() == crate::Profile::Watch;
+    let targets = if watch {
+        Vec::new()
+    } else {
+        crate::icons::shipped()
+    };
     // Back's history names the routes under the top of a stack, so an app whose stacks never hold two routes has none
-    let names_history = (targets.is_empty() || targets.iter().any(|t| t.name == "ios"))
+    let names_history = !watch
+        && (targets.is_empty() || targets.iter().any(|t| t.name == "ios"))
         && route_untitled::stacks_grow(checked.file.routes.as_ref());
     // The unnamed routes, named once the walk has seen two pushed routes: a stack whose other routes are presented over
     // it never shows Back's history
@@ -312,7 +331,8 @@ pub(crate) fn with_text_styles(
             }
             let route = in_root && keyed && !has(attrs, "navigationBack");
             // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
-            let no_bar = literal(attrs, "navigationBar") == Some("none");
+            // The watch driver draws every route's header as written too (LLP 1126.002).
+            let no_bar = watch || literal(attrs, "navigationBar") == Some("none");
             let headers = if route && !no_bar {
                 header_bar::route_headers(visit.regions()[0], &checked.file.styles)
             } else {
@@ -441,14 +461,17 @@ pub(crate) fn with_text_styles(
     let ranked = out.len();
     crate::warning_rank::keep_first(&mut out, selection.limit);
     selection.omitted.set(ranked - out.len());
-    crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
-    let constants = crate::keyframes::Context::checked(checked);
-    crate::style_hosts::undrawn(
-        &checked_view,
-        &checked.file.styles,
-        &constants,
-        &mut platform,
-    );
+    // Watch targets watchOS alone, without D9 control-role or `style-undrawn` host columns.
+    if !watch {
+        crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
+        let constants = crate::keyframes::Context::checked(checked);
+        crate::style_hosts::undrawn(
+            &checked_view,
+            &checked.file.styles,
+            &constants,
+            &mut platform,
+        );
+    }
     out.extend(platform.into_iter().filter(unaccepted));
     one_scheme(
         &checking,
@@ -1397,64 +1420,40 @@ fn one_scheme(
             s.colours.iter().take(3).map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
         )
     };
-    if let [s] = sites.as_slice() {
-        if s.token {
-            out.push(LowerError {
-                id: "lower-colour-one-scheme",
-                message: token(s),
-                span: s.span,
-            });
-            return;
-        }
+    let mut push = |message, span| {
         out.push(LowerError {
             id: "lower-colour-one-scheme",
-            message: format!(
+            message,
+            span,
+        });
+    };
+    if let [s] = sites.as_slice() {
+        let message = if s.token {
+            token(s)
+        } else {
+            format!(
                 "{} the same in dark mode while the platform's text and controls change: {}. {why}",
                 shown(s),
                 s.paints.repair()
-            ),
-            span: s.span,
-        });
-        return;
+            )
+        };
+        return push(message, s.span);
     }
     for s in &sites {
-        out.push(LowerError {
-            id: "lower-colour-one-scheme",
-            message: match s.token {
-                true => token(s),
-                false => format!("{} the same in dark mode: {}", shown(s), s.paints.repair()),
-            },
-            span: s.span,
-        });
+        let message = if s.token {
+            token(s)
+        } else {
+            format!("{} the same in dark mode: {}", shown(s), s.paints.repair())
+        };
+        push(message, s.span);
     }
+    let Some(first) = sites.first() else { return };
     // Every line a token's: their closer is a token's repair.
-    if let Some(first) = sites.first().filter(|_| sites.iter().all(|s| s.token)) {
-        out.push(LowerError {
-            id: "lower-colour-one-scheme",
-            message: format!(
-                "these {} tokens are the same colour in light and dark: each line above says how to repair it",
-                sites.len()
-            ),
-            span: first.span,
-        });
-        return;
+    if sites.iter().all(|s| s.token) {
+        return push(format!("these {} tokens are the same colour in light and dark: each line above says how to repair it", sites.len()), first.span);
     }
-    if let Some(first) = sites.first() {
-        out.push(LowerError {
-            id: "lower-colour-one-scheme",
-            message: format!(
-                "these {} {}colours stay the same in dark mode while the platform's text and controls change, so a light card keeps its colour under the platform's white text: name a role for each{} or leave it unsaid. {why}",
-                sites.len(),
-                if sites.iter().any(|s| s.token) { "" } else { "literal " },
-                if sites.iter().any(|s| s.token) {
-                    " literal (each token's line says its own repair)"
-                } else {
-                    ""
-                }
-            ),
-            span: first.span,
-        });
-    }
+    let has_token = sites.iter().any(|s| s.token);
+    push(format!("these {} {}colours stay the same in dark mode while the platform's text and controls change, so a light card keeps its colour under the platform's white text: name a role for each{} or leave it unsaid. {why}", sites.len(), if has_token { "" } else { "literal " }, if has_token { " literal (each token's line says its own repair)" } else { "" }), first.span);
 }
 
 #[cfg(test)]

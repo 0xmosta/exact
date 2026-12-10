@@ -417,10 +417,14 @@ fn check_attrs<'a>(
             if exempt {
                 continue;
             }
+            let mut inner = &value;
+            while let Expr::Typed(v, _, _) = inner {
+                inner = v;
+            }
             if matches!(
                 row,
                 StyleId::Top | StyleId::Right | StyleId::Bottom | StyleId::Left
-            ) && matches!(&value, Expr::Str(v, _) if exact_kernel::position_try::anchor::names_anchor(v))
+            ) && matches!(inner, Expr::Str(v, _) if exact_kernel::position_try::anchor::names_anchor(v))
             {
                 errors.push(refusal(
                     "terminal-anchor-inset",
