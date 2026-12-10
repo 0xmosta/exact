@@ -66,6 +66,7 @@ package final class TitleBarRegionsHost {
     private var dragNodes: Set<UInt32> = []
     private var slots: [ObjectIdentifier: Slot] = [:]
     private var needsWindowDisplay = false
+    private var syncQueued = false
 
     init(_ presenter: Presenter) { self.presenter = presenter }
 
@@ -100,9 +101,17 @@ package final class TitleBarRegionsHost {
         slots.values.contains { $0.host === view }
     }
 
+    /// Something may have moved: a node laid out or moved to a window, a scroll, a transform. One
+    /// AppKit layout pass lays out every new or resized node, so this queues one sync on the main
+    /// queue instead of syncing for each, and AppKit reads the cutouts in the display cycle after it.
+    /// A direct `sync()` (a batch's end, the window's geometry) takes a queued one.
     func geometryChanged() {
-        guard let presenter, !presenter.applying, !noDragNodes.isEmpty || !slots.isEmpty else { return }
-        sync()
+        guard let presenter, !presenter.applying, !syncQueued, !noDragNodes.isEmpty || !slots.isEmpty else { return }
+        syncQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, syncQueued, self.presenter?.applying != true else { return }
+            sync()
+        }
     }
 
     #if EXACT_INSPECT
@@ -117,6 +126,7 @@ package final class TitleBarRegionsHost {
     #endif
 
     func sync() {
+        syncQueued = false
         guard let presenter else { clearAllSlots(); return }
         guard !noDragNodes.isEmpty || !slots.isEmpty else { return }
         guard let exactView = presenter.session?.view, let window = exactView.window,
