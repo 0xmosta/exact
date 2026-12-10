@@ -1,6 +1,13 @@
+// SVG 2 §8.2 viewBox (exact_kernel::object::parse_view_box): four decimal `<number>`s separated by
+// ASCII whitespace and/or a single comma, finite in single precision with positive width and height.
+const VB_NUM = '([+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?)';
+const VB_SEP = '(?:[\\t\\n\\f\\r ]+(?:,[\\t\\n\\f\\r ]*)?|,[\\t\\n\\f\\r ]*)';
+const VIEW_BOX = new RegExp(`^[\\t\\n\\f\\r ]*${VB_NUM}${VB_SEP}${VB_NUM}${VB_SEP}${VB_NUM}${VB_SEP}${VB_NUM}[\\t\\n\\f\\r ]*$`);
 export function symbolBox(text) {
-  const box = text.trim().split(/[\s,]+/).map(Number);
-  return box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0 ? box : [0, 0, 24, 24];
+  const m = typeof text === 'string' ? VIEW_BOX.exec(text) : null;
+  const box = m && m.slice(1).map(s => +s || 0);
+  return box && box.every(n => Number.isFinite(Math.fround(n))) && Math.fround(box[2]) > 0 && Math.fround(box[3]) > 0
+    ? box : [0, 0, 24, 24];
 }
 
 // A path-only template uses one em along the longer side of its viewBox.
