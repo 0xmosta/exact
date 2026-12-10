@@ -34,7 +34,7 @@ export function pointer(e, kind, f) {
   if (typeof window === "undefined") return;
   if (!walking) {
     walking = true;
-    // Every holder is fixed before any down runs, as the native hosts fix the path: a node a handler further in disables or removes still hears the up.
+    // Every holder is fixed before any down runs, as the native hosts fix the path: a node a handler further in disables still hears the up.
     // A scripted `Event` with no `pointerId` is no pointer's, so it ends no stale contact.
     document.addEventListener("pointerdown", ev => { if (ev.pointerId !== undefined) cancelStale(ev.pointerId); const path = Portals?.path(ev) ?? ev.composedPath(); for (const n of path) n.$pointer?.hold(ev); for (const n of path) n.$pointer?.down(ev); }, true);
   }

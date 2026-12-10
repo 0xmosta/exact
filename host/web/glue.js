@@ -468,7 +468,18 @@ export const contextAnchors = new Map();
 // preview view id -> mounted source and entry box
 // @ref LLP 1039 D2, LLP 1061 D4 — viewport facts and display preferences, on every change, without debounce.
 let toldScreenReader = "unknown";
-export const pageFacts = pageReporter(agentMode), pageChanged = () => {
+export const pageFacts = pageReporter(agentMode), geometryChanged = () => {
+  if (!host.wasm || !host.incarnation) return;
+  // A size the runner has not been told goes with the geometry, in one
+  // commit (LLP 1039 D9): the visual viewport's `resize` can come first.
+  if (host.toldSize !== `${innerWidth}x${innerHeight}`) {
+    resizeRunner();
+  } else if (host.wasm.exact_set_viewport_geometry && document.body) {
+    const batch = JSON.parse(readOut(host.wasm.exact_set_viewport_geometry(writeIn(pageGeometry()))));
+    applyBatch(batch);
+    if (!batch.error) notifyKeyboardGeometry();
+  }
+}, pageChanged = () => {
   if (host.wasm?.exact_set_page && host.incarnation) {
     const screenReader = pageFacts.read()["screen-reader"];
     if (screenReader !== toldScreenReader) {
@@ -487,15 +498,7 @@ export const pageFacts = pageReporter(agentMode), pageChanged = () => {
     if (host.wasm.exact_set_display_scale) {
       applyBatch(JSON.parse(readOut(host.wasm.exact_set_display_scale(pageFacts.displayScale()))));
     }
-    // A size the runner has not been told goes with the geometry, in one
-    // commit (LLP 1039 D9): the visual viewport's `resize` can come first.
-    if (host.toldSize !== `${innerWidth}x${innerHeight}`) {
-      resizeRunner();
-    } else if (host.wasm.exact_set_viewport_geometry && document.body) {
-      const batch = JSON.parse(readOut(host.wasm.exact_set_viewport_geometry(writeIn(pageGeometry()))));
-      applyBatch(batch);
-      if (!batch.error) notifyKeyboardGeometry();
-    }
+    geometryChanged();
   }
 };
 // @ref LLP 1039 D11 — notify the root `main`'s `keyboardgeometrychange` handler after D9 commits when the overlap changes.
@@ -564,7 +567,7 @@ export const foldChanged = mediaChanged;
 onFold(foldChanged);
 // @ref LLP 1078 D6 — the posture and the segment counts ride the facts word beside the preferences; the browser resolves the `env(viewport-segment-*)` lengths itself
 visualViewport?.addEventListener("resize", () => { pageChanged(); requestAnimationFrame(positionContexts); });
-onKeyboard(pageChanged); // LLP 1039 D9: the VirtualKeyboard API moves the keys without a resize
+onKeyboard(geometryChanged); // LLP 1039 D9: VirtualKeyboard or visual viewport scroll changes overlap alone
 matchMedia("(forced-colors: active)").addEventListener("change", (event) => {
   if (!event.matches) refreshSymbols();
 });

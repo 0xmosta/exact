@@ -20,6 +20,7 @@ import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChild
 import { Hooks } from "./tree.js";
 import { rt as Link, probe } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
+const THEME_COLOR = true;
 import { headTags } from "./head-tags.js";
 import { canonical } from "./route-pattern.js";
 import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, TASK_REGIONS, routeAt, launchLocation, say, After, Paint, useTraversal, pressFeedback, withTraversal } from "./rt.js";
@@ -114,15 +115,17 @@ function publish() {
     depth[k] = at.length; next[k] = k === "headStatus" ? v : String(v);
   }
   if (JSON.stringify(next) === JSON.stringify(Head)) return;
-  const prevThemeColor = Head.headThemeColor ?? null;
+  const prevThemeColor = THEME_COLOR ? (Head.headThemeColor ?? null) : null;
   for (const k in Head) delete Head[k];
   Object.assign(Head, next);
   Title = undefined;
   pageTitle(Head.headTitle ?? null);
-  const nextThemeColor = Head.headThemeColor ?? null;
-  if (!ThemeColorSynced || nextThemeColor !== prevThemeColor) {
-    ThemeColorSynced = true;
-    syncThemeColor(nextThemeColor);
+  if (THEME_COLOR) {
+    const nextThemeColor = Head.headThemeColor ?? null;
+    if (!ThemeColorSynced || nextThemeColor !== prevThemeColor) {
+      ThemeColorSynced = true;
+      syncThemeColor(nextThemeColor);
+    }
   }
 }
 // The manifest's origin, which the build writes (build.mjs), and a mounted build's `siteHref` (site.js).

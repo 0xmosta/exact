@@ -1,10 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync, watch } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, watch } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 
-import { readBuilds } from '../../scripts/app.mjs';
-import { stringifyExactJson } from '../../scripts/deploy-signing.mjs';
+import { bakeOutput, readBuilds } from '../../scripts/app.mjs';
+import { parseJson, stringifyExactJson } from '../../scripts/deploy-signing.mjs';
+
+const cachedReceiptIdentity = new WeakMap();
 
 /** The receipts a dev loop admits native clients by. A dev loop bakes the web into
  * its own EXACT_BAKE_OUTPUT, and every native build, `dev`'s launches included
@@ -15,6 +17,44 @@ export function readDevBuilds(app, env = process.env) {
   const { EXACT_BAKE_OUTPUT, ...usual } = env;
   const web = (r) => r.compat.inputs.platform === 'web';
   return [...readBuilds(app, env).filter(web), ...readBuilds(app, usual).filter((r) => !web(r))];
+}
+
+/** A `readDevBuilds` reader that caches parsed `*.build.json` receipts by file metadata
+ * (`dev:ino:size:mtimeNs:ctimeNs`) so generations and `/exact.json` requests do not
+ * re-read or re-serialize unchanged native build receipts. */
+export function createDevBuildsReader({ exists = existsSync, readdir = readdirSync, stat = statSync, readFile = readFileSync } = {}) {
+  const byDir = new Map();
+  const readDir = (directory, appId) => {
+    if (!exists(directory)) {
+      byDir.delete(directory);
+      return [];
+    }
+    const prev = byDir.get(directory);
+    const next = new Map();
+    const out = [];
+    for (const name of readdir(directory)) {
+      if (!name.endsWith('.build.json')) continue;
+      const full = resolve(directory, name);
+      const info = stat(full, { bigint: true });
+      const stamp = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
+      let entry = prev?.get(name);
+      if (entry?.stamp !== stamp) {
+        const receipt = parseJson(readFile(full, 'utf8'));
+        cachedReceiptIdentity.set(receipt, null);
+        entry = { stamp, receipt };
+      }
+      next.set(name, entry);
+      if (entry.receipt.version === 1 && entry.receipt.compat?.inputs?.app === appId) out.push(entry.receipt);
+    }
+    byDir.set(directory, next);
+    return out;
+  };
+  return (app, env = process.env) => {
+    if (!env.EXACT_BAKE_OUTPUT) return readDir(bakeOutput(app, env), app.id);
+    const { EXACT_BAKE_OUTPUT, ...usual } = env;
+    const web = (r) => r.compat.inputs.platform === 'web';
+    return [...readDir(bakeOutput(app, env), app.id).filter(web), ...readDir(bakeOutput(app, usual), app.id).filter((r) => !web(r))];
+  };
 }
 // Resource inventories include empty directories, hidden entries and links;
 // compiler directory filters would omit some of these binary inputs.
@@ -44,12 +84,21 @@ export function nativeWatchPaths(receipts, outside, cargo) {
 
 // Receipt validation reads the full native graph only after an input event or
 // a changed receipt. The compiler's metadata polls cover lost notifications.
-export function cacheBuildInputs(validate) {
+export function cacheBuildInputs(validate, serialize = stringifyExactJson) {
   const records = new Map();
   return {
     pending(build) {
       const key = build.compat.target + '/' + build.compat.id;
-      const identity = stringifyExactJson([build.binary, build.settings, build.optionalInputs]);
+      let identity;
+      if (cachedReceiptIdentity.has(build)) {
+        identity = cachedReceiptIdentity.get(build);
+        if (identity == null) {
+          identity = serialize([build.binary, build.settings, build.optionalInputs]);
+          cachedReceiptIdentity.set(build, identity);
+        }
+      } else {
+        identity = serialize([build.binary, build.settings, build.optionalInputs]);
+      }
       let record = records.get(key);
       if (record?.identity !== identity) {
         const resources = nativeResourceInputs(build);

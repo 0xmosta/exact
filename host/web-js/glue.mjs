@@ -71,6 +71,37 @@ export function writeFalse(code, file, names) {
   return code;
 }
 
+export const NOOP_THEME_COLOR = '// Generated: theme-color.js can write nothing on this page (LLP 1047.002 D5.1).\nexport function syncThemeColor() {}\n';
+
+/** Whether `theme-color.js` can write no `<meta name="theme-color">` on this page (LLP 1047.002 D5.1): no head
+ * declares `themeColor`, no external writer can mount one, and either the shell carries a manifest `theme_color`
+ * (Level 2 never yields to the root canvas) or nothing sets `--exact-root-background`. */
+export function themeColorInert({ otherWriter, plan, planCss, planPath, production, stagedBake, manifest, webThemeColors, webHead }) {
+  if (otherWriter || plan.includes('"headThemeColor":')) return false;
+  const hasManifest = planPath
+    ? production && stagedBake.links.some(l => /^<meta\b[^>]*\bname="\s*theme-color\s*"/i.test(l))
+    : webThemeColors(manifest).length > 0;
+  if (hasManifest) return true;
+  return !plan.includes('--exact-root-background') && !planCss.includes('--exact-root-background') && !webHead(manifest).includes('--exact-root-background');
+}
+
+/** Generate `main.js`'s boot-wait lines, omitting statically absent wait slots and single-use closures. */
+export function mainBootWaits({ faces, documents, production, hasMd, languages, once, pictures }) {
+  const base = [faces && 'fonts', documents && 'sheet', documents && 'answers', !production && 'seeded', hasMd && 'mdData'].filter(Boolean);
+  const hasAhead = once.length || pictures;
+  const all = [...base, !languages && hasAhead && 'prepared'].filter(Boolean);
+  const readyGuards = [...base.filter(n => n !== 'fonts'), !languages && hasAhead && 'prepared', languages && 'inLanguage'].filter(Boolean);
+  const langOuter = [documents && 'answers', !production && 'seeded', hasMd && 'mdData'].filter(Boolean);
+  const langInner = [faces && 'fonts', documents && 'sheet', 'module'].filter(Boolean);
+  return [
+    ...(languages ? [`const aheadOf = ${hasAhead ? `waits => ahead([${once}], waits)` : '() => null'};`] : hasAhead ? [`const prepared = ahead([${once}], [${base}]);`] : []),
+    ...(!faces && readyGuards.length ? [`if (${readyGuards.join(' || ')}) { exact.ready = new Promise((r, j) => { booted = r; bootFailed = j; });${production ? '' : ' clock.agent = agentMode();'} }`] : []),
+    languages
+      ? `const go = (f, module) => { const waits = Promise.all([${langOuter.join(', ')}${langOuter.length ? ', ' : ''}Promise.race([Promise.all([${langInner.join(', ')}]), exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { bootFailed?.(e); const l = exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };`
+      : all.length ? `const waits = [${all}].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f).catch(e => { bootFailed?.(e); }) : f();` : 'const go = f => f();',
+  ];
+}
+
 /** Copy the file or directory at `from` to `to` as files this build wrote: their bytes, never their mode. `cpSync`
  * keeps the mode, so from a checkout, an app or a bake that a build system holds read-only it leaves files the build
  * cannot rewrite or copy over, and directories its next run cannot clear. A directory merges into one already at `to`.

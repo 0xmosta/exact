@@ -135,7 +135,7 @@ export function createInputHandlers(opts) {
   // recognizer that stops the event (a pan taking its contact) takes nothing
   // from the pointer events, as on the native hosts.
   // Every holder is fixed before any down runs, as the native hosts fix the
-  // path: a node a handler further in disables or removes still hears the up.
+  // path: a node a handler further in disables still hears the up.
   if (WASM_HOST) root.addEventListener("pointerdown", e => { const path = e.composedPath(); for (const n of path) n.exactPointerDown?.(e, true); for (const n of path) n.exactPointerDown?.(e, false); }, true);
   // Each holding element's end handler, with its contacts. A down anywhere in the document that reuses a held id first
   // cancels that stale contact on every holder, innermost first (pointer.js `cancelStale`, the JS target's).

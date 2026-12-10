@@ -29,7 +29,7 @@ import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
 import { namesFetchOptions } from './stream-names.mjs';
-import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
+import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, mainBootWaits, NOOP_THEME_COLOR, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, themeColorInert, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, emitBakedMarkdown, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, runtimeManualChunks, splitLanguages } from './content-names.mjs';
 import { targetsWeb } from '../../scripts/app-cli.mjs';
@@ -396,6 +396,7 @@ const hasProvenance = hasToolProvenance || ts || rustLinked || plan.includes('./
 flagFalse('rt.js', [['LISTS', hasLists], ['SCROLL_COMMANDS', hasScrollCommands], ['FULLSCREEN_COMMAND', hasFullscreen], ['STORE_WRITES', hasStoreWrites]]);
 flagFalse('resources.js', [['STORE_WRITES', hasStoreWrites]]);
 flagFalse('clock.js', [['PROVENANCE', hasProvenance], ['TOOL_PROVENANCE', hasToolProvenance]]);
+if (themeColorInert({ otherWriter, plan, planCss: readFileSync(resolve(gen, 'app.css'), 'utf8'), planPath, production, stagedBake, manifest, webThemeColors, webHead })) { vgen.write('theme-color.js', NOOP_THEME_COLOR); flagFalse('said.js', [['THEME_COLOR', false]]); flagFalse('document.js', [['THEME_COLOR', false]]); if (!languages && plan.includes('syncThemeColor();')) writeFileSync(resolve(gen, 'app.js'), plan.replace('syncThemeColor();', '')); }
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
 { const lower = hostSrc(resolve(here, 'lower.js')); vgen.write('lower.js', withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : vgen.read(f) })))); }
@@ -637,87 +638,70 @@ vgen.write('main.js', [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, statePrefix, secretPrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  `import { data, journal, clock, inflight, Views, viewId, After${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', commit, Resources, DEVELOPMENT_STORE, statePrefix, secretPrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
   ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), secretPrefix(), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(runtimeAppId)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
   ...(production ? [] : ["import { develop } from './perf.js';"]),
   // A data module's answers, watched from before the app asks (seam.js).
   ...(production || !asks ? [] : ["import { seam } from './perf.js';", 'seam();']),
-  ...(time ? [
-    "import { timeFields } from './facts.js';",
-    "import { reportTime, reportPlace } from './navigation.js';",
-    "data.reserved = { exactTime: (_, a, name) => {",
-    "  const [epochAtZero, utcOffset] = reportTime(clock.now), [locale, timeZone, seed, formatLocale] = reportPlace().split('\\0');",
-    "  return timeFields(name, { epochAtZero, utcOffset, locale, timeZone, seed: Number(seed), formatLocale: formatLocale || locale, resolvedLocale: resolvedLocale() });",
-    "} };",
-    // The zone's offset follows the clock (habits F6): a timer, a `then` or the agent's `clock` that finds the offset
-    // at its instant changed (a DST change, a new zone) answers `exactTime` again first (LLP 1027.000.000 D2).
-    "let told = reportTime(clock.now)[1];",
-    "Clocked.push(() => { const o = reportTime(clock.now)[1]; if (o === told) return; told = o; commit(() => { for (const r of Resources) if (r.source === 'exactTime' || r.clock) R(r); }, 'time'); });",
-  ] : []),
+  ...(time ? ["import { installExactTime } from './facts.js'; import { reportPlace } from './navigation.js'; installExactTime();"] : []),
   ...(ts ? ["import './ts-link.js';", ...(!production ? ["import './ts-seed.js';"] : []), ...(seamLazy ? [
     "import { seam } from './ts-load.js';",
     'const loadSeam = seam(data, inflight, journal, clock);',
   ] : [`import { install as ts${production ? '' : ', watchState'} } from './ts-data.js';`, `ts(data, ${JSON.stringify(rustSources)}${pageModules ? ", () => import('./native.js')" : ''});`, "import { answering } from './ts-fetch.js';"])] : []),
   // File commands can run before the lazy Rust module has loaded.
   ...rustAdmissionImports, ...rustAdmission,
-  ...(ts && !production ? ['Object.assign(globalThis.exact ??= {}, { watchState });'] : []),
-  // The schemes `openURL` may hand to the browser beyond its own (app.json `open_url`, navigation.js `declaredScheme`).
-  ...(manifest.open_url?.schemes?.length ? [`Object.assign(globalThis.exact ??= {}, { openSchemes: ${JSON.stringify(manifest.open_url.schemes)} });`] : []),
   // Before the first render, whose hatched nodes read them (hatches.js `ht`, `page`): the hatch words the web handles,
   // when app.json gives words their platforms (LLP 1075.003.000.001 §4.3, §5: a word it leaves out is shown and never
   // called), and whether the app has a page module at all (none: no module artifact is asked for).
-  ...(hasGpuArtifacts ? [`Object.assign(globalThis.exact ??= {}, { compat: { inputs: { gpuModules: ${JSON.stringify(Object.fromEntries(declaredGpu.map(m => [m.name, m.surfaces])))} } }, production: ${production} });`] : []),
-  `Object.assign(globalThis.exact ??= {}, { pageModule: ${pageModules}${manifest.hatches && !Array.isArray(manifest.hatches) ? `, hatchWords: ${JSON.stringify(hatchWords(manifest, 'web'))}` : ''} });`,
+  `const exact = Object.assign(globalThis.exact ??= {}, { ${[ts && !production && 'watchState', manifest.open_url?.schemes?.length && `openSchemes: ${JSON.stringify(manifest.open_url.schemes)}`, hasGpuArtifacts && `compat: { inputs: { gpuModules: ${JSON.stringify(Object.fromEntries(declaredGpu.map(m => [m.name, m.surfaces])))} } }, production: ${production}`, `pageModule: ${pageModules}`, manifest.hatches && !Array.isArray(manifest.hatches) && `hatchWords: ${JSON.stringify(hatchWords(manifest, 'web'))}`].filter(Boolean).join(', ')} });`,
   // Launch marks install before the app boots; marks.js loads the services after startup.
   ...(launchWeb.length ? ["import { install as launchMarks } from './marks.js';", `const marks = launchMarks(${JSON.stringify(launchWeb.map(m => ({ name: m.name, url: `./${contentFiles[`launch/${m.name}/service.js`]}`, config: { ...(manifest.moduleConfig?.[m.name] ?? {}), 'app.CFBundleIdentifier': manifest.app?.id, 'app.CFBundleName': manifest.app?.name, 'app.CFBundleShortVersionString': manifest.version, 'fact.development': !production } })))});`] : []),
   ...(languages ? [`import {languageTables} from './app.js'; import {prepareLanguages, renderedAnswers} from './language-assets.js'; const inLanguage = prepareLanguages(languageTables, ${args.includes('--inline') ? 'document.baseURI' : 'import.meta.url'});`] : []),
   "const finish = state => {",
   ...(launchWeb.length ? ["  marks.mounted();"] : []), ...(pageModules && !ts ? ["  if (typeof requestAnimationFrame === 'function') painted().then(() => import('./native.js')).then(m => m.pageModule({ changed() {}, agent: clock.agent, now: () => clock.now })).catch(e => journal.push(`t=${clock.now} native: ${e.message}`)); // with no app.ts to connect the page module (ts-data.js)"] : []),
   ...(devReload ? ["  finishDev(); globalThis.__exactDevFirstCommit?.();"] : []),
-  `  Object.assign(globalThis.exact ??= {}, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
+  `  Object.assign(exact, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
   // A development page counts its work and samples its frames (LLP 1079); the agent adapter, only when the agent drives it,
   // else its passive reads, which the dev loop's attach bridge loads once a person allows an agent (LLP 1012.000 D2).
   // The served plan's digest, which a development page's `perf` names (LLP 1079 D2).
-  ...(production ? [] : [`  globalThis.exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(planFile)).digest('hex'))};`, "  globalThis.exact.goTo = goTo;", "  develop(globalThis.exact).catch(console.error);", "  if (clock.agent) globalThis.exact.ready = import('./agent.js').then(m => m.install(globalThis.exact));", "  else globalThis.exact.attachReads = () => import('./agent.js').then(m => m.install(globalThis.exact, { passive: true }));"]),
+  ...(production ? [] : [`  exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(planFile)).digest('hex'))};`, "  exact.goTo = goTo;", "  develop(exact).catch(console.error);", "  if (clock.agent) exact.ready = import('./agent.js').then(m => m.install(exact));", "  else exact.attachReads = () => import('./agent.js').then(m => m.install(exact, { passive: true }));"]),
   ...(containerHatches ? ["  requestAnimationFrame(() => requestAnimationFrame(() => import('./hatches.js').then(m => m.containers())));"] : []),
-  symbolsFirst ? "  const owed = first(); if (owed) { const was = globalThis.exact.ready; globalThis.exact.ready = owed.then(() => was === true ? (globalThis.exact.ready = true) : was); } booted?.(globalThis.exact.ready);" : "  booted?.(globalThis.exact.ready);",
+  symbolsFirst ? "  const owed = first(); if (owed) { const was = exact.ready; exact.ready = owed.then(() => was === true ? (exact.ready = true) : was); } booted?.(exact.ready);" : "  booted?.(exact.ready);",
   "};",
   "const start = defer => { const state = app(defer); if (state !== null) finish(state); };",
   // Plan faces (`ExactPlanStack<n>`, src/faces.rs, boot-fonts.js) wait up to 100 ms before the first render,
   // matching the wasm host's barrier (glue.js prepareFonts); while boot waits, `exact.ready` is a promise.
-  ...(faces ? [`import { waitForFaces${documents ? ', beforeSheetSwap' : ''} } from './boot-fonts.js';`, 'const fonts = waitForFaces();'] : ['const fonts = null;']),
-  ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { loadBakedMarkdown } from './markdown.js';", 'const mdData = loadBakedMarkdown();'] : ['const mdData = null;']),
-  "let booted, bootFailed; if (fonts) (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });",
+  ...(faces ? [`import { waitForFaces${documents ? ', beforeSheetSwap' : ''} } from './boot-fonts.js';`, 'const fonts = waitForFaces();'] : []),
+  ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { loadBakedMarkdown } from './markdown.js';", 'const mdData = loadBakedMarkdown();'] : []),
+  `let booted, bootFailed;${faces ? ' exact.ready = new Promise((r, j) => { booted = r; bootFailed = j; });' : ''}`,
   // What armed itself at module load (sounds' output, a native page module's connection) reads `clock.agent` in a
   // callback that a font wait lets run before the first render, where `mount` sets it: set it now. A production page
   // never enters agent mode (LLP 1069.007 D2): its entry leaves `clock.agent` false here and below, and holds no early
   // animation.
-  ...(production ? [] : ["if (fonts) clock.agent = agentMode();"]),
+  ...(production || !faces ? [] : ["clock.agent = agentMode();"]),
   // A rendered page's sheet holds only its matched rules (LLP 1048.007 D4): fetch `style.css` at boot (high
   // priority, `media: 'not all'`, setting the sheet's media so WebKit never re-fetches `no-store`); on WebKit,
   // disable errored plan faces and defer the swap until face cleanup finishes (expo/exact#3657).
-  ...(documents ? ["const page = typeof document === 'object' && document.querySelector('style[data-exact-page]');",
-  `const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = ${faces ? "() => (l.sheet ? beforeSheetSwap(fonts, () => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }) : r())" : "() => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }"}; l.onerror = r; ${faces ? 'beforeSheetSwap(fonts); ' : ''}page.before(l); });`,
+  ...(documents ? ["const doc = typeof document === 'object' && document, page = doc && doc.querySelector('style[data-exact-page]');",
+  `const sheet = page && new Promise(r => { const l = Object.assign(doc.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = ${faces ? "() => (l.sheet ? beforeSheetSwap(fonts, () => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }) : r())" : "() => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }"}; l.onerror = r; ${faces ? 'beforeSheetSwap(fonts); ' : ''}page.before(l); });`,
   // A waiting page's answers past 1 KB are named, not held (LLP 1048.007 D10): the capture script fetched them as it
   // imported this; the first render waits for them. Where they do not come (no longer kept, a failed fetch, a body
   // that cannot be read) the element stays empty, and the page is built afresh (page-checkpoint.js `read`).
-  `const named = typeof document === 'object' && document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]${languages ? '' : '[data-src]'}');`,
-  languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null).catch(() => null)).then(t => { if (t) named.textContent = t; });"] : ['const sheet = null, answers = null;']),
+  `const named = doc && doc.querySelector('script[type=\"application/vnd.exact.checkpoint\"]${languages ? '' : '[data-src]'}');`,
+  languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (exact.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null).catch(() => null)).then(t => { if (t) named.textContent = t; });"] : []),
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5). The source
   // types decode a launch or checkpoint `answer source` (faults.js `takeSourceAnswer`), so the first render waits for
   // them past the language deadline; outside the agent `seeded` is null and adds no wait.
-  `const seeded = ${production ? 'null' : `agentMode() && (new URL(location.href).searchParams.has('failFetch')${documents ? " || typeof document === 'object' && !!document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]')" : ''}) ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null`};`,
+  ...(production ? [] : [`const seeded = agentMode() && (new URL(location.href).searchParams.has('failFetch')${documents ? " || doc && !!doc.querySelector('script[type=\"application/vnd.exact.checkpoint\"]')" : ''}) ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null;`]),
   // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
-  `const aheadOf = ${once.length || pictures ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded, mdData])'};`,
-  `if ((sheet || answers || seeded || mdData || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });${production ? '' : ' clock.agent = agentMode();'} }`,
-  languages ? `const go = (f, module) => { const waits = Promise.all([answers, seeded, mdData, Promise.race([Promise.all([fonts, sheet, module]), globalThis.exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { bootFailed?.(e); const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };` : `const waits = [fonts, sheet, answers, seeded, mdData, prepared].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f).catch(e => { bootFailed?.(e); }) : f();`,
+  ...mainBootWaits({ faces, documents, production, hasMd: existsSync(resolve(gen, 'markdown.flag')), languages, once, pictures }),
   // Under the agent, an animation the first renders start (an indeterminate progress's turn) is held at the clock it
   // began at after each commit, before a frame shows it, until agent.js, which loads after the first render, takes it
   // (its `register`): never left on the browser's clock, nor turned on the compositor first (LLP 1069.001: a spinner
   // follows the agent's clock), as the wasm host holds each commit's at once.
-  ...(production ? [] : ["if (agentMode()) { const early = (globalThis.exact ??= {}).early = new WeakMap(); After.push(globalThis.exact.holdEarly = () => { let held = false; for (const a of document.getAnimations()) if (!early.has(a) && !globalThis.__exactClipPrecedence?.isShadow(a) && a.id !== '__exact_clip_shadow' && a.playState === 'running' && a.timeline instanceof DocumentTimeline) { early.set(a, clock.now); a.pause(); a.currentTime = 0; held = true; } if (held) globalThis.__exactClipPrecedence?.sync(); }); }"]),
+  ...(production ? [] : ["if (agentMode()) { const early = exact.early = new WeakMap(); After.push(exact.holdEarly = () => { let held = false; for (const a of document.getAnimations()) if (!early.has(a) && !globalThis.__exactClipPrecedence?.isShadow(a) && a.id !== '__exact_clip_shadow' && a.playState === 'running' && a.timeline instanceof DocumentTimeline) { early.set(a, clock.now); a.pause(); a.currentTime = 0; held = true; } if (held) globalThis.__exactClipPrecedence?.sync(); }); }"]),
   ...(rustLinked ? [
     // Rust data: loaded after first pixel, asked synchronously once ready; a plan with a resource that has no compiled
     // value waits for it. Counted in flight, so `clock settle` waits for the source to be ready.
@@ -727,11 +711,15 @@ vgen.write('main.js', [
     // resource keeps what it shows and `failed` is true. A mixed app starts anyway, app.ts answering the rest.
     "let unloaded = null;",
     `const load = () => import('./${rustHost.loader}')` + ".then(m => m.install(data, sources)).catch(e => { unloaded = `the Rust module did not load: ${e?.message ?? e}`; journal.push(`t=${clock.now} ${unloaded}`); }).finally(() => inflight.n--);",
-    "const fail = () => { if (!unloaded) return; const ts = data.ts, owns = data.rustSources; data.answer = (source, ...a) => { if (!ts || owns.has(source)) throw new Error(unloaded); return ts(source, ...a); }; for (const f of data.q.splice(0)) f(); };",
+    ts
+      ? "const fail = () => { if (!unloaded) return; const ts = data.ts, owns = data.rustSources; data.answer = (source, ...a) => { if (!ts || owns.has(source)) throw new Error(unloaded); return ts(source, ...a); }; for (const f of data.q.splice(0)) f(); };"
+      : "const fail = () => { if (!unloaded) return; data.answer = () => { throw new Error(unloaded); }; for (const f of data.q.splice(0)) f(); };",
     "inflight.n++;",
     // Required Wasm (`wait` or mixed) stays outside `languageLaunch.deadline`: starting before it installs would fail unresolved `else` rows.
     // On an unawaited launch, a required fallback cache miss defers mounting until Wasm installs (`data.deferBoot`).
-    `if ((typeof wait === 'function' ? wait() : wait) || ${mixed}) load().then(() => go(() => { start(); fail(); })); else go(() => { let deferred = null; data.deferBoot = true; try { start(resume => { deferred = load().then(() => { fail(); finish(resume()); return globalThis.exact.ready; }); if (!booted) { (globalThis.exact ??= {}).ready = deferred;${production ? '' : ' clock.agent = agentMode();'} } }); } finally { data.deferBoot = false; } if (deferred) return deferred; requestAnimationFrame(() => setTimeout(() => load().then(fail))); });`,
+    mixed
+      ? "load().then(() => go(() => { start(); fail(); }));"
+      : `if (typeof wait === 'function' ? wait() : wait) load().then(() => go(() => { start(); fail(); })); else go(() => { let deferred = null; data.deferBoot = true; try { start(resume => { deferred = load().then(() => { fail(); finish(resume()); return exact.ready; }); if (!booted) { exact.ready = deferred;${production ? '' : ' clock.agent = agentMode();'} } }); } finally { data.deferBoot = false; } if (deferred) return deferred; requestAnimationFrame(() => setTimeout(() => load().then(fail))); });`,
   ] : [seamLazy ? `if (typeof document === 'object' && !document.querySelector('script[type="application/vnd.exact.checkpoint"]')) ${languages ? "go(start, loadSeam());" : "loadSeam().then(() => go(start));"} else go(start);` : 'go(start);']),
   // Build-split chunks no head preloads run when a piece is first used, which may be offline. The entry prepares them
   // as it starts: a `modulepreload` each, not run, at low priority behind the sheet and the fonts its first render

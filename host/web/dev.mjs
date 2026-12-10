@@ -7,7 +7,7 @@ import { bundleHostModule } from '../web-js/glue.mjs';
 import { checkWebPlanBuffers } from '../web-js/module.mjs';
 import { acceptModuleReply, designBatch, failedPhase, phased, phasedAsync, scrubBatch } from './dev-phase.mjs';
 import { classifyDevGeneration, createBakeGraphReader } from './dev-advisory.mjs';
-import { cacheBuildInputs, createContractGraphReader, readDevBuilds as readBuilds, nativeWatchPaths, watchDirectoryInputs, watchModuleSources } from './dev-watch.mjs';
+import { cacheBuildInputs, createContractGraphReader, createDevBuildsReader, nativeWatchPaths, watchDirectoryInputs, watchModuleSources } from './dev-watch.mjs';
 import { directoryInputNames } from '../../scripts/cargo-dep-info.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 let tuning = null;
@@ -1046,6 +1046,7 @@ function pushAssets() {
 // Classification follows the actual producers. Native builds remain frozen
 // until rebuilt; changed compiler inputs are reported as pending, never as
 // a guessed target or compatibility id. @ref LLP 1030 D3; 1030.000 D5.
+const readBuilds = createDevBuildsReader();
 let builtReceipts=readBuilds(app,buildEnv);
 const nativeValidation = cacheBuildInputs(pendingBuildInputs);
 let nativeWatchSignature = null, compilerWatchesReady = false;

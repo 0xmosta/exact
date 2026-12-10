@@ -14,7 +14,7 @@
 //   surface's published record, decoded against each reader's shape.
 import { data, Resources, commit, R, Refusal, Kept, say, Sounds } from "./rt.js";
 import * as rt from "./rt.js";
-import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, rootFullscreen, preferences, UPDATES, updateCode, anyInputCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, preferAnyInput, drawnBox, launchPlatform } from "./navigation.js";
+import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, rootFullscreen, preferences, UPDATES, updateCode, anyInputCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, preferAnyInput, drawnBox, launchPlatform, reportTime, reportPlace } from "./navigation.js";
 
 const asShown = (shown, f) => rt.Origin ? rt.Origin.asShown(shown, f) : f();
 const pageShown = () => rt.Origin ? rt.Origin.pageShown() : true;
@@ -237,6 +237,15 @@ let timeReaders = {};
 export function time(readers) { timeReaders = readers; }
 /** `facts`: every `exactTime` field, by the runner's names; the fields resource `name` declares, in its order. */
 export const timeFields = (name, facts) => byName(timeReaders, name, facts);
+/** Answer `exactTime` from the browser's clock and locale, re-answering when the zone offset moves (LLP 1027.000.000 D2). */
+export function installExactTime() {
+  (data.reserved ??= {}).exactTime = (_, a, name) => {
+    const [epochAtZero, utcOffset] = reportTime(rt.clock.now), [locale, timeZone, seed, formatLocale] = reportPlace().split("\0");
+    return timeFields(name, { epochAtZero, utcOffset, locale, timeZone, seed: Number(seed), formatLocale: formatLocale || locale, resolvedLocale: rt.resolvedLocale() });
+  };
+  let told = reportTime(rt.clock.now)[1];
+  rt.Clocked.push(() => { const o = reportTime(rt.clock.now)[1]; if (o === told) return; told = o; commit(() => { for (const r of Resources) if (r.source === "exactTime" || r.clock) R(r); }, "time"); });
+}
 
 /** Each reader's second entry: the value the build baked, if it baked one
  * (a plan built from source did not): the embedded answer. */
