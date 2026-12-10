@@ -5871,7 +5871,8 @@ linked `role="tablist"`, through `aria-controls`. Unlinked tablists do not selec
 a stack. Routes may pass through `for` and `if`, never another element: the compiler
 refuses one behind a wrapper or in an unlinked panel (`lower-route-place`). Make each
 route `position="absolute" inset=0`: the hosts hide a covered route, as
-`visibility: hidden` does, so an in-flow route still takes its room. A covered
+`visibility: hidden` does, so an in-flow route still takes its room; a
+descendant's `visibility="visible"` does not show through it. A covered
 route stays mounted (its nodes are in `tree`, marked `[hidden]`, or `[inactive]`
 beneath a sheet, which still shows it), so a `testId` two screens share names
 two nodes: give each screen its own (`list-error`, `detail-error`).
