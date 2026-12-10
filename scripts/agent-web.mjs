@@ -1073,21 +1073,27 @@ export async function attachWebTarget({
           if (!contact) throw new Error('no contact is down');
           // A clock moved while the contact was down (`clock +500` between legs) moves its timestamps too, so a
           // velocity read from them sees the pause; the move's own time ends at the clock's.
-          const caught = async (ms) => { contact.t = Math.max(contact.t, (contact.origin + (await ask({ op: 'tags' })).clock - ms) / 1000); };
+          const caught = async (ms, own = contact) => { own.t = Math.max(own.t, (own.origin + (await ask({ op: 'tags' })).clock - ms) / 1000); };
           if (kind === 'move') {
-            const to = { x: opts.x ?? contact.x + (opts.dx ?? 0), y: opts.y ?? contact.y + (opts.dy ?? 0) };
+            const own = contact, from = { x: own.x, y: own.y };
+            const to = { x: opts.x ?? from.x + (opts.dx ?? 0), y: opts.y ?? from.y + (opts.dy ?? 0) };
             const ms = Math.max(0, opts.ms ?? 0);
-            await caught(ms);
+            await caught(ms, own);
+            if (contact !== own) return { error: 'contact ended during move', delivery: 'platform' };
             const steps = Math.max(1, Math.round(ms / 16));
+            own.modifiers = held;
             for (let i = 1; i <= steps; i++) {
+              if (contact !== own) return { error: 'contact ended during move', at: [own.x, own.y], delivery: 'platform' };
               const t = i / steps;
-              contact.t += (ms || 16) / steps / 1000;
-              const at = { x: contact.x + (to.x - contact.x) * t, y: contact.y + (to.y - contact.y) * t };
-              if (mouse) await button('mouseMoved', at, contact.t, 1);
-              else await finger('touchMove', [at], contact.t);
+              own.t += (ms || 16) / steps / 1000;
+              const at = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+              if (mouse) await button('mouseMoved', at, own.t, 1);
+              else await finger('touchMove', [at], own.t);
+              own.x = at.x; own.y = at.y;
               if (ms) await sleep(ms / steps);
             }
-            contact = { ...contact, ...to, mouse, modifiers: held };
+            if (contact !== own) return { error: 'contact ended during move', at: [own.x, own.y], delivery: 'platform' };
+            own.x = to.x; own.y = to.y; own.mouse = mouse; own.modifiers = held;
             await frame();
             return { phase: 'move', at: [to.x, to.y], delivery: 'platform' };
           }
@@ -1098,12 +1104,14 @@ export async function attachWebTarget({
             }
             return { phase: 'hold', at: [contact.x, contact.y], delivery: 'platform' };
           }
-          await caught(0);
-          // A mouse has no cancel: its button comes up where it is.
-          if (mouse) await button('mouseReleased', contact, contact.t + 0.008, 0);
-          else await finger(kind === 'up' ? 'touchEnd' : 'touchCancel', [], contact.t + 0.008);
-          const at = [contact.x, contact.y];
+          const own = contact;
+          await caught(0, own);
+          if (contact !== own) throw new Error('no contact is down');
           contact = null;
+          // A mouse has no cancel: its button comes up where it is.
+          if (mouse) await button('mouseReleased', own, own.t + 0.008, 0);
+          else await finger(kind === 'up' ? 'touchEnd' : 'touchCancel', [], own.t + 0.008);
+          const at = [own.x, own.y];
           await frame();
           const note = mouse ? null : await evaluate(`(${pageContact})('finish')`);
           return { phase: kind, at, delivery: 'platform', ...(note ? { note } : {}) };

@@ -592,3 +592,48 @@ engineTest.chromium('under the agent a page past its language deadline waits for
     } finally { release.resolve(); await browser.close(); server.stop(true); }
   });
 }, 60000);
+
+test('languageHead clears exact.ready when its entry import rejects so a later interaction can retry', async () => {
+  const root = resolve(import.meta.dir, '../..');
+  const stage = mkdtempSync(resolve(root, 'target/language-head-test-'));
+  const saved = Object.fromEntries(['document', 'localStorage', 'navigator', 'exact', 'performance'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  try {
+    for (const file of ['language-assets.js', 'fetch-table.js']) {
+      writeFileSync(resolve(stage, file), readFileSync(resolve(import.meta.dir, file)));
+    }
+    writeFileSync(resolve(stage, 'sha256.js'), readFileSync(resolve(import.meta.dir, '../web/sha256.js')));
+    writeFileSync(resolve(stage, 'strings.js'), 'export const LocaleSlot = "#locale";\n');
+    writeFileSync(resolve(stage, 'rt.js'), 'export const Chosen = null, strings = () => {}, locale = () => "en", commit = () => {}, stood = () => {}, say = () => {}, inflight = { n: 0 }, journal = [], resolvedLocale = () => "en", W = 0, R = 0, Resources = [];\n');
+    writeFileSync(resolve(stage, 'mount.js'), 'export const adoptAll = () => {}, checkpoint = () => null;\n');
+    const { languageHead } = await import(resolve(stage, 'language-assets.js'));
+    const style = {
+      props: new Map(),
+      getPropertyValue: k => style.props.get(k)?.[0] ?? '',
+      getPropertyPriority: k => style.props.get(k)?.[1] ?? '',
+      setProperty: (k, v, p = '') => style.props.set(k, [v, p]),
+    };
+    let onReady;
+    globalThis.exact = {};
+    globalThis.localStorage = { getItem: () => '"de"' };
+    globalThis.navigator = { language: 'en-US' };
+    globalThis.document = {
+      baseURI: 'file://' + stage + '/',
+      documentElement: { lang: 'en', dir: 'ltr', inert: false, style },
+      head: { append() {} },
+      createElement: () => ({}),
+      addEventListener: (name, fn) => { if (name === 'DOMContentLoaded') onReady = fn; },
+    };
+    languageHead([['en', null], ['de', null]], 'exact.state.#locale', './missing-entry-never-exists.js');
+    expect(typeof onReady).toBe('function');
+    onReady();
+    expect(globalThis.exact.ready).toBeDefined();
+    await Promise.resolve(globalThis.exact.ready).catch(() => {});
+    await new Promise(r => setTimeout(r, 0));
+    expect(globalThis.exact.ready).toBeUndefined();
+    expect(globalThis.document.documentElement.inert).toBe(false);
+    expect(globalThis.exact.journal.some(line => line.includes('adoption failed:'))).toBe(true);
+  } finally {
+    for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    rmSync(stage, { recursive: true, force: true });
+  }
+});

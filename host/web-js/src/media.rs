@@ -217,6 +217,9 @@ pub(crate) fn populate(
                         _ => kw.as_str(),
                     };
                     let _ = write!(css, "{property}:{value};");
+                    if style == StyleId::ObjectFit {
+                        css.push_str("--exact-tint-size:100% 100%;");
+                    }
                     if style == StyleId::Transition && !node_press.is_empty() {
                         css.push_str("--exact-press-timing:initial;");
                     }
@@ -1020,6 +1023,25 @@ component App
         assert!(
             !media.contains("--exact-translate-x:0px;"),
             "media transition must not overwrite base translate axes:\n{media}"
+        );
+    }
+
+    #[test]
+    fn media_object_fit_unset_resets_tint_size() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    image "assets/a.png" -exact-tint-color="currentcolor" object-fit="cover" width=16 height=16 alt=""
+      @media (min-width: 900px)
+        object-fit="unset"
+"#,
+        )
+        .unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let media = &out.css[out.css.find("@media ").expect(&out.css)..];
+        assert!(
+            media.contains("object-fit:unset;--exact-tint-size:100% 100%;"),
+            "media object-fit=unset must reset --exact-tint-size:\n{media}"
         );
     }
 }

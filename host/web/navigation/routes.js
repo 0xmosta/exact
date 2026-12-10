@@ -782,6 +782,7 @@ function watchClearBars() {
 /** What a projection reads before it writes any presentation: for each navigation root its stacks and the route each
  * shows, the computed styles the presentation follows (kept as values, since computed styles are live), and `leaving`,
  * the panels and routes it hides, which focus leaves. A root with no route to show has no `key` and is left as it is. */
+const coveredBySheet = (f, i) => f.modal && (i >= f.beneath && i < f.presented || f.found.width > 0 && isLeadingColumn(f.found, i));
 function readProjections(root, log) {
   const projections = navigationRoots(root).map((nav) => {
     const [list, panels] = tabsOf(nav);
@@ -826,6 +827,7 @@ function readProjections(root, log) {
       const found = splitOf(routes, selected), inspector = SPLITS && SHEETS && found.width ? inspectorColumn(routes, selected, presented, over, found.detail) : -1;
       const live = found.width && (!sheet(routes[presented]) || inspector >= 0);
       const detailLive = inspector >= 0 ? routes.findLastIndex((r, i) => i > found.leadingEnd && i < inspector && !sheet(r) && sheetAt(routes, i) < 0) : -1;
+      const modal = over[presented] && inspector < 0, beneath = routes.findLastIndex((r, i) => i < presented && !over[i]);
       return {
         selected,
         presented,
@@ -833,6 +835,8 @@ function readProjections(root, log) {
         inspector,
         detailLive,
         live,
+        modal,
+        beneath,
         over,
         headers: BARS ? routes.map((route) => {
           const header = headerOf(route);
@@ -845,9 +849,14 @@ function readProjections(root, log) {
         }) : []
       };
     });
+    const dlg = SHEETS && document.activeElement?.closest?.("dialog:modal");
     const leaving = [
       ...panels.filter((_, index) => index !== at),
-      ...stacks.flatMap((routes, stack) => routes.filter((_, index) => index !== facts[stack].selected && !(facts[stack].live && isLeadingColumn(facts[stack].found, index)) && index !== facts[stack].detailLive))
+      ...stacks.flatMap((routes, stack) => {
+        const f = facts[stack];
+        return routes.filter((route, index) => index !== f.selected && !(f.live && isLeadingColumn(f.found, index)) && index !== f.detailLive
+          && !(dlg && stack === at && route.contains(dlg) && (heldRoutes.has(route) || coveredBySheet(f, index))));
+      })
     ];
     Object.assign(projection, { key: sel.key, at, facts, leaving });
   }
@@ -1297,7 +1306,6 @@ export const navigation = {
             slidesEnd(viewParent(routes[selected]));
           }
         }
-        const modal = over[presented] && inspector < 0, beneath = routes.findLastIndex((r, i) => i < presented && !over[i]);
         // a popover route the browser presents is nonmodal: the page under it stays live, with no scrim
         const popover = SHEETS && stack === at && inspector < 0 && routePopover(nav, routes, presented, selected, { back: (route) => sheetBack(nav, route), project: () => navigation.project(root, log), find: liveById });
         if (SHEETS) {
@@ -1309,11 +1317,11 @@ export const navigation = {
         // a sheet is modal: the root's tab bar is inert beneath it, as the route it covers is (LLP 1115.000 D4.5)
         // The sheet each route shows in, and the sheets something shown is in.
         const shownIn = routes.map((r, i) => i === inspector ? -1 : sheetAt(routes, i));
-        const inUse = SHEETS && new Set(shownIn.filter((s, i) => s >= 0 && (i === selected || live && isLeadingColumn(found, i) || modal && (i >= beneath && i < presented || split > 0 && isLeadingColumn(found, i)))));
+        const inUse = SHEETS && new Set(shownIn.filter((s, i) => s >= 0 && (i === selected || live && isLeadingColumn(found, i) || coveredBySheet(facts[stack], i))));
         for (const [index, route] of routes.entries()) {
           const leading = isLeadingColumn(found, index);
           const active = index === selected || live && leading || inspector >= 0 && index === detailLive;
-          const covered = modal && (index >= beneath && index < presented || split > 0 && leading);
+          const covered = coveredBySheet(facts[stack], index);
           // a sheet shows what it sits over: the page (in the strip above a narrow sheet) and any sheets between, which only the top one dims
           route.style.visibility = active || covered || heldRoutes.has(route) ? "" : "hidden";
           route.toggleAttribute("data-exact-covered", covered && !popover);

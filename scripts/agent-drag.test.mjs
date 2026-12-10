@@ -1210,3 +1210,91 @@ test('landed and clock data track a host clock advanced by an input such as an A
   const afterData = await s.clock('+50');
   expect(afterData.clock).toBe(650);
 });
+
+// #1766 review: a plain `during` read pending past DRAG_BOUNDS.total clears `s.held` immediately and cannot clobber a later drag's `s.held`.
+test('a timed-out plain during read clears s.held immediately and cannot clear a later drag\'s s.held', async () => {
+  const saved = DRAG_BOUNDS.total;
+  DRAG_BOUNDS.total = 40;
+  try {
+    let settleLate;
+    const s = {
+      contact: null, held: null, now: 0,
+      async layout() { return { nodes: [{ id: 1, x: 0, y: 0, w: 200, h: 200 }], viewport: { w: 400, h: 800 } }; },
+      async op() { return { lines: [], next: 0 }; },
+      async pointer(phase) { if (phase === 'up' || phase === 'cancel') s.contact = null; return { at: [100, 100], delivery: 'platform' }; },
+      async landed(r) { return r; },
+    };
+    const carrier = { async input() { return { at: [100, 100], delivery: 'platform', contact: true }; } };
+    const lateOp = () => new Promise(resolve => { settleLate = resolve; });
+    await expect(dragTap({ s, carrier, node: { id: 1 }, target: 'card', host: 'web', timing: 'agent', tapRefusal: async (_, __, e) => e },
+      { dx: 20, dy: 0, over: 10, during: [lateOp] })).rejects.toThrow('outlasted 40 ms');
+    expect(s.held).toBeNull();
+    // Simulate a second drag holding `s.held`; settling the stale timed-out read must not clear it.
+    s.held = 'other-card';
+    settleLate('late');
+    await Promise.resolve();
+    await new Promise(r => setTimeout(r, 5));
+    expect(s.held).toBe('other-card');
+  } finally { DRAG_BOUNDS.total = saved; }
+});
+
+// #1766 review: cancelling a paused move, pressing a new contact, and resuming the stale move must not deliver up/cancel to the new contact.
+test('a cancelled and resumed stale move refuses without delivering up or cancel to a newer contact', async () => {
+  const { sessionInput } = await import('./agent-input.mjs');
+  let resumeMove;
+  const phases = [], s = {
+    contact: null, held: null, now: 0,
+    async layout() { return { nodes: [{ id: 1, x: 0, y: 0, w: 200, h: 200 }], viewport: { w: 400, h: 800 } }; },
+    async op() { return { lines: [], next: 0 }; },
+    async clock(spec) { s.now += Number(spec.slice(1)); return {}; },
+    async landed(r) { return r; },
+  };
+  const carrier = {
+    async input(id, phase, opts) {
+      phases.push([phase, opts]);
+      if (phase === 'down') return { at: [100, 100], delivery: 'platform', contact: true };
+      if (phase === 'move') return new Promise(resolve => { resumeMove = () => resolve({ at: [120, 100], delivery: 'platform' }); });
+      return { at: [120, 100], delivery: 'platform' };
+    },
+  };
+  Object.assign(s, sessionInput(s, { carrier, host: 'web', timing: 'platform' }));
+  const firstDrag = dragTap({ s, carrier, node: { id: 1 }, target: 'card', host: 'web', timing: 'platform', tapRefusal: async (_, __, e) => e },
+    { dx: 20, dy: 0, over: 100 });
+  while (!resumeMove) await new Promise(r => setTimeout(r, 1));
+  const newerContact = { x: 10, y: 10 };
+  // Cancel old contact and press a new one before the stale move finishes.
+  s.contact = null;
+  s.contact = newerContact;
+  resumeMove();
+  await expect(firstDrag).rejects.toThrow('contact ended during drag');
+  expect(s.contact).toBe(newerContact);
+  expect(phases.map(([p]) => p)).toEqual(['down', 'move']);
+});
+
+// #1766 review: interrupting a multi-sample Chromium mouse move lifts at the last delivered sample rather than the press point.
+need('chrome', chromium().unavailable)('interrupting a multi-sample Chromium mouse move updates contact before lift', async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(`<!doctype html>
+    <style>body{margin:0}#pad{width:400px;height:400px}</style>
+    <main id="exact-root" data-boot-ms="0"><div id="pad"></div></main>
+    <script>
+      globalThis.moves = []; globalThis.upAt = null;
+      window.addEventListener('mousemove', e => { if (e.buttons & 1) globalThis.moves.push(e.clientX); });
+      window.addEventListener('mouseup', e => { globalThis.upAt = e.clientX; });
+      globalThis.exact = {ready: Promise.resolve(), views: new Map([[1, document.querySelector('#pad')]]),
+        agentSettled: async req => ({clock:0, nodes: req.op === 'layout' ? [{id:1, x:0, y:0, w:400, h:400}] : []})};
+    </script>`, { headers: { 'content-type': 'text/html' } }) });
+  let session;
+  try {
+    session = await open({ host: 'web', url: server.url.href, size: [400, 400] });
+    const c = session.carrier;
+    await c.input(1, 'down', { x: 20, y: 20, mouse: true });
+    const moving = c.input(null, 'move', { x: 320, y: 20, ms: 400 });
+    for (let i = 0; i < 100 && (await c.evaluate('globalThis.moves.length')) < 2; i++) await new Promise(r => setTimeout(r, 5));
+    const up = await c.input(null, 'up', {});
+    const moved = await moving;
+    const upX = await c.evaluate('globalThis.upAt');
+    expect(up.at[0]).toBeGreaterThan(20);
+    expect(upX).toBeGreaterThan(20);
+    expect(moved.error).toContain('contact ended during move');
+  } finally { try { await session?.close(); } finally { server.stop(true); } }
+}, 30_000);

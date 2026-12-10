@@ -722,3 +722,22 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
     expect([engine, seen]).toEqual([engine, [['frame', 'add', 'add'], ['shadow field', 'add', 'add'], ['shadow frame', 'add', 'add']]]);
   } finally { await browser.close(); server.close(); }
 }, 90000);
+
+check('pushing a sheet keeps focus inside a live modal dialog in the covered route, while hiding the route blurs it', () => inChrome(async (evaluate) => {
+  await evaluate(`(() => {
+    const dlg = document.createElement('dialog');
+    dlg.id = 'covered-modal';
+    dlg.innerHTML = '<button id="dlg-btn">Stay</button>';
+    document.getElementById('list').append(dlg);
+    dlg.showModal();
+    document.getElementById('dlg-btn').focus();
+  })()`);
+  expect(await evaluate('focus()[0]')).toBe('dlg-btn');
+  expect(await evaluate(`push('s', '/s', { sheet: true }); [focus()[0], document.getElementById('covered-modal').open]`)).toEqual(['dlg-btn', true]);
+  expect(await evaluate(`pop(); focus()[0]`)).toBe('dlg-btn');
+  // Pushing a full-screen route hides #list (not painted), so focus leaves the dialog.
+  expect(await evaluate(`push('1', '/item/1'); focus()[0]`)).not.toBe('dlg-btn');
+  // Switching tabs hides the tabpanel, so focus leaves a modal dialog in the inactive tab too.
+  await evaluate(`pop(); document.getElementById('dlg-btn').focus(); show('other');`);
+  expect(await evaluate('focus()[0]')).not.toBe('dlg-btn');
+}), 60000);

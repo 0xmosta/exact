@@ -225,6 +225,9 @@ test('clock data drains action microtasks before due timers and clock settle tol
   expect((await session.state()).resources.micro).toBe('false');
   await session.carrier.evaluate(`globalThis.exact.clock.timers.push({ due: 50, once: true, data: true, action: () => true })`);
   expect(await session.clock('settle')).toMatchObject({ settled: true });
+  expect(await session.clock('100')).toMatchObject({ clock: 100 });
+  await expect(session.clock('99')).rejects.toThrow('the clock cannot go backwards (100 → 99)');
+  expect(await session.clock('100')).toMatchObject({ clock: 100 });
 }, undefined, `export const grants = '';
 export async function answer(source: string, args: [boolean?]) {
   if (source === 'gate') {

@@ -710,6 +710,7 @@ export function install(exact, { passive = false } = {}) {
           if (busy.length && !exact.inflight.n) return { clock: exact.clock.now, settled: false, reason: 'busy', busy };
           return { clock: exact.clock.now, settled: !exact.inflight.n && !world.pending, ...world.reply };
         }
+        if (Number.isFinite(req.to) && req.to < exact.clock.now) return { error: `the clock cannot go backwards (${exact.clock.now} → ${req.to})` };
         // A jump that crosses timers stops after each timer whose commit
         // sends, and its reply lands before the next fires, as the wasm
         // host's does (Runner::advance_until_request): the runner keeps one

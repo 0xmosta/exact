@@ -1383,15 +1383,16 @@ test('a linked bake follows a setting whose value stays but whose source moved',
     const app = { dir, name: 'app' }, baked = linkedBakeDir(env, 'macos', target);
     const inlined = () => JSON.parse(readFileSync(resolve(baked, 'app.module.json'), 'utf8')).env.API_BASE_URL;
     const bakedAt = () => JSON.parse(readFileSync(resolve(baked, 'inputs.json'), 'utf8')).at;
+    const sha = text => createHash('sha256').update(text).digest('hex');
     bakeOutside(app, 'macos', target, env);
-    assert.deepEqual(inlined(), { value: 'http://a.example', source: 'environment' });
+    assert.deepEqual(inlined(), { length: 'http://a.example'.length, sha256: sha('http://a.example'), source: 'environment' });
     const first = bakedAt();
     bakeOutside(app, 'macos', target, env);
     assert.equal(bakedAt(), first, 'nothing changed: the bake is reused');
     // The command was not given it this time: Bun loaded the same value, and the note says so.
     env.EXACT_BUN_LOADED = 'API_BASE_URL';
     bakeOutside(app, 'macos', target, env);
-    assert.deepEqual(inlined(), { value: 'http://b.example', source: 'default' });
+    assert.deepEqual(inlined(), { length: 'http://b.example'.length, sha256: sha('http://b.example'), source: 'default' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 600_000);
 

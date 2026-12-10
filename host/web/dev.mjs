@@ -28,7 +28,7 @@ import { guardFlags } from '../../scripts/help.mjs';
 import { webPortRange } from '../../scripts/agent-launch.mjs';
 import { developmentOpenPage, localInstaller } from './local-install.mjs';
 import { attachDevControls, createLaunchGate, parseDevLaunchFlags } from './dev-keys.mjs';
-import { childTreeOptions, claimDevLoop, runBuildTree, startupBuilds, stopBuildTree } from './dev-startup.mjs';
+import { childTreeOptions, claimDevLoop, injectWasmDevScripts, runBuildTree, startupBuilds, stopBuildTree } from './dev-startup.mjs';
 import { loopWebDist, requireWebOutput, resolveOutputParent, webBuildPath } from '../../scripts/web-build.mjs';
 import { foreignBeside } from './generations.mjs';
 import { designPath, frameOnlyByTool, formaServer } from '../../scripts/forma-server.mjs';
@@ -1439,7 +1439,7 @@ const serve = async (req, res) => {
     // The page's first boot is the current generation, named here for
     // dev.js to fetch (LLP 1007 §6), never app.wasm's older baked plan.
     const first = current ? `<meta name="exact-dev-generation" content="${JSON.stringify(announcement()).replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)}">\n` : '';
-    if (index) body = body.toString().replace('<script type="module" src="./glue.js"></script>', `${first}<script type="module" src="./glue.js"></script>\n<script type="module" src="./dev.js"></script>`);
+    if (index) body = injectWasmDevScripts(body.toString(), first);
     body = installer.page(found.route, body, access);
     sendDevBody(req, res, found.route, body, { 'content-type': webContentType(found.route), ...(index ? { vary: 'Accept' } : {}) }, sendStaticBody, status);
   } catch { try { res.writeHead(404); res.end(); } catch { /* mid-write */ } }

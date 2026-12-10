@@ -17,7 +17,7 @@ import vm from 'node:vm';
 import { brotliCompressSync, createBrotliCompress, constants } from 'node:zlib';
 import { createCSS, createDocument, esc } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
-import { canonical, documentPath, matchPattern, mountedHref, withBase } from './route-pattern.js';
+import { canonical, cleanURL, documentPath, matchPattern, mountedHref, withBase } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
 import { headTags } from './head-tags.js';
 import { lightDarkHalves } from './theme-color.js';
@@ -35,6 +35,14 @@ import {
 export { BUILD_CONCURRENCY, errorDiagnostics, flushDiagnostics, mapOrdered, MAX_IPC_CHUNK_BYTES, MAX_PENDING_DIAGNOSTIC_BYTES };
 
 const DEADLINE = 3000;
+// Parse a scheme-less render location as a path against a synthetic origin, folding
+// path backslashes first so `//docs/guide` and `\\docs\\guide` never name an authority.
+const renderPathURL = (input) => {
+  const cleaned = cleanURL(String(input)), cut = cleaned.search(/[?#]/);
+  const head = (cut < 0 ? cleaned : cleaned.slice(0, cut)).replace(/\\/g, '/');
+  const rest = cut < 0 ? '' : cleaned.slice(cut);
+  return new URL((head.startsWith('//') ? '/.' : '') + head + rest, 'http://render.invalid');
+};
 const requestCredentials = (input, init) => {
   const given = init?.credentials;
   return String(given === undefined ? input instanceof Request ? input.credentials : 'same-origin' : given);
@@ -565,7 +573,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       if (explicit && !['https:', 'http:'].includes(explicit.protocol)) throw new TypeError('render needs a page path or an absolute HTTP(S) URL');
       pageOrigin = explicit?.origin ?? published?.origin;
       const trusted = pageOrigin ?? ctx.__exactRenderOrigin;
-      const page = explicit ?? new URL(typeof path === 'string' && path.startsWith('//') ? '/.' + path : path, 'http://render.invalid');
+      const page = explicit ?? renderPathURL(path);
       // Only a complete URL from the embedder supplies an authority. A request target, even
       // one starting with two slashes, contributes only its path and query.
       document.URL = trusted ? trusted + page.pathname + page.search : undefined;
@@ -575,7 +583,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       document.baseURI = /^https?:$/.test(resolved.protocol) ? resolved.href : url.href;
       return page;
     };
-    const mount = new URL(base, 'http://render.invalid');
+    const mount = renderPathURL(base);
     at(mount.pathname + mount.search);
     return { ctx, at, read, prefers, dispose, errors, missingOrigin, finishDiagnostics, diagError: () => diagError, diagFailed: diagFailure.promise };
   };
@@ -762,7 +770,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   return async function page(location, header) {
     // Laid out for the reader's viewport (LLP 1048.006), and kept per viewport.
     const viewport = viewportOf(header), key = () => `${location} ${JSON.stringify({ ...viewport, touch: input && viewport.touch })}`;
-    const query = new URL(location, 'http://render.invalid').searchParams;
+    const query = (URL.canParse(location) ? new URL(location) : renderPathURL(location)).searchParams;
     const driven = render.production === false && ['', '1'].includes(query.get('agent')) && query.get('failFetch') === '1';
     let faults;
     if (driven) {

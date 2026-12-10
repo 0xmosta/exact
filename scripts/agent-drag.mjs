@@ -271,7 +271,11 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
   }
   if (opts.beforeInput) await opts.beforeInput(legs);
   // Each op runs with input refused; the runner path bounds each one by the gesture.
-  const held = (op) => async () => { s.held = target; try { return await op(); } finally { s.held = null; } };
+  const held = (op) => {
+    let active = true;
+    const stop = () => { if (active) { active = false; if (s.held === target) s.held = null; } };
+    return Object.assign(async () => { s.held = target; try { return await op(); } finally { stop(); } }, { stop });
+  };
   if (carrier.touches) {
     let r;
     // A still drag's ops first wait up to `REACH_MS` for the touch to reach its view, inside the finger's time: the
@@ -297,14 +301,16 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
     return noted(await s.landed({ ...r, ...(r.drag ? { drag: { ...r.drag, hold } } : {}), target, ...(scrolled ? { scrolled } : {}), carrier: host, mode: timing }), await reorderNotes(s, mark));
   }
   // The carrier's phases, each reply checked: an error or a refusal releases the contact and throws.
-  let down, done = [], up;
+  let down, contact = null, done = [], up;
   // A phase's note (a refused write, said once a drive) is the drag's: its reply carries it (`noted`).
   const phaseNotes = [];
   const phase = async (name, opts) => {
+    if (!contact || s.contact !== contact) throw new Error(`drag: ${name}: contact ended during drag`);
     const r = await s.pointer(name, opts);
     if (r.error || r.delivery === 'unsupported') throw new Error(`drag: ${name}: ${r.error ?? r.reason ?? 'unsupported'}`);
     if (r.landError) throw new Error(`drag: ${name} was delivered; landing what it started failed: ${r.landError}`);
     if (r.note) phaseNotes.push(r.note);
+    if (name !== 'up' && name !== 'cancel' && s.contact !== contact) throw new Error(`drag: ${name}: contact ended during drag`);
     return r;
   };
   try {
@@ -317,7 +323,8 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
     catch (error) { throw await tapRefusal(s, target, error); }
     if (down.error) throw new Error(`drag: down: ${(await tapRefusal(s, target, new Error(down.error))).message}`);
     if (down.delivery !== 'unsupported') {
-      s.contact = down.contact === false ? null : { x: down.at[0], y: down.at[1] };
+      contact = down.contact === false ? null : { x: down.at[0], y: down.at[1] };
+      s.contact = contact;
       if (Number.isFinite(down.clock)) s.now = down.clock;
     }
     if (down.delivery === 'unsupported' && ['ios', 'host-ios'].includes(host)) {
@@ -356,9 +363,10 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
       for (const op of leg.during) {
         let timer;
         const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`drag: an op during it outlasted ${DRAG_BOUNDS.total} ms`)), DRAG_BOUNDS.total); });
-        const running = held(op)();
+        const run = held(op);
+        const running = run();
         running.catch(() => {});
-        try { done.push(await Promise.race([running, late])); } finally { clearTimeout(timer); }
+        try { done.push(await Promise.race([running, late])); } finally { clearTimeout(timer); run.stop(); }
       }
       const moved = timing !== 'platform' && s.now > before ? s.now - before : 0, hold = Math.max(0, leg.hold - moved);
       if (hold) await phase('hold', { ms: hold, ...seek });
@@ -367,13 +375,13 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
   } catch (error) {
     // Never leave the finger down: cancel, else lift (AppKit has no cancel). If neither is confirmed the contact stays recorded, and says so.
     // A `down` that threw may still have pressed: release at the carrier, whose own contact decides.
-    if (!down) for (const name of ['cancel', 'up']) await carrier.input(null, name, {}).catch(() => null);
+    if (!down && !s.contact) for (const name of ['cancel', 'up']) await carrier.input(null, name, {}).catch(() => null);
     for (const name of ['cancel', 'up']) {
-      if (!s.contact) break;
+      if (!contact || s.contact !== contact) break;
       const r = await s.pointer(name).catch(() => null);
-      if (r && !r.error && r.delivery !== 'unsupported') s.contact = null;
+      if (r && !r.error && r.delivery !== 'unsupported' && s.contact === contact) s.contact = null;
     }
-    if (s.contact) error.message += '; the contact could not be released (tap cancel, or close the session)';
+    if (contact && s.contact === contact) error.message += '; the contact could not be released (tap cancel, or close the session)';
     throw error;
   }
   return noted(await s.tagged({ tapped: node.id, target, ...(scrolled ? { scrolled } : {}), at: down.at, drag: said, lifted: up.at, ...(done.length ? { during: done } : {}), delivery: down.delivery, carrier: host, mode: timing }), [...new Set(phaseNotes), ...await reorderNotes(s, mark)]);

@@ -1003,3 +1003,28 @@ component App
     expect(html).toMatch(/@media \(min-width:900px\)\{[^{}]*\{height:20px;--exact-said-height:\s*;?\}/);
   });
 }, 120000);
+
+test('the JS renderer parses scheme-less // and backslash locations as paths without dropping the first segment', async () => {
+  await builtPages(`routes nav
+  home "/" render=request
+  guide "/guide" render=request
+  docs "/docs/guide" render=request
+  notfound render=request
+
+component App
+  view
+    main
+      text \`\${top(nav).name}:\${top(nav).url}\` testId="route"
+`, null, async ({ status, output, dist }) => {
+    expect(status, output).toBe(0);
+    const { renderer } = await import('./render.mjs');
+    const render = renderer(dist);
+    for (const input of ['//docs/guide?q=x', '\\\\docs\\guide?q=x', '/\\docs/guide?q=x']) {
+      const page = await render(input);
+      expect(page.html, input).not.toContain('>guide:/guide');
+      expect(/data-path="([^"]*)"/.exec(page.html)?.[1], input).toBe('/docs/guide');
+      const checkpoint = JSON.parse(/<script type="application\/vnd.exact.checkpoint"[^>]*>([^<]*)<\/script>/.exec(page.html)[1]);
+      expect(checkpoint.location, input).toBe('//docs/guide?q=x');
+    }
+  });
+}, 120000);

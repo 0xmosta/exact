@@ -113,6 +113,7 @@ export function languageHead(rows, key, entry) {
       const page = globalThis.exact;
       const ready = page.ready ??= import(url);
       Promise.resolve(ready).catch(error => {
+        if (page.ready === ready) page.ready = undefined;
         launch.finish();
         launch.report('adoption failed: ' + error, html.lang);
       });

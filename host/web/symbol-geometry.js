@@ -120,10 +120,11 @@ export function tintFits(el) {
   want('mask-size', rasterMaskSize[fit], cs.maskSize, fit === 'scale-down' ? cs.getPropertyValue('--exact-tint-fit').trim() || 'contain' : undefined);
   want('mask-position', CSS.supports('object-position', position) ? position : '50% 50%', cs.maskPosition);
   if (fit !== 'scale-down') return [fit, writes];
-  if (!el.complete) { el.addEventListener('load', () => tintFit(el), { once: true }); return [fit, writes]; }
+  if (!el.complete) { el.addEventListener('load', tintOnLoad, { once: true }); return [fit, writes]; }
   want('--exact-tint-fit', fitsContentBox(cs, el.naturalWidth, el.naturalHeight) ? 'auto' : 'contain');
   return [fit, writes];
 }
+const tintOnLoad = ({ currentTarget: el }) => tintFit(el);
 export function tintFit(el) {
   for (const [name, value] of tintFits(el)[1]) el.style.setProperty(name, value);
 }

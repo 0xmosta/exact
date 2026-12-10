@@ -167,22 +167,24 @@ const pageExports = pageModules ? new Bun.Transpiler({ loader: 'js' }).scan(page
 const containerHatches = pageExports.exports.some(n => ['navigation', 'route', 'routeEnded', 'tabs', 'app', 'appEnded', 'window', 'windowEnded'].includes(n))
   || /\bexport\s*\*\s*from\b/.test(pageSource);
 // Package registries declare their surfaces; the primary's are read from its compiled module.
-const gpuLib = resolve(appDir, 'gpu/src/lib.rs');
 const { gpuModules, webGpuArtifacts, copyShaders, shaderWatchRoots } = await import('../../scripts/app.mjs');
 const { gpuView, gpuWorkspaceInputs, unregisteredSurfaces } = await import('../../scripts/app-shells.mjs');
 const declaredGpu = gpuModules(manifest, 'web');
-const hasGpuArtifacts = existsSync(gpuLib) || declaredGpu.length > 0;
+let gpuTarget = null;
+const appTarget = () => gpuTarget ??= resolveApp(app);
+const hasOwnGpu = (existsSync(resolve(appDir, 'gpu/Cargo.toml')) || existsSync(resolve(appDir, 'gpu/src/lib.rs'))) && appTarget().hasGpu;
+const hasGpuArtifacts = hasOwnGpu || declaredGpu.length > 0;
 const frameGpuCrates = [];
-let gpuSurfaces = existsSync(gpuLib) ? null : [];
-if (hasGpuArtifacts && prerequisitesOnly) webGpuArtifacts(resolveApp(app), null, { check: true });
+let gpuSurfaces = hasOwnGpu ? null : [];
+if (hasGpuArtifacts && prerequisitesOnly) webGpuArtifacts(appTarget(), null, { check: true });
 if (hasGpuArtifacts && !checkOnly && !prerequisitesOnly) {
-  const target = resolveApp(app), cache = resolve(target.target, 'web-js-gpu', target.name);
-  const crates = [...(existsSync(gpuLib) ? [['gpu', target.crate('gpu')]] : []),
+  const target = appTarget(), cache = resolve(target.target, 'web-js-gpu', target.name);
+  const crates = [...(hasOwnGpu ? [['gpu', target.crate('gpu')]] : []),
     ...declaredGpu.map(({ name }) => [`gpu/${name}`, target.crate(`gpu-${name}`)])];
   if (servedFrame) frameGpuCrates.push(...crates.map(([, crate]) => crate));
   const gpuInputs = shaderWatchRoots(target).filter(existsSync);
   try {
-    for (const module of [...(existsSync(gpuLib) ? [null] : []), ...declaredGpu]) {
+    for (const module of [...(hasOwnGpu ? [null] : []), ...declaredGpu]) {
       gpuInputs.push(...gpuWorkspaceInputs(gpuView(target, module)));
       if (module?.package) gpuInputs.push(module.declaration, resolve(module.root, module.crate, 'Cargo.lock'));
     }
@@ -196,7 +198,7 @@ if (hasGpuArtifacts && !checkOnly && !prerequisitesOnly) {
         writeFileSync(resolve(stage, '.modules.json'), roster);
       },
     });
-    if (existsSync(gpuLib)) {
+    if (hasOwnGpu) {
       const glue = await import(pathToFileURL(resolve(out, 'gpu.js')).href + `?n=${++importNonce}`);
       glue.initSync({ module: readFileSync(resolve(out, 'gpu_bg.wasm')) });
       if (typeof glue.gpu_surfaces !== 'function') throw new Error(`${target.crate('gpu')}: its module exports no gpu_surfaces (exact_gpu::module!)`);
@@ -511,7 +513,7 @@ const tsDraws = canvas2d && captured?.facts.exported.includes('draw');
 // registers and app.ts does not draw would stay blank.
 if (canvas2d && !rust && !tsDraws && gpuSurfaces) {
   const names = readFileSync(resolve(gen, 'canvas2d.flag'), 'utf8').split('\n').filter(Boolean);
-  console.error(`${app}: nothing draws the canvas surface${names.length === 1 ? '' : 's'} ${names.join(', ')}: ${existsSync(gpuLib) ? `the GPU module registers ${gpuSurfaces.join(', ') || 'no surface'}` : 'the app has no GPU module'}, and ${ts ? 'app.ts exports no `draw`' : 'it has no data source to draw on Canvas 2D'}`);
+  console.error(`${app}: nothing draws the canvas surface${names.length === 1 ? '' : 's'} ${names.join(', ')}: ${hasOwnGpu ? `the GPU module registers ${gpuSurfaces.join(', ') || 'no surface'}` : 'the app has no GPU module'}, and ${ts ? 'app.ts exports no `draw`' : 'it has no data source to draw on Canvas 2D'}`);
   exit(1);
 }
 if (tsDraws) vgen.write('ts-draw.js', hostSrc(resolve(here, 'ts-draw.js')).replace('__APP_TS__', pageAppTs).replace('__RECORDER__', resolve(root, 'canvas/recorder.js')));
