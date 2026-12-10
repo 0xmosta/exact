@@ -515,6 +515,7 @@ impl<D: DataSource> Runner<D> {
 
     fn land_due_first(&mut self) -> Advanced {
         let answer_due = self.audio_due()[2];
+        // A change action runs no earlier than the clock, as `timer_due_ms` counts it
         let then = self
             .then_due
             .iter()
@@ -523,11 +524,9 @@ impl<D: DataSource> Runner<D> {
             .chain(self.queues.next_due.iter().copied())
             .chain([answer_due])
             .chain(
-                self.timers
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| self.timer_row(*i).change)
-                    .map(|(_, t)| t.next_ms),
+                (0..self.timers.len())
+                    .filter(|&i| self.timer_row(i).change)
+                    .map(|i| self.timer_execution(i)),
             )
             .filter(|ms| ms.is_finite())
             .reduce(f64::min);

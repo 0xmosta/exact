@@ -343,6 +343,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/header-search-draft.contract'), '-o', env[`${prefix}_HEADER_SEARCH_DRAFT_PLAN`] = resolve(dir, 'header-search-draft.plan')]);
   // CollectionRideIOSTests' first edit after a list settles on UIKit's reports (LLP 1010 §6.12).
   contract([resolve(root, 'host/apple/tests/fixtures/list-first-edit.contract'), '-o', env[`${prefix}_LIST_FIRST_EDIT_PLAN`] = resolve(dir, 'list-first-edit.plan')]);
+  // ChangeBeforeFrameIOSTests': rows that mount with an instant keyed reveal due (LLP 1092 D14).
+  contract([resolve(root, 'host/apple/tests/fixtures/change-before-frame.contract'), '-o', env[`${prefix}_CHANGE_BEFORE_FRAME_PLAN`] = resolve(dir, 'change-before-frame.plan')]);
   // ListOpensAtEndIOSTests': 31 tall mixed rows opening at end with reachstart (#2286).
   contract([resolve(root, 'host/apple/tests/fixtures/list-opens-at-end.contract'), '-o', env[`${prefix}_LIST_OPENS_AT_END_PLAN`] = resolve(dir, 'list-opens-at-end.plan')]);
   // PushedBarlessRouteIOSTests': pushed barless route with navigationScroll (#2300).
