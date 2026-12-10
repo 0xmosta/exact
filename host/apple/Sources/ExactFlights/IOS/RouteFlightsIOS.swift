@@ -47,7 +47,16 @@ extension Presenter {
         var candidates: [ObjectIdentifier: NodeView] = [:]
         for node in views.values where node.props["sharedElement"]?.isEmpty == false { candidates[ObjectIdentifier(node)] = node }
         for held in holds.values { candidates[ObjectIdentifier(held.view)] = held.view }
+        materializeGrouped(candidates.values, in: route)
         return candidates.values.filter { draws($0, in: route) }
+    }
+
+    private func materializeGrouped(_ nodes: some Sequence<NodeView>, in route: UIView) {
+        for node in nodes {
+            guard let scroller = groupedLists?.scroller(for: node.id),
+                  scroller.layer.needsLayout(), scroller.isDescendant(of: route) else { continue }
+            scroller.layoutIfNeeded()
+        }
     }
 
     private func draws(_ node: NodeView, in route: UIView) -> Bool {
@@ -108,6 +117,7 @@ extension Presenter {
     private func prepareCross(leaving: UIView, arriving: UIView, zoom: String?, keepHoldsWhenEmpty: Bool = false) -> [HeldCross] {
         guard !DisplayPreferences.reducedMotion, zoom == nil else { holds = [:]; return [] }
         // A pop flies the pairs its Back commit held, taken before it ran (LLP 1013.004 D1).
+        materializeGrouped(holds.values.map(\.to), in: arriving)
         let kept = holds.values.filter { $0.view.isDescendant(of: leaving) && $0.to.id == $0.toID && views[$0.toID] === $0.to && draws($0.to, in: arriving) }
         let pairs = (kept.isEmpty ? Self.routePairs(leaving: named(in: leaving), arriving: named(in: arriving))
                                   : kept.map { (from: $0.view, to: $0.to) }.sorted { $0.from.id < $1.from.id })

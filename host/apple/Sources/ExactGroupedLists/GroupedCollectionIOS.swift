@@ -169,8 +169,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
                 if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
             }
         }
-        if shadowsOwed {
-            shadowsOwed = false
+        if shadowsOwed, window != nil {
             castCardShadows()
             return
         }
@@ -293,6 +292,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         super.didMoveToWindow()
         guard window != nil else { return }
         syncLayoutMargins(force: true)
+        if shadowsOwed { setNeedsLayout() }
         marginsChanged()
         scrollingNode?.writeKeptTerms() // the writer skipped it out of a window
     }
@@ -313,7 +313,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     private var referred: [UIContentInsetsReference?] = [nil, nil, nil]
     private var insets: [(clip: CALayer, caster: InsetShadowCaster)] = []
     private var hasActiveCardShadows = false
-    /// Whether `castCardShadows()` was deferred until `owners.writeScrollers()` settles this collection's frame.
+    /// Whether `castCardShadows()` waits for the collection's next layout in a window: the one after
+    /// `owners.writeScrollers()` settles its frame, or the one it asks for as it joins a window (`didMoveToWindow()`).
     var shadowsOwed = false
 
     /// How far a section's card's outer shadows reach; nil when it casts none.

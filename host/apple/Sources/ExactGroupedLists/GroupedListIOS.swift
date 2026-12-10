@@ -951,6 +951,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
         let deferred = owner.scrollFrameDeferred
+        let offWindow = collection.window == nil
         if roomChanged {
             addedInsets = added
             if host.presenter.applying { owner.writeKeptTerms() } else if !deferred { owner.writeTerms() }
@@ -968,7 +969,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             carry(id, into: cell)
             interact(cell, id)
         }
-        if deferred { carryHeaders() }
+        if deferred || offWindow { carryHeaders() }
         // A switch shows its control as it now stands, which a batch may
         // change without changing the row.
         #if !os(tvOS)
@@ -984,6 +985,13 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         if deferred {
             invalidateResized(forceWhole: snapshotApplied || collection.bounds.width != owner.scrollFrame.width || owner.reachOwed)
             collection.shadowsOwed = true
+        } else if offWindow {
+            // Leave the layout to UIKit's pass once the collection joins a window: laid out off the window, it
+            // configures its cells with no window and a bare view's margins, then again in the window
+            invalidateResized()
+            collection.shadowsOwed = true
+            collection.setNeedsLayout()
+            if roomChanged { owner.scrollViewDidScroll(collection) }
         } else {
             if widthChanged || snapshotApplied {
                 if needsLayoutInvalidation { invalidateResized(forceWhole: true) }
@@ -1483,18 +1491,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     func collectionView(_ view: UICollectionView, shouldHighlightItemAt path: IndexPath) -> Bool {
         source.itemIdentifier(for: path).map(pressable) ?? false
-    }
-
-    /// Whether a tap presses the row: a button, or a radio's row, not
-    /// disabled, not inert (its node or an ancestor, the section included).
-    func pressable(_ id: UInt32) -> Bool {
-        guard let row = rows[id], row.pressable || radio(row) != nil, !row.disabled, let node = host.presenter.views[id] else { return false }
-        return !(carried[id]?.inert ?? false) && !node.inert
-    }
-    /// The radio a row's tap checks, unless it is disabled or inert.
-    func radio(_ row: GroupedListModel.Row) -> UInt32? {
-        guard row.accessory == "radio", let target = row.target, let node = host.presenter.views[target], !node.disabled, !node.inert else { return nil }
-        return target
     }
 }
 #endif
