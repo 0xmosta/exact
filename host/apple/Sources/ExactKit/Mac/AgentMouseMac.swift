@@ -265,4 +265,49 @@ final class PacedWheel: NSObject {
         if PacedWheel.playing === self { PacedWheel.playing = nil }
     }
 }
+
+open class ExactAgentWindow: ExactSessionWindow, DrivenOcclusion {
+    private(set) static var pointerEvent: NSEvent?
+
+    /// An inactive process cannot make its window key. AppKit checks the target
+    /// window's key state when a native table receives a primary button event.
+    static func sendPointerEvent(_ event: NSEvent) {
+        let previous = pointerEvent
+        pointerEvent = event
+        defer { pointerEvent = previous }
+        NSApp.sendEvent(event)
+    }
+
+    public override var isKeyWindow: Bool { (!NSApp.isActive && self === Self.pointerEvent?.window) || super.isKeyWindow }
+
+    /// WebKit reads this public AppKit property when deciding whether to run a
+    /// page's frames and timers. At the driver's reserved level, a covered window
+    /// and its sheets still have live pages; their window-server order never changes.
+    public override var occlusionState: NSWindow.OcclusionState {
+        drivenOcclusion(super.occlusionState)
+    }
+
+    package var physicalOcclusionState: NSWindow.OcclusionState { super.occlusionState }
+}
+
+/// A window whose covered WebKit guests can keep drawing at the driven level.
+package protocol DrivenOcclusion: AnyObject {
+    var physicalOcclusionState: NSWindow.OcclusionState { get }
+}
+
+extension NSWindow {
+    func drivenOcclusion(_ actual: NSWindow.OcclusionState) -> NSWindow.OcclusionState {
+        var parent: NSWindow = self
+        while let over = parent.sheetParent { parent = over }
+        guard parent.level == .agentBehind, isVisible, !isMiniaturized, !NSApp.isHidden else { return actual }
+        return actual.union(.visible)
+    }
+}
+extension Agent {
+    /// Whether this process's windows sit at `NSWindow.Level.agentBehind`: a drive
+    /// on the agent's clock, not activated. Under `--timing platform` the clock and
+    /// presentation are the platform's, which a covered window does not get, so its
+    /// window is ordered in front.
+    public static let windowsBehind = ExactEnv.agentFreezes && !activated
+}
 #endif

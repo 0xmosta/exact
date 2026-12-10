@@ -733,5 +733,80 @@ final class MenuBarMacTests: XCTestCase {
         XCTAssertTrue(p.shortcuts.perform(key("j", code: 38, window: window)))
         XCTAssertEqual(presses.compactMap { p.views[$0].map { p.menus.title(of: $0) } }, ["One"], "the first in the document takes a shared chord")
     }
+
+    /// The driver's Shift chord is the event a keyboard sends: its `characters` and
+    /// `charactersIgnoringModifiers` are a window-server key event's for the same key and
+    /// modifiers (a `CGEvent`, which the current layout types). So a driven ⇧⌘K runs AppKit's
+    /// ⇧⌘K item spelled "K" with ⌘, as a keyboard's does, and never the ⌘K item.
+    ///
+    /// One case is a limit of events `NSEvent.keyEvent` makes, not what is wanted: an item
+    /// spelled "k" with ⇧⌘, which a keyboard's ⇧⌘K runs, AppKit matches only for a window
+    /// server's event, even with the same characters and modifiers. The driven ⇧⌘K runs no
+    /// item there; the test records that, so a change in it shows.
+    func testTheDriversShiftChordIsTheKeyboardsEventSaveALimitForALowercaseShiftItem() throws {
+        final class RecordingWindow: NSWindow {
+            var keys: [(characters: String, ignoring: String)] = []
+            override func sendEvent(_ event: NSEvent) {
+                if event.type == .keyDown { keys.append((event.characters ?? "", event.charactersIgnoringModifiers ?? "")) }
+                super.sendEvent(event)
+            }
+        }
+        let plan = try TableFixture.plan("""
+        component App
+          action noop
+          view
+            main width="100%" height="100%"
+              button "Target" press=noop testId="target"
+        """)
+        let session = ExactApp.shared.makeSession(label: "shift-chords")
+        defer { session.destroy() }
+        let window = RecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = ExactView(session: session)
+        XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 400, height: 300)).error)
+        window.makeKeyAndOrderFront(nil)
+        let p = session.presenter
+        for _ in 0..<10 { window.displayIfNeeded(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        let target = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "target" })
+        func type(_ chord: String) -> (characters: String, ignoring: String)? {
+            window.keys = []
+            XCTAssertNil(session.agentInstance.type(["id": Int(target.id), "key": chord])["error"], chord)
+            return window.keys.first
+        }
+        // The key under K on a US layout, as the current layout names it with ⌘ and with ⇧⌘ (kVK_ANSI_K).
+        func keyboard(_ flags: CGEventFlags, _ keyCode: CGKeyCode) throws -> NSEvent {
+            let cg = try XCTUnwrap(CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: keyCode, keyDown: true))
+            cg.flags = flags
+            return try XCTUnwrap(NSEvent(cgEvent: cg))
+        }
+        let base = try XCTUnwrap(keyboard(.maskCommand, 40).charactersIgnoringModifiers)
+        let shiftedKey = try XCTUnwrap(keyboard([.maskCommand, .maskShift], 40).charactersIgnoringModifiers)
+        for upper in [true, false] {
+            let plain = MenuAction(), shifted = MenuAction()
+            let bar = NSMenu(), menu = NSMenu(title: "Test")
+            bar.addItem(withTitle: "Test", action: nil, keyEquivalent: "").submenu = menu
+            let k = menu.addItem(withTitle: "Plain", action: #selector(MenuAction.invoke(_:)), keyEquivalent: base)
+            k.target = plain
+            let shiftK = menu.addItem(withTitle: "Shifted", action: #selector(MenuAction.invoke(_:)), keyEquivalent: upper ? shiftedKey : base)
+            shiftK.keyEquivalentModifierMask = upper ? .command : [.command, .shift]
+            shiftK.target = shifted
+            NSApp.mainMenu = bar
+            _ = type("Shift+Meta+k")
+            // Spelled "k" with ⇧⌘: a limit of events `NSEvent.keyEvent` makes. A keyboard's ⇧⌘K runs
+            // the ⇧⌘K item; the driven one runs none (and never the ⌘K item).
+            XCTAssertEqual([plain.calls, shifted.calls], upper ? [0, 1] : [0, 0],
+                           upper ? "⇧⌘K, spelled K" : "⇧⌘K, spelled k: the driver's limit, where a keyboard's runs the ⇧⌘K item")
+            _ = type("Meta+k")
+            XCTAssertEqual(plain.calls, 1, "⌘K, beside ⇧⌘K spelled \(upper ? "K" : "k")")
+        }
+        // kVK_ANSI_2, kVK_ANSI_Slash, kVK_ANSI_Semicolon, kVK_ANSI_U.
+        for (chord, keyCode, command) in [("Shift+Meta+2", 19, true), ("Shift+Meta+/", 44, true), ("Shift+Meta+;", 41, true), ("Shift+u", 32, false)] {
+            let real = try keyboard(command ? [.maskCommand, .maskShift] : .maskShift, CGKeyCode(keyCode))
+            let sent = type(chord)
+            XCTAssertEqual(sent?.characters, real.characters, chord)
+            XCTAssertEqual(sent?.ignoring, real.charactersIgnoringModifiers, chord)
+        }
+    }
 }
 #endif
