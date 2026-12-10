@@ -307,9 +307,11 @@ component Seam
     testId: string
   resource page = exactPage() as shape DuoPage
   derive color = paneSeparatorColor(page.platform)
+  derive castsShadow = page.platform == "ios" and not vertical
   view
-    column position="relative" flex="none" align-self="stretch" box-sizing="border-box" pointer-events="none" aria-hidden=true width=(vertical ? "1px" : "auto") height=(vertical ? "auto" : "1px") border-left=(vertical ? "-exact-hairline solid" : none) border-top=(vertical ? none : "-exact-hairline solid") border-left-color=color border-top-color=color testId=testId
-      if page.platform == "ios" and not vertical
+    // Keep the fade above the lower pane's background where the panes touch
+    column position="relative" z-index=(castsShadow ? 1 : none) flex="none" align-self="stretch" box-sizing="border-box" pointer-events="none" aria-hidden=true width=(vertical ? "1px" : "auto") height=(vertical ? "auto" : "1px") border-left=(vertical ? "-exact-hairline solid" : none) border-top=(vertical ? none : "-exact-hairline solid") border-left-color=color border-top-color=color -exact-safe-area-reach=(vertical ? none : "left right") testId=testId
+      if castsShadow
         PaneSeparatorFade(color=color, top=0, testId=`${testId}-shadow`)
 
 fn paneSeparatorColor(platform: string): string = platform == "ios" ? "-exact-opaque-separator" : "-exact-separator"
@@ -320,4 +322,4 @@ component PaneSeparatorFade
     top: number
     testId: string
   view
-    column position="absolute" pointer-events="none" top=top left=0 right=0 height=4 background-image=`linear-gradient(to bottom, ${color}, transparent)` testId=testId
+    column position="absolute" pointer-events="none" top=top left=0 right=0 height=4 background-image=`linear-gradient(to bottom, ${color}, transparent)` -exact-safe-area-reach="left right" testId=testId
