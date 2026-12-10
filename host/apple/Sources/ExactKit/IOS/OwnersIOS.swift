@@ -84,7 +84,7 @@ extension Presenter {
     @discardableResult
     package func endEditing(pressed view: UIView? = nil) -> Bool {
         #if os(iOS)
-        // Rows in UIKit's search results leave that search field editing.
+        // A touch in UIKit's search results leaves that search field editing.
         if let view, let results = navigation.searchResultsSurface, view.isDescendant(of: results),
            editor?.headerSearch != nil { return false }
         cancelFocusForTabMove()

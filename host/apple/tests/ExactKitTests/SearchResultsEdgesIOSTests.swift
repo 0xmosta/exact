@@ -1106,6 +1106,63 @@ extension SearchLevelsIOSTests {
         XCTAssertTrue(field.isFirstResponder, "the search field keeps the keys after the agent's tap. \(fixture.searchFacts)")
         XCTAssertTrue(fixture.search.controller.isActive, "the search stays open. \(fixture.searchFacts)")
     }
+    /// A touch on detail-placed search results that presses nothing, on a result's ground or on a results scroller's
+    /// blank ground, leaves the search field editing, as UIKit's search results leave it.
+    func testATouchOnTheResultsThatPressesNothingKeepsTheSearchEditing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let (fixture, window, field, results) = try editingDetailResults("/dates")
+        let row = try fixture.node("tail-0")
+        let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: window)
+        let node = try XCTUnwrap(window.hitTest(point, with: nil) as? NodeView, "a result's ground takes the touch")
+        XCTAssertTrue(node.isDescendant(of: results))
+        let touch = ViewTouch(node, at: node.convert(point, from: window))
+        node.touchesBegan([touch], with: nil)
+        node.touchesEnded([touch], with: nil)
+        fixture.settle("the touch lifts")
+        XCTAssertTrue(field.isFirstResponder, "the search field keeps the keys after a touch on a result. \(fixture.searchFacts)")
+        let scroller = try XCTUnwrap(try fixture.node("results-scroll").scrollView)
+        let ground = ViewTouch(scroller, at: CGPoint(x: scroller.bounds.midX, y: scroller.bounds.maxY - 10))
+        scroller.touchesBegan([ground], with: nil)
+        scroller.touchesEnded([ground], with: nil)
+        fixture.settle("the touch lifts")
+        XCTAssertTrue(field.isFirstResponder, "the search field keeps the keys after a touch on a scroller's ground. \(fixture.searchFacts)")
+        XCTAssertTrue(fixture.search.controller.isActive, "the search stays open. \(fixture.searchFacts)")
+    }
+    /// Under a route's page viewport (`resizes-visual`), where the results cover their owner route at compact width, a
+    /// touch on a result that presses nothing keeps the search editing, on its way up to the route's viewport too.
+    func testATouchOnTheResultsUnderARoutesPageViewportKeepsTheSearchEditing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot()
+        let window = try XCTUnwrap(self.window)
+        try fixture.navigate("/visual")
+        try fixture.navigate("/clearance")
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        let field = fixture.search.controller.searchBar.searchTextField
+        let row = try fixture.node("clearance-row-0")
+        let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: window)
+        let node = try XCTUnwrap(window.hitTest(point, with: nil) as? NodeView, "a result's ground takes the touch")
+        let touch = ViewTouch(node, at: node.convert(point, from: window))
+        node.touchesBegan([touch], with: nil)
+        node.touchesEnded([touch], with: nil)
+        fixture.settle("the touch lifts")
+        XCTAssertTrue(field.isFirstResponder, "the search field keeps the keys. \(fixture.searchFacts)")
+        XCTAssertTrue(fixture.search.controller.isActive, "the search stays open. \(fixture.searchFacts)")
+    }
+    /// A date field's picker opening in the search results ends the search's editing, as its popover puts a hand-built
+    /// results table's keys away (LLP 1116.019 D5).
+    func testADatePickerOpeningInTheResultsEndsTheSearchEditing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let (fixture, _, field, _) = try editingDetailResults("/dates")
+        func picker(in view: UIView) -> UIDatePicker? { view as? UIDatePicker ?? view.subviews.lazy.compactMap(picker).first }
+        let date = try XCTUnwrap(picker(in: try fixture.node("results-date")), "the date field shows UIKit's compact picker")
+        date.sendActions(for: .editingDidBegin)
+        fixture.settle("the picker opens")
+        XCTAssertFalse(field.isFirstResponder, "the search field gives up the keys. \(fixture.searchFacts)")
+        XCTAssertTrue(fixture.search.controller.isActive, "the search stays open. \(fixture.searchFacts)")
+    }
     /// A tap on a route's own ground beside its content, a route set in from its block, ends the editing, by a finger and
     /// by the agent alike: the route's controller view is Exact's ground, where a hand-built screen's background tap
     /// ends the editing (LLP 1115.000 D9.4), not UIKit's.

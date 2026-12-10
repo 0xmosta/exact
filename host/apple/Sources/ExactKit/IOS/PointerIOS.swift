@@ -1194,8 +1194,10 @@ extension NodeView {
     /// `retainFocus`, or past a disabled node, the press changes nothing.
     /// The press's handoff begins first, so an autofocus its `focus` handler
     /// mounts may take the focus; the caller tells it when the press's
-    /// dispatch has returned (PressHandoffIOS).
-    package func focusForPress(target: NodeView?) -> PressHandoff? {
+    /// dispatch has returned (PressHandoffIOS). `presents`: the press opens
+    /// UIKit's own surface over the screen (a date picker's popover), which
+    /// ends the editing in UIKit's search results too.
+    package func focusForPress(target: NodeView?, presents: Bool = false) -> PressHandoff? {
         guard let presenter else { return nil }
         let handoff = presenter.beginPress(control: target.map { $0.textArea ?? $0.field ?? $0 })
         guard !presenter.contextRetainsFocus(self) else { return handoff }
@@ -1236,7 +1238,8 @@ extension NodeView {
         // the first responder alone: what was typed is committed (`change`),
         // as the web's blur commits it, and the field is not blurred. Ground
         // that presses nothing ends the editing, as a hand-built screen's
-        // tap on its background does.
+        // tap on its background does, except in UIKit's search results,
+        // which leave their search field editing (`endEditing(pressed:)`).
         if let target, target.actsAsButton || target.isNativeButton {
             // The focus the press leaves is the editor's, which an autofocus
             // the press mounts may take, as it took the button's (`pressHandsOff`).
@@ -1248,7 +1251,7 @@ extension NodeView {
             }
             return handoff
         }
-        presenter.endEditing()
+        presenter.endEditing(pressed: presents ? nil : self)
         return handoff
     }
     /// A finger's touch bubbling from this node reaches a node it pressed

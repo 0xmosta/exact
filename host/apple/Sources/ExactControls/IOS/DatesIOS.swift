@@ -34,12 +34,13 @@ extension ControlHost {
 
     /// The compact picker opens its calendar or wheel: the press's focus
     /// decision, as a press elsewhere makes it, so the text editing under way
-    /// ends and the keyboard does not stay behind the popover (LLP 1116.019 D5).
+    /// ends and the keyboard does not stay behind the popover (LLP 1116.019 D5),
+    /// in UIKit's search results too, as there its popover puts the keys away.
     /// UIKit presents its picker just after, whatever the focus handler did: one
     /// that empties the field leaves it on a value that cannot then be chosen (QUEUE.md).
     @objc func dateBegan(_ picker: UIDatePicker) {
         guard let owner = presenter.views[UInt32(picker.tag)] else { return }
-        owner.focusForPress(target: owner)?.dispatched()
+        owner.focusForPress(target: owner, presents: true)?.dispatched()
     }
 
     /// The compact picker's calendar or wheel closed (UIKit's or Exact's): the field loses the focus its opening gave it.

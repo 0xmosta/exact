@@ -96,7 +96,7 @@ component App
       splits = false
     else if url == "/replace-owner"
       ownerVariant = ownerVariant + 1
-    else if ["/missing", "/hidden", "/ambiguous", "/alternate", "/suggestions", "/normal", "/ordinary", "/nested", "/ineligible", "/clearance"].includes(url)
+    else if ["/missing", "/hidden", "/ambiguous", "/alternate", "/suggestions", "/normal", "/ordinary", "/nested", "/ineligible", "/clearance", "/dates"].includes(url)
       mode = url.slice(1)
     else
       nav = open(nav, url)
@@ -165,6 +165,10 @@ component App
                 view position="absolute" right=16 bottom=16 width=32 height=32 pointer-events="none" testId="sidebar-footer"
               if !["missing", "nested", "ineligible"].includes(mode)
                 column id="found" display=(resultsShown ? "flex" : "none") flex-direction="column" flex=1 min-height=0 testId="results" keyboardAvoidance=(noAvoidance ? "none" : "auto")
+                  // `/dates`: a short scroller with a date field and blank ground above the results' list
+                  if mode == "dates"
+                    scroll height=160 flex-shrink=0 testId="results-scroll"
+                      input type="date" testId="results-date"
                   if mode == "clearance"
                     scroll flex=1 min-height=0 testId="clearance-outer"
                       scroll height=640 flex-shrink=0 testId="clearance-inner"
