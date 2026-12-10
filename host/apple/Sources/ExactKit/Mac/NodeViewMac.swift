@@ -1485,12 +1485,6 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func rightMouseDown(with event: NSEvent) {
         handleRightMouseDown(with: event) { super.rightMouseDown(with: $0) }
     }
-    package override func scrollWheel(with event: NSEvent) {
-        // A canvas that wants input scrolls itself; the nodes' `wheel` is
-        // still heard (review b5-b 2).
-        if canvasInput?.wheel(event) == true { _ = wheel(event); return }
-        if presenter?.mouseDrags.transform.scroll(self, event: event) != true, !wheel(event) { super.scrollWheel(with: event) }
-    }
     package override func magnify(with event: NSEvent) {
         // A canvas that wants input hears a pinch as a ctrl wheel, as the web does.
         if canvasInput?.wheel(event) == true { _ = wheel(event); return }

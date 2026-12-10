@@ -589,6 +589,26 @@ extension NodeView {
         if canvasInput?.pointer(event, phase: "up") != true { super.otherMouseUp(with: event) }
     }
 
+    package override func scrollWheel(with event: NSEvent) {
+        // A canvas that wants input scrolls itself; the nodes' `wheel` is
+        // still heard (review b5-b 2).
+        if canvasInput?.wheel(event) == true { _ = wheel(event); return }
+        let incarnation = incarnation
+        guard presenter?.mouseDrags.transform.scroll(self, event: event) != true, !wheel(event) else { return }
+        // Unheard, the wheel goes on up the scroll chain, which CSS Overscroll Behavior §3 forms
+        // from the box under the pointer through its containing blocks, never through a box that
+        // only lies beneath it. From a box straight inside a scroller's document view, the next
+        // step is that document view. `NSView`'s own forwarding would first hit-test each sibling
+        // beneath the box (in a list, every mounted row before it) and pass the wheel to one that
+        // takes the point. A box a handler just renewed, and every other step (out of a
+        // `position: fixed` box, on from the document view), keep AppKit's forwarding.
+        if still(incarnation), let document = superview, nextResponder === document, (document.superview as? NSClipView)?.documentView === document {
+            document.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+
     /// `wheel` at this node and its ancestors, once per event however many
     /// of the views on the way pass it up, until a handler stops its
     /// propagation; true when a handler prevented its default, and the
