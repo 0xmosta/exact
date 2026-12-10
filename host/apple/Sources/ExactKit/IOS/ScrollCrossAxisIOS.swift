@@ -23,8 +23,23 @@ extension ScrollView {
             refitCrossAxisWidth(for: node, force: true)
         }
     }
-    /// Refits `contentSize.width` when cross-axis mode or horizontal insets change (plain scrollers via `fitScroll()`,
-    /// collections via width only). With `force == false`, plain scrollers refit only when the target width changed.
+    private func listOwned(_ node: NodeView) -> Bool { node.presenter?.collections.owns(node.id) == true }
+    #if DEBUG
+    /// Fails where UIKit has a range on an axis the style hides while the content fits there, where the kernel gives
+    /// the axis none (`scroll_ranges`, LLP 1123 D14): UIKit would coast along it behind `bounds`'s hold.
+    func assertKernelRangeOnHiddenAxes() {
+        guard let node = scrollingNode, node.scroll === self else { return }
+        let port = portBetweenInsets
+        if !scrollsX && contentSize.width > port.width + 0.5 && node.contentFit(self, vertical: false).fits
+            || !scrollsY && !listOwned(node) && contentSize.height > port.height + 0.5 && node.contentFit(self, vertical: true).fits {
+            assertionFailure("node \(node.id)'s content fits an axis its style hides, yet UIKit has a range there: content \(contentSize), port \(port)")
+        }
+    }
+    #endif
+    /// Refits the content when cross-axis mode or the insets change (plain scrollers via `fitScroll()`, collections via
+    /// width only), since content that fits an axis the scroller does not scroll ends with the port the insets leave
+    /// (`NodeView.scrollContentWidth(for:)`). With `force == false`, plain scrollers refit only when the target width
+    /// changed, or the target height where they do not scroll down.
     func refitCrossAxisWidth(for node: NodeView, force: Bool = false) {
         if let snap = node.presenter?.collections.snapshot(node.id) {
             let width: CGFloat
@@ -38,7 +53,9 @@ extension ScrollView {
             let size = CGSize(width: width, height: contentSize.height)
             if !node.holdsSize(self, for: size), contentSize != size { contentSize = size }
         } else if node.presenter?.collections.owns(node.id) != true {
-            if force || abs(contentSize.width - node.scrollContentWidth(for: self)) > 0.01 { node.fitScroll() }
+            let moved = abs(contentSize.width - node.scrollContentWidth(for: self)) > 0.01
+                || !scrollsY && abs(contentSize.height - node.scrollContentHeight(for: self)) > 0.01
+            if force || moved { node.fitScroll() }
         }
     }
 }

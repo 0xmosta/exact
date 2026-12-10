@@ -230,7 +230,8 @@ final class ScrollSnapIOSTests: XCTestCase {
             let (node, scroll) = try strip([("center", 0, 150), ("center", 300, 150), ("center", 450, 450)], vertical: vertical)
             XCTAssertEqual(scroll.decelerationRate, .fast)
             for (projection, expected): (CGFloat, CGFloat) in [(40, 0), (190, 225), (500, 500), (700, 600)] {
-                var target = vertical ? CGPoint(x: 17, y: projection) : CGPoint(x: projection, y: 17)
+                // UIKit proposes no move along the axis the strip does not scroll, which has no range
+                var target = vertical ? CGPoint(x: scroll.contentOffset.x, y: projection) : CGPoint(x: projection, y: scroll.contentOffset.y)
                 node.scrollViewWillEndDragging(scroll, withVelocity: .zero, targetContentOffset: &target)
                 XCTAssertEqual(vertical ? target.y : target.x, expected, accuracy: 0.01)
                 XCTAssertEqual(vertical ? target.x : target.y, vertical ? scroll.contentOffset.x : scroll.contentOffset.y)

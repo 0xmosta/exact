@@ -480,12 +480,7 @@ final class FragmentTests: XCTestCase {
         p.scrollToFragment([7, "east", 1])
         let east = try XCTUnwrap(p.views[4]).convert(try XCTUnwrap(p.views[4]).bounds, to: scroll)
         XCTAssertTrue(scroll.bounds.contains(east), "the fragment reveals a target past the hidden axis: \(east) in \(scroll.bounds)")
-        let start = scroll.contentOffset
-        let velocity = CGPoint(x: -2, y: -1)
-        XCTAssertFalse(scroll.admitsPan(velocity: velocity, translation: .zero, start: scroll.bounds.origin))
-        var rest = CGPoint(x: start.x - 300, y: start.y - 200)
-        route.scrollViewWillEndDragging(scroll, withVelocity: velocity, targetContentOffset: &rest)
-        XCTAssertEqual(rest, CGPoint(x: start.x, y: start.y - 200))
+        XCTAssertFalse(scroll.admitsPan(velocity: CGPoint(x: -2, y: -1), translation: .zero, start: scroll.bounds.origin))
 
         // The route's content root clears the chrome over the page's top, which the kernel says (`ownerCleared`, LLP 1123
         // D3) and the page aligns its targets below

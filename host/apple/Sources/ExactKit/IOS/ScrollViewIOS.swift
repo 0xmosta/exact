@@ -638,14 +638,16 @@ package class ScrollView: UIScrollView, SafeIndicators {
         personIsScrolling && ((!scrollsX && !PixelGrid.same(offset.x, contentOffset.x, in: self))
             || (!scrollsY && !PixelGrid.same(offset.y, contentOffset.y, in: self)))
     }
-    /// The rest and velocity of a lift, which UIKit projects along both axes: on an axis the style hides, the offset
-    /// it has and zero velocity, so the coast runs along the other alone.
-    @discardableResult
-    package func constrainDragEnd(_ target: inout CGPoint, velocity: CGPoint) -> CGPoint {
-        var velocity = velocity
-        if !scrollsX { velocity.x = 0; target.x = contentOffset.x }
-        if !scrollsY { velocity.y = 0; target.y = contentOffset.y }
-        return velocity
+    /// The rest and velocity Exact reports for a lift (`scrolldragend`): UIKit's `target`, but on an axis the style
+    /// hides the offset it has and no velocity.
+    package func reportedDragEnd(_ target: CGPoint, velocity: CGPoint) -> (rest: CGPoint, velocity: CGPoint) {
+        #if DEBUG
+        assertKernelRangeOnHiddenAxes()
+        #endif
+        var rest = target, velocity = velocity
+        if !scrollsX { velocity.x = 0; rest.x = contentOffset.x }
+        if !scrollsY { velocity.y = 0; rest.y = contentOffset.y }
+        return (rest, velocity)
     }
     #if os(tvOS)
     /// The offset the remote's last step scrolls to, and when it began
@@ -1181,20 +1183,14 @@ extension NodeView {
     /// never less than the box or, down an axis that scrolls, the port UIKit's
     /// insets leave (`scrollFloor`). An axis the style hides keeps its extent
     /// for a script to scroll (CSS `overflow: hidden`); a person's scroll
-    /// leaves it (`ScrollView.admitsPan`).
+    /// leaves it (`ScrollView.admitsPan`), and content that fits it gives UIKit
+    /// no range there (`scrollContentWidth(for:)`).
     package func fitScroll() {
         presenter?.scrollFitOwed.remove(id)
         guard let sv = scroll else { return }
-        // Ending where its last edge is drawn, from this box's place on the
-        // pixel grid, so the furthest offset is a whole pixel and reaches it (`PixelGridIOS.swift`).
-        let s = presenter?.gridScale ?? 1, o = contentGridOrigin, content = zoomExtent ?? self.content
-        // The box: the scroll view less what it is drawn past the box
-        let outset = scrollOutset, box = CGSize(width: scrollFloorWidth(sv), height: max(0, sv.bounds.height - outset.top - outset.bottom))
-        let shift = CGPoint(
-            x: contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
-            y: contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
-        let size = CGSize(width: scrollContentWidth(for: sv),
-                          height: max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), (sv.scrollsY ? scrollFloor(sv) : box.height) + shift.y))
+        let s = presenter?.gridScale ?? 1, box = scrollFloorWidth(sv)
+        let shift = CGPoint(x: contentFit(sv, vertical: false).shift, y: contentFit(sv, vertical: true).shift)
+        let size = CGSize(width: scrollContentWidth(for: sv), height: scrollContentHeight(for: sv))
         applyContentSize(sv, size: size, shift: shift)
         // Puts back the CSS `scrollLeft` UIKit clamped as `placeScrollFrame` placed the frame before this content, as
         // far as the range allows, unless the reader or an animation moves the sideways axis
@@ -1205,10 +1201,10 @@ extension NodeView {
         }
         // Forced bounce on a carousel's computed y traps Mac wheel input; one travels a quarter of its width or lays a
         // row (itself, or a child wider than the port), and a page a few points too wide keeps its bounce.
-        let floorW = sv.crossAxisX ? sv.bounds.width : box.width
+        let floorW = sv.crossAxisX ? sv.bounds.width : box
         let travel = sv.scrollsX ? size.width - floorW : 0
         let row = { (v: NodeView) in v.style["display"]?.string == "flex" || v.style["flex_direction"] != nil ? !(v.style["flex_direction"]?.string ?? "row").hasPrefix("column") : false }
-        let carousel = travel > 0.5 && (travel > box.width / 4 || row(self) || container.subviews.contains { ($0 as? NodeView).map { $0.frame.width > box.width + 0.5 && row($0) } ?? false })
+        let carousel = travel > 0.5 && (travel > box / 4 || row(self) || container.subviews.contains { ($0 as? NodeView).map { $0.frame.width > box + 0.5 && row($0) } ?? false })
         // One that fits inside an author's scroller that scrolls down leaves
         // the drag to it, as a nested UIScrollView does (an `EmptyState` in a
         // page's `scroll`). The presenter's viewport is no author's.

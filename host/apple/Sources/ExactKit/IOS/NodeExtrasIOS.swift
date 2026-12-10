@@ -859,12 +859,33 @@ extension NodeView {
         let o = scrollOutset, p = scrollPortInsets(sv)
         return max(0, sv.bounds.width - max(o.left, p.left) - max(o.right, p.right))
     }
-    /// Horizontal `contentSize.width` for `sv`, shared by `fitScroll()`, `refitCrossAxisWidth`, and vertical `CollectionHost.fit`.
+    /// Horizontal `contentSize.width` for `sv`, shared by `fitScroll()`, `refitCrossAxisWidth` and vertical
+    /// `CollectionHost.fit`. Content that fits an axis a person does not scroll ends with the port the insets leave.
     package func scrollContentWidth(for sv: UIScrollView) -> CGFloat {
-        let s = presenter?.gridScale ?? 1, o = contentGridOrigin, boxW = scrollFloorWidth(sv)
-        let shiftX = contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0
-        let rawW = PixelGrid.length((zoomExtent ?? content).width, from: o, vertical: false, scale: s)
-        return (sv as? ScrollView)?.crossAxisX == true && rawW <= boxW + 0.5 && shiftX == 0 ? sv.bounds.width : max(rawW, boxW + shiftX)
+        let fit = contentFit(sv, vertical: false)
+        if fit.fits, (sv as? ScrollView)?.crossAxisX == true { return sv.bounds.width }
+        if fit.fits, !sv.allowsHorizontalScroll { return min(max(fit.raw, fit.box), sv.portBetweenInsets.width) }
+        return max(fit.raw, scrollFloorWidth(sv) + fit.shift)
+    }
+    /// Vertical `contentSize.height` for `sv`: the kernel's extent, never less than the box or, down an axis it scrolls,
+    /// the port UIKit's insets leave (`scrollFloor`).
+    package func scrollContentHeight(for sv: UIScrollView) -> CGFloat {
+        let fit = contentFit(sv, vertical: true)
+        if sv.allowsVerticalScroll { return max(fit.raw, scrollFloor(sv) + fit.shift) }
+        let extent = max(fit.raw, fit.box + fit.shift)
+        return fit.fits ? min(extent, sv.portBetweenInsets.height) : extent
+    }
+    /// Along one axis of `sv`: the content's length on the pixel grid from this box's place (`raw`), the box's length
+    /// (`box`), how far content the layout flowed from the end lies before the start (`shift`, as `contentShift`), and
+    /// whether the content fits the box, where the kernel gives the axis no range (`scroll_max`, `kernel/src/scroll_extent.rs`).
+    package func contentFit(_ sv: UIScrollView, vertical: Bool) -> (raw: CGFloat, box: CGFloat, shift: CGFloat, fits: Bool) {
+        let s = presenter?.gridScale ?? 1, o = contentGridOrigin, outset = scrollOutset
+        let box = vertical ? max(0, sv.bounds.height - outset.top - outset.bottom) : max(0, sv.bounds.width - outset.left - outset.right)
+        let origin = vertical ? contentOrigin.y : contentOrigin.x
+        let shift = origin < 0 ? max(0, -PixelGrid.length(origin, from: o, vertical: vertical, scale: s)) : 0
+        let size = zoomExtent ?? content
+        let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s)
+        return (raw, box, shift, raw <= box + 0.5 && shift == 0)
     }
 }
 extension UIColor {
@@ -1028,6 +1049,13 @@ extension UIScrollView {
     /// range of an axis its style hides, which only a script scrolls (`NodeView.fitScroll`).
     package var allowsHorizontalScroll: Bool { (self as? ScrollView)?.scrollsX ?? true }
     package var allowsVerticalScroll: Bool { (self as? ScrollView)?.scrollsY ?? true }
+    /// The port UIKit's insets leave. Content that fits an axis a person does not scroll ends with it on that axis, so
+    /// the insets, which clear a band or the author's room at rest, give UIKit no range there: UIKit then proposes no
+    /// move along the axis as a fling ends, and its deceleration stays its own (LLP 1123 D14).
+    package var portBetweenInsets: CGSize {
+        let i = adjustedContentInset
+        return CGSize(width: max(0, bounds.width - i.left - i.right), height: max(0, bounds.height - i.top - i.bottom))
+    }
 
     /// Whether the scroll view is moving itself: the reader's drag, deceleration, or zoom, or a scroll/zoom it
     /// animates (a status-bar tap's, a hardware keyboard's, an animated `setContentOffset` or `scrollRectToVisible`,

@@ -157,11 +157,13 @@ final class ElementScrollTests: XCTestCase {
         sv.contentSize.height = 500
         var lift: (velocity: CGPoint, target: CGPoint?)?
         p.onScrollDrag = { _, end in lift = end }
+        // UIKit's rest stays its own, so its coast keeps UIKit's deceleration; `bounds` keeps the hidden axis through it,
+        // and the rest the page hears is where that axis is
         var target = CGPoint(x: 200, y: 90)
         node.scrollViewWillEndDragging(sv, withVelocity: CGPoint(x: 1, y: 2), targetContentOffset: &target)
-        XCTAssertEqual(target, CGPoint(x: 120, y: 90))
+        XCTAssertEqual(target, CGPoint(x: 200, y: 90))
         XCTAssertEqual(lift?.velocity, CGPoint(x: 0, y: 2))
-        XCTAssertEqual(lift?.target, target)
+        XCTAssertEqual(lift?.target, CGPoint(x: 120, y: 90))
         #elseif os(macOS)
         let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = p.viewport

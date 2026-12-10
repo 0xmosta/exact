@@ -55,9 +55,10 @@ final class AgentScrollRangeIOSTests: XCTestCase {
         try XCTUnwrap((reply["nodes"] as? [[String: Any]])?.first { $0["id"] as? Int == id }, "\(reply)")
     }
 
-    /// A scroller as wide as its content, which no wheel moves sideways (`overflow-x` is not set), still has the
-    /// sideways range its side insets give it, 42 points each: `rx` reports it, where the wheel's `sx` cannot.
-    func testASideInsetIsARangeTheWheelCannotShow() throws {
+    /// A scroller whose content runs 300 points past its side, which no wheel moves sideways (`overflow-x` is not set),
+    /// still has that sideways range for a script: `rx` reports it, where the wheel's `sx` cannot. Its side insets add
+    /// none once the content fits.
+    func testARangeOnlyAScriptScrollsIsOneTheWheelCannotShow() throws {
         let (agent, p) = mounted([
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
@@ -65,23 +66,25 @@ final class AgentScrollRangeIOSTests: XCTestCase {
             ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
             ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
-            ["op": "content", "id": 2, "w": 400.0, "h": 1200.0],
-            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 44.0],
+            ["op": "content", "id": 2, "w": 700.0, "h": 1200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 700.0, "h": 44.0],
         ])
         let sv = try XCTUnwrap(p.views[2]?.scroll)
-        sv.contentInset = UIEdgeInsets(top: 0, left: 42, bottom: 0, right: 42)
-        XCTAssertEqual(sv.contentSize.width, sv.bounds.width, "the content fits the scroller's width")
         let i = sv.adjustedContentInset
-        XCTAssertGreaterThanOrEqual(i.left + i.right, 84)
         var scroller = try node(agent.layout(), 2)
         let rx = try XCTUnwrap(scroller["rx"] as? Double), ry = try XCTUnwrap(scroller["ry"] as? Double)
-        XCTAssertEqual(rx, Double(i.left + i.right), accuracy: 0.01, "the side insets are its sideways range: \(scroller)")
+        XCTAssertEqual(rx, 300, accuracy: 0.01, "the content's overflow is its sideways range: \(scroller)")
         XCTAssertEqual(ry, Double(sv.contentSize.height + i.top + i.bottom - sv.bounds.height), accuracy: 0.01, "\(scroller)")
         let sx = scroller["sx"] as? Double
         Agent.scroll(from: sv, dx: 400, dy: 0)
         scroller = try node(agent.layout(), 2)
         XCTAssertEqual(scroller["sx"] as? Double, sx, "the wheel takes no sideways step here")
         XCTAssertEqual(scroller["rx"] as? Double, rx, "and the range is as it was")
+        // Content that fits takes no range from side insets, which clear a band at rest (LLP 1123 D14)
+        p.apply(wireBatch([["op": "content", "id": 2, "w": 400.0, "h": 1200.0]]))
+        sv.contentInset = UIEdgeInsets(top: 0, left: 42, bottom: 0, right: 42)
+        scroller = try node(agent.layout(), 2)
+        XCTAssertEqual(scroller["rx"] as? Double, 0, "the side insets are no sideways range: \(scroller)")
     }
 
     /// A scroller UIKit insets, as its bar does at the top, reports its scrollport (`port`) inside those insets: where

@@ -264,6 +264,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['control-bars', 'CONTROL_BARS'],
     ['cover-tabs', 'COVER_TABS'],
     ['cover-barless-top', 'COVER_BARLESS_TOP'],
+    ['side-band-range', 'SIDE_BAND_RANGE'],
     ['root-tabs-order', 'ROOT_TABS_ORDER'],
     ['layout-insert', 'LAYOUT_INSERT'],
     ['search-scope', 'SEARCH_SCOPE'],
