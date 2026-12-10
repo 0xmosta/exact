@@ -36,6 +36,12 @@ final class HeaderSearchResults: UIViewController, SearchResultsOwnerFilter {
         if let presenter = host?.presenter { mount.relay = MountRelay(presenter, mount: mount) }
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        // Resample the results' band at layout when UIKit moves the title without laying this view out
+        view.setNeedsLayout()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if view.window != nil, let nav = navigationController, parent === host?.split?.detail {
