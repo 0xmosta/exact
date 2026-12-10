@@ -85,6 +85,51 @@ extension SearchLevelsIOSTests {
         try check("with the keys down", keys: false)
     }
 
+    /// In the detail column the results' title is large, as a page's level-1 heading is (LLP 1141.001 D7), and their
+    /// list is their controller's content scroll view on its top edge, so UIKit collapses the title as the list scrolls
+    /// and opens it again at the list's top. In a regular-width column UIKit (iOS 27) slides the large title up out of
+    /// the bar and shows no inline title, as it does over a table view controller's table.
+    func testTheResultsLargeTitleCollapsesAsTheirListScrolls() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit presents a search only in a window scene") }
+        guard unfolded(scene) else { throw missing("hinge", "the results show in the detail column of the unfolded display") }
+        let fixture = try boot(regular: true, fullScreen: true, detailSearch: true)
+        let keys = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [keys], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        let window = try XCTUnwrap(window), results = try XCTUnwrap(fixture.search.results)
+        let detail = fixture.split.detail, list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        let title = try XCTUnwrap(results.navigationItem.title)
+        // The bar's inline title is set in the headline style; its large title is larger
+        let inline = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: detail.navigationBar.traitCollection).pointSize
+        // The point size of each label in sight in the detail column that says the title: shown, and not clipped away
+        func shown() -> [CGFloat] {
+            var sizes: [CGFloat] = [], pending: [(view: UIView, clip: CGRect)] = [(detail.view, window.bounds)]
+            while let (view, clip) = pending.popLast() {
+                guard !view.isHidden, view.alpha > 0.01 else { continue }
+                let frame = view.convert(view.bounds, to: window)
+                if let label = view as? UILabel, label.text == title, clip.intersects(frame) { sizes.append(label.font.pointSize) }
+                pending += view.subviews.map { ($0, view.clipsToBounds ? clip.intersection(frame) : clip) }
+            }
+            return sizes
+        }
+        func large() -> Bool { shown().contains { $0 > inline } }
+        func facts() -> String {
+            "titles in sight at \(shown()) points (inline \(inline)), mode \(results.navigationItem.largeTitleDisplayMode.rawValue), top edge "
+                + "\(results.contentScrollView(for: .top).map { String(describing: type(of: $0)) } ?? "none"), offset \(list.contentOffset.y), "
+                + "insets \(list.adjustedContentInset). \(fixture.searchFacts)"
+        }
+        XCTAssertTrue(detail.topViewController === results, facts())
+        XCTAssertTrue(results.contentScrollView(for: .top) === list, facts())
+        waitFor("the title shows large over the results' top", facts: facts) { large() }
+        // UIKit moves the title along a scroll it animates or a finger makes, not a jump to an offset
+        let top = list.contentOffset
+        list.setContentOffset(CGPoint(x: top.x, y: top.y + 200), animated: true)
+        waitFor("the large title leaves as the results scroll", facts: facts) { !large() }
+        list.setContentOffset(top, animated: true)
+        waitFor("the title opens again at the results' top", facts: facts) { large() }
+    }
+
     /// The route that holds a paired search keeps its own list at its foot while the results show, as with none: UIKit's
     /// results controller holds the results' root out of the route, so the route's list still runs to the route's foot
     /// under the bottom band, the band its inset, and under `resizes-visual` the keys going down change that inset, never
@@ -1111,9 +1156,18 @@ extension SearchLevelsIOSTests {
     func testATouchOnTheResultsThatPressesNothingKeepsTheSearchEditing() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
         let (fixture, window, field, results) = try editingDetailResults("/dates")
-        let row = try fixture.node("tail-0")
-        let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: window)
-        let node = try XCTUnwrap(window.hitTest(point, with: nil) as? NodeView, "a result's ground takes the touch")
+        let row = try fixture.node("tail-0"), list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        // The search field floats over the results' foot, above the keys, in a capsule that takes a touch around it.
+        // The results scroll just far enough to bring the row above it, as a person would: where the bar's large title
+        // is a phone's, taller than a regular-width column's, it lowers the row under the field.
+        let floating = field.convert(field.bounds, to: window).insetBy(dx: 0, dy: -12)
+        let below = row.convert(row.bounds, to: window).maxY - floating.minY
+        list.setContentOffset(CGPoint(x: list.contentOffset.x, y: list.contentOffset.y + max(0, below)), animated: false)
+        fixture.settle("the row lies clear of the search field")
+        let frame = row.convert(row.bounds, to: window), point = CGPoint(x: frame.midX, y: frame.midY)
+        XCTAssertLessThan(point.y, floating.minY, "the row \(frame) lies above the search field \(floating)")
+        let node = try XCTUnwrap(window.hitTest(point, with: nil) as? NodeView, "a result's ground takes the touch at \(point), "
+            + "the search field at \(floating). \(fixture.searchFacts)")
         XCTAssertTrue(node.isDescendant(of: results))
         let touch = ViewTouch(node, at: node.convert(point, from: window))
         node.touchesBegan([touch], with: nil)

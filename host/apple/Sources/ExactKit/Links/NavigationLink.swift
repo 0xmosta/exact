@@ -439,6 +439,9 @@ package protocol NavigationHosting: AnyObject {
     func splitPlaceholderParent(of view: UIView) -> NodeView?
     /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records.
     func clearPlaceholderRestyled()
+    /// Registers the scroller on a paired search's results' top edge from the kernel's solve on their controller, as
+    /// each route's (`Presenter.reachPageEdges`).
+    func registerSearchResultsEdge()
     /// A paired search's results fitted to their controller now (LLP 1127.000 D1): the root, the view that holds it,
     /// its block in that view, and whether UIKit shows it. Nil with no paired search.
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)?
@@ -866,6 +869,7 @@ package final class NoNavigation: NavigationHosting {
     package var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { [] }
     package func splitPlaceholderParent(of view: UIView) -> NodeView? { nil }
     package func clearPlaceholderRestyled() {}
+    package func registerSearchResultsEdge() {}
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
     package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }
     package func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? { nil }

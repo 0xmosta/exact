@@ -184,11 +184,31 @@ final class HeaderSearchResults: UIViewController {
         return true
     }
 
+    /// The detail column's bar shows the results' title (LLP 1127.000 D2), large as a page's level-1 heading is (LLP
+    /// 1141.001 D7), which UIKit collapses as the scroller on their top edge scrolls (`registerTopEdge`).
     func prepareDetailBar() {
         if navigationItem.title == nil {
             navigationItem.title = NSLocalizedString("Search Results", comment: "Back landing for a result opened from split search")
-            navigationItem.largeTitleDisplayMode = .never
+            navigationItem.largeTitleDisplayMode = .always
         }
+    }
+
+    /// Selects the scroller the kernel registers on the results' top edge (LLP 1123 rule 4) as the controller's content
+    /// scroll view there while they are the detail column's, as a table view controller's own table is: the column's
+    /// bar collapses their large title and takes its scroll edge appearance as it scrolls. None where no scroller meets
+    /// that edge, as with no results. None over the list either, where the results have no bar of their own: selected
+    /// there, UIKit scrolls them to their top as they show again after Back.
+    func registerTopEdge() {
+        guard let host else { return }
+        let presenter = host.presenter
+        let inDetail = parent != nil && parent === host.split?.detail
+        let scroll = inDetail ? root.flatMap { presenter.owners.edgeScrollers[$0.id]?.top }.flatMap { presenter.views[$0]?.scrollView } : nil
+        if contentScrollView(for: .top) !== scroll { setContentScrollView(scroll, for: .top) }
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        registerTopEdge()
     }
 
     /// Publish coverage together with the placed block once UIKit settles.

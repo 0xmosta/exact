@@ -36,14 +36,16 @@ extension Presenter {
     /// keyboard's overlap is measured.
     package var pageFrame: CGRect { viewport.frame.inset(by: pageMargins) }
 
-    /// Registers each route's top/bottom edge scrollers from the kernel's solve (`OwnerBlocks.edgeScrollers`,
-    /// LLP 1123 rule 4) and syncs D12 authored `edge-effect` bar interactions (`ControlBars.sync`).
+    /// Registers each route's top/bottom edge scrollers, and a paired search's results' top one, from the kernel's solve
+    /// (`OwnerBlocks.edgeScrollers`, LLP 1123 rule 4) and syncs D12 authored `edge-effect` bar interactions
+    /// (`ControlBars.sync`).
     package func reachPageEdges() {
         #if os(iOS)
         for c in navigation.routeSurfaces.values {
             let registered = owners.edgeScrollers[c.node.id]
             c.registerEdges(top: registered?.top.flatMap { views[$0] }, bottom: registered?.bottom.flatMap { views[$0] })
         }
+        navigation.registerSearchResultsEdge()
         #endif
         ControlBars.sync(in: self)
     }

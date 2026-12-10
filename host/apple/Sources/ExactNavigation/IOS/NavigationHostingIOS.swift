@@ -274,6 +274,12 @@ extension NavigationHost: NavigationHosting {
         #endif
     }
 
+    func registerSearchResultsEdge() {
+        #if os(iOS)
+        pairedSearch?.results?.registerTopEdge()
+        #endif
+    }
+
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? {
         #if os(iOS)
         let results = pairedSearch?.results
