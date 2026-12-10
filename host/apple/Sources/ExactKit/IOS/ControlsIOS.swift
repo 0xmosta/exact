@@ -104,7 +104,14 @@ package final class ControlHost: NSObject {
     private func dropControl(_ id: UInt32) {
         guard let old = controls.removeValue(forKey: id) else { return }
         old.removeFromSuperview()
-        if old is NativeButtonIOS { presenter.menus.kept.syncOwed = true }
+        if let button = old as? NativeButtonIOS {
+            presenter.menus.kept.syncOwed = true
+            #if os(iOS)
+            if button.popover != nil || presenter.views[id]?.props["popovertarget"] != nil { presenter.nativeControlMenusOwed = true }
+            #else
+            if presenter.views[id]?.props["popovertarget"] != nil { presenter.nativeControlMenusOwed = true }
+            #endif
+        }
     }
 
     /// The control the node shows, made (or remade, when its kind changes).
@@ -119,6 +126,9 @@ package final class ControlHost: NSObject {
             kinds[node.id] = kind
             #if os(iOS)
             presenter.menus.adoptNativeMenu(kept, of: node)
+            if kept.popover != nil || node.props["popovertarget"] != nil { presenter.nativeControlMenusOwed = true }
+            #else
+            if node.props["popovertarget"] != nil { presenter.nativeControlMenusOwed = true }
             #endif
             presenter.menus.kept.syncOwed = true
             return kept
@@ -130,8 +140,10 @@ package final class ControlHost: NSObject {
         writtenValues.remove(node.id)
         appliedDisabled.removeValue(forKey: node.id)
         let made: UIControl
-        if kind == "button" { made = makeNativeButton(node); presenter.menus.kept.syncOwed = true } // LLP 1069.011
-        else { made = family.make(kind, for: node) }
+        if kind == "button" {
+            made = makeNativeButton(node); presenter.menus.kept.syncOwed = true // LLP 1069.011
+            if node.props["popovertarget"] != nil { presenter.nativeControlMenusOwed = true }
+        } else { made = family.make(kind, for: node) }
         made.tag = Int(node.id)
         // Its natural size follows text size, weight and scale, which no batch says.
         MainActor.assumeIsolated {

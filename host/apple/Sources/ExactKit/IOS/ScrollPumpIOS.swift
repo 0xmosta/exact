@@ -20,6 +20,8 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// Seconds a glimpse took per row it built, per list.
     private var glimpseCosts: [UInt32: TimeInterval] = [:]
     private var textPending = false
+    /// Paragraph entered a window between batches without an op (`WindowMoveIOS`).
+    private var textBecameVisible = false
     /// Defers intermediate `paintVisibleText` passes inside `scrollViewDidScroll` until `scrolled(_:)` runs once.
     var deferVisibleTextPaint = false
     private var scrolledWhileApplying = false
@@ -301,20 +303,26 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     }
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { presenter?.elementScrolls.revealEnded(scrollView) }
 
-    func batchApplied(moved: Bool = false) {
-        // A list that never scrolls, or whose rows change in place (live
-        // prices), leaves launch's pixels and replaced labels in the caches
-        // just the same: rest after a change as after a scroll.
-        armRest(after: Self.restDelay)
+    func noteTextMovedIntoWindow() { textBecameVisible = true }
+
+    func batchApplied(moved: Bool = false, empty: Bool = false, textChanged: Bool = false) {
         let movedOffset = scrolledWhileApplying
         scrolledWhileApplying = false
+        let wokeText = textBecameVisible
+        textBecameVisible = false
+        let active = !empty || moved || movedOffset || textChanged || wokeText
+        // A list that never scrolls, or whose rows change in place (live
+        // prices), leaves launch's pixels and replaced labels in the caches
+        // just the same: rest after a change as after a scroll. An empty batch
+        // that moved nothing and owes no text or rest work stays idle (#3189).
+        if active { armRest(after: Self.restDelay) }
         // A batch that moved a scroll offset (whose scroll callback was skipped
         // while applying) or moved frames can expose offscreen owed paragraphs;
         // paint what now shows before this frame commits (expo/exact#2471).
         if (movedOffset || moved), !deferVisibleTextPaint, let p = presenter {
             p.paintVisibleText()
         }
-        if let p = presenter, !p.textViews.isEmpty { textPending = true }
+        if active, let p = presenter, !p.textViews.isEmpty { textPending = true }
         schedule()
     }
     func requestText() { textPending = true; schedule() }
@@ -582,7 +590,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         restTimer?.invalidate(); restTimer = nil
         travel.removeAll(); costs.removeAll(); glimpseCosts.removeAll()
         updateRasterTravel()
-        textPending = false; scrolledWhileApplying = false
+        textPending = false; textBecameVisible = false; scrolledWhileApplying = false
         lastScroll = -.infinity
         moving.removeAllObjects(); scrollEndQueued = false
     }

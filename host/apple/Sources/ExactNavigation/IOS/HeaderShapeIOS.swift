@@ -108,6 +108,10 @@ struct HeaderShape: Equatable {
         /// the item's title in it, so its glass fits those words. Nil is
         /// UIKit's bar title font.
         let font: UIFont?
+        /// `font` written into `UIBarButtonItem.titleTextAttributes`: pre-stepped
+        /// under Bold Text on iOS so UIKit's own bar-label step does not step the
+        /// kernel-stepped system weight a second time.
+        let barFont: UIFont?
         let active: NativeButtonState
         let activeTitleColor: BatchValue?
         var supportsActiveColor: Bool { symbol == nil && !hasPaintedFace && !hosted }
@@ -142,6 +146,30 @@ struct HeaderShape: Equatable {
             // in no window to be given them
             let traits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
             return ButtonConfigurationIOS.font(titleFont(traits), rows: rows)
+        }
+
+        /// UIKit steps a system font written to a bar item's `titleTextAttributes` under Bold Text
+        /// (`100→200, 200→300, 300→400, 400→600, 500→700, 600→800, 700+→900`), after the kernel
+        /// (and `titleFont`) already stepped it once. Pre-step down so the bar draws the target
+        /// weight instead of double-stepping it. Non-system fonts and intermediate variation weights
+        /// are not stepped by UIKit and pass through unchanged.
+        static func barAttributeFont(_ font: UIFont, traits: UITraitCollection) -> UIFont {
+            guard traits.legibilityWeight == .bold,
+                  font.familyName == UIFont.systemFont(ofSize: font.pointSize).familyName else { return font }
+            let weight = TextEngine.controlWeight(font), size = font.pointSize
+            let adjusted: Int? = switch weight {
+            case 200: 100
+            case 300: 200
+            case 400: 300
+            case 500: 501 // 1 unit off named medium so UIKit draws ~500 instead of stepping 500→700
+            case 600: 400
+            case 700: 500
+            case 800: 600
+            case 900: 700
+            default: nil
+            }
+            guard let adjusted else { return font }
+            return TextEngine.cssWeight(adjusted, size: size) { UIFont.systemFont(ofSize: size, weight: TextEngine.namedWeight($0)) }
         }
         #endif
 
@@ -267,8 +295,12 @@ struct HeaderShape: Equatable {
             #if os(tvOS)
             // tvOS's bar title font is not measured: its own stays.
             font = nil
+            barFont = nil
             #else
-            font = Self.authoredTitleFont(face, of: button)
+            let authoredFont = Self.authoredTitleFont(face, of: button)
+            font = authoredFont
+            let fontTraits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
+            barFont = authoredFont.map { Self.barAttributeFont($0, traits: fontTraits) }
             #endif
             // The platform's tint unless the author said otherwise (LLP
             // 1115.000 D2): a `color` written on the symbol, else on the title's
@@ -334,7 +366,7 @@ struct HeaderShape: Equatable {
             #else
             let paintedFace = badge?.source ?? ""
             #endif
-            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(faceBox?.key ?? ""):\(itemBadge?.source ?? ""):\(usesCompositedBadge ? darkScheme : false):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
+            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(faceBox?.key ?? ""):\(itemBadge?.source ?? ""):\(usesCompositedBadge ? darkScheme : false):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(barFont.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
         }
         func hasSameImage(as other: Item) -> Bool {
             #if os(tvOS)

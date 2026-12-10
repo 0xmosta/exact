@@ -18,6 +18,10 @@ final class ScrollZoom: NSObject {
     /// The zooms reported since the last gesture began. A write of one is the
     /// app mirroring the gesture back as it ran, and moves nothing (D2).
     var reported: [Double] = []
+    /// Last settled port size, zoom scale, and child frame so idle empty batches skip `settleZoom()` (#3189).
+    var settledPort: CGSize?
+    var settledScale: CGFloat = 0
+    var settledChildFrame: CGRect = .null
     #if os(iOS)
     var doubleTap: UITapGestureRecognizer?
     /// A press waiting to learn whether its tap is a double tap's first (§3 rule 5).
@@ -68,9 +72,33 @@ extension NodeView {
     /// Whether a gesture or its motion holds the zoom: a write waits for rest (D2).
     func zoomHeld(_ sv: UIScrollView) -> Bool { sv.scrollsItself }
 
+    /// Whether an empty batch owes a zoom settle: pending write, range/clamp drift,
+    /// or a scrollport bounds/inset resize since the last settled placement (#3189).
+    var needsEmptyBatchZoomSettle: Bool {
+        if extras?.pendingZoom != nil { return true }
+        guard let zoom = extras?.zoom else { return false }
+        guard let range = zoomRange, let sv = scroll, sv.scrollsX, sv.scrollsY, hasLayoutBox, let child = zoom.child else { return true }
+        if !zoomHeld(sv),
+           sv.minimumZoomScale != range.lowerBound || sv.maximumZoomScale != range.upperBound
+            || sv.zoomScale < range.lowerBound || sv.zoomScale > range.upperBound {
+            return true
+        }
+        return zoom.settledPort != scrollPort(sv).size
+            || zoom.settledScale != sv.zoomScale
+            || zoom.settledChildFrame != child.laidOutFrame
+    }
+
+    func settleZoomIfNeeded(emptyBatch: Bool) {
+        guard !emptyBatch || needsEmptyBatchZoomSettle else { return }
+        settleZoom()
+    }
+
     /// After a batch (`restoreScrollPositions`), before its offsets: the
     /// range, the child, and a `scrollZoom` written, about the port's centre.
     func settleZoom() {
+        #if DEBUG
+        presenter?.zoomSettleCount += 1
+        #endif
         guard let range = zoomRange else {
             if extras?.zoom != nil { dropZoom() }
             return
@@ -148,6 +176,9 @@ extension NodeView {
         if zoom.proxy.bounds.size != f.size { zoom.proxy.bounds.size = f.size }
         let centre = CGPoint(x: f.minX + shift.x + f.width * z / 2, y: f.minY + shift.y + f.height * z / 2)
         if zoom.proxy.center != centre { zoom.proxy.center = centre }
+        zoom.settledPort = scrollPort(sv).size
+        zoom.settledScale = z
+        zoom.settledChildFrame = f
     }
 
     /// Not zoomable any more: the child as layout placed it.

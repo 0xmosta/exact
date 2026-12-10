@@ -86,6 +86,12 @@ extension Presenter {
         NSAnimationContext.runAnimationGroup({ context in context.duration = 0; clip.animator().setBoundsOrigin(at) })
     }
 
+    /// `scrollBy(x, y)` or `scrollBy(id, x, y)` (LLP 1010 §6.5, LLP 1101.004 §4).
+    package func scrollBy(_ args: [Any]) {
+        if args.count == 2 { scrollDocumentBy(args) }
+        else if args.count == 3, args.first is String { scrollElementBy(args) }
+    }
+
     /// `scrollBy(x, y)` (LLP 1010 §6.5): moves the document viewport by CSS px,
     /// clamped to its travel (`Window.scrollBy`, CSSOM View). Zero travel moves zero.
     package func scrollDocumentBy(_ args: [Any]) {
@@ -101,6 +107,36 @@ extension Presenter {
         NSAnimationContext.runAnimationGroup { c in c.duration = 0; clip.animator().setBoundsOrigin(to) }
         clip.scroll(to: to)
         viewport.reflectScrolledClipView(clip)
+    }
+
+    /// `scrollBy(id, x, y)` (LLP 1101.004 §4): moves the named scroll container by CSS px,
+    /// clamped to its travel (`Element.scrollBy`, CSSOM View). Zero travel or a non-scroller moves zero.
+    package func scrollElementBy(_ args: [Any]) {
+        guard let name = args.first as? String,
+              let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }),
+              target.window != nil else {
+            session?.log("scrollBy \"\(args.first ?? "")\" refused: no live node with that id")
+            return
+        }
+        guard let sv = target.scroll else { return }
+        target.cancelElementScroll()
+        if collections.animating.contains(target.id) { collections.stopAnimation(target.id) }
+        collections.userIntent(target.id)
+        let dx = sv.scrollsX ? IntoView.delta(args, 1) : 0, dy = sv.scrollsY ? IntoView.delta(args, 2) : 0
+        guard dx != 0 || dy != 0 else { return }
+        let clip = sv.contentView, r = sv.scrollRange, current = clip.bounds.origin
+        let raw = NSPoint(x: min(max(current.x + dx, r.minX), r.maxX),
+                          y: min(max(current.y + dy, r.minY), r.maxY))
+        let snapped = target.snappedOrigin(raw, release: raw)
+        let to = snapped.map { clip.constrainBoundsRect(NSRect(origin: $0, size: clip.bounds.size)).origin } ?? raw
+        if snapped == nil {
+            if abs(to.x - current.x) > 0.5 { sv.snap.rested[0] = .init() }
+            if abs(to.y - current.y) > 0.5 { sv.snap.rested[1] = .init() }
+        }
+        guard to != current else { return }
+        NSAnimationContext.runAnimationGroup { c in c.duration = 0; clip.animator().setBoundsOrigin(to) }
+        clip.scroll(to: to)
+        sv.reflectScrolledClipView(clip)
     }
 
     /// `given`: the node to align, found by its caller (a fragment's, in its route: `Fragment.swift`).
@@ -364,6 +400,12 @@ extension Presenter {
         return groupedLists?.scroller(for: target.id) != nil || target.bounds.width > 0 || target.bounds.height > 0
     }
 
+    /// `scrollBy(x, y)` or `scrollBy(id, x, y)` (LLP 1010 §6.5, LLP 1101.004 §4).
+    package func scrollBy(_ args: [Any]) {
+        if args.count == 2 { scrollDocumentBy(args) }
+        else if args.count == 3, args.first is String { scrollElementBy(args) }
+    }
+
     /// `scrollBy(x, y)` (LLP 1010 §6.5): moves the document viewport by CSS px,
     /// clamped to its travel (`Window.scrollBy`, CSSOM View). Zero travel moves zero.
     package func scrollDocumentBy(_ args: [Any]) {
@@ -385,6 +427,44 @@ extension Presenter {
         let raw = CGPoint(x: min(max(current.x + dx, minX), maxX),
                           y: min(max(current.y + dy, minY), maxY))
         let to = PixelGrid.offset(raw, in: sv)
+        guard !PixelGrid.same(to, current, in: sv) else { return }
+        ScrollView.writingOffset { sv.setContentOffset(to, animated: false) }
+    }
+
+    /// `scrollBy(id, x, y)` (LLP 1101.004 §4): moves the named scroll container by CSS px,
+    /// clamped to its travel (`Element.scrollBy`, CSSOM View). Zero travel or a non-scroller moves zero.
+    package func scrollElementBy(_ args: [Any]) {
+        guard let name = args.first as? String,
+              let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }),
+              target.window != nil else {
+            session?.log("scrollBy \"\(args.first ?? "")\" refused: no live node with that id")
+            return
+        }
+        if target.scrollDormant { target.needScroll() }
+        guard let sv = target.scrollView else { return }
+        if target.groupedOwner { sv.layoutIfNeeded() }
+        elementScrolls.cutReveal(sv)
+        target.dropCarriedScroll(); target.afterScrollAnimation = nil
+        if collections.animating.contains(target.id) { collections.stopAnimation(target.id) }
+        collections.userIntent(target.id)
+        target.askedToScroll()
+        let scrollsX = (sv as? ScrollView)?.scrollsX ?? false
+        let scrollsY = (sv as? ScrollView)?.scrollsY ?? true
+        let dx = scrollsX ? IntoView.delta(args, 1) : 0, dy = scrollsY ? IntoView.delta(args, 2) : 0
+        guard dx != 0 || dy != 0 else { return }
+        let inset = sv.adjustedContentInset
+        let minX = -inset.left, minY = -inset.top
+        let maxX = max(minX, sv.contentSize.width + inset.right - sv.bounds.width)
+        let maxY = max(minY, sv.contentSize.height + inset.bottom - sv.bounds.height)
+        let current = sv.contentOffset
+        let raw = CGPoint(x: min(max(current.x + dx, minX), maxX),
+                          y: min(max(current.y + dy, minY), maxY))
+        let snapped = target.snapTarget(raw, in: sv, release: raw)
+        let to = PixelGrid.offset(snapped ?? raw, in: sv)
+        if snapped == nil {
+            if abs(to.x - current.x) > 0.5 { target.scrollSnap?.rested[0] = .init() }
+            if abs(to.y - current.y) > 0.5 { target.scrollSnap?.rested[1] = .init() }
+        }
         guard !PixelGrid.same(to, current, in: sv) else { return }
         ScrollView.writingOffset { sv.setContentOffset(to, animated: false) }
     }

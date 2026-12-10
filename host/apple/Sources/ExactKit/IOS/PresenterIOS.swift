@@ -52,6 +52,7 @@ package final class Presenter {
     /// and controls without waiting for another kernel batch (LLP 1079).
     package func requestProjectionSync() {
         menus.kept.syncOwed = true
+        segments.markDirty()
         guard !projectionSyncOwed else { return }
         projectionSyncOwed = true
         DispatchQueue.main.async { [weak self] in
@@ -94,7 +95,10 @@ package final class Presenter {
     package var listRowDependencies: ListRowDependencies?
     #if DEBUG
     var listRowDependencyBuilds = 0
+    package var zoomSettleCount = 0
     #endif
+    /// A native menu button was created, adopted, or dropped outside menu sync (#3189).
+    var nativeControlMenusOwed = false
     /// A scroller the page passes read, or one an edge registration names, changed its scroll backend since the last
     /// batch's page pass (`scrollBackendChanged`).
     package var pageGeometryOwed = false
@@ -795,8 +799,9 @@ package final class Presenter {
     /// and makes its correction without the presenter's whole finalization
     /// pass, unless work waits on a batch (a focus, a callback, a scroll, a
     /// new text namespace's redraw: `reconcileTextNamespace`).
-    private func applySnapshots(_ batch: Batch) -> Bool {
-        guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
+    private func applySnapshots(_ batch: Batch, languageChanged: Bool) -> Bool {
+        guard !applying, !pageGeometryOwed, !languageChanged, !nativeControlMenusOwed, !projectionSyncOwed,
+              batch.error == nil, !batch.controls, batch.controlReads?.isEmpty != false, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
               waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil, textNamespace == session?.text.namespace else { return false }
         collections.beginBatch(batch)
         collections.endBatch(); settleOwedSnaps()
@@ -825,8 +830,8 @@ package final class Presenter {
         defer { inputStarted = outerInput }
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); applyWakeLock(batch); applyOrientationLock(batch) }
+        if applySnapshots(batch, languageChanged: languageChanged) { return }
         let emptyForMenus = menus.prepareBatch(batch, languageChanged: languageChanged)
-        if applySnapshots(batch) { return }
         navigation.settleNativeMove()
         if applyPresentOnly(batch, languageChanged: languageChanged) { return }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
@@ -844,7 +849,7 @@ package final class Presenter {
         let fillScrollers = rowFill ? listRowDependencies?.scrollers : nil
         let skipRowsPasses = rowsOnly && batch.changesNodes
         // An empty batch skips only when no sync is owed (LLP 1075.003 §3.5, LLP 1021 D3).
-        var menusNeedSync = !emptyForMenus && (!skipsMenus || menus.needsBatchSync)
+        var menusNeedSync = (!emptyForMenus && (!skipsMenus || menus.needsBatchSync)) || nativeControlMenusOwed
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
@@ -878,6 +883,7 @@ package final class Presenter {
         #if os(iOS)
         if outermost { carryFocus(batch) }
         #endif
+        let textWorkBefore = languageChanged || textNamespace != session?.text.namespace || !changedText.isEmpty || !presentedText.isEmpty || !movingText.isEmpty
         applying = true; if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         reconcileTextNamespace()
         // Hatched nodes this batch destroys end first, so a reusable hatch has
@@ -892,7 +898,7 @@ package final class Presenter {
             if pageGeometryOwed { rowFill = false }
             // Restore and author offsets after collection inset compensation,
             // before deferred callbacks can replace the captured positions.
-            finishScrollPositions(restoring: capturedScrolls)
+            finishScrollPositions(restoring: capturedScrolls, emptyBatch: emptyForMenus && !moved)
             noteSnapTypeChanges(snapKinds)
             // A fill's ops reach only its lists and the swipe rows in their rows
             if moved { for id in scrollers where !rowFill || collections.owns(id) || views[id]?.sidewaysSwipeRow == true { views[id]?.resnap() } }
@@ -910,6 +916,7 @@ package final class Presenter {
                     if let node = textViews[id] { noteOwedText(node) }
                 }
                 reaimFixedGradients()
+                let textChanged = textWorkBefore || !changedText.isEmpty || !presentedText.isEmpty || !movingText.isEmpty
                 ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
                 pool.finishDeferredClears()
                 landShownCanvases()
@@ -919,7 +926,7 @@ package final class Presenter {
                 let q = waiting
                 waiting = []
                 for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
-                ApplyProfile.time("pass.pump") { scrollPump.batchApplied(moved: moved) }
+                ApplyProfile.time("pass.pump") { scrollPump.batchApplied(moved: moved, empty: emptyForMenus, textChanged: textChanged) }
                 ApplyProfile.time("pass.leaves") { leaves?.batchApplied(moved: moved) }
                 #if os(iOS)
                 if !rowFill || statusBarOwed || !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty { resolveStatusBar() }
@@ -1189,7 +1196,11 @@ package final class Presenter {
         menuKey.sync()
         playPauseKey.sync()
         #endif
-        if !skipRowsPasses { ApplyProfile.time("pass.segments") { segments.sync() } }
+        if !skipRowsPasses {
+            let touchedSet = Set(touchedIDs)
+            let reads = batch.controlReads.map { Set($0.keys) }
+            ApplyProfile.time("pass.segments") { segments.syncBatch(empty: emptyForMenus, changed: changed, touched: touchedSet, controlReads: reads, controls: batch.controls, rootTabs: batch.rootTabs != nil, splitChanged: batch.splitChanged) }
+        }
         // A batch that changes a control's contents (a select's options, a
         // button's face) reads every control again. At or above a control,
         // only props and style reach it (a disabled box, a closing one), and
@@ -1205,7 +1216,8 @@ package final class Presenter {
         focusGuides.sync()
         #endif
         attachRegionPopovers()
-        menusNeedSync = menus.runBatchPass(needed: menusNeedSync, empty: emptyForMenus, outermost: outermost)
+        menusNeedSync = menus.runBatchPass(needed: menusNeedSync || nativeControlMenusOwed, empty: emptyForMenus, outermost: outermost)
+        if menusNeedSync { nativeControlMenusOwed = false }
         #if os(iOS)
         ApplyProfile.time("pass.dragOut") { dragOut?.sync() }
         #endif

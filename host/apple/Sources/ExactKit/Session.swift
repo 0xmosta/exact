@@ -437,7 +437,7 @@ public final class ExactSession {
     /// Commands from the batch being applied, delivered after it (D2).
     var pendingCommands: [(String, [Any], UInt32?)] = []
     /// The ids the batch being applied asks `scrollIntoView` of (LLP 1070.000 §15: they win over the end-follow).
-    var pendingElementScrolls: [String] { pendingCommands.compactMap { $0.0 == "scrollIntoView" ? $0.1.first as? String : nil } }
+    var pendingElementScrolls: [String] { pendingCommands.compactMap { ($0.0 == "scrollIntoView" || ($0.0 == "scrollBy" && $0.1.count == 3)) ? $0.1.first as? String : nil } }
     private(set) var applying = false { didSet { releaseWaitingFirings() } }
     /// The chain of covers corrections the work running belongs to (`CoversChain`): work asked in one
     /// runs in it, at once or queued; a batch the owner publishes lands in none
@@ -1322,7 +1322,7 @@ public final class ExactSession {
                 if name == "cancelReorder", let id = args.first as? String { deliverCommand { [weak self] in self?.presenter.reorders.cancel(id) }; continue }
                 if ["showPopover", "hidePopover", "togglePopover"].contains(name) { deliverCommand { [weak self] in self?.presenter.menus.action(name, args) }; continue }
                 if name == "showModal" || (name == "close" && args.first is String) { let id = args.first as? String ?? ""; deliverCommand { [weak self] in self?.presenter.dialogCommand(name, id) }; continue } // a dialog's, by id (LLP 1115 D6); bare `close()` is the window's
-                if name == "scrollBy", args.count == 2 { deliverCommand { [weak self] in self?.presenter.scrollDocumentBy(args) }; continue }
+                if name == "scrollBy", args.count == 2 || (args.count == 3 && args.first is String) { deliverCommand { [weak self] in self?.presenter.scrollBy(args) }; continue }
                 if name == "scrollIntoView" {
                     deliverCommand { [weak self] in self?.presenter.scrollElementIntoView(args) }
                     continue

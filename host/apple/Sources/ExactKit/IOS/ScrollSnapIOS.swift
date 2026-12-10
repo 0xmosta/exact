@@ -197,6 +197,21 @@ extension NodeView {
         ScrollView.writingOffset { sv.contentOffset = to }
     }
 
+    /// CSS Scroll Snap 1 §4.1.2: snap an authored programmatic scroll destination (`scrollLeft` / `scrollTop`)
+    /// along the axes `scroll-snap-type` names (with `release: to` so explicit jumps ignore `scroll-snap-stop: always`).
+    /// An offset Exact carries (`authored == false`) keeps where the reader was without snapping.
+    func snapAuthoredScroll(in sv: UIScrollView, left: Double?, top: Double?, authored: Bool) -> (left: Double?, top: Double?) {
+        let to = scrollTarget(in: sv, left: left, top: top)
+        guard authored else { return (left, top) }
+        if let snapped = snapTarget(to, in: sv, release: to) {
+            return (snapped.x != to.x ? Double(snapped.x + scrollLeftInset(sv)) : left,
+                    snapped.y != to.y ? Double(snapped.y + scrollTopInset(sv)) : top)
+        }
+        if abs(to.x - sv.contentOffset.x) > 0.5 { scrollSnap?.rested[0] = .init() }
+        if abs(to.y - sv.contentOffset.y) > 0.5 { scrollSnap?.rested[1] = .init() }
+        return (left, top)
+    }
+
     /// A scroll ended, outside a batch: the re-snap it held, if one is owed.
     package func finishPendingSnap() {
         guard scrollSnap?.typeChangeOwed == true, let presenter, !presenter.applying, !presenter.resetting, presenter.views[id] === self else { return }

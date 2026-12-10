@@ -430,15 +430,19 @@ extension Agent {
         }
         #if os(iOS)
         for list in presenter.carrying("role:tablist") {
-            let controller = !ExactEnv.authoredChrome && nav.adopts(tablist: list) ? nav.tabController : nil
-            let rootTabs = controller.flatMap { _ in nav.container.flatMap { NavigationTabs.of($0, presenter) } }
+            let adopted = !ExactEnv.authoredChrome && nav.adopts(tablist: list)
+            let rootController = adopted ? tabBarController(forTab: nil, panel: nil) : nil
+            let rootTabs = rootController.flatMap { _ in nav.container.flatMap { NavigationTabs.of($0, presenter) } }
             let tabs = rootTabs?.tabs ?? list.childNodes.filter { $0.props["accessibilityRole"] == "tab" }
-            let shown = controller?.shownTabBar ?? RouteGeometry.shownBar(presenter.segments.bar(of: list.id))
+            let shown = rootController?.shownTabBar ?? RouteGeometry.shownBar(presenter.segments.bar(of: list.id))
             if let shown {
                 boxes[list.id] = BarLayoutBox(shown, nil, shown is UITabBar ? "UITabBar" : "UICollectionView")
                 for (index, tab) in tabs.enumerated() {
-                    let item = controller != nil ? nav.barItem(ofTab: index) : presenter.segments.barItem(of: tab)?.item
-                    if let item, case .success(let control) = presentedTabItem(item, in: shown, controller: controller) {
+                    let panel = rootTabs.flatMap { $0.panels.indices.contains(index) ? $0.panels[index] : nil }
+                    let controller = adopted ? (tabBarController(forTab: index, panel: panel) ?? rootController) : nil
+                    let bar = controller?.shownTabBar ?? shown
+                    let item = controller.flatMap { tabBarItem(ofTab: index, in: $0, panel: panel) } ?? presenter.segments.barItem(of: tab)?.item
+                    if let item, case .success(let control) = presentedTabItem(item, in: bar, controller: controller) {
                         boxes[tab.id] = BarLayoutBox(control, nil, "UITabBarItem")
                     }
                 }
@@ -1029,6 +1033,59 @@ extension Presenter {
 }
 extension Agent {
     #if os(iOS)
+    private func tabStack(forTab index: Int?, panel: NodeView?) -> UIViewController? {
+        let nav = presenter.navigation
+        if let index, let stack = nav.tabStackController(ofTab: index) { return stack }
+        guard let panel else { return nil }
+        return nav.routeSurfaces.values.first { $0.node === panel || nav.logicalParent(of: $0.node) === panel }?.stack
+    }
+
+    private func enclosingTabBarController(of stack: UIViewController, within owner: UIViewController) -> UITabBarController? {
+        var found: UITabBarController?
+        for holder in sequence(first: stack, next: \.parent) {
+            if let tabs = holder as? UITabBarController { found = tabs }
+            if holder === owner { return found }
+        }
+        return nil
+    }
+
+    /// The `UITabBarController` holding `index`/`panel`'s tab (or the first root tab): Exact's own, or one found
+    /// from the tabs' stacks up to `primaryOwner` (never an embedder's above `primaryOwner`, LLP 1075.003 §3.6).
+    func tabBarController(forTab index: Int?, panel: NodeView?) -> UITabBarController? {
+        let navigation = presenter.navigation
+        if let own = navigation.tabController { return own }
+        guard let owner = navigation.primaryOwner else { return nil }
+        if let stack = tabStack(forTab: index, panel: panel), let found = enclosingTabBarController(of: stack, within: owner) { return found }
+        return navigation.primaryStacks.lazy.compactMap { self.enclosingTabBarController(of: $0, within: owner) }.first
+    }
+
+    /// The `UITabBarItem` standing for root tab `index` in `controller` (Exact's own or the app's `tabContainer`).
+    func tabBarItem(ofTab index: Int, in controller: UITabBarController, panel: NodeView? = nil) -> UITabBarItem? {
+        let nav = presenter.navigation
+        if controller === nav.tabController { return nav.barItem(ofTab: index) }
+        let stack = tabStack(forTab: index, panel: panel)
+        func holds(_ vc: UIViewController) -> Bool {
+            if let stack { return sequence(first: stack, next: \.parent).contains { $0 === vc } }
+            if let panel, let view = vc.viewIfLoaded { return panel.isDescendant(of: view) }
+            return false
+        }
+        if #available(iOS 18.0, *), !controller.tabs.isEmpty {
+            let bar = controller.tabBar
+            let matched = controller.tabs.enumerated().first { $0.element.viewController.map(holds) == true }
+            let slot = matched?.offset ?? index
+            if bar.window != nil, let count = bar.items?.count, count < controller.tabs.count, slot >= count - 1 { return nil }
+            let barItem: (Int) -> UITabBarItem? = { i in bar.items.flatMap { $0.indices.contains(i) ? $0[i] : nil } }
+            if let matched { return matched.element.viewController?.tabBarItem ?? barItem(matched.offset) }
+            guard controller.tabs.indices.contains(index) else { return nil }
+            return controller.tabs[index].viewController?.tabBarItem ?? barItem(index)
+        }
+        guard let controllers = controller.viewControllers else { return nil }
+        let vc: UIViewController? = controllers.first(where: holds)
+            ?? (controllers.indices.contains(index) ? controllers[index] : nil)
+        guard let item = vc?.tabBarItem else { return nil }
+        return controller.tabBar.items?.contains(where: { $0 === item }) == true ? item : nil
+    }
+
     /// Whether UIKit is replacing an iPad's tab list in a tab controller that holds a tab's stack: Exact's
     /// own, or each of the app's from a stack up to the container its `tabContainer` hatch returned, that
     /// container included (LLP 1075.003 §3.6). A tab controller above the container is an embedder's and is

@@ -19,6 +19,7 @@ extension Presenter {
                 if v.writtenWhole { ScrollInsetsIOS.release(v) }
             }
             listRowDependencies = nil
+            nativeControlMenusOwed = false
             resetFragments()
             MainActor.assumeIsolated { HeldState.retire(self) } // before its views leave the map (HeldState.swift)
             WakeLockLink.hold?(self, false) // the new host's first batch says it again

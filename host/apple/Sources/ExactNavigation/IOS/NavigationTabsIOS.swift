@@ -857,6 +857,8 @@ extension NavigationHost {
         return tabController?.tabBar.items?.contains(where: { $0 === item }) == true ? item : nil
     }
 
+    func tabStackController(ofTab index: Int) -> UIViewController? { tabStack(index) }
+
     /// The tab a route belongs to, by the tabpanel that holds its node. A node
     /// that has left the tree while UIKit still holds its controller, such as
     /// a root More holds that the app replaced or removed, takes the tabpanel

@@ -642,6 +642,7 @@ package protocol NavigationHosting: AnyObject {
     func drawnByBar(_ v: NodeView, shown: String) -> String?
     func paintedForBars() -> [NodeView]
     func barItem(ofTab index: Int) -> UITabBarItem?
+    func tabStackController(ofTab index: Int) -> UIViewController?
     func tabBarStands(for node: NodeView) -> Bool
     func observation() -> [String: Any]
     /// The bar's search field submitting, as the keyboard's Search key does; false when `editor` is no bar's search field.
@@ -1005,6 +1006,7 @@ package final class NoNavigation: NavigationHosting {
     package func drawnByBar(_ v: NodeView, shown: String) -> String? { nil }
     package func paintedForBars() -> [NodeView] { [] }
     package func barItem(ofTab index: Int) -> UITabBarItem? { nil }
+    package func tabStackController(ofTab index: Int) -> UIViewController? { nil }
     package func tabBarStands(for node: NodeView) -> Bool { false }
     package func observation() -> [String: Any] { ["linked": false] }
     package func submitSearch(_ editor: UITextField) -> Bool { false }

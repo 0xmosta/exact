@@ -179,7 +179,8 @@ final class NavigationTitleInk {
             #endif
             #if os(iOS)
             if let font = fonts?.back {
-                for path in HeaderFamily.backAttributes { copy[keyPath: path][.font] = font }
+                let attrFont = HeaderShape.Item.barAttributeFont(font, traits: bar?.traitCollection ?? .current)
+                for path in HeaderFamily.backAttributes { copy[keyPath: path][.font] = attrFont }
             }
             #endif
             return copy

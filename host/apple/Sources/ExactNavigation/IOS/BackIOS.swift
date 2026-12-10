@@ -1209,7 +1209,7 @@ extension NavigationHost {
         item.tintColor = i.hasPaintedFace ? nil : color ?? i.accent
         guard stillCurrent?() != false else { return item }
         // UIKit's font where none is written, also once a kept item's author removes theirs.
-        let font = image == nil ? i.font : nil
+        let font = image == nil ? i.barFont : nil
         if item.titleTextAttributes(for: .normal)?[.font] as? UIFont != font {
             for state: UIControl.State in [.normal, .highlighted, .disabled, .selected, .focused] {
                 var attributes = item.titleTextAttributes(for: state) ?? [:]

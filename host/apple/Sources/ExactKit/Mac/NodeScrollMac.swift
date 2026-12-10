@@ -121,11 +121,16 @@ extension NodeView {
         cancelElementScroll()
         let y = pendingScrollTop.map { let v = CGFloat($0) + sv.contentShift.y + r.minY; return v == sv.contentView.bounds.minY ? sv.contentView.bounds.minY : min(max(v, r.minY), r.maxY) } ?? sv.contentView.bounds.minY
         let x = pendingScrollLeft.map { let v = CGFloat($0) + sv.contentShift.x + r.minX; return v == sv.contentView.bounds.minX ? sv.contentView.bounds.minX : min(max(v, r.minX), r.maxX) } ?? sv.contentView.bounds.minX
-        let target = NSPoint(x: x, y: y), at = sv.contentView.bounds.origin
+        let raw = NSPoint(x: x, y: y), at = sv.contentView.bounds.origin
+        // CSS Scroll Snap 1 §4.1.2: snap an authored programmatic scroll destination along each snap axis
+        // (with `release: raw` so explicit jumps ignore `scroll-snap-stop: always`).
+        let snapped = snappedOrigin(raw, release: raw)
+        let target = snapped.map { sv.contentView.constrainBoundsRect(NSRect(origin: $0, size: sv.contentView.bounds.size)).origin } ?? raw
+        if snapped == nil {
+            if abs(target.x - at.x) > 0.5 { sv.snap.rested[0] = .init() }
+            if abs(target.y - at.y) > 0.5 { sv.snap.rested[1] = .init() }
+        }
         guard at != target else { return }
-        // An authored offset is not snapped: along an axis it moves, the scroller rests on no snap area (`ScrollSnap.resnap`).
-        if abs(target.x - at.x) > 0.5 { sv.snap.rested[0] = .init() }
-        if abs(target.y - at.y) > 0.5 { sv.snap.rested[1] = .init() }
         // `scroll-behavior: smooth` (CSS) animates a prop write, never a
         // reader's own scroll. Under the agent's frozen clock it lands at once,
         // so `layout` reads the target.
