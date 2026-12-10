@@ -70,6 +70,7 @@ shape Crumb
 
 shape Page
   slug: string
+  version: string
   path: string
   canonical: string
   movedFrom: string[]
@@ -148,9 +149,21 @@ shape NavSuggestion
   title: string
   items: SuggestedPage[]
 
+shape VersionNav
+  id: string
+  label: string
+  archived: bool
+  prefix: string
+  fallback: string
+  tabs: NavTab[]
+  groups: NavGroup[]
+  slugs: string[]
+
 shape Nav
   tabs: NavTab[]
   groups: NavGroup[]
+  archived: VersionNav[]
+  latestSlugs: string[]
   exploreCards: HomeCard[]
   suggestions: NavSuggestion[]
   year: string

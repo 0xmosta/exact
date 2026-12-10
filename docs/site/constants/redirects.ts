@@ -222,6 +222,10 @@ export const redirects: Record<string, string> = {
 };
 
 export const nonPageRules: { from: string; to: string; status: number }[] = [
+  { from: '/docs/latest', to: '/docs', status: 301 },
+  { from: '/docs/latest/', to: '/docs', status: 301 },
+  { from: '/docs/latest.md', to: '/docs.md', status: 301 },
+  { from: '/docs/latest/*', to: '/docs/:splat', status: 301 },
   { from: '/llms-full.txt', to: '/llms.txt', status: 301 },
   { from: '/developers', to: '/docs/start', status: 301 },
   { from: '/developers/', to: '/docs/start', status: 301 },

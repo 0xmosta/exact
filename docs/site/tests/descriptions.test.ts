@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { marked } from 'marked';
 import { descriptionOf, repeatedDescriptionProblems, sectionDescriptionProblems } from '../tools/descriptions.ts';
 import { markdownHeadings, pageMarkdown } from '../tools/markdown-headings.ts';
+import { updateVersionsRegistrySource } from '../tools/snapshot-version.ts';
 
 const siteDir = resolve(import.meta.dir, '..');
 const fallback = 'The guide describes the behavior of apps on each platform.';
@@ -21,12 +22,14 @@ function withHeadingSite(run: (dir: string, write: (path: string, content: strin
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
+      '../tools/snapshot-version.ts',
       '../../../editors/vscode/syntaxes/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
       copyFileSync(resolve(import.meta.dir, file), dest);
     }
+    write('constants/versions.ts', updateVersionsRegistrySource(readFileSync(resolve(siteDir, 'constants/versions.ts'), 'utf8'), []));
     run(dir, write);
   } finally {
     rmSync(root, { recursive: true, force: true });

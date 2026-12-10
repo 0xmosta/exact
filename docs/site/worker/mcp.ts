@@ -1,5 +1,6 @@
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
+import { resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
 import { bodyWithin, edgeCache, hitTitle, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
 
 export const MCP_PATH = '/mcp';
@@ -145,7 +146,8 @@ function pagePath(given: string, { origin, paths }: Context) {
   let end = named.length;
   while (end > 1 && named[end - 1] === '/') end--;
   const asked = named.slice(0, end);
-  const page = redirects[asked] ?? (asked === '/index' ? '/' : asked);
+  const aliased = resolveLatestAlias(asked) ?? resolveArchivedIndexAlias(asked) ?? asked;
+  const page = redirects[aliased] ?? (aliased === '/index' ? '/' : aliased);
   if (!paths.has(page)) throw new Error('No page is at that path. search_docs and get_site_overview give the paths of the pages.');
   return page;
 }

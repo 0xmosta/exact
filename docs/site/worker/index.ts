@@ -135,8 +135,10 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
   return withHeaders(page, page.status, vary);
 }
 
-export default function createWorker(pagePaths: readonly string[]) {
+export default function createWorker(pagePaths: readonly string[], archivedIds: readonly string[] = []) {
   const paths = new Set(pagePaths);
+  const isArchived = (pathname: string) =>
+    archivedIds.some(id => pathname === `/docs/${id}` || pathname.startsWith(`/docs/${id}/`));
   return {
     async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
       const url = new URL(request.url);
@@ -145,8 +147,8 @@ export default function createWorker(pagePaths: readonly string[]) {
         : url.pathname === MCP_PATH ? await serveMcp(request, url, env.ASSETS, paths, ctx)
         : url.pathname === SERVER_CARD_PATH ? await serveServerCard(request, url)
         : await answer(request, env, url, paths);
-      // Preview deployments and the project's pages.dev address stay out of search indexes.
-      return url.host === HOST ? response : withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' });
+      const noindex = url.host !== HOST || isArchived(url.pathname);
+      return noindex ? withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' }) : response;
     },
   };
 }

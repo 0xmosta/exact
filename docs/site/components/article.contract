@@ -3,6 +3,7 @@ use Blocks, tabShown from "./blocks.contract"
 use Rail, PageActions, Helpful from "./toc.contract"
 use Footer from "./footer.contract"
 use Home from "./home.contract"
+use ArchivedBanner from "./version.contract"
 use wideFrom, roomyFrom, below, atLeast from "./widths.contract"
 
 style Eyebrow
@@ -157,6 +158,8 @@ component Article
     moved: string
     suggestions: Link[]
     from: string
+    archivedLabel: string
+    latestHref: string
     opened: string[]
     toggle: action
     pick: action
@@ -196,6 +199,8 @@ component Article
           if home
             Home(page=page, nav=nav, copiedId=copiedId, copyBlock=copyBlock, still=still)
           else
+            if archivedLabel != ""
+              ArchivedBanner(label=archivedLabel, latestHref=latestHref)
             if from != ""
               row gap=8 align-items="center" margin-bottom=20 padding="10px 14px" border="0.5px solid var(--color-border-info)" border-radius="var(--radius-lg)" background-color="var(--color-background-info)" testId="redirected"
                 image "symbol:icon.info" aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-info)"

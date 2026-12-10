@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
 import { site as siteConfig } from '../constants/site.ts';
+import { archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
 import { bySection } from '../tools/page-lists.ts';
 import { promptOf } from '../tools/prompts.ts';
+
+const latestPages = pages.filter(page => (page.version ?? LATEST_VERSION) === LATEST_VERSION);
 
 // Pages' own rules meet the tree tools/pages.ts makes here: `wrangler pages dev` serves dist.pages as Cloudflare
 // does, with its _redirects, _headers, _routes.json and _worker.js.
@@ -78,6 +81,9 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/developers')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/recipes/website')).toMatchObject({ status: 301, location: '/docs/recipes/website' });
   expect(await get('/agents')).toMatchObject({ status: 301, location: '/docs/agents' });
+  expect(await get('/docs/latest')).toMatchObject({ status: 301, location: '/docs' });
+  expect(await get('/docs/latest/')).toMatchObject({ status: 301, location: '/docs' });
+  expect(await get('/docs/latest/recipes/website')).toMatchObject({ status: 301, location: '/docs/recipes/website' });
   expect(await get('/nope')).toEqual({ status: 404, type: 'text/html', location: null });
 });
 
@@ -93,6 +99,9 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     ['/start-here', '/docs/start.md'],
     ['/recipes/website', '/docs/recipes/website.md'],
     ['/agents', '/docs/agents.md'],
+    ['/docs/latest', '/docs.md'],
+    ['/docs/latest/', '/docs.md'],
+    ['/docs/latest/recipes/website', '/docs/recipes/website.md'],
   ]) {
     expect([oldPath, await get(oldPath, asksMarkdown)]).toMatchObject([oldPath, { status: 301, location: targetMd }]);
   }
@@ -101,6 +110,8 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     ['/start-here.md', '/docs/start.md'],
     ['/recipes/website.md', '/docs/recipes/website.md'],
     ['/agents.md', '/docs/agents.md'],
+    ['/docs/latest.md', '/docs.md'],
+    ['/docs/latest/recipes/website.md', '/docs/recipes/website.md'],
   ]) {
     expect([oldMd, await get(oldMd)]).toMatchObject([oldMd, { status: 301, location: targetMd }]);
   }
@@ -134,17 +145,17 @@ test('Recipes lists every Markdown recipe in name order', () => {
     .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
     .map(entry => `/docs/recipes/${entry.name.slice(0, -3)}`)
     .sort();
-  expect(pages.filter(page => page.section === 'Recipes').map(page => page.path)).toEqual(expected);
+  expect(latestPages.filter(page => page.section === 'Recipes').map(page => page.path)).toEqual(expected);
 });
 
 test("llms.txt lists the pages in the sidebar's order, under its sections, with a split guide's pages below it", async () => {
   const text = await Bun.file(resolve(site, 'dist.pages/llms.txt')).text();
   const listed = text.split('\n').filter(line => line.startsWith('## ') || /^ *- \[/.test(line))
     .map(line => line.startsWith('## ') ? line : `${/^ */.exec(line)![0]}${/\]\((?:https?:\/\/[^/)]+)?(\/[^)]*)\.md\)/.exec(line)![1]}`);
-  const expected = [...new Set(pages.map(page => page.section))].flatMap(section => [
+  const expected = [...new Set(latestPages.map(page => page.section))].flatMap(section => [
     `## ${section}`,
-    ...pages.filter(page => page.section === section).map(page => {
-      const first = pages.find(guide => guide.source === page.source);
+    ...latestPages.filter(page => page.section === section).map(page => {
+      const first = latestPages.find(guide => guide.source === page.source);
       const indent = first !== page && first?.path !== '/' ? '    ' : '';
       return `${indent}${page.path === '/' ? '/index' : page.path}`;
     }),
@@ -160,7 +171,7 @@ test('a page nests below a guide only when it is one of the pages the guide was 
 
 test('every recipe has a Markdown prompt that names its source', async () => {
   const problems: string[] = [];
-  for (const page of pages.filter(page => page.section === 'Recipes')) {
+  for (const page of latestPages.filter(page => page.section === 'Recipes')) {
     const source = `docs/${page.source}`;
     const markdown = await Bun.file(resolve(site, 'dist.pages', `${page.path.slice(1)}.md`)).text();
     const prompt = marked.lexer(markdown).find(token => token.type === 'code' && token.lang?.split(/\s+/, 1)[0] === 'prompt');
@@ -261,6 +272,10 @@ test('Markdown, the worker and the files it does not see', async () => {
   expect(await get('/.well-known/mcp.json')).toEqual({ status: 404, type: 'application/json', location: null });
   const install = await fetch(`${origin}/.exact/install/`);
   expect([install.status, install.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
+  for (const path of ['/assets/markdown/startHere.md', '/assets/markdown/tools/startHere.json']) {
+    const copy = await fetch(`${origin}${path}`);
+    expect([path, copy.status, copy.headers.get('X-Robots-Tag')]).toEqual([path, 200, 'noindex']);
+  }
 });
 
 test("a font named by its content is cached for a year, so the browser does not request it again when the runtime replaces the page's sheet", async () => {
@@ -330,4 +345,49 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
+});
+
+test.if(archivedVersions.length > 0)('archived versions serve noindex HTML, archived Markdown frontmatter, per-version llms.txt, and stay out of sitemap.xml', async () => {
+  const archived = archivedVersions[0];
+  const prefix = `/docs/${archived.id}`;
+  expect(await get(prefix)).toMatchObject({ status: 301, location: `${prefix}/start` });
+  expect(await get(`${prefix}/`)).toMatchObject({ status: 301, location: `${prefix}/start` });
+
+  const htmlRes = await fetch(`${origin}${prefix}/start`);
+  const html = await htmlRes.text();
+  expect([htmlRes.status, htmlRes.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
+  expect(html).toContain('<meta name="robots" content="noindex, follow">');
+
+  const mdRes = await fetch(`${origin}${prefix}/start.md`);
+  const md = await mdRes.text();
+  expect([mdRes.status, mdRes.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
+  expect(md).toContain(`version: ${JSON.stringify(archived.id)}`);
+  expect(md).toContain('archived: true');
+  expect(md).toContain(`For the latest documentation, fetch: ${siteConfig.origin}/llms.txt`);
+
+  const negotiated = await fetch(`${origin}${prefix}/start`, { headers: { Accept: 'text/markdown' } });
+  expect([negotiated.status, negotiated.headers.get('Content-Type'), negotiated.headers.get('X-Robots-Tag')])
+    .toEqual([200, 'text/markdown; charset=utf-8', 'noindex']);
+  expect(await negotiated.text()).toBe(md);
+
+  const versionLlms = await fetch(`${origin}${prefix}/llms.txt`);
+  expect([versionLlms.status, versionLlms.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
+  expect(await versionLlms.text()).toContain(`${siteConfig.origin}${prefix}/start.md`);
+
+  const rootLlms = await Bun.file(resolve(site, 'dist.pages/llms.txt')).text();
+  expect(rootLlms).toContain(`[${archived.label}](${siteConfig.origin}${prefix}/llms.txt)`);
+  expect(rootLlms).not.toContain(`${siteConfig.origin}${prefix}/start.md`);
+
+  const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
+  expect(sitemapXml).not.toContain(`${prefix}/`);
+
+  const headersText = await Bun.file(resolve(site, 'dist.pages/_headers')).text();
+  expect(headersText).toContain(`${prefix}/*\n  X-Robots-Tag: noindex`);
+
+  const mcpRes = await fetch(`${origin}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_page_markdown', arguments: { path: `${prefix}/start` } } }),
+  });
+  expect((await mcpRes.json()).result.content[0].text).toBe(md);
 });

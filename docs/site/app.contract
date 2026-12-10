@@ -5,6 +5,7 @@
 use Page, Nav, Moved, Markdown, Address, Viewport, ToolAnswer, ToolDestination, SearchSection, SearchHit, SearchPart, Hit, Key from "./components/shapes.contract"
 use Sidebar, Tabs from "./components/sidebar.contract"
 use Article from "./components/article.contract"
+use VersionSwitcher, activeVersionOf, versionTabs, versionGroups, archivedLabelOf, latestSwitchHref, inGroups from "./components/version.contract"
 use wideFrom, roomyFrom, steadyArticleFrom, steadyHomeFrom, steadyRoomyFrom, below, atLeast from "./components/widths.contract"
 
 font "Inter"
@@ -241,7 +242,6 @@ routes nav
 // top bar with its Menu at the widths in components/widths.contract, so the page needs no runtime to fit its window.
 // The not-found page resolves its URL through constants/redirects.ts (app.ts) and
 // replaces it once the page shows, so a moved page and a trailing slash land on their page.
-fn inSidebar(nav: Nav, route: string): bool = nav.groups.filter(g => g.items.filter(i => i.route == route).length > 0).length > 0
 
 shape ShownPage
   key: string
@@ -323,12 +323,16 @@ component App
   state layoutProbe = -1
   derive wide = layoutProbe < 0 ? viewport.width >= wideFrom() : layoutProbe >= 0.5
   derive still = viewport.prefersReducedMotion
+  derive activeVersion = activeVersionOf(top(nav).url, site.archived)
+  derive activeTabs = versionTabs(site, activeVersion)
+  derive activeGroups = versionGroups(site, activeVersion)
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
-  derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
+  derive tab = activeTabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
   derive roomy = layoutProbe < 0 ? viewport.width >= roomyFrom() : layoutProbe >= 1.5
   derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
   derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
-  resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
+  derive locationHash = fragment(top(nav)) == "" ? "" : `#${fragment(top(nav))}`
+  resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url + locationHash : "") as shape Moved else empty()
   mutation markdown as shape Markdown then copyFetched
   mutation address as shape Address then copyAddress
   mutation toolDestination as shape ToolDestination then openToolPage
@@ -337,7 +341,7 @@ component App
   state query = ""
   state term = ""
   state chosen = 0
-  derive tabTitle = site.tabs.filter(t => t.id == tab).map(t => t.title).join("")
+  derive tabTitle = activeTabs.filter(t => t.id == tab).map(t => t.title).join("")
   resource results = searchDocs(term, term == "" ? "" : (pageReady ? page.section : ""), term == "" ? "" : tabTitle) as shape SearchSection[] else empty()
   derive hits = query.trim().length == 1 ? [] : results.map(s => s.hits).flat()
   derive searching = query.trim().length >= 2 and (query.trim() != term or pending(results))
@@ -361,7 +365,7 @@ component App
   state active = ""
   state visible: string[] = []
   derive from = pageReady and page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
-  derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) : ""
+  derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) + locationHash : ""
   derive destination = moved.go != "" ? moved.go : slashless
   state askedTool = ""
   state askedPath = ""
@@ -448,12 +452,12 @@ component App
       active = ""
     nav = next
     // sidebar scrolling must not cancel the router's pending fragment scroll.
-    if fragment(top(next)) == "" and inSidebar(site, top(next).name)
+    if fragment(top(next)) == "" and inGroups(versionGroups(site, activeVersionOf(top(next).url, site.archived)), top(next).name)
       scrollIntoView(`nav-${top(next).name}`, block="nearest", behavior="smooth")
   task revealing mount
     after(300, revealAtLoad)
   action revealAtLoad
-    if fragment(top(nav)) == "" and inSidebar(site, top(nav).name)
+    if fragment(top(nav)) == "" and inGroups(activeGroups, top(nav).name)
       scrollIntoView(`nav-${top(nav).name}`, block="center", behavior="instant")
   task clearing when copied or linked or copiedId != "" key=copies
     after(2000, clearCopied)
@@ -605,7 +609,7 @@ component App
           scroll document id=`page-${slot.key}` flex=1 min-width=0
             scroll-padding-top=`max(17px, ${below(wideFrom(), "58px")})`
             margin=`${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
-            Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+            Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, archivedLabel=archivedLabelOf(site, slot.page.version), latestHref=latestSwitchHref(site, slot.page.path, slot.page.version), opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
       view aria-hidden=true pointer-events="none" position="fixed" top=0 left=0 height=0 width=`calc(${atLeast(wideFrom(), "1px")} + ${atLeast(roomyFrom(), "1px")})` resize=measureLayout testId="layout-probe"
       // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
       // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
@@ -657,11 +661,14 @@ component App
             row align-items="center" gap=5 aria-hidden=true
               text "⌘" class=SearchKey
               text "K" class=SearchKey
+        if site.archived.length > 0
+          row padding="0 16px 10px" width=266 box-sizing="border-box"
+            VersionSwitcher(nav=site, active=activeVersion, currentPath=top(nav).url, prefix="", open=openPage)
         row width=266 box-sizing="border-box"
-          Tabs(nav=site, tab=tab, prefix="", raised=navScrolled)
+          Tabs(tabs=activeTabs, tab=tab, prefix="", raised=navScrolled)
         scroll scroll=scrollNav flex=1 min-height=0 min-width=266 box-sizing="border-box" overflow-x="hidden" overscroll-behavior="contain" padding-bottom="var(--exact-safe-area-inset-bottom)" testId="sidebar-list"
           view width=266
-            Sidebar(nav=site, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="", still=still)
+            Sidebar(groups=activeGroups, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="", still=still)
       column width=atLeast(wideFrom(), "calc(48px + var(--exact-safe-area-inset-left))") box-sizing="border-box" padding-left=atLeast(wideFrom(), "var(--exact-safe-area-inset-left)") translate=(still or not sidebar ? "0px 0" : "-6px 0") opacity=(sidebar ? 0 : 1) pointer-events=(sidebar ? "none" : "auto")
         transition=(not sidebarAnimated ? "none" : still ? (sidebar ? "none" : "opacity 120ms cubic-bezier(0.23, 1, 0.32, 1)") : sidebar ? "opacity 70ms cubic-bezier(0.23, 1, 0.32, 1), translate 100ms cubic-bezier(0.23, 1, 0.32, 1)" : "opacity 140ms 80ms cubic-bezier(0.23, 1, 0.32, 1), translate 160ms 80ms cubic-bezier(0.23, 1, 0.32, 1)")
         overflow="hidden" inert=(not wide or sidebar) padding-top=14 align-items="center" gap=6 testId=(sidebar ? "sidebar-rail" : "sidebar-rail-shown") position="fixed" top=0 bottom=0 left=0
@@ -672,10 +679,13 @@ component App
       if menu and not wide
         scroll id="site-menu" background-color="var(--color-background-screen)" testId="site-menu" position="fixed" top=below(wideFrom(), "57px") left=0 right=0 bottom=0
           overscroll-behavior="contain" padding="0 var(--exact-safe-area-inset-right) var(--exact-safe-area-inset-bottom) var(--exact-safe-area-inset-left)"
+          if site.archived.length > 0
+            row padding="12px 16px 2px"
+              VersionSwitcher(nav=site, active=activeVersion, currentPath=top(nav).url, prefix="menu-", open=openPage)
           row padding-top=10
-            Tabs(nav=site, tab=tab, prefix="menu-", raised=false)
-          Sidebar(nav=site, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="menu-", still=still)
-      dialog id="search" close=searchClosed closedby="any" aria-label="Search the docs" padding=0 margin=0 left="50%" transform="translate(-50%, -50%)"
+            Tabs(tabs=activeTabs, tab=tab, prefix="menu-", raised=false)
+          Sidebar(groups=activeGroups, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="menu-", still=still)
+      dialog id="search" close=searchClosed closedby="any" aria-label="Search the docs" padding=0 margin=0 left="50%" translate="-50% -50%"
         top="calc(45vh + clamp(0px, (789px - 100vw) * 1000, 5vh))" height="calc(75vh + clamp(0px, (789px - 100vw) * 1000, 21vh))" width="calc(max(40vw, 680px) + clamp(0px, (789px - 100vw) * 1000, max(0px, 96vw - max(40vw, 680px))) - clamp(0px, (789px - 100vw) * 1000, max(0px, max(40vw, 680px) - 96vw)))" max-width="none" max-height="none" overflow="hidden"
         border="0.5px solid var(--color-border-default)" border-radius="var(--radius-2xl)" box-shadow="0 20px 50px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.06)" background-color="var(--color-background-default)" color="var(--color-text-default)" font-family="var(--font-sans)"
         if searchOpen

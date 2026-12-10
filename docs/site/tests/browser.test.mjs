@@ -17,6 +17,7 @@ import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
 import { registerDocsRouteTests } from './docs-routes.mjs';
+import { registerVersioningTests } from './versioning.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -64,6 +65,7 @@ test('a table-of-contents link scrolls the article to its heading', () => withPa
 }));
 
 registerFragmentLinkTests({ visit, withPage });
+registerVersioningTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();

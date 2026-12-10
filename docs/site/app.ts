@@ -2,6 +2,7 @@ import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';
+import { archivedVersions, LATEST_VERSION, resolveArchivedIndexAlias, resolveLatestAlias, versionPrefix } from './constants/versions.ts';
 import type { markdownHeadings } from './tools/markdown-headings.ts';
 
 export const appId = 'dev.exact.docs';
@@ -122,6 +123,7 @@ const suggested: SearchSection[] = numbered(
 const none = { title: '', href: '' };
 const missing: Page = {
   slug: 'notfound',
+  version: LATEST_VERSION,
   path: '',
   canonical: '',
   movedFrom: [],
@@ -167,6 +169,11 @@ async function resolve(url: string): Promise<Result<'resolveMoved'>> {
   const clean = cleaned(url);
   const go = (to: string) => ({ to, go: `${to}?from=${encodeURIComponent(clean)}`, suggestions: [] });
   if (moved.redirects[clean]) return go(moved.redirects[clean]);
+  const alias = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean);
+  if (alias) {
+    const location = `${alias}${url.slice(url.search(/[?#]|$/))}`;
+    return { to: location, go: location, suggestions: [] };
+  }
   if (clean !== url && moved.pages.some(p => p.path === clean)) return { to: clean, go: clean, suggestions: [] };
   const asked = new Set(words(clean));
   const suggestions = moved.pages
@@ -201,7 +208,8 @@ async function pageAt(given: string) {
   const url = (given.startsWith('/') || /^https?:\/\//i.test(given)) && URL.canParse(given, here) ? new URL(given, here) : null;
   if (!url || ![here.origin, moved.origin].includes(url.origin)) throw new Error('path must start with "/", or be a URL of these docs.');
   const clean = cleaned(url.pathname);
-  const path = moved.redirects[clean] ?? (clean === '/index' ? '/' : clean);
+  const aliased = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean) ?? clean;
+  const path = moved.redirects[aliased] ?? (aliased === '/index' ? '/' : aliased);
   const page = moved.pages.find(page => page.path === path);
   if (!page) throw new Error(`No page is at ${clean}. search_docs and list_sections return the paths of the pages.`);
   return { ...page, location: `${path}${url.search}${url.hash}` };
@@ -275,17 +283,29 @@ async function searchResults(query: string, limit: number) {
   });
 }
 
+const archivedBannerMarkdown = (path: string, origin: string) => {
+  const archived = archivedVersions.find(v => {
+    const prefix = versionPrefix(v.id);
+    return path === prefix || path.startsWith(`${prefix}/`);
+  });
+  if (!archived) return '';
+  const prefix = versionPrefix(archived.id);
+  return `> ## Archived documentation\n> You are reading archived ${archived.label} documentation. For the latest documentation, fetch: ${origin}/llms.txt\n> Fetch the archived ${archived.label} index at: ${origin}${prefix}/llms.txt\n\n`;
+};
+
 const tools: Record<string, (path: string, text: string, count: number) => Promise<string>> = {
   search_docs: async (_path, query, limit) => JSON.stringify(await searchResults(query, limit)),
   get_page_markdown: async (given, section) => {
     const { path, route } = await pageAt(given);
-    if (!section) return markdownAt(route);
+    const { origin } = await movedPages();
+    const banner = archivedBannerMarkdown(path, origin || new URL(import.meta.url).origin);
+    if (!section) return banner + (await markdownAt(route));
     for (const cache of ['default', 'reload'] as const) {
       const { headings, digest } = await pageInfoAt(route, cache);
       const markdown = await markdownAt(route, cache);
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
       const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      if (hex === digest) return sectionsOf(markdown, headings, section, path);
+      if (hex === digest) return banner + sectionsOf(markdown, headings, section, path);
     }
     throw new Error(`The Markdown for ${path} changed while it was being read. Try again.`);
   },

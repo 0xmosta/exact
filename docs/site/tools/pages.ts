@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { archivedVersions } from '../constants/versions.ts';
 
 // Makes the tree Cloudflare Pages serves from the one `bun run build` writes: bun tools/pages.ts [dist] [dist.pages].
 // Pages answers /docs/start from docs/start/index.html with a redirect to /docs/start/, and _redirects sends
@@ -65,7 +66,7 @@ const entry = join(SITE, 'worker/entry.ts');
 // process is not a worker's, so the variables constants/site.ts and worker/mcp.ts read become their values.
 const worker = await Bun.build({
   entrypoints: [entry],
-  files: { [entry]: `import createWorker from './index.ts';\nexport default createWorker(${JSON.stringify([...paths])});` },
+  files: { [entry]: `import createWorker from './index.ts';\nexport default createWorker(${JSON.stringify([...paths])}, ${JSON.stringify(archivedVersions.map(v => v.id))});` },
   target: 'browser',
   format: 'esm',
   define: {
