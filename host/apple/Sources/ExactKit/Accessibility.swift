@@ -322,13 +322,16 @@ extension NodeView {
     /// repeated one where `repeats`, and "up" the keyup.
     package func adjustKeys(up: Bool, vertical: Bool = false, phase: String? = nil, repeats: Bool = false, step: () -> Void = {}) {
         guard let presenter else { return }
+        let token = incarnation
         let key = if vertical {
             up ? "ArrowUp" : "ArrowDown"
         } else {
             up == ((style["direction"]?.string ?? presenter.documentDirection) != "rtl") ? "ArrowRight" : "ArrowLeft"
         }
-        if phase != "up", !presenter.keyDown(at: self, key, code: key, repeats: repeats) { step() }
-        if phase != "down" { presenter.keyUp(at: self, key, code: key) }
+        if phase != "up", !presenter.keyDown(at: self, key, code: key, repeats: repeats) {
+            if incarnation == token, presenter.views[id] === self { step() }
+        }
+        if phase != "down", incarnation == token, presenter.views[id] === self { presenter.keyUp(at: self, key, code: key) }
     }
     var accessibilityVisible: Bool {
         guard paragraphOwner.window != nil, !inert, accessibilityExposed else { return false }

@@ -541,19 +541,26 @@ extension Presenter {
     private func emit(_ obj: AnyObject, role forced: String?, parent: Int?, exclusion: [String], into w: inout AxWalk) -> Int? {
         if w.elements.count >= w.limit { w.more += 1; return nil }
         var fields = 0
+        /// ECMAScript `String.prototype.trim()` whitespace (ECMA-262 §12.2–12.3): matches `agent-ax.mjs`'s `!name?.trim()`.
+        func isECMAScriptWhitespace(_ scalar: UnicodeScalar) -> Bool {
+            switch scalar.value {
+            case 0x0009...0x000D, 0x2028, 0x2029, 0xFEFF: true
+            default: scalar.properties.generalCategory == .spaceSeparator
+            }
+        }
         func cut(_ s: String?) -> String? {
             guard let s else { return nil }
             if s.count <= 200 { return s }
             fields += 1
-            if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
+            if s.unicodeScalars.allSatisfy(isECMAScriptWhitespace) { return "" }
             return String(s.prefix(199)) + "…"
         }
         let i = w.elements.count
         var e: [String: Any] = ["i": i, "parent": parent ?? NSNull()]
         func putName(_ name: String) {
-            let fieldsBeforeName = fields
-            e["name"] = cut(name) ?? ""
-            if fields > fieldsBeforeName { e["nameTruncated"] = true }
+            let cutName = cut(name) ?? ""
+            e["name"] = cutName
+            if name.count > 200, !cutName.isEmpty { e["nameTruncated"] = true }
         }
         let (id, via) = axOwner(obj, projections: w.projections)
         e["id"] = id ?? NSNull()

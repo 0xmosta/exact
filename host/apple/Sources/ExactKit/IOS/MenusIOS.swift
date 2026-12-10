@@ -923,7 +923,11 @@ package final class MenuHost {
     func agentShow(_ pop: NodeView, named name: String, from row: UInt32?, run: UInt32? = nil, context: Bool = false, invoked: Bool = false) {
         let popRef = NodeRef(wrappedValue: pop)
         #if os(iOS)
-        for case let b as MenuButton in overlays.values where b.popover === pop { b.markTouched() }
+        if let row {
+            if presenter?.views[row] != nil, let b = overlays[row] as? MenuButton, b.popover === pop { b.markTouched() }
+        } else {
+            for case let b as MenuButton in overlays.values where b.popover === pop { b.markTouched() }
+        }
         #endif
         guard agentOpen[pop.id] == nil else { return }
         layOut(pop)

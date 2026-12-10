@@ -341,7 +341,6 @@ impl<D: DataSource> Host<D> {
             }
         }
         self.refresh_flat_paths();
-        self.emit_paragraphs(batch);
         let roots = self.runner.roots();
         if roots != self.roots {
             self.roots = roots.clone();
@@ -405,6 +404,7 @@ impl<D: DataSource> Host<D> {
         for id in touched_emit {
             self.emit_updated_node(id, None, batch);
         }
+        self.emit_paragraphs(batch);
         for key in reconcile_fields {
             if let Some(node) = self.runner.kernel().node_by_key(key) {
                 let value = exact_kernel::control::bound_value(node.node_type, node.props);

@@ -1334,13 +1334,13 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionCommitAnimating) {
         animator.preferredCommitStyle = .dismiss
         // A link's preview is the link: tapping it opens the link, once it is back in place.
-        if let owner = open, owner.isLink {
+        if let owner = open, owner.configuration === configuration, owner.isLink {
             animator.addCompletion { [weak self, owner] in self?.follow(owner) }
             return
         }
         // The row still a row of the popover its source names, pressable and
         // enabled where it is authored (it is not in that tree while lifted).
-        guard let owner = open, let presenter, let row = owner.preview, live(row), row.handlers.contains("press"),
+        guard let owner = open, owner.configuration === configuration, let presenter, let row = owner.preview, live(row), row.handlers.contains("press"),
               let pop = owner.homePopover, live(pop), current(owner) === pop, !owner.dropped,
               owner.inPopover,
               let source = owner.source, committable(row, in: pop, from: source, inBar: owner.fromTitle) else { return }
@@ -1404,8 +1404,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         if let lift = lift(for: configuration) { lift.displayed = true; lift.stage.held = true }
         focusOwner = (configuration, interaction)
         menus?.focus.setAside()
-        if let owner = open, owner.configuration === configuration { owner.shown = true }
-        if let owner = open, let pop = owner.popover { owner.toggled = true; presenter?.popoverEvents.changed(pop, open: true) }
+        if let owner = open, owner.configuration === configuration {
+            owner.shown = true; if let pop = owner.popover { owner.toggled = true; presenter?.popoverEvents.changed(pop, open: true) }
+        }
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {

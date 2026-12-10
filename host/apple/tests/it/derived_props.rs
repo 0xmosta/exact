@@ -94,7 +94,7 @@ fn a_band_change_updates_and_clears_a_box_extension_without_moving_its_frame() {
         scroll flex=1 min-height=0
           image "assets/hero.jpg" testId="hero" width="100%" height=200 -exact-safe-area-extend="top start end"
       column testId="route-fixed" width="100%" height="50%" -exact-safe-area-ignore="container"
-        image "assets/hero.jpg" testId="fixed" width=867 height=200 -exact-safe-area-extend="end"
+        image "assets/hero.jpg" testId="fixed" width=900 height=200 -exact-safe-area-extend="end"
 "#,
     )
     .unwrap();
@@ -185,7 +185,7 @@ fn a_band_change_updates_and_clears_a_box_extension_without_moving_its_frame() {
     assert!(
         props_ops(&shifted, fixed)
             .iter()
-            .any(|op| op["set"]["boxExtension"] == "0 84 0 0"),
+            .any(|op| op["set"]["boxExtension"] == "0 51 0 0"),
         "boxExtension still emitted on band-only change: {shifted}"
     );
 

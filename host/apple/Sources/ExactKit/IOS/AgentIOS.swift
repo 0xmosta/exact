@@ -681,20 +681,18 @@ extension Agent {
             }
             return (b, svgOverflow, nil)
         }
+        let vRef = NodeRef(wrappedValue: v), targetID = v.id
         var aim = aimed()
         if let refusal = aim.refusal { return refusal }
-        var b = aim.box
-        var p = window(CGPoint(x: b.midX, y: b.midY))
-        var at = [Agent.r2(b.midX), Agent.r2(b.midY)]
+        var b = aim.box, p = window(CGPoint(x: b.midX, y: b.midY)), at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         // The wait runs the run loop, and what was pending there may move the
         // target (a bar settling in a container the app took): it is aimed at
         // again where it is after the wait, not where it was before it.
         if req["wheel"] == nil, req["hover"] == nil, awaitAppOverlay(at: p, in: win) {
+            guard vRef.wrappedValue === v, presenter.views[targetID] === v else { return ["error": "tap #\(targetID): target left the tree while waiting"] }
             aim = aimed()
             if let refusal = aim.refusal { return refusal }
-            b = aim.box
-            p = window(CGPoint(x: b.midX, y: b.midY))
-            at = [Agent.r2(b.midX), Agent.r2(b.midY)]
+            b = aim.box; p = window(CGPoint(x: b.midX, y: b.midY)); at = [Agent.r2(b.midX), Agent.r2(b.midY)]
         }
         let seen = win.hitTest(p, with: nil)
         // A finger lands only where the target is seen (LLP 1035.003: action
@@ -1253,9 +1251,10 @@ extension Agent {
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
             if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: hadFocus ? focusRef.wrappedValue : presenter.focusedNode) {
+                let shortcutID = node.id
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
-                return ["typed": Int(typedID), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
+                return ["typed": Int(typedID), "key": key, "shortcut": Int(shortcutID), "delivery": "recognized"]
             }
             #endif
             let unprevented = phase != "up" && !presenter.keyDown(at: focusRef.wrappedValue, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)
