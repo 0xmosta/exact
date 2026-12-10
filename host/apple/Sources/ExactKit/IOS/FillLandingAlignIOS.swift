@@ -12,6 +12,8 @@ final class FillLandingAligner {
     private let token = Token()
     /// The `UIUpdateLink` on the session's viewport, whose next update lands the parked fill (iOS and tvOS 18)
     private var updateLink: AnyObject?
+    /// How many fills have parked, by which a wait's bound knows its own park
+    private var parks = 0
 
     #if DEBUG
     var enabled = true
@@ -24,6 +26,8 @@ final class FillLandingAligner {
     var frameDurationOverrideForTests: TimeInterval?
     /// Tests run the schedule of iOS and tvOS 17, which have no `UIUpdateLink`, on a newer system.
     var usesAppClock = false
+    /// Optional test override for how long a parked fill waits for a frame (`waitBound`)
+    var waitBoundOverrideForTests: TimeInterval?
     /// Whether the parked fill waits on the app's clock, which runs a display link
     var asksAppClockForTests: Bool { FrameClock.shared.wants(token) }
     /// Whether a parked fill waits for the next frame
@@ -41,17 +45,36 @@ final class FillLandingAligner {
     private let usesAppClock = false
     #endif
 
-    /// Lands the parked fill at the start of the next frame. A fill parks only while UIKit scrolls a scroller in its
-    /// UI updates, one every frame (`UIScrollView.scrollsInUpdates`), so on iOS and tvOS 18 a
+    /// Waits for the start of the next frame to land the parked fill. A fill parks while UIKit scrolls a scroller in
+    /// its UI updates, one every frame (`UIScrollView.scrollsInUpdates`), so on iOS and tvOS 18 a
     /// [`UIUpdateLink`](https://developer.apple.com/documentation/uikit/uiupdatelink) that asks for no update hears
     /// the next one and lands the fill before the update dispatches its events. iOS and tvOS 17 have no update
     /// link: the app's clock lands the fill first in its next tick.
+    ///
+    /// The wait is bounded, because a parked fill holds the session's timers, frame tasks and replies
+    /// (`fillInFlight`) and the frame may not come: a hidden window, or a viewport that left its window, gets no
+    /// update, and none is measured on a phone under a finger that holds a drag still. When two frames' time
+    /// brings no frame, nothing scrolls for the landing to delay, and the fill lands in a main-queue turn.
     func arm(session: ExactSession) {
         if #available(iOS 18, tvOS 18, *), !usesAppClock {
             link(for: session).isEnabled = true
         } else {
             FrameClock.shared.want(token, .fillAlign, rate: .default) { [weak self, weak session] _ in self?.land(session) }
         }
+        parks &+= 1
+        let park = parks
+        DispatchQueue.main.asyncAfter(deadline: .now() + waitBound(for: session)) { [weak self, weak session] in
+            // Leave a later park to its own bound. A park that has landed left nothing parked, and the flush does nothing.
+            guard let self, parks == park else { return }
+            session?.flushDeferredFillLanding()
+        }
+    }
+
+    private func waitBound(for session: ExactSession) -> TimeInterval {
+        #if DEBUG
+        if let bound = waitBoundOverrideForTests { return bound }
+        #endif
+        return 2 * session.presenter.scrollPump.currentFrameDuration
     }
 
     func disarm() {
@@ -103,7 +126,7 @@ extension ExactSession {
         // Never delay an uncovered viewport gap or glimpse rescue.
         guard presenter.collections.covers(view),
               !presenter.collections.glimpses.contains(view) else { return false }
-        // Park only where the next frame is certain: UIKit scrolls a scroller in its UI updates, one every frame,
+        // Park only where a next frame is expected: UIKit scrolls a scroller in its UI updates, one every frame,
         // and the viewport is in a window, whose updates the aligner hears
         let pump = presenter.scrollPump
         #if DEBUG

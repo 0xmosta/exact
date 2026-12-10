@@ -307,6 +307,8 @@ final class RetireAlignIOSTests: XCTestCase {
         window.layoutIfNeeded()
         p.scrollPump.reset()
         XCTAssertTrue(p.collections.covers(1), "list fixture covers its viewport")
+        // Keep the wait's bound out of the tests that are not about it: no frame comes here unless a test brings one
+        session.published.aligner.waitBoundOverrideForTests = 3600
         return (session, window)
     }
 
@@ -318,8 +320,8 @@ final class RetireAlignIOSTests: XCTestCase {
     }
 
     /// A late-arriving async fill (> frameDuration/3 past the scroll callback) while UIKit scrolls waits for UIKit's
-    /// next UI update of the viewport and lands in it, before the update is over. It asks nothing of the app's
-    /// clock, whose display link would run through the scroll (iOS and tvOS 18).
+    /// next UI update of the viewport and lands in it, before the update dispatches its events. It asks nothing of
+    /// the app's clock, whose display link would run through the scroll (iOS and tvOS 18).
     func testLateFillWhileUIKitScrollsLandsInItsNextUpdateAndAsksNoDisplayLink() throws {
         guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateLink needs iOS 18") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit runs UI updates for a scene's windows") }
@@ -337,11 +339,20 @@ final class RetireAlignIOSTests: XCTestCase {
         p.scrollPump.scrolled(p.views[1])
         now = 100.0045
 
-        var landedIds: [UInt32] = [], landedInAnUpdate: Bool?
+        // Whether the update that is running has dispatched its events, heard from before the fill parks
+        var eventsDispatched = false
+        let updates = UIUpdateLink(view: p.viewport)
+        updates.addAction(to: .afterEventDispatch) { _, _ in eventsDispatched = true }
+        updates.addAction(to: .afterUpdateComplete) { _, _ in eventsDispatched = false }
+        updates.isEnabled = true
+        defer { updates.isEnabled = false }
+
+        var landedIds: [UInt32] = [], landedInAnUpdate: Bool?, landedAfterEvents: Bool?
         session.onLandForTests = { kind, _ in
             guard case .fill(let view) = kind else { return }
             landedIds.append(view)
             landedInAnUpdate = UIUpdateInfo.current(for: p.viewport) != nil
+            landedAfterEvents = eventsDispatched
         }
         session.publishFillForTests(1, makeRowBatch(id: 500), lease: session.runtime.completionLease)
         // The main queue's next block, after the one that parks the fill
@@ -352,19 +363,47 @@ final class RetireAlignIOSTests: XCTestCase {
         XCTAssertEqual(askedTheAppClock, false, "the parked fill asks for no display link")
 
         // Nothing scrolls here, so the test asks UIKit for the update a scroll would bring
-        var landedBeforeEvents: Bool?
-        let updates = UIUpdateLink(view: p.viewport)
-        updates.addAction(to: .afterEventDispatch) { _, _ in landedBeforeEvents = landedBeforeEvents ?? !landedIds.isEmpty }
         updates.requiresContinuousUpdates = true
-        updates.isEnabled = true
-        defer { updates.isEnabled = false }
-        waitFor("UIKit's next update of the viewport lands the fill") { landedBeforeEvents != nil }
+        waitFor("UIKit's next update of the viewport lands the fill") { !landedIds.isEmpty }
         XCTAssertEqual(landedIds, [1])
         XCTAssertEqual(landedInAnUpdate, true, "the fill lands in one of UIKit's updates")
-        XCTAssertEqual(landedBeforeEvents, true, "before the update dispatches its events")
+        XCTAssertEqual(landedAfterEvents, false, "before the update dispatches its events")
         XCTAssertEqual(aligner.alignedLandCountForTests, 1)
         XCTAssertEqual(aligner.immediateLandCountForTests, 0)
         XCTAssertFalse(aligner.isArmedForTests, "the landing ends the wait")
+        XCTAssertNotNil(p.views[500], "the fill's row is mounted")
+    }
+
+    /// A parked fill holds the session's timers and replies, so its wait is bounded: when no frame comes, as in a
+    /// window UIKit does not update, the fill lands two frames later in a main-queue turn.
+    func testAParkedFillThatNoFrameComesForLandsAfterTwoFrames() throws {
+        let prevAsync = ExactSession.asyncFills
+        ExactSession.asyncFills = true
+        defer { ExactSession.asyncFills = prevAsync }
+
+        // A window of no scene gets no UI update
+        let (session, _) = makeCoveredListSession(label: "align-bound")
+        defer { session.destroy() }
+        let p = session.presenter, aligner = session.published.aligner
+        var now: TimeInterval = 100.0
+        p.scrollPump.clock = { now }
+        aligner.waitBoundOverrideForTests = nil
+        aligner.scrollingOverrideForTests = true
+        aligner.frameDurationOverrideForTests = 1.0 / 120.0
+        p.scrollPump.scrolled(p.views[1])
+        FrameClock.shared.drop(p.scrollPump)
+        now = 100.0045
+
+        var landedIds: [UInt32] = []
+        session.onLandForTests = { kind, _ in if case .fill(let v) = kind { landedIds.append(v) } }
+        session.publishFillForTests(1, makeRowBatch(id: 500), lease: session.runtime.completionLease)
+        waitForMainQueue("the late fill parks")
+        XCTAssertEqual(aligner.deferredCountForTests, 1, "the late fill parks")
+        waitFor("the wait's bound lands the fill") { !landedIds.isEmpty }
+        XCTAssertEqual(landedIds, [1])
+        XCTAssertEqual(aligner.alignedLandCountForTests, 0, "no frame landed it")
+        XCTAssertFalse(aligner.isArmedForTests, "the landing ends the wait")
+        XCTAssertFalse(session.hasPublished())
         XCTAssertNotNil(p.views[500], "the fill's row is mounted")
     }
 
@@ -518,6 +557,27 @@ final class RetireAlignIOSTests: XCTestCase {
             waitForMainQueue("uncovered rescue fill lands immediately")
             XCTAssertEqual(session.published.aligner.deferredCountForTests, 0)
             XCTAssertNotNil(p.views[514])
+        }
+
+        // F. A viewport in no window, whose updates the aligner would not hear, lands immediately.
+        do {
+            ExactSession.asyncFills = true
+            let (session, _) = makeCoveredListSession(label: "align-no-window")
+            defer { session.destroy() }
+            let p = session.presenter
+            var now: TimeInterval = 260.0
+            p.scrollPump.clock = { now }
+            session.published.aligner.scrollingOverrideForTests = true
+            session.published.aligner.frameDurationOverrideForTests = 1.0 / 120.0
+            p.scrollPump.scrolled(p.views[1])
+            FrameClock.shared.drop(p.scrollPump)
+            p.viewport.removeFromSuperview()
+            XCTAssertTrue(p.collections.covers(1), "the list still covers its port")
+            now = 260.005
+            session.publishFillForTests(1, makeRowBatch(id: 515), lease: session.runtime.completionLease)
+            waitForMainQueue("a fill for a viewport in no window lands immediately")
+            XCTAssertEqual(session.published.aligner.deferredCountForTests, 0)
+            XCTAssertNotNil(p.views[515])
         }
     }
 
