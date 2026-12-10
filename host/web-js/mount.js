@@ -924,7 +924,7 @@ export function adoptDropTarget(path) {
   }
   return false;
 }
-const COMMAND_ID_FIRST = new Set([
+const COMMAND_ID_FIRST = DOCUMENTS ? new Set([
   'blur',
   'cancelReorder',
   'captureScreenshot',
@@ -955,10 +955,10 @@ const COMMAND_ID_FIRST = new Set([
   'stopLoading',
   'togglePopover',
   'traverseHistory',
-]);
-const COMMAND_ID_SECOND = new Set(['openURL', 'postMessage', 'showPopover', 'togglePopover']);
+]) : null;
+const COMMAND_ID_SECOND = DOCUMENTS ? new Set(['openURL', 'postMessage', 'showPopover', 'togglePopover']) : null;
 export function adoptId(id) {
-  if (!LazyRows.size || typeof id !== 'string' || !id) return;
+  if (!DOCUMENTS || !LazyRows.size || typeof id !== 'string' || !id) return;
   const el = liveById(id);
   if (!el) return;
   const row = Waiting.at(el);
@@ -967,7 +967,7 @@ export function adoptId(id) {
   Waiting.done();
 }
 function adoptCommand(name, args) {
-  if (!LazyRows.size) return;
+  if (!DOCUMENTS || !LazyRows.size) return;
   if (COMMAND_ID_FIRST.has(name) && (name !== 'scrollBy' || args.length >= 3)) adoptId(args[0]);
   if (COMMAND_ID_SECOND.has(name) && (name !== 'postMessage' || args[2] === 'iframe')) adoptId(args[1]);
 }
