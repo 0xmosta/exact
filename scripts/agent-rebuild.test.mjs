@@ -4,7 +4,7 @@ import { compareWithFreshBuild, frameDifferences, placed, treeDifference } from 
 const reply = (
   boxes,
   spaces,
-  { scale = 2, origins = {}, sizes = {}, spaceOwners, spacers = {}, anchors = {}, stickies = {}, stickyRules = {} } = {},
+  { scale = 2, origins = {}, sizes = {}, spaceOwners, spacers = {}, anchors = {}, stickies = {}, stickyRules = {}, timelines = {} } = {},
 ) => ({
   scale,
   boxes,
@@ -16,6 +16,7 @@ const reply = (
   anchors,
   stickies,
   stickyRules,
+  timelines,
 });
 const allIn = (ids, space = 1) => Object.fromEntries(ids.map((id) => [id, space]));
 
@@ -150,7 +151,7 @@ test('fresh-build comparison fails when a boxes reply omits required maps or per
   expect(() => placed(tree, { boxes })).toThrow('boxes: invalid scale');
   expect(() => placed(tree, { scale: 0, boxes })).toThrow('boxes: invalid scale');
   expect(() => placed(tree, { scale: 2, boxes })).toThrow('boxes: missing origins map');
-  for (const map of ['sizes', 'spaces', 'spaceOwners', 'spacers', 'anchors', 'stickies', 'stickyRules']) {
+  for (const map of ['sizes', 'spaces', 'spaceOwners', 'spacers', 'anchors', 'stickies', 'stickyRules', 'timelines']) {
     const incomplete = reply(boxes, spaces);
     delete incomplete[map];
     expect(() => placed(tree, incomplete)).toThrow(`boxes: missing ${map} map`);
@@ -887,6 +888,39 @@ test('sticky boxes and their descendants compare at the translation expected by 
 
   // A 20-point offset in the transformed footer's local space can cancel 40 points in the scroller.
   expect(frameDifferences(capture(152, 220, 48), capture(112, 220, 88))).toEqual([]);
+});
+
+test("a scroll or view timeline's consumer and what is under it are compared only where its scroller stands at the same offset", () => {
+  const tree = { nodes: [
+    { id: 1, parent: null, type: 'ScrollView', props: { testId: 'page' } },
+    { id: 2, parent: 1, type: 'View', props: { testId: 'sky' } },
+    { id: 3, parent: 2, type: 'View', props: { testId: 'layer' } },
+    { id: 4, parent: 3, type: 'Text', props: { testId: 'cloud' } },
+    { id: 5, parent: 1, type: 'Text', props: { testId: 'row' } },
+  ] };
+  const spaces = { 1: 1, 2: 2, 3: 2, 4: 2, 5: 2 };
+  const capture = (offset, layerTop, { cloudLeft = 20, rowTop = 400 } = {}) => placed(tree, reply({
+    1: [0, 0, 402, 874],
+    2: [0, 0, 402, 400],
+    3: [0, layerTop, 402, 400],
+    4: [cloudLeft, layerTop + 30, 80, 20],
+    5: [0, rowTop, 402, 54],
+  }, spaces, { spaceOwners: { 1: null, 2: 1 }, timelines: offset === null ? {} : { 3: offset } }));
+  const names = (lines) => lines.map((l) => l.split(' is at')[0]);
+  const fresh = capture(0, 0);
+
+  // Scrolled 420 points, the layer is drawn 140 lower, and its text with it.
+  expect(frameDifferences(capture(420, 140), fresh)).toEqual([]);
+  // What no timeline places is still compared.
+  expect(names(frameDifferences(capture(420, 140, { rowTop: 420 }), fresh))).toEqual(['row']);
+  // At the same offset the consumer and its text are held to the fresh build.
+  expect(names(frameDifferences(capture(0, 140), fresh))).toEqual(['layer']);
+  expect(names(frameDifferences(capture(0, 0, { cloudLeft: 60 }), fresh))).toEqual(['cloud']);
+  // A timeline placed in one capture alone is another offset.
+  expect(frameDifferences(capture(null, 140), fresh)).toEqual([]);
+
+  expect(() => placed(tree, reply({}, {}, { timelines: { 3: null } }))).toThrow('boxes: invalid timeline offset for #3');
+  expect(() => placed(tree, reply({}, {}, { timelines: { 9: 0 } }))).toThrow('boxes: invalid timeline offset for #9');
 });
 
 test('a refused rebuild retries until it applies, skips with a note if refusal persists, and still fails on malformed or transport errors', async () => {

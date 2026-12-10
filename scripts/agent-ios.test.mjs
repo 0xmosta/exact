@@ -438,7 +438,7 @@ test('two iOS launches check once and look up each device once; reinstalls refre
       jsonLines: () => ({
         next: async () => ({ ready: true }),
         ask: async (req) => req?.op === 'boxes'
-          ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {} }
+          ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {}, timelines: {} }
           : req?.op === 'tree' ? { nodes: [] } : { mutationRequests: 0 },
         fail() {},
       }),

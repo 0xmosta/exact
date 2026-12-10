@@ -186,7 +186,7 @@ test('runTests skips tests scoped to another host before resolving fetch faults,
       const fakeSession = (host = 'ios') => ({
         host, now: 0,
         op: async (req) => req?.op === 'boxes'
-          ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {} }
+          ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {}, timelines: {} }
           : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
         clock: async () => ({}),
         state: async () => ({ mutationRequests: 0, slots: { ready: true } }),
@@ -816,7 +816,7 @@ test('runTests resolves fetch faults for a Rust-only app that also grants self o
       const seen = [];
       const fakeSession = (host) => ({
         host, now: 0,
-        op: async (req) => req?.op === 'boxes' ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
+        op: async (req) => req?.op === 'boxes' ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {}, timelines: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
         clock: async () => ({}),
         state: async () => ({ mutationRequests: 0, slots: { ready: true } }),
         logs: async () => ({ lines: [] }),
@@ -1017,7 +1017,7 @@ test('unbound binaries pass literal faults through, refuse aliases, and runTests
       const opened = [];
       const fakeSession = (host) => ({
         host, now: 0,
-        op: async (req) => req?.op === 'boxes' ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
+        op: async (req) => req?.op === 'boxes' ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {}, timelines: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
         clock: async () => ({}),
         state: async () => ({ mutationRequests: 0, slots: { ready: true } }),
         logs: async () => ({ lines: [] }),
@@ -1215,7 +1215,7 @@ test('scopeAppTarget locks and validates CARGO_TARGET_DIR, Apple target scoping 
       const calls = [];
       const fakeSession = (host) => ({
         host, now: 0,
-        op: async (req) => req?.op === 'boxes' ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
+        op: async (req) => req?.op === 'boxes' ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {}, timelines: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
         clock: async () => ({}),
         state: async () => ({ mutationRequests: 0, slots: { ready: true } }),
         logs: async () => ({ lines: [] }),

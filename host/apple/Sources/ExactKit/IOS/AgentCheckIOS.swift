@@ -1187,8 +1187,11 @@ extension Agent {
     /// both edges after a spacer shift; an integer per distinct coordinate space (`spaces`)
     /// and its owning node id or `null` (`spaceOwners`) so a moving nested scroller's own displacement is subtracted;
     /// each shown virtualized list spacer's main axis and unsnapped layout extent (`spacers`); the kernel's
-    /// containing-block anchors (`anchors`) for out-of-flow nodes; and the sticky rules and their expected
-    /// translation in each box's coordinate space. The box includes any reach past its laid-out bounds.
+    /// containing-block anchors (`anchors`) for out-of-flow nodes; the sticky rules and their expected
+    /// translation in each box's coordinate space; and, for each node whose animations follow a scroll or view
+    /// timeline, the offset its scroller stands at on the timeline's axis (`timelines`), since that offset places
+    /// the node and a fresh build starts every scroller at its start. The box includes any reach past its laid-out
+    /// bounds.
     func boxes() -> [String: Any] {
         guard let data = session.agent(#"{"op":"boxLayout"}"#).data(using: .utf8),
               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -1197,7 +1200,8 @@ extension Agent {
         if let error = parsed["error"] as? String { return ["error": error] }
         guard let anchors = parsed["anchors"] as? [String: Any],
               let spacers = parsed["spacers"] as? [String: Any],
-              let constraints = parsed["stickies"] as? [String: [String: Any]] else {
+              let constraints = parsed["stickies"] as? [String: [String: Any]],
+              let timelines = parsed["timelines"] as? [String: Any] else {
             return ["error": "boxes: missing comparison layout from the runner"]
         }
         var stickyRules: [String: [Any]] = [:]
@@ -1290,6 +1294,7 @@ extension Agent {
             "anchors": anchors,
             "stickies": stickies,
             "stickyRules": stickyRules,
+            "timelines": timelines,
         ]
     }
 }

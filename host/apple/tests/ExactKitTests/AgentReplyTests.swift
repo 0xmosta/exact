@@ -462,6 +462,8 @@ final class AgentReplyTests: XCTestCase {
         XCTAssertTrue(spacerMap.isEmpty)
         let stickyMap = try XCTUnwrap(boxes["stickies"] as? [String: [String: Any]])
         XCTAssertTrue(stickyMap.isEmpty)
+        let timelineMap = try XCTUnwrap(boxes["timelines"] as? [String: Any])
+        XCTAssertTrue(timelineMap.isEmpty)
         let anchorMap = try XCTUnwrap(boxes["anchors"] as? [String: [Any]])
         let stageId = try XCTUnwrap(behindIds["stage"])
         let spineId = try XCTUnwrap(behindIds["spine"])

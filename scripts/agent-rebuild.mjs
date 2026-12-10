@@ -138,7 +138,8 @@ function readAnchor(value, nodeId, keys) {
  * its nodes anew: `scale`, the display pixel scale; `nodes`, each place's type, props and focus; `boxes`, each shown
  * node's box and coordinate space by its place; `origins` and `sizes`, the unsnapped layout rectangle;
  * `spaceOwners`, each coordinate space's owning node place (or `null` for the window/viewport); `order`, every
- * node's place, parent place and containing-block anchor in preorder; and `byId`, the tree's nodes.
+ * node's place, parent place and containing-block anchor in preorder; `timelines`, the offset of the scroller each
+ * scroll or view timeline's consumer follows, by the consumer's place; and `byId`, the tree's nodes.
  */
 export function placed(tree, reply) {
   if (!plainObject(reply) || !plainObject(reply.boxes)) throw new Error('boxes: missing boxes map');
@@ -151,6 +152,7 @@ export function placed(tree, reply) {
   if (!plainObject(reply.anchors)) throw new Error('boxes: missing anchors map');
   if (!plainObject(reply.stickies)) throw new Error('boxes: missing stickies map');
   if (!plainObject(reply.stickyRules)) throw new Error('boxes: missing stickyRules map');
+  if (!plainObject(reply.timelines)) throw new Error('boxes: missing timelines map');
   const { scale, boxes: frames, origins: rawOrigins, sizes: rawSizes, spaces,
     spaceOwners: rawOwners, spacers, anchors, stickies: rawStickies, stickyRules: rawRules } = reply;
   const nodes = tree.nodes ?? [], keys = new Map(), counts = new Map();
@@ -206,7 +208,13 @@ export function placed(tree, reply) {
     box.sticky = readPoint(sticky.offset, id, 'sticky offset');
     box.stickyRules = sticky.sources.map((source) => stickyRules.get(source)).join('\n');
   }
-  return { scale, nodes: treeNodes, boxes, origins, sizes, spaceOwners, order, byId: new Map(nodes.map((n) => [n.id, n])) };
+  const timelines = new Map();
+  for (const [id, offset] of Object.entries(reply.timelines)) {
+    const key = keys.get(Number(id));
+    if (key === undefined || !Number.isFinite(offset)) throw new Error(`boxes: invalid timeline offset for #${id}`);
+    timelines.set(key, offset);
+  }
+  return { scale, nodes: treeNodes, boxes, origins, sizes, spaceOwners, order, timelines, byId: new Map(nodes.map((n) => [n.id, n])) };
 }
 
 /** The first place whose node is missing, added, or holds other props or focus in the second tree, or null when the trees are the same. */
@@ -298,12 +306,29 @@ function spacerSizeError(capture, key, entry, when) {
 }
 
 /**
+ * The places a scroll offset draws elsewhere in the two captures: each consumer of a scroll or view timeline whose
+ * scroller stands at another offset (a fresh build starts every scroller at its start), and every place under one.
+ */
+function scrollDriven(before, after) {
+  const driven = new Set();
+  for (const [key, { parent }] of before.order) { // preorder: a parent is decided before its children
+    const was = before.timelines.get(key), now = after.timelines.get(key);
+    const moved = was === undefined || now === undefined ? was !== now : Math.abs(r2Cents(was) - r2Cents(now)) >= 1;
+    if (moved || driven.has(parent)) driven.add(key);
+  }
+  return driven;
+}
+
+/**
  * Compare drawn boxes to a point, reporting the outermost differences. A fresh build sizes unmounted rows by
  * estimate, so only a spacer's main-axis size may differ. Accumulate that size difference in layout points,
  * snap the expected displacement on UIKit's pixel grid and express it relative to the enclosing scroller.
+ * A scroll or view timeline's consumer whose scroller stands at another offset is not compared, nor is anything
+ * under it: the offset places it, and the boxes are read without the offset.
  */
 export function frameDifferences(before, after) {
   const spacers = new Set(), differs = new Map();
+  const driven = scrollDriven(before, after);
   const ownerOf = (capture, entry) => capture.spaceOwners.get(entry?.space);
   const sameScale = before.scale === after.scale;
   if (sameScale) {
@@ -321,6 +346,7 @@ export function frameDifferences(before, after) {
   const { drawnShift, drawnSizeShift } = spacerDisplacements(before, after, spacers);
   const scale = after.scale;
   for (const [key, was] of before.boxes) {
+    if (driven.has(key)) continue;
     const now = after.boxes.get(key);
     const badSpacerSize = spacerSizeError(before, key, was, 'after the steps')
       ?? spacerSizeError(after, key, now, 'when built fresh');
