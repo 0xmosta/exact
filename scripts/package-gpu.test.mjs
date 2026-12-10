@@ -702,3 +702,20 @@ test('lockBlocks, mergeLockBlocks, and packageGpuLock read packages from CRLF Ca
     assert.ok(names.includes('exact-gpu') && names.includes('pkg-only'), attempt);
   }
 });
+
+test('linuxBinary, linuxBuild, and linuxWebArgs honour CARGO_BUILD_TARGET for non-GPU Linux hosts', () => {
+  const app = { dir: '/tmp/app', workspace: '/tmp/app', target: '/tmp/app/target', hasGpu: false, manifest: {}, crate: kind => `demo-${kind}` };
+  const prev = process.env.CARGO_BUILD_TARGET;
+  try {
+    delete process.env.CARGO_BUILD_TARGET;
+    assert.equal(linuxBinary(app, 'demo-linux'), resolve(app.target, HOST_DEV, 'demo-linux'));
+    assert.equal(linuxBuild(app, 'demo-linux').includes('--target'), false);
+    process.env.CARGO_BUILD_TARGET = 'x86_64-unknown-linux-gnu';
+    assert.equal(linuxBinary(app, 'demo-linux'), resolve(app.target, 'x86_64-unknown-linux-gnu', HOST_DEV, 'demo-linux'));
+    assert.deepEqual(linuxBuild(app, 'demo-linux').slice(-4), ['--target', 'x86_64-unknown-linux-gnu', '--bin', 'demo-linux']);
+    assert.ok(linuxWebArgs(app, HOST_DEV, undefined, 'darwin')?.includes('x86_64-unknown-linux-gnu'));
+  } finally {
+    if (prev === undefined) delete process.env.CARGO_BUILD_TARGET;
+    else process.env.CARGO_BUILD_TARGET = prev;
+  }
+});

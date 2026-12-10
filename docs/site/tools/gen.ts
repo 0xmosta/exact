@@ -11,7 +11,9 @@ const homeCards = navigation.homeCards ?? [];
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
+import { resolveAnchor, routeNamer, slugger, splitDocHeadings, type AnchorTarget, type DocSection } from './headings.ts';
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
+import { siteOverview } from './page-lists.ts';
 import { promptOf } from './prompts.ts';
 
 const SITE = resolve(import.meta.dir, '..');
@@ -44,8 +46,7 @@ type Block = { id: string; kind: string; depth: number; lang: string; text: stri
 type Link = { title: string; href: string };
 type TocItem = { id: string; title: string; href: string };
 
-type Section = { title: string; anchor: string; tokens: Token[] };
-type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; sections: Section[]; anchors: Map<string, string> };
+type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; sections: DocSection[]; anchors: Map<string, AnchorTarget> };
 type SitePage = { route: string; path: string; title: string; description: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
@@ -80,21 +81,6 @@ function imageSize(file: string): { width: number; height: number } {
   throw new Error(`${relative(REPO, file)}: not a PNG, JPEG, WebP or SVG with a viewBox, so its size is unknown`);
 }
 
-function slugger() {
-  const seen = new Map<string, number>();
-  return (text: string) => {
-    const base = text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    return n ? `${base}-${n}` : base;
-  };
-}
-
-function routeName(path: string): string {
-  if (path === '/') return 'home';
-  return path.split(/[/-]/).filter(Boolean).map((w, i) => (i ? w[0].toUpperCase() + w.slice(1) : w)).join('');
-}
-
 const GITHUB_DOCS = 'https://github.com/expo/exact/blob/main/docs/';
 const docsUrlOf = new Map<string, string>();
 for (const p of sections.flatMap(s => s.pages)) {
@@ -115,23 +101,7 @@ function read(nav: NavPage): Doc {
   const prompt = promptOf(PROMPTS, nav.source);
   if (prompt.fromFolder) folderPrompted.push(nav.source);
   tokens.splice(afterIntro, 0, ...marked.lexer(prompt.text, { gfm: true }));
-  const slug = slugger();
-  const anchors = new Map<string, string>();
-  const intro: Token[] = [];
-  const parts: Section[] = [];
-  let title = '';
-  for (const t of tokens) {
-    if (t.type === 'heading') {
-      const text = plain(t.tokens);
-      const anchor = slug(text);
-      if (t.depth === 1 && !title) title = text;
-      if (nav.split && t.depth === 2) parts.push({ title: text, anchor, tokens: [] });
-      const current = parts.at(-1);
-      const path = nav.split && current ? `${nav.path}/${current.anchor}` : nav.path;
-      anchors.set(anchor, path);
-    }
-    (parts.at(-1)?.tokens ?? intro).push(t);
-  }
+  const { title, intro, parts, anchors } = splitDocHeadings(tokens, nav.path, !!nav.split, plain);
   return { nav, title, description: nav.description ?? descriptionOf(intro, title), intro, sections: parts.filter(s => !SKIPPED_SECTIONS.has(s.anchor)), anchors };
 }
 
@@ -160,10 +130,9 @@ function target(href: string, from: string, record = true): string {
   const source = path ? normalize(join(dirname(from), path)) : from;
   const doc = bySource.get(source);
   if (!doc) return `${GITHUB}/${relative(REPO, resolve(DOCS, source))}${anchor ? `#${anchor}` : ''}`;
-  const page = anchor ? doc.anchors.get(anchor) : doc.nav.path;
-  if (record) links.push({ from, to: `${source}#${anchor}`, anchor, ok: page !== undefined });
-  const at = page ?? doc.nav.path;
-  return anchor && !(doc.nav.split && SKIPPED_SECTIONS.has(anchor)) && at !== `${doc.nav.path}/${anchor}` ? `${at}#${anchor}` : at;
+  const resolved = resolveAnchor(doc.nav.path, !!doc.nav.split, doc.anchors, anchor, SKIPPED_SECTIONS);
+  if (record) links.push({ from, to: `${source}#${anchor}`, anchor, ok: resolved.ok });
+  return resolved.href;
 }
 
 function runs(tokens: Token[] | undefined, from: string, next: () => string, style = { strong: false, em: false, href: '' }): Run[] {
@@ -235,9 +204,9 @@ function render(page: SitePage): { blocks: Block[]; toc: TocItem[] } {
     for (const t of tokens) {
       switch (t.type) {
         case 'heading': {
+          if (t.depth === 1 || (page.part && t === page.tokens[0])) break;
           const r = runs(t.tokens, source, next);
           const id = slug(plain(t.tokens));
-          if (t.depth === 1 || (page.part && t === page.tokens[0])) break;
           if (t.depth === 2) toc.push({ id: next(), title: plain(t.tokens), href: `#${id}` });
           block({ kind: 'heading', depth: t.depth, href: id, runs: r });
           break;
@@ -371,7 +340,10 @@ function sectionsFromLevelTwo(tokens: Token[], title?: Token): Token[] {
   return tokens.map(t => (t.type === 'heading' && lifted.has(t) ? { ...t, depth: t.depth - lift, raw: t.raw.replace(marks, '$1') } : t));
 }
 
-const pages: SitePage[] = docs.filter(doc => !(publishing && doc.nav.hidden)).flatMap(doc => {
+const nextRoute = routeNamer();
+const visibleDocs = docs.filter(doc => !(publishing && doc.nav.hidden));
+for (const doc of visibleDocs) nextRoute(doc.nav.path, doc.nav.route);
+const pages: SitePage[] = visibleDocs.flatMap(doc => {
   const base: SitePage = { route: doc.nav.route, path: doc.nav.path, title: doc.title, description: doc.description, source: doc.nav.source, tokens: sectionsFromLevelTwo(doc.intro), part: false, hidden: !!doc.nav.hidden, landing: !!doc.nav.landing };
   // An unsplit page has no sections: its intro is the whole page.
   if (!doc.nav.split) return [base];
@@ -379,7 +351,7 @@ const pages: SitePage[] = docs.filter(doc => !(publishing && doc.nav.hidden)).fl
   return [
     base,
     ...doc.sections.map(s => ({
-      route: routeName(`${doc.nav.path}/${s.anchor}`),
+      route: nextRoute(`${doc.nav.path}/${s.anchor}`),
       path: `${doc.nav.path}/${s.anchor}`,
       title: s.title,
       description: Object.hasOwn(written, s.anchor) ? written[s.anchor] : descriptionOf(s.tokens, doc.description),
@@ -580,8 +552,10 @@ const nav = {
     }),
   })),
 };
+const listedPages = listed.map(p => ({ path: p.path, route: p.route, title: p.title, headTitle: headTitleOf(p), description: p.description, source: p.source, section: sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '', updated: isoDateOf(p.source), breadcrumbs: trailOf(p).filter(c => c.path).map(({ title, path }) => ({ name: title, path })) }));
 writeFileSync(join(OUT, 'nav.ts'), `export default ${JSON.stringify(nav)};\n`);
-writeFileSync(join(OUT, 'index.ts'), `export const pages: Record<string, () => Promise<{ default: unknown }>> = {\n${pages.map(p => `  ${p.route}: () => import('./${p.route}.ts'),`).join('\n')}\n};\n`);
+writeFileSync(join(OUT, 'overview.ts'), `export default ${JSON.stringify(siteOverview(listedPages, ORIGIN, site))};\n`);
+writeFileSync(join(OUT, 'index.ts'), `export const pages: Record<string, () => Promise<{ default: unknown }>> = {\n${pages.map(p => `  ${p.route}: () => import('./${p.route}.ts'),`).join('\n')}\n};\nexport const overview = () => import('./overview.ts');\n`);
 
 const paths = new Set(pages.map(p => p.path));
 for (const path of Object.keys(headTitles)) if (!paths.has(path)) throw new Error(`headTitles in constants/navigation.ts names ${path}, which is no page`);
@@ -591,7 +565,7 @@ const badRedirects = Object.entries(redirects).flatMap(([from, to]) => [
 ]);
 for (const e of badRedirects) console.error(e);
 writeFileSync(join(OUT, 'redirects.ts'), `const moved: { origin: string; redirects: Record<string, string>; pages: { path: string; title: string; route: string }[] } = ${JSON.stringify({ origin: ORIGIN, redirects, pages: listed.map(p => ({ path: p.path, title: p.title, route: p.route })) })};\nexport default moved;\n`);
-writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listed.map(p => ({ path: p.path, route: p.route, title: p.title, headTitle: headTitleOf(p), description: p.description, source: p.source, section: sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '', updated: isoDateOf(p.source), breadcrumbs: trailOf(p).filter(c => c.path).map(({ title, path }) => ({ name: title, path })) })), null, 2));
+writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listedPages, null, 2));
 
 const app = readFileSync(APP, 'utf8');
 const begin = app.indexOf(ROUTES_BEGIN), end = app.indexOf(ROUTES_END);

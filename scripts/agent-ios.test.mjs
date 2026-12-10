@@ -191,7 +191,7 @@ test('test and agent carry one native startup check to every test file on iOS an
   `, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test.skipIf(process.platform === 'win32')('test ios checks a warm seed once, keeps a checked bake after test failure, and refuses a reusable seed for another backend', () => {
+test.skipIf(process.platform === 'win32')('test ios checks a warm seed once, keeps a checked bake after test failure, and rebuilds when a reusable seed has another backend (#1313)', () => {
   const dir = fixture();
   try { run(`
     import assert from 'node:assert/strict';
@@ -228,7 +228,7 @@ test.skipIf(process.platform === 'win32')('test ios checks a warm seed once, kee
     const build = () => {
       builds++;
       const paths = appleArtifacts(app, { destination: 'ios-simulator' });
-      const receipt = resolve(paths.bundle, 'receipt.json'), time = new Date(Date.now() + 60_000);
+      const receipt = resolve(paths.bundle, 'receipt.json'), time = new Date(Date.now() + 60_000 * builds);
       const linked = linkedBakeDir(process.env, 'ios', paths.target);
       mkdirSync(linked, { recursive: true });
       writeFileSync(resolve(linked, 'app.plan'), 'original plan');
@@ -289,22 +289,30 @@ test.skipIf(process.platform === 'win32')('test ios checks a warm seed once, kee
 
     const cache = resolve(app.target, 'native-reuse', hash(app.dir).slice(0, 16), 'ios/development/current/artifact.json');
     const before = readFileSync(cache, 'utf8');
-    await drive(1, '--backend', other);
-    assert.equal(readFileSync(cache, 'utf8'), before);
-    assert.equal(launches, 1);
+    // A fresh reusable seed baked for another backend is treated as a miss and rebuilt (#1313).
+    await drive(0, '--backend', other);
+    const forOther = readFileSync(cache, 'utf8');
+    assert.notEqual(forOther, before);
+    assert.deepEqual({ launches, builds, bakes }, { launches: 2, builds: 2, bakes: 0 });
+    // A plan-only-stale reusable seed baked for another backend is likewise treated as a miss and rebuilt.
     writeFileSync(contract, 'component App\\n  text "changed"\\n');
-    const later = new Date(Date.now() + 120_000);
+    const later = new Date(Date.now() + 150_000);
     utimesSync(contract, later, later);
-    await drive(1, '--backend', other);
-    assert.equal(readFileSync(cache, 'utf8'), before);
-    assert.deepEqual({ launches, builds, bakes }, { launches: 1, builds: 1, bakes: 0 });
-
     delete process.env.EXACT_BACKEND_ORIGIN;
+    await drive(0);
+    const forOrigin = readFileSync(cache, 'utf8');
+    assert.notEqual(forOrigin, forOther);
+    assert.deepEqual({ launches, builds, bakes }, { launches: 3, builds: 3, bakes: 0 });
+
+    // Plan-only stale for the same backend keeps the checked override bake after a test failure.
+    writeFileSync(contract, 'component App\\n  text "changed again"\\n');
+    const evenLater = new Date(Date.now() + 210_000);
+    utimesSync(contract, evenLater, evenLater);
     testCode = 1;
     await drive(1);
     await drive(1);
-    assert.deepEqual({ launches, builds, bakes }, { launches: 3, builds: 1, bakes: 1 });
-    assert.notEqual(readFileSync(cache, 'utf8'), before);
+    assert.deepEqual({ launches, builds, bakes }, { launches: 5, builds: 3, bakes: 1 });
+    assert.notEqual(readFileSync(cache, 'utf8'), forOrigin);
 
     const override = readFileSync(cache, 'utf8');
     utimesSync(contract, 1, 1);
@@ -313,7 +321,7 @@ test.skipIf(process.platform === 'win32')('test ios checks a warm seed once, kee
     assert.notEqual(readFileSync(cache, 'utf8'), override);
     testCode = 0;
     await drive(0, '--backend', other);
-    assert.deepEqual({ launches, builds, bakes }, { launches: 5, builds: 2, bakes: 1 });
+    assert.deepEqual({ launches, builds, bakes }, { launches: 7, builds: 4, bakes: 1 });
   `, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

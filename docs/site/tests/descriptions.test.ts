@@ -20,7 +20,7 @@ function withHeadingSite(run: (dir: string, write: (path: string, content: strin
   try {
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
-      '../tools/gen.ts', '../tools/descriptions.ts', '../tools/prompts.ts',
+      '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../../../editors/vscode/syntaxes/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -54,7 +54,7 @@ This guide has two sections that share a title.
 
 ## Overview
 
-This introduction describes the first part of the guide.
+This introduction describes the first part of the guide. See [the nested overview](#overview-2).
 
 ## Overview
 
@@ -71,18 +71,23 @@ The detail stays inside the setup section.
   const gen = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
   expect(gen.stderr.toString()).toBe('');
   expect(gen.exitCode).toBe(0);
+  const firstData = readFileSync(join(dir, 'content/guideOverview.ts'), 'utf8');
+  const firstPage = JSON.parse(firstData.slice('export default '.length).trimEnd().slice(0, -1));
+  const linkHref = firstPage.blocks.flatMap(b => b.runs ?? []).find(r => r.text === 'the nested overview')?.href;
   const data = readFileSync(join(dir, 'content/guideOverview1.ts'), 'utf8');
   const page = JSON.parse(data.slice('export default '.length).trimEnd().slice(0, -1));
   const markdown = readFileSync(join(dir, 'assets/markdown/guideOverview1.md'), 'utf8');
   expect({
     path: page.path,
+    linkHref,
     headings: page.blocks.filter(block => block.kind === 'heading').map(({ depth, href }) => [depth, href]),
     toc: page.toc.map(({ title, href }) => [title, href]),
     markdown,
   }).toEqual({
     path: '/guide/overview-1',
-    headings: [[2, 'setup'], [3, 'detail'], [2, 'overview-1']],
-    toc: [['Setup', '#setup'], ['Overview', '#overview-1']],
+    linkHref: '/guide/overview-1#overview',
+    headings: [[2, 'setup'], [3, 'detail'], [2, 'overview']],
+    toc: [['Setup', '#setup'], ['Overview', '#overview']],
     markdown: '# Overview\n\nThis introduction describes the second part of the guide.\n\n## Setup\n\n### Detail\n\nThe detail stays inside the setup section.\n\n## Overview\n',
   });
 }));

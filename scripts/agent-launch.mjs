@@ -282,7 +282,7 @@ export async function exclusiveNativeStore({ host, device, appId, storage }, lau
  * stale SingletonLock; the driver also records shells and Windows browsers.
  * An empty record is a spawn whose driver died before recording its PID: the
  * SingletonLock, read next, says whether that browser lives. */
-function refuseBrowserOwner(profile, lock, readOwner) {
+export function refuseBrowserOwner(profile, lock, readOwner) {
   const source = basename(lock);
   const refuse = why => { throw new Error(`Chrome profile ${profile}: ${why} (${lock}); close its browser or use another store name`); };
   let owner;
@@ -322,7 +322,7 @@ export async function exclusiveWebStore(options, launch) {
     throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`);
   }
   const unlock = async () => { release(); await holding; };
-  let recording = false, started = false;
+  let recording = false, started = false, exited = false;
   try {
     refuseBrowserOwner(store.profile, owner, path => readFileSync(path, 'utf8'));
     refuseBrowserOwner(store.profile, resolve(store.profile, 'SingletonLock'), readlinkSync);
@@ -333,14 +333,14 @@ export async function exclusiveWebStore(options, launch) {
       started = true;
       writeFileSync(owner, `${hostname()}-${child.pid}`);
       options.onProcess?.(child);
-    }}), close = carrier.close.bind(carrier);
+    }, onExitConfirmed: () => { exited = true; options.onExitConfirmed?.(); }}), close = carrier.close.bind(carrier);
     let closed;
     carrier.close = () => closed ??= (async () => {
       try { await close(); rmSync(owner, {force: true}); } finally { await unlock(); }
     })();
     return carrier;
   } catch (error) {
-    if (recording && !started) rmSync(owner, {force: true});
+    if (recording && (!started || exited)) rmSync(owner, {force: true});
     await unlock(); throw error;
   }
 }

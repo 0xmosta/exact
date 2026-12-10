@@ -1161,7 +1161,12 @@ impl Read {
             ..Default::default()
         };
         for (text, span, strict) in &self.literals {
-            said.words.extend(words(text).map(str::to_string));
+            for w in words(text) {
+                said.words.insert(w.to_string());
+                if let Some(name) = w.strip_prefix("--").filter(|n| !n.is_empty()) {
+                    said.words.insert(name.to_string());
+                }
+            }
             for expr in expressions(text, &is_token) {
                 match said.synthetic.iter_mut().find(|s| s.expr == expr) {
                     Some(s) if *strict && !s.strict => {
@@ -1204,7 +1209,12 @@ fn leave_expr(left: &mut super::rows::Left, e: &Expr) {
     let mut found = Vec::new();
     e.walk().for_each(|e| strings(e, false, &mut found));
     for (text, _, _) in &found {
-        left.words.extend(words(text).map(str::to_string));
+        for w in words(text) {
+            left.words.insert(w.to_string());
+            if let Some(name) = w.strip_prefix("--").filter(|n| !n.is_empty()) {
+                left.words.insert(name.to_string());
+            }
+        }
     }
 }
 

@@ -252,6 +252,7 @@ async function openWebUnlocked({
   webDist,
   beforeSpawn,
   onProcess,
+  onExitConfirmed,
   reuse,
   storage,
   fresh = false,
@@ -463,6 +464,7 @@ async function openWebUnlocked({
     }
     if (child.exitCode === null && child.signalCode === null)
       throw new Error(`Chrome ${child.pid} did not exit; owned profile retained at ${profile}`);
+    onExitConfirmed?.();
     if (!kept) await removeBrowserProfile(profile);
     preparedPlan?.close();
     release();

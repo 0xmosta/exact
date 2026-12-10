@@ -998,6 +998,7 @@ fn judged(
     let mut declared: std::collections::HashSet<String> =
         params.iter().map(|p| p.token.clone()).collect();
     super::whole::note_design_names(&mut declared, original);
+    let var_declared = declared.clone();
     super::whole::set_known(super::whole::KnownTokens {
         state: super::whole::DesignState::Present,
         declared: Some(declared),
@@ -1030,6 +1031,7 @@ fn judged(
                 &shapes,
                 check_transforms,
                 &resolved_icons,
+                &var_declared,
                 &mut tx_cache,
             )
             .map_err(|(e, pre)| (super::shown_errors(vec![e]).remove(0), pre))
@@ -1051,9 +1053,11 @@ fn judge(
     shapes: &contract_types::Shapes,
     check_transforms: bool,
     resolved_icons: &std::collections::HashSet<&str>,
+    var_declared: &std::collections::HashSet<String>,
     tx_cache: &mut std::collections::HashMap<usize, bool>,
 ) -> Result<bool, (LowerError, bool)> {
-    let (a, fonts) = (&r.attr, r.fonts.as_ref());
+    let rewritten = super::row_index::rewrite_attr(&r.attr, var_declared);
+    let (a, fonts) = (rewritten.as_ref(), r.fonts.as_ref());
     // A `font-family` lowering can't read stops its element before any
     // row, and every element inside it.
     let unread = |f: &Fonts| crate::fonts::font_use(&f.declared.fonts, &f.attrs).is_err();

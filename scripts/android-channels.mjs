@@ -48,23 +48,47 @@ export function notificationIcon(manifest, dir) {
   }));
 }
 
+function readGoogleServices(dir, id, path) {
+  const files = [];
+  for (const file of new Set([path, 'google-services.json'].filter((f) => typeof f === 'string'))) {
+    const full = resolve(dir, file);
+    files.push(full);
+    let json;
+    try { json = JSON.parse(readFileSync(full, 'utf8')); } catch { continue; }
+    const client = (Array.isArray(json?.client) ? json.client : []).find((c) => c?.client_info?.android_client_info?.package_name === id);
+    if (typeof client?.client_info?.mobilesdk_app_id !== 'string') continue;
+    const project = json.project_info ?? {};
+    const values = Object.fromEntries(Object.entries({ google_app_id: client.client_info.mobilesdk_app_id, gcm_defaultSenderId: project.project_number,
+      google_api_key: client.api_key?.[0]?.current_key, project_id: project.project_id, google_storage_bucket: project.storage_bucket })
+      .filter(([, v]) => typeof v === 'string' && v));
+    return { values, files };
+  }
+  return { values: null, files };
+}
+
 /** Firebase's options for the client in `google-services.json` whose `package_name` is `id` (D6), as the string
  * resources the Google Services Gradle plugin would write, name to text
  * ([the plugin's processing](https://developers.google.com/android/guides/google-services-plugin)), read without
  * the plugin. `path` is `packages["@exact/push"].android.googleServices`, relative to the app, tried before the file
  * beside app.json. Null when neither yields that client. */
-export function googleServices(dir, id, path) {
-  for (const file of new Set([path, 'google-services.json'].filter((f) => typeof f === 'string'))) {
-    let json;
-    try { json = JSON.parse(readFileSync(resolve(dir, file), 'utf8')); } catch { continue; }
-    const client = (Array.isArray(json?.client) ? json.client : []).find((c) => c?.client_info?.android_client_info?.package_name === id);
-    if (typeof client?.client_info?.mobilesdk_app_id !== 'string') continue;
-    const project = json.project_info ?? {};
-    return Object.fromEntries(Object.entries({ google_app_id: client.client_info.mobilesdk_app_id, gcm_defaultSenderId: project.project_number,
-      google_api_key: client.api_key?.[0]?.current_key, project_id: project.project_id, google_storage_bucket: project.storage_bucket })
-      .filter(([, v]) => typeof v === 'string' && v));
-  }
-  return null;
+export const googleServices = (dir, id, path) => readGoogleServices(dir, id, path).values;
+
+/** Candidate Firebase files consulted for `id` in priority order, up to and including the first match. */
+export const googleServicesInputs = (dir, id, path) => readGoogleServices(dir, id, path).files;
+
+/** Binary-input paths for Android's Firebase options when the build uses `@exact/push` or `device.calls-push` (#1326). */
+export function androidGoogleServicesInputs(app, { compat, extensions, env = process.env } = {}) {
+  const wantsPush = Boolean(extensions?.push);
+  const wantsCallsPush = (compat?.reach?.rows ?? []).some((r) => r.grant === 'device.calls-push');
+  if (!wantsPush && !wantsCallsPush) return [];
+  const development = (compat?.embedded?.trust ?? env.EXACT_UPDATE_TRUST) !== 'production';
+  const pick = (name) => {
+    const base = app.manifest?.packages?.[name]?.android;
+    const ov = development ? app.manifest?.development?.packages?.[name]?.android : undefined;
+    return (ov && 'googleServices' in ov ? ov : base)?.googleServices;
+  };
+  const id = (app.manifest?.host?.android?.id ?? app.manifest?.app?.id ?? app.id ?? '').replaceAll('-', '_');
+  return googleServicesInputs(app.dir, id, pick('@exact/push') ?? pick('@exact/calls'));
 }
 
 /** Writes the notification resources under `res` (emptied first) and returns what the build says: `null` when the

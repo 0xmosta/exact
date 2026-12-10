@@ -3,7 +3,7 @@
 // session the operations use (`agent.mjs`'s `open`). `agent.mjs` re-exports it.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { ROOT, contractTool } from './tools.mjs';
@@ -18,7 +18,7 @@ export { unopenedHint } from './agent-compare.mjs';
 import { answerTimerNote, perfBounds, perfBoundsText, perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView, webPort } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, refuseBrowserOwner, unsupportedPlatformView, webPort } from './agent-launch.mjs';
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
@@ -263,13 +263,24 @@ export function sharedBackendNote(origin, before, earlier) {
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 /** The stores of authored-test runs that are gone (`<storage>.r<pid>-<tag>.t<n>`, the pid no longer running):
- * a run killed before it removed its own. A live run's are left alone, so concurrent runs never share or
- * empty one another's. */
+ * a run killed before it removed its own. A live run's are left alone, and a store whose browser owner or
+ * `SingletonLock` still names a live (or unverifiable) Chrome is kept too. */
 export function sweepTestStores(base, storage) {
   if (!base) return;
   let names = []; try { names = readdirSync(base); } catch { return; }
+  const locksDir = `${base}-locks`, locks = existsSync(locksDir) ? realpathSync(locksDir) : null;
   const ours = new RegExp(`^${storage.replace(/[.]/g, '\\.')}\\.r(\\d+)-[0-9a-z]+\\.t\\d+$`);
-  for (const name of names) { const m = name.match(ours); if (m && !alive(Number(m[1]))) rmSync(resolve(base, name), { recursive: true, force: true }); }
+  for (const name of names) {
+    const m = name.match(ours);
+    if (!m || alive(Number(m[1]))) continue;
+    const profile = resolve(base, name);
+    try {
+      if (locks) refuseBrowserOwner(profile, resolve(locks, name, 'browser-owner'), path => readFileSync(path, 'utf8'));
+      refuseBrowserOwner(profile, resolve(profile, 'SingletonLock'), readlinkSync);
+    } catch { continue; }
+    rmSync(profile, { recursive: true, force: true });
+    if (locks) rmSync(resolve(locks, name), { recursive: true, force: true });
+  }
 }
 
 /** Each mutation whose reply was refused, and why, from the journal line both runners write when they let its request

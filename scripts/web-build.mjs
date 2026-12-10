@@ -609,15 +609,14 @@ export function privateNativeBuild(app, kind) {
       Object.assign(process.env, env);
       try { return use(); } finally { for (const [key, value] of Object.entries(before)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
     };
-    // An Apple build is reusable when its receipt names its binary's inputs and only its plan's sources changed
-    // since. One stale in more is kept when the drive's check would rebuild it rather than refuse it for its backend.
+    // An Apple build is reusable when its receipt names its binary's inputs, its baked backend matches what the drive
+    // selects (#1313), and only its plan's sources changed since. One stale in more is kept only when its backend also matches.
     const apple = checked => {
       const state = nativeBuild(host, app, { checked });
       const checkable = !state.missing && !!state.receipt && Array.isArray(JSON.parse(readFileSync(state.receipt, 'utf8')).build?.binary?.inputs);
-      const reusable = checkable && state.changed.every(path => planSource(path, app));
-      let rebuildable = checkable && !reusable;
-      if (rebuildable) try { refuseBackendOrigin(state, app); } catch { rebuildable = false; }
-      return { reusable, kept: reusable || rebuildable };
+      if (!checkable) return { reusable: false, kept: false };
+      try { refuseBackendOrigin(state, app); } catch { return { reusable: false, kept: false }; }
+      return { reusable: state.changed.every(path => planSource(path, app)), kept: true };
     };
     const reusable = checked => host === 'windows' ? windowsBuild(app).changed?.length === 0 : apple(checked).reusable;
     const locked = use => {
@@ -647,12 +646,12 @@ export function privateNativeBuild(app, kind) {
           }
         }
         if (checkInDrive) {
-          // Let buildFirst check the copied inputs after preparation. For a backend mismatch, keep a fresh or
-          // plan-only stale build for buildFirst to refuse, and drop a native stale build so it can rebuild.
+          // Let buildFirst check the copied inputs after preparation. Drop any seed whose baked backend the drive
+          // does not select so buildFirst rebuilds instead of refusing on every retry (#1313).
           const path = receiptPath(host, app), receipt = path && JSON.parse(readFileSync(path, 'utf8'));
           if (!Array.isArray(receipt?.build?.binary?.inputs)) throw new Error('native artifact has no input receipt');
           try { refuseBackendOrigin(receipt.build, app); }
-          catch { if (!apple().reusable) throw new Error('native artifact has another backend'); }
+          catch { throw new Error('native artifact has another backend'); }
         } else {
           // Keep a stale build so the drive can name what changed and build over it.
           const status = host === 'windows' ? { kept: reusable() } : apple();

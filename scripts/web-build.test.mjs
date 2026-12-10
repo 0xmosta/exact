@@ -517,8 +517,22 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
     await drive();
     await drive(false, 0, variant);
     expect(builds).toBe(beforeSwitch + 1);
-    // A stale build baked for another backend than the drive selects is not kept: its check would refuse it.
+    // Fresh, plan-only-stale, and native-stale seeds baked for another backend are all treated as cache misses (#1313).
     writeFileSync(resolve(dir, 'app.ts'), "export const origin = 'http://127.0.0.1:4400';\n");
+    for (const checkInDrive of [false, true]) {
+      const freshMismatch = privateNativeBuild(base, 'agent'); outputs.push(freshMismatch);
+      Object.assign(process.env, freshMismatch.env);
+      await freshMismatch.seed(host, { checkInDrive });
+      expect(nativeBuild(host, base).missing).toBe(true);
+    }
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  text "Plan stale mismatch"\n');
+    const planLater = new Date(Date.now() + 240_000); utimesSync(resolve(dir, 'app.contract'), planLater, planLater);
+    for (const checkInDrive of [false, true]) {
+      const planMismatch = privateNativeBuild(base, 'agent'); outputs.push(planMismatch);
+      Object.assign(process.env, planMismatch.env);
+      await planMismatch.seed(host, { checkInDrive });
+      expect(nativeBuild(host, base).missing).toBe(true);
+    }
     writeFileSync(source, 'native source for the selected backend');
     said = [];
     const owned = privateNativeBuild(base, 'agent'); outputs.push(owned);

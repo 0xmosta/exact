@@ -1037,10 +1037,10 @@ test("an import is held as proposals: the tokens as one, each role override apar
   expect(said[0]).toBe('shadcn: 47 source values, 47 mapped, 0 reported');
   await stream.until(e => e.some(x => x.event === 'proposal' && x.client === 'import:shadcn'));
   const held = stream.events.find(x => x.event === 'proposal' && x.client === 'import:shadcn');
-  // 23 colours, `--radius` a length and its derived `lg` (stage 6 H).
-  expect(held.ops.length).toBe(30);
+  // 23 colours, `--radius` a length, its derived `lg`, and 4 role overrides (`AccentColor` declined for dark contrast).
+  expect(held.ops.length).toBe(29);
   expect(held.review.tokens).toBe(25);
-  expect(held.review.offers.map(o => [o.role, o.items])).toEqual([['-exact-background', [25]], ['-exact-label', [26]], ['-exact-secondary-background', [27]], ['-exact-separator', [28]], ['AccentColor', [29]]]);
+  expect(held.review.offers.map(o => [o.role, o.items])).toEqual([['-exact-background', [25]], ['-exact-label', [26]], ['-exact-secondary-background', [27]], ['-exact-separator', [28]], ['AccentColor', []]]);
   expect(held.review.unmapped.map(u => u.name)).toContain('--radius-sm');
   // The overrides left off: the tokens alone, recomputed, then accepted.
   const part = await post({ method: 'accept', client: 'person', proposal: held.proposal, items: [...Array(25).keys()] });

@@ -1,5 +1,5 @@
 import type { Answer, Result, Sources } from './app.contract.d.ts';
-import { pages } from './content/index.ts';
+import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';
 import type { markdownHeadings } from './tools/markdown-headings.ts';
@@ -294,7 +294,8 @@ const tools: Record<string, (path: string, text: string, count: number) => Promi
     const { path, title, description, modificationDate, headings } = await pageInfoAt(route);
     return JSON.stringify({ path, title, description, modificationDate, headings: headings.map(({ level, text }) => ({ level, text })) });
   },
-  get_site_overview: () => textAt('/assets/llms.txt'),
+  // Serve the overview from the same build as `moved.pages` rather than fetching unversioned `llms.txt` (#1388).
+  get_site_overview: async () => (await overview()).default,
   list_sections: async (area, section) => JSON.stringify(sectionsIn(area, section)),
 };
 
