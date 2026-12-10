@@ -195,6 +195,37 @@ final class BoxFilterTests: XCTestCase {
         XCTAssertEqual(box.layer.shadowOpacity, 1)
         XCTAssertEqual(box.layer.shadowRadius, 6, accuracy: 0.001)
     }
+
+    /// A filtered box that clips its overflow and rounds only its top corners shows them rounded: its picture keeps
+    /// their outline as its mask, even where the layer's own radius rounds them. `render(in:)`, which draws the
+    /// picture, rounds every corner of a layer's radius, `maskedCorners` or not, so the square corners are read only
+    /// where the layer has no radius: a drawn box.
+    func testAFilteredBoxThatClipsShowsTheCornersItRounds() throws {
+        let rounded: [String: Any] = ["background_color": [255, 0, 0, 255], "overflow_x": "hidden", "overflow_y": "hidden",
+                                      "border_radius_top_left": 16, "border_radius_top_right": 16]
+        var dashed = rounded
+        dashed["border_width"] = 2; dashed["border_color_top"] = [0, 0, 255, 255]
+        for side in ["top", "right", "bottom", "left"] { dashed["border_style_" + side] = "dashed" }
+        try card(rounded, ["background_color": [0, 255, 0, 255]])
+        let box = try XCTUnwrap(p.views[1])
+        for (drawn, style) in [(false, rounded), (true, dashed)] {
+            var filtered = style
+            filtered["filter"] = ["p": try program()]
+            show([["op": "style", "id": 1, "style": filtered]])
+            // Drawn again now that the layer has displayed the style
+            box.renderFilter(); settle()
+            XCTAssertEqual(box.layer.cornerRadius, drawn ? 0 : 16)
+            XCTAssertTrue(box.boxFilter?.picture.mask is CAShapeLayer, "the outline, drawn: \(drawn)")
+            // The picture as it shows, under its mask, which its contents leave out; a bitmap's rows run bottom-up
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            try XCTUnwrap(box.boxFilter?.picture).render(in: ctx)
+            let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + 3] }
+            XCTAssertEqual([alpha(1, 1), alpha(38, 1), alpha(20, 20)], [0, 0, 255], "drawn: \(drawn)")
+            if drawn { XCTAssertEqual([alpha(38, 38), alpha(1, 38)], [255, 255], "the square corners") }
+        }
+    }
     #endif
 
     private func picture(_ node: NodeView) throws -> CGImage {

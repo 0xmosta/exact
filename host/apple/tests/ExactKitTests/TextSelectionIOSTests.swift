@@ -1273,6 +1273,31 @@ final class TextSelectionIOSTests: XCTestCase {
         _ = second
     }
 
+    /// A box that clips with its layer's radius over its top corners alone cuts the shared selection surface at
+    /// those corners, not at the square ones below.
+    func testARadiusOverSomeCornersCutsTheSelectionOnlyThere() throws {
+        let p = mounted([
+            box(1, style: ["user_select": "text"]),
+            text(2, "First line"),
+            box(3, style: ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 18.0, "border_radius_top_right": 18.0]),
+            text(4, "Clipped"),
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            frame(1, 0, h: 220, w: 300), frame(2, 10, x: 10, w: 280),
+            frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 100, x: 0, w: 100),
+        ])
+        let clip = try node(p, 3)
+        clip.layer.displayIfNeeded()
+        XCTAssertNil(clip.layer.mask)
+        XCTAssertEqual(clip.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        let input = p.selectionHost.install(try node(p, 2))
+        let doc = try XCTUnwrap(input.document)
+        XCTAssertTrue(input.selectAllDocument())
+        let visible = try XCTUnwrap((doc.surface.layer.mask as? CAShapeLayer)?.path)
+        let shown = [(1, 1), (99, 1), (99, 99), (1, 99)].map { visible.contains(clip.convert(CGPoint(x: $0.0, y: $0.1), to: doc.surface)) }
+        XCTAssertEqual(shown, [false, false, true, true])
+    }
+
     /// expo/exact#2001: a paragraph inside a nested horizontal scroll stays on its
     /// own view for hit testing even while an enclosing shared document has an
     /// active selection, so swiping the code block reaches the nested UIScrollView

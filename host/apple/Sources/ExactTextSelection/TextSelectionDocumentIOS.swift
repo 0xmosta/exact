@@ -176,7 +176,8 @@ final class SelectionDocument {
             offset = mask.frame.origin
         } else if view.clipsToBounds, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
             let r = min(view.layer.cornerRadius, min(view.bounds.width, view.bounds.height) / 2)
-            raw = CGPath(roundedRect: view.bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+            let corners: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            raw = BorderPaint.roundedRect(view.bounds, corners.map { view.layer.maskedCorners.contains($0) ? CGSize(width: r, height: r) : .zero })
         }
         guard let raw else { return nil }
         var tx = CGAffineTransform(translationX: offset.x, y: offset.y).concatenating(transformToSurface(from: view))
