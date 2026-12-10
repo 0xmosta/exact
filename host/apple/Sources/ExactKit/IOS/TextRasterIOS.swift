@@ -859,11 +859,10 @@ extension NodeView {
         }
         let hadShadow = ink.shadowOpacity != 0
         let layerShadow = key.spec.hdrShadow == nil ? key.spec.shadow : nil
-        let hasLayerShadow = layerShadow.map(TextEngine.isShadow) == true
         let roll = NumeralRoll.roll(ink, node: self)
         let publishInk = {
             if let coverage, let coverageLayer {
-                coverageLayer.show(coverage, scale: key.scale, painted: hasLayerShadow || self.hasContentTransition)
+                coverageLayer.show(coverage)
             } else if case .pixels(let pixels) = result.content { ink.contents = pixels }
         }
         if Presenter.animationMayBeOpen { UIView.performWithoutAnimation(publishInk) } else { publishInk() }
@@ -932,8 +931,9 @@ extension NodeView {
             ink.applyTextRange(headroom: 0, limit: nil, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
             specs?.hasStoredTextHeadroom = false
         }
+        // A context menu's cutout does not pass to the paragraph that takes the layer
+        if ink.mask != nil { ink.mask = nil }
         if let coverageLayer {
-            if coverageLayer.hasExternalMask { coverageLayer.clearExternalMask() }
             if let presenter, presenter.applying {
                 coverageLayer.needsDeferredClear = true
                 presenter.pool.notePendingClear(coverageLayer)

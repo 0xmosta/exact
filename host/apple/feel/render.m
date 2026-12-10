@@ -36,8 +36,8 @@ static NSArray *imageColumns(void) {
 
 /// The classes only a name can tell (LLP 1035.003: development tools alone name them), nil where this runtime has none
 static Class gBackdropClass, gPortalClass;
-/// Exact's own text layers: a paragraph's ink, and a single-ink paragraph's coverage mask with a tint (LLP 1100)
-static Class gExactInk, gExactCoverage;
+/// Exact's own text layer: a paragraph's ink, one colour's or several's
+static Class gExactInk;
 
 static double rounded(double v, double unit) { return round(v / unit) * unit; }
 
@@ -54,6 +54,14 @@ static void bump(NSMutableDictionary *d, NSString *key) { d[key] = @([d[key] int
 /// its type's name
 static NSString *kindOf(id contents) {
   NSString *name = NSStringFromClass([contents class]);
+  // A backing store names its buffer's format only in its description, "(buffer [w h] A8)": a diagnostic
+  if ([name isEqualToString:@"CABackingStore"]) {
+    NSString *about = [contents description];
+    NSRange size = [about rangeOfString:@"] " options:NSBackwardsSearch];
+    NSString *format = size.location == NSNotFound ? @"" : [[about substringFromIndex:NSMaxRange(size)]
+      stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@")> "]];
+    return format.length ? [NSString stringWithFormat:@"%@ %@", name, format] : name;
+  }
   if (![name isEqualToString:@"__NSCFType"]) return name;
   CFStringRef type = CFCopyTypeIDDescription(CFGetTypeID((__bridge CFTypeRef)contents));
   return type ? (__bridge_transfer NSString *)type : name;
@@ -191,7 +199,6 @@ static BOOL blends(id filter) { return filter && !([filter isKindOfClass:NSStrin
 /// holds a paragraph's lines and draws nothing there
 static BOOL drawsText(CALayer *layer, UIView *view, BOOL inTextView) {
   if ([layer isKindOfClass:CATextLayer.class] || [view isKindOfClass:UILabel.class]) return YES;
-  if (gExactCoverage && [layer isKindOfClass:gExactCoverage]) return layer.contents != nil || layer.mask.contents != nil;
   if (gExactInk && [layer isKindOfClass:gExactInk]) return layer.contents != nil;
   return inTextView && layer.contents != nil;
 }
@@ -720,7 +727,6 @@ BOOL FeelRenderStart(NSString *mode) {
   gBackdropClass = NSClassFromString(@"CABackdropLayer");
   gPortalClass = NSClassFromString(@"CAPortalLayer");
   gExactInk = NSClassFromString(@"ExactKit.InkLayer");
-  gExactCoverage = NSClassFromString(@"ExactKit.CoverageLayer");
   Class pending = NSClassFromString(@"FeelPendingWork");
   gPendingClass = [pending respondsToSelector:@selector(pending)] ? pending : nil;
   if ([mode isEqualToString:@"churn"]) {
