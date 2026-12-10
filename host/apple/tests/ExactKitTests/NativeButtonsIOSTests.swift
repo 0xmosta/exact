@@ -1454,6 +1454,20 @@ final class NativeButtonsIOSTests: XCTestCase {
         XCTAssertEqual(b.configuration?.titlePadding, 13)
     }
 
+    func testAHatchDisabledButtonStaysDisabledWhenOnlyItsAccentChanges() throws {
+        let style: ([Int]) -> [String: Any] = { ["appearance": "auto", "text_color": [0, 0, 0, 255], "accent_color": $0, "written": ["accent_color"]] }
+        var ops = native(2); ops[0]["style"] = style([97, 85, 245, 255])
+        let p = presenter(box(1) + ops + [["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]]],
+                          faces: [2: face("Go", style: "filled", ios: "filled")])
+        let b = try button(p, 2)
+        b.isEnabled = false
+        p.apply(wireBatch([["op": "style", "id": 2, "style": style([255, 141, 40, 255])]]))
+        XCTAssertFalse(b.isEnabled, "an accent redraw leaves a hatch's isEnabled untouched")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["disabled": "false"]]]))
+        XCTAssertTrue(b.isEnabled, "an author's `disabled` write decides it again")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["disabled": "true"]]]))
+        XCTAssertFalse(b.isEnabled)
+    }
 }
 
 private final class NativeWorldLayoutProbe: UIView {

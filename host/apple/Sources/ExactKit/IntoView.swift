@@ -389,6 +389,15 @@ extension Presenter {
         ScrollView.writingOffset { sv.setContentOffset(to, animated: false) }
     }
 
+    private func wakeScrollers(above target: NodeView) {
+        for case let node as NodeView in sequence(first: target.superview, next: { $0?.superview }) {
+            #if os(iOS) || os(tvOS)
+            if node.scrollDormant { node.needScroll() }
+            #endif
+            if node.scrollView != nil { node.askedToScroll() }
+        }
+    }
+
     /// `given`: the node to align, found by its caller (a fragment's, in its route: `Fragment.swift`).
     package func scrollElementIntoView(_ args: [Any], target given: NodeView? = nil) {
         if given == nil { cancelFragment() }
@@ -397,9 +406,7 @@ extension Presenter {
             session?.log("scrollIntoView \"\(args.first ?? "")\" refused: no live node with that id")
             return
         }
-        for case let node as NodeView in sequence(first: target.superview, next: { $0?.superview }) where node.scrollView != nil {
-            node.askedToScroll()
-        }
+        wakeScrollers(above: target)
         guard canScrollIntoView(target), !applying else {
             elementScrolls.hold(target, name, args)
             session?.log("scrollIntoView \"\(name)\" waits for its target to mount or its pending layout to finish")
@@ -410,6 +417,7 @@ extension Presenter {
     }
 
     func scrollIntoView(_ target: NodeView, _ args: [Any]) {
+        wakeScrollers(above: target)
         let (block, inline) = IntoView.options(args)
         let grouped = groupedLists?.scroller(for: target.id).flatMap { scroll in
             scroll.window === target.window && groupedLists?.projectedRect(for: target, in: scroll) != nil ? scroll : nil

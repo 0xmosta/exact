@@ -715,9 +715,15 @@ impl<D: DataSource> Host<D> {
         self.presence.snap |= widens;
         // A refusal past here keeps any blocks or aspect-fit guide already applied;
         // without them, a geometry or viewport error refuses the whole call.
+        let live_blocks = blocks
+            .iter()
+            .any(|&(view, _)| !self.runner.kernel().view_was_removed(view));
+        let live_placements = placements
+            .iter()
+            .any(|&(view, _)| !self.runner.kernel().view_was_removed(view));
         let refusable = !fitted
-            && blocks.is_empty()
-            && placements.is_empty()
+            && !live_blocks
+            && !live_placements
             && owners == crate::host::OwnerReports::default();
         debug_assert!(window_mode.is_none() || refusable);
         let (blocked, owed) = self.blocks_into(&blocks, &placements, owners);
@@ -799,8 +805,9 @@ impl<D: DataSource> Host<D> {
                     }
                     Ok(None) => {}
                 }
-                if changed != Ok(true) && blocks.is_empty() && !owed && !fitted && !region_owed {
-                    return (self.finish(batch, error), true);
+                if changed != Ok(true) && !owed && !fitted && !region_owed {
+                    let laid_out = self.inert_layout(&mut batch, false).err();
+                    return (self.finish(batch, error.or(laid_out)), true);
                 }
                 if widens || moves_viewport {
                     let seek = self.engine.advance(self.engine_time(self.now_ms));

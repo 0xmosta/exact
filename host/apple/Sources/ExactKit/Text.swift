@@ -391,8 +391,8 @@ extension TextEngine {
             TextLinePaint.draw(line, at: origin, in: ctx, pass: pass)
         }
         if let dirty {
-            // A background's block padding and custom decorations can paint past
-            // the line's ink (`Run.backgroundAbove`, `Run.decorationReach`).
+            // A background's block padding, custom decorations and text shadows
+            // can paint past the line's ink (`Run.backgroundAbove`, `Run.decorationReach`).
             var above: CGFloat = 0, below: CGFloat = 0
             for run in spec.runs {
                 if run.background != nil || run.border != nil || !run.outerBackgrounds.isEmpty {
@@ -404,6 +404,17 @@ extension TextEngine {
                     above = max(above, reach.above)
                     below = max(below, reach.below)
                 }
+            }
+            if pass.paintsGlyphs {
+                var shadowUp: CGFloat = 0, shadowDown: CGFloat = 0
+                for s in spec.runs.map(\.shadow) + [shadow] {
+                    guard let s, TextEngine.isVisibleShadow(s) else { continue }
+                    let spread = s[2] * 1.5 + 1
+                    shadowUp = max(shadowUp, spread - s[1])
+                    shadowDown = max(shadowDown, spread + s[1])
+                }
+                above += shadowUp
+                below += shadowDown
             }
             p.inkBounds().forEachLine(from: dirty.minY - bounds.minY - below,
                                      through: dirty.maxY - bounds.minY + above, paint)

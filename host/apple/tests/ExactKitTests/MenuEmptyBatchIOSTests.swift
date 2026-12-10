@@ -2,6 +2,7 @@
 import UIKit
 import XCTest
 @testable import ExactDialogs
+@testable import ExactGroupedLists
 @testable import ExactKit
 
 /// Regression tests for native UIKit hierarchy mutations between idle empty batches (#3189).
@@ -482,6 +483,95 @@ final class MenuEmptyBatchIOSTests: XCTestCase {
         let afterRetarget = p.menus.kept.syncCount
         p.apply(wireBatch([]))
         XCTAssertEqual(p.menus.kept.syncCount, afterRetarget, "second empty batch after retarget skips MenuHost.sync")
+    }
+
+    /// A grouped section carrying its custom row into a collection cell still supplies that row's text
+    /// when referenced by a menu button's `aria-labelledby`, across a full menu sync and empty batches.
+    func testGroupedSectionKeepsCarriedRowsTextWhenLabelingAMenuButton() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("UIKit menus are disabled while agent paints") }
+        ExactGroupedLists.install()
+        let (p, window, _) = hostedPresenter()
+        defer { p.reset(); window.isHidden = true }
+        let host = try XCTUnwrap(p.groupedLists as? GroupedListHost)
+        host.model = { id in
+            guard id == 2 else { return nil }
+            return GroupedListModel(style: "inset-grouped", sections: [
+                .init(view: 3, header: nil, footer: nil, rows: [
+                    .init(view: 5, custom: true, pressable: true),
+                ]),
+            ])
+        }
+        let ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "list", "props": ["listStyle": "inset-grouped"], "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["id": "sec", "semanticTag": "section"]],
+            ["op": "create", "id": 4, "kind": "view"],
+            ["op": "create", "id": 5, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 6, "kind": "text", "props": ["text": "Carried Row"]],
+            ["op": "create", "id": 7, "kind": "button", "props": ["popovertarget": "menu", "accessibilityLabelledBy": "sec"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["id": "menu", "popover": "auto", "accessibilityRole": "menu"]],
+        ] + labelButton(11, textID: 12, "Edit", props: ["popovertarget": "menu", "popovertargetaction": "hide"], handlers: ["press"]) + [
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 10, "ids": [11]],
+            ["op": "children", "id": 1, "ids": [2, 7, 10]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 844.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 390.0, "h": 240.0],
+            ["op": "frame", "id": 5, "x": 16.0, "y": 16.0, "w": 320.0, "h": 50.0],
+            ["op": "frame", "id": 7, "x": 16.0, "y": 260.0, "w": 120.0, "h": 44.0],
+        ]
+        p.apply(wireBatch(ops))
+        let list = try XCTUnwrap(host.lists[2])
+        list.collection.layoutIfNeeded()
+        let carriedRow = try XCTUnwrap(p.views[5])
+        XCTAssertTrue(host.cell(carrying: carriedRow) != nil, "UIKit carries the custom row into a collection cell")
+        p.menus.sync()
+        let overlay = try XCTUnwrap(menuOverlay(in: p, buttonID: 7))
+        XCTAssertEqual(overlay.accessibilityLabel, "Carried Row", "section keeps its carried row's text")
+        p.apply(wireBatch([]))
+        XCTAssertEqual(overlay.accessibilityLabel, "Carried Row", "empty batch preserves the label")
+    }
+
+    /// An arrangement's authored box still supplies its panes' text when referenced by a menu button's
+    /// `aria-labelledby` while UIKit holds those panes in its pane controllers.
+    func testArrangementBoxKeepsPanesTextWhenLabelingAMenuButton() throws {
+        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
+        if ExactEnv.agentPaints { throw XCTSkip("UIKit menus are disabled while agent paints") }
+        let (p, window, _) = hostedPresenter()
+        defer { p.reset(); window.isHidden = true }
+        let ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "arr-box", "hatch": "arr-label"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "text", "props": ["text": "Primary"]],
+            ["op": "create", "id": 5, "kind": "view"],
+            ["op": "create", "id": 6, "kind": "text", "props": ["text": "Secondary"]],
+            ["op": "create", "id": 7, "kind": "button", "props": ["popovertarget": "menu", "accessibilityLabelledBy": "arr-box"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["id": "menu", "popover": "auto", "accessibilityRole": "menu"]],
+        ] + labelButton(11, textID: 12, "Edit", props: ["popovertarget": "menu", "popovertargetaction": "hide"], handlers: ["press"]) + [
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 2, "ids": [3, 5]],
+            ["op": "children", "id": 10, "ids": [11]],
+            ["op": "children", "id": 1, "ids": [2, 7, 10]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 844.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 390.0, "h": 400.0],
+            ["op": "frame", "id": 7, "x": 16.0, "y": 420.0, "w": 120.0, "h": 44.0],
+        ]
+        p.apply(wireBatch(ops))
+        let controller = UIArrangementViewController()
+        controller.updateArrangement(.overlay, animated: false)
+        XCTAssertTrue(p.arrangements.set(2, controller: controller))
+        window.layoutIfNeeded(); controller.view.layoutIfNeeded()
+        p.menus.sync()
+        let overlay = try XCTUnwrap(menuOverlay(in: p, buttonID: 7))
+        XCTAssertEqual(overlay.accessibilityLabel, "Primary Secondary", "arrangement box keeps its panes' text")
+        p.apply(wireBatch([]))
+        XCTAssertEqual(overlay.accessibilityLabel, "Primary Secondary", "empty batch preserves the label")
     }
 }
 #endif

@@ -78,8 +78,19 @@ extension ControlHost {
     func configureDate(_ picker: UIDatePicker, _ owner: NodeView) {
         let kind = kinds[owner.id] ?? "date"
         assign(picker, \.tintColor, owner.ownTintColor("accent_color"))
-        assign(picker, \.minimumDate, owner.props["min"].flatMap { DateValue.parse(kind, $0) })
-        assign(picker, \.maximumDate, owner.props["max"].flatMap { DateValue.parse(kind, $0) })
+        let min = owner.props["min"], max = owner.props["max"]
+        if let boundPicker = picker as? BoundDatePicker {
+            if boundPicker.authoredBounds.min != min {
+                assign(picker, \.minimumDate, min.flatMap { DateValue.parse(kind, $0) })
+            }
+            if boundPicker.authoredBounds.max != max {
+                assign(picker, \.maximumDate, max.flatMap { DateValue.parse(kind, $0) })
+            }
+            boundPicker.authoredBounds = (min, max)
+        } else {
+            assign(picker, \.minimumDate, min.flatMap { DateValue.parse(kind, $0) })
+            assign(picker, \.maximumDate, max.flatMap { DateValue.parse(kind, $0) })
+        }
         let bound = owner.props["value"] ?? ""
         (picker as? BoundDatePicker)?.placeholder = DateValue.placeholder(owner.props)
         var wrote = false
@@ -165,6 +176,9 @@ final class EmptyDatePopover: UIViewController {
 /// on a day is the choice; for a time or datetime, UIKit's picker, where Done is.
 final class BoundDatePicker: UIDatePicker, UIPopoverPresentationControllerDelegate, UICalendarSelectionSingleDateDelegate {
     var applied: String?
+    /// The author's `min` and `max` last written into it; a new picker has neither. Each is written again only
+    /// when it changes, so a bound a hatch set holds through a batch that leaves it alone.
+    var authoredBounds: (min: String?, max: String?) = (nil, nil)
     /// The author's `placeholder`, "" when there is none.
     var placeholder = "" { didSet { if placeholder != oldValue, empty { setNeedsLayout() } } }
     /// The field's value as HTML's input holds it, applied or chosen, or nil for

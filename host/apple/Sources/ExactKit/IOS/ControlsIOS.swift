@@ -29,6 +29,10 @@ package final class ControlHost: NSObject {
     package var appliedRange: [UInt32: String] = [:]
     /// Value controls whose `value` a batch wrote and that have not shown it (`valueWritten`).
     package var writtenValues: Set<UInt32> = []
+    /// The author's `disabled` last written into each control other than a native button; a new control has none
+    /// and is enabled. It is written again only when it changes, so a hatch's `isEnabled` holds through a batch
+    /// that leaves `disabled` alone.
+    private var appliedDisabled: [UInt32: String] = [:]
     /// The value control whose own event is being sent, and whether a batch
     /// wrote its `value` meanwhile (`deliver`).
     package var delivering: (id: UInt32, wrote: Bool)?
@@ -124,6 +128,7 @@ package final class ControlHost: NSObject {
         menus.removeValue(forKey: node.id)
         appliedRange.removeValue(forKey: node.id)
         writtenValues.remove(node.id)
+        appliedDisabled.removeValue(forKey: node.id)
         let made: UIControl
         if kind == "button" { made = makeNativeButton(node); presenter.menus.kept.syncOwed = true } // LLP 1069.011
         else { made = family.make(kind, for: node) }
@@ -167,11 +172,14 @@ package final class ControlHost: NSObject {
         #if os(iOS)
         presenter.menus.parkNativeMenu(id)
         #endif
+        if let button = controls[id] as? NativeButtonIOS {
+            button.isEnabled = button.written?.disabled != "true"
+        }
         controls.removeValue(forKey: id)
         reported.removeValue(forKey: id); faces.removeValue(forKey: id); kinds.removeValue(forKey: id)
         menus.removeValue(forKey: id); selectMenus.removeValue(forKey: id); radioGroups.removeValue(forKey: id)
         lastRange.removeValue(forKey: id); appliedRange.removeValue(forKey: id)
-        picked.removeValue(forKey: id); writtenValues.remove(id)
+        picked.removeValue(forKey: id); writtenValues.remove(id); appliedDisabled.removeValue(forKey: id)
     }
 
     /// Whether a native button's control could not show: it is in a closed
@@ -298,6 +306,7 @@ package final class ControlHost: NSObject {
             appliedRange.removeValue(forKey: id)
             picked.removeValue(forKey: id)
             writtenValues.remove(id)
+            appliedDisabled.removeValue(forKey: id)
         }
         var sizes: [(UInt32, CGSize?)] = []
         for owner in owners {
@@ -315,7 +324,11 @@ package final class ControlHost: NSObject {
             if let b = control as? NativeButtonIOS { configureNative(b, owner, accent: owner.carriedAccent) }
             else { family.configure(control, owner, checked: owner.props["checked"].map { $0 == "true" }) }
             if !(control is NativeButtonIOS) {
-                assign(control, \.isEnabled, !owner.disabled)
+                let disabled = owner.props["disabled"]
+                if appliedDisabled[owner.id] != disabled {
+                    appliedDisabled[owner.id] = disabled
+                    assign(control, \.isEnabled, !owner.disabled)
+                }
                 assign(control, \.accessibilityLabel, owner.controlLabel)
                 // An authored label replaces UIKit's title on a pop-up button, so expose the chosen option as its value.
                 if owner.props["type"] == "select" { assign(control, \.accessibilityValue, selectValue(for: owner)) }
@@ -471,6 +484,7 @@ package final class ControlHost: NSObject {
         lastRange.removeAll()
         appliedRange.removeAll()
         writtenValues.removeAll()
+        appliedDisabled.removeAll()
         picked.removeAll()
         faces.removeAll()
     }

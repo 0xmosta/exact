@@ -248,6 +248,7 @@ extension Presenter {
             v.applyTransform()
             if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
             v.layoutContent()
+            if v.columnRulesLayer != nil { v.layoutColumnRules() }
             stickies.regridded(v.id)
         } else if v.scroll != nil {
             scrollFitOwed.insert(v.id)

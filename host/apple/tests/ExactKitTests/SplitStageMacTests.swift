@@ -14,7 +14,7 @@ extension SplitMacTests {
     private func stagedSource() -> String {
         let lines = (1...16).map { "\"\($0)\"" }.joined(separator: ", ")
         var source = app(tabs: false)
-            .replacingOccurrences(of: "notes \"/notes/:id\"", with: "notes \"/notes/:id\"\n    big \"/big/:id\"")
+            .replacingOccurrences(of: "notes \"/notes/:id\"", with: "notes \"/notes/:id\"\n    big \"/big/:id\"\n    shortcut \"/to-c\"")
             .replacingOccurrences(of: "  action follow(url: string)\n    nav = go(nav, url)\n", with: """
               action follow(url: string)
                 if url == "/to-c"

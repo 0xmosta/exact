@@ -61,7 +61,7 @@ final class PageEdgesIOSTests: XCTestCase {
     /// A scroller whose overflow clips (`overflow-x: hidden` beside `overflow-y: scroll`) leaves the clip
     /// to its scroll view while its reach draws the scroll view past the scroller's box (LLP 1123 D13): the
     /// scroller's own clip would cut the reach, and the edge effect in it, off at its top. A restyle and a
-    /// layout transition keep that. A text keeps its clip: its lines are drawn outside its scroll view.
+    /// layout transition keep that. A text makes no scroll view and keeps its clip: its lines are drawn in its own layer.
     func testAReachingScrollerLeavesItsClipToItsScrollView() throws {
         let p = Presenter()
         p.apply(wireBatch([
@@ -73,7 +73,7 @@ final class PageEdgesIOSTests: XCTestCase {
             ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 100, "h": 22],
         ]))
         let text = try XCTUnwrap(p.views[2])
-        XCTAssertNotNil(text.scrollView)
+        XCTAssertNil(text.scrollView, "text paragraphs clip without creating a scroll view")
         text.setReach(UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0))
         XCTAssertTrue(text.clipsToBounds, "a reaching text still clips its lines")
         let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scroll)

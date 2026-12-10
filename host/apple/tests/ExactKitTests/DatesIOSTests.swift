@@ -983,5 +983,51 @@ extension DatesIOSTests {
             XCTAssertEqual(values, [value], "\(row): opened again, Done writes its bounds' time")
         }
     }
+
+    /// What a hatch sets on a date picker (`minimumDate`, `maximumDate`, `isEnabled`) or another native
+    /// control (`isEnabled`) survives a batch that writes none of it, here an ancestor's accent.
+    /// The author's own `min`, `max` and `disabled` still replace it (LLP 1115: what the author writes wins).
+    func testAHatchsBoundsAndEnabledStateSurviveAnAncestorsAccentAndYieldToTheAuthor() throws {
+        let p = Presenter(), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        defer { window.isHidden = true }
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "control", "props": ["type": "date", "value": "2026-06-15"], "style": [:]],
+            ["op": "create", "id": 3, "kind": "control", "props": ["type": "checkbox", "accessibilityRole": "switch", "checked": "true"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
+            ["op": "frame", "id": 2, "x": 20, "y": 20, "w": 240, "h": 44],
+            ["op": "frame", "id": 3, "x": 20, "y": 80, "w": 60, "h": 44],
+        ]))
+        let picker = try XCTUnwrap(p.controls.controls[2] as? BoundDatePicker)
+        let toggle = try XCTUnwrap(p.controls.controls[3] as? UISwitch)
+        let day = { (text: String) in try XCTUnwrap(DateValue.parse("date", text)) }
+        picker.minimumDate = try day("2026-01-10")
+        picker.maximumDate = try day("2026-12-20")
+        picker.isEnabled = false
+        toggle.isEnabled = false
+        let orange: [String: Any] = ["accent_color": [255, 149, 0, 255]]
+        p.apply(wireBatch([
+            ["op": "style", "id": 1, "style": orange],
+            ["op": "style", "id": 2, "style": orange],
+            ["op": "style", "id": 3, "style": orange],
+        ]))
+        XCTAssertEqual(picker.minimumDate, try day("2026-01-10"))
+        XCTAssertEqual(picker.maximumDate, try day("2026-12-20"))
+        XCTAssertFalse(picker.isEnabled)
+        XCTAssertFalse(toggle.isEnabled)
+        p.apply(wireBatch([
+            ["op": "props", "id": 2, "set": ["min": "2026-03-01", "disabled": "true"]],
+            ["op": "props", "id": 3, "set": ["disabled": "false"]],
+        ]))
+        XCTAssertEqual(picker.minimumDate, try day("2026-03-01"), "an authored minimum replaces the hatch's")
+        XCTAssertEqual(picker.maximumDate, try day("2026-12-20"), "and leaves the maximum, which it did not write")
+        XCTAssertTrue(toggle.isEnabled, "an explicit `disabled=false` overrides the hatch's disabled state")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["max": "2026-06-30"], "clear": ["min", "disabled"]]]))
+        XCTAssertNil(picker.minimumDate, "removing the authored minimum clears it")
+        XCTAssertEqual(picker.maximumDate, try day("2026-06-30"))
+        XCTAssertTrue(picker.isEnabled, "the author's change to `disabled` decides it again")
+    }
 }
 #endif

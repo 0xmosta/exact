@@ -182,7 +182,8 @@ package final class NativeButtonIOS: UIButton {
         var accent: UIColor?
         var tint: UIColor?
         var destructive: Bool
-        var enabled: Bool
+        /// The author's `disabled`, as written: none and `false` both leave the button enabled.
+        var disabled: String?
         var label: String?
         var testId: String?
         var selected: Bool
@@ -205,7 +206,7 @@ package final class NativeButtonIOS: UIButton {
         }
         private func draws(as other: Written, ignoringTitle: Bool) -> Bool {
             guard raster == other.raster && accent == other.accent && tint == other.tint && destructive == other.destructive
-                && enabled == other.enabled && traits == other.traits && padding == other.padding else { return false }
+                && disabled == other.disabled && traits == other.traits && padding == other.padding else { return false }
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
             face.spokenTitle = nil; theirs.spokenTitle = nil
@@ -491,7 +492,7 @@ extension ControlHost {
         let accent = destructive ? UIColor.systemRed : Self.platformAccent(owner, accent)
         let written = NativeButtonIOS.Written(
             face: face, active: NativeButtonState(owner), raster: owner.raster?.id ?? 0, accent: accent, tint: owner.carriedTint,
-            destructive: destructive, enabled: !owner.disabled,
+            destructive: destructive, disabled: owner.props["disabled"],
             label: owner.authoredLabel ?? face.accessibleTitle, testId: owner.props["testId"],
             // A checked radio is selected, as Safari's VoiceOver reads one (`setAccessibilityChecked`).
             // `aria-current` (not `false`) too: UIKit has no current (theme2 2026-10-22 06:40).
@@ -507,7 +508,9 @@ extension ControlHost {
         }
         let previous = button.written
         let redraw = previous.map { !$0.draws(as: written) } ?? true
+        let disables = previous?.disabled != written.disabled
         button.written = written
+        if disables { button.isEnabled = !owner.disabled }
         if redraw {
             if let previous, previous.drawsExceptTitle(as: written),
                previous.face.title?.isEmpty == false, written.face.title?.isEmpty == false,
@@ -521,7 +524,6 @@ extension ControlHost {
                 if face.rows.title["line_clamp"] != nil { ButtonConfigurationIOS.titleLayout(face.rows.title, on: button) }
             } else {
                 let (_, drawn, glass) = Self.configuration(face)
-                button.isEnabled = written.enabled
                 ButtonConfigurationIOS.apply(face, to: button, traits: button.traitCollection, accent: accent, destructive: destructive,
                                              padding: written.padding, raster: ButtonRasterIOS.image(face, lease: owner.raster))
                 button.drawn = drawn

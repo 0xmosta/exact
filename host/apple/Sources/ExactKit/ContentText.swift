@@ -25,6 +25,9 @@ extension NodeView {
     /// Its words as they are spoken: `drawnContent` without the runs `aria-hidden` takes out.
     package var spokenContent: String { contentText(.spoken) }
 
+    /// Every word of this subtree, including text hidden by `visibility` or `aria-hidden`.
+    package var unshownContent: String { contentText(.unshown) }
+
     /// Its name where a native control draws it as a title: `accessibleName` with `aria-hidden`
     /// runs kept. An authored label is the name as it is spoken.
     package var drawnName: String { drawnName(staying: false) }
@@ -68,7 +71,7 @@ extension NodeView {
         // nothing (habits F16: a tab's icon glyph). One the host hides still
         // names: a native control draws its words (a grouped list's sections,
         // a segmented control's tabs).
-        let children = staying ? stayingChildNodes : childNodes
+        let children = contentChildNodes(staying: staying)
         return children.compactMap { child in
             guard (reading == .unshown || !child.leftOut), !excluding.contains(child.id) else { return nil }
             let words: String
@@ -79,6 +82,29 @@ extension NodeView {
             }
             return words.isEmpty ? nil : words
         }.joined(separator: " ")
+    }
+
+    /// Children whose text belongs to this box, including grouped rows carried into
+    /// collection cells and arrangement panes held in UIKit pane controllers.
+    private func contentChildNodes(staying: Bool) -> [NodeView] {
+        #if os(iOS) || os(tvOS)
+        if let presenter {
+            #if os(iOS)
+            if #available(iOS 27.1, *), let panes = presenter.arrangements.authoredPanes(in: self) {
+                return Self.committed(panes, reader: self)
+            }
+            #endif
+            let carried = presenter.groupedLists?.carried(from: container) ?? []
+            if !carried.isEmpty {
+                let present = staying ? stayingChildNodes : childNodes
+                let ids = presenter.chrome.childIDs(of: id)
+                if ids.isEmpty { return Self.committed(present + carried, reader: self) }
+                let available = Dictionary((present + carried).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                return Self.committed(ids.compactMap { available[$0] }, reader: self)
+            }
+        }
+        #endif
+        return staying ? stayingChildNodes : childNodes
     }
 
     /// Not rendered (`display: none`) or left out of the accessibility tree (`aria-hidden`).

@@ -411,5 +411,17 @@ final class SwipeActionsIOSTests: XCTestCase {
 
         p.flightHost.land(4)
     }
+
+    /// `scrollElementIntoView` wakes a `scrollDormant` swipe row's scroll view so a control sitting past the
+    /// row's trailing edge is scrolled into view instead of staying clipped.
+    func testScrollIntoViewWakesDormantSwipeRowToRevealTrailingControl() throws {
+        let p = fixture()
+        let owner = try XCTUnwrap(p.views[1])
+        XCTAssertNil(owner.scroll, "the swipe row starts without a scroll view")
+        XCTAssertTrue(owner.scrollDormant)
+        p.scrollElementIntoView(["delete", "nearest", "nearest", "instant"])
+        let scroll = try XCTUnwrap(owner.scroll, "reveal wakes the dormant scroll view")
+        XCTAssertEqual(scroll.contentOffset.x, 90, accuracy: 0.5, "the trailing delete button scrolls into view")
+    }
 }
 #endif

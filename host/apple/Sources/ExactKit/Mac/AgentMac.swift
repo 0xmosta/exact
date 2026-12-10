@@ -528,7 +528,8 @@ extension Agent {
             if presenter.toolbar.suppresses(v) { return ["error": "native toolbar geometry is system-owned; use tap host activation"] }
             let b = box(v)
             let p = CGPoint(x: req["x"] as? Double ?? b.midX, y: req["y"] as? Double ?? b.midY)
-            let hit = win.contentView?.hitTest(toWindow(p))
+            let windowPoint = toWindow(p)
+            let hit = win.contentView?.superview?.hitTest(windowPoint) ?? win.contentView?.hitTest(windowPoint)
             let button = sequence(first: hit, next: { $0?.superview }).compactMap { $0 as? NativeButtonMac }.first
             // AppKit's own tracking of a native button reads queued events, which are made in the window (`windowEvent`).
             guard button == nil || Agent.privateEvents else { return Agent.developmentOnly("tap down on a native button") }
@@ -544,8 +545,11 @@ extension Agent {
             #if EXACT_INSPECT
             // A native button tracks its own contact, and AppKit leaves it out of the region.
             presenter.titleBarRegions.flushForInspection(in: win)
-            contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: toWindow(p))
+            contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: windowPoint)
             #endif
+            PartLanding.view = hit
+            PartLanding.point = windowPoint
+            PartLanding.delivered = true
             send(.leftMouseDown, p)
             return ["contact": Int(v.id), "phase": "down", "at": at(p), "delivery": "platform"]
         case "move":
