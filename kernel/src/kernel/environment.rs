@@ -7,6 +7,19 @@ impl Kernel {
         self.epoch
     }
 
+    /// Bumps on any commit that can change `handoff::pair_routes` (creating,
+    /// destroying, reparenting, reordering, re-displaying, or changing a
+    /// `sharedElement` prop) and on [`Kernel::reset`].
+    pub fn shared_element_epoch(&self) -> u64 {
+        self.shared_element_epoch
+    }
+
+    /// Monotonic count of commits that changed the displayed `value` of `key`
+    /// (`bound_field_value` for text inputs, raw `PropId::Value` otherwise).
+    pub fn value_revision(&self, key: NodeKey) -> u64 {
+        self.value_revisions.get(&key).copied().unwrap_or(0)
+    }
+
     /// What moves whenever a trial measure (`Kernel::measure_block`) could
     /// answer differently: the incarnation, the epoch (a commit that changed
     /// something) and the layout publications. A host that keeps measures
@@ -25,6 +38,7 @@ impl Kernel {
     /// Continue a session's commit sequence in a replacement kernel (LLP 1029.000.002 D10).
     pub fn continue_epoch(&mut self, previous: u64) {
         self.epoch = self.epoch.max(previous);
+        self.shared_element_epoch = self.shared_element_epoch.max(previous);
     }
 
     /// Restore the host's previous scale report after a refused update, including

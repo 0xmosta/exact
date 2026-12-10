@@ -809,7 +809,7 @@ impl<D: DataSource> Presenter<D> {
         let bound = self.bound_text(id);
         self.mark_field(id, &next, selection, true);
         self.ime_commanded(id, &next, selection);
-        self.host.values.watch(id, Some(bound.clone()));
+        self.host.watch_value(id);
         self.chosen.insert(id, (next.clone(), bound.clone()));
         self.sync_field_drafts();
         if self
@@ -1024,7 +1024,7 @@ impl<D: DataSource> Presenter<D> {
         self.mark_field(id, &next, after, false);
         self.ime_edited(id, &next);
         self.hosted_heard(id, &next);
-        self.host.values.watch(id, Some(bound.clone()));
+        self.host.watch_value(id);
         // The input handler sees the edited field. An unchanged binding
         // must not reset its selection while that handler commits.
         self.chosen.insert(id, (next.clone(), bound.clone()));

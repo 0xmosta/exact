@@ -5343,7 +5343,8 @@ Every build refuses these, naming the key and never its value:
   (`--release`, or `EXACT_UPDATE_TRUST=production`) or a distributed build
   (`--distribution`, or an archive that is not `--development`). On the web,
   it is a site to host (`--out`).
-  A development build without the key warns and builds.
+  Any other build without the key warns and builds; an Android `--release` build
+  still refuses it even under development trust.
 
 An `app.json` entry for a package that is not installed is a warning.
 

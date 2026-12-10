@@ -706,14 +706,14 @@ impl Feed {
     /// Draw-time resources and quads are read separately.
     pub(crate) fn idle_picture(&self, w: &World) -> IdlePicture {
         use exact_game::{
-            AmbientOcclusion, Emitter, Environment, EnvironmentMap, LightShadows, MouseLook,
-            ParticleLook, Placed, PointerPan, Shadows, SocketFollow, Sprite, Water,
+            AmbientOcclusion, Environment, EnvironmentMap, LightShadows, MouseLook, ParticleLook,
+            Placed, PointerPan, Shadows, SocketFollow, Sprite, Water,
         };
         IdlePicture {
             mesh: self.versions,
             lights: self.scene.versions,
             components: [
-                w.revision::<Emitter>(),
+                w.emitter_picture_revision(),
                 w.revision::<LightShadows>(),
                 w.revision::<MouseLook>(),
                 w.revision::<ParticleLook>(),

@@ -1003,6 +1003,11 @@ impl<D: DataSource> Presenter<D> {
         for id in &replaced {
             self.chosen.remove(id);
         }
+        for (id, bound) in self.host.values.take_moved() {
+            if let Some((_, at)) = self.chosen.get_mut(&id) {
+                *at = bound;
+            }
+        }
         if !replaced.is_empty() {
             self.sync_field_drafts();
         }
@@ -1045,7 +1050,7 @@ impl<D: DataSource> Presenter<D> {
         if kept.is_some_and(|((typed, bound), node)| {
             *typed == exact_kernel::control::field_value(node.props, bound)
         }) {
-            self.host.values.watch(id, None);
+            self.host.unwatch_value(id);
             self.chosen.remove(&id);
         }
         self.sync_field_drafts();

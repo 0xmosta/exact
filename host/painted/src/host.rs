@@ -210,6 +210,7 @@ pub struct Host<D: DataSource> {
     canvas2d: crate::canvas2d::Canvases,
     /// Views commits renewed (LLP 1078) the presenter has yet to reset.
     renewed: Vec<ViewId>,
+    pops_renewed: u64,
     /// The commit each media session claimant mounted in (LLP 1098 D9).
     media_mounts: crate::media_session::Mounts,
     /// The `value`s the presenter keeps typed text against (LLP 1069.001 D4).
@@ -473,6 +474,7 @@ impl<D: DataSource> Host<D> {
             restated_motion: false,
             canvas2d: Default::default(),
             renewed: Vec::new(),
+            pops_renewed: 0,
             media_mounts: Default::default(),
             values: Default::default(),
             hatched,
@@ -1265,16 +1267,12 @@ impl<D: DataSource> Host<D> {
                 || !r.destroyed.is_empty()
                 || !r.touched.is_empty();
             self.note_receipt(r, t.at_ms.min(self.now_ms));
-            for node in r
-                .touched
-                .iter()
-                .filter_map(|k| self.runner.kernel().node_by_key(*k))
-            {
-                self.values
-                    .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
-            }
+            self.values.sync_touched(self.runner.kernel(), r);
             // A renewed node is a new mount (LLP 1078): nothing presented
             // or pressed carries over; the presenter resets the rest.
+            if !r.renewed.is_empty() {
+                self.pops_renewed += 1;
+            }
             for key in &r.renewed {
                 self.cancel_press(*key);
                 if let Some(id) = self.keys.get(key).copied() {
@@ -1282,7 +1280,7 @@ impl<D: DataSource> Host<D> {
                     self.transformed_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
-                    self.values.committed(id, |_| false);
+                    self.values.replace(id);
                 }
             }
             self.media_mounts.commit(self.runner.kernel(), r);

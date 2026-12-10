@@ -931,8 +931,8 @@ impl<D: DataSource> Presenter<D> {
                     _ => None,
                 };
                 let flies = self.host.flights.enabled
-                    && matches!(target, Some(Target::Page { outgoing, .. })
-                    if self.stage.pops.1 == Some(outgoing)
+                    && matches!(target, Some(Target::Page { outgoing, incoming, .. })
+                    if self.stage.pops.1 == Some((outgoing, incoming))
                         && (self.stage.pops.2.iter()).any(|(from, _)| {
                             (self.host.flights.recorded)
                                 .contains(&exact_kernel::motion::motion_node(*from))
@@ -973,7 +973,7 @@ impl<D: DataSource> Presenter<D> {
             .filter(|p| p.release.is_none())
             .and_then(Preview::pair);
         match seeks {
-            Some((outgoing, _)) if self.stage.pops.1 == Some(outgoing) => {
+            Some((outgoing, incoming)) if self.stage.pops.1 == Some((outgoing, incoming)) => {
                 let pairs = self.stage.pops.2.clone();
                 let progress = match self.stage.preview.and_then(|p| p.container) {
                     Some(_) => zoom::emphasized(progress),

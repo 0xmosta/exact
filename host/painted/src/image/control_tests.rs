@@ -1303,5 +1303,57 @@ fn a_canvas_read_that_leaves_before_its_header_cancels_the_ask() {
         "{stats:?}"
     );
 }
+
+#[test]
+fn switching_pixelated_2800_image_to_auto_at_4x_drops_oversized_bitmap() {
+    use exact_kernel::{ImageRendering, ObjectFit, StyleId, StyleProps};
+    let png = encoded(2800, 2800, [40, 80, 120, 255]);
+    let mut images = Images::with_assets(Assets::selected(
+        PathBuf::new(),
+        Arc::new(move |_| Ok(Some(png.clone()))),
+    ));
+    images.backend.session.set_budget(32 * 1024 * 1024);
+    let mut k = kernel(1);
+    boxed(&mut k, 1, 700., 700., ObjectFit::Fill);
+    let set_rendering = |k: &mut Kernel, mode: ImageRendering| {
+        let mut style = StyleProps::default().with_rows(|rows| {
+            rows.image_rendering = mode;
+        });
+        style.mask.set(StyleId::ImageRendering);
+        k.apply(
+            0,
+            k.epoch() + 1,
+            &[Op::SetStyle {
+                id: 1,
+                patch: Box::new(style),
+            }],
+        )
+        .unwrap();
+    };
+    set_rendering(&mut k, ImageRendering::Pixelated);
+    images.sync_visible(&k, &k.roots(), 4., |_| true);
+    images.wait(SETTLED);
+    assert_eq!(
+        (images.bitmaps[&1].width(), images.bitmaps[&1].height()),
+        (2800, 2800),
+        "pixelated decodes at natural size"
+    );
+
+    // Switching back to auto at 4x (700pt * 4 = 2800px desired, capped at 2048) must
+    // decode 2048x2048 instead of adopting the held 2800x2800 bitmap via covering.
+    set_rendering(&mut k, ImageRendering::Auto);
+    images.sync_visible(&k, &k.roots(), 4., |_| true);
+    images.wait(SETTLED);
+    assert_eq!(
+        (images.bitmaps[&1].width(), images.bitmaps[&1].height()),
+        (2048, 2048),
+        "auto must not stay on a shared bitmap above the 2048 decode cap"
+    );
+    assert!(
+        images.backend.session.stats().pinned_bytes <= 2048 * 2048 * 4,
+        "pinned bytes should drop to the 2048x2048 decode: {:?}",
+        images.backend.session.stats()
+    );
+}
 #[path = "budget_wait_tests.rs"]
 mod budget_waits;

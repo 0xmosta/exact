@@ -563,7 +563,7 @@ impl<D: DataSource> Presenter<D> {
                 self.mark_field(id, &value, caret, false);
                 self.forget_replaced_choices();
                 let bound = self.bound_text(id);
-                self.host.values.watch(id, Some(bound.clone()));
+                self.host.watch_value(id);
                 self.chosen.insert(id, (value.clone(), bound));
                 let heard = (self.host.runner().handlers_of(id)).contains(&EventKind::Input);
                 let error = match heard {

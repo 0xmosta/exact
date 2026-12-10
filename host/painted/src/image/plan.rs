@@ -11,9 +11,9 @@ pub(super) static PARTS: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("EXACT_PICTURE_PARTS").map_or(true, |v| v != "0"));
 
 /// A whole decode already held or decoding that covers `pixels` within the
-/// ordinary sharing band (`<= 2.5×` area). Optional decodes are excluded in
-/// `RasterSession::covering`, keeping ordinary subsampled decodes (such as
-/// Android's power-of-two snaps above `MAX_ORDINARY_SIDE`) reusable.
+/// ordinary sharing band (`<= 2.5×` area) without exceeding the view's side cap
+/// (`MAX_ORDINARY_SIDE`, or `pixels`' own long side when an intentional
+/// `pixelated`/snapped decode already asked above it).
 pub(super) fn covering(
     session: &RasterSession,
     source: u64,
@@ -22,7 +22,10 @@ pub(super) fn covering(
     pixels: PixelSize,
 ) -> Option<PixelSize> {
     let wanted = u64::from(pixels.width) * u64::from(pixels.height);
-    session.covering(source, generation, variant, pixels, wanted * 5 / 2)
+    let max_side = pixels.width.max(pixels.height).max(MAX_ORDINARY_SIDE);
+    session
+        .covering(source, generation, variant, pixels, wanted * 5 / 2)
+        .filter(|p| p.width.max(p.height) <= max_side)
 }
 
 /// Adopt an already-held or in-flight whole decode covering `decode.pixels`

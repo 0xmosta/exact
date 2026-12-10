@@ -309,8 +309,14 @@ pub(super) struct State {
     /// The routes given a block of the stage's.
     blocks: Vec<ViewId>,
     zooms: Vec<zoom::Source>,
-    /// The pairs a pop of the top route flies, with the epoch and top route of `remember_pops`.
-    pops: (u64, Option<NodeKey>, Vec<(NodeKey, NodeKey)>),
+    /// The pairs a pop of the top route flies, with the pair-invalidating stamp and route pair of `remember_pops`.
+    pops: (
+        (u64, u64),
+        Option<(NodeKey, NodeKey)>,
+        Vec<(NodeKey, NodeKey)>,
+    ),
+    #[cfg(test)]
+    pub(super) pops_rebuilds: usize,
     /// The kernel's layout pass after the stage's own last layout, and the last pass of a layout something else
     /// caused, which a fit reads as a change of its content (`fit_inputs`).
     passes: (u64, u64),
@@ -448,9 +454,22 @@ impl<D: DataSource> Presenter<D> {
             if let Some(route) = self.host.kernel().node_by_key(sheet.modal).map(|n| n.id) {
                 let _ = (self.host.runner_mut().kernel_mut()).set_fit_unsettled(route, false);
             }
-            // The exit its dismissal took where that route's drawing is kept, else its exit now
-            let dismissed = (sheet.dismissed.take()).filter(|exit| self.brush.kept(exit.shown));
-            let mut exit = dismissed.unwrap_or_else(|| self.sheet_exit(&sheet, now));
+            // Keep the dismissal's position and scrim; if its top route was never painted,
+            // change only the route and bar it shows to the kept route it fell back to.
+            let mut exit = match sheet.dismissed.take() {
+                Some(mut exit) => {
+                    if !self.brush.kept(exit.shown) {
+                        exit.shown = sheet.shown;
+                        exit.bar = sheet
+                            .bar
+                            .as_ref()
+                            .filter(|(route, _)| *route == sheet.shown)
+                            .map(|(_, tape)| tape.clone());
+                    }
+                    exit
+                }
+                None => self.sheet_exit(&sheet, now),
+            };
             exit.top.start = now;
             if !still && !sheet.covered && self.brush.kept(exit.shown) {
                 self.stage.closing.push(exit);
@@ -564,6 +583,16 @@ impl<D: DataSource> Presenter<D> {
                     sheet.handle = handle;
                     sheet.full_size = full_size;
                     sheet.shown = keys[last];
+                    if let Some(exit) = sheet.dismissed.as_mut() {
+                        if !self.brush.kept(exit.shown) && self.brush.kept(sheet.shown) {
+                            exit.shown = sheet.shown;
+                            exit.bar = sheet
+                                .bar
+                                .as_ref()
+                                .filter(|(route, _)| *route == sheet.shown)
+                                .map(|(_, tape)| tape.clone());
+                        }
+                    }
                     sheet.covered = covered;
                     sheet.measured = measured;
                     sheet.basis = basis;

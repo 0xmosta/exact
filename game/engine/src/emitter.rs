@@ -475,6 +475,8 @@ pub fn step(w: &World) {
         .borrow_mut()
         .retain(|entity, _| w.has::<Emitter>(*entity));
     let hz = w.hz() as f64;
+    let rev_before = w.revision::<Emitter>();
+    let mut visual_change = false;
     let mut alive = 0u32;
     let emitters = w.components::<Emitter>();
     for entity in emitters.entities() {
@@ -493,6 +495,7 @@ pub fn step(w: &World) {
             }
             continue;
         }
+        visual_change |= !e.state.births.is_empty();
         drop(e);
         let mut row = w.require_mut::<Emitter>(entity);
         let e = &mut *row;
@@ -539,6 +542,7 @@ pub fn step(w: &World) {
         state.burst = 0;
         let count = wanted.min(left);
         if count > 0 {
+            visual_change = true;
             state.births.push(Birth {
                 tick: state.age,
                 count,
@@ -565,6 +569,11 @@ pub fn step(w: &World) {
         state.alive += count;
         state.dropped = state.dropped.saturating_add(u64::from(wanted - count));
         left -= count;
+    }
+    if !visual_change {
+        let delta = w.revision::<Emitter>().wrapping_sub(rev_before);
+        w.emitter_idle_steps
+            .set(w.emitter_idle_steps.get().wrapping_add(delta));
     }
 }
 
@@ -675,5 +684,36 @@ mod tests {
         let rev = w.revision::<Emitter>();
         step(&w);
         assert_eq!(w.revision::<Emitter>(), rev);
+    }
+    #[test]
+    fn empty_running_emitter_keeps_picture_revision_between_births() {
+        let mut w = World::new(60, 0);
+        let id = w.spawn(Emitter::sparks().rate(0.1).lifetime(0.5));
+        let pic_before = w.emitter_picture_revision();
+        for _ in 0..60 {
+            step(&w);
+        }
+        let e = w.get::<Emitter>(id).unwrap();
+        assert_eq!(e.state.age, 60);
+        assert!(
+            (e.state.fraction - f64::from(0.1_f32)).abs() < 1e-12,
+            "fraction={}",
+            e.state.fraction
+        );
+        assert_eq!(e.state.alive, 0);
+        assert!(e.state.births.is_empty());
+        assert_eq!(
+            w.emitter_picture_revision(),
+            pic_before,
+            "empty emitter between births must not dirty the picture revision"
+        );
+        drop(e);
+        // Advancing until the first birth (tick 600 at 0.1 particles/s, 60 Hz) dirties it.
+        for _ in 0..540 {
+            step(&w);
+        }
+        let e = w.get::<Emitter>(id).unwrap();
+        assert_eq!(e.state.alive, 1);
+        assert_ne!(w.emitter_picture_revision(), pic_before);
     }
 }

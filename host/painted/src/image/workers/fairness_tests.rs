@@ -482,3 +482,16 @@ fn published_capture_and_cold_app_decode_evict_on_inplace_rewrite_and_rest() {
     drop(publisher);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn published_capture_filter_enforces_ordinary_2048_side_cap() {
+    let px = |width, height| exact_raster::PixelSize { width, height };
+    // A 2800^2 published capture is within 2.5x of 2048^2 by area, yet must not serve
+    // a 2048-capped ordinary view (canvas and explicit >2048 demands still adopt it).
+    assert!(!published_fits(px(2800, 2800), px(2048, 2048), false));
+    assert!(!published_fits(px(2800, 2800), px(1800, 1800), false));
+    assert!(published_fits(px(2800, 2800), px(2048, 2048), true));
+    assert!(published_fits(px(2800, 2800), px(2800, 2800), false));
+    assert!(published_fits(px(2048, 2048), px(1500, 1500), false));
+    assert!(!published_fits(px(2048, 2048), px(1024, 1024), false));
+}
