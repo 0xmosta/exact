@@ -1071,6 +1071,19 @@ extension SearchLevelsIOSTests {
         XCTAssertNotNil(KeyboardSampleIOS.existing(in: window),
                         "keyboard-only fit with active search and exposed primary must install KeyboardSampleIOS")
     }
+    /// Detail-placed search results' grouped layout is made with the insets reference their list's card shadows use, so
+    /// the shadows' first cast, after the list's first layout in the detail column, does not lay it out again.
+    func testDetailPlacedSearchResultsLayoutIsNotInvalidatedByItsFirstCardShadows() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        let layout = try XCTUnwrap((try fixture.node("results-list").scrollView as? UICollectionView)?.collectionViewLayout as? GroupedLayout)
+        let before = layout.testWholeInvalidations
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(try XCTUnwrap(fixture.search.results).visible, fixture.searchFacts)
+        // A layout made with UIKit's default reference (`.safeArea`) is switched to `.automatic` by the first
+        // `castCardShadows()`, a fourth whole invalidation
+        XCTAssertLessThanOrEqual(layout.testWholeInvalidations - before, 3, "the query invalidates the results' layout whole at most three times")
+    }
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.
