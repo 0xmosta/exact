@@ -92,7 +92,9 @@ try {
     document.documentElement.dataset.sidebar = "hidden";
 } catch {}
 </script>`;
-const SCROLLBAR = `<style>${readFileSync(join(SITE, 'scrollbar.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()}</style>`;
+const scrollbarCss = readFileSync(join(SITE, 'scrollbar.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim();
+if (/<\/style/i.test(scrollbarCss)) throw new Error('scrollbar.css contains "</style", which would end the <style> that every page carries it in and show the rest of the CSS as page text: in a CSS string, write the "<" as "\\3c ".');
+const SCROLLBAR = `<style>${scrollbarCss}</style>`;
 const PREPAINT = `${BASE}${preferences}${SCROLLBAR}<style>html{scroll-padding-top:max(17px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{left:calc(-266px - var(--exact-safe-area-inset-left))!important;opacity:0!important;pointer-events:none!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{translate:0px 0!important;opacity:1!important;pointer-events:auto!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-frame]{left:calc(56px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,100vw))!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-layout]{padding-left:calc(clamp(20px,3vw,32px) + var(--exact-safe-area-inset-left) + 56px - clamp(0px,(${WIDE}px - 100vw)*1000,56px))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
