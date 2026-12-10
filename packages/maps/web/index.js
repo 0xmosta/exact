@@ -444,6 +444,9 @@ class ExactMap {
       this.baseZ = rankMarkerZOrder(this.markers);
     }
     if (selectedChanged) this.selected = props.selected ?? '';
+    else if (markersChanged && !(props.selected ?? '') && this.selected && !this.markers.some(m => m.id === this.selected)) {
+      this.selected = '';
+    }
     if (markersChanged) this.syncUrlState();
     else if (selectedChanged) this.syncImageLoads();
     this.last = { ...props };

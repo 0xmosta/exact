@@ -699,7 +699,10 @@ fn apple_map_style_props_follow_the_interface_enum_declaration() {
         let src = format!("component App\n{st}  view\n    column\n      exact-map testId=\"board\" latitude=37.8 longitude=-122.4 {name}={val}\n");
         let err = maps_app("maps-bad", &src, false).compile().unwrap_err();
         let ok = |e: &contract::CompileError| {
-            e.id == "contract-view-prop" && e.message.contains(name) && e.message.contains(want)
+            e.id == "contract-view-prop"
+                && e.message.contains(name)
+                && e.message.contains(want)
+                && e.span.end_col - e.span.col == name.len() as u32
         };
         assert!(err.iter().any(ok), "{err:?}");
     }
@@ -757,7 +760,10 @@ fn android_map_style_props_follow_the_interface_declaration() {
             .compile()
             .unwrap_err();
         let ok = |e: &contract::CompileError| {
-            e.id == "contract-view-prop" && e.message.contains(name) && e.message.contains(want)
+            e.id == "contract-view-prop"
+                && e.message.contains(name)
+                && e.message.contains(want)
+                && e.span.end_col - e.span.col == name.len() as u32
         };
         assert!(err.iter().any(ok), "{name}={val}: {err:?}");
     }

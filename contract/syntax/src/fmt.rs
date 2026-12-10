@@ -237,6 +237,36 @@ impl<'a> Layout<'a> {
             .map(|at| line[at])
     }
 
+    /// Index of the ordinary token starting at `(span.line, span.col)`,
+    /// whether `span` covers one token or a multi-token name (`apple.mapType`).
+    fn start_position(&self, span: Span) -> Option<usize> {
+        let line = self.by_line.get(span.line.checked_sub(1)? as usize)?;
+        line.binary_search_by_key(&span.col, |&i| self.tokens[i].span.col)
+            .ok()
+            .map(|at| line[at])
+    }
+
+    /// Index of the last token covered by `span` on its line.
+    fn end_position(&self, span: Span) -> Option<usize> {
+        let mut at = self.start_position(span)?;
+        while self.tokens[at].span.end_col < span.end_col
+            && at + 1 < self.tokens.len()
+            && self.tokens[at + 1].span.line == span.line
+        {
+            at += 1;
+        }
+        Some(at)
+    }
+
+    /// Record the token immediately before `=` for attribute `span` (for a
+    /// dotted platform attribute `apple.mapType=`, that is `mapType`).
+    fn mark_attr(&mut self, span: Span) {
+        let target = self
+            .end_position(span)
+            .map_or(span, |i| self.tokens[i].span);
+        self.attributes.insert(target);
+    }
+
     fn file(&mut self, file: &File) {
         // A named argument's `=` stays against its name, as an attribute's
         // does: `Fields(base, title=value)`, `empty(field=value)`. Only a
@@ -517,7 +547,9 @@ impl<'a> Layout<'a> {
                             .iter()
                             .cloned()
                             .partition(|a| is_block(a) || block.is_some_and(|b| a.span.line >= b));
-                        self.attributes.extend(parts.iter().map(|a| a.span));
+                        for a in &parts {
+                            self.mark_attr(a.span);
+                        }
                         self.header(*span, &head, false, last_positional);
                     }
                     self.nodes(children);
@@ -557,7 +589,9 @@ impl<'a> Layout<'a> {
         component: bool,
         last_positional: Option<Span>,
     ) {
-        self.attributes.extend(attrs.iter().map(|a| a.span));
+        for a in attrs {
+            self.mark_attr(a.span);
+        }
         let Some(last) = attrs.last() else { return };
         let start = self.position(span).unwrap();
         let mut end = start;
@@ -598,13 +632,16 @@ impl<'a> Layout<'a> {
                 // one that does not begin `name=` is a child (habits F5).
                 // It stays on the line of the attribute before it.
                 if !component
-                    && self.position(a.span).is_some_and(|i| {
+                    && self.end_position(a.span).is_some_and(|i| {
                         self.tokens.get(i + 1).map(|t| &t.kind) != Some(&TokenKind::Punct("="))
                     })
                 {
                     continue;
                 }
-                self.breaks.insert(a.span, indent + 1);
+                let break_span = self
+                    .start_position(a.span)
+                    .map_or(a.span, |i| self.tokens[i].span);
+                self.breaks.insert(break_span, indent + 1);
                 if !component {
                     // Moving an attribute off the element's head creates a
                     // structural continuation level. Its existing multiline
@@ -613,7 +650,7 @@ impl<'a> Layout<'a> {
                     let delta = (indent + 1).saturating_sub(self.levels[line]);
                     let until = attrs
                         .get(at + 1)
-                        .map_or(end, |next| self.position(next.span).unwrap());
+                        .map_or(end, |next| self.start_position(next.span).unwrap());
                     let last_line = self.tokens[..until]
                         .iter()
                         .rev()
