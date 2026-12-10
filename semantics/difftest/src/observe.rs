@@ -549,6 +549,9 @@ impl Driver {
                     "ok"
                 };
                 ran.push(format!("ran source {source} {outcome}"));
+                if let Err(e) = &result {
+                    ran.push(format!("# {e:?}"));
+                }
             }
         }
         let label = event.label();

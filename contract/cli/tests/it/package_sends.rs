@@ -288,4 +288,80 @@ fn a_package_components_request_matches_the_kind_its_module_declares() {
         let e = app.compile(uses, declarations, body).unwrap_err();
         assert_eq!(e.id, id, "{e}");
     }
+    // Renamed imports (`use X as Y`) write the file's written name in the example call.
+    let renamed = "use commentsLoad as fetchComments, commentsPost as publish, commentsSeen as markSeen, Thread from \"@scratch/comments\"";
+    for (declarations, body, id, expected_call) in [
+        (
+            "",
+            "publish(post=post)",
+            "contract-module-kind",
+            "`send m = publish(…)`",
+        ),
+        (
+            "resource thread = publish(post=post) as shape Thread",
+            "busy = true",
+            "contract-module-kind",
+            "`send m = publish(…)`",
+        ),
+        (
+            POSTED,
+            "send posted = fetchComments(post=post)",
+            "contract-module-kind",
+            "`resource r = fetchComments(…) as shape …`",
+        ),
+        (
+            "",
+            "fetchComments(post=post)",
+            "contract-module-kind",
+            "`resource r = fetchComments(…) as shape …`",
+        ),
+        (
+            POSTED,
+            "send posted = markSeen(post=post)",
+            "contract-module-answers",
+            "`markSeen(…)`",
+        ),
+    ] {
+        let e = app.compile(renamed, declarations, body).unwrap_err();
+        assert_eq!(e.id, id, "{e}");
+        assert!(
+            e.message.contains(expected_call),
+            "expected {expected_call} in: {e}"
+        );
+    }
+}
+
+#[test]
+fn repeated_package_component_reports_declared_name_not_generated_name() {
+    let app = App::new("repeated-pkg-owner");
+    app.write(
+        "app/node_modules/@scratch/comments/ui.contract",
+        "use commentsLoad, Thread from \"@scratch/comments\"\ncomponent Comments\n  props\n    post: string\n  resource thread = commentsLoad(post=post) as shape Thread\n  view\n    text `${thread.count}`\n",
+    );
+    app.write(
+        "app/app.contract",
+        r#"use Comments as PackageComments from "@scratch/comments/ui"
+component App
+  state posts = ["p1", "p2"]
+  view
+    column
+      for p in posts key=p
+        PackageComments(post=p)
+component Comments
+  view
+    text "Local comments"
+"#,
+    );
+    let e = contract::compile_path(&app.0.join("app/app.contract")).unwrap_err();
+    assert_eq!(e.id, "type-child-resource", "{e}");
+    assert!(
+        e.message.contains("`Comments` declares `resource thread`"),
+        "{e}"
+    );
+    assert!(
+        e.message
+            .contains("resource commentsThread = commentsLoad(x) for x in"),
+        "{e}"
+    );
+    assert!(!e.message.contains("__"), "{e}");
 }

@@ -452,6 +452,7 @@ fn assign_error(
     span: Span,
     shapes: &Shapes,
 ) -> Result<(), TypeError> {
+    let target = contract_syntax::inline::calls::shown(target);
     err(
         "type-assign",
         format!(

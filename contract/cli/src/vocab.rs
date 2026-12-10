@@ -45,10 +45,11 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             "--json" => json = true,
             "--all" => all = true,
-            // Vendor-prefixed names and host custom properties also begin with hyphens.
+            // Vendor-prefixed names, host custom properties, and `--`-prefixed concepts also begin with hyphens.
             _ if !arg.starts_with('-')
                 || (arg.len() > 2 && !arg.starts_with("--"))
-                || arg.starts_with(HOST_PREFIX) =>
+                || arg.starts_with(HOST_PREFIX)
+                || concepts::concept(arg).is_some() =>
             {
                 names.push(arg.as_str())
             }

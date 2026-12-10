@@ -1296,3 +1296,56 @@ test \"revisit\"
         "prefer platform keeps exactPage().platform under Platform::Web: {web_last:?}"
     );
 }
+
+#[test]
+fn poisoned_answer_source_records_reason_after_ran_source_line() {
+    let source = r#"shape Window
+  open: bool
+  rowEstimate: number
+component App
+  resource win = readWindow() as shape Window else empty(open=false, rowEstimate=40)
+  view
+    column testId="root"
+      if win.open
+        list virtualized=true estimated-item-height=win.rowEstimate height=200 testId="rows"
+          for x in [1, 2] key=x
+            text `${x}`
+
+test "bad-estimate"
+  answer source readWindow with { "open": false, "rowEstimate": 40 }
+  expect tree has "root"
+  answer source readWindow with { "open": true, "rowEstimate": 0 }
+"#;
+    let s = script::scripted("bad-estimate", source, None)
+        .unwrap()
+        .remove(0);
+    let plan = compile(&s.case).unwrap();
+    let (lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &s.case),
+        &s.case.events,
+    );
+    let at = lines
+        .iter()
+        .position(|l| l == "ran source readWindow poisoned")
+        .unwrap_or_else(|| panic!("expected ran source line: {lines:?}"));
+    let reason = lines
+        .get(at + 1)
+        .and_then(|l| l.strip_prefix("# "))
+        .unwrap_or_else(|| panic!("expected reason line after ran source: {lines:?}"));
+    assert!(
+        reason.contains("estimated item height must be positive and finite"),
+        "{lines:?}"
+    );
+    let mut census = crate::census::Census::default();
+    let findings = census.observe(&lines);
+    assert_eq!(
+        census.classes.get("unclassified").copied().unwrap_or(0),
+        0,
+        "{:?}",
+        census.classes
+    );
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, "ran source readWindow poisoned");
+    assert_eq!(findings[0].reason, reason);
+}

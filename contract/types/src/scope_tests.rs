@@ -972,3 +972,94 @@ component App
         .expect("owned child state initializer must recheck after handler-typed write");
     assert_eq!(err.id, "type-argument", "{err:?}");
 }
+
+#[test]
+fn lifted_state_and_mutation_diagnostics_use_authored_names() {
+    // State `type-assign` inside a lifted action passed as an action prop to a child.
+    let assign_src = r#"component App
+  state s = "hello"
+  view
+    A(mode=s)
+component A
+  props
+    mode: string
+  state picked: enum<"idle", "busy"> = "idle"
+  action pick(x)
+    picked = x
+  view
+    column
+      button "Own" press=pick("idle")
+      B(run=pick, mode=mode)
+component B
+  props
+    run: action
+    mode: string
+  view
+    button "Run" press=run(mode)
+"#;
+    let file = contract_syntax::parse(assign_src).unwrap();
+    let err = crate::check(&file, |_| false).err().unwrap();
+    assert_eq!(err.id, "type-assign", "{err:?}");
+    assert!(err.message.contains("`picked`"), "{err:?}");
+    assert!(!err.message.contains("picked#"), "{err:?}");
+
+    // Mutation `type-assign` inside a lifted action.
+    let mutation_src = r#"component App
+  state bad = "wrong"
+  view
+    Child(value=bad)
+component Child
+  props
+    value: string
+  mutation saving as shape enum<"idle", "busy">
+  action set(v)
+    saving = v
+  view
+    column
+      button "Own" press=set(some("idle"))
+      Pass(run=set, value=value)
+component Pass
+  props
+    run: action
+    value: string
+  view
+    button "Bad" press=run(some(value))
+"#;
+    let file = contract_syntax::parse(mutation_src).unwrap();
+    let err = crate::check(&file, |_| false).err().unwrap();
+    assert_eq!(err.id, "type-assign", "{err:?}");
+    assert!(err.message.contains("`saving`"), "{err:?}");
+    assert!(!err.message.contains("saving#"), "{err:?}");
+
+    // `type-cannot-infer` on an uninitialized lifted state in the expanded root.
+    let infer_src = r#"component App
+  view
+    Child()
+component Child
+  state empty = []
+  view
+    text `${empty.length}`
+"#;
+    let file = contract_syntax::parse(infer_src).unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    assert!(
+        expanded.root.states[0].name.starts_with("empty#"),
+        "expected lifted state name: {:?}",
+        expanded.root.states[0].name
+    );
+    let mut sink = Sink::default();
+    crate::component::check_component(
+        &expanded.root,
+        &Types::default(),
+        &crate::component::Expansion::default(),
+        &[],
+        &mut sink,
+    );
+    let infer_err = sink
+        .errors
+        .iter()
+        .find(|e| e.id == "type-cannot-infer")
+        .unwrap_or_else(|| panic!("expected type-cannot-infer: {:?}", sink.errors));
+    assert!(infer_err.message.contains("`empty`"), "{infer_err:?}");
+    assert!(!infer_err.message.contains("empty#"), "{infer_err:?}");
+}

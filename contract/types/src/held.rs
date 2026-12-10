@@ -140,4 +140,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn twenty_root_derives_holding_an_action_do_not_hide_a_provider_refusal() {
+        for count in [1usize, 20] {
+            let derives: String = (0..count)
+                .map(|i| format!("  derive x{i} = bump\n"))
+                .collect();
+            let src = format!(
+                "component App\n  state n = 0\n  action bump\n    n = n + 1\n{derives}  provide\n    tap = x0\n  view\n    Child()\ncomponent Child\n  inject\n    tap: action\n  view\n    button \"Go\" press=tap\n"
+            );
+            let file = contract_syntax::parse(&src).unwrap();
+            let errors = crate::check_all(&file, false, |_| false, None)
+                .err()
+                .unwrap();
+            assert_eq!(
+                errors[0].id, "type-action-provide-shape",
+                "count={count}: {errors:?}"
+            );
+            assert!(
+                errors.iter().any(|e| e.id == "type-action-held"),
+                "count={count}: {errors:?}"
+            );
+        }
+    }
 }

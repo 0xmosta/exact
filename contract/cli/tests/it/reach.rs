@@ -701,3 +701,47 @@ fn an_alternate_entry_ignores_main_entry_manifest_declarations() {
         "main entry without navigate=: {refused:?}"
     );
 }
+
+#[test]
+fn watch_and_terminal_entries_ignore_main_entry_shortcuts_and_intents() {
+    let main_source = "routes nav\n  home \"/\"\ncomponent App\n  derive current = top(nav)\n  state n = 0\n  tool log writes \"Log.\" = log\n  action log\n    n = n + 1\n  action follow(url: string)\n    nav = go(nav, url)\n  view\n    main navigationKey=`${current.id}` navigate=follow\n      text `${n}`\n";
+    let app = App::new("watch-terminal-reach", main_source);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({
+            "app": { "id": "com.exact.wt", "name": "WatchTerminal" },
+            "lang": "en",
+            "shortcuts": [{ "name": "Home", "url": "/" }],
+            "intents": { "tools": { "log": { "title": "Log", "doors": ["apple"] } } },
+            "controls": [{ "kind": "log", "title": "Log", "symbol": "plus", "tool": "log" }],
+            "watch": { "source": "watch.contract", "component": "WatchApp" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let watch_path = app.0.join("watch.contract");
+    std::fs::write(
+        &watch_path,
+        "component WatchApp\n  view\n    text \"Watch\"\n",
+    )
+    .unwrap();
+    let manifest = contract::Manifest::read(&app.0).unwrap();
+    let watch_entry = manifest.watch().unwrap().expect("watch entry");
+    let watch_plan = contract::compile_watch(&app.0, &watch_entry)
+        .unwrap_or_else(|e| panic!("watch entry should ignore main shortcuts/intents: {e:?}"));
+    assert_eq!(watch_plan.app_id, "com.exact.wt");
+    assert_eq!(watch_plan.manifest_lang(), "en");
+    assert!(watch_plan.controls.is_empty());
+
+    let terminal_path = app.0.join("terminal.contract");
+    std::fs::write(
+        &terminal_path,
+        "component TerminalApp\n  view\n    text \"Term\"\n",
+    )
+    .unwrap();
+    let terminal_plan = contract::compile_path_terminal(&terminal_path)
+        .unwrap_or_else(|e| panic!("terminal entry should ignore main shortcuts/intents: {e:?}"));
+    assert_eq!(terminal_plan.app_id, "com.exact.wt");
+    assert_eq!(terminal_plan.manifest_lang(), "en");
+    assert!(terminal_plan.controls.is_empty());
+}

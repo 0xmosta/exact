@@ -8,9 +8,19 @@ use std::collections::BTreeSet;
 
 pub(crate) mod sequences;
 
+/// The component's declared name, rather than the program-unique name scoping
+/// may have generated (`Comments__ui`).
+fn declared_name(c: &Component) -> &str {
+    c.params
+        .identity
+        .as_deref()
+        .and_then(|identity| identity.rsplit_once('#'))
+        .map_or(c.name.as_str(), |(_, name)| name)
+}
+
 /// A resource over a list stays at the root, where its request count is explicit.
 pub(crate) fn child_owns(root: &str, child: &Component) -> String {
-    let name = &child.name;
+    let name = declared_name(child);
     let r = child.resources.iter().find(|r| r.each.is_some()).unwrap();
     let example = format!("{}{}", lower_first(name), upper_first(&r.name));
     format!(
@@ -56,7 +66,7 @@ pub(crate) fn reads_own_request(child: &Component) -> Option<TypeError> {
             .map_or_else(|| format!("`{name}`, which reads a resource"), |r| format!("its resource `{r}`"));
         Some(TypeError::rejected("type-state-reads-request", format!(
                 "`state {}` in `{}` reads {request}: a state's initializer runs once, when the instance is made, before its resources are asked, so it would see only the placeholder. Read it in a `derive` or in the view, or set the state from an action that runs once the answer is there",
-                st.name, child.name
+                st.name, declared_name(child)
             ), st.span))
     })
 }
@@ -126,16 +136,19 @@ pub(crate) fn repeated_owner(
     repeat: contract_syntax::Repeat,
 ) -> TypeError {
     let root = file.components.first().map_or("", |c| c.name.as_str());
-    let name = &u.component;
-    let first = file
-        .components
-        .iter()
-        .find(|c| &c.name == name)
-        .and_then(|c| {
-            c.resources
-                .iter()
-                .find(|r| !contract_syntax::inline::reads_device(r))
-        });
+    let comp = file.components.iter().find(|c| c.name == u.component);
+    let name = file
+        .names
+        .written
+        .get(&u.span)
+        .map(String::as_str)
+        .or_else(|| comp.map(declared_name))
+        .unwrap_or(u.component.as_str());
+    let first = comp.and_then(|c| {
+        c.resources
+            .iter()
+            .find(|r| !contract_syntax::inline::reads_device(r))
+    });
     let around = match repeat {
         contract_syntax::Repeat::Each(at) => {
             format!("a `for` over data (line {})", at.line)
@@ -145,18 +158,20 @@ pub(crate) fn repeated_owner(
             at.line
         ),
     };
-    if let Some(t) = file
-        .components
-        .iter()
-        .find(|c| &c.name == name)
-        .and_then(|c| c.tasks.first())
-    {
+    if let Some(t) = comp.and_then(|c| c.tasks.first()) {
         return TypeError::rejected("type-child-resource", format!("`{name}` declares `task {}`, and this use is under {around}: each row would start its own task. Use the component in a tab, screen or `if` arm; for a data-sized list, keep the task in `{root}` and pass its values and actions to the rows", t.name), u.span);
     }
-    let Some((r, source)) = first.map(|r| (r.name.as_str(), r.source.as_str())) else {
+    let Some((r, source)) = first.map(|r| {
+        let source = file
+            .modules
+            .iter()
+            .find(|m| m.name == r.source)
+            .map_or(r.source.as_str(), |m| m.declared.as_str());
+        (r.name.as_str(), source)
+    }) else {
         // It owns only mutations (D6): each row would send and run its
         // `then` on its own.
-        let m = (file.components.iter().find(|c| &c.name == name))
+        let m = comp
             .and_then(|c| c.mutations.first())
             .map_or("sent", |m| m.name.as_str());
         let example = format!("{}{}", lower_first(name), upper_first(m));
@@ -195,9 +210,7 @@ pub(crate) fn foreign_source(file: &contract_syntax::File, child: &Component) ->
         .map(|m| m.name.as_str())
         .collect();
     let written = |span| file.names.written.get(&span).map(String::as_str);
-    let name = (child.params.identity.as_deref())
-        .and_then(|identity| identity.rsplit_once('#'))
-        .map_or(child.name.as_str(), |(_, name)| name);
+    let name = declared_name(child);
     // `kind` and `answers` are what the call needs of a module: a resource
     // reads a source, a `send` a send that answers, a statement one that
     // answers nothing.

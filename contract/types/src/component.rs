@@ -575,14 +575,14 @@ pub(crate) fn check_component(
             if shapes.declared.contains(&p.source) {
                 sink.push(TypeError::rejected("type-placeholder-shape", format!(
                         "`{}`'s placeholder calls the shape `{}`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
-                        r.name, p.source
+                        shown(&r.name), p.source
                     ), p.span));
                 continue;
             }
             if let Some((name, span)) = p.args.iter().find_map(|a| reads_state(a, &scope)) {
                 sink.push(TypeError::rejected("type-placeholder-reads", format!(
                         "`{}`'s placeholder reads `{name}`: a placeholder's arguments are values, answered once at build",
-                        r.name
+                        shown(&r.name)
                     ), span));
                 continue;
             }
@@ -610,7 +610,7 @@ pub(crate) fn check_component(
                 "type-cannot-infer",
                 format!(
                     "cannot infer the type of `{}`: nothing writes a value into it",
-                    s.name
+                    shown(&s.name)
                 ),
                 s.span,
             ));
@@ -1330,14 +1330,14 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
     let Expr::Typed(value, declared, _) = &s.expr else {
         return infer(&s.expr, scope, shapes);
     };
-    let declared = shapes.resolve_value(declared, &format!("state `{}`", s.name))?;
+    let declared = shapes.resolve_value(declared, &format!("state `{}`", shown(&s.name)))?;
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {
         TypeError::rejected(
             "type-state-initializer",
             format!(
                 "{}{}",
-                super::enums::initializer_error(&s.name, &declared, value, &t, shapes),
+                super::enums::initializer_error(shown(&s.name), &declared, value, &t, shapes),
                 super::records::nominal_note(&declared, &t, shapes)
             ),
             value.span(),
