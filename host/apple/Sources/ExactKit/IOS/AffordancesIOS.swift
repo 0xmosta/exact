@@ -121,7 +121,7 @@ enum NumeralRoll {
         if let specs = node?.specs, !specs.hasNumeralRoll { return }
         node?.specs?.hasNumeralRoll = false
         objc_setAssociatedObject(ink, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        ink.removeAnimation(forKey: "exact.numeric")
+        ink.removeAnimation(forKey: kCATransition)
     }
     /// Answers the roll it began, for the layer of the text's HDR shadow,
     /// which rolls with it (`CALayer.applyTextCast`).
@@ -144,7 +144,8 @@ enum NumeralRoll {
         roll.subtype = down ? .fromBottom : .fromTop
         roll.duration = 0.3
         roll.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ink.add(roll, forKey: "exact.numeric")
+        // Core Animation files every transition under `kCATransition`, whatever key it is added with
+        ink.add(roll, forKey: kCATransition)
         return roll
     }
 }

@@ -410,7 +410,7 @@ final class NodePoolIOSTests: XCTestCase {
         // A resize UIKit animates puts them in a box, which parks with them
         text.promoteTextToBox()
         let holder = try XCTUnwrap(text.specs?.rasterView)
-        XCTAssertTrue(inkLayer.superlayer === holder.lines.layer)
+        XCTAssertTrue(inkLayer.superlayer === holder.inks)
         let resize = CABasicAnimation(keyPath: "bounds.size")
         resize.duration = 1
         resize.isAdditive = true
@@ -418,7 +418,7 @@ final class NodePoolIOSTests: XCTestCase {
         resize.toValue = NSValue(cgSize: .zero)
         holder.box.add(resize, forKey: "bounds.size")
         XCTAssertTrue(holder.lines.layer.masksToBounds)
-        inkLayer.add(CATransition(), forKey: "exact.numeric")
+        inkLayer.add(CATransition(), forKey: kCATransition)
         TextShadowLayer.apply([1, 1, 2, 255, 0, 0, 255], to: inkLayer)
         inkLayer.applyTextCast(inkLayer.coverage?.mask, headroom: 2, limit: nil)
         p.apply(wireBatch([collections([(20, 20)])] + destroy([10, 11]) + row(20, "Bye")

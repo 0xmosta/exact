@@ -210,14 +210,18 @@ final class CoverageLayer: InkLayer {
     }
 }
 
-/// A UIKit hierarchy for the text's box and the layer that clips its ink and
-/// cast while UIKit resizes the box.
+/// A UIKit hierarchy for the text's box, the layer that clips its ink and
+/// cast while UIKit resizes the box, and the layer inside it that holds them.
 final class TextBoxView: UIView {
     private final class LinesView: UIView {
         override class var layerClass: AnyClass { InkLayer.self }
     }
     override class var layerClass: AnyClass { TextBoxLayer.self }
     let lines: UIView = LinesView(frame: .zero)
+    /// The ink and cast's layer, where a fade between two of their pictures
+    /// runs inside the clip (`TextBoxLayer.showNewPixels`). It has no size: its
+    /// sublayers keep the lines' coordinates, and a transition draws them all.
+    let inks = InkLayer()
     var box: TextBoxLayer { layer as! TextBoxLayer }
 
     init() {
@@ -225,9 +229,12 @@ final class TextBoxView: UIView {
         isUserInteractionEnabled = false
         lines.isUserInteractionEnabled = false
         addSubview(lines)
+        lines.layer.addSublayer(inks)
         box.lines = lines.layer
+        box.inks = inks
         box.anchorPoint = .zero
         lines.layer.anchorPoint = .zero
+        inks.anchorPoint = .zero
     }
 
     required init?(coder: NSCoder) { nil }

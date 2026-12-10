@@ -818,6 +818,7 @@ extension NodeView {
         } else if case .coverage(let held) = result.content { coverage = held }
         else { coverage = nil }
         textRaster = result.drawing.map(TextInk.drawn) ?? result.content
+        let shownSpec = textRasterSpec
         textRasterScale = key.scale; textRasterSpec = key.spec; textMore.paintedNamespace = textRasterNamespace
         textMore.inkFrame = result.frame
         textMore.rasterCovered = result.covered; textMore.rasterBand = key.clip != nil; textMore.rasterInk = (result.ink, result.shadows)
@@ -878,6 +879,10 @@ extension NodeView {
             ink.applyTextCast(result.cast, headroom: result.castHeadroom, limit: limit, rolling: roll)
         }
         textRasterLayer = ink
+        // After the box is placed, so that a resize this paint starts is on it.
+        // A numeral roll still running is the change shown, not a fade.
+        let rolling = ink.animation(forKey: kCATransition) != nil
+        textBoxLayer?.showNewPixels(sameWords: !rolling && shownSpec.map { $0.sameWords(as: key.spec) } == true)
         presenter?.boxFilters?.changed(self)
         switch result.content {
         case .pixels(let pixels):
@@ -976,7 +981,7 @@ extension NodeView {
         if made { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if made { CATransaction.commit() } }
         let box = textBoxLayer ?? makeTextBox()
-        if let lines = box.lines, ink.superlayer !== lines { lines.addSublayer(ink) }
+        if let inks = box.inks, ink.superlayer !== inks { inks.addSublayer(ink) }
         textRasterLayer = ink
         if box.superlayer == nil, syncVibrancy() == nil { mountTextBox() }
         placeTextRaster()
@@ -1016,7 +1021,7 @@ extension NodeView {
             box.position = specs.placedAt
             box.bounds = CGRect(origin: .zero, size: specs.placedSize)
             box.placeLines(around: specs.rasterReach, paintedFor: specs.paintedSize)
-            specs.rasterView?.lines.layer.addSublayer(ink)
+            specs.rasterView?.inks.addSublayer(ink)
             ink.frame = specs.inkFrame
             if let cast {
                 ink.superlayer?.insertSublayer(cast, below: ink)
