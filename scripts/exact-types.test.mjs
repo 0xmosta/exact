@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, resolve } from 'node:path';
 import { appManifestDigest, publicFileCards } from '../host/web/serve.mjs';
-import { checkWarnings, compilerWarnings, contractSourceDir, typeDiagnostics, warningLines } from './app-cli.mjs';
+import { checkWarningLine, checkWarnings, compilerWarnings, contractSourceDir, typeDiagnostics, warningLines } from './app-cli.mjs';
 import { claimPort } from './port-lock.mjs';
 import { loopWebDist } from './web-build.mjs';
 import { modulesMissing, modulesRefusal } from './paths.mjs';
@@ -821,6 +821,26 @@ test('what the JS target check says without a place is on the file it built, und
   assert.deepEqual(typeDiagnostics(report, source, { target: true }).map(fields), [['rust-missing', 'notes.contract', 'the compiler needs Rust\n  Install Rust with rustup']]);
   assert.deepEqual(typeDiagnostics('thread main panicked', source, { target: true }).map(fields), [['web-target', 'notes.contract', 'thread main panicked']]);
   assert.deepEqual(typeDiagnostics(report, source).map(fields), [['rust-missing', 'app.ts', 'the compiler needs Rust\n  Install Rust with rustup']]);
+});
+
+test('TypeScript diagnostics in files starting with warning are not misclassified as warnings', () => {
+  const source = resolve('app.contract');
+  const warningsTs = "warnings.ts(1,2): error TS2322: Type 'string' is not assignable to type 'number'.";
+  const warningColonTs = "warning: a.ts(3,4): error TS2322: Type 'boolean' is not assignable to type 'number'.";
+  const realWarning = 'warning: backend origin is unset';
+  const report = [warningsTs, warningColonTs, realWarning].join('\n');
+  assert.equal(checkWarningLine(warningsTs), false);
+  assert.equal(checkWarningLine(`${warningsTs}\n`), false);
+  assert.equal(checkWarningLine(warningColonTs), false);
+  assert.equal(checkWarningLine(`${warningColonTs}\r\n`), false);
+  assert.equal(checkWarningLine(realWarning), true);
+  assert.deepEqual(typeDiagnostics(report, source), [
+    { id: 'typescript-TS2322', severity: 'error', message: "Type 'string' is not assignable to type 'number'.", file: 'warnings.ts', line: 1, col: 2, end_col: 2, related: [] },
+    { id: 'typescript-TS2322', severity: 'error', message: "Type 'boolean' is not assignable to type 'number'.", file: 'warning: a.ts', line: 3, col: 4, end_col: 4, related: [] },
+  ]);
+  assert.deepEqual(checkWarnings(report, source), [
+    { id: 'typescript-warning', severity: 'warning', message: 'backend origin is unset', file: 'app.ts', line: 0, col: 0, end_col: 0, related: [] },
+  ]);
 });
 
 test('contract build skips browser checks for native-only apps with listed input origins while retaining TypeScript checking', () => inDir(dir => {

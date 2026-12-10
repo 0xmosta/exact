@@ -592,14 +592,15 @@ impl<D: DataSource> Runner<D> {
         if row.live && !row.send {
             self.note_poll(row);
             if let Some(i) = reader {
-                let group = body["args"].to_string();
+                let args = body["args"].clone();
+                let group = args.to_string();
                 let readers = self.extensions.readers.entry(key.clone()).or_default();
                 readers.insert(i, group.clone());
                 self.extensions
                     .groups
                     .entry(key.clone())
                     .or_default()
-                    .insert(group);
+                    .insert(group, args);
             }
             self.extensions.live.insert(key);
         }
@@ -821,7 +822,7 @@ impl<D: DataSource> Runner<D> {
                 continue;
             }
             let mut current = BTreeSet::new();
-            let mut told = BTreeSet::new();
+            let mut told: BTreeMap<String, Json> = BTreeMap::new();
             for key in &keys {
                 let wanted = self.read_by_any(key);
                 let resources = &self.resources;
@@ -832,29 +833,36 @@ impl<D: DataSource> Runner<D> {
                             .is_some_and(|row| row.state.as_ref().is_some_and(|s| !s.asleep))
                 });
                 current.extend(readers.values().cloned());
-                told.extend(
-                    self.extensions
-                        .groups
-                        .get(key)
-                        .into_iter()
-                        .flatten()
-                        .cloned(),
-                );
-            }
-            let gone: Vec<String> = told.difference(&current).cloned().collect();
-            for key in &keys {
-                if let Some(groups) = self.extensions.groups.get_mut(key) {
-                    groups.retain(|g| current.contains(g));
+                if let Some(groups) = self.extensions.groups.get(key) {
+                    for (group, args) in groups {
+                        told.entry(group.clone()).or_insert_with(|| args.clone());
+                    }
                 }
             }
-            for group in gone {
-                let args: Json = serde_json::from_str(&group).unwrap_or_default();
+            let gone: Vec<(String, Json)> = told
+                .iter()
+                .filter(|(group, _)| !current.contains(*group))
+                .map(|(group, args)| (group.clone(), args.clone()))
+                .collect();
+            for key in &keys {
+                if let Some(groups) = self.extensions.groups.get_mut(key) {
+                    groups.retain(|g, _| current.contains(g));
+                }
+            }
+            for (group, args) in gone {
                 let mut body = json!({ "extension": extension, "release": name, "args": args });
                 if let Some(row) = registration {
                     // Another reader group may still hold the same registration.
                     let same = |g: &String| {
-                        let g: Json = serde_json::from_str(g).unwrap_or_default();
-                        self.same_registration(row, &g, &args)
+                        let parsed;
+                        let g = match told.get(g) {
+                            Some(g) => g,
+                            None => {
+                                parsed = serde_json::from_str(g).unwrap_or_default();
+                                &parsed
+                            }
+                        };
+                        self.same_registration(row, g, &args)
                     };
                     if current.iter().any(same) {
                         continue;

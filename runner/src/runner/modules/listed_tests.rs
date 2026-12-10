@@ -1049,3 +1049,80 @@ component App
     let after_tool = outcome(r.as_person(|r| r.native_work(&data_req)));
     assert_eq!(after_tool, json!("reading"));
 }
+
+#[test]
+fn release_idle_preserves_exact_float_args_in_grouped_release() {
+    let src = "\
+shape Opts
+  threshold: number
+component App
+  state threshold = 0.10000000000000005
+  resource r = watchVal(Opts(threshold=threshold)) as shape string
+  action shift(next: number)
+    threshold = next
+  view
+    text r
+";
+    let base = contract::compile(src).unwrap();
+    let wid = src_id(&base, "watchVal");
+    let mut b = PlanBuilder::from_plan(base);
+    b.module(
+        wid,
+        ("sensor", "@fixture/sensor"),
+        "watchVal",
+        false,
+        true,
+        "never",
+        "",
+        "{}",
+    );
+    let mut r = Runner::boot(
+        b.finish().unwrap(),
+        App,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let seen_raw: Arc<Mutex<Vec<String>>> = Default::default();
+    let seen = seen_raw.clone();
+    r.native_slot()
+        .host_packages(Some(Arc::new(move |body, reply: Reply| {
+            seen.lock()
+                .unwrap()
+                .push(String::from_utf8(body).expect("UTF-8 envelope"));
+            reply.send(super::response(&json!("ok")));
+        })));
+    r.bind_extensions(&["sensor"], &[]);
+    assert!(r.apply_announced().1.is_none());
+
+    let drain = |r: &mut Runner<App>| {
+        for out in r.take_requests() {
+            let ans = outcome(r.native_work(&out.request));
+            r.fulfill(out.ticket, super::response(&ans)).unwrap();
+        }
+    };
+    drain(&mut r);
+    // Change threshold while the live source stays read so release_idle emits
+    // a grouped release envelope for the previous argument group.
+    r.act("shift", vec![Value::Number(0.5)]).unwrap();
+    drain(&mut r);
+
+    let envelopes = seen_raw.lock().unwrap().clone();
+    let release = envelopes
+        .iter()
+        .find(|body| body.contains("\"release\":\"watchVal\""))
+        .expect("grouped release envelope");
+    assert!(
+        release.contains("0.10000000000000005"),
+        "grouped release rounded float: {release}"
+    );
+    assert!(
+        !release.contains("0.10000000000000003"),
+        "grouped release lost float precision: {release}"
+    );
+    assert!(
+        !release.contains("\"after\""),
+        "grouped release must not carry cursor field: {release}"
+    );
+}

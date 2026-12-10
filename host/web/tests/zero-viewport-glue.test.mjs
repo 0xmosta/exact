@@ -25,7 +25,7 @@ function host(width, height) {
     readOut: value => value, prepareFonts: async () => [],
     launchLocation: () => '/', launchVisits: () => [], preferences: () => 0, foldBits: () => 0, now: () => 0,
     loadStage: async () => {}, focus: { keep: () => null }, ask: () => ({}),
-    pageFacts: { bits: () => 0, read: () => ({ 'screen-reader': 'unknown' }), screenReaderCode: () => 0 }, applyBatch: () => {}, presence: { resize: x => x },
+    pageFacts: { bits: () => 0, read: () => ({ 'screen-reader': 'unknown' }), screenReaderCode: () => 0 }, applyBatch: () => {}, notifyKeyboardGeometry: () => {}, presence: { resize: x => x },
     wasm: {
       exact_plan: () => 1, exact_out: () => 0, exact_in: () => 0, exact_plan_fonts: () => '[]',
       exact_set_screen_reader: () => {},

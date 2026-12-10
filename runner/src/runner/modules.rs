@@ -155,8 +155,9 @@ pub(super) struct Extensions {
     /// arguments each last asked with (`bound.rs`).
     pub(super) readers: BTreeMap<String, BTreeMap<usize, String>>,
     /// The argument groups each bound live source's implementation was
-    /// asked for and not yet told are gone.
-    groups: BTreeMap<String, BTreeSet<String>>,
+    /// asked for and not yet told are gone, keeping the exact `Json` values so
+    /// grouped releases avoid lossy float re-parsing.
+    groups: BTreeMap<String, BTreeMap<String, Json>>,
     /// Requests whose reply carries handles, by ticket (`handles.rs`).
     provisional: BTreeMap<u64, handles::Provisional>,
     /// Their replies, as they left the implementation.

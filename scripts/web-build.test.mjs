@@ -831,6 +831,18 @@ test('a failed type check keeps its error in a form no pattern knows', () => {
     .toEqual(['warning: one', `Command failed: tsc --noEmit\napp.ts: the staged origin is not a string\nerror: app: app.ts failed the type check every host's build runs`]);
 });
 
+test('webBuildFailure keeps TypeScript errors in files whose names start with warning', () => {
+  const first = "warnings.ts(1,2): error TS2322: Type 'string' is not assignable to type 'number'.";
+  const second = "warning: a.ts(3,4): error TS2322: Type 'boolean' is not assignable to type 'number'.";
+  const note = 'note: check tsconfig';
+  const closing = "error: app: app.ts failed the type check every host's build runs";
+  const stderr = ['warning: real warning', first, second, note, closing].join('\n');
+  expect(webBuildFailure(stderr)).toEqual([
+    'warning: real warning',
+    [first, second, note, closing].join('\n'),
+  ]);
+});
+
 // LLP 1156.006.000 D4: a built app.js past 8 MiB is said, with the compiler's plan code by component when it gave it.
 test('a large built app.js warns with where its size came from', async () => {
   const { APP_JS_WARN_BYTES, sizeWarning } = await import('../host/web-js/module.mjs');

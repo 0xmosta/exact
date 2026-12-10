@@ -297,17 +297,17 @@ impl<D: DataSource> Runner<D> {
     /// read holds the registration until no reader of the name is left.
     pub(in crate::runner) fn note_registration_reader(&mut self, row: &ModulesRow, args: &Json) {
         let key = self.key(row);
-        let mut group = args.clone();
-        if let Some(map) = group.as_object_mut() {
+        let mut args = args.clone();
+        if let Some(map) = args.as_object_mut() {
             map.retain(|_, v| !v.is_null());
         }
-        let group = group.to_string();
+        let group = args.to_string();
         if let Some((super::super::samples::Reader::Resource(i), _)) =
             &self.extensions.samples.asking
         {
             let i = *i;
             (self.extensions.readers.entry(key.clone()).or_default()).insert(i, group.clone());
-            (self.extensions.groups.entry(key.clone()).or_default()).insert(group);
+            (self.extensions.groups.entry(key.clone()).or_default()).insert(group, args);
         }
         self.extensions.live.insert(key);
     }
@@ -500,8 +500,20 @@ impl<D: DataSource> Runner<D> {
             .get(&key)
             .and_then(|readers| readers.get(&i))
             .is_some_and(|group| {
-                let group: Json = serde_json::from_str(group).unwrap_or_default();
-                self.same_registration(row, &group, args)
+                let parsed;
+                let group = match self
+                    .extensions
+                    .groups
+                    .get(&key)
+                    .and_then(|gs| gs.get(group))
+                {
+                    Some(g) => g,
+                    None => {
+                        parsed = serde_json::from_str(group).unwrap_or_default();
+                        &parsed
+                    }
+                };
+                self.same_registration(row, group, args)
             })
     }
 
@@ -555,8 +567,20 @@ impl<D: DataSource> Runner<D> {
             .and_then(|readers| readers.get(&i))
             .cloned();
         let kept = group.is_some_and(|group| {
-            let group: Json = serde_json::from_str(&group).unwrap_or_default();
-            self.same_registration(row, &group, args)
+            let parsed;
+            let group = match self
+                .extensions
+                .groups
+                .get(&key)
+                .and_then(|gs| gs.get(&group))
+            {
+                Some(g) => g,
+                None => {
+                    parsed = serde_json::from_str(&group).unwrap_or_default();
+                    &parsed
+                }
+            };
+            self.same_registration(row, group, args)
         });
         if !kept {
             if let Some(readers) = self.extensions.readers.get_mut(&key) {

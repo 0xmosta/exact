@@ -109,9 +109,10 @@ export function compilerWarnings(text, cwd = process.cwd()) {
 export const compilerError = (line) => /^.+:\d+:\d+ \[[\w-]+\] /.test(line);
 
 const checkWarning = /^(?:(.+):)?(\d+):(\d+) warning \[([\w-]+)\] (.*)/;
+const tsDiagnosticHeader = /^.+\(\d+,\d+\): error TS\d+:/;
 /** Whether `line` of a check's report, with or without its newline, is a warning: the compiler's form, or a
  * `warning: …` line. */
-export const checkWarningLine = (line) => line.startsWith('warning: ') || checkWarning.test(line);
+export const checkWarningLine = (line) => !tsDiagnosticHeader.test(line) && (line.startsWith('warning: ') || checkWarning.test(line));
 const checkDiagnostic = (severity, id, message, file, line = 0, col = 0) => ({ id, severity, message, file, line, col, end_col: col, related: [] });
 
 /** A failed check's report as `build --json` diagnostics: the web compiler's refusals of the plan built from
@@ -147,6 +148,7 @@ export function typeDiagnostics(report, source, { target = false } = {}) {
 export function checkWarnings(report, source) {
   const dir = dirname(source), at = (file) => relative(process.cwd(), resolve(dir, file));
   return report.split(/\r?\n/).flatMap((line) => {
+    if (tsDiagnosticHeader.test(line)) return [];
     const m = checkWarning.exec(line);
     if (m) return [checkDiagnostic('warning', m[4], m[5], !m[1] ? at(source) : existsSync(resolve(dir, m[1])) ? at(m[1]) : m[1], +m[2], +m[3])];
     return line.startsWith('warning: ') ? [checkDiagnostic('warning', 'typescript-warning', line.slice('warning: '.length), at('app.ts'))] : [];
@@ -208,7 +210,7 @@ export function webBuildFailure(stderr) {
   const ambientDiagnostic = (l) => /^.+:\d+:\d+: .+ is unavailable in data sources[;:]/.test(l);
   const failed = buildScriptFailures((stderr ?? '').trim().split(/\r?\n/));
   const all = failed.filter((l) => failed.said.has(l) || ambientDiagnostic(l) || !/^\s*(Compiling|Finished|Running)/.test(l) && !compilerWarnings(l).length);
-  const warnings = all.filter((l) => !ambientDiagnostic(l) && /^warning: /.test(l)), lines = all.filter((l) => failed.said.has(l) || ambientDiagnostic(l) || !/^\s*warning/.test(l));
+  const warnings = all.filter((l) => !ambientDiagnostic(l) && !tsDiagnosticHeader.test(l) && /^warning: /.test(l)), lines = all.filter((l) => failed.said.has(l) || ambientDiagnostic(l) || tsDiagnosticHeader.test(l) || !/^\s*warning/.test(l));
   // Keep TypeScript's lines (`app.ts(2,8): error TS…`), the shared ambient
   // check's file:line:col diagnostics, including paths with spaces, and its
   // refusals of package code (js/bake/src/typescript.mjs `capturedSources`).

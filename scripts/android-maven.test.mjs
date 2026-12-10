@@ -14,7 +14,7 @@ import {
   normalizeMavenRepoUrl,
   RESERVED_MAVEN_GROUPS,
 } from './android-maven.mjs';
-import { androidJavaEnv, mavenGraph } from './agent-android.mjs';
+import { androidJavaEnv, gradleWrapper, mavenGraph } from './agent-android.mjs';
 import { readManifest } from './app.mjs';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -179,9 +179,9 @@ const gradleTest = javaEnv ? test : test.skip;
 
 gradleTest('host/android/settings.gradle.kts validates -PmavenRepositories and registers scoped HTTPS repos', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-gradle-repos-'));
-  const gradlew = resolve(ANDROID, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
+  const [gradleCmd, ...gradlePrefix] = gradleWrapper(process.platform, javaEnv, ANDROID);
   const runSettings = extraArgs =>
-    spawnSync(gradlew, ['--no-daemon', '--no-watch-fs', 'help', '--project-cache-dir', resolve(dir, 'cache'), ...extraArgs], {
+    spawnSync(gradleCmd, [...gradlePrefix, '--no-daemon', '--no-watch-fs', 'help', '--project-cache-dir', resolve(dir, 'cache'), ...extraArgs], {
       cwd: ANDROID,
       env: { ...javaEnv },
       encoding: 'utf8',
