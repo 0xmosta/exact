@@ -15,7 +15,7 @@ import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, compareLayoutMeasures, measureLayoutBox, samplePoints, unopenedHint } from './agent-compare.mjs';
 export { unopenedHint } from './agent-compare.mjs';
-import { answerTimerNote, perfDelta, readBox } from './agent-inspect.mjs';
+import { answerTimerNote, perfBounds, perfBoundsText, perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView, webPort } from './agent-launch.mjs';
@@ -308,7 +308,7 @@ export function refusalExpectation(logs, target) {
 /** An `expect perf` line against the last `perf` block's counts (LLP 1146 D3); null when it holds, else what was
  * counted. `query` reads a resource's asks; `built` the views created and virtual rows constructed, and `evaluated`
  * the bindings evaluated, at a component's plan sites (the development source map's names), else under the view
- * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s bounds lists
+ * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s site bound lists
  * some sites only, so a count of sites over it is refused; a resource's asks are whole whatever the page's size. */
 export function perfExpectation(measured, st, resources = []) {
   if (!measured) return 'no `perf` block has run before this line';
@@ -323,7 +323,9 @@ export function perfExpectation(measured, st, resources = []) {
     let read = measured.whole, sites = read.sites.filter((x) => x.source?.component === st.target);
     if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
-    if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
+    // A whole page's read that only stopped its walk lists every site with work (`perfBounds`): its counts are whole.
+    const bounds = read.bounds ?? perfBounds(read);
+    if (bounds.sites != null || bounds.gaps) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'}, which ${perfBoundsText(bounds, read.walked)}, so sites ${bounds.views ? 'may be' : 'are'} left out; name the \`testId\` of a view that holds fewer`;
     if (read.removed) return `\`expect perf ${said}\` cannot be counted: "${st.target}" left the screen during the \`perf\` block at line ${measured.line}`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)

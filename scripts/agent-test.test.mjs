@@ -1207,7 +1207,16 @@ test('expect perf reads a resource\'s asks and a component\'s or a view\'s work'
   // A read past `perf`'s bounds (LLP 1079 D2) lists some sites only: asks still count, a count over its sites is refused.
   measured.whole = { ...measured.whole, truncated: true, walked: 513 };
   expect([at('query', 'channelList', '==', 6), at('built', 'member-sheet', '==', 5)]).toEqual([null, null]);
-  expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page past a `perf` read\'s bounds (500 sites, 20000 views; 513 walked), which leaves sites out; name the `testId` of a view that holds fewer');
+  expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page, which was partial (513 walked), so sites are left out; name the `testId` of a view that holds fewer');
+  // The refusal names the bound the block's reads reached; a walk that stopped leaves every site with work listed.
+  measured.whole.bounds = { sites: 499, views: false, unknown: false, gaps: false };
+  expect(at('built', 'Rail', '==', 3)).toContain('read the whole page, which listed 500 sites, a read\'s most, so sites are left out');
+  measured.whole.bounds = { sites: null, views: true, unknown: false, gaps: false };
+  expect(at('built', 'Rail', '==', 3)).toBeNull();
+  delete measured.whole.bounds;
+  // A view's read whose walk stopped can miss a portaled or moved site past it: refused, where the page's counts.
+  measured.under.set('member-sheet', { ...measured.under.get('member-sheet'), target: 'member-sheet', truncated: true, walked: 20000 });
+  expect(at('built', 'member-sheet', '==', 5)).toContain('read that view, which walked 20000 views, a read\'s most, so sites may be left out');
   measured.under.set('gone-panel', { sites: [], removed: true, truncated: false, walked: 12 });
   expect(at('built', 'gone-panel', '==', 0)).toBe('`expect perf built "gone-panel"` cannot be counted: "gone-panel" left the screen during the `perf` block at line 3');
   measured.under.set('gone-big', { sites: [], removed: true, truncated: true, walked: 600 });

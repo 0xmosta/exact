@@ -888,6 +888,47 @@ test('a partial first read is refused, or differenced over the sites both reads 
   expect(perfDelta({ ...before, truncated: false }, after).truncated).toBe(false);
 });
 
+// A read keeps the 500 lowest-numbered sites (LLP 1079 D2), so a whole page's difference covers every site up to the
+// lowest either read cut at, and a site the first read did not list below that had done no work.
+test('a whole page past a read\'s bounds is differenced up to its cut, and its output says what is left out', () => {
+  const read = (seq, ids, extra = {}) => ({ plan: 'p', incarnation: 1, seq, clock: seq, walked: 603, truncated: true, ...extra,
+    sites: ids.map(site => ({ site, instances: 1, created: site === 7 ? seq : 1 })), handlers: [] });
+  const ids = n => Array.from({ length: n }, (_, i) => i);
+  // Site 7 does its first work between the reads; site 500 is past the second read's cut.
+  const before = read(1, [...ids(501)].filter(i => i !== 7)), after = read(3, ids(500));
+  expect(() => perfDelta(before, after)).toThrow('perf: the first read listed 500 sites, a read\'s most; name a narrower target');
+  const delta = perfDelta(before, after, { partial: true });
+  expect([delta.sites.length, delta.sites.find(x => x.site === 7).created, delta.sites.some(x => x.site === 500)]).toEqual([500, 3, false]);
+  expect(delta.bounds).toEqual({ sites: 499, views: false, unknown: false, gaps: false });
+  expect(render('perf', delta).split('\n')[0]).toContain('incarnation 1 · partial: a read lists 500 sites, so sites after site 499 in plan order are left out ·');
+  // A walk that stopped lists every site with work: only `instances` is low.
+  const walk = { ...read(1, [1, 2]), walked: 20000 };
+  expect(() => perfDelta(walk, walk)).toThrow('perf: the first read walked 20000 views, a read\'s most; name a narrower target');
+  expect(render('perf', walk).split('\n')[0]).toContain('partial: a read walks 20000 views, so `instances` counts only those');
+  // A view's walk that stopped can miss a portaled or moved site past it, at any number: a site its first read did
+  // not list is not counted, and the output says sites may be left out.
+  const view = (seq, ids) => ({ ...read(seq, ids), target: 'panel', walked: 20000 });
+  const panel = perfDelta(view(1, [1]), view(3, [1, 2]), { partial: true });
+  expect([panel.sites.map(x => x.site), panel.bounds.gaps]).toEqual([[1], true]);
+  // A view whose testId reads like the whole page's label is still a view.
+  expect(perfDelta({ ...view(1, [1]), target: 'every root' }, { ...view(3, [1, 2]), target: 'every root' }, { partial: true }).bounds.gaps).toBe(true);
+  expect(render('perf', panel).split('\n')[0]).toContain('so `instances` counts only those, and a site reached past them may be left out');
+  // 500 sites from a walk that stopped may be every site with work: the reply cannot tell.
+  expect(render('perf', { ...read(1, ids(500)), walked: 20000 }).split('\n')[0]).toContain('sites after site 499 in plan order may be left out');
+});
+
+// The driver's `perf during` takes that difference for the whole page, and refuses it for a target that can narrow.
+test('perf during differences a whole page past the site bound and refuses a target past it', async () => {
+  const ids = n => Array.from({ length: n }, (_, i) => ({ site: i, instances: 1, created: 1 }));
+  const read = seq => ({ plan: 'p', incarnation: 1, seq, clock: seq, walked: 603, truncated: true, sites: ids(500), handlers: [] });
+  const session = () => { let seq = 0; return { perf: async () => read(++seq) }; };
+  const ops = [];
+  const whole = await perfOp(session(), ['during', '"tap', 'bump"'], 'perf during "tap bump"', op => ops.push(op));
+  expect([ops, whole.sites.length, whole.bounds.sites]).toEqual([['tap bump'], 500, 499]);
+  await expect(perfOp(session(), ['root', 'during', '"tap', 'bump"'], 'perf root during "tap bump"', () => {}))
+    .rejects.toThrow('perf: the first read listed 500 sites, a read\'s most; name a narrower target');
+});
+
 test('perf deltas match list members through reordering and removal', () => {
   const member = (id, asked) => ({ name: 'items', member: `items[${id}]`, asked });
   const read = resources => ({ plan: 'p', incarnation: 1, seq: 1, clock: 0, sites: [], resources });
@@ -1347,6 +1388,6 @@ test('a perf block that removes its own target still runs all following perf exp
     const failures = report.results[0].failures;
     expect(failures).toHaveLength(2);
     expect(failures[0]).toContain('query items counted 1');
-    expect(failures[1]).toContain('past a `perf` read\'s bounds (500 sites, 20000 views; 600 walked)');
+    expect(failures[1]).toContain('read that view, which was partial (600 walked), so sites are left out');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

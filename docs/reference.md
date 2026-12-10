@@ -3898,7 +3898,11 @@ reports the work that operation caused in the named subtree. Development measure
 include virtual-row construction, rebinding and retirement; Apple also counts kernel
 layout API calls and native host work. Read the reported scope and measurement start:
 process-wide native counts can include other sessions, and a reset makes a delta unavailable.
-Missing coverage is not a zero.
+Missing coverage is not a zero. A read lists at most 500 plan sites, the lowest-numbered, and
+walks at most 20,000 views. Past the site bound, `perf during` with no target reports every
+site up to the lowest cut-off of the reads that reached that bound and says which later sites it
+leaves out (`partial:` in its first line); past the walk alone, only `instances` is low. With a
+target, a first read past either bound is refused, naming the bound: name a narrower target.
 
 On Apple, `"perf frames live 500"` observes display-link callbacks for 500 ms without
 advancing or changing the current clock. Its reply identifies scheduling, substitutions

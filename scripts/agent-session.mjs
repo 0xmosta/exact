@@ -6,7 +6,6 @@ import {
   identifyResources,
   identifyInspectedNode,
   identifyLayoutNodes,
-  withRegions,
   nextCommitTasks,
   answerTimerNote,
   settleBound,
@@ -44,6 +43,16 @@ import { androidBinary } from './agent-android.mjs';
 import { VIEWPORT, openWeb } from './agent-web.mjs';
 import { openIOS, simulatorOrientation } from './agent-ios.mjs';
 import { sessionInput } from './agent-input.mjs';
+
+// @ref LLP 1123 D10 — the layout regions, `env(-exact-<region>-inset-<edge>)`: the Apple hosts report UIKit's and
+// AppKit's; a host that reports none resolves each to its safe area, which is what its facts then say too.
+const REGIONS = ['safe-area-corners', 'layout-margins', 'layout-margins-corners', 'readable-content', 'readable-content-corners'];
+function withRegions(env) {
+  if (!env || typeof env !== 'object') return env;
+  for (const region of REGIONS) for (const edge of ['top', 'right', 'bottom', 'left']) env[`-exact-${region}-inset-${edge}`] ??= env[`safe-area-inset-${edge}`] ?? 0;
+  return env;
+}
+
 const CLOCK_STEP_MS = 1000,
   CLOCK_BUDGET_MS = 3000,
   CLOCK_SPAN_MS = 600_000,
