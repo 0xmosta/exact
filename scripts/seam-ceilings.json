@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 554,
+      "ceiling": 552,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -200,8 +200,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentNativeIOS.swift: v as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: (landing as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: (v as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: cur as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: cur as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: cur as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: current as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: sv.superview as? NodeView",
@@ -578,7 +576,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 531,
+      "ceiling": 530,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -764,7 +762,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentNativeIOS.swift: if let w = vp.window, let container = vp.superview {",
         "host/apple/Sources/ExactKit/IOS/AgentNativeIOS.swift: pending.append(contentsOf: view.subviews)",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: at = current.superview",
-        "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: f = cur.superview",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: if let owner = sv.superview as? NodeView, presenter.collections.animating.contains(owner.id) { presenter.collections.animationEnded(owner.id, dragging: true) }",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: let list = presenter.groupedLists?.scroller(for: v.id).flatMap { $0.superview === v ? $0 : nil }",
         "host/apple/Sources/ExactKit/IOS/AgentPanIOS.swift: let next = presenter?.declaredParent(of: v) ?? presenter?.listenerParent(of: v) ?? v.superview",

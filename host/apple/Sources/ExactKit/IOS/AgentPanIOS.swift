@@ -372,13 +372,11 @@ extension Agent {
            let row = presenter.groupedLists?.selectRadioRow(from: node, pressing: reach.action?.live(in: presenter)) {
             return ["pressed": Int(row), "delivery": "host-activation", "native": "grouped-list"]
         }
-        // As `touchesEnded`: a finger that presses nothing in UIKit's views of a controller the node hosts leaves the focus
-        var took = reach.action == nil && reach.inHostedController
-        var f: UIView? = took ? nil : node
         var handoff: PressHandoff?
         defer { handoff?.dispatched() }
-        while let cur = f {
-            if let node = cur as? NodeView, let field = (node.textArea as UIView?) ?? node.field {
+        // As `touchesEnded`: a finger that presses nothing in UIKit's views of a controller the node hosts leaves the focus
+        if reach.action != nil || !reach.inHostedController {
+            if let field = (node.textArea as UIView?) ?? node.field {
                 // A pill's press, as its tap recognizer takes a finger's (FieldAtoms.swift, LLP 1045.000 D7).
                 if let area = field as? TextArea, let hit = area.atom(at: area.convert(p, from: nil)) {
                     guard area.pressAtom(hit.range) else { return ["pressed": NSNull()] }
@@ -386,20 +384,11 @@ extension Agent {
                 }
                 handoff = presenter.beginPress(control: field)
                 if !field.isFirstResponder { _ = field.becomeFirstResponder() }
-                took = true; break
+            } else {
+                // The node settles the press's focus as a finger's does
+                handoff = node.focusForPress(target: reach.action?.live(in: presenter))
             }
-            // A node settles the press's focus as a finger's does
-            if let node = cur as? NodeView { handoff = node.focusForPress(target: reach.action?.live(in: presenter)); took = true; break }
-            // A native module's responder takes it, unless under `retainFocus`
-            if cur.canBecomeFirstResponder {
-                if !presenter.contextRetainsFocus(cur) { if !cur.isFirstResponder { _ = cur.becomeFirstResponder() }; took = true }
-                break
-            }
-            f = cur.superview
         }
-        // Nothing settled the focus, as in `focusForPress`: the text being
-        // edited loses it, and any other focus stays.
-        if !took, presenter.hasKeyboardEditor, !presenter.contextRetainsFocus(node) { presenter.endEditing() }
         guard reach.layoutHit?.isLive ?? true, reach.lifetime?.survivesFocus(in: presenter) ?? true else { return ["pressed": NSNull()] }
         // The press, its target checked after the focus's callbacks too.
         var pressed: Any = NSNull()
