@@ -444,6 +444,9 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// A finger began dragging `scrollView`, which UIKit moves from now until it rests, before any scroll callback
     /// of the gesture.
     package func dragBegan(_ scrollView: UIScrollView) {
+        #if os(iOS)
+        PinchLift.clearIfEnded(for: scrollView)
+        #endif
         moving.add(scrollView)
         syncScreenRefreshInterval()
         presenter?.leaves?.dragBegan()
