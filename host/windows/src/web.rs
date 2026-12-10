@@ -84,9 +84,9 @@ impl Arm {
             return Err(format!("{} did not load ({error})", path.display()));
         }
         let symbol = |name: &str| {
-            let name = format!("{name}\0");
+            let c_name = format!("{name}\0");
             // SAFETY: a loaded module and a NUL-terminated name.
-            unsafe { GetProcAddress(module, name.as_ptr()) }
+            unsafe { GetProcAddress(module, c_name.as_ptr()) }
                 .map(|f| f as *const c_void)
                 .ok_or_else(|| format!("{} has no {name}", path.display()))
         };
@@ -229,9 +229,11 @@ impl Frames {
         let (_, flags) = self.window?;
         let arm = match Arm::load() {
             Ok(arm) => arm,
+            // The DLL is the app's own file; the WebView2 runtime's absence
+            // is told later, by the DLL.
             Err(why) => {
                 self.arm = Some(None);
-                unavailable(p, format!("WebView2 is unavailable: {why}"));
+                unavailable(p, format!("the app's web module cannot be used: {why}"));
                 return None;
             }
         };

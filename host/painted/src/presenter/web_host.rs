@@ -364,8 +364,10 @@ impl Driven {
                     engine.open(&p.web_engine_data(), &self.assets, self.flags, tell);
                     self.engine = Some(engine);
                 }
+                // The module is the app's own file; WPE WebKit's absence is
+                // told later, by the module it opens.
                 Err(why) => {
-                    unavailable(p, format!("WPE WebKit is unavailable: {why}"));
+                    unavailable(p, format!("the app's web module cannot be used: {why}"));
                     return None;
                 }
             }

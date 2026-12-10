@@ -454,38 +454,46 @@ fn a_window_that_cannot_be_seen_is_told() {
     assert_eq!(fake.calls(), vec![Call::Seen(false), Call::Seen(true)]);
 }
 
-/// An engine that is missing, or that stops, leaves every frame empty and
-/// says why once; `tree` calls the frames unavailable, each frame hears
-/// `error` with why for each `src` it shows, and nothing more is asked of it.
+/// A web module that cannot be used, or an engine that stops, leaves every
+/// frame empty and says why once, naming which: the module (missing, without
+/// its ABI, or of another ABI) or the engine. `tree` calls the frames
+/// unavailable, each frame hears `error` with why for each `src` it shows,
+/// and nothing more is asked of it.
 #[test]
-fn a_missing_or_failed_engine_says_why_once() {
-    const LINE: &str =
-        "iframe: WPE WebKit is unavailable: not here, so an iframe keeps its box and draws nothing";
+fn an_unusable_module_or_a_failed_engine_says_why_once() {
     let plan = contract::compile(APP).unwrap();
-    let (mut p, _) = Presenter::<()>::boot_with(
-        &plan.encode(),
-        (),
-        (300., 400.),
-        1.,
-        std::path::PathBuf::new(),
-        PainterChoice::Cpu,
-    )
-    .unwrap();
-    p.serve_web_engine(
-        Box::new(|| Err("not here".into())),
-        std::path::PathBuf::new(),
-        true,
-        false,
-    );
-    for _ in 0..3 {
-        p.frame();
-        p.web_turn(true);
+    for why in [
+        "/app/libexact_web.so did not load (cannot open shared object file)",
+        "/app/libexact_web.so has no exact_web_abi",
+        "/app/libexact_web.so has ABI 9, not 1",
+    ] {
+        let (mut p, _) = Presenter::<()>::boot_with(
+            &plan.encode(),
+            (),
+            (300., 400.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        p.serve_web_engine(
+            Box::new(move || Err(why.into())),
+            std::path::PathBuf::new(),
+            true,
+            false,
+        );
+        for _ in 0..3 {
+            p.frame();
+            p.web_turn(true);
+        }
+        let reason = format!("the app's web module cannot be used: {why}");
+        let line = format!("iframe: {reason}, so an iframe keeps its box and draws nothing");
+        let journal = p.host().runner().journal().collect::<Vec<_>>().join("\n");
+        assert_eq!(journal.matches(&line).count(), 1, "{journal}");
+        let tree = exact_painted::agent::handle(&mut p, r#"{"op":"tree"}"#);
+        assert!(tree.contains("\"unavailable\":true"), "{tree}");
+        assert_eq!(heard(&p), format!("error {reason};"));
     }
-    let journal = p.host().runner().journal().collect::<Vec<_>>().join("\n");
-    assert_eq!(journal.matches(LINE).count(), 1, "{journal}");
-    let tree = exact_painted::agent::handle(&mut p, r#"{"op":"tree"}"#);
-    assert!(tree.contains("\"unavailable\":true"), "{tree}");
-    assert_eq!(heard(&p), "error WPE WebKit is unavailable: not here;");
 
     let (mut p, fake) = boot(1.);
     fake.draw(1, (300, 100), [255, 0, 0, 255], [0, 0, 300, 100]);
