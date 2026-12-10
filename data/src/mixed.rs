@@ -96,6 +96,7 @@ pub struct Mixed<J, R> {
     javascript_reached: bool,
     app_id: String,
     grants: String,
+    child_grants: [exact_runner::ParsedGrants; 2],
     revision: String,
     retain_rust: Option<Retain<R>>,
     // The last bit keeps a tool reply's child token through dispatch.
@@ -127,10 +128,6 @@ pub struct Mixed<J, R> {
 
 fn unavailable(message: impl Into<String>) -> DataError {
     DataError::Unavailable(message.into())
-}
-
-fn kept_names(grants: &str) -> BTreeSet<String> {
-    Store::new(grants, []).granted().iter().cloned().collect()
 }
 
 impl<J: DataSource, R: DataSource> Mixed<J, R> {
@@ -213,7 +210,15 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             javascript.placement() == Placement::Worker,
             rust.placement() == Placement::Worker,
         ];
-        let overlap = !kept_names(javascript.grants()).is_disjoint(&kept_names(rust.grants()));
+        let child_grants = [
+            exact_runner::ParsedGrants::parse(javascript.grants()),
+            exact_runner::ParsedGrants::parse(rust.grants()),
+        ];
+        let overlap = !child_grants[0]
+            .granted()
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .is_disjoint(&child_grants[1].granted().iter().collect::<BTreeSet<_>>());
         let mut sets = Vec::new();
         let mut set_of = [None, None];
         if workers.iter().any(|w| *w) {
@@ -247,6 +252,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             javascript_reached: true,
             app_id,
             grants,
+            child_grants,
             revision,
             retain_rust,
             continuations: BTreeMap::new(),
@@ -408,9 +414,8 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             key: recorded_key(&recorded),
             child: None,
         });
-        let grants = self.child_grants(rust);
         if self.child_placement(rust) == Placement::Worker {
-            let mut scratch = Store::new(&grants, []);
+            let mut scratch = Store::new_parsed(&self.child_grants[rust as usize], []);
             scratch.set_call(call);
             let answer = match recorded {
                 Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::source_turn::<
@@ -507,7 +512,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 }
             };
         }
-        let mut local = turns::child_store(&grants, store, call);
+        let mut local = turns::child_store_parsed(&self.child_grants[rust as usize], store, call);
         let first = matches!(recorded, Recorded::Answer { .. });
         let result = match recorded {
             Recorded::WorkerTurn { .. } => unreachable!("a worker turn belongs to a worker"),

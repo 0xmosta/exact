@@ -47,13 +47,22 @@ pub(super) fn recorded_key(recorded: &Recorded) -> Key {
 
 /// The store a child is called with: `store`'s entries its `grants` admit,
 /// its facts, and the id of the call being made.
-pub(super) fn child_store(grants: &str, store: &Store, call: Option<u64>) -> Store {
-    let mut local = Store::new(grants, envelope::snapshot(store, grants));
+pub(super) fn child_store_parsed(
+    grants: &exact_runner::ParsedGrants,
+    store: &Store,
+    call: Option<u64>,
+) -> Store {
+    let mut local = Store::new_parsed(grants, envelope::snapshot_parsed(store, grants));
     local.set_facts(exact_runner::CallFacts {
         call,
         ..store.facts()
     });
     local
+}
+
+#[cfg(test)]
+pub(super) fn child_store(grants: &str, store: &Store, call: Option<u64>) -> Store {
+    child_store_parsed(&exact_runner::ParsedGrants::parse(grants), store, call)
 }
 
 impl<J: DataSource, R: DataSource> Mixed<J, R> {
@@ -223,8 +232,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             token,
             child: None,
         });
-        let grants = self.javascript.grants();
-        let mut local = child_store(grants, store, None);
+        let mut local = child_store_parsed(&self.child_grants[0], store, None);
         let result = self
             .javascript
             .module_delivery(&mut local, kept, outcome)

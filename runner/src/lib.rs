@@ -195,7 +195,8 @@ pub mod forma {
 }
 pub use secrets::{SecretLease, SecretWait, SharedSecrets};
 pub use store::{
-    CallFacts, Socket, SocketCall, Store, StoreChange, StoreError, StoreReadSet, StoreWrite,
+    CallFacts, ParsedGrants, Socket, SocketCall, Store, StoreChange, StoreError, StoreReadSet,
+    StoreWrite,
 };
 pub use uses::{svg_filters, svg_islands, uses, Capability, Uses};
 pub use viewport::{

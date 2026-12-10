@@ -136,7 +136,7 @@ impl<D: DataSource + 'static> Placed<D> {
         initial_changes: Option<exact_runner::Changed>,
     ) -> Result<(), DataError> {
         let (jobs, rx) = channel::<Job>();
-        let grants = self.grants.clone();
+        let grants = self.parsed_grants.clone();
         let storage_changed = self.storage_changed.clone();
         let ambient_clock = self.ambient_clock.clone();
         let ambient_entropy = self.ambient_entropy.clone();
@@ -221,7 +221,7 @@ impl<D: DataSource + 'static> Placed<D> {
                                             call: *call,
                                         })
                                         .collect();
-                                    let local = Store::new(&grants, snapshot);
+                                    let local = Store::new_parsed(&grants, snapshot);
                                     source.keep_sent(&local, &view, refused);
                                     if local.clock_reads() > 0 {
                                         ambient_clock.store(true, Ordering::Release);
@@ -241,7 +241,7 @@ impl<D: DataSource + 'static> Placed<D> {
                                 guard,
                                 reply,
                             } => {
-                                let mut local = Store::new(&grants, snapshot);
+                                let mut local = Store::new_parsed(&grants, snapshot);
                                 local.set_facts(facts);
                                 let result = match &mut source {
                                     Ok(source) => source
@@ -270,7 +270,7 @@ impl<D: DataSource + 'static> Placed<D> {
                                 if let (Ok(source), Some((in_flight, snapshot))) =
                                     (&mut source, retirement)
                                 {
-                                    let local = Store::new(&grants, snapshot);
+                                    let local = Store::new_parsed(&grants, snapshot);
                                     forget(source, &local, &in_flight);
                                     if local.clock_reads() > 0 {
                                         ambient_clock.store(true, Ordering::Release);
@@ -321,7 +321,7 @@ impl<D: DataSource + 'static> Placed<D> {
                                 reply,
                             ),
                         };
-                    let mut local = Store::new(&grants, snapshot);
+                    let mut local = Store::new_parsed(&grants, snapshot);
                     local.set_facts(facts);
                     let first = outcome.is_none();
                     let result = match &mut source {

@@ -300,6 +300,7 @@ pub struct Placed<D> {
     /// The base app's id, when `named` was given one: a replacement naming it takes `app_id` too.
     base: Option<String>,
     grants: String,
+    parsed_grants: Arc<exact_runner::ParsedGrants>,
     preloads: Vec<exact_runner::request::Preload>,
     launch: Option<exact_runner::request::Launch>,
     revision: Option<String>,
@@ -403,6 +404,7 @@ impl<D: DataSource + 'static> Placed<D> {
             app_id: source.app_id().to_string(),
             base: None,
             grants: source.grants().to_string(),
+            parsed_grants: Arc::new(exact_runner::ParsedGrants::parse(source.grants())),
             preloads: source.preloads().to_vec(),
             launch: source.launch(),
             revision: source.revision().map(str::to_string),
@@ -1017,7 +1019,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     )
                 })
                 .collect();
-            let snapshot = envelope::snapshot(store, &self.grants);
+            let snapshot = envelope::snapshot_parsed(store, &self.parsed_grants);
             let mut queue = owner.lock().unwrap();
             // A dispatched turn not yet handed over whose call this view lets
             // go is never sent: under the same lock as the marker, so it is
@@ -1343,7 +1345,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             .collect();
         let unsent = owner.lock().unwrap().turn(Job::Keep {
             calls,
-            snapshot: envelope::snapshot(store, &self.grants),
+            snapshot: envelope::snapshot_parsed(store, &self.parsed_grants),
             refused,
         });
         drop(unsent);
