@@ -153,9 +153,9 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// Admission checks shared by dispatch and verify's unanswered-source check:
+    /// Admission checks shared by dispatch, effects, and verify's unanswered-source check:
     /// value grants, declared options, grant/origin/foreground rules, and member rules.
-    fn admit_gate(
+    pub(super) fn admit_gate(
         &self,
         row: &ModulesRow,
         args: &Json,
@@ -245,6 +245,33 @@ impl<D: DataSource> Runner<D> {
         note(&mut self.data, outcome);
     }
 
+    /// Refusals that run before `admit_gate` on every module call (reads, sends,
+    /// and effects): a member-only row called directly, or `"origin": "person"`
+    /// called outside the app (LLP 1133.010 D12).
+    pub(super) fn admit_prefix(&mut self, row: &ModulesRow, cause: Cause) -> Option<Json> {
+        let origin = cause.origin();
+        // A member is an option of its owner's call, never a call of its own.
+        if let Some(owner) = self.substitute(row)["memberOf"].as_str() {
+            let why = format!(
+                "{} is a member of {owner}: pass it to that call",
+                self.key(row)
+            );
+            return Some(json!({ "error": "NotSupportedError", "message": why }));
+        }
+        // Presence is not delegable (LLP 1133.010 D12): a person's check
+        // fails for a tool or a wake before anything is asked, in every state.
+        if self.substitute(row)["origin"] == "person" && origin != CallOrigin::App {
+            self.log(format!(
+                "{}: refused, person-required ({} origin)",
+                self.key(row),
+                origin.word()
+            ));
+            self.call_person_required();
+            return Some(json!({ "error": "PERMISSION_DENIED", "message": "person-required" }));
+        }
+        None
+    }
+
     /// Admission (module doc) and then what answers: a refusal or the
     /// substitute's answer, a ticket, or the implementation. A read of a
     /// registration source joins or leaves its registration by what was
@@ -257,34 +284,7 @@ impl<D: DataSource> Runner<D> {
         send: bool,
         timeout: Option<f64>,
     ) -> Decision {
-        self.admitted_with(row, args, cause, send, timeout, false)
-    }
-
-    /// [`Self::admitted`] for `module_call_linked`, where `admitted_dispatch`
-    /// is true when the call is the runner's own already-admitted Contract
-    /// forward (LLP 1133.002 D14).
-    pub(super) fn admitted_dispatch(
-        &mut self,
-        row: &ModulesRow,
-        args: &Json,
-        cause: Cause,
-        send: bool,
-        timeout: Option<f64>,
-        admitted_dispatch: bool,
-    ) -> Decision {
-        self.admitted_with(row, args, cause, send, timeout, admitted_dispatch)
-    }
-
-    fn admitted_with(
-        &mut self,
-        row: &ModulesRow,
-        args: &Json,
-        cause: Cause,
-        send: bool,
-        timeout: Option<f64>,
-        admitted_dispatch: bool,
-    ) -> Decision {
-        let decision = self.decided(row, args, cause, send, timeout, admitted_dispatch);
+        let decision = self.decided(row, args, cause, send, timeout);
         if self.registers(row) {
             self.registration_decided(row, args, cause, &decision);
         }
@@ -299,29 +299,10 @@ impl<D: DataSource> Runner<D> {
         cause: Cause,
         send: bool,
         timeout: Option<f64>,
-        admitted_dispatch: bool,
     ) -> Decision {
         let origin = cause.origin();
-        // A member is an option of its owner's call, never a call of its own.
-        if let Some(owner) = self.substitute(row)["memberOf"].as_str() {
-            let why = format!(
-                "{} is a member of {owner}: pass it to that call",
-                self.key(row)
-            );
-            return Decision::Now(json!({ "error": "NotSupportedError", "message": why }));
-        }
-        // Presence is not delegable (LLP 1133.010 D12): a person's check
-        // fails for a tool or a wake before anything is asked, in every state.
-        if self.substitute(row)["origin"] == "person" && origin != CallOrigin::App {
-            self.log(format!(
-                "{}: refused, person-required ({} origin)",
-                self.key(row),
-                origin.word()
-            ));
-            self.call_person_required();
-            return Decision::Now(
-                json!({ "error": "PERMISSION_DENIED", "message": "person-required" }),
-            );
+        if let Some(refused) = self.admit_prefix(row, cause) {
+            return Decision::Now(refused);
         }
         // A name whose grants are per argument asks permission only for an
         // argument it was given: `getUserMedia(audio=false)` asks for no
@@ -352,7 +333,7 @@ impl<D: DataSource> Runner<D> {
             return Decision::Now(err);
         }
         if let Some(kinds) = self.listed_kinds(row) {
-            return self.decide_listed(row, args, cause, kinds, admitted_dispatch);
+            return self.decide_listed(row, args, cause, kinds);
         }
         if self.registers(row) && !self.registration_room(row, args) {
             self.log(format!(
@@ -711,9 +692,6 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn admit(&self, row: &ModulesRow, args: &Json, cause: Cause) -> Result<(), String> {
         let origin = cause.origin();
         let sub = self.substitute(row);
-        if sub["origin"] == "input" && (!cause.input_started() || self.page.hidden) {
-            return Err(format!("person-required ({} origin)", origin.word()));
-        }
         let grants = self.module_grants();
         let lines: Vec<&str> = (grants.lines())
             .filter_map(|l| l.split_whitespace().next())
@@ -818,6 +796,9 @@ impl<D: DataSource> Runner<D> {
                     })?;
                 }
             }
+        }
+        if sub["origin"] == "input" && (!cause.input_started() || self.page.hidden) {
+            return Err(format!("person-required ({} origin)", origin.word()));
         }
         let applies = sub["when"]
             .as_object()

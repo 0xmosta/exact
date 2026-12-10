@@ -1,3 +1,4 @@
+use super::super::provenance::{CallOrigin, Cause};
 use crate::{
     Answer, DataError, DataSource, Dispatch, HoldAnswer, Outcome, Reply, Request, Runner, Store,
     Work,
@@ -592,4 +593,336 @@ fn value_grants_dotted_list_prefix_and_asks_with_object_value_grants() {
         ),
         super::Decision::Forward
     ));
+}
+
+#[test]
+fn effect_person_required_resolves_permission_through_substitute_for() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let string = b.primitive(TypeKind::String);
+    let by_src = b.source("eff.by", &[], string);
+    b.module(
+        by_src,
+        ("eff", "@fixture/eff"),
+        "by",
+        true,
+        false,
+        "always",
+        "",
+        &json!({
+            "effect": true,
+            "permissionBy": {
+                "mode": {
+                    "name": "camera",
+                    "initial": "prompt",
+                    "denied": "NotAllowedError"
+                }
+            },
+            "write": { "state": "done", "value": "yes" }
+        })
+        .to_string(),
+    );
+    let req_src = b.source("eff.req", &[], string);
+    b.module(
+        req_src,
+        ("eff", "@fixture/eff"),
+        "req",
+        true,
+        false,
+        "always",
+        "",
+        &json!({
+            "effect": true,
+            "permission": {
+                "name": "outer",
+                "initial": "granted",
+                "denied": "NotAllowedError",
+                "requires": {
+                    "macos": ["inner"]
+                }
+            },
+            "permissionList": [{
+                "name": "inner",
+                "initial": "prompt",
+                "denied": "NotAllowedError"
+            }],
+            "write": { "state": "done", "value": "yes" }
+        })
+        .to_string(),
+    );
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+
+    let mut r = Runner::boot_stored(
+        b.finish().unwrap(),
+        Grants(""),
+        Kernel::with_monospace(),
+        vec![],
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_module_target("macos");
+
+    for (send, args, key) in [
+        ("by", json!({ "mode": true }), "eff.by"),
+        ("req", json!({}), "eff.req"),
+    ] {
+        for (origin_name, cause) in [
+            ("tool", Cause::raised(CallOrigin::Tool)),
+            ("wake", Cause::wake(1)),
+        ] {
+            r.journal.clear();
+            let req = Request::native(
+                json!({ "extension": "eff", "send": send, "args": args })
+                    .to_string()
+                    .into_bytes(),
+            );
+            let Dispatch::Run(Work::Now(work)) = r.as_cause(cause, |r| r.native_work(&req)) else {
+                panic!("{key} under {origin_name} must refuse immediately without holding");
+            };
+            let Outcome::Response(resp) = work() else {
+                panic!("expected response");
+            };
+            let ans: Json = serde_json::from_slice(&resp.body).unwrap();
+            assert_eq!(ans["error"], "NotAllowedError", "{key} under {origin_name}");
+            assert!(
+                r.device_holds().is_empty(),
+                "{key} under {origin_name} must open no permission hold"
+            );
+            assert!(
+                r.journal.iter().any(|l| {
+                    l.contains(&format!(
+                        "{key}: refused, person-required ({origin_name} origin)"
+                    ))
+                }),
+                "{key} under {origin_name} journal: {:?}",
+                r.journal
+            );
+        }
+    }
+
+    // Positive control: person/app origin opens a permission hold for the resolved permission.
+    let reply = start_effect(&mut r, "eff", "by", json!({ "mode": true }));
+    assert!(reply.lock().unwrap().is_none());
+    assert_eq!(r.device_holds().len(), 1);
+}
+
+#[test]
+fn effect_admission_enforces_member_of_person_origin_and_members_refused() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let string = b.primitive(TypeKind::String);
+    let member_src = b.source("eff.sub", &[], string);
+    b.module(
+        member_src,
+        ("eff", "@fixture/eff"),
+        "sub",
+        true,
+        false,
+        "never",
+        "",
+        &json!({ "effect": true, "memberOf": "owner.call" }).to_string(),
+    );
+    let person_src = b.source("eff.presence", &[], string);
+    b.module(
+        person_src,
+        ("eff", "@fixture/eff"),
+        "presence",
+        true,
+        false,
+        "never",
+        "",
+        &json!({
+            "effect": true,
+            "origin": "person",
+            "write": { "state": "ok", "value": "yes" }
+        })
+        .to_string(),
+    );
+    let owner_src = b.source("eff.owner", &[], string);
+    b.module(
+        owner_src,
+        ("eff", "@fixture/eff"),
+        "owner",
+        true,
+        false,
+        "never",
+        "",
+        &json!({
+            "effect": true,
+            "takes": ["title"],
+            "write": { "state": "ok", "value": "yes" }
+        })
+        .to_string(),
+    );
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+
+    let mut r = Runner::boot_stored(
+        b.finish().unwrap(),
+        Grants(""),
+        Kernel::with_monospace(),
+        vec![],
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+
+    // 1. `memberOf` refuses direct calls with NotSupportedError naming the owner.
+    let member_ans = start_effect(&mut r, "eff", "sub", json!({}))
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(member_ans["error"], "NotSupportedError");
+    assert!(member_ans["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("owner.call"));
+
+    // 2. `"origin": "person"` refuses tool/wake origins with PERMISSION_DENIED and admits app.
+    for cause in [Cause::raised(CallOrigin::Tool), Cause::wake(1)] {
+        let req = Request::native(
+            json!({ "extension": "eff", "send": "presence", "args": {} })
+                .to_string()
+                .into_bytes(),
+        );
+        let Dispatch::Run(Work::Now(work)) = r.as_cause(cause, |r| r.native_work(&req)) else {
+            panic!("person effect must refuse immediately");
+        };
+        let Outcome::Response(resp) = work() else {
+            panic!("expected response");
+        };
+        let ans: Json = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(ans["error"], "PERMISSION_DENIED");
+        assert_eq!(ans["message"], "person-required");
+    }
+    let person_ok = start_effect(&mut r, "eff", "presence", json!({}))
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    assert!(person_ok.get("error").is_none());
+
+    // 3. `members_refused` rejects unknown options and `mediation: "silent"`, while admitting valid args.
+    let bad_opt = start_effect(&mut r, "eff", "owner", json!({ "title": "hi", "bogus": 1 }))
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(bad_opt["error"], "NotSupportedError");
+    assert!(bad_opt["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("`bogus`"));
+    let silent = start_effect(&mut r, "eff", "owner", json!({ "mediation": "silent" }))
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(silent["error"], "NotSupportedError");
+    let owner_ok = start_effect(&mut r, "eff", "owner", json!({ "title": "hi" }))
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    assert!(owner_ok.get("error").is_none());
+}
+
+#[test]
+fn scalar_input_origin_checks_grants_before_input_evidence() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let string = b.primitive(TypeKind::String);
+    let src = b.source("clip.read", &[], string);
+    b.module(
+        src,
+        ("clip", "@fixture/clip"),
+        "read",
+        true,
+        false,
+        "never",
+        "",
+        &json!({
+            "origin": "input",
+            "nameGrants": ["clipboard.read"]
+        })
+        .to_string(),
+    );
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+    let plan = b.finish().unwrap();
+
+    // Without the grant and without input evidence, grants are checked first (LLP 1133.002 D14).
+    let mut r = Runner::boot_stored(
+        plan.clone(),
+        Grants(""),
+        Kernel::with_monospace(),
+        vec![],
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let row = r.plan.modules[0].clone();
+    let err = r.admit(&row, &json!({}), Cause::boot()).unwrap_err();
+    assert!(
+        err.starts_with("grant-missing"),
+        "expected grant-missing before person-required, got: {err}"
+    );
+    let decision = r.admitted(&row, &json!({}), Cause::boot(), true, None);
+    assert!(
+        matches!(decision, super::Decision::Now(ref v) if v["error"] == "NotAllowedError" && v.get("message").is_none()),
+        "expected plain NotAllowedError on missing grant"
+    );
+
+    // With the grant and without input evidence, the origin check refuses as person-required.
+    let mut granted = Runner::boot_stored(
+        plan,
+        Grants("clipboard.read\n"),
+        Kernel::with_monospace(),
+        vec![],
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let row = granted.plan.modules[0].clone();
+    let err = granted.admit(&row, &json!({}), Cause::boot()).unwrap_err();
+    assert!(
+        err.starts_with("person-required"),
+        "expected person-required once granted, got: {err}"
+    );
+
+    // With the grant and window input evidence, admission succeeds.
+    let win = granted.as_person(|r| {
+        r.note_input(&crate::Event::Press);
+        r.cause()
+    });
+    assert!(granted.admit(&row, &json!({}), win).is_ok());
+}
+
+#[test]
+fn unlisted_row_malformed_or_non_object_settings_refused_at_boot() {
+    for bad in ["{not-json", "[]", "null", "42", ""] {
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        let src = b.source("ext.read", &[], string);
+        b.module(
+            src,
+            ("ext", "@fixture/ext"),
+            "read",
+            false,
+            false,
+            "never",
+            "",
+            bad,
+        );
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let res = Runner::boot_stored(
+            b.finish().unwrap(),
+            Grants(""),
+            Kernel::with_monospace(),
+            vec![],
+            Default::default(),
+            "/",
+        );
+        assert!(
+            matches!(res, Err(crate::RunnerError::InvalidModuleSettings { .. })),
+            "expected InvalidModuleSettings for {bad:?}"
+        );
+    }
 }

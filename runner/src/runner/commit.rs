@@ -1236,6 +1236,7 @@ impl<D: DataSource> Runner<D> {
                 self.forgot = true;
                 self.mark_member_dirty(i);
                 self.log(super::lines::kept(ticket, &self.target_name(target)));
+                self.discard_listed_forward(&request.body);
                 return;
             }
         }

@@ -552,7 +552,9 @@ impl<D: DataSource> Runner<D> {
         }
         #[cfg(test)]
         SUBSTITUTE_PARSES.with(|n| n.set(n.get() + 1));
-        let mut sub = serde_json::from_str(self.plan.str(row.substitute)).unwrap_or_default();
+        let mut sub: Json = serde_json::from_str(self.plan.str(row.substitute))
+            .expect("boot validated module settings JSON");
+        debug_assert!(sub.is_object(), "boot validated module settings object");
         self.this_target(&mut sub);
         let sub = std::sync::Arc::new(sub);
         (self.extensions.substitutes.borrow_mut()).insert(key, sub.clone());
@@ -1118,7 +1120,7 @@ impl<D: DataSource> Runner<D> {
         let (exact, mut args) = self.exact_args(&row, body, &v);
         self.clamp_bounds(&row, &mut args);
         self.resolve_of(&row, &mut args);
-        let (cause, from_runner) = self.module_call_cause(&row, native);
+        let (cause, issued) = self.module_call_cause(&row, native);
         self.with_module_grants(native.grants.as_deref(), |this| {
             // A send that answers nothing (LLP 1133.004 D5) settles once done,
             // as does one that lists what it answers (`region_list.rs`).
@@ -1133,7 +1135,13 @@ impl<D: DataSource> Runner<D> {
             this.sampled_ask(&row, &args);
             // The call's request, when its reply carries handles (`handles.rs`).
             let request = this.claim_request(body);
-            let decision = this.admitted_dispatch(&row, &args, cause, send, timeout, from_runner);
+            // A Contract read the runner issued was already admitted once under its ask's cause.
+            let decision = match issued {
+                listed::Issued::Read => Decision::Forward,
+                listed::Issued::Send | listed::Issued::Data => {
+                    this.admitted(&row, &args, cause, send, timeout)
+                }
+            };
             let out = match decision {
                 Decision::Forward => {
                     if !send {

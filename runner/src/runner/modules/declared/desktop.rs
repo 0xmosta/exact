@@ -476,15 +476,6 @@ impl<D: DataSource> Runner<D> {
         open.len() < REGISTRATIONS_MAX || self.open_at(row, args).is_some()
     }
 
-    /// Whether a registration of `row` with `args` is currently open.
-    pub(in crate::runner::modules) fn open_registration(
-        &self,
-        row: &ModulesRow,
-        args: &Json,
-    ) -> bool {
-        self.open_at(row, args).is_some()
-    }
-
     /// Whether the Contract resource currently being asked has already joined
     /// an open registration of `row` with `args` and is still awake (LLP
     /// 1133.002 D14): a refresh is not re-judged for input evidence.

@@ -240,23 +240,17 @@ impl<D: DataSource> Runner<D> {
         cause: Cause,
     ) -> Effect {
         let declared = self.plan.str(row.declared).to_owned();
-        // The grants, origin and foreground every call is held to (LLP
-        // 1133.002 D14), before anything else; a grant matched by value
-        // fails with its own code.
-        if let Err((code, why)) = self.value_grants(row, &args) {
-            self.log(format!("{}: refused, {why}", self.key(row)));
-            return Effect::Now(json!({ "error": code, "message": why }));
-        }
-        if let Some((refused, why)) = self.undeclared_refusal(row, &args) {
-            self.log(format!("{}: refused, {why}", self.key(row)));
+        // The member, person, grant, origin and foreground rules every call
+        // is held to (LLP 1133.002 D14), before anything else.
+        if let Some(refused) = self.admit_prefix(row, cause) {
             return Effect::Now(refused);
         }
-        if let Err(why) = self.admit(row, &args, cause) {
+        if let Err((err, why, person)) = self.admit_gate(row, &args, cause) {
             self.log(format!("{}: refused, {why}", self.key(row)));
-            let message = why
-                .starts_with("person-required")
-                .then_some("person-required");
-            return Effect::Now(json!({ "error": "NotAllowedError", "message": message }));
+            if person {
+                self.call_person_required();
+            }
+            return Effect::Now(err);
         }
         if self.host_target() == "android" && self.substitute(row)["list"]["androidGroups"] == true
         {
@@ -340,7 +334,7 @@ impl<D: DataSource> Runner<D> {
                 None => Effect::Now(Json::Null),
             };
         }
-        let said = self.say_person_required(row, true, cause);
+        let said = self.say_person_required(row, &args, true, cause);
         // The permission that settles the call: its own, or one it requires.
         let sub = self.substitute_for(row, &args);
         let permission = &sub["permission"];

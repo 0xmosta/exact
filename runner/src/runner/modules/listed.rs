@@ -49,6 +49,17 @@ impl ListedKinds {
     }
 }
 
+/// How a `module_call_linked` request arrived from the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Issued {
+    /// A Contract read (`Target::Resource`) the runner already admitted once under its ask's cause.
+    Read,
+    /// A Contract listed send (`Target::Mutation` / `Target::Sent`) keeping its ask's cause.
+    Send,
+    /// Data code, an unlisted send, or a forged/replayed call judged under `arriving_data_cause`.
+    Data,
+}
+
 /// Boot-validated listed metadata held on [`Runner`].
 pub(in crate::runner) struct Listed {
     rows: Vec<Option<ListedKinds>>,
@@ -56,9 +67,9 @@ pub(in crate::runner) struct Listed {
     any: bool,
     /// The runner's own requests whose dispatch keeps its ask's cause
     /// (`module_call_cause`), by source and body until `append_request`
-    /// numbers them, then by ticket, each taken once.
-    staged: Vec<(String, Vec<u8>, Cause)>,
-    issued: BTreeMap<u64, (Vec<u8>, Cause)>,
+    /// numbers them, then by ticket, each taken once (`bool`: Contract read).
+    staged: Vec<(String, Vec<u8>, Cause, bool)>,
+    issued: BTreeMap<u64, (Vec<u8>, Cause, bool)>,
 }
 
 /// Read `plan.modules[index]` from its stored settings text: `Ok(None)` if unlisted,
@@ -417,7 +428,8 @@ impl<D: DataSource> Runner<D> {
 
     /// Stage a Contract forward until `append_request` assigns its ticket:
     /// a listed mutation's, and a registration's read (`declared/desktop.rs`),
-    /// whose dispatch joins the registration under the ask's cause.
+    /// Stage a runner-issued Contract forward so its dispatch (`module_call_cause`)
+    /// keeps its ask's cause instead of falling through to `arriving_data_cause`.
     pub(super) fn stage_listed_forward(
         &mut self,
         row: &ModulesRow,
@@ -425,10 +437,8 @@ impl<D: DataSource> Runner<D> {
         body: &[u8],
         cause: Cause,
     ) {
-        let staged = match target {
-            Target::Mutation(_) | Target::Sent(..) => self.listed_kinds(row).is_some(),
-            Target::Resource(_) => self.registers(row),
-        };
+        let is_read = matches!(target, Target::Resource(_));
+        let staged = is_read || self.listed_kinds(row).is_some();
         if staged {
             let src = self.plan.str(self.plan.sources[row.source.0 as usize].name);
             if self.listed.staged.len() >= MAX_ISSUED {
@@ -436,7 +446,7 @@ impl<D: DataSource> Runner<D> {
             }
             self.listed
                 .staged
-                .push((src.to_owned(), body.to_vec(), cause));
+                .push((src.to_owned(), body.to_vec(), cause, is_read));
         }
     }
 
@@ -445,7 +455,12 @@ impl<D: DataSource> Runner<D> {
         if self.listed.staged.is_empty() {
             return;
         }
-        if let Some(i) = self.listed.staged.iter().rposition(|(_, b, _)| b == body) {
+        if let Some(i) = self
+            .listed
+            .staged
+            .iter()
+            .rposition(|(_, b, _, _)| b == body)
+        {
             self.listed.staged.remove(i);
         }
     }
@@ -461,17 +476,17 @@ impl<D: DataSource> Runner<D> {
         if self.listed.staged.is_empty() {
             return false;
         }
-        let Some(i) = (self.listed.staged.iter()).position(|(s, b, _)| s == source && b == body)
+        let Some(i) = (self.listed.staged.iter()).position(|(s, b, _, _)| s == source && b == body)
         else {
             return false;
         };
-        let (_, body, cause) = self.listed.staged.remove(i);
+        let (_, body, cause, is_read) = self.listed.staged.remove(i);
         self.prune_listed_issued();
         if self.listed.issued.len() >= MAX_ISSUED {
             let oldest = *self.listed.issued.keys().next().expect("non-empty");
             self.listed.issued.remove(&oldest);
         }
-        self.listed.issued.insert(ticket, (body, cause));
+        self.listed.issued.insert(ticket, (body, cause, is_read));
         true
     }
 
@@ -511,16 +526,15 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Cause for `module_call_linked`, and whether the call is a runner-issued Contract
-    /// forward: a listed mutation or registration read keeps its exact bound cause once at
-    /// dispatch; data-code, forged, replayed and other calls fall through to
-    /// `arriving_data_cause`.
+    /// read or listed send: each keeps its exact bound cause once at dispatch; data-code,
+    /// forged, replayed and other calls fall through to `arriving_data_cause`.
     pub(super) fn module_call_cause(
         &mut self,
         row: &ModulesRow,
         native: &crate::Request,
-    ) -> (Cause, bool) {
+    ) -> (Cause, Issued) {
         let ticket = native.mutation_ticket;
-        let issues = self.listed_kinds(row).is_some() || self.registers(row);
+        let issues = !row.send || self.listed_kinds(row).is_some();
         if let (true, Some(t)) = (issues, ticket) {
             self.prune_listed_issued();
             let src = self.plan.str(self.plan.sources[row.source.0 as usize].name);
@@ -534,35 +548,35 @@ impl<D: DataSource> Runner<D> {
                     .listed
                     .issued
                     .get(&t)
-                    .is_some_and(|(body, _)| body.as_slice() == native.body.as_slice())
+                    .is_some_and(|(body, _, _)| body.as_slice() == native.body.as_slice())
             {
                 self.sample();
-                let (_, cause) = self.listed.issued.remove(&t).expect("checked");
-                return (cause, true);
+                let (_, cause, is_read) = self.listed.issued.remove(&t).expect("checked");
+                return (cause, if is_read { Issued::Read } else { Issued::Send });
             }
         }
         let from = ticket.map_or(Cause::none(), |t| self.ticket_cause(t));
-        (self.arriving_data_cause().with_input_from(from), false)
+        (
+            self.arriving_data_cause().with_input_from(from),
+            Issued::Data,
+        )
     }
 
     /// Decide a call to a plain listed row after `admitted()`'s shared checks; opens no ticket.
     /// A listed registration source judges input evidence once when a reader joins: a refresh
-    /// by an already-joined reader, or the runner's own dispatch of an open registration read,
-    /// is not judged again, while data code is always refused (LLP 1133.002 D14).
+    /// by an already-joined reader is not judged again, while data code is always refused
+    /// (LLP 1133.002 D14).
     pub(super) fn decide_listed(
         &mut self,
         row: &ModulesRow,
         args: &Json,
         cause: Cause,
         kinds: ListedKinds,
-        admitted_dispatch: bool,
     ) -> Decision {
         if self.unavailable(row) || self.unsupported_here(row) {
             return Decision::Now(json!({ "error": "NotSupportedError" }));
         }
-        let joined = self.registers(row)
-            && (self.reader_joined_registration(row, args)
-                || (admitted_dispatch && self.open_registration(row, args)));
+        let joined = self.registers(row) && self.reader_joined_registration(row, args);
         if cause.is_data() || (!joined && !cause.admits_input(kinds, self.now_ms, self.page.hidden))
         {
             let key = self.key(row);

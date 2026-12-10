@@ -287,6 +287,7 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn say_person_required(
         &mut self,
         row: &ModulesRow,
+        args: &Json,
         send: bool,
         cause: Cause,
     ) -> bool {
@@ -294,7 +295,7 @@ impl<D: DataSource> Runner<D> {
         if origin == CallOrigin::App {
             return false;
         }
-        let sub = self.substitute(row);
+        let sub = self.substitute_for(row, args);
         let Some(name) = sub["permission"]["name"].as_str() else {
             return false;
         };
@@ -302,6 +303,7 @@ impl<D: DataSource> Runner<D> {
             && self.asks(row, send)
             && sub["admission"] != "none";
         if refused {
+            self.call_person_required();
             self.log(format!(
                 "{}: refused, person-required ({} origin)",
                 self.key(row),
