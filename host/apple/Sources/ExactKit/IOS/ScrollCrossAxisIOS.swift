@@ -43,13 +43,16 @@ extension ScrollView {
         }
     }
     #endif
+    /// `node` when this is its own scroll view. A route's viewport scrolls its document node, which can be a list with a
+    /// scroll view of its own inside the viewport: the viewport is no scroll view of that list's.
+    func ownNode(_ node: NodeView?) -> NodeView? { node.flatMap { $0.scroll === self ? $0 : nil } }
     /// Refits its node's content when cross-axis mode or the insets change: a plain scroller through `fitScroll()`, a list
     /// its width and, for a row list that does not scroll down, its height, since content that fits an axis the scroller
     /// does not scroll ends with the port the insets leave (`NodeView.scrollContentWidth(for:)`). A size held back for
     /// a scroll to the top (`NodeView.holdsSize`) is the one compared and refitted. With `force == false`, a plain
     /// scroller refits only when the target width changed, or the target height where it does not scroll down.
     func refitContentSize(for node: NodeView, force: Bool = false) {
-        guard node.scroll === self else { return }
+        guard ownNode(node) != nil else { return }
         if let snap = node.presenter?.collections.snapshot(node.id) {
             let width: CGFloat
             if snap.horizontal {
