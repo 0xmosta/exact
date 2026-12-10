@@ -280,7 +280,7 @@ component Setup
           if shown
             text prompt class=Prompt testId="setup-prompt-full"
           else
-            text (prompt.split("\n").slice(0, 4).join("\n")) class=Prompt mask-image="linear-gradient(to bottom, black 55%, transparent)" testId="setup-prompt"
+            text (prompt.split("\n\n").slice(0, 3).join("\n\n")) class=Prompt mask-image="linear-gradient(to bottom, black 55%, transparent)" testId="setup-prompt"
         column id="setup-panel-cli" role="tabpanel" aria-labelledby="setup-tab-cli" display=(tab == "cli" ? "flex" : "none") aria-hidden=(tab != "cli") gap=14 padding="18px 18px 20px" overflow-x="auto" data-markdown-ignore="true" testId="setup-cli-panel"
           text "Clone and set up the checkout, scaffold an app, verify it in Chrome, and start the 100 ms dev loop." font-size="var(--text-sm)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
           column gap=10

@@ -691,11 +691,13 @@ test('the home page copies the instruction to read the repository guide, and the
   expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
 
   const setup = page.getByTestId('setup');
+  const setupPrompt = readSetupPrompt();
   expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt').textContent()).toBe(setupPrompt.split('\n\n').slice(0, 3).join('\n\n'));
   expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
   await setup.getByTestId('copy').click();
   await page.waitForFunction(previous => window.copiedText !== previous, guide);
-  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+  expect(await page.evaluate(() => window.copiedText)).toBe(setupPrompt);
 }));
 
 registerAgentPillTests({ visit, withPage });

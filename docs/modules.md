@@ -12,9 +12,13 @@ the prompt, or run `bun exact.mjs add` in the app's folder:
 Add the Exact standard module that this app needs. The list of modules is https://github.com/expo/exact/blob/main/docs/modules.md, and the Exact checkout has the same page at docs/modules.md.
 
 1. If this folder is not an Exact app (it has no exact.mjs and app.contract), stop and tell me.
+
 2. Pick the module for the feature I asked for. If no module fits, or I did not name a feature, ask me.
+
 3. Run `bun exact.mjs add <module>` in the app's folder.
+
 4. Import what you use, as the command says. If it prints a grant, add the grant to app.ts.
+
 5. Tell me which module you added and what the command printed.
 ```
 
