@@ -86,16 +86,27 @@ style AgentPillBody
   min-width=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.35 color="var(--color-text-secondary)"
 
 style SetupTab
-  padding="11px 0" margin-bottom=-1 border-bottom="2px solid transparent"
+  padding="11px 0" border-bottom="2px solid transparent"
   color="var(--color-text-secondary)" transition="color 120ms ease"
   :hover
     color="var(--color-text-default)"
 
 style SetupTabActive
-  padding="11px 0" margin-bottom=-1 border-bottom="2px solid var(--color-text-default)"
+  padding="11px 0" border-bottom="2px solid var(--color-text-default)"
   color="var(--color-text-default)"
   :hover
     color="var(--color-text-default)"
+
+style SetupSelect
+  display="none" height=30 min-width=0
+  border="0.5px solid var(--color-border-default)" border-radius="var(--radius-md)"
+  background-color="var(--color-background-default)" color="var(--color-text-default)"
+  font-family="var(--font-sans)" font-size="var(--text-sm)" font-weight=500 cursor="pointer"
+  transition="border-color 120ms ease"
+  @media (max-width: 640px)
+    display="block"
+  :hover
+    border-color="var(--color-border-hover)"
 
 style ShowMorePill
   position="relative" display="flex" align-items="center" height=32 margin-top=-16 padding="0 14px"
@@ -206,6 +217,8 @@ component Setup
     tab = "cli"
   action pickPlatforms
     tab = "platforms"
+  action pickTab(value: string)
+    tab = value
   action tabKey(k: string, e: KeyboardEvent)
     if k == "ArrowRight"
       preventDefault()
@@ -240,8 +253,14 @@ component Setup
   view
     column align-items="center" testId="setup"
       column align-self="stretch" border="0.5px solid var(--color-border-default)" border-radius=12 background-color="var(--color-background-code)" overflow="hidden"
-        row align-items="center" justify-content="space-between" gap=12 padding="0 6px 0 16px" border-bottom="0.5px solid var(--color-border-secondary)" background-color="var(--color-background-subtle)"
-          row role="tablist" aria-label="Set up Exact" gap=18 overflow-x="auto"
+        row align-items="center" justify-content="space-between" gap=12 min-height=40 padding="0 6px 0 16px" border-bottom="0.5px solid var(--color-border-secondary)" background-color="var(--color-background-subtle)"
+          select value=tab change=pickTab aria-label="Set up Exact" class=SetupSelect data-markdown-ignore="true" testId="setup-select"
+            option "Agent prompt" value="prompt"
+            option "CLI" value="cli"
+            option "Web & native" value="platforms"
+          row role="tablist" aria-label="Set up Exact" gap=18 min-width=0 margin-bottom=-1 overflow-x="auto" overflow-y="hidden" scrollbar-width="none"
+            @media (max-width: 640px)
+              display="none"
             button id="setup-tab-prompt" press=pickPrompt key=tabKey appearance="none" role="tab" aria-selected=(tab == "prompt") class=(tab == "prompt" ? SetupTabActive : SetupTab) testId="setup-tab-prompt"
               text "Agent prompt" font-size="var(--text-sm)" font-weight=500 white-space="nowrap"
             button id="setup-tab-cli" press=pickCli key=tabKey appearance="none" role="tab" aria-selected=(tab == "cli") class=(tab == "cli" ? SetupTabActive : SetupTab) data-markdown-ignore="true" testId="setup-tab-cli"
@@ -250,10 +269,12 @@ component Setup
               text "Web & native" font-size="var(--text-sm)" font-weight=500 white-space="nowrap"
           row align-items="center" gap=4 flex-shrink=0
             if tab == "prompt"
-              link href=markdownPath target="_blank" class=Item testId="setup-markdown" data-markdown-ignore="true"
+              link href=markdownPath target="_blank" aria-label="View markdown" class=Item testId="setup-markdown" data-markdown-ignore="true"
                 row align-items="center" gap=4
                   image "symbol:icon.file" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
                   text "View markdown" class=ActionText
+                    @media (max-width: 374px)
+                      display="none"
             CopyButton(id=(tab == "prompt" ? id : `setup-${tab}`), source=(tab == "prompt" ? prompt : tab == "cli" ? cliCommands() : platformCommands()), copiedId=copiedId, copyBlock=copyBlock)
         view id="setup-panel-prompt" role="tabpanel" aria-labelledby="setup-tab-prompt" display=(tab == "prompt" ? "block" : "none") aria-hidden=(tab != "prompt") padding="18px 18px 28px" overflow-x="auto"
           if shown
