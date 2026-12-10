@@ -13,6 +13,7 @@ import { hostTriple } from './tools.mjs';
 import { refreshCargoRustBindings } from './cargo-dep-info.mjs';
 import { resolveApp } from './app.mjs';
 import { linkCheckout } from './paths.mjs';
+import { linkable } from './linked-plan.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
 
 test('a failed generated web module build releases the checkout (#3684)', () => {
@@ -339,7 +340,7 @@ moduleTest('an existing shape generator still rebuilds after a Contract edit', (
 test('exact new --rust writes a data crate that joins the generated workspace, and no host crate', () => {
   const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-new-rust-'))), dir = resolve(scratch, 'field-log');
   try {
-    createApp(dir, { rust: true, title: 'Field Log', with: ['linux'] });
+    createApp(dir, { rust: true, title: 'Field Log', with: ['linux', 'macos'] });
     assert.equal(existsSync(resolve(dir, 'app.ts')), false);
     for (const file of ['data/Cargo.toml', 'data/build.rs', 'data/src/lib.rs']) assert.ok(existsSync(resolve(dir, file)), file);
     for (const file of ['Cargo.toml', 'Cargo.lock', '.cargo', 'apple', 'web', 'linux']) assert.equal(existsSync(resolve(dir, file)), false, file);
@@ -351,7 +352,15 @@ test('exact new --rust writes a data crate that joins the generated workspace, a
     assert.equal(loads.status, 0, loads.stderr);
     const { packages, workspace_root } = JSON.parse(loads.stdout);
     assert.equal(workspace_root, workspace);
-    for (const name of ['field-log-data', 'field-log-web', 'field-log-linux']) assert.ok(packages.some(p => p.name === name), name);
+    for (const name of ['field-log-data', 'field-log-web', 'field-log-linux', 'field-log-apple']) assert.ok(packages.some(p => p.name === name), name);
+    // Its Apple crate's plan is baked before Cargo and linked beside the archive, as an authored crate's that takes the
+    // linked bake is; one whose data crate is not data/ has no Rust baker `bakeOutside` runs, and embeds its plan.
+    const apple = resolve(workspace, 'apple');
+    const crate = { targets: [{ kind: ['custom-build'], src_path: resolve(apple, 'build.rs') }, { kind: ['lib'], src_path: resolve(apple, 'src/lib.rs') }] };
+    assert.equal(linkable({ dir }, crate), true);
+    renameSync(resolve(dir, 'data'), resolve(dir, 'log'));
+    assert.equal(linkable({ dir }, crate), false);
+    renameSync(resolve(dir, 'log'), resolve(dir, 'data'));
     // The source answers the starter's one source, under the type app.json names.
     assert.match(readFileSync(resolve(dir, 'data/src/lib.rs'), 'utf8'), /pub struct FieldLog;[^]*"greeting" =>/);
     const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
@@ -363,6 +372,43 @@ test('exact new --rust writes a data crate that joins the generated workspace, a
     assert.match(readFileSync(resolve(dir, 'app.contract'), 'utf8'), /^\/\/ Field Log: the view\. data\/src\/lib\.rs answers/);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }, 300_000);
+
+// A Contract edit to a generated Rust app reaches its Apple build as a bake and a link: the bake runs before Cargo with
+// the build script's own executable, which links the data crate the archive does (exact_bake::take_linked).
+test.skipIf(process.platform !== 'darwin')('a generated Rust app\'s Apple build compiles no Rust for a view edit, and its data crate for a shape edit', () => {
+  const root = resolve(import.meta.dir, '..');
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-linked-rust-'))), dir = resolve(scratch, 'linked-rust-fixture');
+  try {
+    createApp(dir, { rust: true, title: 'Linked Rust Fixture', with: ['macos'] });
+    const env = { ...process.env, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: resolve(scratch, 'target'), EXACT_UPDATE_TRUST: 'development' };
+    const path = resolve(dir, 'app.contract');
+    // What building after `edit` compiled, and whether it built.
+    const build = (edit = text => text) => {
+      writeFileSync(path, edit(readFileSync(path, 'utf8')));
+      const built = spawnSync(process.execPath, ['host/apple/build.mjs', 'linked-rust-fixture-apple'], { cwd: root, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 << 20 });
+      const said = `${built.stdout}${built.stderr}`;
+      return { ok: built.status === 0, said, archive: /Compiling linked-rust-fixture-apple /.test(said), data: /Compiling linked-rust-fixture-data /.test(said) };
+    };
+    const linkedPlan = () => readFileSync(new Bun.Glob('target/bake/**/macos-*.baked/app.plan').scanSync({ cwd: scratch, absolute: true }).next().value, 'latin1');
+    let built = build();
+    assert.ok(built.ok, built.said);
+    // Cargo establishes a newly generated file's watch on the following build.
+    build();
+    built = build(text => text.replace('text "Linked Rust Fixture" role=', 'text "Edited title" role='));
+    assert.ok(built.ok, built.said);
+    assert.deepEqual([built.archive, built.data], [false, false], 'a view edit compiles no Rust');
+    assert.ok(linkedPlan().includes('Edited title'), 'the linked plan is the edited one');
+    built = build(text => text.replace('shape Greeting', 'shape Extra\n  value: number\n\nshape Greeting'));
+    assert.ok(built.ok, built.said);
+    assert.equal(built.data, true, 'a shape edit compiles the data crate the bake runs');
+    // A field the data crate does not fill fails the build: no plan is baked against the crate as it was.
+    const before = linkedPlan();
+    built = build(text => text.replace('  text: string', '  count: number\n  text: string'));
+    assert.equal(built.ok, false);
+    assert.match(built.said, /missing `count`|missing field `count`/);
+    assert.equal(linkedPlan(), before);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 1_500_000);
 
 test('exact new --rust refuses, before writing, a Snapback starter', () => {
   const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-new-rust-refusal-'))), dir = resolve(scratch, 'notes');

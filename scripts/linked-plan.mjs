@@ -106,7 +106,8 @@ function stripTrustGateExtern(text) {
 
 /** Whether this Apple entry can read a linked plan. Standard TypeScript
  * entries bake with exact-js-bake; Rust build scripts opt in with
- * exact_bake::take_linked and register their own compiled executable.
+ * exact_bake::take_linked (a Rust-data app's generated one through
+ * exact_bake::host::app) and register their own compiled executable.
  * Other scripts and entries declaring their own PLAN/COMPAT still embed.
  * Embedding archives keep their plans, since their caller supplies no
  * linked sections. Widget builds link the plan into their shared framework. */
@@ -114,7 +115,9 @@ export function linkable(app, pkg) {
   const read = (target) => { try { return readFileSync(target.src_path, 'utf8'); } catch { return null; } };
   const script = pkg.targets.find(t => t.kind.includes('custom-build')), entry = pkg.targets.find(t => t.kind.some(k => ['lib', 'rlib', 'staticlib'].includes(k)));
   if (!script || !entry) return false;
-  if (read(script)?.includes('exact_bake::take_linked(')) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
+  // `bakeOutside` runs the registered Rust baker for an app with data/Cargo.toml, where `exact new --rust` puts it.
+  const rust = read(script) ?? '';
+  if (rust.includes('exact_bake::take_linked(') || (rust.includes('exact_bake::host::app(') && existsSync(resolve(app.dir, 'data/Cargo.toml')))) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
   if (!existsSync(resolve(app.dir, 'app.ts')) || existsSync(resolve(app.dir, 'data/Cargo.toml'))) return false;
   if (![APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, appleBuildScript('../../..')].includes(stripTrustGateExtern(read(script)))) return false;
   const source = read(entry) ?? '';
