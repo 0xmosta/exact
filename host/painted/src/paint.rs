@@ -780,15 +780,25 @@ impl Painter {
         self.replay_kept(&walk, &kept, scene.roots.len(), space);
         self.flush_fixed(&mut walk);
         self.paint_sheets(&mut walk);
-        self.paint_ghost(&mut walk);
         let top = self.top_layer_split(scene.menu.as_ref());
         self.paint_alerts(&mut walk, top, false);
+        let ghost_above = top.is_some_and(|(top_serial, manual_surface)| {
+            self.alerts
+                .iter()
+                .any(|a| a.serial > top_serial && (a.above_surface || manual_surface))
+        });
+        if !ghost_above {
+            self.paint_ghost(&mut walk);
+        }
         self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
         if let Some(menu) = &scene.menu {
             self.menu(menu);
         }
         self.paint_top_surface(viewport);
         self.paint_alerts(&mut walk, top, true);
+        if ghost_above {
+            self.paint_ghost(&mut walk);
+        }
         self.finish_native_passes(&mut walk);
         self.rows_end();
         if let Some((px, py)) = scene.pointer {

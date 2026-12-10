@@ -893,7 +893,7 @@ impl<D: DataSource> Presenter<D> {
             self.brush.pointer_modality = true;
         }
         // A sheet's scrim, or its drag once past the slop (`stage/touch.rs`).
-        if self.stage_move(x, y, now_ms, event_ms, slop) {
+        if self.stage_move(x, y, now_ms, event_ms, slop)? {
             self.clear_popover_down(self.pointer_kind);
             return Ok(true);
         }
@@ -1211,7 +1211,7 @@ impl<D: DataSource> Presenter<D> {
         self.pointers.cancelled &= !bit;
         self.pointers.held_mask[3] &= !k.bit();
         self.brush.ripples.input(now_ms);
-        if self.stage_up(x, y, now_ms, event_ms) {
+        if self.stage_up(x, y, now_ms, event_ms)? {
             self.alert_pointer_up(x, y, now_ms, true, false);
             if self.agent_contact.kind() == Some(k) {
                 self.agent_contact = crate::agent::contact::AgentContact::None;

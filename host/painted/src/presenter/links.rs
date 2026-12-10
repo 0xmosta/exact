@@ -187,7 +187,7 @@ impl<D: DataSource> Presenter<D> {
         link: PressLink,
         now_ms: f64,
     ) -> Option<ViewId> {
-        self.follow(from, &link.href?, now_ms);
+        self.follow(link.owner, &link.href?, now_ms);
         Some(from)
     }
 
@@ -795,3 +795,66 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "links_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod owner_follow_tests {
+    use super::*;
+
+    #[test]
+    fn inner_press_handler_removing_its_node_still_follows_enclosing_route_link() {
+        let source = r#"routes nav
+  home "/"
+    next "/next"
+
+component App
+  state showInner = true
+  action follow(loc: string)
+    nav = go(nav, loc)
+  action hideInner
+    showInner = false
+  view
+    main navigationKey="home" navigate=follow width=320 height=240
+      text top(nav).url testId="url"
+      link href="/next" testId="wrap" width=200 height=60
+        if showInner
+          box testId="inner" press=hideInner width=200 height=60
+            text "Go"
+        else
+          text "Gone"
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (320., 240.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let k = p.host.kernel();
+        let inner = k.node_by_key(k.find_by_test_id("inner")[0]).unwrap().id;
+        let (x, y, w, h) = p.rect_of(inner).unwrap();
+        let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+        assert!(p.pointer_down(cx, cy, 1.).is_ok());
+        assert!(p.pointer_up(cx, cy, 2.).is_ok());
+        assert_eq!(
+            p.host.runner().slot("showInner"),
+            Some(&exact_plan::Value::Bool(false))
+        );
+        let url = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("url")[0])
+            .unwrap()
+            .props
+            .str(PropId::Text);
+        assert_eq!(url, Some("/next"));
+        let logs: Vec<&str> = p.host.runner().journal().collect();
+        assert!(
+            !logs.iter().any(|line| line.contains("no navigation root")),
+            "expected no stranded-link log: {logs:?}"
+        );
+    }
+}

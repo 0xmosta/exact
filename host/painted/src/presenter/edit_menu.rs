@@ -195,10 +195,10 @@ impl<D: DataSource> Presenter<D> {
 
     /// Dispatch authored `contextmenu` handlers and `contextPopover` for `id`,
     /// reporting whether the native text-editing default menu is still needed.
-    /// A `mouse` click's handlers get the pointer's record: `point` from each
-    /// listener's own box, the secondary button released and none held (DOM's
-    /// `button` 2, `buttons` 0). A key's, and a listener's with no box, get
-    /// the record the runner gives a menu asked for with no point.
+    /// Handlers get `point` from each listener's own content box (or `(0, 0)`
+    /// offsets with the viewport point when a listener has no painted box, such
+    /// as a `visibility="hidden"` inline ancestor): DOM `button` 2 for a
+    /// secondary click and 0 for the keyboard menu key, with `buttons` 0.
     fn context_menu_default(&mut self, id: ViewId, point: (f32, f32), mouse: bool) -> bool {
         self.defer_role_recovery(|p| p.context_menu_default_inner(id, point, mouse))
     }
@@ -234,13 +234,24 @@ impl<D: DataSource> Presenter<D> {
             }
             at = node.parent;
         }
-        // Each record is the click's as it was made: an earlier handler may
-        // move or hide a later listener.
+        // Each record is captured at `point` before handlers run: an earlier
+        // handler may move or hide a later listener.
         let path: Vec<_> = path
             .into_iter()
             .map(|(key, view)| {
-                let record = mouse.then(|| self.pointer_record(view, point.0, point.1, 2, 0));
-                (key, record.flatten())
+                let record = if mouse {
+                    self.pointer_record_or_client(view, point.0, point.1, 2, 0)
+                } else {
+                    self.pointer_record_with_contact_or_client(
+                        view,
+                        point.0,
+                        point.1,
+                        0,
+                        0,
+                        (PointerKind::Mouse, 1, false),
+                    )
+                };
+                (key, record)
             })
             .collect();
         let mut prevented = false;
@@ -779,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clicks_contextmenu_carries_its_point_from_each_listener_and_a_keys_carries_none() {
+    fn contextmenu_carries_its_point_from_each_listener_for_clicks_and_keys() {
         let source = r#"component App
   state log = ""
   state gone = false
@@ -812,15 +823,21 @@ mod tests {
         };
         let (target, outer) = (view(&p, "target"), view(&p, "outer"));
         let (x, y, w, h) = p.rect_of(target).unwrap();
+        let key_at = (x, y + h);
         let at = (x + w / 2., y + h / 2.);
         let (ox, oy, ..) = p.rect_of(outer).unwrap();
         p.set_focus(Some(target), 0.);
         assert!(p.context_menu_key("ContextMenu", "ContextMenu", false));
         p.context_menu_at_point(at);
-        // The click's inner handler hides the outer listener, which still
-        // hears the click's record, from the box it had.
+        // Both the keyboard menu key (at bottom-left of target) and the click
+        // pass their points; the click's inner handler hides the outer
+        // listener, which still hears the click's record from its prior box.
         let want = format!(
-            "inner 0@0,0 outer 0@0,0 inner 2@{},{} outer 2@{},{} ",
+            "inner 0@{},{} outer 0@{},{} inner 2@{},{} outer 2@{},{} ",
+            key_at.0,
+            key_at.1,
+            key_at.0 - ox - 10.,
+            key_at.1 - oy - 10.,
             at.0,
             at.1,
             at.0 - ox - 10.,
@@ -831,6 +848,42 @@ mod tests {
             Some(want.as_str())
         );
         assert!(p.rect_of(outer).is_none(), "the outer listener is hidden");
+    }
+
+    #[test]
+    fn secondary_click_on_visible_word_keeps_viewport_point_for_hidden_inline_listener() {
+        let source = r#"component App
+  state seen = ""
+  action onMenu(e: PointerEvent)
+    seen = `${e.button}@${e.clientX},${e.clientY}/${e.offsetX},${e.offsetY}`
+  view
+    column width=360 height=240 padding=24
+      text
+        text visibility="hidden" contextmenu=onMenu
+          text "Visible" testId="word" visibility="visible"
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (360., 240.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let k = p.host.kernel();
+        let word = k.node_by_key(k.find_by_test_id("word")[0]).unwrap().id;
+        let (x, y, w, h) = p.rect_of(word).unwrap();
+        let at = (x + w / 2., y + h / 2.);
+        assert!(at.0 > 0. && at.1 > 0., "word rect must be away from origin");
+        p.context_menu_at_point(at);
+        let want = format!("2@{},{}/0,0", at.0, at.1);
+        assert_eq!(
+            p.host.runner().slot("seen").and_then(|v| v.as_str()),
+            Some(want.as_str())
+        );
     }
 
     #[test]

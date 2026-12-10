@@ -250,14 +250,14 @@ fn nan_x_move_while_sheet_drag_pending_reaches_pointer_validation() {
     p.pointer_move(x, y + 30., t + 16.).unwrap();
     assert!(p.stage_follows_finger());
     assert!(p.contact.is_none());
-    // Active vertical sheet drag keeps handling valid Y without falling into hover.
-    assert_eq!(p.pointer_move(f32::NAN, y + 40., t + 24.), Ok(true));
+    // Active vertical sheet drag rejects non-finite coordinates without falling into hover.
+    assert!(p.pointer_move(f32::NAN, y + 40., t + 24.).is_err());
     assert!(p.stage_follows_finger());
     p.pointer_cancel(t + 32.).unwrap();
 }
 
 #[test]
-fn nan_xy_move_on_pending_sheet_starts_drag_as_main_does() {
+fn nan_xy_move_on_pending_sheet_is_rejected_without_starting_drag() {
     let mut p = phone_source(APP);
     tap(&mut p, "open-info");
     after(&mut p, 1000.);
@@ -266,8 +266,9 @@ fn nan_xy_move_on_pending_sheet_starts_drag_as_main_does() {
     let (x, y) = (200., frame.1 + 10.);
     p.pointer_down(x, y, t).unwrap();
     assert!(p.stage_drag_pending());
-    assert_eq!(p.pointer_move(f32::NAN, f32::NAN, t + 8.), Ok(true));
-    assert!(p.stage_follows_finger());
+    assert!(p.pointer_move(f32::NAN, f32::NAN, t + 8.).is_err());
+    assert!(!p.stage_follows_finger());
+    assert!(p.stage_drag_pending());
     p.pointer_cancel(t + 16.).unwrap();
 }
 

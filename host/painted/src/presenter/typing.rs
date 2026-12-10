@@ -566,6 +566,15 @@ impl<D: DataSource> Presenter<D> {
             && (!self.alert_message(id) || self.alert_message_overflows(id))
     }
 
+    /// Whether inline node `id` has a positive painted rectangle held where
+    /// the live tree places it on an attached display.
+    pub(super) fn inline_shown(&self, id: ViewId) -> bool {
+        self.display.allows(self.host.kernel(), id)
+            && self
+                .inline_box(id)
+                .is_some_and(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0)
+    }
+
     /// A focus candidate before radio groups and tablists reduce to one
     /// Tab stop. A TV remote uses every candidate (LLP 1115.001.003 D4).
     /// An authored negative `tabindex` excludes a candidate. `boxed` says
@@ -581,7 +590,7 @@ impl<D: DataSource> Presenter<D> {
         self.focus_refusal(id).is_none()
             && explicit.is_none_or(|i| i >= 0)
             && self.focusable(id)
-            && (boxed.contains(&id) || self.inline_box(id).is_some())
+            && (boxed.contains(&id) || self.inline_shown(id))
     }
 
     /// Tab's default action, HTML's sequential focus navigation (LLP 1088
@@ -613,7 +622,7 @@ impl<D: DataSource> Presenter<D> {
         // other focus is not: that search starts as from no focus.
         let focused = (self.focus).filter(|f| {
             let candidate = boxed.contains(f)
-                || self.inline_box(*f).is_some()
+                || self.inline_shown(*f)
                     && self.inline_block(*f).is_some_and(|b| boxed.contains(&b));
             candidate && !self.tabbable(*f, boxed)
         });

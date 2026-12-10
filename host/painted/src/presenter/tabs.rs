@@ -44,10 +44,7 @@ impl<D: DataSource> Presenter<D> {
     fn role_focusable(&self, id: ViewId, boxed: &BTreeSet<ViewId>) -> bool {
         self.focus_refusal(id).is_none()
             && self.focusable(id)
-            && (boxed.contains(&id)
-                || self
-                    .inline_box(id)
-                    .is_some_and(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0))
+            && (boxed.contains(&id) || self.inline_shown(id))
     }
 
     pub(super) fn tab_key(&mut self, id: ViewId, name: &str, now_ms: f64) -> bool {

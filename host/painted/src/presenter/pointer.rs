@@ -531,6 +531,18 @@ impl<D: DataSource> Presenter<D> {
         buttons: u8,
     ) -> Option<PointerEvent> {
         let contact = self.primary_contact();
+        self.pointer_record_with_contact_or_client(view, x, y, button, buttons, contact)
+    }
+
+    pub(super) fn pointer_record_with_contact_or_client(
+        &mut self,
+        view: ViewId,
+        x: f32,
+        y: f32,
+        button: i8,
+        buttons: u8,
+        contact: (PointerKind, u32, bool),
+    ) -> Option<PointerEvent> {
         record_for(self, view, (x, y), button, buttons, contact).or_else(|| {
             record_at(
                 (0.0, 0.0),

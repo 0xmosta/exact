@@ -355,7 +355,14 @@ impl<D: DataSource> Presenter<D> {
         event: f64,
         press: (u32, &'static str),
     ) -> bool {
-        self.stage_cancel(now);
+        self.stage_cancel(if now.is_finite() {
+            now
+        } else {
+            self.host.now()
+        });
+        if !x.is_finite() || !y.is_finite() || !now.is_finite() || !event.is_finite() {
+            return false;
+        }
         // Touches inside an open modal box or painted popover never start
         // sheet scrim, bar, or drag gestures.
         if self.alert_inert() || self.grab_sheet().is_none() {
@@ -454,14 +461,17 @@ impl<D: DataSource> Presenter<D> {
         now: f64,
         event: f64,
         slop: Slop,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if self
             .stage
             .gesture
             .as_ref()
             .is_none_or(|g| g.owner() != self.pointer_kind)
         {
-            return false;
+            return Ok(false);
+        }
+        if !x.is_finite() || !y.is_finite() || !now.is_finite() || !event.is_finite() {
+            return Err("invalid pointer sample or clock".into());
         }
         if let Some(gesture) = &mut self.stage.gesture {
             if let Gesture::Drag {
@@ -484,10 +494,10 @@ impl<D: DataSource> Presenter<D> {
         let Some(highest) =
             (self.front_sheets().last()).map(|s| h - s.heights[s.heights.len() - 1])
         else {
-            return false;
+            return Ok(false);
         };
         match self.stage.gesture {
-            Some(Gesture::Scrim { .. }) => return true,
+            Some(Gesture::Scrim { .. }) => return Ok(true),
             Some(Gesture::Bar {
                 index, cancelled, ..
             }) => {
@@ -497,7 +507,7 @@ impl<D: DataSource> Presenter<D> {
                         *cancelled = true;
                     }
                 }
-                return true;
+                return Ok(true);
             }
             Some(Gesture::Drag {
                 finger,
@@ -507,19 +517,21 @@ impl<D: DataSource> Presenter<D> {
             }) => {
                 let (sideways, upward) = match slop {
                     Slop::Reader(Some(crossing)) => (crossing.sideways, crossing.signs.1 < 0),
-                    Slop::Reader(None) | Slop::ReaderUnowned | Slop::ReaderDisarm => return false,
+                    Slop::Reader(None) | Slop::ReaderUnowned | Slop::ReaderDisarm => {
+                        return Ok(false);
+                    }
                     Slop::Local => {
                         let dx = (x - finger.0).abs();
                         let dy = (y - finger.1).abs();
                         if dx.max(dy) <= SLOP {
-                            return false;
+                            return Ok(false);
                         }
                         (dx > dy, y < finger.1)
                     }
                 };
                 if sideways || !(if upward { directions.0 } else { directions.1 }) {
                     self.stage.gesture = None;
-                    return false;
+                    return Ok(false);
                 }
                 // Past the slop the drag is the sheet's: what the contact
                 // pressed is let go. Dragged directly, the sheet moves from
@@ -547,7 +559,7 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
             Some(Gesture::Drag { .. }) => {}
-            None => return false,
+            None => return Ok(false),
         }
         if let Some(Gesture::Drag {
             finger, start, top, ..
@@ -556,19 +568,28 @@ impl<D: DataSource> Presenter<D> {
             *top = (*start + y - finger.1).clamp(highest, h);
             self.dirty = true;
         }
-        true
+        Ok(true)
     }
 
     /// A contact up: a press on the scrim dismisses; a drag settles on the
     /// detent its speed carries it to, or out of the window.
-    pub(in crate::presenter) fn stage_up(&mut self, x: f32, y: f32, now: f64, event: f64) -> bool {
+    pub(in crate::presenter) fn stage_up(
+        &mut self,
+        x: f32,
+        y: f32,
+        now: f64,
+        event: f64,
+    ) -> Result<bool, String> {
         if self
             .stage
             .gesture
             .as_ref()
             .is_none_or(|g| g.owner() != self.pointer_kind)
         {
-            return false;
+            return Ok(false);
+        }
+        if !x.is_finite() || !y.is_finite() || !now.is_finite() || !event.is_finite() {
+            return Err("invalid pointer sample or clock".into());
         }
         if let Some(Gesture::Drag {
             moving: true,
@@ -584,11 +605,11 @@ impl<D: DataSource> Presenter<D> {
                 if elapsed > gesture::LIFT_STILL {
                     velocity.reset();
                 }
-                self.stage_move(x, y, now, event, Slop::Local);
+                let _ = self.stage_move(x, y, now, event, Slop::Local)?;
             }
         }
         let Some(gesture) = self.stage.gesture.take() else {
-            return false;
+            return Ok(false);
         };
         match gesture {
             Gesture::Bar {
@@ -602,7 +623,7 @@ impl<D: DataSource> Presenter<D> {
                 if !cancelled && self.sheet_bar_target_at(x, y).map(|a| a.0) == Some(index) {
                     self.bar_choose(what, Some(((0., 0.), press)), now);
                 }
-                true
+                Ok(true)
             }
             Gesture::Scrim { modal, .. } => {
                 let closes = (self.host.kernel().node_by_key(modal))
@@ -618,9 +639,9 @@ impl<D: DataSource> Presenter<D> {
                         self.refuse_modal_dismissal(modal, "its closedby is \"none\"", now);
                     }
                 }
-                true
+                Ok(true)
             }
-            Gesture::Drag { moving: false, .. } => false,
+            Gesture::Drag { moving: false, .. } => Ok(false),
             Gesture::Drag {
                 modal,
                 top,
@@ -635,7 +656,7 @@ impl<D: DataSource> Presenter<D> {
                     true,
                     now,
                 );
-                true
+                Ok(true)
             }
         }
     }

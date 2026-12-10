@@ -228,3 +228,39 @@ fn disabled_back_refusal_fires_cancel_and_clean_dismissal_does_not() {
     );
     assert_eq!(slot_num(&mut p, "closed"), 1.0);
 }
+
+#[test]
+fn non_finite_sheet_drag_coordinates_are_rejected_without_corrupting_gesture() {
+    let mut p = phone_source(APP);
+    tap(&mut p, "open-multi");
+    after(&mut p, 1000.0);
+    let (_, large_frame) = p.top_sheet().unwrap();
+
+    // `pointer_down(NaN, y)` must fail without leaving a pending `Gesture::Drag`.
+    let t = p.host().now();
+    let y = large_frame.1 + 10.0;
+    assert!(p.pointer_down(f32::NAN, y, t).is_err());
+    assert!(!p.stage_drag_pending());
+    assert!(p.stage_contact().is_none());
+
+    // Start a real sheet drag past slop, then feed non-finite move/up samples:
+    // they must return Err rather than pushing NaN into velocity/position or
+    // falling through as Ok(false) into hover handling.
+    p.pointer_down(200., y, t + 10.).unwrap();
+    assert!(p.pointer_move(200., y + 20., t + 26.).unwrap());
+    assert!(p.pointer_move(200., y + 60., t + 42.).unwrap());
+    let (_, before_nan) = p.top_sheet().unwrap();
+    assert!(before_nan.1.is_finite());
+
+    assert!(p.pointer_move(200., f32::NAN, t + 58.).is_err());
+    let (_, after_nan) = p.top_sheet().unwrap();
+    assert_eq!(after_nan.1, before_nan.1);
+    assert!(p.pointer_up(200., f32::NAN, t + 74.).is_err());
+
+    // A valid move and release still finish the drag cleanly with finite geometry.
+    assert!(p.pointer_move(200., y + 320., t + 90.).unwrap());
+    assert!(p.pointer_up(200., y + 320., t + 180.).unwrap());
+    after(&mut p, 1000.0);
+    let (_, settled) = p.top_sheet().unwrap();
+    assert!(settled.1.is_finite() && settled.1 > large_frame.1 + 100.0);
+}
