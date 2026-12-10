@@ -602,12 +602,13 @@
      and its actions keep a flat alert's 16px from a row above them (none under only its label's title). */
   :where(#exact-root dialog) { border: none; border-radius: calc(12px * var(--exact-curve-reach)); corner-shape: var(--exact-curve); background-color: var(--exact-secondary-grouped-background); color: var(--exact-label); box-shadow: var(--exact-modal); }
   /* What lies beneath a modal dialog: the author's `::backdrop` colour (`--exact-backdrop-color`, the dialog's own: a
-     dialog inside it doesn't take it), else the scrim. It fades in as the dialog opens and out as the dialog leaves
-     with its exit animation, over Core Animation's default 0.25 s, as the Apple hosts fade it (LLP 1035.001 D11). */
-  :where(#exact-root dialog) { --exact-backdrop-color: initial; }
-  :where(#exact-root dialog)::backdrop { background-color: var(--exact-backdrop-color, var(--exact-scrim)); transition: background-color .25s; }
-  @starting-style { :where(#exact-root dialog[open])::backdrop { background-color: transparent; } }
-  :where(#exact-root dialog:is([data-exiting], [data-exact-dismissing]))::backdrop { background-color: transparent; }
+     dialog inside it doesn't take it), else the scrim, over the author's `::backdrop` filter (`--exact-backdrop-filter`).
+     Both fade in as the dialog opens and out as the dialog leaves with its exit animation, over Core Animation's
+     default 0.25 s, as the Apple hosts fade them (LLP 1035.001 D11); a filter interpolates from `none`. */
+  :where(#exact-root dialog) { --exact-backdrop-color: initial; --exact-backdrop-filter: initial; }
+  :where(#exact-root dialog)::backdrop { background-color: var(--exact-backdrop-color, var(--exact-scrim)); backdrop-filter: var(--exact-backdrop-filter, none); transition: background-color .25s, backdrop-filter .25s; }
+  @starting-style { :where(#exact-root dialog[open])::backdrop { background-color: transparent; backdrop-filter: none; } }
+  :where(#exact-root dialog:is([data-exiting], [data-exact-dismissing]))::backdrop { background-color: transparent; backdrop-filter: none; }
   :where(#exact-root dialog[role="alertdialog"]:not([data-exact-authored-dialog])) { width: min(26rem, calc(100vw - 32px)); padding: 24px; gap: 8px 12px; text-align: start; }
   :where(#exact-root dialog[role="alertdialog"]:not([data-exact-authored-dialog])[aria-label])::before { font-size: 1.125em; }
   :where(#exact-root dialog[role="alertdialog"]:not([data-exact-authored-dialog]) > :not(button, [data-alertpart="message"], [data-alertpart="actions"]), #exact-root dialog[role="alertdialog"]:not([data-exact-authored-dialog]) > [data-alertpart="message"] > *) { font-size: 1em; color: var(--exact-secondary-label); }

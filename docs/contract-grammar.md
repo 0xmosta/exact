@@ -194,9 +194,9 @@ indented beneath it, in a `style` (literal) or under its element before its
 children (where a value may compute, as the element's own attributes do).
 `::placeholder`, under an `input` or `textarea`, admits `color` alone (CSS
 `::placeholder { color }`, LLP 1104 D3); `::backdrop`, under a `dialog`, admits
-`background-color` alone (CSS `::backdrop { background-color }`, LLP 1035.001
-D11: what lies over the page beneath the modal dialog, fading in and out with
-it). Each colour's alpha is its own; the element's own block wins over its
+`background-color` and `backdrop-filter` (CSS `::backdrop { background-color;
+backdrop-filter }`, LLP 1035.001 D11: what lies over the page beneath the
+modal dialog, fading in and out with it). Each colour's alpha is its own; the element's own block wins over its
 class's, and without one the platform's colour or dim stays. Another property
 in either is `lower-unknown-attr`; on another element `lower-attr-tag`.
 

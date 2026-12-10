@@ -1157,6 +1157,34 @@ fn a_dialogs_backdrop_colour_replaces_the_scrim() {
     assert_eq!((r, g, b), (255, 255, 255));
 }
 
+/// LLP 1035.001 D11: a modal dialog's `::backdrop` filter blurs the page
+/// beneath its colour: across a black and white edge the column beside it
+/// reads grey, where the colour alone leaves it black.
+#[test]
+fn a_dialogs_backdrop_filter_blurs_beneath_its_colour() {
+    let page = |filter: &str| {
+        let mut p = boot(&format!(
+            r##"component App
+  view
+    row width="100%" height="100%"
+      column flex=1 background-color="#000000"
+      column flex=1 background-color="#FFFFFF"
+      button "Open" testId="open" commandfor="box" command="show-modal" position="absolute" top=0 left=0 width=120 height=30
+      dialog id="box" testId="box" width=100 height=40
+        ::backdrop
+          background-color="transparent"
+{filter}        text "Hi"
+"##
+        ));
+        tap(&mut p, "open");
+        // The edge is at x 240 of the 480 × 400 window.
+        p.frame().pixel(236, 380).unwrap().red()
+    };
+    assert_eq!(page(""), 0, "no filter: black beside the edge");
+    let grey = page("          backdrop-filter=\"blur(8px)\"\n");
+    assert!((40..215).contains(&grey), "blurred: {grey}");
+}
+
 #[test]
 fn a_removed_popover_cannot_take_back_between_commit_and_layout() {
     let mut p = boot(

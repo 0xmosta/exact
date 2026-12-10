@@ -224,6 +224,7 @@ impl<D: DataSource> Presenter<D> {
                 .backdrop(open.node, open.inputs.dark)
                 .unwrap_or([0, 0, 0, 80]),
         };
+        let filter = self.backdrop_filter(open.node);
         let manual = self.manual_surface();
         let shadow = &mut self.top.overlay.shadow;
         if cfg!(target_os = "windows")
@@ -247,6 +248,7 @@ impl<D: DataSource> Presenter<D> {
             pixels: self.top.overlay.pixels.as_ref().unwrap().1.clone(),
             modal: open.kind == SurfaceKind::Alert,
             scrim,
+            filter,
             shadow: shadow
                 .as_ref()
                 .map(|s| (s.pixels.clone(), s.rect((x, y, w, h)))),

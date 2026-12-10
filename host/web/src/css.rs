@@ -1017,6 +1017,7 @@ fn spell_property(out: &mut String, id: StyleId) {
         StyleId::PlaceholderColor => return out.push_str("--exact-placeholder-color"),
         // @ref LLP 1035.001 D11 — `::backdrop`'s colour, read by neutral.css.
         StyleId::BackdropColor => return out.push_str("--exact-backdrop-color"),
+        StyleId::BackdropPartFilter => return out.push_str("--exact-backdrop-filter"),
         // The tint of a glass material, read by index.html's glass rule.
         StyleId::GlassTint => return out.push_str("--exact-glass-tint"),
         // @ref LLP 1061 D7 — the pressed paint: custom properties input-glue.js

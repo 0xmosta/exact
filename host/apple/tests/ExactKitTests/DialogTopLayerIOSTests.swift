@@ -116,8 +116,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertEqual(top.backdrop.backgroundColor, DialogSheetController.dimming, "over UIKit's dimming")
         XCTAssertTrue(ask.accessibilityViewIsModal)
         XCTAssertEqual(p.dialogHost.observation?["presentation"] as? String, "top-layer")
-        let block = try XCTUnwrap(p.dialogHost.containingBlocks.first { $0.0 == 30 }?.1)
-        XCTAssertEqual(block, HostBlock(width: .size(top.scroller.bounds.width), height: .fit(top.view.bounds.height)), "its block is the window")
+        XCTAssertFalse(p.dialogHost.containingBlocks.contains { $0.0 == 30 }, "its block is the kernel's viewport, which the keys shrink (#3865)")
 
         p.dialogCommand("close", "ask")
         spin { form.presentedViewController == nil }
@@ -325,6 +324,70 @@ final class DialogTopLayerIOSTests: XCTestCase {
         let top = try XCTUnwrap(form.presentedViewController as? DialogSheetController)
         XCTAssertEqual(rgba(top.backdrop.backgroundColor), [0, 0, 0, 0], "`transparent` lays nothing")
         XCTAssertNotNil(top.backdrop.backgroundColor)
+    }
+
+    /// A `::backdrop` filter blurs the whole window beneath the dim, beneath
+    /// a sheet and in the top layer; it comes back after a cover, goes when
+    /// cleared, and a top layer closed mid-fade fades out from where it was
+    /// (LLP 1035.001 D11).
+    func testABackdropFilterBlursBeneathTheDim() throws {
+        guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
+        let (p, controller) = page(scene)
+        let frost: [String: Any] = ["backdrop_part_filter": [["blur": 10]], "written": ["backdrop_part_filter"]]
+        p.apply(wireBatch([["op": "style", "id": 2, "style": frost]]))
+        p.dialogCommand("showModal", "form")
+        spin { !p.menus.inTransition }
+        let form = try XCTUnwrap(controller.presentedViewController as? DialogSheetController)
+        let container = try XCTUnwrap(form.presentationController?.containerView)
+        XCTAssertTrue(form.blur.effect is UIBlurEffect, "the sheet's window is blurred")
+        XCTAssertEqual(form.blur.frame, container.bounds)
+        XCTAssertTrue(container.subviews.first === form.blur, "beneath everything in the sheet's container, UIKit's dimming included")
+        XCTAssertNil(form.sheetPresentationController?.largestUndimmedDetentIdentifier, "UIKit's dimming stays without a colour")
+        // A cover over the sheet takes the backdrop away; it comes back after
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        form.present(cover, animated: false)
+        spin { cover.viewIfLoaded?.window != nil }
+        form.dismiss(animated: false)
+        spin { cover.viewIfLoaded?.window == nil && form.backdrop.alpha == 1 }
+        XCTAssertEqual(form.backdrop.alpha, 1, "back after a cover")
+        XCTAssertTrue(form.blur.effect is UIBlurEffect)
+        p.apply(wireBatch([["op": "style", "id": 2, "style": [:]]]))
+        XCTAssertNil(form.blur.effect, "cleared, the blur goes")
+
+        let top: [String: Any] = Self.painted.merging(["backdrop_part_filter": [["blur": 10]], "written": ["background_color", "border_radius", "backdrop_part_filter"]]) { $1 }
+        p.apply(wireBatch([["op": "style", "id": 30, "style": top]]))
+        p.dialogCommand("showModal", "ask")
+        spin { !p.menus.inTransition }
+        let layer = try XCTUnwrap(form.presentedViewController as? DialogSheetController)
+        let window = try XCTUnwrap(layer.view.window)
+        XCTAssertTrue(layer.blur.effect is UIBlurEffect, "the top layer's window is blurred")
+        XCTAssertEqual(layer.blur.convert(layer.blur.bounds, to: window), window.bounds, "the whole window, the keys' region too")
+        let views = layer.view.subviews
+        XCTAssertLessThan(try XCTUnwrap(views.firstIndex(of: layer.blur)), try XCTUnwrap(views.firstIndex(of: layer.backdrop)), "beneath the dim")
+        XCTAssertLessThan(try XCTUnwrap(views.firstIndex(of: layer.backdrop)), try XCTUnwrap(views.firstIndex(of: layer.scroller)), "and the dialog")
+        // Closed with its dim 40% of the way in, the leaving fade starts
+        // there, not from all the way in: read as soon as it is in the window
+        layer.backdrop.layer.removeAllAnimations()
+        layer.backdrop.alpha = 0.4
+        CATransaction.flush()
+        let leavingDim = { window.subviews.last { !($0 is UIVisualEffectView) && $0.backgroundColor == DialogSheetController.dimming } }
+        var start: Float?, blurred = false
+        p.dialogCommand("close", "ask")
+        spin {
+            if start == nil, let dim = leavingDim() {
+                CATransaction.flush()
+                start = dim.layer.presentation()?.opacity
+                blurred = window.subviews.contains { $0 is UIVisualEffectView && $0 !== layer.blur }
+            }
+            return start != nil || layer.viewIfLoaded?.window == nil
+        }
+        let opacity = try XCTUnwrap(start, "the dim leaves in the window")
+        XCTAssertLessThanOrEqual(opacity, 0.45, "from where its fade had reached")
+        XCTAssertGreaterThan(opacity, 0.2)
+        XCTAssertTrue(blurred, "and the blur with it")
+        spin { leavingDim() == nil }
+        XCTAssertNil(leavingDim(), "then both go")
     }
 
     /// Removed with an exit, it stays in the top layer until the exit ends,

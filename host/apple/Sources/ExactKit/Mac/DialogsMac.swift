@@ -474,8 +474,12 @@ package final class DialogHost {
         // A `::backdrop` colour that changed while it is open, and the header its sheet's rows show.
         for entry in entries where !entry.route && !entry.leaving {
             if let sheet = entry.sheet, sheet.chrome != nil { presenter.navigation.syncDialogSheet(entry) }
-            if let sheet = entry.sheet, sheet.begun { sheet.paintDim(entry.dialog.backdropColor, shown: true) }
-            else { entry.backdrop.needsDisplay = true }
+            if let sheet = entry.sheet, sheet.begun {
+                sheet.paintDim(entry.dialog.backdropColor, filter: entry.dialog.backdropPartOperations, shown: true)
+            } else {
+                entry.backdrop.needsDisplay = true
+                entry.backdrop.filterBackdrop(entry.dialog.backdropPartOperations)
+            }
         }
         var changed = false
         for dialog in presenter.carrying("tag:dialog") where dialog.props["popover"] == nil {
@@ -500,6 +504,7 @@ package final class DialogHost {
         for entry in entries where entry.sheet == nil {
             entry.backdrop.frame = presenter.viewport.bounds
             presenter.zoomOverPage(entry.backdrop)
+            entry.backdrop.filterBackdrop(entry.dialog.backdropPartOperations)
             var frame = entry.frame
             // Without authored insets the HTML modal is centred in its viewport.
             let style = entry.dialog.style
@@ -665,9 +670,10 @@ package final class DialogHost {
     }
 }
 
-final class DialogBackdrop: NSView {
+final class DialogBackdrop: DialogDim {
     weak var host: DialogHost?
-    /// The dialog over it, whose `::backdrop` colour it draws (LLP 1035.001 D11).
+    /// The dialog over it, whose `::backdrop` colour it draws and filter it
+    /// lays (LLP 1035.001 D11).
     package weak var dialog: NodeView?
     private var downOutside = false
     override var isFlipped: Bool { true }

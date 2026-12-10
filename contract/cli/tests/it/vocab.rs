@@ -1169,7 +1169,10 @@ fn menu_bar_attributes_explain_the_fixed_removal_ids() {
 /// part's declaration is no attribute.
 #[test]
 fn parts_answer_with_their_blocks() {
-    let (colour, background) = ("admits `color` alone", "admits `background-color` alone");
+    let (colour, background) = (
+        "admits `color` alone",
+        "`::backdrop { background-color; backdrop-filter }`",
+    );
     for (name, part, admits) in [
         ("::placeholder", "::placeholder", colour),
         ("placeholder-color", "::placeholder", colour),

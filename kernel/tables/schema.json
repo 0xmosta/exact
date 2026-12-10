@@ -6649,6 +6649,18 @@
       "rare": true,
       "layout": true,
       "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the inset pair (`inset-inline-start`, `inset-inline-end`, `inset-inline`): `left` holds the inline start and `right` the end. Not inherited."
+    },
+    {
+      "bit": 326,
+      "field": "backdrop_part_filter",
+      "rare": true,
+      "codec": "backdrop-filter",
+      "hosts": [
+        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, or its dark blur in the dark appearance, whatever radius or saturation is asked (LLP 1053.000 §3); under Reduce Transparency UIKit draws its opaque fill instead; a confirmation UIKit presents as its alert keeps UIKit's dim (LLP 1035.001 D11)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "it filters the window's content view, not its title bar or toolbar, and its radius does not follow page zoom; a confirmation AppKit presents as its alert keeps AppKit's (LLP 1035.001 D11)" },
+        { "host": "android", "fidelity": "best-effort", "why": "before Android 12 nothing is filtered, as a box's `backdrop-filter`; a confirmation in Android's alert window keeps its scrim (LLP 1035.001 D11)" }
+      ],
+      "_comment": "@ref LLP 1035.001 D11: CSS `::backdrop { backdrop-filter }`, written as Contract's `::backdrop` part block on a `dialog`: what lies beneath the modal dialog is filtered, beneath the backdrop's colour (`backdrop_color`, or the platform's dim where that is unset), over what the dim covers. LLP 1053.000 D1's grammar. It fades in and out with the dialog's presentation. Not inherited (it is the dialog's own part)."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 visibility; 29 is CSS's `border-color` shorthand; 30 is a path's `d`, LLP 1055.000 D15; 31 is `filter`, LLP 1003.002; 32 is a box's `clip-path`, LLP 1003.003; 33 is `transform`, LLP 1055.000 D5), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

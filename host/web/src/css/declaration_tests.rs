@@ -34,6 +34,9 @@ fn balance_and_the_part_colours_are_written_for_the_browser() {
     assert_eq!(ink, "--exact-placeholder-color:rgba(0,128,0,0.5019608);");
     let dim = text(StyleId::BackdropColor, "#00000000");
     assert_eq!(dim, "--exact-backdrop-color:rgba(0,0,0,0);");
+    exact_kernel::style::link_backdrop_filter();
+    let frost = text(StyleId::BackdropPartFilter, "blur(10px)");
+    assert_eq!(frost, "--exact-backdrop-filter:blur(10px);");
 }
 
 /// CSS Fonts 4 §6.12: `font-feature-settings` is written as CSS serializes it.

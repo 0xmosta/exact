@@ -179,7 +179,11 @@ impl Em<'_> {
                 parser.emit(self.plan, &mut self.uses)
             })
         {
-            let f = if b.kind == BindingKind::Style && b.id == StyleId::BackdropFilter as u16 {
+            let filter = [
+                StyleId::BackdropFilter as u16,
+                StyleId::BackdropPartFilter as u16,
+            ];
+            let f = if b.kind == BindingKind::Style && filter.contains(&b.id) {
                 format!("()=>{}(({f})(),false)", self.uses.rt("backdropValue"))
             } else {
                 f.to_string()
@@ -516,9 +520,10 @@ impl Em<'_> {
                 "perspective",
                 Some("v=>v==null?v:/^\\s*[+-]?(0+\\.?0*|\\.0+)(px)?\\s*$/i.test(v)?\"none\":typeof v===\"number\"?`${v}px`:v".into()),
             ),
-            StyleId::BackdropFilter => {
+            StyleId::BackdropFilter | StyleId::BackdropPartFilter => {
                 let check = self.uses.rt("backdropValue");
-                one("backdrop-filter", Some(format!("v=>{check}(v)")))
+                let name = if id == StyleId::BackdropFilter { "backdrop-filter" } else { "--exact-backdrop-filter" };
+                one(name, Some(format!("v=>{check}(v)")))
             }
             // @ref LLP 1093 §1 — the row's 0 is CSS `auto`, as css.rs writes
             // it. `setProperty("column-count", "0")` does not stick, so the

@@ -541,6 +541,11 @@ fn a_bound_backdrop_colour_writes_the_private_property() {
         ),
         serde_json::json!([null, "initial", "#123456"])
     );
+    // And its filter, the property neutral.css's `::backdrop` rule reads
+    assert_eq!(
+        css_property(StyleId::BackdropPartFilter),
+        "--exact-backdrop-filter"
+    );
 }
 
 #[test]

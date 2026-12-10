@@ -1051,6 +1051,7 @@ pub(crate) fn css_property(id: StyleId) -> String {
         // @ref LLP 1104 D3 — css.rs's `spell_property`.
         StyleId::PlaceholderColor => return "--exact-placeholder-color".into(),
         StyleId::BackdropColor => return "--exact-backdrop-color".into(),
+        StyleId::BackdropPartFilter => return "--exact-backdrop-filter".into(),
         StyleId::GlassTint => return "--exact-glass-tint".into(),
         StyleId::PositionType => return "position".into(),
         StyleId::BackdropFilter => return "backdrop-filter".into(),

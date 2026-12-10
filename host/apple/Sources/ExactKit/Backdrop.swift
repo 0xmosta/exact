@@ -149,6 +149,11 @@ extension NodeView {
         style["backdrop_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
     }
 
+    /// A dialog's `::backdrop` `backdrop-filter` (LLP 1035.001 D11).
+    var backdropPartOperations: [BackdropOperation] {
+        style["backdrop_part_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
+    }
+
     /// The material this node asks for: the host-policy prop, else a
     /// backdrop, else a popover's default surface (UIKit's popover glass).
     var materialRequest: String? {
@@ -317,6 +322,15 @@ extension NodeView {
         #endif
     }
 
+    /// Its `::backdrop`'s `backdrop-filter` (LLP 1035.001 D11): the system's
+    /// blur a box's draws (`Backdrop.material`), or its dark blur in the dark
+    /// appearance, as the filter covers the window. Nil where none is written
+    /// or where every function is the identity (`blur(0)`, `saturate(1)`).
+    package var backdropPartBlur: UIBlurEffect.Style? {
+        guard backdropPartOperations.contains(where: { $0 != .blur(0) && $0 != .saturate(1) }) else { return nil }
+        return traitCollection.userInterfaceStyle == .dark ? .dark : Backdrop.material
+    }
+
     /// The backdrop blur's effect, nil when this is not a backdrop.
     func backdropEffect() -> UIVisualEffect? {
         guard let view = materialView as? BackdropEffectView else { return nil }
@@ -415,6 +429,29 @@ extension NodeView {
         // The mask would clip the outer shadows: they cast beside the layer,
         // which they follow as it moves (`BackdropShadowMac.swift`).
         syncShadowStand()
+    }
+}
+
+/// What lies beneath a modal dialog on macOS, over the page or the window a
+/// sheet is attached to: its `::backdrop` filter beneath its colour (LLP
+/// 1035.001 D11).
+class DialogDim: NSView {
+    private var drawn: BackdropDrawn?
+
+    /// `operations` over what lies beneath this view in its superview, as a
+    /// box's `backdrop-filter` is drawn. It covers what it filters, so its
+    /// frame is the box.
+    func filterBackdrop(_ operations: [BackdropOperation]) {
+        let drawn = operations.isEmpty ? nil : BackdropDrawn(operations: operations, box: frame)
+        guard drawn != self.drawn else { return }
+        if drawn != nil { wantsLayer = true }
+        guard let layer else { return }
+        self.drawn = drawn
+        guard let drawn else { return layer.backgroundFilters = nil }
+        if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+        // AppKit filters the backdrop only inside a masking layer.
+        if !layer.masksToBounds { layer.masksToBounds = true }
+        layer.backgroundFilters = Backdrop.filters(drawn)
     }
 }
 

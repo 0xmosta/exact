@@ -3811,11 +3811,12 @@ minimum or maximum widths still size the control's layout box.
 What lies over the page beneath a modal `dialog` is the platform's dim:
 UIKit's beneath a sheet or the top layer, the web's and the painted hosts'
 scrim. To colour it, write CSS's `::backdrop` as a block under the `dialog`
-(its value may compute) or in a `style`; it admits `background-color` alone,
-with its own alpha, so `transparent` lays nothing over the page and a
-full-window panel that paints its own dim is not dimmed twice. The dim fades
-in as the dialog opens and out as it leaves (LLP 1035.001 D11; `contract
-vocab ::backdrop`):
+(its value may compute) or in a `style`; its `background-color` has its own
+alpha, so `transparent` lays nothing over the page and a full-window panel
+that paints its own dim is not dimmed twice. Its `backdrop-filter` filters
+the whole window beneath that colour. Both come and go with the dialog, fading
+where the platform fades its dim (LLP 1035.001 D11; `contract vocab
+::backdrop`):
 
 ```contract
 component App

@@ -1395,16 +1395,15 @@ component App
   a child (a `text`, an `image`).
 
 ## ::backdrop: what lies beneath a modal dialog
-names: backdrop, scrim, dim, dimming, modal overlay, overlay colour, backdropColor, UIDimmingView
+names: backdrop, scrim, dim, dimming, modal overlay, overlay colour, backdropColor, UIDimmingView, blurred backdrop, frosted backdrop
 
-CSS's `::backdrop { background-color }` is a block: `::backdrop` on its own line under a `dialog`
-(before its children; there a value may compute) or in a `style`, then `background-color=…`
-indented beneath it. It admits `background-color` alone, with its own alpha (`transparent` lays
-nothing over the page), and fades in and out with the dialog. Without one each platform keeps its
-own dim (UIKit's beneath a sheet, the web's and the painted hosts' scrim).
-
-For a blurred backdrop, cover the window with the `dialog`, set `::backdrop`'s `background-color`
-to `transparent`, and place a `view` carrying `backdrop-filter` behind the dialog's content:
+CSS's `::backdrop { background-color; backdrop-filter }` is a block: `::backdrop` on its own line
+under a `dialog` (before its children; there a value may compute) or in a `style`, then its
+declarations indented beneath it. `background-color` has its own alpha (`transparent` lays nothing
+over the page); `backdrop-filter` (`blur()` and `saturate()`, as on a box) filters the whole window
+beneath that colour. Both come and go with the dialog, fading where the platform fades its dim.
+Without them each platform keeps its own dim (UIKit's beneath a sheet, the web's and the painted
+hosts' scrim) and nothing is filtered.
 
 ```contract
 component App
@@ -1416,24 +1415,20 @@ component App
     main
       button press=open
         text "Open"
-      dialog id="d" width="100%" height="100%" max-width="100%" max-height="100%" background-color="transparent" border-radius=0
+      dialog id="d"
         ::backdrop
-          background-color="transparent"
-        view position="relative" z-index=1 width="15rem" height="100%" background-color="Canvas" padding=16
-          text "Panel"
-          button press=shut
-            text "Done"
-        view position="absolute" inset=0 background-color="light-dark(rgba(0,0,0,0.3), rgba(0,0,0,0.5))" backdrop-filter="blur(8px)" press=shut aria-hidden=true tabindex=-1
+          background-color="light-dark(rgba(255,255,255,0.6), rgba(0,0,0,0.4))"
+          backdrop-filter="blur(10px)"
+        text "Panel"
+        button press=shut
+          text "Done"
 ```
 
-- The panel comes before the scrim with `z-index=1` so initial focus lands on the panel's first
-  control while the scrim fills the window behind it, closes the dialog when pressed, and stays out
-  of the Tab order (`tabindex=-1`).
-- On macOS, `backdrop-filter` samples only its parent's subtree (here the transparent `dialog`), so
-  the page outside the dialog stays sharp; use `::backdrop`'s `background-color` to dim there.
-- Another property in `::backdrop` (`backdrop-filter`, `opacity`) is refused; set opacity in
-  `background-color`'s alpha, and put `backdrop-filter` on a box inside the dialog as above. The
-  block is also refused on any element other than a `dialog`.
+- iOS draws the filter as it draws a box's `backdrop-filter`, the system's blur whatever radius or
+  saturation is asked (LLP 1053.000 §3), dark in the dark appearance. A confirmation a platform
+  presents as its own alert keeps that platform's dim, without the colour or the filter.
+- `opacity` in `::backdrop` is refused; set it in `background-color`'s alpha. The block is also
+  refused on any element other than a `dialog`.
 
 ## view-transition: a route's own entrance and exit
 names: ::view-transition-new, ::view-transition-old, view transition, route transition, screen transition, page transition, navigation animation, view-transition-name, stackAnimation, enterTransition, popExitTransition, transitionSpec, fade route, slide route

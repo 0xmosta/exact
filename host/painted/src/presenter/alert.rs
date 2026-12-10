@@ -984,6 +984,11 @@ impl<D: DataSource> Presenter<D> {
             offset,
             title,
             scrim,
+            filter: if modal {
+                self.backdrop_filter(id)
+            } else {
+                None
+            },
         };
         if let Some(existing) = self.brush.alerts.iter_mut().find(|p| p.key == key) {
             *existing = picture;
@@ -1028,6 +1033,21 @@ impl<D: DataSource> Presenter<D> {
             .mask
             .has(exact_kernel::StyleId::BackdropColor)
             .then(|| crate::paint::rgba(node.style.rare.backdrop_color.resolve(dark)))
+    }
+    /// The author's `::backdrop` filter beneath the modal dialog `id`, drawn
+    /// beneath its scrim (LLP 1035.001 D11).
+    pub(in crate::presenter) fn backdrop_filter(
+        &self,
+        id: ViewId,
+    ) -> Option<exact_kernel::style::BackdropFilter> {
+        let node = self.host.kernel().node(id)?;
+        let filter = &node.style.rare.backdrop_part_filter;
+        (node
+            .style
+            .mask
+            .has(exact_kernel::StyleId::BackdropPartFilter)
+            && !filter.is_none())
+        .then(|| filter.clone())
     }
     /// The platform's dim beneath a modal dialog.
     fn scrim(&self) -> [u8; 4] {
