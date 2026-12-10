@@ -117,15 +117,15 @@ component NotFound
                   text s.title font-size="var(--text-base)" color="var(--color-text-default)" text-decoration="underline"
         text "Or start from" class=Eyebrow
         row flex-wrap="wrap" gap=12
-          link href="/start" class=MissingCard testId="missing-home"
+          link href="/docs/start" class=MissingCard testId="missing-home"
             row align-items="center" justify-content="space-between"
               text "Start here" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=13 height=13 color="var(--color-icon-tertiary)"
-          link href="/learn/contract-for-humans" class=MissingCard
+          link href="/docs/learn/contract-for-humans" class=MissingCard
             row align-items="center" justify-content="space-between"
               text "Learn Contract" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=13 height=13 color="var(--color-icon-tertiary)"
-          link href="/recipes/website" class=MissingCard
+          link href="/docs/recipes/website" class=MissingCard
             row align-items="center" justify-content="space-between"
               text "Website recipe" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=13 height=13 color="var(--color-icon-tertiary)"

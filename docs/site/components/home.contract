@@ -263,18 +263,18 @@ component Setup
         column id="setup-panel-cli" role="tabpanel" aria-labelledby="setup-tab-cli" display=(tab == "cli" ? "flex" : "none") aria-hidden=(tab != "cli") gap=14 padding="18px 18px 20px" overflow-x="auto" data-markdown-ignore="true" testId="setup-cli-panel"
           text "Clone and set up the checkout, scaffold an app, verify it in Chrome, and start the 100 ms dev loop." font-size="var(--text-sm)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
           column gap=10
-            CommandLine(command="git clone https://github.com/expo/exact.git && cd exact", comment="Clone the Exact checkout", href="/start")
-            CommandLine(command="bun scripts/exact.mjs setup", comment="Install the toolchain once", href="/start")
-            CommandLine(command="bun scripts/exact.mjs new ../hello && cd ../hello", comment="Scaffold and enter a new app", href="/start")
-            CommandLine(command="bun exact.mjs test web", comment="Drive and verify in Chrome", href="/recipes/tests")
-            CommandLine(command="bun exact.mjs web", comment="Start the web dev loop", href="/recipes/website")
+            CommandLine(command="git clone https://github.com/expo/exact.git && cd exact", comment="Clone the Exact checkout", href="/docs/start")
+            CommandLine(command="bun scripts/exact.mjs setup", comment="Install the toolchain once", href="/docs/start")
+            CommandLine(command="bun scripts/exact.mjs new ../hello && cd ../hello", comment="Scaffold and enter a new app", href="/docs/start")
+            CommandLine(command="bun exact.mjs test web", comment="Drive and verify in Chrome", href="/docs/recipes/tests")
+            CommandLine(command="bun exact.mjs web", comment="Start the web dev loop", href="/docs/recipes/website")
         column id="setup-panel-platforms" role="tabpanel" aria-labelledby="setup-tab-platforms" display=(tab == "platforms" ? "flex" : "none") aria-hidden=(tab != "platforms") gap=14 padding="18px 18px 20px" overflow-x="auto" data-markdown-ignore="true" testId="setup-platforms-panel"
           text "Start from a tested website pattern, or build and launch native hosts from one Contract." font-size="var(--text-sm)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
           column gap=10
-            CommandLine(command="bun exact.mjs pattern site", comment="Start a prerendered website", href="/start-site")
-            CommandLine(command="bun exact.mjs ios --run", comment="Build and run natively on iOS", href="/recipes/ios-driving")
-            CommandLine(command="bun exact.mjs mac --run", comment="Build and run natively on macOS", href="/start")
-            CommandLine(command="bun exact.mjs agent web tree", comment="Inspect the live UI tree", href="/agents")
+            CommandLine(command="bun exact.mjs pattern site", comment="Start a prerendered website", href="/docs/start-site")
+            CommandLine(command="bun exact.mjs ios --run", comment="Build and run natively on iOS", href="/docs/recipes/ios-driving")
+            CommandLine(command="bun exact.mjs mac --run", comment="Build and run natively on macOS", href="/docs/start")
+            CommandLine(command="bun exact.mjs agent web tree", comment="Inspect the live UI tree", href="/docs/agents")
       if tab == "prompt"
         button press=toggle appearance="none" aria-expanded=shown class=ShowMorePill testId="setup-more"
           text (shown ? "Show less" : "Show more") font-size="var(--text-xs)" font-weight=500 color="var(--color-text-default)"
@@ -310,7 +310,7 @@ component Home
           row flex-wrap="wrap" justify-content="space-between" align-items="center" gap=12
             h2 class=SectionTitle
               text nav.principlesHeading
-            link href="/agents" class=SectionPill data-markdown-ignore="true" testId="principles-agent-mode"
+            link href="/docs/agents" class=SectionPill data-markdown-ignore="true" testId="principles-agent-mode"
               row align-items="center" gap=6
                 image "symbol:icon.stars" aria-hidden=true width=13 height=13 color="var(--color-icon-default)"
                 text "Agent resources" font-size="var(--text-xs)" font-weight=500 color="var(--color-text-default)"
@@ -337,7 +337,7 @@ component Home
             h2 class=SectionTitle
               text "For AI agents"
             text nav.agentIntro font-size="var(--text-sm)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
-          link href="/agents" class=SectionPill testId="all-agent-resources"
+          link href="/docs/agents" class=SectionPill testId="all-agent-resources"
             row align-items="center" gap=6
               text "See all agent resources" font-size="var(--text-xs)" font-weight=500 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=12 height=12 color="var(--color-icon-tertiary)"
@@ -345,7 +345,7 @@ component Home
           for r in nav.agents key=r.id
             AgentRow(href=r.href, title=r.title, detail=r.detail)
       row justify-content="flex-end" margin-top=56 data-markdown-ignore="true"
-        link href="/start" class=NextHomeCard testId="home-next"
+        link href="/docs/start" class=NextHomeCard testId="home-next"
           row gap=4 align-items="center"
             text "Next" text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.25px" color="var(--color-text-secondary)"
             image "symbol:icon.chevronright" aria-hidden=true width=14 height=14 color="var(--color-icon-tertiary)"

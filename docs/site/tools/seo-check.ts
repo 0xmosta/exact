@@ -161,7 +161,7 @@ for (const p of pages) {
       if (!idOf[type] || (node[field] as Node | undefined)?.['@id'] !== idOf[type]) fail(p.path, `${node['@type']}.${field} is not the ${type}'s @id`);
   const main = nodes[0];
   const shown = main.headline ?? main.name;
-  if (p.path !== '/' && shown !== p.title) fail(p.path, `headline ${JSON.stringify(shown)} is not the page title`);
+  if (p.path !== '/' && p.path !== '/docs' && shown !== p.title) fail(p.path, `headline ${JSON.stringify(shown)} is not the page title`);
   for (const href of ICONS) if (!html.includes(` href="${href}"`)) fail(p.path, `no link to ${href}`);
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
   const ogUrls = [...html.matchAll(/<meta property="og:url" content="([^"]*)"/g)].map(m => m[1]);

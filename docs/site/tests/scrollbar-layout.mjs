@@ -8,7 +8,7 @@ export function registerScrollbarLayoutTests({ visit }) {
     const chrome = await suiteBrowser('chromium', classicScrollbars);
     try {
       const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
-      for (const path of ['/modules', '/recipes/website']) {
+      for (const path of ['/docs/modules', '/docs/recipes/website']) {
         await visit(page, path);
         await page.waitForFunction(() => {
           const list = document.querySelector('[data-testid="sidebar-list"]');
@@ -49,9 +49,9 @@ export function registerScrollbarLayoutTests({ visit }) {
         frame: document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().right,
         title: document.querySelector('h1').getBoundingClientRect().left,
       }));
-      await visit(page, '/reference/contract-grammar');
+      await visit(page, '/docs/reference/contract-grammar');
       const short = await edges();
-      await visit(page, '/reference/contract-grammar/built-in-tags');
+      await visit(page, '/docs/reference/contract-grammar/built-in-tags');
       const long = await edges();
       expect([short.scrolls, long.scrolls, short.gutter > 0]).toEqual([false, true, true]);
       expect([long.gutter, long.frame, long.title]).toEqual([short.gutter, short.frame, short.title]);
@@ -76,7 +76,7 @@ export function registerScrollbarLayoutTests({ visit }) {
           await route.fulfill({ response, body: (await response.text()).replaceAll('::-webkit-scrollbar', '.unstyled::-webkit-scrollbar') });
         });
         const page = await context.newPage();
-        await visit(page, '/reference/contract-grammar/built-in-tags');
+        await visit(page, '/docs/reference/contract-grammar/built-in-tags');
         const read = () => page.evaluate(() => {
           const units = document.createElement('div');
           units.style.width = '100vw';
