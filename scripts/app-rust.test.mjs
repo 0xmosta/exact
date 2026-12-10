@@ -55,8 +55,20 @@ test('a generated Rust Linux app opens its default update store', () => {
     assert.equal(launch.status, 0, launch.stderr || launch.error?.message);
     assert.equal(JSON.parse(launch.stdout.trimEnd().split('\n').at(-1)).delivery.L, 'A');
     assert.ok(existsSync(resolve(store, 'owner.lock')), 'the delivery adapter opened the store');
+    // Whether building again after `edit` compiles the data crate, whose generated Rust comes from app.contract.
+    const compilesData = (edit = text => text) => {
+      const path = resolve(app, 'app.contract');
+      writeFileSync(path, edit(readFileSync(path, 'utf8')));
+      const again = spawnSync(process.execPath, ['scripts/build-linux.mjs', app], { cwd: root, env, encoding: 'utf8', timeout: 900_000 });
+      assert.equal(again.status, 0, again.stderr || again.error?.message);
+      return /Compiling progressive-tabs-data /.test(again.stderr);
+    };
+    // Cargo establishes a newly generated file's watch on the following build.
+    compilesData();
+    assert.equal(compilesData(text => text.replace('text "Home" role=', 'text "Start" role=')), false, 'a presentation edit leaves the data crate built');
+    assert.equal(compilesData(text => text.replace('shape Section', 'shape Extra\n  value: number\n\nshape Section')), true, 'a shape edit rebuilds the data crate');
   } finally { rmSync(scratch, { recursive: true, force: true }); }
-}, 940_000);
+}, 1_200_000);
 
 test.skipIf(!process.env.EXACT_BAKE_CACHE_TEST)('Contract presentation edits keep a Rust module; shape edits rebuild it', () => {
   const root = resolve(import.meta.dir, '..');

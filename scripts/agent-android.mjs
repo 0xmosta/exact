@@ -24,7 +24,7 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { adbInstallError, relaySession } from './agent-android-requests.mjs';
 import { within, writeStream } from './paths.mjs';
-import { packageDirectories } from './cargo-dep-info.mjs';
+import { packageDirectories, refreshWorkspaceBindings } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
@@ -1484,6 +1484,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     delete buildEnv.EXACT_UPDATE_TRUST_GATE;
     try { checkUpdateTrustGate(app, { kind: 'linux', target: ANDROID_TARGET, env: buildEnv }); }
     catch (error) { console.error(error.message); return { status: 1 }; }
+    refreshWorkspaceBindings(app.workspace ?? app.dir, ANDROID_TARGET, HOST_DEV, buildEnv);
     return spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: buildEnv, stdio: 'inherit' }));
   });
   if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }

@@ -5,7 +5,7 @@
 // An app outside this checkout is named by EXACT_APP_DIR, as its exact.mjs sets it.
 import { spawnSync } from 'node:child_process';
 import { bakeTarget, bakeWatchEnv, buildBake, cargoEnvironment, carriesWebView, checkUpdateTrustGate, gpuModules, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, resolveApp } from './app.mjs';
-import { cargoBakeInputs, cargoLockPaths, lockReadingUnits } from './cargo-dep-info.mjs';
+import { cargoBakeInputs, cargoLockPaths, lockReadingUnits, refreshWorkspaceBindings } from './cargo-dep-info.mjs';
 import { linuxBin } from './app-shells.mjs';
 import { placeLibrary, prepareLibrary } from './package-libraries.mjs';
 import { guardFlags, reportBuilt } from './help.mjs';
@@ -47,6 +47,7 @@ withSlotSync('native-build', { label: `${app.name} (linux)`, worktree: app.dir }
       const meta = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--color', 'never', '--format-version', '1'], { cwd: workspace, env: cargoEnvironment(buildEnv), encoding: 'utf8', maxBuffer: 64 << 20 });
       const parsedMeta = meta.status === 0 ? JSON.parse(meta.stdout) : null;
       const pkg = parsedMeta?.packages.find(p => p.name === app.crate('linux')) ?? null;
+      refreshWorkspaceBindings(workspace, bakeTarget('linux'), HOST_DEV, buildEnv);
       const recordInputs = pkg ? cargoBakeInputs(pkg, bakeTarget('linux'), HOST_DEV, buildEnv) : () => {};
       const run = () => spawnSync(cmd, [...args, '--message-format=json-render-diagnostics'], { cwd: workspace, env: cargoEnvironment(buildEnv), stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 64 << 20 });
       built = run();
