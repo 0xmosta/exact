@@ -65,7 +65,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // apply pointer and device together in one preferences update.
         let (configured, fine_pointer) = device::configured();
         match configured {
-            Some(d) => self.configure(&d, fine_pointer),
+            Some(d) => {
+                self.configure(&d, fine_pointer);
+            }
             None => {
                 self.set_fine_pointer(fine_pointer);
             }
