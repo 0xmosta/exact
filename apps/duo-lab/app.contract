@@ -201,7 +201,7 @@ component DuoLab
   derive seamClear = twoAcross ? seamClearX(paneViewport) : twoDown ? seamClearY(paneViewport) : "0px"
   derive lineLeft = across ? (twoAcross ? lineOffsetX(paneViewport) : "-1px") : "0px"
   derive lineTop = across ? "0px" : (twoDown ? lineOffsetY(paneViewport) : "-1px")
-  derive lineShadow = page.platform == "ios" ? (across ? "-2px 0 5px 1px rgba(0, 0, 0, 0.18)" : "0 -2px 5px 1px rgba(0, 0, 0, 0.18)") : "none"
+  derive lineColor = page.platform == "ios" ? "-exact-opaque-separator" : "-exact-separator"
   // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
@@ -500,8 +500,10 @@ component DuoLab
                         ItemList(items=items, selected=selected, choose=choose)
                     column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" -exact-layout-transition=detailSpring background-color="-exact-secondary-background"
                       Detail(items=items, selected=selected, show=navigate, showSheet=showSheet(`fold-sheet-${entry.id}`), padTop=(across ? safeTop : seamClear), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? seamClear : safeLeft))
-                      // Centre the hairline and its shadow in the fold band, or just against the detail when flat
-                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=lineTop left=lineLeft right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid -exact-separator" : none) border-bottom=(across ? none : "-exact-hairline solid -exact-separator") box-shadow=lineShadow testId="pane-line"
+                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=lineTop left=lineLeft right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid" : none) border-bottom=(across ? none : "-exact-hairline solid") border-right-color=lineColor border-bottom-color=lineColor testId="pane-line"
+                        // Start the fade below the hairline so the shadow stays on one side
+                        if page.platform == "ios" and not across
+                          column position="absolute" pointer-events="none" top=1 left=0 right=0 height=4 background-image=`linear-gradient(to bottom, ${lineColor}, transparent)` testId="pane-line-shadow"
                     // The sheet a claim opens, which UIKit places
                     dialog id=`fold-sheet-${entry.id}` testId="fold-sheet" width="100%" box-sizing="border-box"
                       header
