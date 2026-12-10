@@ -3883,6 +3883,16 @@ A `target` finding gives both the tap area and the drawn box. A game's web
 build, or any `--wasm` build, is the wasm target and carries no `check`: `agent web
 check` fails and names `agent ios check`.
 
+`logs` prints the runner's journal lines since the drive's last `logs` (`logs --all`: every
+line it still keeps), then the host's own output; each journal line is stamped with the
+app's clock in milliseconds (`t=0 …`). A commit that stood is one line, such as
+`press view 17 (openStations) → epoch 2 (+115 −0 ~1)`: what committed, the kernel's epoch
+after it, and three counts. `+` is the nodes it created that are live at its end, `−` the
+nodes it destroyed, each node of a removed subtree counted, and `~` the live nodes it
+changed or invalidated (their props, style, children or measured text), created ones not
+counted. A commit the runner refused is `<what> refused: …`. The web's JS target writes no
+line for a commit that stood, and one for a refused commit as `refused <what>: …`.
+
 `perf <target> during "<operation>"`
 reports the work that operation caused in the named subtree. Development measurements
 include virtual-row construction, rebinding and retirement; Apple also counts kernel

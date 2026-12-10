@@ -6699,8 +6699,8 @@ the gate cancels pending work. A refused action is spent until its key changes o
 its gate reopens; a refused input commit queues nothing. On the agent's clock,
 `clock settle` runs this work without advancing time. A reload starts fresh.
 The compiler rejects an action that can write or refresh its own trigger's inputs,
-including through derives, resource arguments, called actions, mutations or other
-change tasks (`analyze-change-cycle`). Keep pure computed values in `derive`.
+including through derives, resource arguments, called actions, a mutation it sends
+(its `refreshes` and its `then`) or other change tasks (`analyze-change-cycle`). Keep pure computed values in `derive`.
 `change` takes no timer options; existing `after` and `every` schedules keep their
 elapsed-time behavior.
 
@@ -7489,7 +7489,8 @@ selected standard items. Its whitespace-separated list must be literal; unknown
 ids and non-root use are refused. The fixed ids are `close-all`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
 `minimize`, `zoom`, `bring-all-to-front`, `show-previous-tab`, `show-next-tab`,
 `move-tab-to-new-window`, `merge-all-windows`, `back` (Go ▸ Back), `forward` (Go ▸ Forward), `develop` (the
-Develop menu; its chords stay), `paste-and-match-style`, `find`,
+Develop menu; its chords, ⌘R, ⌘O or ⇧⌘O, ⌘D and ⌥⌘T, stay. `EXACT_DEV_MENU=0` at launch, or at build
+when the launch sets none, removes the menu and its chords), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`.
 Other standard items remain; other hosts ignore removal.
