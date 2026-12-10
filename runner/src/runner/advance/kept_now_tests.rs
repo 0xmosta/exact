@@ -1008,3 +1008,87 @@ fn held_at_once_refusal_propagates_without_failing_outside_readers_or_replaying_
     assert_eq!(r.resource("other"), Some(&Value::str("streamed")));
     assert_eq!(r.resource("fb"), Some(&Value::str("fb:streamed")));
 }
+
+#[test]
+fn refused_commit_preserves_launch_exemptions_after_force_refresh() {
+    use exact_kernel::{Kernel, NodeType};
+    use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, TypeKind};
+    type Ans = Result<Answer, DataError>;
+
+    struct Source;
+    impl DataSource for Source {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!()
+        }
+        fn answer(&mut self, _: &mut Store, src: &str, _: &[Value]) -> Ans {
+            match src {
+                "other_src" => Ok(Answer::Later(Request::get("https://example.test/other"))),
+                "fallback" => Ok(Answer::Now(Value::str("fb"))),
+                "feed" => Ok(Answer::Now(Value::str("main"))),
+                other => Err(DataError::UnknownSource(other.into())),
+            }
+        }
+        fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], _: Outcome) -> Ans {
+            Ok(Answer::Now(Value::str("done")))
+        }
+    }
+
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let s = b.primitive(TypeKind::String);
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+    let other = b.resource("other", "other_src", &[], s, None);
+    b.set_resource_placeholder_value(other, &Value::str("init"));
+    let fb = b.resource("fb", "fallback", &[], s, None);
+    let main = b.resource("main", "feed", &[], s, None);
+    b.set_resource_placeholder(main, fb);
+    let mut refresh_body = Asm::new();
+    refresh_body
+        .refresh(other)
+        .refresh(fb)
+        .op(Opcode::Unit, &[]);
+    let refresh_code = b.code(refresh_body);
+    b.action("refresh_all", &[], &[], refresh_code);
+    let mut r = Runner::boot(
+        b.finish().unwrap(),
+        Source,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+
+    // Seed launch exemptions on `launch`, `overrun.launch`, and the in-flight ticket.
+    assert_eq!(r.pending.len(), 1);
+    r.pending.for_each_mut(|p| p.launch = true);
+    r.launch.push(0);
+    r.overrun.launch = true;
+
+    // Hold `fallback` so the refresh commit rolls back with HeldAtOnce after calling force_refresh.
+    r.faults().hold_source("fallback").unwrap();
+    let err = r.act("refresh_all", vec![]).unwrap_err();
+    assert!(
+        matches!(err, RunnerError::HeldAtOnce { .. }),
+        "expected HeldAtOnce refusal, got {err:?}"
+    );
+    assert_eq!(
+        r.launch,
+        vec![0],
+        "refused refresh commit must restore self.launch"
+    );
+    assert!(
+        r.overrun.launch,
+        "refused refresh commit must restore overrun.launch"
+    );
+    assert!(
+        r.pending.iter().all(|p| p.launch),
+        "refused refresh commit must restore pending launch flags"
+    );
+    assert!(r.refresh_next.is_empty());
+
+    // Once unheld, a standing refresh commit clears all launch exemptions.
+    r.release_source("fallback").unwrap();
+    r.act("refresh_all", vec![]).unwrap();
+    assert!(r.launch.is_empty());
+    assert!(!r.overrun.launch);
+    assert!(r.pending.iter().all(|p| !p.launch));
+}

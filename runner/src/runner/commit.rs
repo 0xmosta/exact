@@ -27,6 +27,8 @@ pub(super) struct Checkpoint {
     failed_mut: Vec<Option<crate::failure::Failure>>,
     pending_mut: Vec<bool>,
     refresh_next: Vec<usize>,
+    launch: Vec<usize>,
+    overrun_launch: bool,
     dirty_members: Vec<usize>,
     /// A settlement owed at once ([`Runner::keep_refused_writes`]).
     readers_owed: bool,
@@ -116,6 +118,8 @@ impl<D: DataSource> Runner<D> {
             failed_mut: self.failed_mut.clone(),
             pending_mut: self.pending_mut.clone(),
             refresh_next: self.refresh_next.clone(),
+            launch: self.launch.clone(),
+            overrun_launch: self.overrun.launch,
             dirty_members: self.dirty_members.clone(),
             readers_owed: self.module_work.readers_owed,
             writes: self.writes.clone(),
@@ -234,6 +238,8 @@ impl<D: DataSource> Runner<D> {
                     self.restore_render(render);
                 }
                 self.refresh_next = c.refresh_next;
+                self.launch = c.launch;
+                self.overrun.launch = c.overrun_launch;
                 self.deferred_reply = None;
                 self.module_work.readers_owed = c.readers_owed;
                 self.keep_refused_writes(kept, refused_from);
@@ -401,8 +407,8 @@ impl<D: DataSource> Runner<D> {
             let idle = matches!(&outcome, Ok(o) if self.changes_nothing(o)
                 && self.router.as_ref().is_none_or(|r| !o.writes.iter().any(|(s, _)| *s == r.slot().0)));
             if idle {
-                self.conclude_router(true);
                 self.log_router_refusals();
+                self.conclude_router(true);
                 self.sample();
                 return Ok(CommitReceipt {
                     epoch: self.kernel.epoch(),
@@ -430,8 +436,8 @@ impl<D: DataSource> Runner<D> {
         self.start_commit();
         let outcome = self.action_outcome(action, args, frames);
         if matches!(&outcome, Ok(o) if self.changes_nothing(o)) {
-            self.conclude_router(true);
             self.log_router_refusals();
+            self.conclude_router(true);
             self.sample();
             return Ok(None);
         }

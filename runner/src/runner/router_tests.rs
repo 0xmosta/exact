@@ -340,3 +340,81 @@ fn an_external_entry_keeps_its_location_only_when_admitted_unchanged() {
         runner.journal().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn refused_commit_drops_queued_router_refusals_while_idle_commit_logs_them() {
+    use exact_plan::{asm::Asm, Opcode, Stdlib, TypeKind};
+    let table = Table {
+        routes: [
+            ("home", "/", None, true),
+            ("detail", "/detail", Some(0), false),
+        ]
+        .into_iter()
+        .map(|(name, pattern, parent, tab)| exact_route::Route {
+            name: name.into(),
+            pattern: pattern.into(),
+            parent,
+            tab,
+            notfound: false,
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let mut b = test_fixture::builder(&table);
+    let string = b.primitive(TypeKind::String);
+    let nav = exact_plan::SlotsId(1);
+    let mut a = Asm::new();
+    // Queue a router refusal, then trap so the commit is refused after queueing it.
+    a.load_slot(nav)
+        .load_param(0)
+        .call(Stdlib::Push)
+        .store_slot(nav)
+        .load_param(0)
+        .load_param(0)
+        .op(Opcode::Add, &[])
+        .op(Opcode::Unit, &[]);
+    let code = b.code(a);
+    b.action("refuse_then_fail", &[("location", string)], &[nav], code);
+    let mut runner = Runner::boot(
+        b.finish().unwrap(),
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let err = runner
+        .act("refuse_then_fail", vec![Value::str("/absent")])
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RunnerError::Evaluation { ref error, .. }
+                if matches!(error.as_ref(), RunnerError::Trap(_))
+        ),
+        "expected Trap refusal, got {err:?}"
+    );
+    let refused_count = |r: &Runner<()>| {
+        r.journal()
+            .filter(|l| l.contains("router push refused"))
+            .count()
+    };
+    assert_eq!(refused_count(&runner), 0, "refused commit logs no refusal");
+
+    // A later standing commit must not inherit the refused commit's queued router refusal.
+    runner.act("push", vec![Value::str("/detail")]).unwrap();
+    assert_eq!(
+        refused_count(&runner),
+        0,
+        "stale router refusal leaked into later standing commit"
+    );
+
+    // An idle standing commit that refuses a route still logs its own refusal.
+    runner.act("push", vec![Value::str("/absent")]).unwrap();
+    assert_eq!(
+        refused_count(&runner),
+        1,
+        "idle standing commit still logs its own router refusal"
+    );
+}

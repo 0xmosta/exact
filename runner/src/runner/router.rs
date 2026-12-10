@@ -1146,10 +1146,11 @@ impl<D: DataSource> Runner<D> {
         self.commands.push(command);
     }
 
-    /// A refused commit's navigation intent goes with it (LLP 1153 D5).
+    /// A refused commit's navigation intent and queued refusals go with it (LLP 1153 D5).
     pub(super) fn conclude_router(&self, refused: bool) {
         if let Some(router) = self.router.as_deref().filter(|_| refused) {
             router.forget_activation();
+            let _ = router.take_refusals();
         }
     }
 
