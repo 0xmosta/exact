@@ -532,17 +532,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         guard view.backgroundColor == nil || !unchanged else { return }
         backdropKey = (modal, colours)
         if overPage { view.backgroundColor = .clear; return }
-        #if os(tvOS)
-        // tvOS has no system backgrounds; white stands in, as the viewport's.
-        let system = UIColor.white
-        #else
         // Where nothing is painted, the platform's surface (LLP 1115 D2).
         let system = UIColor.platformBackground(in: host?.presenter.root ?? view)
-        #endif
         view.backgroundColor = UIColor { [weak self] traits in
             let dark = traits.userInterfaceStyle == .dark
             let colour = modal ? self?.ownBackdrop(dark: dark, in: traits) : self?.backdrop(dark: dark, in: traits)
-            return colour.map { TextEngine.color($0) } ?? (modal ? .clear : system)
+            return colour.map { TextEngine.color($0) } ?? (modal ? .clear : system.resolvedColor(with: traits))
         }
     }
 

@@ -2,6 +2,7 @@
 // a list's memory is its rows'). Every accessor reads and writes as the
 // stored property it replaces did.
 #if os(iOS) || os(tvOS)
+import ExactCore
 import UIKit
 
 /// How the native navigation container represents this child of its mount.
@@ -899,12 +900,14 @@ extension NodeView {
 }
 extension UIColor {
     /// LLP 1115 D2: what an unset background is, the platform's —
-    /// `systemBackground` (tvOS has none; white stands in) — or the theme's
-    /// where it replaces the page's ground (LLP 1095 D4).
+    /// `systemBackground` (on tvOS, its dynamic light/dark equivalent from
+    /// `SystemColorNames`, #4039) — or the theme's where it replaces the
+    /// page's ground (LLP 1095 D4).
     /// `view`'s presenter's theme (LLP 1121 stage 5).
     package static func platformBackground(in view: UIView?) -> UIColor {
         #if os(tvOS)
-        return ThemeRoles.color("background", in: view) ?? ThemeRoles.color("Canvas", in: view, or: .white)
+        let fallback = SystemColorNames.color("systemBackgroundColor") ?? UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
+        return ThemeRoles.color("background", in: view) ?? ThemeRoles.color("Canvas", in: view, or: fallback)
         #else
         return ThemeRoles.color("background", in: view) ?? ThemeRoles.color("Canvas", in: view, or: .systemBackground)
         #endif

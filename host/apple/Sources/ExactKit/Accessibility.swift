@@ -1311,6 +1311,10 @@ extension Presenter {
             if best == nil || node.id < best!.id { best = node }
         }
         return best
+        #elseif os(tvOS)
+        return views.values.filter { node in
+            node.isFirstResponder || node.headerField?.isFirstResponder == true || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
+        }.min(by: { $0.id < $1.id }) ?? remoteFocusedItem?.node
         #else
         return views.values.filter { node in
             node.isFirstResponder || node.headerField?.isFirstResponder == true || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil

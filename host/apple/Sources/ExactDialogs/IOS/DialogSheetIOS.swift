@@ -319,7 +319,8 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             return
         }
         #if os(tvOS)
-        view.backgroundColor = .white
+        ThemeRoles.adopt(view, from: host?.root)
+        view.backgroundColor = .platformBackground(in: view)
         installMenuCancel(on: view)
         #else
         ThemeRoles.adopt(view, from: host?.root)

@@ -7,6 +7,10 @@ import UIKit
 /// hit-test refuses below 0.01 — and transparent to a hit on nothing, so
 /// the touch reaches what holds it (the canvas, the viewport).
 package final class PlainView: UIView {
+    #if os(tvOS)
+    @available(tvOS 18.0, *)
+    package override var isTransparentFocusItem: Bool { true }
+    #endif
     package override func didAddSubview(_ subview: UIView) { super.didAddSubview(subview); settleAlone(); FocusSearch.joined(subview) }
     // Give a child left alone at depth 0 its depth back once a sublayer joins (`PaintOrder`): Core Animation lays a
     // layer out whenever its sublayers change, before the next update (CALayer.h `setNeedsLayout`)

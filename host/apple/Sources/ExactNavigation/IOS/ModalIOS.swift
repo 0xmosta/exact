@@ -294,7 +294,8 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         view.addSubview(mount)
         #if os(tvOS)
         // tvOS has neither grouped backgrounds nor a keyboard layout guide.
-        view.backgroundColor = .white
+        ThemeRoles.adopt(view, from: host?.presenter.root)
+        view.backgroundColor = .platformBackground(in: view)
         #else
         ThemeRoles.adopt(view, from: host?.presenter.root)
         // Its presenter's tint, as the root's (LLP 1095 D4): a sheet sits outside it.

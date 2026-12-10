@@ -185,9 +185,11 @@ extension Agent {
             if native != nil { focus["editor"] = Int(node.id) }
             focus["responder"] = String(describing: Swift.type(of: native ?? node))
         } else if let svg = presenter.focusedSvgElement() {
-            focus["logical"] = Int(svg.keyView.id)
-            focus["responder"] = "SvgKeyView"
+            focus["logical"] = Int(svg.keyView.id); focus["responder"] = "SvgKeyView"
         }
+        #if os(tvOS)
+        if focus["logical"] is NSNull, let remote = presenter.remoteFocusedItem { focus["logical"] = Int(remote.node.id); focus["responder"] = String(describing: Swift.type(of: remote.view)) }
+        #endif
         // The native editor UIKit holds as first responder, by its token (`ResignTrace`)
         if let node = responding, let editor = editor(of: node), editor.isFirstResponder {
             focus["native"] = ResignTrace.token(editor)

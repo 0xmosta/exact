@@ -579,6 +579,10 @@ public final class ExactView: UIView {
                 // Nothing focused (autofocus has run): this view holds the
                 // focus, so a hardware keyboard's shortcuts are heard (ShortcutsIOS).
                 syncKeyboardFocus()
+                #elseif os(tvOS)
+                if let window, UIFocusSystem.focusSystem(for: window)?.focusedItem == nil {
+                    UIFocusSystem.focusSystem(for: window)?.requestFocusUpdate(to: self)
+                }
                 #endif
             }
         }
