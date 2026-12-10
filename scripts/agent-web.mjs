@@ -1306,15 +1306,19 @@ export async function attachWebTarget({
         if (settled.error) throw new Error(settled.error);
         const held = film ? 0 : Math.max(heldFirst, typeof settled.moving === 'number' ? settled.moving : 0);
         // A viewport-only capture can retain a rounded background painted before its image became opaque.
-        const { cssVisualViewport: v, cssLayoutViewport: l, cssContentSize: c } = await call('Page.getLayoutMetrics');
-        // That capture's origin is the left edge of the page's scrollable overflow, which a right-to-left page has
-        // left of 0. The body's direction is the page's (CSS Writing Modes 4 §8) and inherits the root's.
-        const rtl = await evaluate("getComputedStyle(document.body).direction === 'rtl'");
-        const left = rtl ? Math.max(0, c.width - l.clientWidth) : 0;
-        const { data } = await call('Page.captureScreenshot', {
-          format: 'png', captureBeyondViewport: true,
-          clip: { x: v.pageX + left, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: v.scale },
-        });
+        // Invalidate the root composite layer without `captureBeyondViewport`, which transiently resets
+        // Chromium's emulated viewport metrics and restarts finished `@media` `display` animations.
+        await evaluate(`(() => {
+          const root = document.documentElement;
+          if (!root || typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) return;
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(':root{will-change:' + (getComputedStyle(root).willChange === 'transform' ? 'auto' : 'transform') + '!important}');
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          try { getComputedStyle(root).willChange; } finally {
+            document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+          }
+        })()`);
+        const { data } = await call('Page.captureScreenshot', { format: 'png' });
         writeFileSync(path, Buffer.from(data, 'base64'));
         const note = held > 0 ? `held ${held} finite animation${held === 1 ? '' : 's'} at end for this still screenshot (LLP 1116.003 D8); use \`screenshot <png> over <ms> every <ms>\` to capture mid-flight motion` : undefined;
         return { ...tags, screenshot: path, w: size[0], h: size[1], ...(pending ? { imagesPending: pending } : {}), ...(note ? { note } : {}) };

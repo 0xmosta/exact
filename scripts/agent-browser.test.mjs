@@ -265,6 +265,70 @@ for (const [name, html, body, scrolls] of [
   }, 30000);
 }
 
+need('chrome', chromium().unavailable)('a still screenshot does not resize the viewport or restart finished @media display animations', async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(`<!doctype html>
+    <style>
+      body { margin: 0; background: #ffffff; }
+      @keyframes fadeIn { from { opacity: 0; } }
+      .wrap-show { display: none; height: 40px; }
+      @media (min-width: 768px) { .wrap-show { display: flex; } }
+      .wrap-hide { display: flex; height: 40px; }
+      @media (max-width: 767px) { .wrap-hide { display: none; } }
+      .self-show { display: none; width: 40px; height: 40px; background: #d00000; animation: fadeIn 200ms ease; }
+      @media (min-width: 10px) { .self-show { display: flex; } }
+      .box { width: 40px; height: 40px; background: #d00000; animation: fadeIn 200ms ease; }
+      .mid { width: 40px; height: 40px; background: #00d000; animation: fadeIn 200ms linear; }
+    </style>
+    <div id="exact-root" data-boot-ms="0">
+      <div class="wrap-show"><div id="a" class="box"></div></div>
+      <div class="wrap-hide"><div id="b" class="box"></div></div>
+      <div id="c" class="self-show"></div>
+      <div class="wrap-show"><div id="mid" class="mid"></div></div>
+    </div>
+    <script>globalThis.exact = { ready: Promise.resolve(), agentSettled: async () => ({}) };</script>`, { headers: { 'content-type': 'text/html' } }) });
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-media-anim-shot-'));
+  let session;
+  try {
+    session = await open({ host: 'web', url: server.url.href, size: [1440, 900] });
+    const { evaluate } = session.carrier;
+    await evaluate(`(async () => {
+      for (const id of ['a', 'b', 'c']) {
+        const a = document.getElementById(id).getAnimations()[0];
+        a.finish(); await a.finished;
+      }
+      const mid = document.getElementById('mid').getAnimations()[0];
+      mid.pause(); mid.currentTime = 100;
+    })()`);
+    await webFrame(evaluate);
+    await evaluate(`(() => {
+      window.__events = [];
+      addEventListener('resize', () => window.__events.push('resize'));
+      matchMedia('(min-width: 10px)').addEventListener('change', () => window.__events.push('mm10'));
+      matchMedia('(max-width: 767px)').addEventListener('change', () => window.__events.push('mm767'));
+      document.addEventListener('animationstart', e => window.__events.push('anim:' + e.target.id));
+    })()`);
+    const path = resolve(dir, 'shot.png');
+    await session.screenshot(path);
+    const { width, data } = decodePng(readFileSync(path));
+    const dpr = await evaluate(() => devicePixelRatio);
+    const pixel = (x, y) => {
+      const at = (Math.round(y * dpr) * width + Math.round(x * dpr)) * 4;
+      return [data[at], data[at + 1], data[at + 2]];
+    };
+    expect(pixel(20, 20)).toEqual([208, 0, 0]);
+    expect(pixel(20, 60)).toEqual([208, 0, 0]);
+    expect(pixel(20, 100)).toEqual([208, 0, 0]);
+    expect(await evaluate(`({
+      events: window.__events,
+      running: ['a', 'b', 'c'].map(id => document.getElementById(id).getAnimations().length),
+      mid: document.getElementById('mid').getAnimations().map(a => [a.playState, a.currentTime]),
+    })`)).toEqual({ events: [], running: [0, 0, 0], mid: [['paused', 100]] });
+  } finally {
+    try { await session?.close(); }
+    finally { server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  }
+}, 30000);
+
 const posix = process.platform === 'win32' ? 'SingletonLock is a POSIX symlink' : null;
 for (const source of ['SingletonLock', 'browser-owner']) {
   notApplicable(source === 'SingletonLock' ? posix : null)(

@@ -1034,6 +1034,7 @@ impl<S: Source> Walk<'_, '_, S> {
         if let Some(route) = self.routes.get(&id).copied() {
             if route.hidden {
                 style.push_str("visibility:hidden;");
+                attrs.push(("data-exact-route-hidden".into(), None));
             }
             if route.inert && !attrs.iter().any(|(n, _)| n == "inert") {
                 attrs.push(("inert".into(), None));

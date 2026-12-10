@@ -180,6 +180,10 @@ export const liveById = (id, root = document) => {
 // a command by id means the live element: one leaving keeps its ids for its own references
 const inactive = new WeakSet();
 const setRouteInactive = (route, off) => off ? inactive.add(route) : inactive.delete(route);
+const setHidden = (el, off) => {
+  el.style.visibility = off ? "hidden" : "";
+  el.toggleAttribute("data-exact-route-hidden", off);
+};
 export function routeInactive(source) {
   for (let el = source; el; el = viewParent(el)) {
     if (inactive.has(el)) return true;
@@ -1266,7 +1270,7 @@ export const navigation = {
           if (!panels.includes(panel) && live(panel)) {
             SHEETS && setScrim(panel, false);
             setRouteInactive(panel, false);
-            panel.style.visibility = "";
+            setHidden(panel, false);
             setInert(panel, !!panel.authoredInert);
             panel.removeAttribute("data-exact-split-empty");
           }
@@ -1291,7 +1295,7 @@ export const navigation = {
       if (TABS) {
         for (const [index, panel] of panels.entries()) {
           const active = index === at;
-          panel.style.visibility = active ? "" : "hidden";
+          setHidden(panel, !active);
           setRouteInactive(panel, !active);
           setInert(panel, !active || !!panel.authoredInert);
         }
@@ -1323,7 +1327,7 @@ export const navigation = {
           const active = index === selected || live && leading || inspector >= 0 && index === detailLive;
           const covered = coveredBySheet(facts[stack], index);
           // a sheet shows what it sits over: the page (in the strip above a narrow sheet) and any sheets between, which only the top one dims
-          route.style.visibility = active || covered || heldRoutes.has(route) ? "" : "hidden";
+          setHidden(route, !(active || covered || heldRoutes.has(route)));
           route.toggleAttribute("data-exact-covered", covered && !popover);
           const off = !active && !(popover && covered);
           setRouteInactive(route, !active);

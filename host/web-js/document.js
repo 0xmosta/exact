@@ -219,7 +219,13 @@ export function markRoutes(root) {
     const stacks = (panels.length ? panels : [nav]).map(p => viewChildren(p).filter(r => r.hasAttribute("navigationKey")));
     const at = stacks.findIndex(routes => routes.some(r => r.getAttribute("navigationKey") === key));
     if (at < 0) continue;
-    const mark = (e, hidden, inert) => { if (hidden) e.style.setProperty("visibility", "hidden"); if (inert) e.setAttribute("inert", ""); };
+    const mark = (e, hidden, inert) => {
+      if (hidden) {
+        e.style.setProperty("visibility", "hidden");
+        e.setAttribute("data-exact-route-hidden", "");
+      }
+      if (inert) e.setAttribute("inert", "");
+    };
     panels.forEach((p, i) => mark(p, i !== at, i !== at));
     stacks.forEach((routes, i) => {
       const shown = i === at ? routes.findIndex(r => r.getAttribute("navigationKey") === key) : routes.length - 1;

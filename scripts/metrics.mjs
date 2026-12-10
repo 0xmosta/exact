@@ -299,12 +299,13 @@ if (process.argv.includes('--stress-url')) {
 // entry moves +13 B from runtime chunk filename hash churn.
 // Web runtime fixes (#2788 media translate, #2778 pointerup/offsets, #2782 link roles, package-call lifecycle, #2292
 // app:/ roots/refresh): starter eager drops 43 B; realworld/caltrain eager rise +76/+45 B and caltrain entry +2 B.
+// Covered route hiding (#4057, `data-exact-route-hidden` in routes.js): starter/caltrain eager +10/+22 B, realworld entry +19 B (hash churn), realworld eager -11 B, caltrain entry -5 B (LLP 1047.002 D5.1).
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 9086, eager: 9086 },
-  starter: { target: 45 * 1024, entry: 3142, eager: 87885 },
-  realworld: { target: 45 * 1024, entry: 11565, eager: 119046 },
+  starter: { target: 45 * 1024, entry: 3142, eager: 87895 },
+  realworld: { target: 45 * 1024, entry: 11584, eager: 119035 },
   'video-player': { target: 17 * 1024, entry: 4888, eager: 46260 },
-  caltrain: { target: 25 * 1024, entry: 10843, eager: 135248 },
+  caltrain: { target: 25 * 1024, entry: 10838, eager: 135270 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

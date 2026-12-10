@@ -241,3 +241,63 @@ export async function answer(source: string, args: [boolean?]) {
   return String(flag);
 }
 `), 120_000);
+
+test('entrance animations inside @media display boxes settle, remount and hold red on screenshots', () => withClockApp(`keyframes fadeIn
+  from opacity=0
+
+routes nav
+  home "/"
+
+component EntranceSide
+  state open = true
+  action flip
+    open = not open
+  view
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%" background-color="#ffffff"
+      for e in stack(nav) key=e.id
+        column navigationKey=\`\${e.id}\` position="absolute" inset=0 padding=16 gap=16
+          button press=flip testId="toggle"
+            text "Toggle"
+          view display="none" height=40
+            @media (min-width: 768px)
+              display="flex"
+            if open
+              view width=40 height=40 background-color="#d00000" animation="fadeIn 200ms ease" testId="box-media"
+          view display="flex" height=40
+            @media (max-width: 767px)
+              display="none"
+            if open
+              view width=40 height=40 background-color="#d00000" animation="fadeIn 200ms ease" testId="box-media-rev"
+          view display="none" width=40 height=40 background-color="#d00000" animation="fadeIn 200ms ease" testId="box-self"
+            @media (min-width: 10px)
+              display="flex"
+`, async (_session, { dir, url }) => {
+  const testFile = resolve(dir, 'app.test.contract');
+  writeFileSync(testFile, `test "initial settle"
+  size 1440x900
+  clock settle
+  expect sample "box-media" at 20 20 == "#d00000" within 8
+  expect sample "box-media-rev" at 20 20 == "#d00000" within 8
+  expect sample "box-self" at 20 20 == "#d00000" within 8
+
+test "remount after tap"
+  size 1440x900
+  clock settle
+  tap "toggle"
+  clock settle
+  tap "toggle"
+  clock settle
+  expect sample "box-media" at 20 20 == "#d00000" within 8
+  expect sample "box-media-rev" at 20 20 == "#d00000" within 8
+
+test "after clock +3000"
+  size 1440x900
+  clock settle
+  clock +3000
+  expect sample "box-media" at 20 20 == "#d00000" within 8
+  expect sample "box-media-rev" at 20 20 == "#d00000" within 8
+  expect sample "box-self" at 20 20 == "#d00000" within 8
+`);
+  const run = await runTests({ host: 'web', app: dir, url, file: testFile });
+  expect({ failed: run.failed, passed: run.passed, failures: run.results.flatMap(r => r.failures) }).toEqual({ failed: 0, passed: 3, failures: [] });
+}), 120_000);

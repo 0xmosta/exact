@@ -741,3 +741,72 @@ check('pushing a sheet keeps focus inside a live modal dialog in the covered rou
   await evaluate(`pop(); document.getElementById('dlg-btn').focus(); show('other');`);
   expect(await evaluate('focus()[0]')).not.toBe('dlg-btn');
 }), 60000);
+
+check('a hidden route or inactive tab panel hides descendants that set visibility: visible', () => inChrome(async (evaluate, _press, _key, _move, call) => {
+  const { decodePng } = await import('../../../scripts/png.mjs');
+  const pixel = async (x, y) => {
+    const { data } = await call('Page.captureScreenshot', { format: 'png' });
+    const png = decodePng(Buffer.from(data, 'base64'));
+    const dpr = await evaluate('devicePixelRatio');
+    const at = (Math.round(y * dpr) * png.width + Math.round(x * dpr)) * 4;
+    return [png.data[at], png.data[at + 1], png.data[at + 2]];
+  };
+  await evaluate(`(() => {
+    document.body.style.background = '#ffffff';
+    document.getElementById('exact-root').style.background = '#ffffff';
+    const row = document.createElement('div');
+    row.id = 'vis-row';
+    row.style.cssText = 'position:absolute;left:0;top:0;width:300px;height:48px;background:#d00000;visibility:visible;z-index:5';
+    const host = document.createElement('div');
+    host.id = 'vis-shadow';
+    host.style.cssText = 'position:absolute;left:0;top:48px;width:300px;height:48px';
+    const inner = document.createElement('div');
+    inner.style.cssText = 'width:100%;height:100%;background:#00a000;visibility:visible';
+    host.attachShadow({ mode: 'open' }).append(inner);
+    document.getElementById('list').append(row, host);
+    document.getElementById('scroller').scrollTop = 250;
+  })()`);
+  expect(await pixel(150, 24)).toEqual([208, 0, 0]);
+  expect(await pixel(150, 72)).toEqual([0, 160, 0]);
+  // Push a transparent route on top: the covered route is marked hidden and neither descendant paints.
+  await evaluate(`push('1', '/item/1', { heading: '' });`);
+  expect(await evaluate(`(() => {
+    const list = document.getElementById('list'), row = document.getElementById('vis-row');
+    return {
+      mark: list.hasAttribute('data-exact-route-hidden'),
+      vis: getComputedStyle(row).visibility,
+      check: row.checkVisibility({ visibilityProperty: true }),
+      rect: row.getBoundingClientRect().height,
+      scroll: document.getElementById('scroller').scrollTop,
+    };
+  })()`)).toEqual({ mark: true, vis: 'hidden', check: false, rect: 48, scroll: 250 });
+  expect(await pixel(150, 24)).toEqual([255, 255, 255]);
+  expect(await pixel(150, 72)).toEqual([255, 255, 255]);
+  // Popping back restores both the row and shadow child and keeps scroll position.
+  await evaluate('pop()');
+  expect(await evaluate(`(() => {
+    const list = document.getElementById('list'), row = document.getElementById('vis-row');
+    return {
+      mark: list.hasAttribute('data-exact-route-hidden'),
+      vis: getComputedStyle(row).visibility,
+      check: row.checkVisibility({ visibilityProperty: true }),
+      scroll: document.getElementById('scroller').scrollTop,
+    };
+  })()`)).toEqual({ mark: false, vis: 'visible', check: true, scroll: 250 });
+  expect(await pixel(150, 24)).toEqual([208, 0, 0]);
+  expect(await pixel(150, 72)).toEqual([0, 160, 0]);
+  // Switching tabs hides the inactive tabpanel and its visibility:visible descendants too.
+  await evaluate(`show('other')`);
+  expect(await evaluate(`(() => {
+    const p1 = document.getElementById('p1'), row = document.getElementById('vis-row');
+    return { mark: p1.hasAttribute('data-exact-route-hidden'), vis: getComputedStyle(row).visibility, check: row.checkVisibility({ visibilityProperty: true }) };
+  })()`)).toEqual({ mark: true, vis: 'hidden', check: false });
+  expect(await pixel(150, 24)).toEqual([255, 255, 255]);
+  expect(await pixel(150, 72)).toEqual([255, 255, 255]);
+  // Switching back restores tab 1; pushing a modal sheet keeps the route beneath visible (not route-hidden).
+  await evaluate(`show('list'); push('s', '/s', { sheet: true });`);
+  expect(await evaluate(`(() => {
+    const list = document.getElementById('list'), row = document.getElementById('vis-row');
+    return { mark: list.hasAttribute('data-exact-route-hidden'), vis: getComputedStyle(row).visibility, check: row.checkVisibility({ visibilityProperty: true }) };
+  })()`)).toEqual({ mark: false, vis: 'visible', check: true });
+}), 60000);

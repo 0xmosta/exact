@@ -453,6 +453,10 @@
      neutral.css supplies the sheet's ground; authored paint wins. */
   :is([navigationPresentation="modal"], [navigationPresentation="popover"]) { isolation: isolate; position: relative; }
   [data-exact-covered]::after { content: ""; position: absolute; inset: 0; background: #00000033; pointer-events: none; }
+  /* A route or tab panel hidden beneath the active page stays mounted for state and scroll;
+     block descendant `visibility: visible` (CSS 2.2 §11.2) and shadow-DOM paint. */
+  [data-exact-route-hidden] { opacity: 0 !important; }
+  [data-exact-route-hidden], [data-exact-route-hidden] * { visibility: hidden !important; }
   /* A platform material (host policy, LLP 1053.000 D3, D4): the schema's approximation of the named material, from the variables the host sets
      (element.rs `material_css`). It wins over an authored backdrop-filter on the same node, as the native hosts do. */
   [backgroundMaterial] { backdrop-filter: blur(var(--exact-material-blur)) saturate(var(--exact-material-saturate)) !important; background-color: light-dark(var(--exact-material-light), var(--exact-material-dark)); }
