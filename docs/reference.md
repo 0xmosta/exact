@@ -4400,8 +4400,10 @@ interface. Native `storage.fs` provides byte-oriented files under `app:/data`,
 `app:/cache`, and `app:/tmp`; `storage.sqlite` provides databases, prepared
 statements, and batch transactions. Declare grants such as `fs.read app:/data`,
 `fs.write app:/data`, and `sqlite.open app:/data/notes.db` in `app.ts`’s exported
-`grants` string. The TypeScript module always receives `storage`, including
-if no storage grants are declared. Once storage is available, ungranted
+`grants` string. An `app:/` line names `app:/` itself, or `app:/data`, `app:/cache`,
+`app:/tmp` or a path under one; any other root, such as `app:/notes`, is refused.
+The TypeScript module always receives `storage`, including if no storage grants
+are declared. Once storage is available, ungranted
 operations reject with `Unavailable` and code `denied`, without loading the
 browser storage adapters. A drive without a scratch store still gets `agent`
 for app-storage writes and SQLite, and `ENOENT` for a file read, as an empty store

@@ -6729,6 +6729,9 @@ layout or issuing a host command:
 `key=` is required. The action runs once after the first committed state with an
 open gate, then once after each changed key or reopened gate. It runs in a separate
 commit after the host has applied the preceding commit, with no elapsed-time wait.
+While it is due, a virtualized list's `visiblerangechange`, `reachstart` and
+`reachend` wait, then come from where the action leaves the list, so a list it
+moves (a keyed `scrollIntoView`) pages from there (LLP 1092 D14).
 Pending key changes coalesce: the action reads the latest committed state. Closing
 the gate cancels pending work. A refused action is spent until its key changes or
 its gate reopens; a refused input commit queues nothing. On the agent's clock,
