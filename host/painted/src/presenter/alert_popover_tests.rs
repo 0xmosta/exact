@@ -1125,6 +1125,61 @@ fn a_dialogs_first_stop_is_never_in_the_pages_text() {
     assert_eq!(actual, expected);
 }
 
+#[test]
+fn an_opening_dialog_focuses_a_link_in_its_own_text_before_its_first_frame() {
+    let popover = r#"component App
+  view
+    column width="100%" height="100%"
+      button "Open" testId="open" popovertarget="box" width=120 height=30
+      dialog id="box" popover="auto" width=200
+        text
+          text "See the "
+          text "" href="https://example.com/empty" testId="empty"
+          text "terms" href="https://example.com/terms" testId="terms"
+        button "Save" testId="save" height=30
+"#;
+    let modal = popover
+        .replace(
+            "popovertarget=\"box\"",
+            "commandfor=\"box\" command=\"show-modal\"",
+        )
+        .replace(" popover=\"auto\"", "");
+    for source in [popover, modal.as_str()] {
+        for attached in [false, true] {
+            let mut p = boot(source);
+            if attached {
+                let first = p.display_frame().unwrap();
+                assert!(p.display_complete(&first));
+            }
+            tap(&mut p, "open");
+            assert!(!p.alerts.is_empty());
+            assert_eq!(
+                p.focus,
+                Some(id(&p, "terms")),
+                "attached={attached}: dialog focus delegate must choose the non-empty inline link"
+            );
+        }
+    }
+
+    // An empty inline link before a button is skipped in favour of the button,
+    // and an autofocused inline link after a button wins over the button.
+    let autofocus = r#"component App
+  view
+    column width="100%" height="100%"
+      button "Open" testId="open" popovertarget="box" width=120 height=30
+      dialog id="box" popover="auto" width=200
+        text
+          text "" href="https://example.com/empty" testId="empty"
+        button "Save" testId="save" height=30
+        text
+          text "Read "
+          text "more" href="https://example.com/more" autofocus=true testId="more"
+"#;
+    let mut p = boot(autofocus);
+    tap(&mut p, "open");
+    assert_eq!(p.focus, Some(id(&p, "more")));
+}
+
 /// LLP 1035.001 D11: a modal dialog's `::backdrop` colour is what lies over the
 /// page beneath it, in place of the scrim; `transparent` lays nothing.
 #[test]

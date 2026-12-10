@@ -604,6 +604,39 @@ impl<D: DataSource> Presenter<D> {
                 .is_some_and(positive)
     }
 
+    /// Add focusable inline descendants in `inside` whose paragraphs shape to a
+    /// positive rectangle before the dialog's first frame is painted or acknowledged.
+    pub(super) fn extend_inline_boxes(
+        &self,
+        inside: &[ViewId],
+        boxed: &mut std::collections::BTreeSet<ViewId>,
+    ) {
+        let kernel = self.host.kernel();
+        let has_inline = inside.iter().any(|&cand| {
+            !boxed.contains(&cand)
+                && !self.alert_message(cand)
+                && kernel
+                    .node(cand)
+                    .is_some_and(|n| n.node_type == NodeType::Text && n.is_inline_run())
+                && self.focusable(cand)
+                && self.focus_refusal(cand).is_none()
+        });
+        if !has_inline {
+            return;
+        }
+        let (boxes, inline) = self.geometry_probe(&self.stage_shows(), false);
+        for &cand in inside {
+            if !boxed.contains(&cand)
+                && !self.alert_message(cand)
+                && self
+                    .inline_box_in(cand, &boxes, &inline)
+                    .is_some_and(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0)
+            {
+                boxed.insert(cand);
+            }
+        }
+    }
+
     /// Each non-empty wrapped line fragment of inline node `id`, paired with a
     /// glyph-aligned viewport aim point inside `PaintedInline::under_run_at`'s glyph band.
     pub(super) fn inline_fragment_boxes(&self, id: ViewId) -> Vec<(PaintedBox, (f32, f32))> {

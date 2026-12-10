@@ -10,6 +10,21 @@ pub(super) fn is_audio(node: &NodeRef<'_>) -> bool {
     node.node_type == NodeType::Video && node.props.str(PropId::SemanticTag) == Some("audio")
 }
 
+/// Whether the node for a retained row's `NATIVE` op (`id`, `kind`) is still live in `kernel`.
+pub(super) fn native_kind_live(kernel: &Kernel, id: ViewId, kind: u32) -> bool {
+    let Some(node) = kernel.node(id) else {
+        return false;
+    };
+    match kind {
+        k if k == NativeKind::Video as u32 => node.node_type == NodeType::Video,
+        k if k == NativeKind::WebView as u32 => node.node_type == NodeType::WebView,
+        k if k == NativeKind::Module as u32 => node.node_type == NodeType::NativeView,
+        k if k == NativeKind::Surface as u32 => node.node_type == NodeType::Canvas,
+        k if k == NativeKind::Field as u32 => node.node_type == NodeType::TextInput,
+        _ => true,
+    }
+}
+
 pub(super) struct PictureBackend(Box<dyn Backend>, Option<Vec<ViewId>>);
 
 /// A separate pass owns these roots if it reaches them during this paint.
@@ -373,6 +388,22 @@ impl Painter {
                 .rows
                 .pinned()
                 .any(|row| self.backend.row_names_native(row, id))
+    }
+
+    /// Release any taped row pin whose native element is gone from `kernel`,
+    /// so `ROW_FREE` stops its player on this frame while the tape replays its
+    /// portable visual drawing instead of `ROW_DRAW`.
+    pub(super) fn release_dead_row_pins(&self, kernel: &Kernel) {
+        for (&rid, weak) in &self.rows.pins {
+            if let Some(pin) = weak.upgrade().filter(|p| p.is_live()) {
+                if self
+                    .backend
+                    .row_has_native(rid, &|id, kind| !native_kind_live(kernel, id, kind))
+                {
+                    pin.release();
+                }
+            }
+        }
     }
 
     pub(crate) fn has_native_output(&self) -> bool {

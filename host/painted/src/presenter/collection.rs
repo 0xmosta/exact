@@ -965,6 +965,7 @@ impl<D: DataSource> Presenter<D> {
         let mut error = if authored && moved && !self.scroll_owed(view) {
             self.publish_scroll_offset(view);
             self.sync_scroll_state();
+            self.dirty |= self.scroll_timelines();
             let event = self.scroll_event(view);
             self.host.dispatch_at(view, event, self.host.now())
         } else {

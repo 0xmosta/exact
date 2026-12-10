@@ -73,13 +73,22 @@ export function adbInstallError(output, what = 'adb install', id = '<package>') 
   return `${what}: ${detail}${hint}`;
 }
 
-/** Build the APK reader's screenshot reply with logical viewport `w`/`h` in dp/points so `sample` and `compareBox` scale accurately. */
+/** Build the APK reader's screenshot reply with logical viewport `w`/`h` and full-window `capture` geometry so `sample` and `compareBox` map viewport coordinates onto the device screencap even when the keyboard shrinks the page or system bars inset it. */
 export async function readerScreenshotReply(path, shot, ask) {
   const tags = JSON.parse(await ask('{"op":"tags"}'));
   if (shot.status !== 0) return { error: `screencap: ${(shot.stderr || shot.stdout || '').trim()}` };
   const layout = JSON.parse(await ask('{"op":"layout"}'));
   const w = layout?.viewport?.w, h = layout?.viewport?.h;
-  return { screenshot: path, device: true, ...(w > 0 && h > 0 ? { w, h } : {}), ...tags };
+  const c = layout?.capture;
+  const capture = c && typeof c === 'object' && Number.isFinite(c.x) && Number.isFinite(c.y) && c.w > 0 && c.h > 0
+    ? { x: c.x, y: c.y, w: c.w, h: c.h } : null;
+  return {
+    screenshot: path,
+    device: true,
+    ...(w > 0 && h > 0 ? { w, h } : {}),
+    ...(capture ? { capture } : {}),
+    ...tags,
+  };
 }
 
 /** Carry the reader protocol over a connected device `socket` until `quit`, stdin EOF, or socket close.

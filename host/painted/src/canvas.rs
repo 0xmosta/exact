@@ -1018,9 +1018,12 @@ impl Backend for Recorder {
     }
 
     fn row_names_native(&self, row: u32, id: ViewId) -> bool {
+        self.row_has_native(row, &|nid, _| nid == id)
+    }
+    fn row_has_native(&self, row: u32, pred: &dyn Fn(ViewId, u32) -> bool) -> bool {
         self.kept
             .get(&row)
-            .is_some_and(|(ops, _)| self.layers.names_native(&ops[3..], id))
+            .is_some_and(|(ops, _)| self.layers.any_native(&ops[3..], pred))
     }
 
     fn row_culled(&self, bounds: Rect4) -> bool {

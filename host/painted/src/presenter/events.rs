@@ -113,9 +113,17 @@ impl<D: DataSource> Presenter<D> {
         // A control can be hidden or disabled after the reader bound its callback.
         let interactive = matches!(
             kind,
-            EventKind::Press | EventKind::Change | EventKind::Input | EventKind::Focus
+            EventKind::Press
+                | EventKind::Change
+                | EventKind::Input
+                | EventKind::Focus
+                | EventKind::Submit
+                | EventKind::Key
         );
-        if interactive && (!self.host.retained_action_eligible(key) || !self.host.paints(id)) {
+        let eligible = self.host.retained_action_eligible(key) && self.host.paints(id);
+        if (interactive || (kind == EventKind::Hover && payload == "true")) && !eligible
+            || (kind == EventKind::Hover && payload == "true" && self.top_inert(id))
+        {
             return false;
         }
         let dismissed =
@@ -149,6 +157,14 @@ impl<D: DataSource> Presenter<D> {
             EventKind::Press => Event::Press,
             EventKind::Change => Event::Change(payload.into()),
             EventKind::Input => Event::Input(payload.into()),
+            EventKind::Hover => Event::Hover(payload == "true"),
+            EventKind::Key => {
+                let Some(key) = exact_runner::KeyboardEvent::parse(&payload) else {
+                    return dismissed;
+                };
+                Event::Key(key)
+            }
+            EventKind::Submit => Event::Submit,
             EventKind::Load => Event::Load(None),
             EventKind::Message => Event::Message(payload),
             _ => return false,

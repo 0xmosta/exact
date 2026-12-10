@@ -442,6 +442,7 @@ impl<D: DataSource> Presenter<D> {
                     .is_some_and(|n| n.frame.width > 0. && n.frame.height > 0.)
             })
             .collect();
+        self.extend_inline_boxes(&inside, &mut boxed);
         let autofocus = inside.iter().copied().find(|cand| {
             boxed.contains(cand)
                 && ((*cand == id && dialog) || self.focusable(*cand))

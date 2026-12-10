@@ -193,7 +193,7 @@ impl<D: DataSource> Presenter<D> {
         rooted && !self.host.route_hidden_but(id, &self.stage_shows())
     }
 
-    pub(super) fn effective_scroll_of(&self, id: ViewId) -> (f32, f32) {
+    pub(in crate::presenter) fn effective_scroll_of(&self, id: ViewId) -> (f32, f32) {
         let off = self.scroll_of(id);
         self.pending_model_scroll(id)
             .map_or(off, |p| (p.left.unwrap_or(off.0), p.top))

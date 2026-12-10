@@ -555,6 +555,7 @@ impl<D: DataSource> Presenter<D> {
             {
                 continue;
             }
+            self.dirty |= self.scroll_timelines();
             let sent = self.with_lineage(act, |p| {
                 p.host.dispatch_at(view, Event::Scrollend, p.host.now())
             });

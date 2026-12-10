@@ -76,15 +76,15 @@ struct Open {
 }
 
 impl Layers {
-    pub(super) fn names_native(&self, mut ops: &[u32], id: ViewId) -> bool {
+    pub(super) fn any_native(&self, mut ops: &[u32], pred: &dyn Fn(ViewId, u32) -> bool) -> bool {
         while let Some(next) = super::stream::end(ops, 0) {
             match ops[0] {
-                NATIVE if ops[1] == id => return true,
+                NATIVE if pred(ops[1], ops[2] & 255) => return true,
                 LAYER_REF
                     if self
                         .sent
                         .get(&ops[1])
-                        .is_some_and(|(layer, _)| self.names_native(&layer[9..], id)) =>
+                        .is_some_and(|(layer, _)| self.any_native(&layer[9..], pred)) =>
                 {
                     return true
                 }

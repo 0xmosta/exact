@@ -321,6 +321,7 @@ impl<D: DataSource> Presenter<D> {
                 .retain(|(id, _, _)| *id != view);
             self.publish_scroll_offset(view);
             self.sync_scroll_state();
+            self.dirty |= self.scroll_timelines();
             let event = self.scroll_event(view);
             let result = self.with_lineage(act, |p| p.host.dispatch_at(view, event, p.host.now()));
             let after = self.after_commit();

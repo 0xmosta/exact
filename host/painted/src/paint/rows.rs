@@ -142,11 +142,17 @@ type Refer = (Recorder, (f32, f32));
 
 /// A kept row a drawing kept apart holds: its free waits until no drawing
 /// holds it.
-pub(crate) struct RowPin(u32);
+pub(crate) struct RowPin(u32, std::cell::Cell<bool>);
 
 impl RowPin {
     pub(crate) fn id(&self) -> u32 {
         self.0
+    }
+    pub(crate) fn is_live(&self) -> bool {
+        self.1.get()
+    }
+    pub(super) fn release(&self) {
+        self.1.set(false);
     }
 }
 
@@ -193,7 +199,7 @@ pub(super) struct Rows {
     pub(super) part_ancestors: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.
-    pins: HashMap<u32, std::rc::Weak<RowPin>>,
+    pub(super) pins: HashMap<u32, std::rc::Weak<RowPin>>,
     /// Rows no longer kept whose free waits for the drawings holding them.
     held: Vec<u32>,
     /// A drawing is being kept with rows by reference.
@@ -222,7 +228,7 @@ impl Rows {
     pub(super) fn pinned(&self) -> impl Iterator<Item = u32> + '_ {
         self.pins
             .iter()
-            .filter_map(|(&id, pin)| (pin.strong_count() > 0).then_some(id))
+            .filter_map(|(&id, pin)| pin.upgrade().is_some_and(|p| p.is_live()).then_some(id))
     }
 
     /// Whether a row is currently being recorded.
@@ -574,6 +580,7 @@ impl Painter {
             let all: Vec<u32> = self.rows.kept.drain().map(|(_, r)| r.id).collect();
             self.rows.freed.extend(all);
         }
+        self.release_dead_row_pins(scene.kernel);
     }
 
     /// At a walk's end: free what no longer draws.
@@ -600,13 +607,18 @@ impl Painter {
         }
         let held = std::mem::take(&mut self.rows.held);
         for id in std::mem::take(&mut self.rows.freed).into_iter().chain(held) {
-            if (self.rows.pins.get(&id)).is_some_and(|pin| pin.strong_count() > 0) {
+            if (self.rows.pins.get(&id))
+                .and_then(std::rc::Weak::upgrade)
+                .is_some_and(|p| p.is_live())
+            {
                 self.rows.held.push(id);
             } else {
                 self.backend.row_free(id);
             }
         }
-        self.rows.pins.retain(|_, pin| pin.strong_count() > 0);
+        self.rows
+            .pins
+            .retain(|_, pin| pin.upgrade().is_some_and(|p| p.is_live()));
     }
 
     /// A scroller's rows begin: the backend groups them; their boxes are noted.
@@ -1410,10 +1422,16 @@ impl Painter {
         {
             self.rows.referred.0 += 1;
         }
-        let pin = match self.rows.pins.get(&rid).and_then(std::rc::Weak::upgrade) {
+        let pin = match self
+            .rows
+            .pins
+            .get(&rid)
+            .and_then(std::rc::Weak::upgrade)
+            .filter(|p| p.is_live())
+        {
             Some(pin) => pin,
             None => {
-                let pin = Rc::new(RowPin(rid));
+                let pin = Rc::new(RowPin(rid, std::cell::Cell::new(true)));
                 self.rows.pins.insert(rid, Rc::downgrade(&pin));
                 pin
             }

@@ -488,6 +488,10 @@ pub trait Backend {
     fn row_names_native(&self, _row: u32, _id: ViewId) -> bool {
         false
     }
+    /// Whether a retained row's recording names any native element matching `pred(id, kind)`.
+    fn row_has_native(&self, _row: u32, _pred: &dyn Fn(ViewId, u32) -> bool) -> bool {
+        false
+    }
     /// Whether an existing recording may stay in cache while fully clipped,
     /// even when it would have to be recorded again to draw at this origin.
     /// Only used when `rows_through()` is false: a retained drawing must not
