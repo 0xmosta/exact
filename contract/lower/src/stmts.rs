@@ -213,6 +213,9 @@ impl Lowerer<'_> {
                     return crate::err("lower-scroll-by-host", message, *span);
                 }
                 crate::frames::check_command(&self.root.view, name, args)?;
+                if name == "scrollIntoView" {
+                    crate::collection::check_into_view_list(&self.root.view, args)?;
+                }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 let args = expr::command_args(name, args);
@@ -395,7 +398,7 @@ impl<'a> PictureIds<'a> {
     }
 }
 
-fn could_name(id: &Expr, target: &str) -> bool {
+pub(crate) fn could_name(id: &Expr, target: &str) -> bool {
     use contract_syntax::TemplatePart::Text;
     match id {
         Expr::Str(value, _) => value == target,

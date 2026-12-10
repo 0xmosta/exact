@@ -972,3 +972,70 @@ impl Lowerer<'_> {
         Ok(())
     }
 }
+
+/// Whether `attrs` make a `list` virtualized; `check_collection` refuses any
+/// value but a literal boolean.
+fn virtualized(tag: &str, attrs: &[Attr]) -> bool {
+    tag == "list"
+        && attrs
+            .iter()
+            .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
+}
+
+/// A keyed `scrollIntoView(listId, key, …)` (LLP 1070.000 §1) with a literal
+/// `listId` that no `list virtualized=true` in the expanded view can carry,
+/// where the runner looks for it, is refused here: the runner would refuse it
+/// into the journal every time it ran. Without a row the runner looks outside
+/// every virtualized list's rows; with one, directly in an outer list's row.
+/// Where a node is not expanded, any id may name a list, and the runner checks.
+pub(crate) fn check_into_view_list(view: &[Node], args: &[Expr]) -> Result<(), LowerError> {
+    let mut positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
+    let (Some(Expr::Str(id, at)), Some(_)) = (positional.next(), positional.next()) else {
+        return Ok(());
+    };
+    // Whether the runner looks in an outer list's row: `row=none` is no row,
+    // and a computed `row=` may or may not be one.
+    let row = match args.iter().find_map(|a| match a {
+        Expr::NamedArg(name, value, _) if name == "row" => Some(value.as_ref()),
+        _ => None,
+    }) {
+        None | Some(Expr::None(_)) => Some(false),
+        Some(Expr::Number(..) | Expr::Str(..) | Expr::Template(..) | Expr::Bool(..)) => Some(true),
+        Some(_) => None,
+    };
+    // The depth of each virtualized list that could carry the id: how many
+    // virtualized lists' rows hold it. And the first other element that does.
+    let mut lists = Vec::new();
+    let mut other = None;
+    for (node, depth) in Node::walk_with(view, 0u32, |node, &depth| {
+        let inner = match node {
+            Node::Element { tag, attrs, .. } if virtualized(tag, attrs) => depth + 1,
+            _ => depth,
+        };
+        [Some(inner), Some(inner)]
+    }) {
+        let (tag, attrs) = match node {
+            Node::Element { tag, attrs, .. } => (tag, attrs),
+            Node::Use { .. } | Node::Children { .. } => return Ok(()),
+            _ => continue,
+        };
+        let Some(own) = attrs.iter().rev().find(|a| a.name == "id") else {
+            continue;
+        };
+        if virtualized(tag, attrs) && crate::stmts::could_name(&own.value, id) {
+            if row.map_or(depth <= 1, |row| depth == u32::from(row)) {
+                return Ok(());
+            }
+            lists.push(depth);
+        } else if matches!(&own.value, Expr::Str(s, _) if s == id) {
+            other.get_or_insert(tag);
+        }
+    }
+    let message = match (lists.first(), other) {
+        (Some(0), _) => format!("`row=` names a row of the list that holds this one, and the virtualized list `id={id:?}` is in no virtualized list's rows: remove `row=`"),
+        (Some(_), _) if row == Some(false) => format!("the virtualized list `id={id:?}` is in another virtualized list's rows: name the row that holds it, `scrollIntoView({id:?}, key, row=outerKey)`"),
+        (_, Some(tag)) => format!("`scrollIntoView({id:?}, key)` reveals a virtualized list's row by its key, and `id={id:?}` is a `{tag}`{}: give the row's element an `id` and reveal it with `scrollIntoView(rowId)`, or make the scroller a `list virtualized=true` with one keyed `for`", if tag == "list" { " without `virtualized=true`" } else { "" }),
+        _ => format!("`scrollIntoView({id:?}, key)` names no virtualized list: nothing in the view is a `list virtualized=true` with `id={id:?}`"),
+    };
+    err("type-scroll-into-view", message, *at)
+}
