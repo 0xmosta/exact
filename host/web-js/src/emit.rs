@@ -710,7 +710,7 @@ pub fn emit_with_answers(
             .collect(),
     ];
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};export const offersTools={};\n",
         source_types.join(","),
         pages::route_policies(plan),
         crate::facts::viewport_media(plan),
@@ -718,7 +718,8 @@ pub fn emit_with_answers(
         markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme"),
         serde_json::to_string(&persisted).unwrap(),
-        em.uses.commit_trap
+        em.uses.commit_trap,
+        exact_runner::activation::offers_tools(plan)
     );
     let action_names = em.action_names();
     let baked_reader = resources::baked_has_reader(plan, em.baked);

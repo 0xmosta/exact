@@ -270,11 +270,14 @@ export function tools(table) {
 
   // ---- WebMCP (D8)
   const context = globalThis.document?.modelContext;
+  const releaseHead = () => globalThis.exact?.webmcpReady?.();
   if (context?.registerTool) {
     // `turnedDown`: tools the browser refused, offered again only after they have been unavailable, so a
     // refusal that stands (a name another script holds) is not retried at every commit.
     const offered = new Map(), turnedDown = new Set();
+    let bootPasses = [];
     const offer = () => {
+      const registrations = [];
       for (const [name, [, params, consequence, [additive, , closed, sends], description, , , available, face, returns]] of Object.entries(table)) {
         if (!face || (face.doors && !face.doors.includes("web"))) continue;
         const on = !(available && available() === false);
@@ -296,7 +299,7 @@ export function tools(table) {
         // Only a registration still held is journalled as registered: one withdrawn before the browser answered is
         // not offered, whatever its promise says.
         const registered = () => { if (offered.get(name) === signal && !signal.signal.aborted) say(`webmcp ${name}: registered`); };
-        Promise.resolve(context.registerTool({
+        const tool = {
           name, title: face.title ?? name, description, inputSchema: input, outputSchema: output(returns),
           // `readOnlyHint`: a `reads` tool whose reach sends nothing, since what a source does with a send is the module's
           // (LLP 1111 D3). `consequentialHint`: "significant, real-world, or non-reversible" (§4.2.1), so every write but
@@ -312,10 +315,21 @@ export function tools(table) {
             if (abort?.aborted) cancel(r.call);
             else abort?.addEventListener("abort", () => cancel(r.call), { once: true });
           }).then(({ outcome, certainty, reason, stale, skipped, value, message }) => ({ outcome, certainty, reason, stale, skipped, value, message })),
-        }, { signal: signal.signal })).then(registered, refused);
+        };
+        let registration;
+        try { registration = Promise.resolve(context.registerTool(tool, { signal: signal.signal })); } catch (e) { registration = Promise.reject(e); }
+        registrations.push(registration.then(registered, refused));
       }
+      if (!registrations.length) return;
+      const settled = Promise.allSettled(registrations);
+      try { context.waitForToolsUntil?.(settled); } catch {}
+      bootPasses?.push(settled);
     };
     After.push(offer);
-    queueMicrotask(offer);
-  }
+    queueMicrotask(() => {
+      offer();
+      Promise.all(bootPasses).then(releaseHead);
+      bootPasses = null;
+    });
+  } else releaseHead();
 }

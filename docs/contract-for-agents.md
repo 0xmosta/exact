@@ -3011,6 +3011,14 @@ offers to open the app.
 - A route with no `activate=` that would wait for the reader is `idle` in
   an app with a faced tool on the web door, so the agent finds the tools
   once the page has loaded. A declared `activate` is kept.
+- From Chrome 160 an agent may read a page's tools before `load`, so a
+  page that does not wait for interaction (`idle` included) asks it to wait
+  for them with `document.modelContext.waitForToolsUntil`: from its head,
+  until the runtime's first registrations settle, its load fails, or 10 s
+  pass. Each later registration, such as a tool offered again once its
+  `available when` is true, asks the agent to wait too. An
+  `activate=interaction` page asks nothing: it registers no tool before
+  the person acts.
 - `document.modelContext` exists only in a secure context: on `https`, on
   `localhost` and on `127.0.0.1`, not on a LAN address over `http`
   (Chrome 157 with `--enable-features=WebMCP`: none at

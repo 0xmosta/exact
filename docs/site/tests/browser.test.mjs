@@ -18,6 +18,7 @@ import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
 import { registerDocsRouteTests } from './docs-routes.mjs';
 import { registerVersioningTests } from './versioning.mjs';
+import { registerWebMcpTests } from './webmcp.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -1466,16 +1467,7 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(await page.context().cookies()).toEqual([]);
 }));
 
-test('analytics posts each WebMCP tool call with its tool, its outcome and the page it started on', () => withPage({}, async page => {
-  const seen = await withProduction(page);
-  const call = await visitWithTools(page, '/docs/start', visitProduction);
-  await call('get_page_markdown', { path: '', section: '' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 1);
-  await call('navigate_page', { path: '/no-such-page' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 2);
-  const posted = (tool, outcome) => ({ page_location: `${PRODUCTION}/docs/start`, page_title: expect.any(String), webmcp_tool_name: tool, webmcp_outcome: outcome, webmcp_tool_page: '/docs/start' });
-  expect(named(seen, 'webmcp_tool_call')).toEqual([posted('get_page_markdown', 'ok'), posted('navigate_page', 'failed')]);
-}));
+registerWebMcpTests({ withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
   for (const [label, open] of [

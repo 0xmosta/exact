@@ -2520,7 +2520,10 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Until then `getTools()` is empty. Leave `activate` unsaid on such a route: in an app with a faced
   tool on the web door, an undeclared route whose page would wait for the reader activates `idle`
   instead, and registers its tools once the page has loaded and is idle. (Exact Bistro, a WebMCP
-  demo site, 2026-11-12.)
+  demo site, 2026-11-12.) From Chrome 160 an agent may read a page's tools before `load`. An
+  `idle` page asks it, from its head, to wait until its tools register (at most 10 s, with
+  `document.modelContext.waitForToolsUntil`); an `interaction` page asks nothing, so an agent that
+  reads early finds no tools. (Exact Docs, 2026-12-10.)
 
 - **A Rust `else source()` row that cannot answer deterministically at build fails the web build.** The
   page loads a Rust module after its first frame, so the web build asks a fresh module session for `/`,

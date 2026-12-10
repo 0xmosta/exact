@@ -320,7 +320,11 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const rebase = head => generation ? withGenerationBase(head, generation, base) : head;
   const shellBase = generation ? baseHref(rebase(shell)) : initialBase;
   // A rendered page paints without the runtime, which only adopts it, so its preloads are low priority (page.rs `push_low`).
-  const headOf = (preload, language, fullscreen = false) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${fullscreen ? captureFullscreen : capture}</script>\n`
+  const headFields = (preload, language) => {
+    const fields = shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language));
+    return preload ? fields : fields.replace('<meta name="exact-webmcp">\n', '');
+  };
+  const headOf = (preload, language, fullscreen = false) => rebase(headFields(preload, language) + `<script>${fullscreen ? captureFullscreen : capture}</script>\n`
     // The TypeScript seam's line is the shell's alone: a page loads the seam at its first ask (LLP 1047.003 D6). So is
     // symbols.js's: a page that shows a symbol asks for it as its entry starts (image-source.js).
     + shell.slice(stop, early).replace(/<link rel="modulepreload" href="[^"]*" data-exact-asks>\n/g, '').replace(/<link rel="preload" as="image" [^>]*data-exact-launch>\n/g, '').replace(/(<link rel="modulepreload" href="[^"]*")>\n/g, preload ? '$1 fetchpriority="low">\n' : '')
@@ -657,7 +661,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.
         const pageFull = activate === 'interaction' && out.wake.some(([q]) => q === 'fullscreen');
-        const pageHead = late || pageFull !== wakeFull ? headOf(Boolean(late) || eager, info.language, pageFull) : head;
+        const pagePreload = activate !== 'interaction';
+        const pageHead = pagePreload !== eager || pageFull !== wakeFull ? headOf(pagePreload, info.language, pageFull) : head;
         const whole = headTheme.length && shellHasManifestTheme ? disableManifestThemeColors(pageHead) : pageHead;
         // The canvas a bound root background gave the html element (canvas.rs).
         const htmlAttrs = (out.scrollDocument ? 'data-scrolldocument ' : '') + (canvas ? `style="--exact-root-background:${esc(canvas, true)}" ` : '');
