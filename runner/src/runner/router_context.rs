@@ -548,9 +548,16 @@ impl RouterContext {
                 if !first.conforms(plan, self.router_ty) {
                     return None;
                 }
+                let router = match self.decoded.take() {
+                    Some((held, router)) if crate::compare::same(&held, first) => router,
+                    _ => self.router(first)?,
+                };
+                if let Some(old) = slot.take() {
+                    *self.decoded.borrow_mut() = Some((old.value, old.router));
+                }
                 slot.insert(Reads {
                     value: first.clone(),
-                    router: self.router(first)?,
+                    router,
                     stack: None,
                     top: None,
                 })

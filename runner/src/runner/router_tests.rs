@@ -69,6 +69,47 @@ fn unrelated_commits_do_not_decode_the_router_at_any_stack_depth() {
 }
 
 #[test]
+fn reads_of_another_router_leave_the_committed_one_decoded() {
+    let table = Table {
+        routes: [
+            ("home", "/", None, true),
+            ("thread", "/t/:thread", Some(0), false),
+        ]
+        .into_iter()
+        .map(|(name, pattern, parent, tab)| exact_route::Route {
+            name: name.into(),
+            pattern: pattern.into(),
+            parent,
+            tab,
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let runner = Runner::boot(
+        test_fixture::plan(&table),
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/t/1",
+    )
+    .unwrap();
+    let nav = runner.slot("nav").unwrap().clone();
+    let router = runner.router.as_ref().unwrap();
+    let call = |f, args: &[Value]| router.call(&runner.plan, f, args, None).unwrap();
+    let other = call(Stdlib::Push, &[nav.clone(), Value::str("/t/2")]);
+    let shown = call(Stdlib::Top, &[nav.clone()]);
+    call(Stdlib::Top, &[other.clone()]);
+    let before = DECODES.get();
+    for _ in 0..100 {
+        call(Stdlib::Top, &[other.clone()]);
+        assert_eq!(router.read(&nav).unwrap().tabs[0].stack.len(), 2);
+        assert_eq!(call(Stdlib::Top, &[nav.clone()]), shown);
+    }
+    assert_eq!(DECODES.get() - before, 0);
+}
+
+#[test]
 fn tab_back_target_is_cached_with_zero_decodes_at_scale() {
     let mut routes = vec![
         exact_route::Route {

@@ -237,6 +237,11 @@ pub struct RouterContext {
     /// the reads made of it: a binding that calls `stack(nav)` or `top(nav)`
     /// on an unchanged router gets the same object back, not a rebuilt one.
     reads: RefCell<Option<Reads>>,
+    /// A second value checked and converted: the one `reads` last replaced,
+    /// or the last one `read` was asked for. A verb's read of another router
+    /// (`top(push(nav, url))`) replaces `reads`, while the hosts read the
+    /// committed value after every commit.
+    decoded: RefCell<Option<(Value, Router)>>,
     /// Each share token set this launch and its `SharedFiles` record.
     shared: RefCell<std::collections::BTreeMap<String, Value>>,
     /// Single `_exact_share` token currently admitted during a cold launch or warm claim dispatch.
@@ -329,6 +334,7 @@ impl RouterContext {
             traversals: RefCell::new(Vec::new()),
             refusals: RefCell::new(Vec::new()),
             reads: RefCell::new(None),
+            decoded: RefCell::new(None),
             // A cold share's tokens arrive with the boot's other facts.
             shared: RefCell::new(
                 crate::time::launch_shared()
@@ -721,7 +727,14 @@ impl Routing for RouterContext {
                 return Some(reads.router.clone());
             }
         }
-        self.router(value)
+        if let Some((held, router)) = self.decoded.borrow().as_ref() {
+            if crate::compare::same(held, value) {
+                return Some(router.clone());
+            }
+        }
+        let router = self.router(value)?;
+        *self.decoded.borrow_mut() = Some((value.clone(), router.clone()));
+        Some(router)
     }
 
     fn tab_back_target(&self) -> Option<&TabBackTarget> {
