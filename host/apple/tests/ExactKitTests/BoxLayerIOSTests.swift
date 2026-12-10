@@ -167,6 +167,22 @@ final class BoxLayerIOSTests: XCTestCase {
         }
     }
 
+    /// A clip whose own radius says the corners needs no outline whether or not it clips at the moment: the rule reads
+    /// the corner record, and whether the record's layer clips is not part of it.
+    func testAClipWhoseRadiusSaysTheCornersNeedsNoOutlineWhetherOrNotItClips() throws {
+        let n = node(["overflow_x": "clip", "overflow_y": "clip", "background_color": white,
+                      "box_shadow": [["o": [0, 2], "b": 12, "s": 0, "c": [0, 0, 0, 51]]],
+                      "border_radius_top_left": 18, "border_radius_top_right": 18], size: CGSize(width: 264, height: 57))
+        let clip = try XCTUnwrap(n.clipBox?.layer)
+        XCTAssertTrue(n.cornerLayer === clip)
+        for clips in [false, true] {
+            clip.masksToBounds = clips
+            n.applyBoxMask()
+            XCTAssertNil(n.shapedOutline(), "clips: \(clips)")
+            XCTAssertNil(clip.mask, "clips: \(clips)")
+        }
+    }
+
     /// The clip layer's radius follows a resize that changes it: a transparent row that grows back past twice its
     /// radius, and a percentage radius on a box that shrinks. Its mask goes when the radius says the corners again.
     func testTheClipLayersRadiusFollowsAResize() {
@@ -191,6 +207,22 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertNil(square.layer.mask)
     }
 
+    /// The outline a layer's radius clips to rounds the corners it masks along its curve and keeps the others square.
+    func testARadiusOutlineFollowsTheLayersCornersAndCurve() {
+        let layer = CALayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        layer.cornerRadius = 18
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        // Along the top edge, inside a circle of the radius but not yet inside Apple's curve
+        let probe = CGPoint(x: 15.8, y: 0.28)
+        for curve in [CALayerCornerCurve.circular, .continuous] {
+            layer.cornerCurve = curve
+            let outline = BorderPaint.radiusOutline(of: layer)
+            let inside = [CGPoint(x: 1, y: 1), CGPoint(x: 99, y: 1), CGPoint(x: 99, y: 99), CGPoint(x: 1, y: 99), probe].map { outline.contains($0) }
+            XCTAssertEqual(inside, [false, false, true, true, curve == .circular], "\(curve)")
+        }
+    }
+
     /// A flight writes its own radius over all four of a flying image's corners (`FlightsIOS.swift`), whatever the
     /// style rounds: the mask stays where that radius does not say the style's corners.
     func testALayerRadiusThatDoesNotSayTheCornersKeepsTheMask() {
@@ -209,6 +241,14 @@ final class BoxLayerIOSTests: XCTestCase {
         n.layer.cornerRadius = 18; n.layer.maskedCorners = all
         n.applyBoxMask()
         XCTAssertTrue(n.layer.mask is CAShapeLayer, "the radius cannot draw a bevel")
+        // Apple's curve on four equal corners: a flight's radius stands, as over one circle
+        style["corner_shape"] = ["apple", "apple", "apple", "apple"]
+        n.applyStyle(style)
+        n.layer.displayIfNeeded()
+        XCTAssertEqual(n.layer.cornerCurve, .continuous)
+        n.layer.cornerRadius = 9
+        n.applyBoxMask()
+        XCTAssertNil(n.layer.mask, "a flight's radius over Apple's curve")
     }
 
     func testVideoPercentageRadiusUsesTheContentEdgeAndClears() throws {

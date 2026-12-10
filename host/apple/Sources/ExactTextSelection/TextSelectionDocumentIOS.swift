@@ -110,10 +110,9 @@ final class SelectionDocument {
         if surface.frame != target { surface.frame = target }
     }
     private func fingerprint() -> [ClipFingerprint] {
-        let container = owner?.container
-        return parts.map { part in
+        parts.map { part in
             var clips: [CGRect] = [], paths: [CGPath] = [], radii: [CGFloat] = []
-            for view in Self.ancestors(from: part.node, upTo: container) {
+            for view in clipAncestors(of: part.node) {
                 if let clip = nonrectangularClip(of: view) { paths.append(clip.path) }
                 if view.clipsToBounds {
                     clips.append(view.convert(view.bounds, to: surface))
@@ -157,6 +156,16 @@ final class SelectionDocument {
         let x = max(box.minX - point.x, 0, point.x - box.maxX), y = max(box.minY - point.y, 0, point.y - box.maxY)
         return x * x + y * y
     }
+    /// The views from `node` up to the owner's container, whose clips cut the
+    /// selection, each displayed first: a box writes its clip's corners as it
+    /// displays (`cornerLayer`), which a batch's restyle leaves to the
+    /// display pass. All display before any is read, since a box's clip box
+    /// comes before the box.
+    private func clipAncestors(of node: UIView) -> [UIView] {
+        let views = Self.ancestors(from: node, upTo: owner?.container)
+        for view in views { view.layer.displayIfNeeded() }
+        return views
+    }
     /// Affine transform mapping points from `view`'s bounds to `surface`.
     private func transformToSurface(from view: UIView) -> CGAffineTransform {
         let o = view.convert(CGPoint.zero, to: surface)
@@ -175,10 +184,7 @@ final class SelectionDocument {
             raw = path
             offset = mask.frame.origin
         } else if view.clipsToBounds, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
-            let r = min(view.layer.cornerRadius, min(view.bounds.width, view.bounds.height) / 2)
-            let corners: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
-            let sizes = corners.map { view.layer.maskedCorners.contains($0) ? CGSize(width: r, height: r) : .zero }
-            raw = BorderPaint.roundedRect(view.bounds, sizes, shape: view.layer.cornerCurve == .continuous ? .continuous : nil)
+            raw = BorderPaint.radiusOutline(of: view.layer)
         }
         guard let raw else { return nil }
         var tx = CGAffineTransform(translationX: offset.x, y: offset.y).concatenating(transformToSurface(from: view))
@@ -189,14 +195,14 @@ final class SelectionDocument {
     /// clipping ancestor strictly between a selected paragraph and `owner.container`,
     /// keeping unclipped siblings and selection handles outside those boxes intact.
     func syncSurfaceMask(for range: NSRange) {
-        guard range.length > 0, let container = owner?.container else {
+        guard range.length > 0, owner?.container != nil else {
             if surface.layer.mask != nil { surface.layer.mask = nil }
             return
         }
         var seen = Set<ObjectIdentifier>()
         var clips: [(bounds: CGRect, path: CGPath)] = []
         for part in parts where NSIntersectionRange(range, part.range).length > 0 {
-            for view in Self.ancestors(from: part.node, upTo: container) {
+            for view in clipAncestors(of: part.node) {
                 guard seen.insert(ObjectIdentifier(view)).inserted,
                       let clip = nonrectangularClip(of: view) else { continue }
                 clips.append(clip)
@@ -220,9 +226,9 @@ final class SelectionDocument {
     /// every clipping ancestor (scrollport, overflow clip, rounded corner, or
     /// `clip-path`) between `node` and `owner.container`.
     private func clipRect(_ rect: CGRect, from node: NodeView, allowZeroWidth: Bool = false) -> CGRect? {
-        guard let container = owner?.container else { return rect }
+        guard owner?.container != nil else { return rect }
         var box = rect
-        for view in Self.ancestors(from: node, upTo: container) {
+        for view in clipAncestors(of: node) {
             if view.clipsToBounds {
                 box = box.intersection(view.convert(view.bounds, to: surface))
                 if box.isNull || box.height <= 0 || (!allowZeroWidth && box.width <= 0) { return nil }

@@ -646,7 +646,8 @@ extension NodeView {
         let animateGeometry = !CATransaction.disableActions()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let box = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil) {
+        // The corner record (`cornerLayer`): here on a separate clip layer, below on the box's own
+        if let box = separateClipLayer {
             box.cornerRadius = clipsOneAxis ? 0 : cornerRadius
             box.maskedCorners = corners
             box.cornerCurve = curve

@@ -1129,6 +1129,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { overflowClipGeometryChanged() }
         guard let f = boxFilter else { return }
         guard superview != nil else { f.remove(); return }
+        // A box the batch restyled displays now, not at the display pass, so
+        // its picture and clip are read from its current style
+        // (`cornerLayer`).
+        layer.displayIfNeeded()
         setPaintPosition(paintZPosition)
         let shown = window.map { convert(bounds, to: $0).intersects($0.bounds) } ?? true
         // A placed canvas child's picture is drawn from the box as asked, and shows only through its surface.

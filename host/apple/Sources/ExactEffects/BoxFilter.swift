@@ -225,16 +225,18 @@ final class BoxFilter: BoxFilterEffect {
         ctx.scaleBy(x: 1, y: -1)
         ctx.scaleBy(x: CGFloat(w) / rect.width, y: CGFloat(h) / rect.height)
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
-        // The box as it shows unfiltered: without the mask that hides it
-        // (or its clip, which the picture takes), at its own opacity (the
-        // picture's). `CALayer.render(in:)` rounds every corner of a layer's
-        // `cornerRadius` and ignores `maskedCorners`, so where the picture
-        // carries the outline mask, clear a partial radius for the draw.
-        box.displayIfNeeded()
+        // The box as it shows unfiltered (LLP 1055.000 D14): without the mask
+        // that hides it (or its clip, which the picture takes), at its own
+        // opacity (the picture's). `CALayer.render(in:)` rounds every corner
+        // of a layer's `cornerRadius` and ignores `maskedCorners`, so a box
+        // whose radius clips some corners is drawn with that radius cleared,
+        // masked to those corners instead: what they hide stays out of the
+        // filter's input.
         let (mask, opacity, cornerRadius) = (box.mask, box.opacity, box.cornerRadius)
-        let clearPartialRadius = clip != nil && box.masksToBounds && cornerRadius > 0 && box.maskedCorners != Self.allCorners
+        let corners = box.masksToBounds && cornerRadius > 0 && box.maskedCorners != Self.allCorners ? CAShapeLayer() : nil
+        corners?.path = BorderPaint.radiusOutline(of: box)
         var clearedSublayers: [(CALayer, CGFloat)] = []
-        if clearPartialRadius {
+        if corners != nil {
             box.cornerRadius = 0
             for sub in box.sublayers ?? [] where sub.delegate == nil && sub.cornerRadius > 0
                 && sub.maskedCorners == box.maskedCorners && sub.bounds == box.bounds {
@@ -242,11 +244,11 @@ final class BoxFilter: BoxFilterEffect {
                 sub.cornerRadius = 0
             }
         }
-        box.mask = nil
+        box.mask = corners
         box.opacity = 1
         outerShadow?.drawShadows(in: ctx, scale: CGFloat(w) / rect.width)
         box.render(in: ctx)
-        if clearPartialRadius {
+        if corners != nil {
             box.cornerRadius = cornerRadius
             for (sub, radius) in clearedSublayers { sub.cornerRadius = radius }
         }

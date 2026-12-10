@@ -15,8 +15,36 @@
 // colour are one clip, so no seam shows where they meet.
 import CoreGraphics
 import QuartzCore
+#if canImport(UIKit)
+import UIKit
+#endif
+
+extension CACornerMask {
+    /// The four corners in the order `BorderPaint` takes radii
+    package static let each: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+}
 
 package enum BorderPaint {
+    /// The outline `layer`'s radius clips to: its bounds with `cornerRadius`
+    /// on the corners of `maskedCorners`, along its `cornerCurve`, the radius
+    /// held to half the shorter side as Core Animation holds it. UIKit's
+    /// rounded rectangle is drawn along the layer's continuous curve, tight
+    /// boxes included (LLP 1077 D1); AppKit has none, and the kernel's
+    /// continuous curve stands for it there.
+    package static func radiusOutline(of layer: CALayer) -> CGPath {
+        let rect = layer.bounds
+        let r = min(layer.cornerRadius, min(rect.width, rect.height) / 2)
+        #if canImport(UIKit)
+        if layer.cornerCurve == .continuous {
+            let rounded = zip(CACornerMask.each, [UIRectCorner.topLeft, .topRight, .bottomRight, .bottomLeft])
+                .reduce(into: UIRectCorner()) { if layer.maskedCorners.contains($1.0) { $0.insert($1.1) } }
+            return UIBezierPath(roundedRect: rect, byRoundingCorners: rounded, cornerRadii: CGSize(width: r, height: r)).cgPath
+        }
+        #endif
+        let sizes = CACornerMask.each.map { layer.maskedCorners.contains($0) ? CGSize(width: r, height: r) : .zero }
+        return roundedRect(rect, sizes, shape: layer.cornerCurve == .continuous ? .continuous : nil)
+    }
+
     private static let cornerKeys = [
         "border_radius_top_left",
         "border_radius_top_right",

@@ -1255,6 +1255,8 @@ final class TextSelectionIOSTests: XCTestCase {
             frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 24, x: 0, w: 100),
         ])
         let clipBox = try node(p3, 3), second = try node(p3, 4)
+        // Displayed first, as the display pass leaves it: the mask below stands for one the box built
+        clipBox.layer.displayIfNeeded()
         let maskLayer = CAShapeLayer()
         maskLayer.frame = clipBox.bounds
         maskLayer.path = CGPath(ellipseIn: CGRect(x: 30, y: 30, width: 40, height: 40), transform: nil)
@@ -1308,6 +1310,12 @@ final class TextSelectionIOSTests: XCTestCase {
             let shown = [CGPoint(x: 1, y: 1), CGPoint(x: 99, y: 1), CGPoint(x: 99, y: 99), CGPoint(x: 1, y: 99), probe]
                 .map { visible.contains(clip.convert($0, to: doc.surface)) }
             XCTAssertEqual(shown, [false, false, true, true, !continuous], "continuous: \(continuous)")
+            guard continuous else { continue }
+            // Circular corners again with the selection up: the batch settles it before the display pass
+            clipping["corner_shape"] = nil
+            p.apply(wireBatch([["op": "style", "id": 3, "style": clipping]]))
+            let restyled = try XCTUnwrap((doc.surface.layer.mask as? CAShapeLayer)?.path)
+            XCTAssertTrue(restyled.contains(clip.convert(probe, to: doc.surface)), "follows the circle")
         }
     }
 

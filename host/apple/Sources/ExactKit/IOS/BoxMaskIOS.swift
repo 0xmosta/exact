@@ -27,11 +27,10 @@ extension NodeView {
         // A layout transition's surface clips with a mask of its own
         // (`Surface.swift`) until it ends.
         guard surface == nil else { return }
-        let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
-        // No outline where the clip's own radius rounds the corners: Core
-        // Animation resizes that clip with the layer as a resize animates,
-        // while a mask's path keeps the size it was built at.
-        let outline = radiusSaysCorners(of: clipLayer ?? layer) ? nil : shapedOutline()
+        let clipLayer = separateClipLayer
+        // A pass before the box displays a new style reads the old corner
+        // record; display's pass (`applyBoxLayer`) builds from the new one.
+        let outline = shapedOutline()
         let effect = materialView, image = style["mask_image"]
         // Most boxes are masked by nothing and never were: they keep no state
         // (an associated object, about 0.5 KB a view) to learn so.
@@ -113,34 +112,51 @@ extension NodeView {
         return shaped
     }
 
-    /// The border box's outline when the node clips its overflow and one
-    /// radius on all four corners cannot say it (`ClipPath.swift`).
+    /// The border box's outline where the node clips its overflow and the
+    /// corner record's radius does not say the corners (`ClipPath.swift`):
+    /// the box's live mask and a filtered box's picture take the same one.
     func shapedOutline() -> CGPath? {
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
-        let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
-        guard clipsToBounds || clipLayer != nil else { return nil }
-        if let shape = CornerShape(style["corner_shape"]),
-           !(shape.isAppleContinuous && (clipLayer?.cornerRadius ?? layer.cornerRadius) > 0) {
+        guard clipsToBounds || separateClipLayer != nil else { return nil }
+        // No outline where the clip's own radius rounds the corners: Core
+        // Animation resizes that clip with the layer as a resize animates,
+        // while a mask's path keeps the size it was built at.
+        if radiusRoundsCorners() { return nil }
+        if let shape = CornerShape(style["corner_shape"]) {
+            // A flight's radius over Apple's curve on four equal corners
+            // stands, as over one circle (`ellipticalClip`)
+            if shape.isAppleContinuous, ellipticalClip == nil, cornerLayer.cornerRadius > 0 { return nil }
             return roundedPath(in: bounds).cgPath
         }
         return ellipticalClip
     }
 
-    /// Whether `clip` clips the box's corners as the style rounds them: each
-    /// corner it masks has its radius, each other corner is square, the
-    /// radius is within Core Animation's limit of half the shorter side, and
-    /// a corner shape, if any, is Apple's curve on a layer drawn with it.
-    /// The layer is compared with the style, not trusted: besides the
-    /// style's radius, which `applyBoxLayer` gives it, it can hold a field's
-    /// bezel radius or one a flight writes over all four corners
-    /// (`FlightsIOS.swift`).
-    private func radiusSaysCorners(of clip: CALayer) -> Bool {
-        let r = clip.cornerRadius
-        guard clip.masksToBounds, r > 0, r <= min(clip.bounds.width, clip.bounds.height) / 2 else { return false }
+    /// The layer apart from the box's own that clips its children, if any:
+    /// its clip box's (under a shadow or focus outline) or its material's
+    /// content's.
+    var separateClipLayer: CALayer? { clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil) }
+
+    /// The box's corner record: the layer whose `cornerRadius`,
+    /// `maskedCorners` and `cornerCurve` round its corners and clip its
+    /// children where it clips them. `applyBoxLayer` alone writes them, from
+    /// the style as the box displays, apart from the radius and corners a
+    /// flight writes while it flies (LLP 1013.000 D4). Read it once the box
+    /// has displayed its current style: in `display`, or after
+    /// `layer.displayIfNeeded()`.
+    package var cornerLayer: CALayer { separateClipLayer ?? layer }
+
+    /// Whether the corner record says the corners the style rounds, whether
+    /// or not its layer clips: each corner it masks has the style's radius,
+    /// each other corner is square, the radius is within Core Animation's
+    /// limit of half the shorter side, and a corner shape, if any, is Apple's
+    /// curve on a layer drawn with it. A flight's radius over all four
+    /// corners, or a field's bezel radius, does not say them.
+    package func radiusRoundsCorners() -> Bool {
+        let clip = cornerLayer, r = clip.cornerRadius
+        guard r > 0, r <= min(clip.bounds.width, clip.bounds.height) / 2 else { return false }
         if let shape = CornerShape(style["corner_shape"]), !(shape.isAppleContinuous && clip.cornerCurve == .continuous) { return false }
-        let corners: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
-        return zip(cornerSizes(in: bounds), corners).allSatisfy { size, corner in
+        return zip(cornerSizes(in: bounds), CACornerMask.each).allSatisfy { size, corner in
             size == (clip.maskedCorners.contains(corner) ? CGSize(width: r, height: r) : .zero)
         }
     }
