@@ -418,3 +418,90 @@ fn refused_commit_drops_queued_router_refusals_while_idle_commit_logs_them() {
         "idle standing commit still logs its own router refusal"
     );
 }
+
+#[test]
+fn path_parameter_trap_logs_path_refusal_while_dropping_speculative_push_refusal() {
+    use exact_plan::{asm::Asm, Opcode, Stdlib, TypeKind};
+    let table = Table {
+        routes: [
+            ("home", "/", None, true),
+            ("detail", "/detail", Some(0), false),
+        ]
+        .into_iter()
+        .map(|(name, pattern, parent, tab)| exact_route::Route {
+            name: name.into(),
+            pattern: pattern.into(),
+            parent,
+            tab,
+            notfound: false,
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let mut b = test_fixture::builder(&table);
+    let string = b.primitive(TypeKind::String);
+    let nav = exact_plan::SlotsId(1);
+    let mut a = Asm::new();
+    // Queue a speculative `router push refused`, then fail with `EncodeRouteSegment("")`.
+    a.load_slot(nav)
+        .load_param(0)
+        .call(Stdlib::Push)
+        .store_slot(nav)
+        .load_param(1)
+        .call(Stdlib::EncodeRouteSegment)
+        .op(Opcode::Pop, &[])
+        .op(Opcode::Unit, &[]);
+    let code = b.code(a);
+    b.action(
+        "push_then_bad_path",
+        &[("location", string), ("segment", string)],
+        &[nav],
+        code,
+    );
+    let mut runner = Runner::boot(
+        b.finish().unwrap(),
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let err = runner
+        .act(
+            "push_then_bad_path",
+            vec![Value::str("/absent"), Value::str("")],
+        )
+        .unwrap_err();
+    assert!(
+        err.is_path_parameter(),
+        "expected PathParameter, got {err:?}"
+    );
+    let push_refusals = runner
+        .journal()
+        .filter(|l| l.contains("router push refused"))
+        .count();
+    let path_refusals = runner
+        .journal()
+        .filter(|l| l.contains("router path refused: a path parameter cannot be empty"))
+        .count();
+    assert_eq!(push_refusals, 0, "speculative push refusal must be dropped");
+    assert_eq!(path_refusals, 1, "causing path refusal must be journaled");
+
+    // Next standing commit inherits no stale refusal.
+    runner.act("push", vec![Value::str("/detail")]).unwrap();
+    assert_eq!(
+        runner
+            .journal()
+            .filter(|l| l.contains("router push refused"))
+            .count(),
+        0
+    );
+    assert_eq!(
+        runner
+            .journal()
+            .filter(|l| l.contains("router path refused"))
+            .count(),
+        1
+    );
+}

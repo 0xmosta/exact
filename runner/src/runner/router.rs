@@ -1146,11 +1146,25 @@ impl<D: DataSource> Runner<D> {
         self.commands.push(command);
     }
 
-    /// A refused commit's navigation intent and queued refusals go with it (LLP 1153 D5).
-    pub(super) fn conclude_router(&self, refused: bool) {
-        if let Some(router) = self.router.as_deref().filter(|_| refused) {
+    /// A refused commit's navigation intent and speculative refusals go with it
+    /// (LLP 1153 D5). When `log_path_refusals` is set (`Trap::PathParameter`),
+    /// journal only the `router path refused:` entry that caused the trap.
+    pub(super) fn conclude_router(&mut self, refused: bool, log_path_refusals: bool) {
+        if !refused {
+            return;
+        }
+        let refusals = if let Some(router) = self.router.as_deref() {
             router.forget_activation();
-            let _ = router.take_refusals();
+            router.take_refusals()
+        } else {
+            return;
+        };
+        if log_path_refusals {
+            for line in refusals {
+                if line.starts_with("router path refused:") {
+                    self.log(line);
+                }
+            }
         }
     }
 

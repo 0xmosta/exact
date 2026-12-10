@@ -177,6 +177,24 @@ impl RunnerError {
             Self::SlotType { slot: name.into() }
         }
     }
+
+    /// Whether this refusal is a `Trap::PathParameter` from `encodeRouteSegment`.
+    pub(super) fn is_path_parameter(&self) -> bool {
+        match self {
+            Self::Trap(Trap::PathParameter { .. }) => true,
+            Self::Instance(
+                crate::instance::InstanceError::Trap(Trap::PathParameter { .. })
+                | crate::instance::InstanceError::Evaluation {
+                    trap: Trap::PathParameter { .. },
+                    ..
+                },
+            ) => true,
+            Self::Evaluation { error, .. } | Self::HandlerArguments { error, .. } => {
+                error.is_path_parameter()
+            }
+            _ => false,
+        }
+    }
 }
 
 impl RunnerError {

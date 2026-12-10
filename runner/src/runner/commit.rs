@@ -161,8 +161,9 @@ impl<D: DataSource> Runner<D> {
         was_poisoned: bool,
     ) {
         let refused = result.is_err();
+        let path_refusal = result.as_ref().is_err_and(RunnerError::is_path_parameter);
         self.source_fault_ask = None;
-        self.conclude_router(refused);
+        self.conclude_router(refused, path_refusal);
         self.conclude_geometry(!refused);
         self.conclude_asks(!refused);
         let forgotten = std::mem::take(&mut self.pending_forgets);
@@ -408,7 +409,7 @@ impl<D: DataSource> Runner<D> {
                 && self.router.as_ref().is_none_or(|r| !o.writes.iter().any(|(s, _)| *s == r.slot().0)));
             if idle {
                 self.log_router_refusals();
-                self.conclude_router(true);
+                self.conclude_router(true, false);
                 self.sample();
                 return Ok(CommitReceipt {
                     epoch: self.kernel.epoch(),
@@ -437,7 +438,7 @@ impl<D: DataSource> Runner<D> {
         let outcome = self.action_outcome(action, args, frames);
         if matches!(&outcome, Ok(o) if self.changes_nothing(o)) {
             self.log_router_refusals();
-            self.conclude_router(true);
+            self.conclude_router(true, false);
             self.sample();
             return Ok(None);
         }
