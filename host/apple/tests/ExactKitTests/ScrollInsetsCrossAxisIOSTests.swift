@@ -626,6 +626,124 @@ final class ScrollInsetsCrossAxisIOSTests: XCTestCase {
         layout(width: 928, side: 320)
         try check("open again")
     }
+
+    /// A scroller whose side band arrives as a content inset with no reach floors its content width at the port the
+    /// insets leave, so fitting content has zero horizontal scroll range, overflowing content scrolls only past the
+    /// port, and a Landmarks-style strip reaching into its band keeps its full range.
+    func testSideInsetWithoutReachHasZeroRangeWhenContentFitsWhileReachingStripKeepsRange() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "side-inset test requires a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        let base = root.view.safeAreaInsets
+        let rightBand: CGFloat = 84
+        root.additionalSafeAreaInsets = UIEdgeInsets(
+            top: 0, left: 0, bottom: 0, right: max(0, rightBand - base.right)
+        )
+        root.view.layoutIfNeeded()
+        let safeRight = root.view.safeAreaInsets.right
+        let safeLeft = root.view.safeAreaInsets.left
+        let portW = 951 - safeLeft - safeRight
+
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+
+        let noReachTerms: [String: Any] = [
+            "reach": [0, 0, 0, 0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+            "keyboard": [0, 0, 0, 0], "bandReaches": [false, true, false, true],
+            "container": [true, true, true, true], "crossAxisX": false,
+        ]
+        // Node 1: 951pt box covering the right band with no reach, 658pt content (fits inside 951 - 84 = 867pt port).
+        // Node 3: 951pt box covering the right band with no reach, 900pt content (overflows 867pt port by 33pt).
+        // Node 5: Landmarks-style horizontal strip whose box sits beside a 320pt left band and reaches into it,
+        // with 1100pt content (wider than the port) — must keep its full horizontal travel.
+        // Node 7: Same reaching strip with 1 fitting card (268pt) — must have zero horizontal range.
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_x": "auto", "overflow_y": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view", "style": ["overflow_x": "auto", "overflow_y": "hidden"]],
+            ["op": "create", "id": 4, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "roots", "ids": [1, 3]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 951.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 658.0, "h": 200.0],
+            ["op": "content", "id": 1, "w": 658.0, "h": 200.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": noReachTerms],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 220.0, "w": 951.0, "h": 200.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 900.0, "h": 200.0],
+            ["op": "content", "id": 3, "w": 900.0, "h": 200.0],
+            ["op": "scrollTerms", "id": 3, "scrollTerms": noReachTerms],
+        ]))
+        root.view.layoutIfNeeded()
+
+        func rangeX(_ sv: UIScrollView) -> CGFloat {
+            let i = sv.adjustedContentInset
+            let maxX = max(-i.left, sv.contentSize.width + i.right - sv.bounds.width)
+            return maxX - (-i.left)
+        }
+
+        let fittingSV = try XCTUnwrap(p.views[1]?.scroll)
+        let widerSV = try XCTUnwrap(p.views[3]?.scroll)
+        XCTAssertEqual(fittingSV.adjustedContentInset.right, safeRight, accuracy: 0.5)
+        XCTAssertEqual(fittingSV.contentSize.width, portW, accuracy: 0.5, "fitting content floors at port width, not full bounds")
+        XCTAssertEqual(rangeX(fittingSV), 0, accuracy: 0.5, "658pt content in 951pt box under 84pt right band has zero sideways range")
+        XCTAssertEqual(widerSV.contentSize.width, 900, accuracy: 0.5)
+        XCTAssertEqual(rangeX(widerSV), 900 - portW, accuracy: 0.5, "900pt content scrolls only by overflow past the port")
+
+        // When the right band drops to 0 (fold), contentSize.width refits cleanly and range remains 0.
+        root.additionalSafeAreaInsets.right = 0
+        root.view.layoutIfNeeded()
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": noReachTerms]]))
+        root.view.layoutIfNeeded()
+        let collapsedSafeRight = root.view.safeAreaInsets.right
+        XCTAssertEqual(fittingSV.contentSize.width, 951 - safeLeft - collapsedSafeRight, accuracy: 0.5)
+        XCTAssertEqual(rangeX(fittingSV), 0, accuracy: 0.5)
+
+        // Restore a 320pt left sidebar band + 84pt right band and verify Landmarks-style strips reaching into the left band.
+        let leftBand: CGFloat = 320
+        root.additionalSafeAreaInsets = UIEdgeInsets(
+            top: 0, left: max(0, leftBand - base.left), bottom: 0, right: max(0, rightBand - base.right)
+        )
+        root.view.layoutIfNeeded()
+        let s = root.view.safeAreaInsets
+        let openW = 951 - s.left - s.right
+        let reachTerms: [String: Any] = [
+            "reach": [0, Double(s.right), 0, Double(s.left)], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+            "keyboard": [0, 0, 0, 0], "bandReaches": [false, true, false, true],
+            "container": [true, true, true, true], "crossAxisX": false,
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 6, "kind": "view"],
+            ["op": "create", "id": 7, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 8, "kind": "view"],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 7, "ids": [8]],
+            ["op": "roots", "ids": [5, 7]],
+            ["op": "frame", "id": 5, "x": Double(s.left), "y": 0.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 6, "x": 28.0, "y": 0.0, "w": 1072.0, "h": 220.0],
+            ["op": "content", "id": 5, "w": 1100.0, "h": 220.0],
+            ["op": "scrollTerms", "id": 5, "scrollTerms": reachTerms],
+            ["op": "frame", "id": 7, "x": Double(s.left), "y": 240.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 8, "x": 28.0, "y": 0.0, "w": 240.0, "h": 220.0],
+            ["op": "content", "id": 7, "w": 268.0, "h": 220.0],
+            ["op": "scrollTerms", "id": 7, "scrollTerms": reachTerms],
+        ]))
+        root.view.layoutIfNeeded()
+
+        let reachingWideSV = try XCTUnwrap(p.views[5]?.scroll)
+        let reachingFitSV = try XCTUnwrap(p.views[7]?.scroll)
+        XCTAssertEqual(reachingWideSV.contentSize.width, 1100, accuracy: 0.5)
+        XCTAssertEqual(rangeX(reachingWideSV), 1100 - openW, accuracy: 0.5, "reaching strip keeps its full horizontal scroll range")
+        XCTAssertEqual(reachingFitSV.contentSize.width, openW, accuracy: 0.5)
+        XCTAssertEqual(rangeX(reachingFitSV), 0, accuracy: 0.5, "fitting reaching strip has zero sideways range")
+    }
 }
 
 private final class SingleCellCollectionDataSource: NSObject, UICollectionViewDataSource {

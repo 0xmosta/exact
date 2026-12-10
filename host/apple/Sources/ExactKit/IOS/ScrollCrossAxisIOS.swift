@@ -20,17 +20,25 @@ extension ScrollView {
         if batched, let presenter = node.presenter {
             if !presenter.collections.owns(node.id) { presenter.scrollFitOwed.insert(node.id) }
         } else {
-            refitCrossAxisWidth(for: node)
+            refitCrossAxisWidth(for: node, force: true)
         }
     }
-    /// Refits `contentSize.width` for a cross-axis change (plain scrollers via `fitScroll()`, vertical lists via width only).
-    func refitCrossAxisWidth(for node: NodeView) {
+    /// Refits `contentSize.width` when cross-axis mode or horizontal insets change (plain scrollers via `fitScroll()`,
+    /// collections via width only). With `force == false`, plain scrollers refit only when the target width changed.
+    func refitCrossAxisWidth(for node: NodeView, force: Bool = false) {
         if let snap = node.presenter?.collections.snapshot(node.id) {
-            guard !snap.horizontal else { return }
-            let size = CGSize(width: node.scrollContentWidth(for: self), height: contentSize.height)
+            let width: CGFloat
+            if snap.horizontal {
+                let content = node.laidOutContentBox(), origin = node.contentGridOrigin
+                let right = node.layoutBounds.width - content.maxX
+                width = max(node.scrollFloorWidth(self), PixelGrid.length(max(CGFloat(snap.extent) + content.minX + right, node.content.width), from: origin, vertical: false, scale: node.presenter?.gridScale ?? 1))
+            } else {
+                width = node.scrollContentWidth(for: self)
+            }
+            let size = CGSize(width: width, height: contentSize.height)
             if !node.holdsSize(self, for: size), contentSize != size { contentSize = size }
         } else if node.presenter?.collections.owns(node.id) != true {
-            node.fitScroll()
+            if force || abs(contentSize.width - node.scrollContentWidth(for: self)) > 0.01 { node.fitScroll() }
         }
     }
 }

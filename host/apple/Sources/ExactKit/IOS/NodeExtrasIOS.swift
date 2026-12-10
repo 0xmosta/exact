@@ -853,10 +853,11 @@ extension NodeView {
         let o = scrollOutset
         return max(0, sv.bounds.height - o.top - o.bottom - keyboard)
     }
-    /// The least content width UIKit takes: the box's width, the scroll view's less its side reach.
+    /// The least content width UIKit takes: the port the insets leave, and never more than the box less its side reach,
+    /// so a scroller whose side band arrives as a content inset without reach does not scroll sideways when its content fits.
     package func scrollFloorWidth(_ sv: UIScrollView) -> CGFloat {
-        let o = scrollOutset
-        return max(0, sv.bounds.width - o.left - o.right)
+        let o = scrollOutset, p = scrollPortInsets(sv)
+        return max(0, sv.bounds.width - max(o.left, p.left) - max(o.right, p.right))
     }
     /// Horizontal `contentSize.width` for `sv`, shared by `fitScroll()`, `refitCrossAxisWidth`, and vertical `CollectionHost.fit`.
     package func scrollContentWidth(for sv: UIScrollView) -> CGFloat {

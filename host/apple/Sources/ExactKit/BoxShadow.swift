@@ -805,6 +805,7 @@ extension NodeView {
                     if textRaster != nil { presentTextRaster() }
                     if let reader = readerParagraph, reader.hasPixels { reader.present(in: self) }
                 }
+                layoutRowBezel()
                 applyBoxLayer()
                 #endif
             }

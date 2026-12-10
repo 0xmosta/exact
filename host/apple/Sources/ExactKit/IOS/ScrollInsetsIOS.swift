@@ -146,6 +146,8 @@ package struct ScrollInsetsIOS: Equatable {
             if !near(scroll.horizontalScrollIndicatorInsets, next.horizontalIndicator, half) {
                 scroll.horizontalScrollIndicatorInsets = next.horizontalIndicator
             }
+            // Refit horizontal content width against the newly written side insets before clamping the kept offset.
+            if let view = scroll as? ScrollView, let node = collectionNode { view.refitCrossAxisWidth(for: node) }
             // The kept position lands clamped to the range the insets give, as CSS keeps a scroll position in its range,
             // on each axis a scroll under way does not hold; a refresh or a scroll to the top holds the vertical one
             // until the insets move
@@ -205,8 +207,10 @@ package struct ScrollInsetsIOS: Equatable {
             scroll.contentInsetAdjustmentBehavior = base.adjustment
             scroll.automaticallyAdjustsScrollIndicatorInsets = base.indicatorsAdjust
             own.writtenWhole = false
-            if let view = scroll as? ScrollView { view.setCrossAxis(false, left: 0, right: 0, batched: false) }
-            else { (scroll as? BandConsumer)?.allow(left: 0, right: 0) }
+            if let view = scroll as? ScrollView {
+                view.setCrossAxis(false, left: 0, right: 0, batched: false)
+                if let node = collectionNode { view.refitCrossAxisWidth(for: node) }
+            } else { (scroll as? BandConsumer)?.allow(left: 0, right: 0) }
             let now = scroll.adjustedContentInset
             let desired = CGPoint(x: left - now.left, y: top - now.top)
             let unclamped = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: false)
