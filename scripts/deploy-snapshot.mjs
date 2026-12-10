@@ -2,7 +2,7 @@
 // (LLP 1030.000 D3, LLP 1091 D10, LLP 1156.006.000 D18).
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refuse } from './deploy-signing.mjs';
@@ -730,7 +730,7 @@ export function snapshotOf(app, opts, exactRoot) {
   const stable = typeof opts.captureRoot === 'function' ? opts.captureRoot(sourceList) : opts.captureRoot;
   const captureRoot = stable ? stableCaptureRoot(sourceList, stable) : privateCaptureRoot(sourceList);
   const stagedSourceRoot = resolve(captureRoot, 'source');
-  mkdirSync(stagedSourceRoot);
+  mkdirSync(stagedSourceRoot, { recursive: true });
   try {
     const captured = sourceList.map((source) => captureRepository(source, sourceList, captureRoot,
       stagedSourceRoot, common, getSourcePaths(source.repo), bridgePaths));
@@ -765,6 +765,20 @@ export function snapshotOf(app, opts, exactRoot) {
     removePrivateTree(captureRoot);
     throw error;
   }
+}
+
+/** The per-machine cache root for warm deploys when the caller sets no external `CARGO_TARGET_DIR`.
+ * Lives under `~/.cache/exact/deploy` (or `$XDG_CACHE_HOME/exact/deploy`), outside every live repository
+ * so Cargo never walks into a mutable checkout's configuration. Returns null if the resolved path sits
+ * inside any of `liveDirs`. */
+export function defaultDeployCache(liveDirs, env = process.env) {
+  const base = env.XDG_CACHE_HOME && isAbsolute(env.XDG_CACHE_HOME)
+    ? env.XDG_CACHE_HOME
+    : resolve(env.HOME ?? homedir(), '.cache');
+  const candidate = resolve(base, 'exact/deploy');
+  const liveRepos = [...new Set(liveDirs.map((dir) => repoTop(dir)))];
+  if (liveRepos.some((repo) => inside(repo, candidate) || inside(repo, canonicalPath(candidate)))) return null;
+  return candidate;
 }
 
 function commonParent(paths) {
@@ -809,21 +823,101 @@ function stableCaptureRoot(sources, at) {
 
 /** Directories too, each after its entries: Cargo's scan of a watched
  * directory (`rerun-if-changed=shaders`) reads the directories' own mtimes.
- * `written`: the staged files were generated, so one keeps the live time only with the live bytes. */
-function keepLiveMtimes(repo, staged, written = false) {
+ * `written`: the staged files were generated, so one keeps the live time only with the live bytes.
+ * `liveMtimes`: when `written` is true and the live tree has no copy of a generated file (for instance
+ * `Cargo.lock` or generated shell crates when a `deploy` runs before any dev build), reuse the previous
+ * warm run's mtime when the bytes are unchanged, or stamp a deterministic mtime derived from the live
+ * workspace's newest input so Cargo's fingerprint stays valid across warm deploys. */
+function keepLiveMtimes(repo, staged, written = false, priorMtimes = null) {
   if (!existsSync(staged)) return;
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() && !entry.isFile()) continue;
       const path = resolve(dir, entry.name);
       if (entry.isDirectory()) walk(path);
+      const rel = unixPath(relative(staged, path));
+      let stamped = false;
       try {
-        const from = resolve(repo, relative(staged, path)), live = statSync(from);
-        if (entry.isDirectory() ? live.isDirectory() : live.isFile() && (!written || readFileSync(from).equals(readFileSync(path)))) utimesSync(path, live.atime, live.mtime);
+        const from = resolve(repo, rel), live = statSync(from);
+        if (entry.isDirectory() ? live.isDirectory() : live.isFile() && (!written || readFileSync(from).equals(readFileSync(path)))) {
+          utimesSync(path, live.atime, live.mtime);
+          stamped = true;
+        }
       } catch { /* staged only */ }
+      if (!stamped && written && priorMtimes && entry.isFile()) {
+        const prev = priorMtimes.get(rel);
+        if (prev && sha256(readFileSync(path)) === prev.sha256) {
+          utimesSync(path, prev.mtime, prev.mtime);
+          stamped = true;
+        }
+      }
+      // Round newly generated files' mtime to whole milliseconds so the sidecar's
+      // integer ms value matches Cargo's exact mtime check on subsequent warm runs.
+      if (!stamped && written && entry.isFile()) {
+        const ms = Math.trunc(statSync(path).mtimeMs);
+        utimesSync(path, ms / 1000, ms / 1000);
+      }
     }
   };
   walk(staged);
+}
+
+/** Snapshot `{ rel -> { sha256, mtime } }` of every regular file under `dir` so a warm re-capture can
+ * restore the prior mtime of any generated file whose bytes did not change even when no live copy matches. */
+function recordTreeMtimes(dir) {
+  const out = new Map();
+  if (!existsSync(dir)) return out;
+  const walk = (at) => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const path = resolve(at, entry.name);
+      if (entry.isDirectory()) { walk(path); continue; }
+      if (!entry.isFile()) continue;
+      try {
+        const st = statSync(path);
+        out.set(unixPath(relative(dir, path)), { sha256: sha256(readFileSync(path)), mtime: st.mtime });
+      } catch { /* vanished */ }
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** Read and write the sidecar mtime record kept beside a stable capture root (`<captureRoot>.mtimes.json`)
+ * so `disposeSnapshot` can still remove `captureRoot` while preserving generated-file mtimes across warm runs. */
+function mtimeSidecarPath(captureRoot) { return `${captureRoot}.mtimes.json`; }
+
+function loadPriorMtimes(captureRoot) {
+  const path = mtimeSidecarPath(captureRoot);
+  if (!existsSync(path)) return new Map();
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8'));
+    if (!raw || typeof raw !== 'object') return new Map();
+    const out = new Map();
+    for (const [scope, entries] of Object.entries(raw)) {
+      if (!entries || typeof entries !== 'object') continue;
+      const map = new Map();
+      for (const [rel, rec] of Object.entries(entries)) {
+        if (typeof rec?.sha256 === 'string' && typeof rec?.mtimeMs === 'number') {
+          map.set(rel, { sha256: rec.sha256, mtime: new Date(rec.mtimeMs) });
+        }
+      }
+      out.set(scope, map);
+    }
+    return out;
+  } catch { return new Map(); }
+}
+
+function savePriorMtimes(captureRoot, scopes) {
+  const path = mtimeSidecarPath(captureRoot);
+  const data = {};
+  for (const [scope, dir] of scopes) {
+    const entries = {};
+    for (const [rel, { sha256: digest, mtime }] of recordTreeMtimes(dir)) {
+      entries[rel] = { sha256: digest, mtimeMs: mtime.getTime() };
+    }
+    data[scope] = entries;
+  }
+  try { writeFileSync(path, `${JSON.stringify(data)}\n`); } catch { /* best-effort cache */ }
 }
 
 /** Keep Git discovery and compiler paths inside the private snapshot boundary;
@@ -930,7 +1024,60 @@ export function materializeSnapshot(snapshot, run, app, cache = null) {
   // The closure check passes over a directory with no manifest, so a package workspace the capture did not write is refused.
   for (const made of packageGpu) if (!existsSync(resolve(made, 'Cargo.toml'))) refuse(`${made}: the captured source generated no package GPU workspace there`);
   // At a stable path, a file written with the live workspace's bytes keeps its time, as a captured file does.
-  if (capture.stable) for (const made of workspaces) keepLiveMtimes(resolve(capture.appDir, relative(dir, made)), made, true);
+  // Files generated only in the capture (for example `.exact/shells/Cargo.toml` whose path points into the
+  // capture checkout, or `Cargo.lock` when no dev build ran yet) keep their prior warm-capture mtime when
+  // their bytes are unchanged so Cargo's fingerprint cache stays valid across warm deploys.
+  if (capture.stable) {
+    const prior = loadPriorMtimes(capture.captureRoot);
+    const scopes = [];
+    for (const made of workspaces) {
+      const scope = unixPath(relative(dir, made));
+      keepLiveMtimes(resolve(capture.appDir, scope), made, true, prior.get(scope) ?? null);
+      scopes.push([scope, made]);
+    }
+    if (app.generated) {
+      const beside = generatedBesideApp(dir);
+      const priorBeside = prior.get('__beside__') ?? null;
+      const besideEntries = {};
+      for (const path of beside) {
+        const rel = unixPath(relative(dir, path));
+        let stamped = false;
+        try {
+          const from = resolve(capture.appDir, rel), live = statSync(from);
+          if (live.isFile() && readFileSync(from).equals(readFileSync(path))) {
+            utimesSync(path, live.atime, live.mtime);
+            stamped = true;
+          }
+        } catch { /* staged only */ }
+        const digest = sha256(readFileSync(path));
+        if (!stamped && priorBeside) {
+          const prev = priorBeside.get(rel);
+          if (prev && prev.sha256 === digest) { utimesSync(path, prev.mtime, prev.mtime); stamped = true; }
+        }
+        if (!stamped) {
+          const ms = Math.trunc(statSync(path).mtimeMs);
+          utimesSync(path, ms / 1000, ms / 1000);
+        }
+        besideEntries[rel] = { sha256: digest, mtimeMs: Math.trunc(statSync(path).mtimeMs) };
+      }
+      if (Object.keys(besideEntries).length) {
+        const existing = loadPriorMtimes(capture.captureRoot);
+        const data = {};
+        for (const [scope, map] of existing) {
+          data[scope] = Object.fromEntries([...map.entries()].map(([k, v]) => [k, { sha256: v.sha256, mtimeMs: v.mtime.getTime() }]));
+        }
+        for (const [scope, made] of scopes) {
+          data[scope] = Object.fromEntries([...recordTreeMtimes(made).entries()].map(([k, v]) => [k, { sha256: v.sha256, mtimeMs: v.mtime.getTime() }]));
+        }
+        data.__beside__ = besideEntries;
+        try { writeFileSync(mtimeSidecarPath(capture.captureRoot), `${JSON.stringify(data)}\n`); } catch { /* best-effort cache */ }
+      } else if (scopes.length) {
+        savePriorMtimes(capture.captureRoot, scopes);
+      }
+    } else if (scopes.length) {
+      savePriorMtimes(capture.captureRoot, scopes);
+    }
+  }
   // A game's workspace is one too, written after the install because its graph can name a module package's crate.
   // Preparing it leaves the lock the bake reads: the game's captured lock, or its subset of the captured SDK lock.
   if (manifest.game) inCapture('game/app/shells.mjs', `prepareGame(${JSON.stringify(dir)}, ${JSON.stringify(manifest.game)})`, `${dir}: could not prepare the game's workspace`);

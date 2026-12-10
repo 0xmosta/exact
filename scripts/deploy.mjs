@@ -59,8 +59,8 @@ import { channelOf, channelOrigin, checkAppdropSigning, openOrigin, OriginUnavai
 import { admitHead, cohortReceipt, originFloor, recoverCohort } from './deploy-heads.mjs';
 import { allocateSeq, behindMarkNotice, readMark, resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
 export { admitHead, cohortReceipt, inspectHead } from './deploy-heads.mjs';
-import { canonicalPath, deployRun, disposeSnapshot, inside, materializeSnapshot, repoTop, sealedSourceEnv, snapshotOf } from './deploy-snapshot.mjs';
-export { assertCapturedContractSources, assertCapturedPackageDependencies, contractCompiler, deployRun, disposeSnapshot, installedContractPackage, materializeSnapshot, snapshotOf, sourcePaths, unrelocatableContractDependency } from './deploy-snapshot.mjs';
+import { canonicalPath, defaultDeployCache, deployRun, disposeSnapshot, inside, materializeSnapshot, repoTop, sealedSourceEnv, snapshotOf } from './deploy-snapshot.mjs';
+export { assertCapturedContractSources, assertCapturedPackageDependencies, contractCompiler, defaultDeployCache, deployRun, disposeSnapshot, installedContractPackage, materializeSnapshot, snapshotOf, sourcePaths, unrelocatableContractDependency } from './deploy-snapshot.mjs';
 import { filesystemLock } from './filesystem.mjs';
 import { listBuildFiles, listPublicFiles, readStaticCandidate } from '../host/web/serve.mjs';
 import { withVendorReach } from './install-page.mjs';
@@ -743,21 +743,22 @@ async function deployCaptured(opts, capsule) {
   return failed.length ? 1 : 0;
 }
 
-/** An explicitly supplied `CARGO_TARGET_DIR` outside the live repositories
- * is one cache for every deploy its caller runs (the deploy smoke's calls).
- * Cargo keys path crates by path and mtime, so a capture at a fresh private
- * path rebuilt every crate on every call. These deploys take turns, capture
- * at one path inside that target with the live mtimes, and build in a Cargo
- * cache beside it that no other build shares — one of each per set of
- * captured repositories, which fixes every absolute path a build records.
- * What is captured, and how it is frozen, is unchanged. */
+/** An explicitly supplied `CARGO_TARGET_DIR` outside the live repositories, or
+ * `~/.cache/exact/deploy` (or `$XDG_CACHE_HOME/exact/deploy`), is one cache for every
+ * deploy its caller runs. Cargo keys path crates by path and mtime, so a capture at a
+ * fresh private path rebuilt every crate on every call. Warm deploys take turns on a
+ * lock, capture at one stable path with preserved mtimes, and build in a dedicated Cargo
+ * cache beside it that no other build shares — one of each per set of captured
+ * repositories, which fixes every absolute path a build records. What is captured, and
+ * how it is frozen, is unchanged. */
 async function deploy(opts) {
   const locatedApp = resolveApp(opts._[0]);
   if ((locatedApp.manifest.host?.web?.base ?? "/") !== "/") throw new Error("host.web.base: deploy and the signed update store require /; publish the web-build directory at its configured base with a static host or serve");
   requireReleasePins(locatedApp);
-  const target = process.env.CARGO_TARGET_DIR ? canonicalPath(process.env.CARGO_TARGET_DIR) : null;
-  if (!target || [locatedApp.dir, ROOT].some((dir) => inside(repoTop(dir), target))) return launch(locatedApp, opts);
-  const cache = resolve(target, 'deploy');
+  const explicitTarget = process.env.CARGO_TARGET_DIR ? canonicalPath(process.env.CARGO_TARGET_DIR) : null;
+  const externalTarget = explicitTarget && ![locatedApp.dir, ROOT].some((dir) => inside(repoTop(dir), explicitTarget)) ? explicitTarget : null;
+  const cache = externalTarget ? resolve(externalTarget, 'deploy') : defaultDeployCache([locatedApp.dir, ROOT]);
+  if (!cache) return launch(locatedApp, opts);
   const layout = (sources) => sha256(sources.map((source) => source.repo).sort().join('\0')).slice(0, 16);
   mkdirSync(cache, { recursive: true });
   let entered = false;
@@ -770,7 +771,10 @@ async function deploy(opts) {
       });
     });
   } catch (error) {
-    if (!entered && error.message.includes('locked by another')) refuse(`another deploy is using the Cargo target ${target}; wait for it, or give this one its own CARGO_TARGET_DIR`);
+    if (!entered && error.message.includes('locked by another')) {
+      const label = externalTarget ? `the Cargo target ${externalTarget}` : `the deploy cache ${cache}`;
+      refuse(`another deploy is using ${label}; wait for it, or give this one its own CARGO_TARGET_DIR`);
+    }
     throw error;
   }
 }
