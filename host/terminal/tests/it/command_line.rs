@@ -439,20 +439,96 @@ fn a_signal_between_rows_cuts_the_list_short() {
     assert!(!rest.contains("row 5999 "), "the list ran to its end");
 }
 
+/// A timeout that already elapsed while the entry compiled ends the run
+/// before boot (and before `--help`), never booting the entry or running
+/// `beforeunload`.
+#[test]
+fn an_expired_timeout_during_compile_exits_124_without_booting() {
+    let source = "component App\n  state stopped = false\n  action stop\n    stopped = true\n  view\n    column beforeunload=stop\n      text (stopped ? \"stopped\" : \"working\") aria-busy=true\n";
+    let path = entry("compile-timeout", source);
+
+    let out = run(&path, &["--print", "--timeout", "0.000001"]);
+    assert_eq!(out.status.code(), Some(124), "{}", text(&out.stderr));
+    assert!(
+        out.stdout.is_empty(),
+        "entry must not boot or run beforeunload: {:?}",
+        text(&out.stdout)
+    );
+
+    let out = run(&path, &["--json", "--timeout", "0.000001"]);
+    assert_eq!(out.status.code(), Some(124), "{}", text(&out.stderr));
+    let body = json(&out);
+    assert_eq!(
+        body,
+        serde_json::json!({"exit": {"status": 124, "reason": "timeout", "head": null}})
+    );
+
+    let help = run(&todo(), &["--print", "--help", "--timeout", "0.000001"]);
+    assert_eq!(help.status.code(), Some(124), "{}", text(&help.stderr));
+    assert!(help.stdout.is_empty(), "{:?}", text(&help.stdout));
+}
+
+/// Read bytes one at a time until a line equals `want`, leaving any later
+/// bytes in the pipe unread.
+#[cfg(unix)]
+fn read_until_line(stream: &mut impl Read, want: &str) {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => panic!("pipe closed before line {want:?}"),
+            Ok(_) => {
+                if byte[0] == b'\n' {
+                    if line == want.as_bytes() {
+                        return;
+                    }
+                    line.clear();
+                } else {
+                    line.push(byte[0]);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => panic!("reading pipe for {want:?}: {e}"),
+        }
+    }
+}
+
 /// A second SIGINT forces the exit at once, with the first's status; so does
-/// SIGTERM after SIGINT.
+/// SIGTERM after SIGINT. Waits for shutdown output produced by the first
+/// signal before sending the second, then awaits exit with the pipe unread so
+/// neither signal races and a host ignoring the second signal blocks until the
+/// 2 s watchdog.
 #[cfg(unix)]
 #[test]
 fn a_second_signal_exits_at_once_with_the_first_status() {
+    let pad = ".".repeat(800);
+    // 250 wide rows (~200 KB) exceed a pipe's buffer while laying out quickly
+    // in debug builds so stdout blocks well before the 2 s signal watchdog.
+    let source = format!(
+        "component App\n  state stopped = false\n  state rows = range(250)\n  action stop\n    stopped = true\n  view\n    column height=\"100%\" beforeunload=stop\n      column role=\"log\"\n        text \"ready\" id=\"ready\"\n        if not stopped\n          text \"waiting\" id=\"waiting\" aria-busy=true\n      if stopped\n        text \"stopping\"\n        for r in rows key=r\n          text `row ${{r}} {pad}`\n"
+    );
     for second in [libc::SIGINT, libc::SIGTERM] {
-        let (child, _) = writing(&format!("twice-{second}"), "0");
-        let sent = Instant::now();
+        let path = entry(&format!("twice-{second}"), &source);
+        let mut child = spawn_blocked(&path, &["--print", "--columns", "1000", "--timeout", "0"]);
+        let mut stdout = child.stdout.take().unwrap();
+        // Wait for the settled log row so handlers are installed in the loop.
+        read_until_line(&mut stdout, "ready");
+        let first_sent = Instant::now();
         signal(&child, libc::SIGINT);
-        std::thread::sleep(Duration::from_millis(100));
+        // Wait for shutdown output caused by SIGINT before sending the second
+        // signal, leaving the 250-row tail unread so stdout blocks.
+        read_until_line(&mut stdout, "stopping");
+        let second_sent = Instant::now();
         signal(&child, second);
-        let (code, _, took) = finish(child, sent);
-        assert_eq!(code, 130);
-        assert!(took < Duration::from_millis(1900), "{took:?}");
+        let status = child.wait().unwrap();
+        let after_second = second_sent.elapsed();
+        let total = first_sent.elapsed();
+        drop(stdout);
+        assert_eq!(status.code(), Some(130), "second={second}");
+        assert!(
+            after_second < Duration::from_millis(500) && total < Duration::from_millis(1800),
+            "second={second} took {after_second:?} after second ({total:?} total; must exit before 2 s watchdog)"
+        );
     }
 }
 

@@ -409,9 +409,12 @@ fn launch_on_stack<D: DataSource>(
         Err(message) => return refuse(json, Reason::Error, message),
     };
     // A signal or the deadline while it compiled ends the run here.
-    if print && ending::cut_short() {
-        let outcome = ending::outcome(&ending::Causes::default(), None);
-        return ExitCode::from(print::before_boot(json, &outcome));
+    if print {
+        ending::check_deadline(timeout);
+        if ending::cut_short() {
+            let outcome = ending::outcome(&ending::Causes::default(), None);
+            return ExitCode::from(print::before_boot(json, &outcome));
+        }
     }
     if line.help {
         return match say(&help(&plan, entry)) {

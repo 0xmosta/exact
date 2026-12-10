@@ -645,19 +645,21 @@ impl RouterContext {
                 self.navigations.borrow_mut().push(navigation);
             }
         }
-        // Record pure `go(r, location)` results during a native Back `navigate`
-        // action (stack Back or Android tab-Back) so commit applies the target
-        // Back state when the handler assigns that result, while `go` keeps its
-        // pure LLP 1038 value inside expressions.
+        // Record pure `go(r, location)` results (including those evaluated in
+        // derives before a commit finishes or before a handler runs) so native
+        // Back overrides recognize inline and derived `go` identically.
         if f == Stdlib::Go {
-            if let Some(back) = self.back_override.as_ref().filter(|back| {
-                raw_arg == Some(back.location.as_str())
-                    && self
-                        .committed
-                        .as_ref()
-                        .is_some_and(|v| crate::compare::equivalent(v, first))
-            }) {
-                back.returns.borrow_mut().push(value.clone());
+            if let Some(loc) = raw_arg {
+                let mut returns = self.go_returns.borrow_mut();
+                let already = returns
+                    .iter()
+                    .any(|(_, returned, l)| l == loc && crate::compare::same(returned, &value));
+                if !already {
+                    if returns.len() >= 128 {
+                        returns.remove(0);
+                    }
+                    returns.push((first.clone(), value.clone(), loc.to_owned()));
+                }
             }
         }
         Some(value)

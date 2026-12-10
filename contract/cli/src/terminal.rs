@@ -78,40 +78,9 @@ fn refusal(id: &str, message: String, span: Span) -> CompileError {
     }
 }
 
-/// Whether one written length is a terminal length on `row`: a base scale
-/// name is, cells in the terminal's column (LLP 1121 stage 11 B2), and so is
-/// a size keyword the row takes (LLP 1001.001 D5): content sizes are whole
-/// cells.
-fn cell_length(part: &str, row: StyleId) -> bool {
-    let part = part.trim();
-    matches!(part, "0" | "auto" | "none")
-        || exact_kernel::SizeKeyword::parse(part).is_some_and(|k| row.admits_size_keyword(k))
-        || part.ends_with('%')
-        || exact_kernel::style::cells::parse(part).is_some()
-        || exact_kernel::style::scale::is_base(part)
-}
-
-/// The literal lengths in `value` that are not in cells on `row`.
-fn non_cells(value: &Expr, row: StyleId, out: &mut Vec<String>) {
-    match value {
-        Expr::Number(n, _) if *n != 0.0 => out.push(format!("{n}")),
-        Expr::Str(text, _) => out.extend(
-            text.split_whitespace()
-                .filter(|p| !cell_length(p, row))
-                .map(str::to_string),
-        ),
-        Expr::Ternary(cond, yes, no, _) => match contract_syntax::class::eval_const_bool(cond) {
-            Some(true) => non_cells(yes, row, out),
-            Some(false) => non_cells(no, row, out),
-            None => {
-                non_cells(yes, row, out);
-                non_cells(no, row, out);
-            }
-        },
-        Expr::Typed(inner, _, _) => non_cells(inner, row, out),
-        _ => {}
-    }
-}
+#[path = "terminal_lengths.rs"]
+mod lengths;
+use lengths::non_cells;
 
 fn expr_words(value: &Expr, accepts: &impl Fn(&str) -> bool) -> bool {
     match value {
@@ -656,6 +625,10 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
         Err(CompileError::distinct(errors, usize::MAX))
     }
 }
+
+#[cfg(test)]
+#[path = "terminal_length_tests.rs"]
+mod length_tests;
 
 #[cfg(test)]
 mod tests {

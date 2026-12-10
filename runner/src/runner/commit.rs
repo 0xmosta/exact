@@ -513,9 +513,6 @@ impl<D: DataSource> Runner<D> {
         args: &[Value],
         frames: &[Frame],
     ) -> Result<vm::Outcome, RunnerError> {
-        if let Some(router) = self.router.as_deref() {
-            router.clear_back_override_returns();
-        }
         let mut outcome = match self.action_outcome(action, args, frames) {
             Ok(outcome) => outcome,
             Err(error) => {

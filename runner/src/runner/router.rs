@@ -60,8 +60,6 @@ pub trait Routing {
     fn tab_back_target(&self) -> Option<&TabBackTarget>;
     /// Arm native Back commit resolution for one `navigate` action body.
     fn begin_back_override(&mut self, location: &str, selection: Value);
-    /// Drop any recorded `go` results from before the action body starts.
-    fn clear_back_override_returns(&self);
     /// Resolve an accepted native Back router assignment and clear pending state.
     fn take_back_override(&mut self, written: Option<&Value>) -> Option<Value>;
     /// `location`'s screen as the only visit ([`exact_route::root`]); `None`
@@ -206,6 +204,11 @@ pub struct RouterContext {
     ahead: Vec<String>,
     forward: bool,
     back_override: Option<back::BackOverride>,
+    /// Recent pure `go(source, location)` results for the committed router
+    /// (from derives as well as action bodies) so native Back overrides match
+    /// inline and derived `go` expressions identically without affecting
+    /// declining writes (`nav = nav`) or `select`.
+    go_returns: RefCell<Vec<(Value, Value, String)>>,
     /// What each `open`, `push`, `replace` or `go` to a location with a
     /// fragment returned in the commit being made, with the visit and
     /// fragment it left on top: an explicit navigation, which scrolls even
@@ -309,6 +312,7 @@ impl RouterContext {
             ahead: Vec::new(),
             forward: false,
             back_override: None,
+            go_returns: RefCell::new(Vec::new()),
             navigations: RefCell::new(Vec::new()),
             traversals: RefCell::new(Vec::new()),
             refusals: RefCell::new(Vec::new()),
@@ -705,23 +709,21 @@ impl Routing for RouterContext {
         self.back_override = Some(back::BackOverride {
             location: location.to_owned(),
             selection,
-            returns: RefCell::new(Vec::new()),
         });
-    }
-
-    fn clear_back_override_returns(&self) {
-        if let Some(back) = &self.back_override {
-            back.returns.borrow_mut().clear();
-        }
     }
 
     fn take_back_override(&mut self, written: Option<&Value>) -> Option<Value> {
         let back = self.back_override.take()?;
         let written = written?;
-        let returns = back.returns.borrow();
+        let committed = self.committed.as_ref()?;
+        let returns = self.go_returns.borrow();
         returns
             .iter()
-            .any(|returned| crate::compare::same(returned, written))
+            .any(|(source, returned, loc)| {
+                loc == &back.location
+                    && crate::compare::equivalent(committed, source)
+                    && crate::compare::same(returned, written)
+            })
             .then_some(back.selection)
     }
 
@@ -822,6 +824,9 @@ impl Routing for RouterContext {
         self.navigations.borrow_mut().clear();
         self.traversals.borrow_mut().clear();
         self.launched.borrow_mut().clear();
+        self.go_returns
+            .borrow_mut()
+            .retain(|(source, _, _)| crate::compare::equivalent(source, &value));
         let revised = self
             .committed
             .as_ref()

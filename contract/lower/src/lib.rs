@@ -117,7 +117,7 @@ mod values;
 pub mod var_tokens;
 pub mod warning_rank;
 pub use shorthands::style_values;
-pub use theme::with_lint_scope;
+pub use theme::{is_declared_token, length_token_values, with_lint_scope};
 pub mod vocab;
 mod warnings;
 mod zero_size;

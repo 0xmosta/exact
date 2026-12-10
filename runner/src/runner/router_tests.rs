@@ -691,3 +691,153 @@ fn system_back_pops_duplicate_url_on_one_stack_while_go_stays_pure() {
         root_id
     );
 }
+
+#[test]
+fn tab_back_override_matches_derived_and_inline_go_but_keeps_declines_and_select() {
+    use exact_plan::{asm::Asm, Opcode, Stdlib, TypeKind};
+    let table = Table {
+        routes: vec![
+            exact_route::Route {
+                name: "today".into(),
+                pattern: "/".into(),
+                tab: true,
+                ..Default::default()
+            },
+            exact_route::Route {
+                name: "history".into(),
+                pattern: "/history".into(),
+                tab: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let build = |mode: &str, derive_loc: &str| {
+        let mut b = test_fixture::builder(&table);
+        let string = b.primitive(TypeKind::String);
+        let nav = exact_plan::SlotsId(1);
+        let nav_ty = b.plan().slot(nav).ty;
+        let loc_str = b.str(derive_loc);
+        let hist_str = b.str("history");
+        let mut d_asm = Asm::new();
+        d_asm.load_slot(nav).str(loc_str).call(Stdlib::Go);
+        let d_code = b.code(d_asm);
+        let stay_derive = b.derive("stay", nav_ty, d_code);
+        let handler_action = match mode {
+            "inline" => {
+                let mut a = Asm::new();
+                a.load_slot(nav)
+                    .str(loc_str)
+                    .call(Stdlib::Go)
+                    .store_slot(nav)
+                    .op(Opcode::Unit, &[]);
+                let code = b.code(a);
+                b.action("follow", &[("url", string)], &[nav], code)
+            }
+            "derive" => {
+                let mut a = Asm::new();
+                a.load_derive(stay_derive)
+                    .store_slot(nav)
+                    .op(Opcode::Unit, &[]);
+                let code = b.code(a);
+                b.action("follow", &[("url", string)], &[nav], code)
+            }
+            "decline" => {
+                let mut a = Asm::new();
+                a.load_slot(nav).store_slot(nav).op(Opcode::Unit, &[]);
+                let code = b.code(a);
+                b.action("follow", &[("url", string)], &[nav], code)
+            }
+            "select" => {
+                let mut a = Asm::new();
+                a.load_slot(nav)
+                    .str(hist_str)
+                    .call(Stdlib::Select)
+                    .store_slot(nav)
+                    .op(Opcode::Unit, &[]);
+                let code = b.code(a);
+                b.action("follow", &[("url", string)], &[nav], code)
+            }
+            _ => unreachable!(),
+        };
+        b.node(
+            exact_kernel::NodeType::View as u8,
+            Some(exact_plan::NodesId(0)),
+            None,
+            0,
+            &[],
+            &[(EventKind::Navigate, handler_action, &[][..])],
+            None,
+        );
+        b.finish().unwrap()
+    };
+
+    // Shared URL: push "/history" onto `today`, then select `history`.
+    for (mode, want_tab) in [
+        ("inline", "today"),
+        ("derive", "today"),
+        ("decline", "history"),
+        ("select", "history"),
+    ] {
+        let mut runner = Runner::boot(
+            build(mode, "/history"),
+            (),
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        runner.act("push", vec![Value::str("/history")]).unwrap();
+        runner.act("select", vec![Value::str("history")]).unwrap();
+        // Force `stay` derive evaluation BEFORE Back runs so its value is cached.
+        assert!(runner.derive("stay").is_some(), "{mode}");
+        let target = runner.tab_back_target().expect("history root").clone();
+        assert_eq!(target.location, "/history");
+        let root_view = runner.kernel().node(runner.roots()[0]).unwrap().children()[0];
+        let adv = runner.host_navigation_at(
+            crate::runner::NativeNavigation::BackToFirstTab {
+                root: root_view,
+                from: target.from,
+            },
+            10.,
+        );
+        assert!(adv.error.is_none(), "{mode}: {:?}", adv.error);
+        assert_eq!(
+            runner.selected_tab().as_deref(),
+            Some(want_tab),
+            "mode={mode}"
+        );
+    }
+
+    // Rooted launch at "/history" with a boot-cached `derive stay = go(nav, "/")`.
+    let built = build("derive", "/");
+    let mut runner = crate::time::launching_with(
+        crate::time::Launch {
+            rooted: true,
+            ..Default::default()
+        },
+        || {
+            Runner::boot(
+                built,
+                (),
+                exact_kernel::Kernel::with_monospace(),
+                Default::default(),
+                "/history",
+            )
+            .unwrap()
+        },
+    );
+    assert!(runner.derive("stay").is_some());
+    let target = runner.tab_back_target().expect("rooted history").clone();
+    assert_eq!(target.location, "/");
+    let root_view = runner.kernel().node(runner.roots()[0]).unwrap().children()[0];
+    let adv = runner.host_navigation_at(
+        crate::runner::NativeNavigation::BackToFirstTab {
+            root: root_view,
+            from: target.from,
+        },
+        10.,
+    );
+    assert!(adv.error.is_none(), "{:?}", adv.error);
+    assert_eq!(runner.selected_tab().as_deref(), Some("today"));
+}

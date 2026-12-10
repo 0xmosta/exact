@@ -910,6 +910,21 @@ pub fn with_lint_scope<T>(file: &File, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Written values of length token `name` inside [`with_lint_scope`], before
+/// `exact_kernel::style::theme` folds base expressions to px.
+pub fn length_token_values(name: &str) -> Option<Vec<String>> {
+    match measure_written(name)? {
+        (forma::Kind::Length, values) => Some(values),
+        _ => None,
+    }
+}
+
+/// Whether `name` is declared by the active design inside [`with_lint_scope`].
+pub fn is_declared_token(name: &str) -> bool {
+    let name = name.trim();
+    crate::scale::declared().iter().any(|d| d == name)
+}
+
 pub(crate) fn theme_decl(file: &File) -> Option<contract_syntax::ThemeDecl> {
     if let Some(theme) = &file.theme {
         return Some(theme.clone());

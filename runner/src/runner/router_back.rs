@@ -15,10 +15,6 @@ pub struct TabBackTarget {
 pub(super) struct BackOverride {
     pub(super) location: String,
     pub(super) selection: Value,
-    /// Pure `go(r, location)` results returned during a native Back `navigate`
-    /// action for an equivalent router; assigning one commits `selection`
-    /// instead so `go` keeps its pure LLP 1038 value inside expressions.
-    pub(super) returns: RefCell<Vec<Value>>,
 }
 
 /// The first declared tab's target when `router` sits at the root of another tab.

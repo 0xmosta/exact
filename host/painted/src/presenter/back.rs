@@ -113,6 +113,8 @@ impl<D: DataSource> Presenter<D> {
     /// The navigation root that shows: the first node in tree order that
     /// carries `navigationBack` (lowering gives the first root with a
     /// `navigationKey` one, empty where the author named no control).
+    /// Authored `inert` on the root does not hide it from Back delivery;
+    /// `inert` applies to pressing controls (`authored_visibility`).
     pub(super) fn navigation_root(&self) -> Option<ViewId> {
         let kernel = self.host.kernel();
         if !kernel.has_prop(PropId::NavigationBack) {
@@ -123,7 +125,7 @@ impl<D: DataSource> Presenter<D> {
                 props.str(PropId::NavigationBack).is_some()
             })
             .into_iter()
-            .find(|id| !self.host.route_visibility(*id).1)
+            .find(|id| self.host.navigation_root_active(*id))
     }
 
     /// How Back goes from the selected route now, resolved at use.
@@ -276,12 +278,26 @@ impl<D: DataSource> Presenter<D> {
         }
         let target = self.host.runner().tab_back_target()?;
         let root = self.navigation_root()?;
-        let node = self.host.kernel().node(root)?;
+        let kernel = self.host.kernel();
+        let node = kernel.node(root)?;
         if node.node_type == NodeType::WebView {
             return None;
         }
         let selected = node.props.str(PropId::NavigationKey)?;
-        if selected.parse::<u64>().ok() != Some(target.from) {
+        if selected.is_empty() {
+            return None;
+        }
+        // A root with no keyed child routes renders the router directly
+        // (`main navigationKey="app" navigate=follow`); use the runner's target.
+        // With keyed child routes, require the selected route key to match the
+        // router's visit so non-router modal routes stay out of tab-Back.
+        let has_routes = kernel
+            .preorder_where(&[root], |_, props| {
+                props.str(PropId::NavigationKey).is_some()
+            })
+            .into_iter()
+            .any(|id| id != root);
+        if has_routes && selected.parse::<u64>().ok() != Some(target.from) {
             return None;
         }
         Some((root, target.from))
@@ -657,5 +673,187 @@ component App
         );
         assert_eq!(derive_num(&p, "topId"), root_id);
         assert!(!p.back_goes(), "Back disabled once back at the root visit");
+    }
+
+    fn boot_android(src: &str) -> Presenter<()> {
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 600.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.serve_android_back(true);
+        p
+    }
+
+    fn tap_id(p: &mut Presenter<()>, test_id: &str) {
+        let k = p.host().kernel();
+        let id = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+        p.dispatch_press(id, 0., false);
+    }
+
+    /// Shape 1 (#3187): a direct-router root (`main navigationKey="app" navigate=follow`)
+    /// with no keyed child routes uses the runner's tab-Back target.
+    #[test]
+    fn android_tab_back_handles_direct_router_root_without_child_routes() {
+        let src = r#"routes nav
+  tab today "/"
+    detail "/detail"
+  tab history "/history"
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey="app" navigate=follow width="100%" height="100%"
+      text top(nav).url testId="url"
+      button press=pick("history") testId="go-history"
+        text "History"
+"#;
+        let mut p = boot_android(src);
+        assert!(!p.back_goes(), "first tab root leaves");
+        tap_id(&mut p, "go-history");
+        assert_eq!(p.host().runner().selected_tab().as_deref(), Some("history"));
+        assert!(p.back_goes(), "direct-router root enables Android tab-Back");
+        assert!(
+            !p.back_previewable(),
+            "cross-tab return does not draw a single-stack pop preview"
+        );
+        assert!(p.system_back(10.));
+        assert_eq!(p.host().runner().selected_tab().as_deref(), Some("today"));
+        assert!(!p.back_goes(), "back on first tab root disables Back");
+    }
+
+    /// Shape 2 (#3187): `inert=true` on `main` while saving still resolves Back
+    /// delivery against `main` so `navigate` can keep the tab, while `inert`
+    /// still prevents pressing an authored Back control.
+    #[test]
+    fn android_tab_back_delivers_to_inert_main_while_blocking_inert_controls() {
+        let src = r#"routes nav
+  tab today "/"
+    detail "/detail"
+  tab history "/history"
+component App
+  state saving = false
+  state backCalls = 0
+  state pressedBack = 0
+  action pick(name: string)
+    nav = select(nav, name)
+  action pushDetail
+    nav = push(nav, "/detail")
+  action toggleSaving
+    saving = not saving
+  action pressBack
+    pressedBack = pressedBack + 1
+    nav = back(nav)
+  action follow(url: string)
+    backCalls = backCalls + 1
+    if not saving
+      nav = go(nav, url)
+  view
+    main inert=saving navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          text e.url
+          if e.name == "detail"
+            button id="back" press=pressBack testId="back-btn"
+              text "Back"
+      button press=pick("history") testId="go-history"
+        text "History"
+      button press=pushDetail testId="push-detail"
+        text "Detail"
+      button press=toggleSaving testId="toggle-saving"
+        text "Save"
+"#;
+        let slot_num = |p: &Presenter<()>, name: &str| match p.host().runner().slot(name) {
+            Some(exact_runner::Value::Number(n)) => *n,
+            other => panic!("slot {name}: {other:?}"),
+        };
+
+        // At History's root with `inert=true`: Back delivers to `navigate` which keeps History.
+        let mut p = boot_android(src);
+        tap_id(&mut p, "go-history");
+        tap_id(&mut p, "toggle-saving");
+        assert!(p.back_goes(), "inert main still enables tab-Back delivery");
+        assert!(p.system_back(10.), "Back delivered instead of leaving app");
+        assert_eq!(slot_num(&p, "backCalls"), 1.0);
+        assert_eq!(
+            p.host().runner().selected_tab().as_deref(),
+            Some("history"),
+            "navigate kept History while saving"
+        );
+
+        // On a pushed route with an authored Back control and `inert=true`: control is NOT pressed.
+        let mut q = boot_android(src);
+        tap_id(&mut q, "push-detail");
+        tap_id(&mut q, "toggle-saving");
+        assert!(q.back_goes());
+        assert!(q.system_back(10.));
+        assert_eq!(
+            slot_num(&q, "pressedBack"),
+            0.0,
+            "inert Back control must not be pressed"
+        );
+        assert_eq!(
+            slot_num(&q, "backCalls"),
+            0.0,
+            "declared Back control refuses rather than bypassing to navigate"
+        );
+    }
+
+    /// Shape 3 (#3187): inline `go(nav, "/history")` and `derive stay = go(nav, "/history")`
+    /// behave identically during tab-Back when both tabs share the `"/history"` URL.
+    #[test]
+    fn android_tab_back_matches_inline_and_derived_go_when_tabs_share_url() {
+        let make = |use_derive: bool| {
+            let (derive_line, assign_line) = if use_derive {
+                (
+                    "  derive stay = go(nav, \"/history\")\n",
+                    "      nav = stay",
+                )
+            } else {
+                ("", "      nav = go(nav, \"/history\")")
+            };
+            format!(
+                r#"routes nav
+  tab today "/"
+  tab history "/history"
+component App
+{derive_line}  action openSharedOnToday
+    nav = push(nav, "/history")
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    if url == "/history"
+{assign_line}
+  view
+    main navigationKey=`${{top(nav).id}}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${{e.id}}` position="absolute" inset=0
+          text e.url
+      button press=openSharedOnToday testId="push-shared"
+        text "Shared"
+      button press=pick("history") testId="go-history"
+        text "History"
+"#
+            )
+        };
+        for use_derive in [false, true] {
+            let mut p = boot_android(&make(use_derive));
+            tap_id(&mut p, "push-shared");
+            tap_id(&mut p, "go-history");
+            assert_eq!(p.host().runner().selected_tab().as_deref(), Some("history"));
+            assert!(p.system_back(10.), "use_derive={use_derive}");
+            assert_eq!(
+                p.host().runner().selected_tab().as_deref(),
+                Some("today"),
+                "use_derive={use_derive}: both inline and derive go(nav, \"/history\") select first tab"
+            );
+        }
     }
 }
