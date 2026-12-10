@@ -53,6 +53,12 @@ impl<D: DataSource> Host<D> {
         self.settle_collections();
     }
 
+    pub(crate) fn clamp_caret(&mut self) {
+        if let Some(f) = self.focus.filter(|f| self.is_field(*f)) {
+            self.caret = self.caret.min(self.value(f).graphemes(true).count());
+        }
+    }
+
     pub(crate) fn step_focus(&mut self, back: bool) {
         if self.step_collection_focus(back) {
             return;
@@ -204,11 +210,12 @@ impl<D: DataSource> Host<D> {
                 *at = start;
             }),
             Key::Named("ArrowLeft") | Key::Ctrl('b') => {
-                self.caret = self.caret.saturating_sub(1);
+                self.caret = self.caret.min(count(self)).saturating_sub(1);
                 self.changed();
             }
             Key::Named("ArrowRight") | Key::Ctrl('f') => {
-                self.caret = (self.caret + 1).min(count(self));
+                let len = count(self);
+                self.caret = (self.caret.min(len) + 1).min(len);
                 self.changed();
             }
             Key::Named(dir @ ("ArrowUp" | "ArrowDown")) if self.is_textarea(f) => {

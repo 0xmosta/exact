@@ -58,12 +58,20 @@ impl AxisLayout {
         self.area_at(self.before_clamp(current))
     }
 
+    fn rested_for(&self, current: f32, rank: impl Fn(ViewId) -> usize) -> Option<(ViewId, f32)> {
+        self.area_at_for(self.before_clamp(current), rank)
+    }
+
     fn area_at(&self, at: f32) -> Option<(ViewId, f32)> {
+        self.area_at_for(at, |_| usize::MAX)
+    }
+
+    fn area_at_for(&self, at: f32, rank: impl Fn(ViewId) -> usize) -> Option<(ViewId, f32)> {
         self.snap
             .areas
             .iter()
             .filter(|a| a.id != 0 && at >= a.from - 0.5 && at <= a.to + 0.5)
-            .min_by_key(|a| Some(a.id) != self.preferred)
+            .min_by_key(|a| (rank(a.id), Some(a.id) != self.preferred))
             .map(|a| (a.id, at))
     }
 }
@@ -527,9 +535,27 @@ impl<D: DataSource> Presenter<D> {
             let model = self.snap_model_target(id);
             let at = model.unwrap_or_else(|| self.scroll_of(id));
             let current = if vertical { at.1 } else { at.0 };
+            let focus = self.focus;
+            let focus_rank = |area: ViewId| -> usize {
+                let Some(mut cur) = focus else {
+                    return usize::MAX;
+                };
+                let kernel = self.host.kernel();
+                let mut depth = 0usize;
+                loop {
+                    if cur == area {
+                        return depth;
+                    }
+                    let Some(parent) = kernel.node(cur).and_then(|n| n.parent) else {
+                        return usize::MAX;
+                    };
+                    cur = parent;
+                    depth += 1;
+                }
+            };
             let rested = old
                 .filter(|_| model.is_none())
-                .and_then(|a| a.rested(current));
+                .and_then(|a| a.rested_for(current, focus_rank));
             if rested.is_none()
                 && !self
                     .host

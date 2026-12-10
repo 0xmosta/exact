@@ -413,7 +413,7 @@ impl<D: DataSource> Presenter<D> {
                     "the route's navigationBack control is disabled or has no press handler",
                 ),
             )
-        } else if self.remote_back_target().is_none() && self.tab_root_back().is_some() {
+        } else if self.remote_back_target().is_some() || self.tab_root_back().is_some() {
             self.system_back(now_ms);
             ("route", None)
         } else {
@@ -855,5 +855,49 @@ component App
                 "use_derive={use_derive}: both inline and derive go(nav, \"/history\") select first tab"
             );
         }
+    }
+
+    #[test]
+    fn agent_back_on_android_tv_presses_escape_shortcut_at_route_root() {
+        let mut p = boot_android(
+            r#"routes nav
+  home "/"
+component App
+  state escaped = 0
+  action onEscape
+    escaped = escaped + 1
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      button "Close" press=onEscape aria-keyshortcuts="Escape" testId="esc" width=100 height=40
+"#,
+        );
+        let device = Device {
+            night: false,
+            font_scale: 1.0,
+            orientation: None,
+            screen_reader: exact_runner::ScreenReader::Unknown,
+            locale: "en-US".into(),
+            rtl: false,
+            hour24: false,
+            reduced_motion: false,
+            bold_text: false,
+            high_contrast: false,
+            touch: false,
+            tv: true,
+            touch_slop: 8.0,
+            dates: String::new(),
+            format_locale: String::new(),
+        };
+        assert!(p.set_device(&device).is_none());
+        p.boxes();
+        let reply = p
+            .agent_back(10.)
+            .expect("TV agent_back must take route-root Escape shortcut");
+        assert_eq!(reply["back"], "route");
+        assert!(reply.get("refused").is_none());
+        assert_eq!(
+            p.host().runner().slot("escaped"),
+            Some(&exact_runner::Value::Number(1.))
+        );
     }
 }

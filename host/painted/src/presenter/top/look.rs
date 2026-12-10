@@ -139,7 +139,7 @@ pub struct Inputs {
 
 /// One thing a surface draws, in its own points.
 enum Item {
-    Text(Rc<Paragraph>, (f32, f32), [u8; 4], ViewId),
+    Text(Rc<Paragraph>, (f32, f32), [u8; 4], ViewId, Option<Rect4>),
     Rule(Rect4, [u8; 4]),
     Symbol(String, Rect4, [u8; 4], Direction),
 }
@@ -316,7 +316,11 @@ impl Layout {
         self.items
             .iter()
             .filter_map(|item| match item {
-                Item::Text(p, at, _, source) => Some((*source, text_rect(p, *at))),
+                Item::Text(p, at, _, source, clip) => {
+                    let rect = text_rect(p, *at);
+                    let rect = clip.map_or(rect, |c| crate::paint::intersect(rect, c));
+                    Some((*source, rect))
+                }
                 _ => None,
             })
             .chain(self.windows.iter().flat_map(|content| content.texts()))
@@ -458,7 +462,13 @@ impl Layout {
         }
         for item in &self.items {
             match item {
-                Item::Text(paragraph, at, color, source) => {
+                Item::Text(paragraph, at, color, source, clip) => {
+                    if let Some(rect) = clip {
+                        if rect.2 <= 0.0 || rect.3 <= 0.0 {
+                            continue;
+                        }
+                        backend.push_clip(&Shape::rect(*rect), ts);
+                    }
                     let color = self
                         .windows
                         .as_ref()
@@ -490,6 +500,9 @@ impl Layout {
                         source: *source,
                     }];
                     backend.text(engine, paragraph, &paint, *at, ts);
+                    if clip.is_some() {
+                        backend.pop_clip();
+                    }
                 }
                 Item::Rule(rect, color) => backend.fill(&Shape::rect(*rect), *color, ts),
                 Item::Symbol(role, rect, color, direction) => {
@@ -589,7 +602,13 @@ fn alert(
             font_family,
         );
         let height = p.height;
-        items.push(Item::Text(p, (DIALOG_PADDING, y), role.color(dark), pop));
+        items.push(Item::Text(
+            p,
+            (DIALOG_PADDING, y),
+            role.color(dark),
+            pop,
+            None,
+        ));
         y += height + gap;
     }
     // Each button's label and its box's size, then lines of them.
@@ -644,7 +663,7 @@ fn alert(
                 label_x(p, rect.0 + w / 2.0, 0.5),
                 rect.1 + (h - p.height) / 2.0,
             );
-            items.push(Item::Text(p.clone(), at, ink, row.node));
+            items.push(Item::Text(p.clone(), at, ink, row.node, None));
             targets[i] = Some(Target {
                 rect,
                 node: row.node,
@@ -817,7 +836,9 @@ fn menu(
                     label_x(&p, inset, 0.)
                 };
                 let at = (x, y + (tall - p.height) / 2.0);
-                items.push(Item::Text(p, at, ink, *node));
+                let slot_w = (width - 2.0 * inset).max(0.0);
+                let clip = (text_rect(&p, at).2 > slot_w).then_some((inset, y, slot_w, tall));
+                items.push(Item::Text(p, at, ink, *node, clip));
                 y += tall;
                 continue;
             }
@@ -903,10 +924,16 @@ fn menu(
                 label_x(p, start, 0.)
             }
         };
+        let slot_w = (width - 2.0 * inset - indent(row) - trailing(row)).max(0.0);
+        let clip_x = if rtl { inset + trailing(row) } else { start };
+        let clip_of = |p: &Paragraph, at: (f32, f32)| {
+            (text_rect(p, at).2 > slot_w).then_some((clip_x, y, slot_w, tall))
+        };
         let top = y + (tall - text_height) / 2.;
         let at = (x(&p), top);
         let detail_top = top + p.height;
-        items.push(Item::Text(p, at, ink, row.node));
+        let clip = clip_of(&p, at);
+        items.push(Item::Text(p, at, ink, row.node, clip));
         if let Some(p) = detail {
             let at = (x(&p), detail_top);
             let color = if row.enabled {
@@ -914,7 +941,8 @@ fn menu(
             } else {
                 palette.disabled
             };
-            items.push(Item::Text(p, at, color, row.node));
+            let clip = clip_of(&p, at);
+            items.push(Item::Text(p, at, color, row.node, clip));
         }
         let rect = if desktop {
             (4., y, width - 8., tall)

@@ -25,6 +25,10 @@ use exact_runner::Align;
 use exact_runner::DataSource;
 use std::io::Write;
 
+pub(crate) fn native_module_unavailable(host: &str) -> String {
+    format!("the {host} host loads no native modules")
+}
+
 /// The host this agent runs on, as a refusal names it: the Windows host and
 /// the Android reader run this code too.
 pub(crate) const HOST_NAME: &str = if cfg!(windows) {
@@ -615,12 +619,12 @@ pub(crate) fn tree_value<D: DataSource>(p: &mut Presenter<D>, line: &str) -> ser
             {
                 row["unavailable"] = true.into();
             }
-            // @ref LLP 1024 D1 — declared, but this host loads no module.
+            // @ref LLP 1024 D1, D5 — declared, but this host loads no module.
             if row["type"] == "NativeView" {
                 row["module"] = serde_json::json!({
                     "name": row["props"]["nativeViewModuleName"],
                     "state": "unavailable",
-                    "error": "the Linux host loads no native modules"
+                    "error": native_module_unavailable(HOST_NAME)
                 });
             }
         }
@@ -1249,3 +1253,52 @@ fn handle_state<D: DataSource>(p: &mut Presenter<D>, line: &str, store: Option<&
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod native_view_tests {
+    use super::*;
+    use crate::presenter::{PainterChoice, Presenter};
+
+    #[test]
+    fn native_view_without_factory_reports_unavailable_naming_its_host() {
+        assert_eq!(
+            native_module_unavailable("Linux"),
+            "the Linux host loads no native modules"
+        );
+        assert_eq!(
+            native_module_unavailable("Windows"),
+            "the Windows host loads no native modules"
+        );
+        let plan = crate::test_plan(
+            r#"component App
+  view
+    box width=200 height=100
+      demo-widget testId="widget" width=100 height=50
+"#,
+        );
+        let (mut p, error) = Presenter::boot_with(
+            &plan,
+            (),
+            (200., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let tree = tree_value(&mut p, r#"{"op":"tree"}"#);
+        let widget = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["props"]["testId"] == "widget")
+            .expect("NativeView node in tree");
+        assert_eq!(widget["type"], "NativeView");
+        assert_eq!(widget["module"]["name"], "demo-widget");
+        assert_eq!(widget["module"]["state"], "unavailable");
+        assert_eq!(
+            widget["module"]["error"],
+            native_module_unavailable(HOST_NAME)
+        );
+    }
+}

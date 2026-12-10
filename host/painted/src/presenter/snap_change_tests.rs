@@ -174,3 +174,46 @@ fn a_viewport_bound_snap_kind_is_observed_in_its_receipt() {
     assert_eq!(p.scroll_of(pager).0, 0.);
     assert!(!p.snap_probe_needed());
 }
+
+#[test]
+fn separating_end_clamped_snap_areas_prefer_the_focused_area() {
+    let source = r#"component App
+  state tail = false
+  action grow
+    tail = true
+  view
+    column width=400 height=400
+      button "Grow" press=grow testId="grow" height=40
+      scroll testId="list" width=400 height=200 overflow-y="scroll" scroll-snap-type="y mandatory"
+        column
+          button "Zero" testId="a0" width=400 height=200 flex-shrink=0 scroll-snap-align="start"
+          button "One" testId="a1" width=400 height=100 flex-shrink=0 scroll-snap-align="start"
+          button "Two" testId="a2" width=400 height=100 flex-shrink=0 scroll-snap-align="start"
+          if tail
+            box height=300 flex-shrink=0
+"#;
+    let mut p = boot(source);
+    let list = id(&p, "list");
+    let a2 = id(&p, "a2");
+    // Before tail space is added, max scroll is 200: both a1 (y=200) and a2 (y=300) clamp to 200.
+    p.scroll_to(list, (0., 200.));
+    present(&mut p);
+    assert_eq!(p.scroll_of(list).1, 200.);
+    // Focus the second end-clamped snap area (`a2`), then add tail space while `a2` stays focused.
+    assert!(p.set_focus(Some(a2), 10.).is_none());
+    assert_eq!(p.focus(), Some(a2));
+    let receipt = p.host_mut().runner_mut().act("grow", vec![]).unwrap();
+    let timed = exact_runner::Timed {
+        at_ms: p.host().now(),
+        receipt,
+    };
+    assert_eq!(p.host_mut().commit(&[timed], None), None);
+    assert_eq!(p.after_commit(), None);
+    assert_eq!(p.focus(), Some(a2));
+    present(&mut p);
+    assert_eq!(
+        p.scroll_of(list).1,
+        300.,
+        "when end-clamped areas separate, re-snap must follow the focused area"
+    );
+}

@@ -88,12 +88,13 @@ impl<D: DataSource> Presenter<D> {
         let Some(mut slot) = arena.slot_of(id) else {
             return false;
         };
-        if !arena.flags(slot).has(exact_kernel::NodeFlags::HIDDEN)
-            || !self.display.shows_epoch(kernel.epoch())
-        {
+        if !arena.flags(slot).has(exact_kernel::NodeFlags::HIDDEN) {
             return false;
         }
         let alerts = self.alert_roots();
+        if !self.display.allows_hidden(kernel, id, &alerts) {
+            return false;
+        }
         let mut hidden = false;
         loop {
             hidden |= arena.style(slot).display == exact_kernel::Display::None;

@@ -104,8 +104,18 @@ fn tree<D: DataSource>(host: &Host<D>) -> String {
         let r = host.cells_of(id).expect("a node");
         let test_id = n.props.str(exact_kernel::PropId::TestId).unwrap_or("");
         // Its words as they are read: an image in the text is its label
-        // (LLP 1011.002 D4).
-        let text = n.read_runs().concat();
+        // (LLP 1011.002 D4). A field shows its value (bullets for a password).
+        let text = if n.node_type == exact_kernel::NodeType::TextInput {
+            let value = exact_kernel::control::bound_field_value(n.props);
+            if n.props.str(exact_kernel::PropId::Type) == Some("password") {
+                use unicode_segmentation::UnicodeSegmentation;
+                "•".repeat(value.graphemes(true).count())
+            } else {
+                value.into_owned()
+            }
+        } else {
+            n.read_runs().concat()
+        };
         out.push_str(&format!(
             "{}{:?}{} @{},{} {}x{}{}\n",
             "  ".repeat(depth),

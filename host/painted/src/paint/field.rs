@@ -892,6 +892,8 @@ impl Painter {
         self.backend.push_clip(&padding, ts);
         let selection = walk.scene.selection.filter(|_| focused);
 
+        let own_shadow = node.computed_row(StyleId::TextShadow, |s| s.text_shadow);
+        let has_own_shadow = !shown.is_empty() && own_shadow.shadow().is_some();
         let has_decoration = !shown.is_empty()
             && super::text_decoration::has_propagated_decoration(
                 walk.scene.kernel,
@@ -903,6 +905,7 @@ impl Painter {
         if exact_ink::device::d3d11::fields::enabled()
             && field.decorations.is_none()
             && !has_decoration
+            && !has_own_shadow
             && node.props.str(PropId::Markup) != Some("markdown")
             && exact_kernel::control::is_plain_text_input_type(node.props)
             && self.text.borrow().default_family(computed.font_family)
@@ -1009,10 +1012,11 @@ impl Painter {
             let painted = material::FieldText::painted(&paragraph, (ox, oy), ts);
             self.row_field_text(node.id, material::Part::Value, painted);
         }
-        let default_shadows = (shadows.is_none() && has_decoration)
-            .then(|| vec![exact_kernel::style::TextShadow::default(); palette.len()]);
+        let default_shadows = (shadows.is_none() && (has_decoration || has_own_shadow))
+            .then(|| vec![own_shadow; palette.len()]);
         let field_shadows = shadows.as_deref().or(default_shadows.as_deref());
         if let Some(field_shadows) = field_shadows {
+            let _accent = super::accent_scope(node);
             let ink = self.capture_field_ink(
                 walk.scene.kernel,
                 &paragraph,
@@ -1205,4 +1209,40 @@ pub(crate) fn inset_sides(outer: &Shape, [t, r, b, l]: [f32; 4]) -> Shape {
         ],
     )
     .with_corners(outer.corners)
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    #[test]
+    fn undecorated_textarea_paints_its_own_text_shadow() {
+        let source = r##"component App
+  view
+    box width=200 height=160 background-color="#ffffff"
+      textarea value="H" appearance="none" width=180 height=140 font-size=32 color="#000000" background-color="#ffffff" text-shadow="0px 40px 0px #ff0000"
+"##;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (200., 160.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let pixels = p.frame();
+        let red_pixels = (0..pixels.height())
+            .flat_map(|y| (0..pixels.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let c = pixels.pixel(x, y).unwrap();
+                c.red() > 200 && c.green() < 50 && c.blue() < 50
+            })
+            .count();
+        assert!(
+            red_pixels > 20,
+            "undecorated textarea must paint its own text-shadow, found {red_pixels} red pixels"
+        );
+    }
 }

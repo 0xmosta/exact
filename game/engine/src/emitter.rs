@@ -487,6 +487,10 @@ pub fn step(w: &World) {
             && e.state.burst == 0
             && e.state.births.is_empty()
         {
+            if !e.origins.is_empty() {
+                drop(e);
+                w.require_mut::<Emitter>(entity).origins.clear();
+            }
             continue;
         }
         drop(e);
@@ -655,5 +659,21 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn empty_stopped_emitter_prunes_stale_birth_origins() {
+        let mut w = World::new(60, 0);
+        let mut emitter = Emitter::sparks().rate(0.);
+        emitter.running = false;
+        emitter.origins.push((19, crate::Affine3A::IDENTITY));
+        let id = w.spawn(emitter);
+        for _ in 0..300 {
+            step(&w);
+        }
+        assert!(w.get::<Emitter>(id).unwrap().origins.is_empty());
+        // Once pruned, subsequent steps do not touch the stopped emitter again.
+        let rev = w.revision::<Emitter>();
+        step(&w);
+        assert_eq!(w.revision::<Emitter>(), rev);
     }
 }

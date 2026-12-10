@@ -794,6 +794,32 @@ fn a_filtered_caret_uses_the_nearest_grapheme_stop() {
 }
 
 #[test]
+fn arrow_left_moves_immediately_after_a_binding_shortens_the_focused_field() {
+    use exact_terminal::host::{Host, Key, Mode};
+    let plan = contract::compile_terminal(
+        r#"component App
+  state text = "abcdef"
+  action shorten
+    text = "ab"
+  view
+    column
+      input value=text autofocus=true
+      button aria-keyshortcuts="Control+x" press=shorten
+        text "Trim"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 30, 4).unwrap();
+    host.arm = false;
+    let (end_before, row) = host.frame().grid.cursor.unwrap();
+    assert_eq!(end_before, 6);
+    host.key(Key::Ctrl('x'));
+    assert_eq!(host.frame().grid.cursor, Some((2, row)));
+    host.key(Key::Named("ArrowLeft"));
+    assert_eq!(host.frame().grid.cursor, Some((1, row)));
+}
+
+#[test]
 fn focused_bare_button_applies_focus_visible_text_decoration_and_clears_on_blur() {
     use exact_terminal::host::{Host, Key, Mode};
     let plan = contract::compile_terminal(

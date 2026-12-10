@@ -583,6 +583,7 @@ impl<D: DataSource> Host<D> {
                 self.caret = self.value(f).graphemes(true).count();
             }
         }
+        self.clamp_caret();
         // A control keeps its birth while it exists, so one a dialog covered
         // is armed again when the dialog closes without a commit.
         let kernel = self.runner.kernel();

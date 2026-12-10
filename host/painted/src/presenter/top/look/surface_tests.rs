@@ -167,7 +167,7 @@ fn authored_background_color_and_uniform_radius_honor_contrast_and_theme() {
 
     for item in &open.layout.items {
         match item {
-            Item::Text(_, _, color, node) => {
+            Item::Text(_, _, color, node, _) => {
                 let enabled = open
                     .layout
                     .targets
@@ -226,7 +226,7 @@ fn authored_background_color_and_uniform_radius_honor_contrast_and_theme() {
         assert!((shape.0 - clamped).abs() < 0.01);
         for item in &open.layout.items {
             match item {
-                Item::Text(_, _, color, _) => {
+                Item::Text(_, _, color, _, _) => {
                     assert!(
                         contrast(*color, expected_bg) >= 4.5,
                         "dark={dark}: text {color:?} on {expected_bg:?}"
@@ -620,7 +620,7 @@ fn midtone_background_keeps_text_contrast_under_focus_state_layer() {
     let lit = over(tint, container);
     for item in &open.layout.items {
         match item {
-            Item::Text(_, _, color, _) => {
+            Item::Text(_, _, color, _, _) => {
                 assert!(
                     contrast(*color, container) >= 4.5 && contrast(*color, lit) >= 4.5,
                     "text {color:?} fails 4.5:1 on container {container:?} or focused {lit:?}"
@@ -821,7 +821,7 @@ fn windows_submenu_rows_draw_a_trailing_chevron() {
     );
     assert!(label_end(layout, 4) <= drawn[2].0 - 24. + 0.01);
     assert!(layout.items.iter().any(|item| match item {
-        Item::Text(p, _, _, node) if *node == layout.targets[4].node => p
+        Item::Text(p, _, _, node, _) if *node == layout.targets[4].node => p
             .layout_runs()
             .flat_map(|run| run.glyphs)
             .any(|glyph| glyph.start == glyph.end),

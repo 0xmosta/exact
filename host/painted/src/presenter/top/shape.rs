@@ -272,16 +272,22 @@ pub(in crate::presenter) fn direction(node: &NodeRef<'_>) -> Direction {
 /// A button's row: its face's title, else its label, else its text.
 pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: bool) -> Row {
     let face = kernel.press_face(node.id).unwrap_or_default();
-    let title_node = face.title.as_ref().and_then(|_| {
-        node.child_nodes()
-            .find(|child| child.node_type == NodeType::Text && child.shows_in_face())
+    let has_nested = node.child_nodes().any(|child| {
+        child.shows_in_face() && !matches!(child.node_type, NodeType::Text | NodeType::Image)
     });
+    let title_node = (!has_nested && face.title.is_some())
+        .then(|| {
+            node.child_nodes()
+                .find(|child| child.node_type == NodeType::Text && child.shows_in_face())
+        })
+        .flatten();
     let symbol_node = face.symbol.as_ref().and_then(|_| {
         node.child_nodes()
             .find(|child| child.node_type == NodeType::Image && child.shows_in_face())
     });
     let title = face
         .title
+        .filter(|_| !has_nested)
         .or(face.label)
         .unwrap_or_else(|| text_of(node, false));
     Row {

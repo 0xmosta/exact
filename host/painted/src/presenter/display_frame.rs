@@ -42,6 +42,9 @@ pub(super) struct Witness {
     /// Each painted node's key, parent and (a box's) scroll bounds: one
     /// table, sized once per paint.
     nodes: IdMap<ViewId, Seen>,
+    /// Retained `display: none` nodes at this picture's paint, so unchanged
+    /// hidden subtrees keep their zero rectangle while an unrelated commit is pending.
+    hidden: IdMap<ViewId, HiddenSeen>,
     hosted_textareas: IdMap<ViewId, ScrollBounds>,
     document: (f32, f32),
     viewport: (f32, f32),
@@ -74,7 +77,45 @@ struct Seen {
     scroll: Option<ScrollBounds>,
     scrollport: bool,
 }
+/// A retained `display: none` node observed when a picture was painted.
+#[derive(Debug)]
+struct HiddenSeen {
+    key: NodeKey,
+    parent: Option<ViewId>,
+}
 impl Witness {
+    fn allows_hidden(&self, kernel: &Kernel, id: ViewId, alerts: &[ViewId]) -> bool {
+        if !self.hidden.contains_key(&id) {
+            return false;
+        }
+        let arena = kernel.arena();
+        let mut at = Some(id);
+        let mut saw_none = false;
+        while let Some(cur) = at {
+            let Some(node) = kernel.node(cur) else {
+                return false;
+            };
+            let matched = if let Some(seen) = self.hidden.get(&cur) {
+                seen.key == node.key && seen.parent == node.parent
+            } else if let Some(seen) = self.nodes.get(&cur) {
+                seen.key == node.key
+                    && seen.parent == node.parent
+                    && node.style.display != exact_kernel::Display::None
+            } else {
+                return false;
+            };
+            if !matched {
+                return false;
+            }
+            saw_none |= node.style.display == exact_kernel::Display::None;
+            if arena.slot_of(cur).is_some_and(|slot| arena.is_root(slot)) || alerts.contains(&cur) {
+                return saw_none;
+            }
+            at = node.parent;
+        }
+        false
+    }
+
     fn allows(&self, kernel: &Kernel, id: ViewId) -> bool {
         let mut at = Some(id);
         while let Some(id) = at {
@@ -227,6 +268,11 @@ impl State {
             .as_ref()
             .filter(|a| Rc::ptr_eq(&a.origin, &self.origin))
     }
+    /// The kernel epoch the acknowledged picture painted.
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn epoch(&self) -> Option<u64> {
+        self.witness().map(|w| w.epoch)
+    }
     /// The presented-value generation the acknowledged picture painted.
     #[cfg(any(target_os = "android", test))]
     pub(super) fn presented(&self) -> Option<u64> {
@@ -234,6 +280,14 @@ impl State {
     }
     pub(super) fn allows(&self, kernel: &Kernel, id: ViewId) -> bool {
         !self.active || self.witness().is_some_and(|w| w.allows(kernel, id))
+    }
+    /// Whether `id` was already a retained `display: none` node in the
+    /// acknowledged picture and remains unchanged there.
+    pub(super) fn allows_hidden(&self, kernel: &Kernel, id: ViewId, alerts: &[ViewId]) -> bool {
+        !self.active
+            || self
+                .witness()
+                .is_some_and(|w| w.allows_hidden(kernel, id, alerts))
     }
     /// A layout fact for a box the picture omitted must belong to that picture.
     pub(super) fn shows_epoch(&self, epoch: u64) -> bool {
@@ -565,6 +619,7 @@ impl<D: DataSource> Presenter<D> {
             serial: self.boxes_serial,
             origin: self.display.origin.clone(),
             nodes: IdMap::default(),
+            hidden: IdMap::default(),
             hosted_textareas: IdMap::default(),
             document: self.live_document(),
             viewport: self.viewport,
@@ -648,6 +703,7 @@ impl<D: DataSource> Presenter<D> {
                     }
                 }
             }
+            witness_hidden(kernel, &self.alert_roots(), &mut witness);
         }
         let mut picture = Picture {
             paint: self.brush.replace_presentation(old_paint),
@@ -959,6 +1015,58 @@ fn witness_svg(kernel: &Kernel, node: &exact_kernel::NodeRef<'_>, witness: &mut 
             seen.key = child.key;
             seen.parent = child.parent;
             witness_svg(kernel, &child, witness);
+        }
+    }
+}
+
+/// Record retained `display: none` subtrees rooted at painted containers,
+/// document roots, or open alert roots so unchanged hidden panes keep their
+/// last acknowledged zero rectangle while an unrelated commit awaits ACK.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
+fn witness_hidden(kernel: &Kernel, alerts: &[ViewId], witness: &mut Witness) {
+    let arena = kernel.arena();
+    let mut stack: Vec<ViewId> = Vec::new();
+    let push_hidden = |id: ViewId, stack: &mut Vec<ViewId>| {
+        if let Some(slot) = arena.slot_of(id) {
+            if arena.flags(slot).has(exact_kernel::NodeFlags::HIDDEN)
+                && arena.style(slot).display == exact_kernel::Display::None
+            {
+                stack.push(id);
+            }
+        }
+    };
+    for id in kernel.roots().into_iter().chain(alerts.iter().copied()) {
+        push_hidden(id, &mut stack);
+    }
+    for &id in witness.nodes.keys() {
+        if let Some(node) = kernel.node(id) {
+            for child in node.children() {
+                push_hidden(child, &mut stack);
+            }
+        }
+    }
+    while let Some(id) = stack.pop() {
+        let Some(node) = kernel.node(id) else {
+            continue;
+        };
+        if witness.hidden.contains_key(&id) {
+            continue;
+        }
+        if arena
+            .slot_of(id)
+            .is_none_or(|slot| !arena.flags(slot).has(exact_kernel::NodeFlags::HIDDEN))
+        {
+            continue;
+        }
+        witness.hidden.insert(
+            id,
+            HiddenSeen {
+                key: node.key,
+                parent: node.parent,
+            },
+        );
+        for child in node.children() {
+            stack.push(child);
         }
     }
 }
