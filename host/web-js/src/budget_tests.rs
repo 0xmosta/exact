@@ -326,7 +326,7 @@ fn emitted_row_graphs_stop_at_the_shared_work_and_depth_limits() {
         temp.join("rt-link.js"),
     )
     .unwrap();
-    std::fs::write(temp.join("rt.js"), "export class Refusal extends Error{};export class EvaluationTrap extends Refusal{};export const DEVELOPMENT_STORE=null,text=String,segmentOf=()=>null,say=console.log,consoleAlert=null;export const h=()=>({}),mount=f=>f({}),P=(e,k,f)=>f(),x_toString=String;").unwrap();
+    std::fs::write(temp.join("rt.js"), "export class Refusal extends Error{};export class EvaluationTrap extends Refusal{};export const DEVELOPMENT_STORE=null,Owner=null,text=String,segmentOf=()=>null,say=console.log,consoleAlert=null;export const h=()=>({}),mount=f=>f({}),P=(e,k,f)=>f(),x_toString=String;").unwrap();
     for (length, twice) in [(30, true), (65, false)] {
         let mut source = "component App\n  derive d0 = 1\n".to_string();
         for i in 1..length {

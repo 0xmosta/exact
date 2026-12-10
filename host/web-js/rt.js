@@ -10,7 +10,7 @@ export const presentRows = (row, ...a) => (Probes ? Probes.rows(row, ...a) : row
 import { resourceInspection, retainedAnswer } from './resource-inspection.js';
 export { canvasColor } from './said.js';
 export { syncThemeColor } from './theme-color.js';
-import { rt as Link } from './rt-link.js';
+import { rt as Link, createAlerts } from './rt-link.js';
 import { revealRow } from './served-keys.js';
 import { resolveShortcuts, formatShortcut as x_formatShortcut } from './navigation.js';
 export { resolveShortcuts, x_formatShortcut };
@@ -89,7 +89,7 @@ export function useLinks(l) {
   Links = l;
 }
 // The runtime's other parts, each its own file, which import what they share from here.
-import { clock, time, agentMode, every, advance, drive, unpark, fire, pauseTimers, Mut, mutationDue, runCommands, Origin, Invocation } from './clock.js';
+import { clock, time, agentMode, advance, drive, unpark, fire, pauseTimers, Mut, mutationDue, runCommands, Origin, Invocation } from './clock.js';
 import { Resources, Mutations, renderHttp } from './resources.js';
 import { Hooks, Views } from './tree.js';
 import { KeyEvent, Propagating, setEvents, withEvent, bindEvent, deliverEvents, drainPublishedFocus } from './events.js';
@@ -180,11 +180,15 @@ function drop(n) {
 }
 function dispose(n) {
   n.gone = 1;
-  n.deferMount = false;
-  n.mounts = null;
-  if (n.mountRefs) {
-    for (const item of n.mountRefs) item[2]?.mounts?.delete(item[3]);
-    n.mountRefs = null;
+  n.$u = 0;
+  n.$tr = null;
+  if (TASK_REGIONS) {
+    n.deferMount = false;
+    n.mounts = null;
+    if (n.mountRefs) {
+      for (const item of n.mountRefs) item[2]?.mounts?.delete(item[3]);
+      n.mountRefs = null;
+    }
   }
   Settle.delete(n);
   drop(n);
@@ -324,7 +328,12 @@ function flush() {
         if (n.gone) continue;
         UpdateActions = by ?? null;
         if (by) flushedActions = addActions(flushedActions, by);
-        fresh(n);
+        if (n.$tabAttr) {
+          const [el, attr] = n.$tabAttr, before = el.getAttribute(attr);
+          fresh(n);
+          if (el.getAttribute(attr) !== before)
+            el.$tabBy = el.$tabSeq === TabFlush ? (by ? addActions(el.$tabBy, by) : el.$tabBy) : ((el.$tabSeq = TabFlush), by ?? null);
+        } else fresh(n);
       }
       UpdateActions = flushedActions ?? savedActions;
     } else {
@@ -470,11 +479,12 @@ export function effect(fn) {
  * arms and rows belong to the region's scope, never to its effect, which
  * drops what it owns each time it reruns). With `deferMount`, mount hooks
  * wait until `mounted` runs after its fragment enters the document. */
-function scope(f, parent = Owner, deferMount = false) {
+function scope(f, parent = Owner, deferMount = false, detached = deferMount) {
   const o = Owner;
   Owner = parent;
   const n = node(null);
-  if (deferMount) n.deferMount = true;
+  if (TASK_REGIONS && deferMount) n.deferMount = true;
+  if (detached) n.$u = 1;
   Owner = n;
   try {
     f();
@@ -510,9 +520,15 @@ function onMount(f, key) {
   map.set(k, item);
   if (Owner) (Owner.mountRefs ??= new Set()).add(item);
 }
+export function ins(s) {
+  if (!s?.$u) return;
+  s.$u = 0;
+  if (s.$tr) Link.ins?.(s);
+}
 /** Publish a prepared scope's mount hooks once its fragment is in the DOM (mount.js, document.js). Inside `flush()`
  * they wait until queued child effects have caught up, so a hook reads fresh state. */
 export function mounted(s) {
+  ins(s);
   if (!TASK_REGIONS || !s?.deferMount) return;
   s.deferMount = false;
   const q = s.mounts;
@@ -604,86 +620,42 @@ export const journal = Object.assign([], {
 export const say = line => journal.push(`t=${clock.now} ${line}`);
 // A development build's resolved app id digest, as storage-environment.js's (host/web-js/build.mjs writes both).
 export const DEVELOPMENT_STORE = null;
-const STAGE_BOUND = 4096;
-let Stage = null;
-const printAlert = (line, err) => {
-  if (err !== undefined) console.error(`exact: ${line}`, err);
-  else console.error(`exact: ${line}`);
-};
-const emitConsole = (line, err) => {
-  if (Stage) {
-    if (Stage.items.length < STAGE_BOUND) Stage.items.push([line, err]);
-    else Stage.dropped++;
-    return;
-  }
-  printAlert(line, err);
-};
+const Alerts = !globalThis.__exactProduction && DEVELOPMENT_STORE ? createAlerts(say, journal) : null;
 /** An LLP 1142 D4 alert on the JS target: journal always, development console once the attempt stands. */
-export const alert = !globalThis.__exactProduction && DEVELOPMENT_STORE
-  ? (line, err) => {
-      say(line);
-      emitConsole(line, err);
-    }
-  : say;
+export const alert = Alerts ? Alerts.alert : say;
 /** A resource failure alert: tracked on the resource while staging so a full buffer never drops a surviving failure. */
-export const alertResource = !globalThis.__exactProduction && DEVELOPMENT_STORE
-  ? (r, line, args) => {
-      say(line);
-      if (Stage) r.pendingAlert = [line, args];
-      else {
-        r.pendingAlert = null;
-        printAlert(line);
-      }
-    }
-  : null;
-export const consoleAlert = !globalThis.__exactProduction && DEVELOPMENT_STORE ? line => emitConsole(line) : null;
+export const alertResource = Alerts ? Alerts.resource : null;
+export const consoleAlert = Alerts ? Alerts.console : null;
 let Quiet = 0;
-export const setQuiet = !globalThis.__exactProduction && DEVELOPMENT_STORE ? level => { Quiet = level; } : null;
+export const setQuiet = Alerts ? level => { Quiet = level; } : null;
 /** Stage development console alerts for a speculative adoption attempt; journal writes stay synchronous. */
-export const stageConsole = !globalThis.__exactProduction && DEVELOPMENT_STORE
-  ? () => {
-      const prev = Stage;
-      const frame = (Stage = { items: [], dropped: 0 });
-      let active = true;
-      return keep => {
-        if (!active) return;
-        active = false;
-        Stage = prev;
-        if (keep) {
-          for (const [line, err] of frame.items) emitConsole(line, err);
-          if (frame.dropped) {
-            if (prev) prev.dropped += frame.dropped;
-            else console.error(`exact: ${frame.dropped} more alert${frame.dropped === 1 ? '' : 's'} omitted during adoption; see journal`);
-          }
-        }
-        if (!prev) {
-          for (const r of Resources) {
-            const pending = r.pendingAlert;
-            if (!pending) continue;
-            r.pendingAlert = null;
-            if (!r.gone && r.failed === pending[1]) printAlert(pending[0]);
-          }
-        }
-      };
-    }
-  : null;
+export const stageConsole = Alerts ? Alerts.stage : null;
 export class EvaluationTrap extends Refusal {}
-let SilentPoison = 0;
-let UpdateActions = null;
-let Touched = null;
+let SilentPoison = 0, PoisonError = null, UpdateActions = null, Touched = null, ActionSeq = 0, TabFlush = 0;
 export let CommitAlerted = false;
-const actionNames = actions => (actions ? ` (${actions.join(', ')})` : '');
-const pushAction = (list, name) => {
-  if (name === '…') { if (list.length === 4) list.push('…'); }
-  else if (list.length <= 4 && !list.includes(name)) list.push(list.length === 4 ? '…' : name);
+function withUpdateActions(actions, f) {
+  const prev = UpdateActions;
+  UpdateActions = actions ?? null;
+  const r = f();
+  UpdateActions = prev;
+  return r;
+}
+const actionNames = a => (a ? ` (${a.map(x => x[0]).join(', ')})` : '');
+const pushAction = (l, n, s) => {
+  const k = n === '…' ? -1 : l.findIndex(x => x[0] === n);
+  if (k >= 0) { if (s >= l[k][1]) return; l.splice(k, 1); }
+  let i = 0;
+  while (i < l.length && l[i][1] < s) i++;
+  if (i < 4 && n !== '…') { l.splice(i, 0, [n, s]); if (l.length > 4) l.splice(4, l.length - 4, ['…', Infinity]); }
+  else if (l.length === 4) l.push(['…', Infinity]);
 };
-const enterAction = name => { if (name) pushAction((Writes.actions ??= []), name); };
-const addActions = (into, from) => {
-  if (!from?.length) return into;
-  const list = into ?? [];
-  for (const name of from) pushAction(list, name);
-  return list;
+const addActions = (a, b) => {
+  if (!b?.length) return a;
+  const l = a ? a.slice() : [];
+  for (const x of b) pushAction(l, x[0], x[1]);
+  return l;
 };
+const enterAction = name => { if (name) pushAction((Writes.actions ??= []), name, ++ActionSeq); };
 function touch(n) {
   if (!Touched || Touched.has(n)) return;
   Touched.add(n);
@@ -692,8 +664,8 @@ function touch(n) {
 function refuseTrap(what, actions, e, quiet) {
   const line = `refused ${what}${actionNames(actions)}: ${e.message}`;
   say(line);
-  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !quiet) {
-    printAlert(line);
+  if (Alerts && !quiet) {
+    Alerts.print(line);
     return true;
   }
   return false;
@@ -701,6 +673,7 @@ function refuseTrap(what, actions, e, quiet) {
 export function poison(e) {
   if (Poisoned) return;
   Poisoned = true;
+  PoisonError = e;
   FocusQueue.length = 0;
   Why = why('updating the tree', String(e));
   // An unwrapped trap has the runner's InstanceError form (LLP 1090 D6).
@@ -745,36 +718,37 @@ export function deferForReplacement(f) {
  * runs; a refusal anywhere up to here puts everything back and leaves the
  * tree untouched; then the tree updates, completion callbacks run, requests go out, commands run. With `presenceSnap`,
  * it plays no layout transition and ends those under way (presence-glue.js). */
-export function commit(f, what = 'commit', finished, presenceSnap = false) {
-  if (Restoring) {
-    say(`refused ${what}: cannot commit while restoring a refused commit`);
+const POISONED = 'the runner is poisoned; reload';
+export function commit(f, what = 'commit', finished, presenceSnap = false, record = null) {
+  const fail = (e, alerted = false) => {
+    Refused = e;
+    if (record) { record.error = e; if (Alerts) record.alerted = alerted; }
+    if (Alerts) CommitAlerted = alerted;
     return false;
+  };
+  if (Restoring) {
+    const m = 'cannot commit while restoring a refused commit';
+    say(`refused ${what}: ${m}`);
+    return fail(new Refusal(m));
   }
   if (Writes) {
-    if (Writes.error) return false;
+    if (Writes.error) return fail(Writes.error);
     if (finished) Finishes.push(finished);
-    try {
-      return withEvent(null, null, () => untracked(f));
-    } catch (e) {
-      Writes.error ??= e;
-      return false;
-    }
+    try { return withEvent(null, null, () => untracked(f)); }
+    catch (e) { Writes.error ??= e; return fail(Writes.error); }
   }
-  const quiet = !globalThis.__exactProduction && DEVELOPMENT_STORE ? Quiet : 0;
-  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && Quiet) Quiet = 0;
+  const quiet = Alerts ? Quiet : 0;
+  if (Alerts && Quiet) Quiet = 0;
   if (Poisoned) {
-    if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = false;
-    return say(`refused ${what}: the runner is poisoned; reload`);
+    say(`refused ${what}: ${POISONED}`);
+    return fail(new Refusal(POISONED));
   }
-  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && Stage && quiet !== 2) {
-    const prev = Stage;
-    Stage = null;
-    if (quiet) Quiet = quiet;
-    try { return commit(f, what, finished, presenceSnap); }
-    finally {
-      Quiet = 0;
-      Stage = prev;
-    }
+  if (Alerts?.staging() && quiet !== 2) {
+    return Alerts.unstage(() => {
+      if (quiet) Quiet = quiet;
+      try { return commit(f, what, finished, presenceSnap, record); }
+      finally { Quiet = 0; }
+    });
   }
   Probes?.capture();
   const attempt = (Writes = []);
@@ -902,8 +876,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       Out = [];
       Commands = [];
       Landed = [];
-      Refused = e;
-      if (!globalThis.__exactProduction && DEVELOPMENT_STORE) refused = e;
+      Refused = refused = e;
       if (globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap) {
         refusalAlerted = refuseTrap(what, attempt.actions, e, quiet);
       } else if (!e?.deferBoot) say(`refused ${what}: ${e.message}`);
@@ -966,11 +939,11 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   const tail = Object.assign(
     () => withEvent(null, null, () => {
       Output?.done(cmds);
-      const wasPoisoned = !globalThis.__exactProduction && DEVELOPMENT_STORE && Poisoned;
+      const wasPoisoned = Poisoned;
       try {
         const result = Origin.as(cause, () => (link ? Nav.withLink(link, update) : update()));
-        if (!globalThis.__exactProduction && DEVELOPMENT_STORE && result === false)
-          CommitAlerted = refused ? refusalAlerted : !wasPoisoned && Poisoned && quiet !== 2;
+        if (result === false)
+          return fail(refused ?? (!wasPoisoned && Poisoned && PoisonError ? PoisonError : new Refusal(POISONED)), Alerts && (refused ? refusalAlerted : !wasPoisoned && Poisoned && quiet !== 2));
         return result;
       } finally {
         if (!commandsSuspended) unrun('its tree update failed');
@@ -982,7 +955,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   // the tree update; inside a view transition when it may hand on a shared element's name (LLP 1013.000 D7)
   const update = () => {
     if (Poisoned) {
-      say(`refused ${what}: the runner is poisoned; reload`);
+      say(`refused ${what}: ${POISONED}`);
       return false;
     }
     for (const f of Before) f();
@@ -999,8 +972,9 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     Publishing++;
     try {
       try {
+        if (globalThis.__exactCommitTraps !== false) { Tabs.seq = ++TabFlush; Tabs.by ??= () => UpdateActions; }
         flush();
-        if (!Poisoned) Tabs.open?.();
+        if (!Poisoned) globalThis.__exactCommitTraps !== false ? Tabs.open?.(TabFlush, withUpdateActions) : Tabs.open?.();
         if (!Poisoned) Sched?.made();
       } catch (e) {
         Hooks.treeInPlace?.(true);
@@ -1047,11 +1021,11 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     deliverEvents(cmds, command);
     const complete = afterCommands;
     afterCommands = null;
-    const result = runCommands(cmds, (...args) => {
+    const result = runCommands(cmds, globalThis.__exactCommitTraps !== false ? (...args) => {
       const actions = UpdateActions;
       UpdateActions = attempt.actions ?? null;
       try { command(...args); } finally { UpdateActions = actions; }
-    }, applied => Origin.as(cause, () => {
+    } : command, applied => Origin.as(cause, () => {
       try { return applied && afterHostCommands(); }
       finally {
         try { for (const done of complete ?? []) done(applied && !Poisoned); }
@@ -1108,11 +1082,12 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
  * that leaves nothing owed. */
 export function recommit(f, what, reader) {
   if (deferForReplacement(() => recommit(f, what, reader))) return;
-  const done = commit(f, what),
+  const outcome = {};
+  const done = commit(f, what, undefined, false, outcome),
     owed = done === false ? Resources.filter(r => r.reconciling || r === reader) : [],
-    why = Refused?.message;
+    why = outcome.error?.message ?? outcome.error;
   if (owed.length) {
-    for (const r of owed) r.giveUp(`the commit that asked it again was refused: ${why}`);
+    for (const r of owed) r.giveUp(`the commit that asked it again was refused: ${why}`, outcome.alerted);
     commit(() => {}, 'the reads a refused commit owed');
   }
   return done;
@@ -1253,11 +1228,12 @@ export function act(fn, types, skip = 0, names, name) {
         try { f(); } catch (e) {
           if (globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap) {
             if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = true;
-            refuseTrap('action', name ? [name] : null, e, false);
+            refuseTrap('action', name ? [[name, 0]] : null, e, false);
             return false;
           }
           if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = false;
-          return say(`refused action: ${e.message}`);
+          say(`refused action: ${e.message}`);
+          return false;
         }
       return call(() => [...f(), ...v], t);
     });
@@ -1355,26 +1331,24 @@ export function tick() {
 }
 // The runtime's objects for lazy chunks (rt-link.js).
 Object.assign(Link, {
-  renderHttp,
+  ...(globalThis.__exactRender && { renderHttp }),
   clock,
-  every,
   commit,
   journal,
-  advance,
   drive,
-  wall: () => performance.now() - start,
-  nextMutation: () => mutationDue()[1],
-  fireTimer: t => fire(t.cause ? () => Origin.as(t.cause, t.action) : t.action),
-  busy: () => !!Writes,
   poisoned: () => Poisoned,
   untracked,
-  catchUp,
-  write,
-  writeItem,
-  waitingShared: (next, leaving) => Tabs.waitingShared?.(next, leaving) ?? null,
-  pauseTimers,
   LetGo,
 });
+const wireTimers = () => {
+  Link.advance ??= advance;
+  Link.wall ??= () => performance.now() - start;
+  Link.nextMutation ??= () => mutationDue()[1];
+  Link.fireTimer ??= t => fire(t.cause ? () => Origin.as(t.cause, t.action) : t.action);
+  Link.pauseTimers ??= pauseTimers;
+  Link.busy ??= () => !!Writes;
+};
+if (!globalThis.__exactProduction) wireTimers();
 /** The app's data sources (LLP 1016). `answer(source, args, store)` gives `{v}` now, `{req}` (an HTTP request the host
  * runs, then `parse`s), a Promise (an executor-local continuation: TypeScript), or `null` while the source is not
  * ready; `ready(f)` calls `f` once it is. `uploads`: the uploads asked, none until ts-data.js installs uploads.js's
@@ -1476,5 +1450,6 @@ export * from './roster.js'; // the roster's pure entries
 // the router (LLP 1038), its own file
 export * from './router.js';
 export { queues, gated, ownedTasks } from './schedule.js'; // queued sends and gated tasks (LLP 1092), their own file
-export { timerWaits } from './timer-waits.js';
+import { timerWaits as installTimerWaits } from './timer-waits.js';
+export const timerWaits = () => (wireTimers(), installTimerWaits());
 export { resEach, owned, own, ownedMut, ownMut, keptOwned, rowPath } from './each.js';

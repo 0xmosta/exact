@@ -5,8 +5,9 @@ import { committedCanvas } from './request-send.js';
 import { releaseAsset as rel, assetUrl } from './elements.js';
 import { liveById, sheetLeaves, inertAncestor, installFits, installSymbolEffects } from './navigation.js';
 import { startDecoration, decorationPiece } from './editor.js';
-import { Owner, onEnd, onMount, preparedScope, effect, eq, say, inflight, data, journal, After, Before, Finishes, Hosts, Probes, Media, Flushing, Publishing } from './rt.js';
-import { clock, advance } from './clock.js';
+import { Owner, onEnd, onMount, preparedScope, effect, eq, say, inflight, data, journal, After, Before, Finishes, Hosts, Probes, Media, Flushing, Publishing, catchUp, write, writeItem } from './rt.js';
+import { waitingDeferred } from './document.js';
+import { clock, every, advance } from './clock.js';
 import { Views, Ids, viewId, Hooks } from './tree.js';
 import { OnHooks, DEFERRED, orderedPiece, withoutEvent } from './events.js';
 import { start, replaceRowNode, Portals } from './mount.js';
@@ -221,7 +222,7 @@ export function c2(e, name, values, types, names) {
         inflight.n++;
         loadOnce(loads, "Canvas2d", () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
           .then(() => import('./canvas2d.js'))
-          .then(m => m.engine({ data, clock, inflight, journal, advance, After, views: Views, viewId, wall: Link.wall })), err => say(`canvas2d: ${err.message}`)).finally(() => inflight.n--);
+          .then(m => m.engine({ data, clock, inflight, journal, advance, After, views: Views, viewId, wall: () => performance.now() - start })), err => say(`canvas2d: ${err.message}`)).finally(() => inflight.n--);
       }
       // After the commit applied, as the runner publishes surface inputs, and before the canvas module's restyle
       // (`After`).
@@ -320,6 +321,7 @@ function installShared(m) {
 /** Link shared.js, which then loads with the presence piece: for a plan that names a `sharedElement`, declares a
  * route's own entrance or exit, or calls `startViewTransition()` (emit.rs). No other plan's commits need it. */
 export function useShared() {
+  Object.assign(Link, { catchUp, write, writeItem, waitingShared: waitingDeferred });
   loadShared = () => import('./shared.js').then(m => { Sh = installShared(m); });
 }
 /** The after-paint pieces on their way (the agent waits for them before an
@@ -398,6 +400,7 @@ function motion(f) {
   if (typeof requestAnimationFrame !== 'function' || globalThis.__exactRender) return;
   pendingMotion?.push(f);
   if (!Motion) {
+    Link.every = every;
     inflight.n++;
     Motion = new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
       .then(() => import('./motion.js'))

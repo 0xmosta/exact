@@ -1,6 +1,6 @@
 // The router on the JS target (LLP 1038; route/src), re-exported by rt.js: the verbs and reads, the route table, and the
 // router slot's changes to the browser's history.
-import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, useRoutes, launchVisits, Origin, Answering, Delivered } from "./rt.js";
+import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, useRoutes, launchVisits, Origin, Answering, Delivered, flushReplay } from "./rt.js";
 import { Counting } from "./held.js";
 import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavigation } from "./document.js";
 import { sampleBefore, putBack, waitFor, projected, fragmentPlaced, moveDone } from "./document-scroll.js";
@@ -495,6 +495,7 @@ export function router(slot, history) {
   // `effect` runs once synchronously. Its first apply follows
   // `navigationRoots`' projection, so publish those initial visits now.
   history.project(document.getElementById("exact-root"), say);
+  flushReplay();
 }
 /** `location` (a path and query) routed in place as a link to it is: the navigation root's `navigate` handler, else the
  * platform's own, `hostGo` (the development page's `navigate` command, LLP 1122 T7). Why not, or "". */

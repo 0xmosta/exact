@@ -467,3 +467,72 @@ component App
     } finally { await context.close(); rendered.closeAllConnections(); await new Promise(ok => rendered.close(ok)); }
   });
 }, 120_000);
+
+// A press replayed at interaction activation that pushes a route must follow the router's initial entry, both in a
+// rootless app and under a navigation root, so Back returns to the served page instead of leaving the app.
+engineTest.chromium('a press replayed at interaction activation preserves the served page history entry', async () => {
+  const cases = [
+    ['rootless', `routes nav
+  home "/" render=build activate=interaction
+    list "/list"
+
+component App
+  action goList
+    nav = push(nav, "/list")
+  view
+    column
+      text top(nav).name testId="title"
+      button "Go" press=goList testId="go"
+`],
+    ['navigation root', `routes nav
+  home "/" render=build activate=interaction
+    list "/list"
+
+component App
+  action goList
+    nav = push(nav, "/list")
+  action goBack
+    nav = back(nav)
+  view
+    column navigationKey=\`\${top(nav).id}\` navigationBack="goBack"
+      for r in stack(nav) key=r.id
+        column navigationKey=\`\${r.id}\`
+          if r.name == "home"
+            column
+              text "home" testId="title"
+              button "Go" press=goList testId="go"
+          if r.name == "list"
+            text "list" testId="title-list"
+`],
+  ];
+  for (const [label, source] of cases) {
+    await renderedPages(source, async (_, html, dist) => {
+      expect(html('')).toContain('data-activate="interaction"');
+      const pages = sitePages(dist), rendered = createServer((req, res) => serveBuildTree(dist, req, res, { pages }));
+      await new Promise(ok => rendered.listen(0, '127.0.0.1', ok));
+      const context = await (await suiteBrowser('chromium')).newContext();
+      try {
+        const p = await context.newPage(), errors = [];
+        p.on('pageerror', e => errors.push(e.message));
+        await p.goto(`http://127.0.0.1:${rendered.address().port}/`);
+        // Before any interaction, the served page has not booted the runtime.
+        expect(await p.evaluate(() => !!globalThis.exact?.ready)).toBe(false);
+        await p.click('[data-testid=go]');
+        await p.waitForFunction(() => globalThis.exact?.ready === true && location.pathname === '/list', null, { timeout: 10_000 });
+        expect(await p.evaluate(() => [
+          navigation.entries().map(e => new URL(e.url).pathname),
+          navigation.currentEntry.index,
+          history.state?.exact,
+        ]), label).toEqual([['/', '/list'], 1, 1]);
+        await p.evaluate(() => history.back());
+        await p.waitForFunction(() => location.pathname === '/' && history.state?.exact === 0, null, { timeout: 10_000 });
+        expect(await p.evaluate(() => [
+          navigation.currentEntry.index,
+          document.querySelector('[data-testid=title]')?.textContent,
+          globalThis.exact.journal.filter(line => line.includes('history:')),
+        ]), label).toEqual([0, 'home', []]);
+        expect(errors, label).toEqual([]);
+      } finally { await context.close(); rendered.closeAllConnections(); await new Promise(ok => rendered.close(ok)); }
+    });
+  }
+}, 120_000);

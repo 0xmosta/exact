@@ -333,14 +333,14 @@ function ask(source, args, name, mutation, forced, owner = mutation, send) {
  * the call whether the commit that asked it stood, and is told again by the commit that hears the answer.
  *
  * A refused commit puts the store back too (rt.js `Store.restore`), and the commit that follows may write it before it
- * asks. So an answer is heard only while each store name its source read or wrote holds the value it held as the source
- * answered; the names are its call's (`seen`: the module's store, admission.js; a declared fetch's header, fetches.js).
- * One that used the store and kept no names is not kept. `writes`: the store's writes so far when the source was
- * called. */
+ * asks. So an answer is heard only while each store name its source read holds the value it held as the source
+ * answered, and never if the source wrote or forgot any name; the names are its call's (`seen`: the module's store,
+ * admission.js; a declared fetch's header, fetches.js). One that used the store and kept no names is not kept.
+ * `writes`: the store's writes so far when the source was called. */
 function unheard(r, a, ans, writes) {
   if (!ans.promise || ans.stream || ans.upload || ans.effects?.some(effect => !effect.flight)) return;
   const seen = ans.call?.seen;
-  if (!seen?.names && (ans.store || seen?.read || Store.writes.length > writes)) return;
+  if (Store.writes.length > writes || (!seen?.names && (ans.store || seen?.read))) return;
   const of = r.family ?? r, kept = [a, ans, [...(seen?.names ?? [])].map(k => [k, Store.get(k)])];
   const refused = () => {
     (of.unheard ??= []).push(kept);
@@ -362,6 +362,7 @@ function reply(t, name, source, held, f, next, gone) {
   // fetches
   if (t.call) t.call.wanted = held;
   const land = o => Origin.as(t.cause, () => {
+    const outcome = {};
     if (
       commit(
         () => {
@@ -380,16 +381,20 @@ function reply(t, name, source, held, f, next, gone) {
           Out.push(...(o.effects ?? []));
         },
         `${o.more ? 'message' : 'reply'} ${name}; wall ${t.elapsed} ms`,
+        undefined,
+        false,
+        outcome,
       ) !== false ||
       !held()
     )
       return;
     // why, on the line a test failure quotes (sb4 farm wave 6, E3: a mutation's refused reply named nowhere); a
     // development page's console too (LLP 1142 D4)
-    const failed = `request ${t.id} (${name}) failed and is no longer pending: ${next}: ${Refused?.message ?? Refused}`;
-    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !CommitAlerted) alert(failed);
+    const err = outcome.error, msg = err?.message ?? String(err);
+    const failed = `request ${t.id} (${name}) failed and is no longer pending: ${next}: ${msg}`;
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !outcome.alerted) alert(failed);
     else say(failed);
-    gone(Refused.message, Refused.code, Refused.reason, o.ask?.args);
+    gone(msg, err?.code, err?.reason, o.ask?.args);
     recommit(() => {
       if (t.r) again(t);
     }, 'a failed request');
@@ -1047,9 +1052,9 @@ export function res(
       flag(ver, ver.n.v + 1, undo);
     },
     // owed by a refused commit (`commit`)
-    giveUp: why => {
+    giveUp: (why, alerted = CommitAlerted) => {
       r.baked = r.forced = r.reconciling = r.launch = false;
-      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && CommitAlerted) {
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && alerted) {
         givingUpAlerted = true;
         try { fails(r.asked ?? [], why, 'error'); }
         finally { givingUpAlerted = false; }
@@ -1215,16 +1220,17 @@ export function mut(name, slot, refreshes, type, mode, thenReply) {
     while (!m.gone && m.unsent.length) {
       const entry = m.unsent[0];
       entry.stillWaiting = false;
+      const outcome = {};
       const ok = Origin.as(entry.cause, () =>
         commit(() => {
           if (m.gone || m.unsent[0] !== entry) return;
           m.unsent = m.unsent.slice(1);
           M(m, entry.source, entry.args, entry);
-        }, `data ready ${name}`),
+        }, `data ready ${name}`, undefined, false, outcome),
       );
       if (entry.stillWaiting) break;
       if (ok === false) {
-        const e = Refused;
+        const e = outcome.error;
         m.unsent = m.unsent.filter(x => x !== entry);
         if (concludes(entry))
           write(fail.n, [e?.reason || failureCode(e), String(e?.message ?? e), e?.reason || '']);

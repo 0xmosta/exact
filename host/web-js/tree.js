@@ -584,7 +584,7 @@ export function P(e, name, f, fallback) {
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];
   else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;
-  else if (name === 'navigationKey' || name === 'aria-selected' || name === 'aria-controls' || name === 'id')
+  else if (name === 'navigationKey' || name === 'aria-selected' || name === 'aria-controls' || name === 'id' || name === 'navigationSplit')
     fx.$tabAttr = [e, name, f];
 }
 // The `value` of a select, a range or a date, time or colour input whose `input` or `change` action writes state: the

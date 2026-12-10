@@ -514,8 +514,9 @@ for (const engine of engines) {
         const activeInModal = document.activeElement?.id ?? null;
         const otherStillWaitingAfterModal = !root.querySelector('[data-testid="other-section"]').$exactTree;
 
+        const closed = new Promise(ok => modal.addEventListener('close', ok, { once: true }));
         closeSearch();
-        await new Promise(ok => setTimeout(ok, 0));
+        await Promise.race([closed, new Promise(ok => setTimeout(ok, 500))]);
         const openAfterClose = document.getElementById('search')?.open ?? true;
         const inputGoneAfterClose = !document.getElementById('search-input');
 

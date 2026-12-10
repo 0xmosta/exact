@@ -12,6 +12,7 @@ import {
   onEnd,
   scope,
   mounted,
+  ins,
   end,
   endAll,
   untracked,
@@ -43,6 +44,9 @@ import {
   Why,
   startLate,
   Origin,
+  Routes,
+  poison,
+  Poisoned,
 } from './rt.js';
 import { clock, agentMode, agentColdCall } from './clock.js';
 import { at, mark, passed, isBoundary, Mismatch, adoptUnmarked } from './tree.js';
@@ -157,8 +161,9 @@ function fragment(parent) {
 }
 function build(b, f, own) {
   const frag = fragment(b.parentNode);
-  const s = scope(() => f(frag), own);
+  const s = scope(() => f(frag), own, false, true);
   b.before(frag);
+  ins(s);
   Paint?.list(b.parentNode);
   return s;
 }
@@ -473,7 +478,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
         } else {
           r = { k, item: sig(item), index: sig(i) };
           const frag = fragment(parent);
-          r.s = buildRow(frag, r, row, own, TASK_REGIONS && !!PrepareTasks, inputs);
+          r.s = buildRow(frag, r, row, own, TASK_REGIONS && !!PrepareTasks, inputs, true);
           if (TASK_REGIONS && PrepareTasks) {
             pending.set(k, r);
             const made = r;
@@ -568,6 +573,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
             const resync = TASK_REGIONS && batchScopes ? Hooks.virtualListsIn?.(batch) : null;
             if (TASK_REGIONS && batchScopes) refreshPreparedLinkHrefs(batch);
             parent.insertBefore(batch, anchor);
+            for (let j = batchRows.length - 1; j >= 0; j--) ins(batchRows[j].s);
             resync?.();
             if (TASK_REGIONS && batchScopes) for (let j = batchScopes.length - 1; j >= 0; j--) mounted(batchScopes[j]);
             anchor = first;
@@ -659,12 +665,12 @@ export function recordControlSites(sites, build) {
     RecordingControls = was;
   }
 }
-function buildRow(p, r, row, own, prepared, inputs) {
+function buildRow(p, r, row, own, prepared, inputs, detached = prepared) {
   return scope(() => {
     if ((DOCUMENTS && (Adopt || RecordingControls)) || globalThis.__exactRender) Owner.$eachKey = r.k;
     if (inputs) Owner.renderInputs = inputs;
     row(p, r.item, r.index, r.k);
-  }, own, prepared);
+  }, own, prepared, detached);
 }
 function servedRowKey(k) {
   const [, repeat, kind, value] = /^(?:d(\d+):)?(string|number|boolean):([\s\S]*)$/.exec(k);
@@ -837,7 +843,7 @@ function adoptLazy(x, defer = false) {
     Adopt = false;
     const frag = fragment(p);
     const buildUnit = () =>
-      k === 0 ? buildRow(frag, x[1], x[2], own) : scope(() => (k === 1 ? x.view(frag) : x.f(frag)), own);
+      k === 0 ? buildRow(frag, x[1], x[2], own, false, null, true) : scope(() => (k === 1 ? x.view(frag) : x.f(frag)), own, false, true);
     const sites = keep && new Map();
     const ns = keep ? recordControlSites(sites, buildUnit) : buildUnit();
     restore = keep?.(frag, sites);
@@ -852,14 +858,17 @@ function adoptLazy(x, defer = false) {
         frag.append(r.end);
       }
       old.replaceWith(frag);
+      ins(ns);
       Paint?.list(p);
     } else if (k === 1) {
       clear(x.a, x.b);
       x.b.before(frag);
+      ins(ns);
       x.setScope(ns);
       Paint?.list(p);
     } else {
       x.e.replaceWith(frag);
+      ins(ns);
       Paint?.list(p);
     }
   } finally {
@@ -891,7 +900,7 @@ function lazyDone() {
   Hooks.adoptCommand = null;
   inflight.n--;
   Documents?.hear(document.getElementById('exact-root'));
-  if (BOOT_AUTOFOCUS) resumeAutofocus();
+  if (BOOT_AUTOFOCUS && !Poisoned) resumeAutofocus();
 }
 // What page-checkpoint.js adopts waiting rows with as the reader reaches them: the row a node is in, its adoption
 // outside a commit, and the check that none waits any more.
@@ -979,17 +988,20 @@ function slice() {
   AdoptArms = 0;
   try {
     let ran = 0;
-    while (LazyAt < Lazy.length) {
+    while (LazyAt < Lazy.length && !Poisoned) {
       const t = performance.now();
       if (t >= end || (ran && t > start && globalThis.navigator?.scheduling?.isInputPending?.())) break;
       adoptLazy(Lazy[LazyAt++]);
       ran++;
     }
+  } catch (e) {
+    poison(e);
   } finally {
     AdoptStart = AdoptBy = Infinity;
     AdoptArms = 0;
   }
-  settleSlice();
+  if (Poisoned) LazyAt = Lazy.length;
+  else settleSlice();
   if (LazyAt < Lazy.length) {
     if (BOOT_AUTOFOCUS) resumeAutofocus();
     LazyTask = post(slice);
@@ -1026,8 +1038,16 @@ export const ahead = (work, waits) =>
         }
         post(next);
       }));
+let PendingReplay = null;
+/** Run buffered activation replay once the router has written the served page's initial entry. */
+export function flushReplay() {
+  const f = PendingReplay;
+  PendingReplay = null;
+  f?.();
+}
 /** Build the view into `#exact-root` and start the clock. */
 export function mount(f, after, defer) {
+  PendingReplay = null;
   const root = document.getElementById('exact-root');
   // A press on a `retainFocus` node keeps the focus where it is (an
   // editor's), as the web host's glue does: the browser's focus move on
@@ -1161,20 +1181,26 @@ export function mount(f, after, defer) {
     // it once the rows the reader reached are adopted and before the reader's early acts replay (page-checkpoint.js).
     // Replay pre-activation input before reconciling resting hover, including lazy rows adopted during replay,
     // so a later pointer move cannot run a hover handler that removes an earlier click's target.
-    let replayed = false;
-    Replaying = true;
-    try {
-      if (DOCUMENTS && BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
-      else {
-        autofocus(root);
-        if (DOCUMENTS) replay?.();
+    const runReplay = () => {
+      let replayed = false;
+      Replaying = true;
+      try {
+        if (DOCUMENTS && BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
+        else {
+          autofocus(root);
+          if (DOCUMENTS) replay?.();
+        }
+        replayed = true;
+      } finally {
+        Replaying = false;
+        if (DOCUMENTS && Adopted) Hooks.adopted?.(replayed);
       }
-      replayed = true;
-    } finally {
-      Replaying = false;
-      if (DOCUMENTS && Adopted) Hooks.adopted?.(replayed);
-    }
-    return after?.();
+    };
+    if (DOCUMENTS && Routes.length) PendingReplay = runReplay;
+    else runReplay();
+    const out = after?.();
+    if (DOCUMENTS && after) flushReplay();
+    return out;
   };
   const qBefore = data.q.length;
   if (!attempt(false)) {

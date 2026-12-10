@@ -4,7 +4,7 @@ import { adoptVirtualRowPosition, scrollPadding, syncVirtualRow, syncVirtualRows
 import { inactive } from "./document.js";
 import { rt as runtime, probe } from './rt-link.js';
 import { collectionKey, resolveKey, installReveals } from './list-reveal.js';
-import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison, passed, changeDue } from "./rt.js";
+import { sig, effect, scope, ins, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison, passed, changeDue } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
 import { owesVisibleRange, collectEvents, deliverEvents } from "./list-visible.js";
@@ -702,7 +702,7 @@ class Collection {
       this.mounted.sort((a, b) => a.position - b.position);
     }
     this.pending = pending;
-    this.emit();
+    this.emit(); for (const m of this.mounted) ins(m.s);
     if (this.preview || this.incoming || this.hidden != null) this.emitPreview();
   }
   distance(p, [top, end]) {
@@ -747,7 +747,7 @@ class Collection {
       globalThis.exact?.rowWork?.(this.el, "rowConstructed");
       onEnd(() => globalThis.exact?.rowWork?.(this.el, "rowRetired"));
       this.o.row(w, m.item, m.index, m.key);
-    }, this.own);
+    }, this.own, false, !served);
     m.s = served ? adoptRow(w, build) : unadopted(build);
     // The document may have painted before adoption; this is the row's live mount.
     if (served && w.hasAttribute("data-exact-await-view")) {
