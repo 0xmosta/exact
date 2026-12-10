@@ -137,13 +137,19 @@ pub fn sites_need_navigation(
     navigation
 }
 
+/// Whether a route's `navigationSplit` asks for a split: `split`, or the
+/// list column's width.
+fn asks_split(said: &str) -> bool {
+    said == "split" || split_width(said).is_some()
+}
+
 /// Panel templates with a keyed child route that can request an iPad split.
 /// An unopened panel's contents will choose the route at first selection.
 pub(crate) fn split_panel_sites(plan: &Plan) -> Vec<NodesId> {
     let mut sites: Vec<_> = (0..plan.nodes.len() as u32)
         .map(NodesId)
         .filter(|&n| {
-            literal_str(plan, n, PropId::NavigationSplit) == Some("split")
+            literal_str(plan, n, PropId::NavigationSplit).is_some_and(asks_split)
                 && binds(plan, n, PropId::NavigationKey)
         })
         .filter_map(|route| enclosing(plan, route).map(|(parent, _)| parent))
@@ -319,7 +325,7 @@ pub(crate) fn split_middle_sites(plan: &Plan, deps: &Deps) -> SplitMiddleSites {
             continue;
         }
         let Some(site_arm) = node.arm else { continue };
-        let ask = lit(n, NavigationSplit).is_some_and(|s| s == "split" || split_width(s).is_some());
+        let ask = lit(n, NavigationSplit).is_some_and(asks_split);
         let pres = has(n, NavigationPresentation);
         let unpres = !pres
             || lit(n, NavigationPresentation)
@@ -832,8 +838,9 @@ fn to_open(index: &Index, waiting: &[ViewId]) -> Vec<ViewId> {
 }
 
 /// Of the waiting deferred `routes`, those visible under their navigation root:
-/// the shown route, any sheet and its underlying page, any `navigationSplit="split"`
-/// master beneath the shown route, or any route whose root names no matching route.
+/// the shown route, any sheet and its underlying page, any split's master
+/// (`navigationSplit="split"` or a width) beneath the shown route, or any route
+/// whose root names no matching route.
 fn to_open_routes(index: &Index, waiting: &[ViewId]) -> Vec<ViewId> {
     let node = |id| index.node(id);
     let key_of = |id| {
@@ -902,7 +909,7 @@ fn to_open_routes(index: &Index, waiting: &[ViewId]) -> Vec<ViewId> {
         let split = index
             .nodes
             .get(&w)
-            .is_some_and(|n| n.1.str(PropId::NavigationSplit) == Some("split"));
+            .is_some_and(|n| n.1.str(PropId::NavigationSplit).is_some_and(asks_split));
         if r_idx == shown
             || (sheet && r_idx >= beneath && r_idx < shown)
             || (split && r_idx < shown)
