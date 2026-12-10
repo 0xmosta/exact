@@ -53,7 +53,7 @@ function read(strict = false) {
     return { kept: null, afresh: true };
   }
   // A drive starts at zero even when its document was rendered on a wall clock.
-  const driven = agentMode() && !globalThis.__exactRender;
+  const driven = !globalThis.__exactProduction && agentMode() && !globalThis.__exactRender;
   // A row, value or rule the runner's reader refuses makes the whole checkpoint unreadable there (`read_checkpoint`,
   // host/web/src/page.rs), and so here: all of it is read before anything is restored or any rule it carried spent.
   let cp, answers, faultRows, open, readers, effects, paths;
@@ -67,22 +67,24 @@ function read(strict = false) {
     if (cp.logic !== undefined && cp.logic !== null && !str(cp.logic)) bad('logic: expected a string or null');
     if (cp.urls !== undefined && !(Array.isArray(cp.urls) && cp.urls.every(u => Array.isArray(u) && u.every(str)))) bad('urls: invalid list');
     if (cp.pending !== undefined && !(Array.isArray(cp.pending) && cp.pending.every(str))) bad('pending: invalid list');
-    if (cp.faults !== undefined && !str(cp.faults)) bad('faults: expected a string');
+    if (!globalThis.__exactProduction && cp.faults !== undefined && !str(cp.faults)) bad('faults: expected a string');
     if (cp.revalidate !== undefined && !bool(cp.revalidate)) bad('revalidate: expected a boolean');
     if (!Array.isArray(cp.answers) || !cp.answers.every(answerRow)) bad('answers: invalid row');
     answers = cp.answers.map(([name, source, args, value]) => [name, source, value_(args), value_(value)]);
     open = new Set(indexList(cp.open, answers.length));
     readers = new Set(indexList(cp.readers, answers.length));
     effects = new Set(indexList(cp.effects, answers.length));
-    paths = new Map([...indexedStrings(cp.instances, answers.length), ...indexedStrings(cp.memberKeys, answers.length)]);
-    if (cp.faultRows !== undefined && !(Array.isArray(cp.faultRows) && cp.faultRows.every(faultRow)))
-      bad('faultRows: invalid row');
-    // A row a source rule settled (`FaultRow`), which `answers` omits; `fail` is the failure's arguments, code,
-    // message, reason and overrun flag.
-    faultRows = (cp.faultRows ?? []).map(([[name, source, args, value], path, placeholder, again, asleep, slept, fail, reads]) => {
-      const asked = Array.isArray(again) ? value_(again) : null, failed = fail && [value_(fail[0]), ...fail.slice(1)];
-      return [name, source, [value_(args), value_(value), !!again, reads, path ?? undefined, { placeholder, asleep, slept, asked, fail: failed }]];
-    });
+    paths = new Map([...indexedStrings(cp.instances, answers.length), ...(!globalThis.__exactProduction ? indexedStrings(cp.memberKeys, answers.length) : [])]);
+    if (!globalThis.__exactProduction) {
+      if (cp.faultRows !== undefined && !(Array.isArray(cp.faultRows) && cp.faultRows.every(faultRow)))
+        bad('faultRows: invalid row');
+      // A row a source rule settled (`FaultRow`), which `answers` omits; `fail` is the failure's arguments, code,
+      // message, reason and overrun flag.
+      faultRows = (cp.faultRows ?? []).map(([[name, source, args, value], path, placeholder, again, asleep, slept, fail, reads]) => {
+        const asked = Array.isArray(again) ? value_(again) : null, failed = fail && [value_(fail[0]), ...fail.slice(1)];
+        return [name, source, [value_(args), value_(value), !!again, reads, path ?? undefined, { placeholder, asleep, slept, asked, fail: failed }]];
+      });
+    }
   } catch (error) {
     if (strict || error?.launchFault) throw error;
     say(`document: the checkpoint doesn't read (${error.message}); rendering fresh`);
@@ -118,7 +120,7 @@ function read(strict = false) {
   };
   answers.forEach(([name, source, args, value], k) =>
     add(name, source, [args, value, open.has(k), readers.has(k), paths.get(k), undefined, effects.has(k)]));
-  for (const [name, source, row] of driven ? faultRows : []) {
+  if (driven) for (const [name, source, row] of faultRows) {
     if ((kept.get(name)?.source ?? source) === source) add(name, source, row);
   }
   return { kept, alias, revalidate: !!cp.revalidate, time: (clock.now = driven ? 0 : cp.time || 0) };
@@ -126,7 +128,7 @@ function read(strict = false) {
 // A fault row as the runner reads one (`read_fault_row`, host/web/src/page.rs) and holds it (`FaultRow::valid`,
 // runner/src/runner/checkpoint.rs): `again` is a bool or the arguments asked, `fail` null or arguments, code (one of
 // `FailureCode::ALL`, runner/src/failure.rs), message, reason and overrun flag.
-const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'effects', 'instances', 'memberKeys', 'faults', 'faultRows', 'revalidate']),
+const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'effects', 'instances', 'revalidate', ...(!globalThis.__exactProduction ? ['memberKeys', 'faults', 'faultRows'] : [])]),
   CODES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'],
   bool = x => typeof x === 'boolean',
   str = x => typeof x === 'string',

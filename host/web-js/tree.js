@@ -9,7 +9,7 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks, TASK_REGIONS } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
-const LINK_HREFS = true, DOCUMENTS = true, LISTS = true, STATIC_STYLE = true;
+const LINK_HREFS = true, DOCUMENTS = true, LISTS = true, STATIC_STYLE = true, SCROLL_DOCUMENT = true, MENU_ROLES = true;
 const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
@@ -53,7 +53,7 @@ export function h(p, tag, cls, attrs, text, ns) {
         }
       }
     if (tag === 'a') Links?.made(e, attrs);
-    if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
+    if (SCROLL_DOCUMENT && 'data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   if (Paint) {
@@ -157,12 +157,12 @@ function scrubUnmarked(e, cls, attrs) {
       name === 'elementtiming' ||
       (name.startsWith('data-') && !CLEAR_DATA.test(name)) ||
       (name === 'role' && (
-        projectedRole(e) ||
-        e.hasAttribute('data-exact-list-item') ||
+        (MENU_ROLES && projectedRole(e)) ||
+        (LISTS && e.hasAttribute('data-exact-list-item')) ||
         e.hasAttribute('data-exact-dialog') ||
         (tag === 'a' && !e.hasAttribute('href') && attr.value === 'link')
       )) ||
-      ((name === 'aria-posinset' || name === 'aria-setsize') && e.$listRoleOwner) ||
+      (LISTS && (name === 'aria-posinset' || name === 'aria-setsize') && e.$listRoleOwner) ||
       (name === 'aria-labelledby' && e.getAttribute('data-exact-dialog') === 'named') ||
       (name === 'aria-disabled' && e.exactMarkup) ||
       (name === 'id' && e.hasAttribute('data-exact-id')) ||
@@ -235,7 +235,7 @@ function adopt(p, tag, cls, attrs, ns) {
   if (cls !== 0 && e.getAttribute('class') !== 'c' + cls) e.setAttribute('class', 'c' + cls);
   if (attrs) {
     // The served page marks a role the menu projection wrote; this branch's own replaces it.
-    if ('role' in attrs) authorRole(e);
+    if (MENU_ROLES && 'role' in attrs) authorRole(e);
     // A served link's `rel` and `target` are links.js's to write, once its bound props have their first values: after
     // this construction, which is synchronous.
     const link = Links && tag === 'a';
@@ -258,7 +258,7 @@ function adopt(p, tag, cls, attrs, ns) {
       } else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src') && !(k === 'data-exact-said' && Hooks.said?.(e, v))) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
-    if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
+    if (SCROLL_DOCUMENT && 'data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   Paint?.list(e);
@@ -456,7 +456,7 @@ export function Pm(e, rules, baseZi) {
  * or omitted ARIA positions and counts when adoption reuses a served element from
  * another branch, keeping positions owned by virtualized lists. */
 export function Po(e, names) {
-  if (DOCUMENTS && Adopt) for (const name of names) if (e.hasAttribute(name) && !(e.$listRoleOwner && (name === 'aria-posinset' || name === 'aria-setsize'))) e.removeAttribute(name);
+  if (DOCUMENTS && Adopt) for (const name of names) if (e.hasAttribute(name) && !(LISTS && e.$listRoleOwner && (name === 'aria-posinset' || name === 'aria-setsize'))) e.removeAttribute(name);
 }
 // The role an element has natively, read from its live attributes (host/web/src/roles.rs `implicit_role`).
 const nativeRole = e => {
@@ -474,12 +474,12 @@ const nativeRole = e => {
 function writeRole(e, authored) {
   const v = authored != null && authored === nativeRole(e) ? null : authored;
   if (v == null) {
-    if (e.hasAttribute('role') && !projectedRole(e)) e.removeAttribute('role');
+    if (e.hasAttribute('role') && !(MENU_ROLES && projectedRole(e))) e.removeAttribute('role');
   } else {
     if (e.getAttribute('role') !== v) e.setAttribute('role', v);
-    authorRole(e);
+    if (MENU_ROLES) authorRole(e);
   }
-  Hooks.listRoles?.(e);
+  if (LISTS) Hooks.listRoles?.(e);
 }
 /** A dynamic prop, by the DOM name the live host uses (`applyProps`).
  * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
@@ -488,7 +488,7 @@ export function P(e, name, f, fallback) {
   if (DOCUMENTS && Unmarked) (e.$adoptProps ??= new Set()).add(e.namespaceURI === SVG ? name : name.toLowerCase());
   if (TASK_REGIONS && PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
-  if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
+  if (SCROLL_DOCUMENT && name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
     if (fallback === 1 && v === '') v = null;

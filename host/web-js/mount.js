@@ -136,7 +136,7 @@ function range(p, expect) {
 function leave(n) {
   Portals?.rescue(n);
   const shell = LISTS && n.nodeType === 1 && n.hasAttribute('data-exact-list-item') ? n : null;
-  n = shell ? listRow(shell) : n;
+  n = LISTS && shell ? listRow(shell) : n;
   if (n && !exiting(n) && !Hooks.dismissalLeaves?.(n)) Leave ? Leave(n) : sheetLeaves(n) || n.remove();
   // A wrapper left leaving stays with its row (navigation.js `dismissalLeaves`).
   if (LISTS && shell?.parentNode && !exiting(shell)) unwrapListItem(shell);

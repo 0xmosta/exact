@@ -362,15 +362,15 @@ const otherWriter = pageModules ? 'its page module (modules/web/index.js), which
 // A plan with no route rendered at build, per request or cached, nor a not-found one, is only served its shell (serve.rs).
 const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRouteTable(readFileSync(planFile)), documents = planRoutes.some(r => r.notfound || r.render !== 'client');
 const hasLists = !!(otherWriter || plan.includes('import"./list-items.js";') || plan.includes('./list.js')), hasTaskRegions = !!(otherWriter || plan.includes('ownedTasks'));
-const treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!planWriters.writes('a:href') ? ['LINK_HREFS'] : [], ...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : [], ...!plan.includes('"style":') ? ['STATIC_STYLE'] : []];
-if (treeFlags.length) vgen.write('tree.js', writeFalse(vgen.read('tree.js'), 'host/web-js/tree.js', treeFlags));
-const mountFlags = [...!documents ? ['DOCUMENTS'] : [], ...!hasLists ? ['LISTS'] : [], ...!hasTaskRegions ? ['TASK_REGIONS'] : []];
-if (mountFlags.length) vgen.write('mount.js', writeFalse(vgen.read('mount.js'), 'host/web-js/mount.js', mountFlags));
-if (!otherWriter && !existsSync(resolve(gen, 'editor.flag'))) vgen.write('commands.js', writeFalse(vgen.read('commands.js'), 'host/web-js/commands.js', ['MARKUP_EDITOR']));
+const hasScrollCommands = !!(otherWriter || hasLists || /\bscroll(?:IntoView|By)\b/.test(plan)), hasFullscreen = !!(otherWriter || /\brequestFullscreen\b/.test(plan));
+const hasDocumentScroll = !!(otherWriter || plan.includes('./document-scroll.js')), hasMenuRoles = !!(otherWriter || hasLists || !existsSync(resolve(gen, 'input.flag')) || !readFileSync(resolve(gen, 'input.flag'), 'utf8').split('\n').includes('ROVING'));
+const flagFalse = (file, pairs) => { const off = pairs.filter(([, on]) => !on).map(([k]) => k); if (off.length) vgen.write(file, writeFalse(vgen.read(file), `host/web-js/${file}`, off)); };
+flagFalse('rt.js', [['LISTS', hasLists], ['SCROLL_COMMANDS', hasScrollCommands], ['FULLSCREEN_COMMAND', hasFullscreen]]);
+flagFalse('tree.js', [['GPU_PLACEMENT', hasGpuArtifacts], ['LINK_HREFS', planWriters.writes('a:href')], ['DOCUMENTS', documents], ['LISTS', hasLists], ['STATIC_STYLE', plan.includes('"style":')], ['SCROLL_DOCUMENT', hasDocumentScroll], ['MENU_ROLES', hasMenuRoles]]);
+flagFalse('mount.js', [['DOCUMENTS', documents], ['LISTS', hasLists], ['TASK_REGIONS', hasTaskRegions]]);
+flagFalse('commands.js', [['MARKUP_EDITOR', !!(otherWriter || existsSync(resolve(gen, 'editor.flag')))]]);
 const hasAutofocus = !!(otherWriter || planWriters.writes('a:autofocus')), bootAutofocus = documents && hasAutofocus, earlyFocus = documents && (hasAutofocus || /\bonFocus(?:Within)?\b/.test(plan));
-// Gate autofocus and early-focus bookkeeping on plans that need them.
-const focusFlags = [...!hasAutofocus ? ['AUTOFOCUS'] : [], ...!bootAutofocus ? ['BOOT_AUTOFOCUS'] : [], ...!earlyFocus ? ['EARLY_FOCUS'] : []];
-if (focusFlags.length) vgen.write('focus.js', writeFalse(vgen.read('focus.js'), 'host/web-js/focus.js', focusFlags));
+flagFalse('focus.js', [['AUTOFOCUS', hasAutofocus], ['BOOT_AUTOFOCUS', bootAutofocus], ['EARLY_FOCUS', earlyFocus]]);
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
 { const lower = hostSrc(resolve(here, 'lower.js')); vgen.write('lower.js', withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : vgen.read(f) })))); }

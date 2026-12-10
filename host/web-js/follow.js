@@ -63,11 +63,13 @@ export function endFollow(rt, nav, styleOf = (e) => getComputedStyle(e), timers 
     };
   }
   const element = rt.Hosts.scrollIntoView;
-  rt.Hosts.scrollIntoView = (...a) => {
-    const e = a.length !== 7 ? nav.liveById(a[0]) : null;
-    if (e) { authored.push([e, a[3] ?? "auto"]); queue(); }
-    return element(...a);
-  };
+  if (element) {
+    rt.Hosts.scrollIntoView = (...a) => {
+      const e = a.length !== 7 ? nav.liveById(a[0]) : null;
+      if (e) { authored.push([e, a[3] ?? "auto"]); queue(); }
+      return element(...a);
+    };
+  }
   const relative = rt.Hosts.scrollBy;
   if (relative) {
     rt.Hosts.scrollBy = (...a) => {

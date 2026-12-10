@@ -1247,42 +1247,47 @@ export function namedActions(table) {
   let i = 0;
   return (fn, types, skip, labels) => act(fn, types, skip, labels, names[i++]);
 }
+const LISTS = true, SCROLL_COMMANDS = true, FULLSCREEN_COMMAND = true;
 /** The host commands, by name; a loaded piece adds its own (list.js `scrollIntoView`). */
 export const Hosts = {
-  // media.js's where a plan has media; bare `requestFullscreen()` asks for document full screen (LLP 1069.010).
-  requestFullscreen: id => {
-    if (id !== undefined) return Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`);
-    const root = globalThis.document?.documentElement;
-    if (!root?.requestFullscreen) return say('requestFullscreen refused: fullscreen API is unavailable');
-    if (document.fullscreenElement === root) return;
-    try { root.requestFullscreen()?.catch?.(e => say(`requestFullscreen refused: ${e?.name ?? e}`)); }
-    catch (e) { say(`requestFullscreen refused: ${e?.name ?? e}`); }
-  },
-  scrollIntoView: (id, block, inline, behavior, ...row) => {
-    if (row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
-    const e = liveById(id);
-    if (e) {
-      if (Reporting.trackingScroll) {
-        for (let p = e; p; p = p.parentElement) markOwnScroll(p);
-        markOwnScroll(globalThis.document?.scrollingElement);
+  ...(FULLSCREEN_COMMAND && {
+    // media.js's where a plan has media; bare `requestFullscreen()` asks for document full screen (LLP 1069.010).
+    requestFullscreen: id => {
+      if (id !== undefined) return Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`);
+      const root = globalThis.document?.documentElement;
+      if (!root?.requestFullscreen) return say('requestFullscreen refused: fullscreen API is unavailable');
+      if (document.fullscreenElement === root) return;
+      try { root.requestFullscreen()?.catch?.(e => say(`requestFullscreen refused: ${e?.name ?? e}`)); }
+      catch (e) { say(`requestFullscreen refused: ${e?.name ?? e}`); }
+    },
+  }),
+  ...(SCROLL_COMMANDS && {
+    scrollIntoView: (id, block, inline, behavior, ...row) => {
+      if (LISTS && row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
+      const e = liveById(id);
+      if (e) {
+        if (Reporting.trackingScroll) {
+          for (let p = e; p; p = p.parentElement) markOwnScroll(p);
+          markOwnScroll(globalThis.document?.scrollingElement);
+        }
+        e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
       }
-      e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
-    }
-    else say(`scrollIntoView "${id}" refused: no live node with that id`);
-  },
-  // LLP 1101.004 R3, LLP 1010: document viewport (x, y) or named scroll container (id, x, y).
-  scrollBy: (id, x, y) => {
-    if (y === undefined) {
-      if (Reporting.trackingScroll) markOwnScroll(globalThis.document?.scrollingElement ?? globalThis);
-      return globalThis.scrollBy?.(id, x);
-    }
-    const e = liveById(id);
-    if (e) {
-      markOwnScroll(e);
-      e.scrollBy(x, y);
-    }
-    else say(`scrollBy "${id}" refused: no live node with that id`);
-  },
+      else say(`scrollIntoView "${id}" refused: no live node with that id`);
+    },
+    // LLP 1101.004 R3, LLP 1010: document viewport (x, y) or named scroll container (id, x, y).
+    scrollBy: (id, x, y) => {
+      if (y === undefined) {
+        if (Reporting.trackingScroll) markOwnScroll(globalThis.document?.scrollingElement ?? globalThis);
+        return globalThis.scrollBy?.(id, x);
+      }
+      const e = liveById(id);
+      if (e) {
+        markOwnScroll(e);
+        e.scrollBy(x, y);
+      }
+      else say(`scrollBy "${id}" refused: no live node with that id`);
+    },
+  }),
 };
 // commands.js's, each by name as the compiled plan imported it for an action that names it (emit.rs, LLP 1047.002 D1):
 // a factory over the journal and whether the agent drives the page; one no action names is never linked

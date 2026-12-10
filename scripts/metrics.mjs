@@ -278,12 +278,20 @@ if (process.argv.includes('--stress-url')) {
 // `refusal` it shares with `pressBack`): RealWorld's two rose by 43 and 33 B and Caltrain's by 72 and 58 B. The
 // starter's measured 46 and 36 B smaller, and hello's and the video player's did not change; they do not move.
 // Measured on `origin/main` (10619843c9) against this change. Main was over all ten then, which these do not take in.
+// Web-bytes audit and D5.1 tripwire reset on dba67140b8: gated `LISTS`/`SCROLL_COMMANDS`/`FULLSCREEN_COMMAND` (rt.js,
+// dropping `served-keys.js` and `navigation.js` from hello), `SCROLL_DOCUMENT`/`MENU_ROLES` and list adoption checks
+// (tree.js, mount.js), and dev-only source-fault injection and fault-row checkpoint decoding on `!__exactProduction`
+// (resources.js, page-checkpoint.js). These cuts save 548–987 B across all five entries, lowering hello (-611 B),
+// starter (-104 B), video-player (-137 B) and caltrain (-387 B) below prior ceilings and absorbing the remaining
+// irreducible feature deltas since bf2bf720b6 (nested-commit settling, page-scroll ResizeObserver deferral, reload
+// launch entry-to-visit map, `:target` fragment sync, `data-exact-visit` scroll restore, dynamic native roles,
+// `sameViewportFacts`, app-scoped release secrets, SVG 2 symbol `viewBox`, and batched `syncUndisplayed`).
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10915, eager: 10915 },
-  starter: { target: 45 * 1024, entry: 73729, eager: 88114 },
-  realworld: { target: 45 * 1024, entry: 95519, eager: 118797 },
-  'video-player': { target: 17 * 1024, entry: 39168, eager: 47154 },
-  caltrain: { target: 25 * 1024, entry: 92571, eager: 134408 },
+  hello: { target: 14 * 1024, entry: 10304, eager: 10304 },
+  starter: { target: 45 * 1024, entry: 74272, eager: 88808 },
+  realworld: { target: 45 * 1024, entry: 96861, eager: 119227 },
+  'video-player': { target: 17 * 1024, entry: 39031, eager: 47032 },
+  caltrain: { target: 25 * 1024, entry: 93259, eager: 135442 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
