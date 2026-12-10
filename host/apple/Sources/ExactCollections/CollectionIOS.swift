@@ -284,7 +284,11 @@ extension CollectionHost {
         if entries[node.id]?.snapshot.horizontal ?? false {
             let right = node.layoutBounds.width - content.maxX
             let width = max(node.scrollFloorWidth(scroll), PixelGrid.length(max(CGFloat(extent) + content.minX + right, node.content.width), from: origin, vertical: false, scale: presenter?.gridScale ?? 1))
-            if scroll.contentSize.width != width { scroll.contentSize.width = width }
+            // Down an axis it does not scroll, rows that fit end with the port the insets leave (`scrollContentHeight`);
+            // a scroll to the top holds the size back as it holds a vertical list's.
+            let held = node.heldSize ?? scroll.contentSize
+            let size = CGSize(width: width, height: scroll.allowsVerticalScroll ? held.height : node.scrollContentHeight(for: scroll))
+            if !node.holdsSize(scroll, for: size), scroll.contentSize != size { scroll.contentSize = size }
         } else {
             let bottom = node.layoutBounds.height - content.maxY
             let height = max(node.scrollFloor(scroll), PixelGrid.length(max(CGFloat(extent) + content.minY + bottom, node.content.height), from: origin, vertical: true, scale: presenter?.gridScale ?? 1))

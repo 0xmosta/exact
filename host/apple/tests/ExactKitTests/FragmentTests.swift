@@ -480,7 +480,17 @@ final class FragmentTests: XCTestCase {
         p.scrollToFragment([7, "east", 1])
         let east = try XCTUnwrap(p.views[4]).convert(try XCTUnwrap(p.views[4]).bounds, to: scroll)
         XCTAssertTrue(scroll.bounds.contains(east), "the fragment reveals a target past the hidden axis: \(east) in \(scroll.bounds)")
-        XCTAssertFalse(scroll.admitsPan(velocity: CGPoint(x: -2, y: -1), translation: .zero, start: scroll.bounds.origin))
+        let velocity = CGPoint(x: -2, y: -1)
+        XCTAssertFalse(scroll.admitsPan(velocity: velocity, translation: .zero, start: scroll.bounds.origin))
+        // A lift leaves UIKit's rest as UIKit proposed it, sideways too: `bounds` keeps the hidden axis through the
+        // coast. In a debug build the route hears it, to check the page's range.
+        #if DEBUG
+        XCTAssertTrue(scroll.delegate?.responds(to: #selector(UIScrollViewDelegate.scrollViewWillEndDragging(_:withVelocity:targetContentOffset:))) == true)
+        #endif
+        let proposed = CGPoint(x: scroll.contentOffset.x - 300, y: scroll.contentOffset.y - 200)
+        var rest = proposed
+        scroll.delegate?.scrollViewWillEndDragging?(scroll, withVelocity: velocity, targetContentOffset: &rest)
+        XCTAssertEqual(rest, proposed)
 
         // The route's content root clears the chrome over the page's top, which the kernel says (`ownerCleared`, LLP 1123
         // D3) and the page aligns its targets below

@@ -665,7 +665,7 @@ extension NodeView {
     }
     var anchoredScrollTop: CGFloat? { get { extras?.anchoredScrollTop } set { if newValue != nil || extras != nil { more.anchoredScrollTop = newValue } } }
     var retainedScrollTop: CGFloat? { get { extras?.retainedScrollTop } set { if newValue != nil || extras != nil { more.retainedScrollTop = newValue } } }
-    var heldSize: CGSize? { get { extras?.heldSize } set { if newValue != nil || extras != nil { more.heldSize = newValue } } }
+    package var heldSize: CGSize? { get { extras?.heldSize } set { if newValue != nil || extras != nil { more.heldSize = newValue } } }
     var toTopBegan: CFTimeInterval? { get { extras?.toTopBegan } set { if newValue != nil || extras != nil { more.toTopBegan = newValue } } }
     var materialKind: String? { get { extras?.materialKind } set { if newValue != nil || extras != nil { more.materialKind = newValue } } }
     var glassGroupView: GlassGroupView? { get { extras?.glassGroupView } set { if newValue != nil || extras != nil { more.glassGroupView = newValue } } }
@@ -867,7 +867,7 @@ extension NodeView {
         let o = scrollOutset, p = scrollPortInsets(sv)
         return max(0, sv.bounds.width - max(o.left, p.left) - max(o.right, p.right))
     }
-    /// Horizontal `contentSize.width` for `sv`, shared by `fitScroll()`, `refitCrossAxisWidth` and vertical
+    /// Horizontal `contentSize.width` for `sv`, shared by `fitScroll()`, `ScrollView.refitContentSize` and vertical
     /// `CollectionHost.fit`. Content that fits an axis a person does not scroll ends with the port the insets leave.
     package func scrollContentWidth(for sv: UIScrollView) -> CGFloat {
         let fit = contentFit(sv, vertical: false)
@@ -885,15 +885,16 @@ extension NodeView {
     }
     /// Along one axis of `sv`: the content's length on the pixel grid from this box's place (`raw`), the box's length
     /// (`box`), how far content the layout flowed from the end lies before the start (`shift`, as `contentShift`), and
-    /// whether the content fits the box, where the kernel gives the axis no range (`scroll_max`, `kernel/src/scroll_extent.rs`).
+    /// whether the content fits the box as layout placed it, where the kernel gives the axis no range (`scroll_max`,
+    /// `kernel/src/scroll_extent.rs`).
     package func contentFit(_ sv: UIScrollView, vertical: Bool) -> (raw: CGFloat, box: CGFloat, shift: CGFloat, fits: Bool) {
         let s = presenter?.gridScale ?? 1, o = contentGridOrigin, outset = scrollOutset
         let box = vertical ? max(0, sv.bounds.height - outset.top - outset.bottom) : max(0, sv.bounds.width - outset.left - outset.right)
         let origin = vertical ? contentOrigin.y : contentOrigin.x
         let shift = origin < 0 ? max(0, -PixelGrid.length(origin, from: o, vertical: vertical, scale: s)) : 0
-        let size = zoomExtent ?? content
+        let size = zoomExtent ?? content, laid = grid?.layout.size ?? laidOutBox.size
         let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s)
-        return (raw, box, shift, raw <= box + 0.5 && shift == 0)
+        return (raw, box, shift, (vertical ? size.height - laid.height : size.width - laid.width) <= 0.5 && shift == 0)
     }
 }
 extension UIColor {
@@ -1058,12 +1059,15 @@ extension UIScrollView {
     /// range of an axis its style hides, which only a script scrolls (`NodeView.fitScroll`).
     package var allowsHorizontalScroll: Bool { (self as? ScrollView)?.scrollsX ?? true }
     package var allowsVerticalScroll: Bool { (self as? ScrollView)?.scrollsY ?? true }
-    /// The port UIKit's insets leave. Content that fits an axis a person does not scroll ends with it on that axis, so
-    /// the insets, which clear a band or the author's room at rest, give UIKit no range there: UIKit then proposes no
-    /// move along the axis as a fling ends, and its deceleration stays its own (LLP 1123 D14).
+    /// The port UIKit's insets leave, never longer than the scroll view. Content that fits an axis a person does not
+    /// scroll ends with it on that axis, so the insets, which clear a band or the author's room at rest, give UIKit no
+    /// range there: UIKit then proposes no move along the axis as a fling ends, and its deceleration stays its own
+    /// (LLP 1123 D14). Negative insets leave a longer port, but content past the scroll view would turn on any
+    /// adjustment UIKit makes only while the content is longer than it (`.scrollableAxes`, and `.automatic` but down a
+    /// controller's content scroller), which moves the port again.
     package var portBetweenInsets: CGSize {
         let i = adjustedContentInset
-        return CGSize(width: max(0, bounds.width - i.left - i.right), height: max(0, bounds.height - i.top - i.bottom))
+        return CGSize(width: max(0, bounds.width - max(0, i.left + i.right)), height: max(0, bounds.height - max(0, i.top + i.bottom)))
     }
 
     /// Whether the scroll view is moving itself: the reader's drag, deceleration, or zoom, or a scroll/zoom it

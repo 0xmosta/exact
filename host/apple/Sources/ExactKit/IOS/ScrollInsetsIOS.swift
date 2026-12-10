@@ -148,8 +148,8 @@ package struct ScrollInsetsIOS: Equatable {
             if !near(scroll.horizontalScrollIndicatorInsets, next.horizontalIndicator, half) {
                 scroll.horizontalScrollIndicatorInsets = next.horizontalIndicator
             }
-            // Refit horizontal content width against the newly written side insets before clamping the kept offset.
-            if let view = scroll as? ScrollView, let node = collectionNode { view.refitCrossAxisWidth(for: node) }
+            // Refit the content against the newly written insets before clamping the kept offset.
+            if let view = scroll as? ScrollView, let node = collectionNode { view.refitContentSize(for: node) }
             // The kept position lands clamped to the range the insets give, as CSS keeps a scroll position in its range,
             // on each axis a scroll under way does not hold; a refresh or a scroll to the top holds the vertical one
             // until the insets move
@@ -214,7 +214,7 @@ package struct ScrollInsetsIOS: Equatable {
             own.writtenWhole = false
             if let view = scroll as? ScrollView {
                 view.setCrossAxis(false, left: 0, right: 0, batched: false)
-                if let node = collectionNode { view.refitCrossAxisWidth(for: node) }
+                if let node = collectionNode { view.refitContentSize(for: node) }
             } else { (scroll as? BandConsumer)?.allow(left: 0, right: 0) }
             let now = scroll.adjustedContentInset
             let desiredX = reversedX ? max(-now.left, scroll.contentSize.width + now.right - scroll.bounds.width) + left : left - now.left
@@ -663,7 +663,7 @@ extension NodeView {
     @discardableResult
     private func writeTermsInsets(_ sv: UIScrollView, sizeBefore: CGSize, oldReach: UIEdgeInsets, consumedBefore: [CGFloat]?) -> Bool {
         if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
-        if let view = sv as? ScrollView, presenter?.collections.owns(id) == true { view.refitCrossAxisWidth(for: self) }
+        if let view = sv as? ScrollView, presenter?.collections.owns(id) == true { view.refitContentSize(for: self) }
         func notifyGroupedIfNeeded() {
             guard groupedOwner else { return }
             let changed = abs(sv.bounds.width - sizeBefore.width) > 0.5

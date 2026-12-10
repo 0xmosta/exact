@@ -532,7 +532,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
 
     private func insetsSettled() {
         guard !NodeView.probingScroll else { return }
-        if let node = scrollingNode, !node.scrollFrameDeferred { refitCrossAxisWidth(for: node) }
+        if let node = scrollingNode, !node.scrollFrameDeferred { refitContentSize(for: node) }
         settlePort()
         // Queue a `scroll` event when port insets change without moving the offset (`clientHeight`)
         parentNode?.queueScrollEvent()
