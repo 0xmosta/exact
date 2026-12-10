@@ -690,7 +690,12 @@ fn form(op: &str) -> Option<&'static [(&'static str, Field)]> {
         "state" => &[("id", Field::Count), ("under", Field::Text)],
         "logs" => &[("since", Field::Count), ("all", Field::Flag)],
         "layout" => &[("id", Field::Count), ("plan", Field::Flag)],
-        "perf" => &[("target", Field::Count)],
+        "perf" => &[
+            ("target", Field::Count),
+            ("frames", Field::Flag),
+            ("health", Field::Flag),
+            ("report", Field::Flag),
+        ],
         "screenshot" | "tags" | "grants" => &[],
         _ => return None,
     })
@@ -735,9 +740,6 @@ fn answer<D: DataSource>(
     }
     if op == "clock" {
         return refuse("live-clock", "an attached app keeps its own wall clock: it is never taken, seeked, settled or landed");
-    }
-    if op == "perf" && o.contains_key("frames") {
-        return refuse("unsupported", "perf frames reads a presented-frame history no Linux display keeps for an attached session yet");
     }
     if op == "state" && o.contains_key("reveal") {
         return refuse("masked", "an attached session reads state masked");

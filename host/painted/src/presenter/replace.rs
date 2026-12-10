@@ -127,6 +127,7 @@ impl<D: DataSource> Presenter<D> {
             colors: _,
             access: _,
             // The window's, the device's and the session's.
+            display_frames: _,
             pending_launch: _,
             make_text: _,
             start_executor: _,

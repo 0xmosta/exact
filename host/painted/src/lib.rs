@@ -68,7 +68,8 @@ pub mod fetch;
 pub mod fields;
 mod file;
 mod forma;
-#[cfg(any(target_os = "android", test))]
+// Android's reader and the desktop display loops record frames; each leaves the other's readers unused
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod frame_health;
 pub mod frames;
 pub mod gamepad;

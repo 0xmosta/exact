@@ -195,9 +195,12 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         Some("tree") => tree(p, line),
         Some("check") => p.agent_check(&q),
         Some("keyboard") => p.agent_keyboard(&q),
-        // The agent's clock presents no frame (LLP 1079 D4); the display
-        // loop's are sampled there (frames.rs). `perf <target>` is the runner's.
-        Some("perf") if field_bool(line, "frames") => r#"{"virtual":true}"#.to_string(),
+        // A display loop's frames where its host records them (LLP 1079.000
+        // §6.4); the agent's clock presents none (LLP 1079 D4). `perf
+        // <target>` is the runner's.
+        Some("perf") if field_bool(line, "frames") => p
+            .display_frames_answer(&q)
+            .unwrap_or_else(|| r#"{"virtual":true}"#.to_string()),
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls,
         // timed, and what their code counted; a hatched site's row in
         // `perf <target>` names its hatch's calls and time.

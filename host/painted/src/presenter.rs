@@ -52,6 +52,7 @@ mod delivery;
 pub mod desktop_access;
 mod device;
 mod display_frame;
+mod display_frames;
 pub mod drag_out;
 #[cfg(test)]
 mod drag_out_mouse_tests;
@@ -114,6 +115,7 @@ mod windows_field;
 pub use display_frame::PanelImage;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use display_frame::SubmittedFrame;
+pub use display_frames::{next_vblank, DisplayKind};
 #[path = "content_region/presenter.rs"]
 mod content_region;
 #[cfg(test)]
@@ -250,6 +252,8 @@ pub struct Presenter<D: DataSource> {
     timer_observations: Option<(bool, bool, bool)>,
     idle_timer_retry: bool,
     pub(crate) surfaces: crate::surfaces::Surfaces,
+    /// The display loop's frames, where a host records them (`display_frames.rs`).
+    display_frames: Option<crate::frame_health::display::Display>,
     module: Option<crate::delivery::Module>,
     painted: bool,
     /// Nothing shows the session, so its data module activates with no
@@ -815,6 +819,7 @@ impl<D: DataSource> Presenter<D> {
             bars: Default::default(),
             access: Default::default(),
             surfaces: Default::default(),
+            display_frames: None,
             module: None,
             painted: false,
             unshown: false,
