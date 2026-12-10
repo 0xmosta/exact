@@ -84,6 +84,45 @@ final class ScrollInsetsTransitionIOSTests: XCTestCase {
         assertUIKitOwnsIndicators(scroll)
     }
 
+    func testACustomTopBarKeepsItsIndicatorWhileTheOwnerResizesToTheCoverScreen() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the writer needs the window's side band") }
+        let window = SideStripWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let cover = window.bounds.size
+        // On a fold, UIKit can move the window to the cover screen before resizing its owner.
+        let owner = FoldOwner(frame: CGRect(origin: .zero, size: CGSize(width: cover.width + 485, height: cover.height)))
+        controller.view.addSubview(owner)
+        let scroll = ScrollView(frame: owner.bounds)
+        scroll.contentSize = CGSize(width: scroll.bounds.width, height: scroll.bounds.height * 4)
+        owner.addSubview(scroll)
+        window.layoutIfNeeded()
+
+        var rows = ScrollInsetsIOS.Rows()
+        rows.adjustment = .never
+        var terms = ScrollInsetsIOS.Terms(reserved: [140, nil, nil, nil], bandExtra: [58, nil, nil, nil])
+        ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows)
+        XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets, "Exact clears its bar above the scroller")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.top, 140)
+        XCTAssertEqual(scroll.contentInset.right, 172, "the content still uses the owner's band")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.right, 0)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets.right, 0)
+
+        terms.reserved[1] = 196
+        ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows)
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.right, 196, "an authored reservation still clears its side")
+
+        owner.frame.size.width = cover.width
+        scroll.frame = owner.bounds
+        terms.reserved[1] = nil
+        ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows)
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.right, 172, "a settled owner's additional inset still applies")
+    }
+
     private func assertUIKitOwnsIndicators(_ scroll: UIScrollView, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(scroll.automaticallyAdjustsScrollIndicatorInsets, file: file, line: line)
         XCTAssertEqual(scroll.verticalScrollIndicatorInsets, .zero, file: file, line: line)
@@ -107,6 +146,10 @@ private final class SideStripWindow: UIWindow {
         insets.right = 84
         return insets
     }
+}
+
+private final class FoldOwner: UIView {
+    override var safeAreaInsets: UIEdgeInsets { UIEdgeInsets(top: 82, left: 0, bottom: 34, right: 172) }
 }
 
 /// A scroll view that writes its insets as it enters a window, as a node's scroller does (`NodeView.writeKeptTerms`).

@@ -138,8 +138,10 @@ package struct ScrollInsetsIOS: Equatable {
             }
             let writesIndicators = needsIndicatorInsets(terms: terms, rows: rows, mask: mask, half: half)
             let device = writesIndicators ? band(of: scroll, in: window) : [0, 0, 0, 0]
+            let indicatorBand = writesIndicators ? visibleIndicatorBand(given, device: device, owner: owner, window: window, half: half) : nil
             let next = insets(terms: terms, rows: rows, held: held, band: given, platform: platform, consumed: consumed,
                               device: device, title: writesIndicators ? title?() : nil, mask: mask, writesIndicators: writesIndicators,
+                              indicatorBand: indicatorBand,
                               signed: (0..<4).map { given[$0] < raw[$0] - half })
             let insetChanged = !near(inset, next.content, half)
             if insetChanged { scroll.contentInset = next.content }
@@ -210,6 +212,18 @@ package struct ScrollInsetsIOS: Equatable {
             terms.container[e] && ((terms.bandExtra[e] ?? 0) > half || (terms.reserved[e] ?? 0) > half
                                   || (terms.carried[e] ?? 0) > half)
         }
+    }
+
+    private static func visibleIndicatorBand(_ band: [CGFloat], device: [CGFloat], owner: UIView,
+                                             window: UIWindow, half: CGFloat) -> [CGFloat]? {
+        let frame = owner.convert(owner.bounds, to: window)
+        // On a Duo fold UIKit can report the old owner's 172-point side band before resizing the owner to the cover
+        // screen. Use the current display's band for that overhanging side until the owner fits the window.
+        guard frame.width > window.bounds.width + half else { return nil }
+        var visible = band
+        if frame.maxX > window.bounds.maxX + half { visible[1] = min(band[1], device[1]) }
+        if frame.minX < window.bounds.minX - half { visible[3] = min(band[3], device[3]) }
+        return visible
     }
 
     /// Gives a scroll view the writer holds back as its first write found it, once the kernel withdraws its terms (LLP
@@ -293,16 +307,17 @@ package struct ScrollInsetsIOS: Equatable {
     package static func insets(terms: Terms, rows: Rows, held: [CGFloat] = [0, 0, 0, 0], band: [CGFloat],
                                platform: [CGFloat], consumed: [CGFloat] = [0, 0, 0, 0], device: [CGFloat] = [0, 0, 0, 0],
                                title: CGFloat? = nil, mask: [CGFloat] = [0, 0, 0, 0], writesIndicators: Bool = true,
+                               indicatorBand: [CGFloat]? = nil,
                                signed: [Bool] = [false, false, false, false]) -> ScrollInsetsIOS {
-        var content = [CGFloat](repeating: 0, count: 4), occupied = content
+        var content = [CGFloat](repeating: 0, count: 4)
         let containers = terms.container(band: band)
         for e in 0..<4 {
             let reaches = terms.bandReaches[e]
-            occupied[e] = max(containers[e], terms.keyboard[e], 0)
+            let occupied = max(containers[e], terms.keyboard[e], 0)
             // What the layout clears of an observed region is not the writer's, and UIKit's adjustment over it is
             // cancelled, unclamped; an inset cannot undo what it clears of an ignored one, which it is to clear none of,
             // nor what it clears past a shallower reservation, which it is to clear no more than
-            let past = occupied[e] - (terms.container[e] ? min(occupied[e], consumed[e]) : 0) - platform[e]
+            let past = occupied - (terms.container[e] ? min(occupied, consumed[e]) : 0) - platform[e]
             let clamped = terms.container[e] && terms.reserved[e] == nil && terms.carried[e] == nil && reaches && consumed[e] == 0 && !signed[e]
             content[e] = rows.authored[e] + held[e] + (clamped ? max(0, past) : past)
         }
@@ -312,12 +327,13 @@ package struct ScrollInsetsIOS: Equatable {
         // D14's indicators, written whole with UIKit's adjustment off. A large title's part of the top edge is its inline
         // bar's depth where Exact reserves nothing there or stacks additively onto the live band (`bandExtra`), every
         // other obstruction keeping its whole depth
-        var covered = occupied
+        let indicatorContainers = indicatorBand.map { terms.container(band: $0) } ?? containers
+        var covered = (0..<4).map { max(indicatorContainers[$0], terms.keyboard[$0], 0) }
         if let title {
             if let extra = terms.bandExtra[0], terms.container[0] {
-                covered[0] = max(min(band[0], title) + extra, terms.keyboard[0], 0)
+                covered[0] = max(min((indicatorBand ?? band)[0], title) + extra, terms.keyboard[0], 0)
             } else if terms.reserved[0] == nil {
-                covered[0] = max(min(containers[0], title), terms.keyboard[0], 0)
+                covered[0] = max(min(indicatorContainers[0], title), terms.keyboard[0], 0)
             }
         }
         let indicator = { (authored: [CGFloat]) in
