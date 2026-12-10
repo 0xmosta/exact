@@ -118,7 +118,12 @@ extension NavigationHost {
         }
         split.columnsWillChange = { [weak self, weak presenter = livePresenter] in
             guard let self, let presenter else { return }
-            focusAcrossColumns = presenter.focusedNode
+            var focused = presenter.focusedNode
+            #if os(iOS)
+            // Leave the search field's editing to its controller because restoring focus here can reopen a dismissed search
+            if focused?.headerSearch != nil { focused = nil }
+            #endif
+            focusAcrossColumns = focused
         }
         split.columnsDidChange = { [weak self, weak presenter = livePresenter] in
             guard let self, let presenter, let node = focusAcrossColumns else { return }
