@@ -974,8 +974,9 @@ impl Transport {
         out.midi.clock_to(&play.clock_out, first, t, log);
         self.play = Some(play);
         // From `t`, or from where a fill a full queue stopped before it:
-        // what it never issued is issued now, as the edit has it.
-        if self.issued_to > t {
+        // what it never issued is issued now, as the edit has it. An edit at
+        // the parked beat itself retracts there, so clear its skip too.
+        if self.issued_to >= t {
             self.issued_to = t;
             self.skip = 0;
         }

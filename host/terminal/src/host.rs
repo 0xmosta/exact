@@ -220,6 +220,7 @@ pub struct Host<D: DataSource> {
     pub(crate) colors: Option<crate::color::ColorDepth>,
     pub(crate) focus: Option<ViewId>,
     pub(crate) caret: usize,
+    pub(crate) drafts: HashMap<ViewId, (NodeKey, String, String)>,
     pub(crate) scroll: HashMap<ViewId, f32>,
     pub(crate) collections: crate::collection::Collections,
     /// The cell a mouse press is at while it is sent, from the painting's
@@ -345,6 +346,7 @@ impl<D: DataSource> Host<D> {
             colors: None,
             focus: None,
             caret: 0,
+            drafts: HashMap::new(),
             scroll: HashMap::new(),
             collections: crate::collection::Collections::default(),
             press_point: None,
@@ -583,6 +585,7 @@ impl<D: DataSource> Host<D> {
                 self.caret = self.value(f).graphemes(true).count();
             }
         }
+        self.prune_drafts();
         self.clamp_caret();
         // A control keeps its birth while it exists, so one a dialog covered
         // is armed again when the dialog closes without a commit.
@@ -698,6 +701,7 @@ impl<D: DataSource> Host<D> {
             focus: self.focus,
             scroll: &self.scroll,
             caret: self.caret,
+            drafts: &self.drafts,
             dark: self.dark,
             colors: self.colors(),
             layers: self.layers.iter().map(|(id, ..)| *id).collect(),
@@ -998,25 +1002,6 @@ impl<D: DataSource> Host<D> {
             at = node.parent;
         }
         in_modal
-    }
-
-    pub(crate) fn is_field(&self, id: ViewId) -> bool {
-        self.kernel()
-            .node(id)
-            .is_some_and(|n| n.node_type == NodeType::TextInput)
-    }
-
-    pub(crate) fn is_textarea(&self, id: ViewId) -> bool {
-        self.kernel()
-            .node(id)
-            .is_some_and(|n| n.props.str(PropId::SemanticTag) == Some("textarea"))
-    }
-
-    pub(crate) fn value(&self, id: ViewId) -> String {
-        self.kernel()
-            .node(id)
-            .map(|n| exact_kernel::control::bound_field_value(n.props).into_owned())
-            .unwrap_or_default()
     }
 
     /// A dialog or popover: painted only while open, above everything.

@@ -370,7 +370,10 @@ export function observe(views, inactive = () => false) {
     if (lines.length > 1) item.lines = lines.map((r) => ({ x: r2(r.left), y: r2(r.top), w: r2(r.width), h: r2(r.height) }));
     if (padded) item.padded = padded;
     if (outside) {
-      if (offscreen) Object.assign(item, { control: el.localName, sized: 'platform', cover: { kind: 'offscreen', name: b.bottom <= 0 ? 'the top of the screen' : 'the bottom of the screen' } });
+      if (offscreen) {
+        controlFacts(el, item);
+        item.cover = { kind: 'offscreen', name: b.bottom <= 0 ? 'the top of the screen' : 'the bottom of the screen' };
+      }
       items.push(item);
       continue;
     }
@@ -630,11 +633,16 @@ export function observe(views, inactive = () => false) {
       }
       if (!measured.has(el)) measured.set(el, targetReach(el, b, edges, curved, owner, visibleH));
       // A scrollport can cut an otherwise reachable row. Only extend a single hit rectangle
-      // at the port edge, up to the drawn box. Slop and overflowing children need a measured hit.
+      // at the port edge, up to the drawn box and its hit slop. Overflowing children need a measured hit.
       const hits = measured.get(el);
       if (hits.length !== 1) continue;
-      const seen = hits[0], box = el.getBoundingClientRect();
+      const seen = hits[0], box = el.getBoundingClientRect(), elCs = getComputedStyle(el);
       let dx = 0, dy = 0, reveal = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      for (const [slop, pe] of slopBoxes(el, box, elCs, transformed.has(el))) {
+        if (pe === 'none') continue;
+        if (elCs.overflowX === 'visible') { reveal.left = Math.min(reveal.left, slop.left); reveal.right = Math.max(reveal.right, slop.right); }
+        if (elCs.overflowY === 'visible') { reveal.top = Math.min(reveal.top, slop.top); reveal.bottom = Math.max(reveal.bottom, slop.bottom); }
+      }
       for (let e = el; e; e = e.parentElement) {
         const cs = getComputedStyle(e);
         const port = e === page ? { left: 0, top: 0, right: W, bottom: H, sx: 1, sy: 1 } : ports.get(e);

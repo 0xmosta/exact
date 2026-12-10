@@ -11,8 +11,12 @@ fn bound_field_value_follows_the_field_type() {
         ("input", Some("text"), raw, stripped),
         ("input", Some("search"), raw, stripped),
         ("input", Some("tel"), raw, stripped),
-        ("input", Some("url"), raw, stripped),
-        ("input", Some("email"), raw, stripped),
+        ("input", Some("url"), raw, "abcd"),
+        ("input", Some("email"), raw, "abcd"),
+        ("input", Some("url"), "\t\u{c} a b \u{c}\t", "a b"),
+        ("input", Some("email"), "\t\u{c} a b \u{c}\t", "a b"),
+        ("input", Some("url"), "a b", "a b"),
+        ("input", Some("email"), "a b", "a b"),
         ("input", Some("password"), raw, stripped),
         ("input", Some("number"), raw, raw),
         ("input", None, stripped, stripped),
@@ -37,6 +41,20 @@ fn bound_field_value_follows_the_field_type() {
         bound_field_value(&PropList::default()),
         std::borrow::Cow::Borrowed("")
     ));
+}
+
+#[test]
+fn html_floating_point_number_validation_matches_spec() {
+    for good in [
+        "0", "-0", "42", "-3.14", ".5", "-.5", "1e5", "1E+5", "1.5e-2",
+    ] {
+        assert!(is_valid_floating_point_number(good), "{good:?}");
+    }
+    for bad in [
+        "", "+1", "1.", ".", "-", " 1", "1 ", "1e", "1e+", "abc", "NaN", "Infinity", "1e500",
+    ] {
+        assert!(!is_valid_floating_point_number(bad), "{bad:?}");
+    }
 }
 
 #[test]

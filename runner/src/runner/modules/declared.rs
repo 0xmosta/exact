@@ -387,11 +387,11 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Why a call of `row` with `args` is refused before its permission:
-    /// a target the name does not exist on (under the agent), a declared
+    /// a target the name does not exist on (LLP 1133.004 D5), a declared
     /// check, or an `update` with nothing in the state it changes.
     fn effect_refusal(&self, row: &ModulesRow, args: &Json) -> Option<Json> {
         let real = self.route(row) != super::Route::Substitute;
-        if !real && self.unsupported_here(row) {
+        if self.unsupported_here(row) {
             return Some(json!({ "error": "NotSupportedError" }));
         }
         let now = self.time.epoch_at_zero + self.now_ms;
@@ -1236,5 +1236,91 @@ fn whole(value: &mut Json) {
         Json::Object(map) => map.values_mut().for_each(whole),
         Json::Array(items) => items.iter_mut().for_each(whole),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DataError;
+    use exact_kernel::{Kernel, NodeType};
+    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct NotificationsGrant;
+    impl DataSource for NotificationsGrant {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn grants(&self) -> &str {
+            "device.notifications purpose.badge"
+        }
+    }
+
+    #[test]
+    fn bound_unsupported_command_returns_not_supported_before_checks() {
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let unit = b.primitive(TypeKind::Unit);
+        let source = b.source("setAppBadge", &[], unit);
+        let sub = json!({
+            "unsupported": ["android", "linux", "tvos", "windows", "terminal"],
+            "checks": [{ "min": { "contents": 0 }, "error": "TypeError" }],
+            "set": { "state": "badge", "scope": "app", "from": "contents", "zero": null }
+        });
+        b.module(
+            source,
+            ("notifications", "setAppBadge"),
+            "device.notifications",
+            true,
+            false,
+            "never",
+            "",
+            &sub.to_string(),
+        );
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let plan = b.finish().unwrap();
+        let mut runner = Runner::boot(
+            plan,
+            NotificationsGrant,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let row = runner.plan.modules[0].clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        runner.native_slot().set(Some(Arc::new(move |_, reply| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            reply.send(Outcome::Response(crate::request::Response {
+                status: 200,
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            }));
+        })));
+        runner.set_module_target("android");
+
+        // Substituted route: unsupported_here beats checks.
+        let sub_out = runner.effect_refusal(&row, &json!({ "contents": -1 }));
+        assert_eq!(sub_out, Some(json!({ "error": "NotSupportedError" })));
+
+        // Bound route: unsupported_here also beats checks and never invokes the handler.
+        runner.bind_extensions(&["notifications"], &[]);
+        assert!(matches!(runner.route(&row), super::super::Route::Real));
+        let bound_out = runner.effect_refusal(&row, &json!({ "contents": -1 }));
+        assert_eq!(bound_out, Some(json!({ "error": "NotSupportedError" })));
+        let effect = runner.module_effect(&row, json!({ "contents": -1 }), None, Cause::none());
+        assert!(matches!(
+            effect,
+            super::Effect::Now(ref v) if v["error"] == "NotSupportedError"
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // On a supported target (ios), checks still refuse TypeError on the bound route.
+        runner.set_module_target("ios");
+        assert_eq!(
+            runner.effect_refusal(&row, &json!({ "contents": -1 })),
+            Some(json!({ "error": "TypeError" }))
+        );
     }
 }

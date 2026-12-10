@@ -730,7 +730,6 @@ impl<D: DataSource> Presenter<D> {
         let result = (|| {
             let id = self.text_field(name)?;
             let node = self.host.kernel().node(id).ok_or("no live field")?;
-            let textarea = node.props.str(PropId::SemanticTag) == Some("textarea");
             if node.props.str(PropId::Markup) == Some("markdown") {
                 return Err("this host edits Markdown as plain source");
             }
@@ -790,13 +789,7 @@ impl<D: DataSource> Presenter<D> {
                 _ => return Err("invalid selectionMode"),
             };
             let next = String::from_utf16_lossy(&[&value[..start], &units, &value[end..]].concat());
-            let next = field_value(node.props, &next);
-            let next = if !textarea && node.props.str(PropId::Type) == Some("url") {
-                next.trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
-                    .to_owned()
-            } else {
-                next.into_owned()
-            };
+            let next = field_value(node.props, &next).into_owned();
             let selection = FieldSelection::clamped(
                 f64::from(a),
                 f64::from(b),

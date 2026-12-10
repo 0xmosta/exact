@@ -245,6 +245,84 @@ fn the_hatch_limits_then_sanitizes_a_whole_field_value() {
 }
 
 #[test]
+fn the_hatch_sanitizes_number_url_and_email_values_per_html() {
+    #[derive(Default)]
+    struct WriteEach;
+    impl Hatches for WriteEach {
+        fn element(&mut self, e: &Element, _: &mut Context<'_, Self>) {
+            if !e.is_new() {
+                return;
+            }
+            match e.data("send").as_deref() {
+                Some("bad-num") => e.input("abc"),
+                Some("plus-num") => e.input("+12"),
+                Some("good-num") => e.input("-1.5e2"),
+                Some("url") => e.input(" \thttps://a.test\r\n "),
+                Some("email") => e.input(" \ta@b.c\u{c} "),
+                _ => {}
+            }
+        }
+    }
+
+    let mut p = boot(
+        r#"component App
+  view
+    column
+      input hatch="w" data-send="bad-num" type="number" testId="bad-num" value="7"
+      input hatch="w" data-send="plus-num" type="number" testId="plus-num" value="7"
+      input hatch="w" data-send="good-num" type="number" testId="good-num" value="7"
+      input hatch="w" data-send="url" type="url" testId="url" value="old"
+      input hatch="w" data-send="email" type="email" testId="email" value="old"
+"#,
+    );
+    p.set_hatches(Some(install::<WriteEach>(&["w"])));
+    let _ = p.frame();
+    p.first_pixel();
+    p.hatch_turn();
+    for (name, expected) in [
+        ("bad-num", ""),
+        ("plus-num", ""),
+        ("good-num", "-1.5e2"),
+        ("url", "https://a.test"),
+        ("email", "a@b.c"),
+    ] {
+        let field = id(&p, name);
+        assert_eq!(p.field_text(field), expected, "{name}");
+        assert_eq!(
+            p.field_selection(field),
+            FieldSelection::caret(expected.encode_utf16().count() as u32),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn url_and_email_trim_bound_outer_whitespace_but_keep_typed_trailing_space_draft() {
+    let mut p = boot(
+        r#"component App
+  state addr = " \t\u{000c}a@b.c \t "
+  state link = " \thttps://a.test\u{000c} "
+  action setAddr(v: string)
+    addr = v
+  action setLink(v: string)
+    link = v
+  view
+    column width=400 height=600
+      input testId="email" type="email" value=addr input=setAddr
+      input testId="url" type="url" value=link input=setLink
+"#,
+    );
+    let email = id(&p, "email");
+    let url = id(&p, "url");
+    assert_eq!(p.field_text(email), "a@b.c");
+    assert_eq!(p.field_text(url), "https://a.test");
+    p.type_text(email, "a@b.c ").unwrap();
+    p.type_text(url, "https://a.test ").unwrap();
+    assert_eq!(p.field_text(email), "a@b.c ");
+    assert_eq!(p.field_text(url), "https://a.test ");
+}
+
+#[test]
 fn typed_text_outlasts_a_bound_value_that_changes_only_in_line_breaks() {
     let mut p = boot(
         r#"component App

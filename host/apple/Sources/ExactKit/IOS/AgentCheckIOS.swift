@@ -1092,7 +1092,7 @@ extension Agent {
                 }
             }
             let reach = witness.map { [$0] } ?? Self.hitStrips(in: r, edges: edges, curved: curved, takes: takes)
-            var dx: CGFloat = 0, dy: CGFloat = 0, revealable = box
+            var dx: CGFloat = 0, dy: CGFloat = 0, revealable = n.convert(n.hitBounds, to: win)
             // Whether a scroller's port cuts it, and each that does and moves it can show it whole
             var cut = false, whole = true, stuck = pinned.contains(n)
             Self.scrollClips(of: n, clipped: { ancestor in
