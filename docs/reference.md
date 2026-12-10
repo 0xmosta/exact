@@ -3066,6 +3066,27 @@ these variables is set.
 absent `android` is `"0"`, so set `"A"` for each platform that takes updates
 before its release build.
 
+For an app with `app.ts`, a signed update at `"A"` carries the compiled Contract
+plan, assets, and the Hermes bytecode module pair (`typescript/app.hbc` and
+`typescript/app.module.json`) on `ios`, `macos` (Developer ID), `android`, and
+`linux`, including mixed apps whose embedded Rust crate (`rustMode` `"off"`) owns
+no Contract sources (LLP 1030.007). Pure-JS/TS edits to `app.ts` and pure-JS npm
+packages imported by it are bundled into that bytecode and ship over the air, as
+do pure-Contract `@exact/*` component libraries whose host capabilities the
+installed binary already links. A new binary is required for any change to
+declared `grants` (the binary checks an exact match), native Swift/Kotlin/Rust
+code, an `@exact/*` package that links native modules, views, permissions,
+entitlements, or unlinked host capabilities, or a change to `deploy.signing.keys`,
+`typescriptRuntime`, or the Hermes bytecode version.
+
+Mac App Store builds (`exact appstore`) unconditionally bake
+`deploy.store.macos = "0"` even when `app.json` sets `"A"` for Developer ID
+builds: [App Review Guideline 2.4.5(iv) and (vii)](https://developer.apple.com/app-store/review/guidelines/#mac-apps)
+forbid Mac App Store apps from downloading additional code or resources or using
+any update mechanism other than the Mac App Store (LLP 1030.005 D3). Developer
+ID macOS builds (`exact release`) keep `deploy.store.macos = "A"` and take
+signed updates.
+
 On a channel shared by several binaries, `push --stream <compat id>` (or
 `EXACT_PUSH_STREAM`) keeps one stream, named by its compatibility id or a
 prefix of it. A prefix that matches no stream or several streams is refused.

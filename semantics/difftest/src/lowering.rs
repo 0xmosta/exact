@@ -188,12 +188,24 @@ fn plan_info(plan: &Plan, shared: &SharingContext) -> String {
     }
     for a in &plan.actions {
         let writes: Vec<u32> = a.writes.iter().map(|w| plan.write(w).slot.0).collect();
-        bodies.push(body(
-            ".action",
-            plan.str(a.name),
-            plan.code(a.body),
-            &writes,
-        ));
+        let mut declaration = body(".action", plan.str(a.name), plan.code(a.body), &writes);
+        if let Some(action) = shared
+            .actions
+            .iter()
+            .find(|action| action.name == plan.str(a.name))
+        {
+            if action.owner.is_some() || !action.captures.is_empty() {
+                let source_owner = action
+                    .owner
+                    .map_or(".none".into(), |(tag, arm)| format!(".some ({tag}, {arm})"));
+                declaration.pop();
+                declaration.push_str(&format!(
+                    ", sourceOwner := {source_owner}, captures := [{}] }}",
+                    action.captures.join(", ")
+                ));
+            }
+        }
+        bodies.push(declaration);
     }
     let regions: Vec<String> = shared
         .regions

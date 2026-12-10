@@ -1029,5 +1029,105 @@ extension DatesIOSTests {
         XCTAssertEqual(picker.maximumDate, try day("2026-06-30"))
         XCTAssertTrue(picker.isEnabled, "the author's change to `disabled` decides it again")
     }
+
+    /// Changing a date, time, or datetime-local input's bound `value` from empty or
+    /// another value remeasures the picker to the same width as a fresh build of that value.
+    func testProgrammaticDateTimeAndDatetimeValueChangesRemeasureToFreshWidth() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        defer { window.isHidden = true }
+        window.makeKeyAndVisible()
+
+        func freshSize(kind: String, value: String) throws -> CGSize {
+            let p = Presenter()
+            p.viewport.frame = window.bounds
+            window.addSubview(p.viewport)
+            defer { p.viewport.removeFromSuperview() }
+            var reported: CGSize?
+            p.onIntrinsic = { sizes in
+                for (id, size) in sizes where id == 2 { reported = size }
+            }
+            p.apply(wireBatch([
+                ["op": "create", "id": 1, "kind": "view"],
+                ["op": "create", "id": 2, "kind": "control", "props": ["type": kind, "value": value], "style": [:]],
+                ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+                ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
+                ["op": "frame", "id": 2, "x": 20, "y": 20, "w": 240, "h": 44],
+            ]))
+            window.layoutIfNeeded()
+            p.controls.reportMeasured()
+            return try XCTUnwrap(reported, "fresh \(kind) \(value) reports an intrinsic size")
+        }
+
+        let cases: [(String, String, String)] = [
+            ("date", "", "2026-12-06"),
+            ("date", "", "2026-09-28"),
+            ("date", "2026-12-10", "2026-12-06"),
+            ("date", "2026-05-01", "2026-09-28"),
+            ("time", "", "01:05"),
+            ("time", "12:55", "01:05"),
+            ("time", "01:05", "12:55"),
+            ("datetime-local", "", "2026-12-06T01:05"),
+            ("datetime-local", "2026-09-28T12:55", "2026-05-01T01:05"),
+        ]
+        XCTAssertNotEqual(
+            try freshSize(kind: "date", value: "2026-12-06").width,
+            try freshSize(kind: "date", value: "2026-09-28").width,
+            "narrow and wide dates must measure distinctly so empty->value exercises a width change on any calendar day"
+        )
+        for (kind, initial, next) in cases {
+            let expected = try freshSize(kind: kind, value: next)
+            let p = Presenter()
+            p.viewport.frame = window.bounds
+            window.addSubview(p.viewport)
+            defer { p.viewport.removeFromSuperview() }
+            var reported: CGSize?
+            p.onIntrinsic = { sizes in
+                for (id, size) in sizes where id == 2 { reported = size }
+            }
+            p.apply(wireBatch([
+                ["op": "create", "id": 1, "kind": "view"],
+                ["op": "create", "id": 2, "kind": "control", "props": ["type": kind, "value": initial], "style": [:]],
+                ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+                ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
+                ["op": "frame", "id": 2, "x": 20, "y": 20, "w": 240, "h": 44],
+            ]))
+            window.layoutIfNeeded()
+            p.controls.reportMeasured()
+            let picker = try XCTUnwrap(p.controls.controls[2] as? BoundDatePicker)
+
+            p.apply(wireBatch([["op": "props", "id": 2, "set": ["value": next]]]))
+            window.layoutIfNeeded()
+            p.controls.reportMeasured()
+
+            XCTAssertEqual(reported, expected, "\(kind): \(initial) -> \(next) reported size must match fresh build")
+            XCTAssertEqual(picker.frame.size, expected, "\(kind): \(initial) -> \(next) picker frame must match fresh build")
+        }
+
+        // A user pick whose action leaves `value` unwritten also remeasures immediately.
+        let expectedPick = try freshSize(kind: "date", value: "2026-12-06")
+        let p = Presenter()
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        defer { p.viewport.removeFromSuperview() }
+        var reported: CGSize?
+        p.onIntrinsic = { sizes in
+            for (id, size) in sizes where id == 2 { reported = size }
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "control", "props": ["type": "date", "value": "2026-09-28"], "handlers": ["input", "change"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
+            ["op": "frame", "id": 2, "x": 20, "y": 20, "w": 240, "h": 44],
+        ]))
+        window.layoutIfNeeded()
+        p.controls.reportMeasured()
+        let picker = try XCTUnwrap(p.controls.controls[2] as? BoundDatePicker)
+        picker.setDate(try XCTUnwrap(DateValue.parse("date", "2026-12-06")), animated: false)
+        p.controls.dateChanged(picker)
+        p.controls.reportMeasured()
+        XCTAssertEqual(reported, expectedPick, "dateChanged without a bound rewrite must still remeasure")
+        XCTAssertEqual(picker.frame.size, expectedPick, "dateChanged without a bound rewrite must resize picker frame")
+    }
 }
 #endif

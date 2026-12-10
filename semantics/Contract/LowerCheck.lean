@@ -51,6 +51,8 @@ structure Body where
   sourceOwner : Option (Nat × Nat) := none
   /-- The row's derive-table index. -/
   row : Option Nat := none
+  /-- Captured prefix arguments of a lifted child action, evaluated in `sourceOwner`. -/
+  captures : List Expr := []
   deriving Inhabited
 
 /-- What the difftest reads from the plan. -/
@@ -510,22 +512,46 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
           match p.actions.find? (·.name == b.name) with
           | .none => pure ()
           | .some a =>
-            for s in [0, 1] do
-              let args := a.params.map fun (_, ty) => sample p s ty
-              -- An action runs in a row instance of every region: each
-              -- owned slot holds a value of its type, on both sides.
-              let rows := p.states.filterMap fun st =>
-                if st.owner.isSome then Option.some (st.name, sample p s st.ty) else Option.none
-              let venv := vmEnv p pi cfg args b.writes fnRows
-              let slots := (pi.slots.zip venv.slots).map fun ((n, owned), v) =>
-                if owned.isSome then lookup n rows else v
-              let venv := { venv with slots }
-              let vm := VmRows.run executableRows code venv
-              let ls : Locals := ((a.params.map (·.1)).zip args).reverse
-              let sem := (exec Contract.fuel { env with rows } ls a.body {}).map fun fx => (Value.unit, lowerFx L fx)
-              let (t', ls') := judge s!"{what} cfg{k} args{s}" vm sem t
-              t := t'
-              out := out ++ ls'.toArray
+            if b.sourceOwner.isSome || !b.captures.isEmpty then
+              match liveContexts p pi cfg.store with
+              | .error why =>
+                t := { t with diverge := t.diverge + 1 }
+                out := out.push s!"DIVERGE {what} cfg{k}: instance walk failed: {Observe.why why}"
+              | .ok contexts =>
+                let owners := contexts.filter (·.owner == b.sourceOwner)
+                for (owner, ownerIndex) in owners.zipIdx do
+                  let env := Env.withOwned { semEnv p cfg with rows := rowSlots cfg.store owner.rows }
+                  match b.captures.mapM (eval Contract.fuel env false owner.locals) with
+                  | .error _ => pure ()
+                  | .ok capVals =>
+                    let authored := a.params.drop b.captures.length
+                    for s in [0, 1] do
+                      let args := capVals ++ authored.map fun (_, ty) => sample p s ty
+                      let venv := { vmEnvAt p pi cfg owner.rows args b.writes fnRows with frames := owner.frames }
+                      let vm := VmRows.run executableRows code venv owner.regions (1 <<< 22)
+                        owner.stores (pi.slots.map (·.2)) (pi.resources.map (·.2)) owner.arms
+                      let ls : Locals := ((a.params.map (·.1)).zip args).reverse
+                      let sem := (exec Contract.fuel env ls a.body {}).map fun fx => (Value.unit, lowerFx L fx)
+                      let (t', ls') := judge s!"{what} cfg{k} instance{ownerIndex} args{s}" vm sem t
+                      t := t'
+                      out := out ++ ls'.toArray
+            else
+              for s in [0, 1] do
+                let args := a.params.map fun (_, ty) => sample p s ty
+                -- An action runs in a row instance of every region: each
+                -- owned slot holds a value of its type, on both sides.
+                let rows := p.states.filterMap fun st =>
+                  if st.owner.isSome then Option.some (st.name, sample p s st.ty) else Option.none
+                let venv := vmEnv p pi cfg args b.writes fnRows
+                let slots := (pi.slots.zip venv.slots).map fun ((n, owned), v) =>
+                  if owned.isSome then lookup n rows else v
+                let venv := { venv with slots }
+                let vm := VmRows.run executableRows code venv
+                let ls : Locals := ((a.params.map (·.1)).zip args).reverse
+                let sem := (exec Contract.fuel { env with rows } ls a.body {}).map fun fx => (Value.unit, lowerFx L fx)
+                let (t', ls') := judge s!"{what} cfg{k} args{s}" vm sem t
+                t := t'
+                out := out ++ ls'.toArray
         | _ =>
           match exprOf p b with
           | .none => pure ()

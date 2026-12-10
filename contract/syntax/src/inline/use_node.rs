@@ -609,6 +609,10 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             },
             owner,
             instance,
+            action_caps[i]
+                .iter()
+                .map(|&k| captures[k].1.clone())
+                .collect(),
         ));
     }
     debug_assert!(c.slot || c.exposes.is_empty());

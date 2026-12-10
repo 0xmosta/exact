@@ -117,6 +117,8 @@ extension ControlHost {
     @objc func dateChanged(_ picker: UIDatePicker) {
         let id = UInt32(picker.tag)
         guard presenter.views[id] != nil, let kind = kinds[id] else { return }
+        // The formatted date can resize even when the action writes no bound value.
+        defer { sync(contents: false, changed: [id]) }
         (picker as? BoundDatePicker)?.value = picker.date
         deliver(id, DateValue.format(kind, picker.date), input: true, change: true)
         if let owner = presenter.views[id] { configureDate(picker, owner) }
@@ -138,6 +140,7 @@ extension ControlHost {
         }
         deliver(node.id, text, input: true, change: true)
         if let owner = presenter.views[node.id] { configureDate(picker, owner) }
+        sync(contents: false, changed: [node.id])
         // What it shows, as the web's reply says: the choice, or what the
         // action wrote over it.
         let shown = (picker as? BoundDatePicker)?.empty == true ? "" : DateValue.shown(kind, typed: text, picker.date)

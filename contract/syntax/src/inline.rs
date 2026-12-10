@@ -105,6 +105,9 @@ pub struct Expanded {
     pub action_owners: Vec<Owner>,
     /// For each of `root.actions`, the same.
     pub action_instances: Vec<u32>,
+    /// For each of `root.actions`, the captured prop/curried arguments bound
+    /// at its declaring use site (empty for root actions).
+    pub action_captures: Vec<Vec<Expr>>,
     /// Each curried argument a body call reads that is still, as
     /// substituted, at the span its calling use wrote
     /// (`Leaf(go=run("hello"))`; a state or a row's item read there), by the
@@ -608,10 +611,12 @@ fn expand_with_sites(
     }
     let mut action_owners = vec![Owner::Root; root.actions.len()];
     let mut action_instances = vec![0; root.actions.len()];
-    for (a, owner, instance) in ctx.extra_actions {
+    let mut action_captures = vec![Vec::new(); root.actions.len()];
+    for (a, owner, instance, captures) in ctx.extra_actions {
         root.actions.push(a);
         action_owners.push(owner);
         action_instances.push(instance);
+        action_captures.push(captures);
     }
     let mut resource_owners = vec![Owner::Root; root.resources.len()];
     let mut resource_instances = vec![0; root.resources.len()];
@@ -659,6 +664,7 @@ fn expand_with_sites(
         state_instances,
         action_owners,
         action_instances,
+        action_captures,
         curried_args: ctx.curried_args,
         pruned_captures: ctx.pruned_captures,
         resource_owners,
@@ -721,8 +727,8 @@ struct Ctx<'a> {
     /// the instance that declared them.
     extra_states: Vec<(Binding, Owner, u32)>,
     thunks: Vec<Thunk>,
-    /// The children's `action`s lifted into the root, with their owner and instance.
-    extra_actions: Vec<(Action, Owner, u32)>,
+    /// The children's `action`s lifted into the root, with their owner, instance, and captured args.
+    extra_actions: Vec<(Action, Owner, u32, Vec<Expr>)>,
     /// The children's requests lifted into the root, with their owners and
     /// the instance that declared them (LLP 1035.005.004 D1).
     extra_resources: Vec<(ResourceDecl, Owner, u32)>,
