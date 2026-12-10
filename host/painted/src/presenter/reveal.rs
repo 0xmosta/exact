@@ -144,6 +144,9 @@ impl<D: DataSource> Presenter<D> {
                 self.host.transformed_presented(),
             )
         });
+        if !programmatic_scrolls(bounds.axes.1) {
+            return Some((0.0, 0.0));
+        }
         Some((bounds.min.1.min(0.0), bounds.max.1.max(0.0)))
     }
 
@@ -251,9 +254,7 @@ impl<D: DataSource> Presenter<D> {
                         root = Some(a);
                     }
                     let (ox, oy) = effective_overflow(&an);
-                    if matches!(ox, Overflow::Scroll | Overflow::Auto)
-                        || matches!(oy, Overflow::Scroll | Overflow::Auto)
-                    {
+                    if programmatic_scrolls(ox) || programmatic_scrolls(oy) {
                         found = Some(a);
                         break;
                     }
@@ -425,7 +426,7 @@ impl<D: DataSource> Presenter<D> {
     fn open_arrived(&mut self, route: ViewId) {
         let limits = self.collection_scroll_limits();
         let kernel = self.host.kernel();
-        let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
+        let scrolls = programmatic_scrolls;
         let opening: Vec<_> = (kernel.preorder_where(&[route], |_, props| {
             props.str(PropId::ScrollRestoration) != Some("manual")
         }))
@@ -454,11 +455,22 @@ impl<D: DataSource> Presenter<D> {
                     .unwrap_or(0.) as f32
             };
             let at = if node.props.str(PropId::ScrollStart) == Some("end") {
-                (self.scroll_of(id).0, ry)
+                (
+                    self.scroll_of(id).0,
+                    if scrolls(y) { ry } else { self.scroll_of(id).1 },
+                )
             } else {
                 (
-                    authored(PropId::ScrollLeft).clamp(min_x, rx),
-                    authored(PropId::ScrollTop).clamp(min_y, ry),
+                    if scrolls(x) {
+                        authored(PropId::ScrollLeft).clamp(min_x, rx)
+                    } else {
+                        0.0
+                    },
+                    if scrolls(y) {
+                        authored(PropId::ScrollTop).clamp(min_y, ry)
+                    } else {
+                        0.0
+                    },
                 )
             };
             Some((id, at))
@@ -587,7 +599,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.transformed_presented(),
         );
         let shown_bounds = self.display.bounds(kernel, id).unwrap_or(live_bounds);
-        let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
+        let scrolls = programmatic_scrolls;
         let dx = if self
             .brush
             .field_text
@@ -776,8 +788,9 @@ impl<D: DataSource> Presenter<D> {
                         self.host.transformed_presented(),
                     )
                 });
-            // `auto` scrolls as `scroll` does (a `scroll`'s default, `wheel_at`).
-            let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
+            // CSS Overflow 3 / CSSOM View: programmatic scroll moves `hidden`
+            // axes too, while `visible` and `clip` never scroll.
+            let scrolls = programmatic_scrolls;
             let (ox, oy) = bounds.axes;
             if scrolls(ox) || scrolls(oy) {
                 let r = &node.style.rare;
@@ -1382,9 +1395,20 @@ fn at_start(t: Rect4, p: Rect4) -> (f32, f32) {
     )
 }
 
+/// CSS Overflow 3 §3 / CSSOM View: programmatic scrolling (`scrollBy`,
+/// `scrollIntoView`, `focus`, fragment navigation) moves `hidden` axes as well
+/// as `scroll` and `auto`; `visible` and `clip` never scroll.
+fn programmatic_scrolls(o: Overflow) -> bool {
+    matches!(o, Overflow::Scroll | Overflow::Auto | Overflow::Hidden)
+}
+
 #[cfg(test)]
 #[path = "fragment_tests.rs"]
 mod fragment_tests;
+
+#[cfg(test)]
+#[path = "reveal_overflow_tests.rs"]
+mod overflow_tests;
 
 #[cfg(test)]
 #[path = "reveal_tests.rs"]

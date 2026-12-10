@@ -7,6 +7,7 @@ use super::{
     err, infer, record_source, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
 };
 mod derives;
+mod states;
 pub(super) mod subtree;
 
 use crate::calls::CAPTURE;
@@ -278,6 +279,7 @@ pub(crate) fn check_component(
         super::mutations::check(c, m, sink);
     }
     // Slots from initializers (may hold `?` inside an option).
+    let mut root_init_ok = vec![false; c.states.len()];
     if !c.states.is_empty() {
         let mut scope = Scope::default();
         let mut names: Vec<(String, Ref, Ty)> = c
@@ -306,7 +308,16 @@ pub(crate) fn check_component(
                 sink.push(e);
                 Ty::Unknown
             } else {
-                sink.keep(state_type(s, &scope, shapes))
+                match state_type(s, &scope, shapes) {
+                    Ok(t) => {
+                        root_init_ok[i] = true;
+                        t
+                    }
+                    Err(e) => {
+                        sink.push(e);
+                        Ty::Unknown
+                    }
+                }
             };
             // Duplicate declarations were refused above. Each initializer sees
             // only earlier slots, without copying their names and types again.
@@ -314,6 +325,7 @@ pub(crate) fn check_component(
             ct.slots.push(t);
         }
     }
+    let initial_slots = ct.slots.clone();
     // Actions: parameters (declared or `?`), then refine slots from writes.
     for (ai, a) in c.actions.iter().enumerate() {
         let mut params = Vec::new();
@@ -349,8 +361,11 @@ pub(crate) fn check_component(
     let _ = infer_owned_state_initializers(c, &mut ct, types, owners);
     let derives = derives::Dependencies::new(c);
     for _round in 0..(c.states.len() + 2) {
+        let init_changed = states::settle_root_initializers(c, &mut ct, types, &root_init_ok);
         derives.settle(c, &mut ct, types);
-        if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
+        let writes_changed =
+            !ct.slots.iter().all(Ty::is_complete) && probe_writes(c, &mut ct, types);
+        if !init_changed && !writes_changed {
             break;
         }
     }
@@ -384,7 +399,10 @@ pub(crate) fn check_component(
             .collect();
         resource_args.push(args);
     }
+    let owned_before = sink.errors.len();
     sink.keep_unit(infer_owned_state_initializers(c, &mut ct, types, owners));
+    let owned_init_ok = sink.errors.len() == owned_before;
+    let owned_slots = ct.slots.clone();
     // Handler call sites give untyped parameters their types.
     // Row initializers have just resolved the lifted child slots. Curried
     // action-prop arguments must see those types too, not the earlier scope.
@@ -417,8 +435,11 @@ pub(crate) fn check_component(
     // Handler parameters can type more writes. Settle those slots and their
     // derives before checking assignments or recording source signatures.
     for _round in 0..(c.states.len() + 2) {
+        let init_changed = states::settle_root_initializers(c, &mut ct, types, &root_init_ok);
         derives.settle(c, &mut ct, types);
-        if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
+        let writes_changed =
+            !ct.slots.iter().all(Ty::is_complete) && probe_writes(c, &mut ct, types);
+        if !init_changed && !writes_changed {
             break;
         }
     }
@@ -460,8 +481,19 @@ pub(crate) fn check_component(
         scope.pop();
         scope.retype_written(c, &ct, &written);
     }
-    // Keep derive causes before errors from resources and actions that read them.
+    // Keep initializer and derive causes before errors from resources and actions that read them.
     let later_errors = sink.errors.split_off(after_derives);
+    states::recheck_initializers(
+        c,
+        &mut ct,
+        types,
+        owners,
+        &root_init_ok,
+        &initial_slots,
+        owned_init_ok,
+        &owned_slots,
+        sink,
+    );
     derives.check(c, &mut ct, types, sink);
     for e in later_errors {
         sink.push(e);

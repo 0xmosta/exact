@@ -990,3 +990,117 @@ fn windows_reveal_shares_resident_streamed_baseline_jpeg() {
         );
     }
 }
+
+#[test]
+fn presenter_frame_deadline_clamps_reveal_allowance_and_clears_after_frame() {
+    let pic_a = data_png(16, 16);
+    let pic_b = data_png(20, 20);
+    let source = format!(
+        r#"component App
+  state step = 0
+  action first
+    step = 1
+  action second
+    step = 2
+  view
+    column width=300 height=300
+      button "First" press=first testId="first" width=100 height=40
+      button "Second" press=second testId="second" width=100 height=40
+      box display=(step == 1 ? "flex" : "none") width=100 height=100
+        image "{pic_a}" decoding="sync" width=32 height=32 testId="pic-a"
+      box display=(step == 2 ? "flex" : "none") width=100 height=100
+        image "{pic_b}" decoding="sync" width=32 height=32 testId="pic-b"
+"#
+    );
+    let (mut p, err) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(&source),
+        (),
+        (300., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+
+    // Swap in a gated worker backend so reveal waits run deterministically to their deadline.
+    let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+    *p.images_mut() = Images::make(
+        Assets::embedded(PathBuf::new()),
+        Backend::for_workers_local(&workers),
+    );
+
+    // First frame sets `first_visible_frame_painted` without waiting.
+    let _ = p.frame();
+    assert_eq!(p.images().reveal.waits, 0);
+
+    // Reveal 1: frame deadline is 1 ms away (< 4 ms REVEAL_WAIT_LIMIT_MS).
+    let start = Instant::now();
+    let near_deadline = start + Duration::from_millis(1);
+    p.images_mut().reveal.clock = Some(start);
+    let first_btn = find_id(&p, "first");
+    p.tap(first_btn).unwrap();
+    p.set_frame_deadline(Some(near_deadline));
+    let _ = p.frame();
+    assert_eq!(
+        p.images().reveal.clock,
+        Some(near_deadline),
+        "reveal wait must stop at the 1 ms frame deadline instead of the 4 ms limit"
+    );
+    assert_eq!(p.images().reveal.waits, 1);
+    assert!(
+        p.images()
+            .reveal
+            .misses
+            .iter()
+            .any(|(_, r)| r == "deadline"),
+        "expected deadline miss; misses={:?}",
+        p.images().reveal.misses
+    );
+    assert!(
+        p.images().reveal.frame_deadline.is_none(),
+        "frame submission must clear the frame deadline"
+    );
+
+    // Reveal 2: frame deadline has already passed -> allowance spent, zero wait.
+    let start2 = near_deadline + Duration::from_millis(10);
+    p.images_mut().reveal.clock = Some(start2);
+    p.images_mut().reveal.misses.clear();
+    let second_btn = find_id(&p, "second");
+    p.tap(second_btn).unwrap();
+    p.set_frame_deadline(Some(start2));
+    let _ = p.frame();
+    assert_eq!(
+        p.images().reveal.clock,
+        Some(start2),
+        "an elapsed frame deadline must not wait"
+    );
+    assert_eq!(p.images().reveal.waits, 1);
+    assert!(
+        p.images()
+            .reveal
+            .misses
+            .iter()
+            .any(|(_, r)| r == "allowance spent"),
+        "expected allowance spent miss; misses={:?}",
+        p.images().reveal.misses
+    );
+    assert!(p.images().reveal.frame_deadline.is_none());
+}
+
+#[test]
+fn deadline_from_monotonic_ns_maps_unset_future_and_elapsed_timestamps() {
+    let now = Instant::now();
+    assert_eq!(Images::deadline_from_monotonic_ns(0, 1_000, now), None);
+    assert_eq!(Images::deadline_from_monotonic_ns(-5, 1_000, now), None);
+    assert_eq!(
+        Images::deadline_from_monotonic_ns(1_000 + 2_500_000, 1_000, now),
+        Some(now + Duration::from_nanos(2_500_000))
+    );
+    assert_eq!(
+        Images::deadline_from_monotonic_ns(1_000, 1_000, now),
+        Some(now)
+    );
+    let past = Images::deadline_from_monotonic_ns(500, 1_000, now).unwrap();
+    assert!(past <= now);
+}

@@ -587,9 +587,24 @@ impl<D: DataSource + Default + 'static> App<D> {
         else {
             return Err("not a Windows window".into());
         };
+        let period = window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .map_or(Duration::from_micros(16_667), |rate| {
+                Duration::from_secs_f64(1000. / rate.max(1) as f64)
+            });
+        let unpaced =
+            self.frame_limit.is_some() && std::env::var_os("EXACT_AGENT_WINDOW_UNPACED").is_some();
         let owned =
             titlebar::surface(window.clone(), self.titlebar.as_ref()).map_err(|e| e.to_string())?;
-        let mut frame = p.window_frame(owned.clone())?;
+        // LLP 1145 D6: clamp this frame's reveal wait to the cadence deadline.
+        p.set_frame_deadline(
+            (!self.config.agent && !unpaced)
+                .then(|| next_frame_deadline(self.next_frame, frame_started, period)),
+        );
+        let frame_res = p.window_frame(owned.clone());
+        p.set_frame_deadline(None);
+        let mut frame = frame_res?;
         let caret_rect = (self.focused && p.last_frame_succeeded())
             .then(|| p.caret_frame())
             .flatten();
@@ -861,15 +876,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
             events.exit();
         }
-        let period = window
-            .current_monitor()
-            .and_then(|m| m.refresh_rate_millihertz())
-            .map_or(Duration::from_micros(16_667), |rate| {
-                Duration::from_secs_f64(1000. / rate.max(1) as f64)
-            });
-        self.next_frame = if self.frame_limit.is_some()
-            && std::env::var_os("EXACT_AGENT_WINDOW_UNPACED").is_some()
-        {
+        self.next_frame = if unpaced {
             frame_started
         } else {
             next_frame_deadline(self.next_frame, frame_started, period)

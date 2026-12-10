@@ -360,7 +360,7 @@ pub(super) fn check_shape_cycles(file: &File, shapes: &Shapes) -> Result<(), Typ
 /// over a list a later write completes (`state items = []`) is skipped,
 /// with all it holds: the view check refuses a list that never types
 /// (@ref LLP 1088 D6's two repros, without its fixed point).
-fn owner_scopes(
+pub(super) fn owner_scopes(
     c: &Component,
     ct: &ComponentTypes,
     types: &Types,

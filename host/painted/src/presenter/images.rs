@@ -42,6 +42,12 @@ impl<D: DataSource> Presenter<D> {
         &mut self.images
     }
 
+    /// Clamp this frame's D6 reveal decode wait to `deadline` when nearer than
+    /// the 4 ms allowance (LLP 1145 D6). Cleared when the frame submits.
+    pub fn set_frame_deadline(&mut self, deadline: Option<std::time::Instant>) {
+        self.images.set_frame_deadline(deadline);
+    }
+
     /// A landed picture needs the next display tick, without waiting for a
     /// window-system redraw. Painting consumes this demand.
     pub fn pictures_need_paint(&self) -> bool {

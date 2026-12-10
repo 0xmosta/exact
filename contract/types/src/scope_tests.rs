@@ -849,3 +849,126 @@ fn option_error_and_data_fields_name_failure_and_match() {
         );
     }
 }
+
+#[test]
+fn settled_untyped_state_rechecks_earlier_reads_in_state_initializers() {
+    // Exact #3477 scenario: `raw` starts as `[]` (unknown element type), is read by
+    // `showKinds(raw)` in another state's initializer, and settles to `string[]` from a write.
+    let direct = r#"fn showKinds(xs: enum<"apple", "orange">[]): string = `${xs.length}`
+component App
+  state raw = [] persist
+  state label = showKinds(raw)
+  action remember
+    raw = ["pear"]
+  view
+    text label
+"#;
+    let file = contract_syntax::parse(direct).unwrap();
+    let err = crate::check(&file, |_| false)
+        .err()
+        .expect("showKinds(raw) must be refused once raw settles to string[]");
+    assert_eq!(err.id, "type-argument", "{err:?}");
+    assert_eq!(err.span.line, 4, "{err:?}");
+
+    // Multi-hop copy through another untyped state (`raw` -> `copy` -> `showKinds(copy)`).
+    let chained = r#"fn showKinds(xs: enum<"apple", "orange">[]): string = `${xs.length}`
+component App
+  state raw = [] persist
+  state copy = raw
+  state label = showKinds(copy)
+  action remember
+    raw = ["pear"]
+  view
+    text label
+"#;
+    let file = contract_syntax::parse(chained).unwrap();
+    let err = crate::check(&file, |_| false)
+        .err()
+        .expect("chained read of settled untyped state must be refused");
+    assert_eq!(err.id, "type-argument", "{err:?}");
+    assert_eq!(err.span.line, 5, "{err:?}");
+
+    // Explicitly typed state initialized from an untyped state that settles incompatibly.
+    let annotated = r#"component App
+  state raw = [] persist
+  state kinds: enum<"apple", "orange">[] = raw
+  action remember
+    raw = ["pear"]
+  view
+    text `${kinds.length}`
+"#;
+    let file = contract_syntax::parse(annotated).unwrap();
+    let err = crate::check(&file, |_| false)
+        .err()
+        .expect("Kind[] state initialized from string[] state must be refused");
+    assert_eq!(err.id, "type-state-initializer", "{err:?}");
+    assert_eq!(err.span.line, 3, "{err:?}");
+
+    // Handler-typed write settling `raw` after owned/child initializers ran.
+    let handler_typed = r#"fn showKinds(xs: enum<"apple", "orange">[]): string = `${xs.length}`
+component App
+  state raw = [] persist
+  state label = showKinds(raw)
+  action remember(v)
+    raw = [v]
+  view
+    column
+      input value="" input=remember
+      text label
+"#;
+    let file = contract_syntax::parse(handler_typed).unwrap();
+    let err = crate::check(&file, |_| false)
+        .err()
+        .expect("handler-typed write must also invalidate earlier Kind[] read");
+    assert_eq!(err.id, "type-argument", "{err:?}");
+    assert_eq!(err.span.line, 4, "{err:?}");
+
+    // Valid: `raw` settles to `enum<"apple", "orange">[]`, so `showKinds(raw)` remains admitted.
+    let valid = r#"fn showKinds(xs: enum<"apple", "orange">[]): string = `${xs.length}`
+component App
+  state raw: enum<"apple", "orange">[] = [] persist
+  state label = showKinds(raw)
+  action remember
+    raw = ["apple"]
+  view
+    text label
+"#;
+    let file = contract_syntax::parse(valid).unwrap();
+    assert!(crate::check(&file, |_| false).is_ok());
+
+    // Valid: untyped `raw = []` written with enum values settles to `enum<"apple", "orange">[]`.
+    let valid_inferred = r#"fn showKinds(xs: enum<"apple", "orange">[]): string = `${xs.length}`
+component App
+  state raw = [] persist
+  state label = showKinds(raw)
+  action remember(k: enum<"apple", "orange">)
+    raw = [k]
+  view
+    column
+      button "Add" press=remember("apple")
+      text label
+"#;
+    let file = contract_syntax::parse(valid_inferred).unwrap();
+    assert!(crate::check(&file, |_| false).is_ok());
+
+    // Owned child component state initializer reading an untyped state settled by a handler write.
+    let owned_child = r#"fn showKinds(xs: enum<"apple", "orange">[]): string = `${xs.length}`
+component Child
+  state raw = []
+  state label = showKinds(raw)
+  action remember(v)
+    raw = [v]
+  view
+    column
+      input value="" input=remember
+      text label
+component App
+  view
+    Child()
+"#;
+    let file = contract_syntax::parse(owned_child).unwrap();
+    let err = crate::check(&file, |_| false)
+        .err()
+        .expect("owned child state initializer must recheck after handler-typed write");
+    assert_eq!(err.id, "type-argument", "{err:?}");
+}

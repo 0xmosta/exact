@@ -645,14 +645,22 @@ extern "C" fn on_vsync(frame_time_nanos: i64, data: *mut c_void) {
 
 /// A `CLOCK_MONOTONIC` instant in ns on the loop's clock, `now_ms` being that
 /// clock now (`Instant` reads `CLOCK_MONOTONIC`).
-fn monotonic_ms(at_ns: i64, now_ms: f64) -> f64 {
+fn monotonic_now_ns() -> i64 {
     let mut t = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: `t` is a valid out pointer for the call's duration.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
-    let now_ns = t.tv_sec as f64 * 1e9 + t.tv_nsec as f64;
+    // `time_t` and `c_long` are 32-bit on 32-bit Android (`armv7-linux-androideabi`).
+    #[allow(clippy::useless_conversion)]
+    i64::from(t.tv_sec)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(i64::from(t.tv_nsec))
+}
+
+fn monotonic_ms(at_ns: i64, now_ms: f64) -> f64 {
+    let now_ns = monotonic_now_ns() as f64;
     now_ms - (now_ns - at_ns as f64) / 1e6
 }
 
@@ -930,7 +938,15 @@ fn run<D: DataSource + Default>(
         if p.dirty() && vsync.arrived.get() {
             vsync.arrived.set(false);
             painted = true;
+            let deadline_ns = vsync.at.get().saturating_add((frame_ms * 1e6) as i64);
+            let now_ns = monotonic_now_ns();
+            p.set_frame_deadline(crate::image::Images::deadline_from_monotonic_ns(
+                deadline_ns,
+                now_ns,
+                std::time::Instant::now(),
+            ));
             let frame = trace(c"exact frame", || p.display_frame());
+            p.set_frame_deadline(None);
             if let Some(frame) = frame {
                 trace(c"exact complete", || p.display_complete(&frame));
                 queued = Some(frame.carried());

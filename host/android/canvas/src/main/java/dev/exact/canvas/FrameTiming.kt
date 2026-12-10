@@ -182,10 +182,11 @@ internal object HostFacts {
     private val views = LinkedHashSet<View>()
     @Volatile private var active: Registration? = null
 
-    fun turned(vsync: Long, arrival: Long, scheduled: Long = 0L) {
+    fun turned(vsync: Long, arrival: Long, scheduled: Long = 0L, deadline: Long = 0L) {
         val facts = active
-        Native.displayFrame(vsync, arrival, facts?.fastest ?: 0L, facts?.thermal ?: 0,
-            if (scheduled > 0L) scheduled else facts?.period ?: 0L)
+        val period = if (scheduled > 0L) scheduled else facts?.period ?: 0L
+        val frameDeadline = if (deadline > 0L) deadline else if (vsync > 0L && period > 0L) vsync + period else 0L
+        Native.displayFrame(vsync, arrival, facts?.fastest ?: 0L, facts?.thermal ?: 0, period, frameDeadline)
     }
 
     fun attached(view: View) {

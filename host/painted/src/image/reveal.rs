@@ -37,7 +37,7 @@ pub(crate) struct RevealState {
     carried_cause: Option<RevealCause>,
     next_reveal_id: u64,
     frame_allowance_end: Option<Instant>,
-    frame_deadline: Option<Instant>,
+    pub(crate) frame_deadline: Option<Instant>,
     frame_waited_pictures: usize,
     frame_output_pixels: u64,
     /// A part was let go while drawn: the painter's last frame holds its
@@ -83,9 +83,11 @@ impl RevealState {
         self.carried_reveal_id != 0
     }
 
-    #[allow(dead_code)]
     pub(crate) fn set_frame_deadline(&mut self, deadline: Option<Instant>) {
         self.frame_deadline = deadline;
+        if let (Some(end), Some(dl)) = (self.frame_allowance_end.as_mut(), deadline) {
+            *end = (*end).min(dl);
+        }
     }
 
     pub(crate) fn frame_submitted(&mut self) {
@@ -203,9 +205,30 @@ impl Images {
         self.reveal.cancel();
     }
 
-    #[allow(dead_code)]
     pub(crate) fn set_frame_deadline(&mut self, deadline: Option<Instant>) {
         self.reveal.set_frame_deadline(deadline);
+    }
+
+    /// Convert a positive `CLOCK_MONOTONIC` nanosecond deadline into an [`Instant`]
+    /// relative to `(now_ns, now)`. Non-positive values carry no deadline.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn deadline_from_monotonic_ns(
+        deadline_ns: i64,
+        now_ns: i64,
+        now: Instant,
+    ) -> Option<Instant> {
+        if deadline_ns <= 0 {
+            return None;
+        }
+        let delta = deadline_ns.saturating_sub(now_ns);
+        if delta >= 0 {
+            Some(now + Duration::from_nanos(delta as u64))
+        } else {
+            Some(
+                now.checked_sub(Duration::from_nanos(delta.unsigned_abs()))
+                    .unwrap_or(now),
+            )
+        }
     }
 
     pub(crate) fn frame_submitted(&mut self) {

@@ -30,16 +30,16 @@ class HostFactsTest {
             var tick = emptyList<Long>()
             var buffered = 0
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long) {
-                tick = listOf(vsync, arrival, fastest, thermal.toLong(), period)
+            @JvmStatic @Implementation fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long, deadline: Long) {
+                tick = listOf(vsync, arrival, fastest, thermal.toLong(), period, deadline)
             }
             @JvmStatic @Implementation fun attachBuffers(view: Int, width: Int, height: Int) { buffered = view }
             @JvmStatic @Implementation fun detachSurface(view: Int, window: Long) { if (view == buffered) buffered = 0 }
         }
     }
 
-    private fun tick(period: Long = 0): List<Long> {
-        HostFacts.turned(100, 105, period)
+    private fun tick(period: Long = 0, deadline: Long = 0): List<Long> {
+        HostFacts.turned(100, 105, period, deadline)
         return Frames.tick
     }
 
@@ -113,14 +113,17 @@ class HostFactsTest {
         )
         HostFacts.attached(views[0])
         val fastest = Math.round(1e9 / 120)
-        assertEquals(listOf(100L, 105L, fastest, 1L, 20_000_000L), tick(20_000_000L))
+        assertEquals(listOf(100L, 105L, fastest, 1L, 20_000_000L, 20_000_100L), tick(20_000_000L))
+        assertEquals(listOf(100L, 105L, fastest, 1L, 20_000_000L, 15_000_100L), tick(20_000_000L, 15_000_100L))
         val displays = context.getSystemService(DisplayManager::class.java)
         val second = ShadowDisplayManager.addDisplay("w230dp-h320dp-mdpi")
         try {
             val external = displays.getDisplay(second)
             HostFacts.onScreen(external)
+            val period = Math.round(1e9 / external.refreshRate)
             assertEquals(Math.round(1e9 / external.mode.refreshRate), tick()[2])
-            assertEquals(Math.round(1e9 / external.refreshRate), tick()[4])
+            assertEquals(period, tick()[4])
+            assertEquals(100L + period, tick()[5])
         } finally { ShadowDisplayManager.removeDisplay(second) }
     }
 }
