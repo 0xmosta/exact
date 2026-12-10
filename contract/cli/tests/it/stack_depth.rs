@@ -102,10 +102,11 @@ fn component_chain_source(components: usize, sites_each: usize) -> String {
     source
 }
 
-fn assert_small_stack(cases: Vec<(String, Option<&'static str>)>) {
+fn assert_small_stack(cases: Vec<(String, Option<&'static str>)>) -> std::time::Duration {
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(move || {
+            let started = crate::ThreadCpu::start();
             for (source, refused) in cases {
                 match (contract::compile(&source), refused) {
                     (Ok(_), None) => {}
@@ -115,10 +116,11 @@ fn assert_small_stack(cases: Vec<(String, Option<&'static str>)>) {
                     }
                 }
             }
+            started.elapsed()
         })
         .unwrap()
         .join()
-        .unwrap();
+        .unwrap()
 }
 
 #[test]
@@ -267,12 +269,10 @@ fn recursive_empty_slot_fills_are_bounded() {
     }
     let indent = " ".repeat(4 + 128 * 2);
     source.push_str(&format!("{indent}Recursive()\n{indent}Recursive()\n"));
-    let started = std::time::Instant::now();
-    assert_small_stack(vec![(source, Some("syntax-inline-depth"))]);
+    let took = assert_small_stack(vec![(source, Some("syntax-inline-depth"))]);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
-        "empty recursive fills took {:?}",
-        started.elapsed()
+        took < std::time::Duration::from_secs(5),
+        "empty recursive fills took {took:?}"
     );
 }
 
@@ -380,7 +380,7 @@ fn probe_view_pass_on_a_small_stack() {
 /// fill is not recursion and compiles.
 #[test]
 fn a_component_that_uses_itself_is_refused_at_once() {
-    let started = std::time::Instant::now();
+    let started = crate::ThreadCpu::start();
     let twice = "component App\n  view\n    Tree(n=1)\n\ncomponent Tree\n  props\n    n: number\n  view\n    column\n      text `${n}`\n      Tree(n=n + 1)\n      Tree(n=n + 2)\n";
     let e = contract::compile(twice).expect_err("recursion is refused");
     assert_eq!(e.id, "syntax-inline-depth");
@@ -448,15 +448,17 @@ fn child_derive_dags_and_long_derive_chains_fit_a_small_stack() {
             n - 1
         )
     };
-    let started = std::time::Instant::now();
-    assert_small_stack(vec![
+    let took = assert_small_stack(vec![
         (conditional, Some("syntax-derive-size")),
         (linear_child(3_000, false), Some("syntax-derive-depth")),
         (linear_child(3_000, true), Some("syntax-derive-depth")),
         (linear_root(3_000, false), None),
         (linear_root(3_000, true), None),
     ]);
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "derive chains took {took:?}"
+    );
 }
 
 #[test]

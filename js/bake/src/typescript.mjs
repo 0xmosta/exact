@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { resolve, relative, dirname, basename, join, sep, isAbsolute, toNamespacedPath } from 'node:path';
 // The bake writes the binding's generator beside this file in its stage (js/bake/src/resident.rs `BINDING`).
-import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools } from './__exact_binding.mjs';
+import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools, declaredSourceNames, sourceSpreadCandidates, overlappingSourceSpreads } from './__exact_binding.mjs';
 // And the settings' reader beside it (resident.rs `ENV`).
 import { appScriptPaths, canonicalPath, checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, normalizePath, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, redactSettings, relativeWithin, resolutionCandidates, settingSources, stagedSourceFiles, withinPath } from './__exact_env.mjs';
 import { grantsDeclaration, launchGrants as grantsWithLaunches, launchModule, launchSource } from './__exact_launch_setting.mjs';
@@ -1355,10 +1355,7 @@ function domDeclarations(app, names) {
  * say which there are (sb4 farm wave 7, E3: 061 and 066, 15 minutes). */
 function sourceNames(stage,diagnostics) {
   if(!/constraint 'keyof SourceMap'/.test(diagnostics))return '';
-  let text='';
-  try { text=readFileSync(resolve(stage,'app.contract.d.ts'),'utf8'); } catch { return ''; }
-  const map=text.match(/export interface SourceMap \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
-  const names=[...map.matchAll(/^\s+("[^"]+"|[A-Za-z_$][\w$]*):/gm)].map(m=>m[1].replace(/^"|"$/g,''));
+  const names=[...declaredSourceNames(stage)];
   return names.length ? `\nnote: Result<…> and Args<…> take a source's name, what the contract calls (\`resource x = name(…)\`, \`send slot = name(…)\`), never a resource's or mutation's own: ${names.map(n=>`'${n}'`).join(', ')}\n` : '';
 }
 
@@ -1446,7 +1443,7 @@ export async function check(stage, tsc, libraries) {
   const script=head.startsWith('#!') && head.split(/\s+/).some(word=>['node','bun'].includes(word.split('/').at(-1)));
   const args=['--project',resolve(stage,'__exact_tsconfig.json'),'--pretty','false','--listFiles','--traceResolution'];
   return new Promise((done, fail) => execFile(script ? process.execPath : tsc,script ? [tsc,...args] : args,
-    {cwd:stage,env:checkEnv,encoding:'utf8',maxBuffer:64*1024*1024,timeout:checkBound(),killSignal:'SIGKILL'}, (error, stdout, stderr) => {
+    {cwd:stage,env:checkEnv,encoding:'utf8',maxBuffer:64*1024*1024,timeout:checkBound(),killSignal:'SIGKILL'}, async (error, stdout, stderr) => {
       // (A tsc that never returns is stopped at the bound: checkBound above.)
       if (error?.killed && error.signal === 'SIGKILL') return fail(new Error(`the TypeScript check did not finish in ${boundWords(checkBound())} (tsc stopped)`));
       const {files,resolution,diagnostics}=checkerOutput(stdout);
@@ -1460,6 +1457,11 @@ export async function check(stage, tsc, libraries) {
       }
       try {
         checkFiles(stage, libraries, files);
+        const spreadNames=sourceSpreadCandidates(stage,(...a)=>createRequire(import.meta.url)('rolldown/utils').parseSync(...a));
+        if (spreadNames) {
+          const overlaps=await valueExports(stage,libraries,(checker,_type,api,program)=>overlappingSourceSpreads(stage,checker,api,program,spreadNames));
+          if (overlaps.length) return fail(new Error(overlaps.join('\n')));
+        }
         const cache=new Map();
         recordSourceInputs(stage,'types',files.map(file=>[file,packageOrigin(stage,file,{cache})]),undefined,{cache});
         recordSourceInputs(stage,'resolution',resolution.map(file=>[file,packageOrigin(stage,file,{cache})]),undefined,{cache});

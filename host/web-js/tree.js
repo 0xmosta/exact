@@ -1071,8 +1071,9 @@ export function lineHeight(e, value) {
   }
   const math = typeof value === 'string' ? parseLineHeightMath(value) : null;
   if (math) { delete e.$badLeading; return math; }
-  if (t && ((t.includes('(') && !t.startsWith('var(')) || !Number.isNaN(Number(t)) ||
-    (cssSupports('line-height', t) && !/^(?:normal|unset|inherit)$/i.test(t) && !t.startsWith('var(')))) {
+  const isVar = t && /^var\(/i.test(t);
+  if (t && ((t.includes('(') && !isVar) || !Number.isNaN(Number(t)) ||
+    (cssSupports('line-height', t) && !/^(?:normal|unset|inherit)$/i.test(t) && !isVar))) {
     if (value !== e.$badLeading) invalidStyle(e, 'line-height', value);
     e.$badLeading = value;
     return 'unset';

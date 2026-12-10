@@ -4,10 +4,10 @@
 // item 1). typescript.mjs writes one per declaration into the stage; the bake
 // writes this file beside typescript.mjs in its stage, under this name.
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { canonicalPath, relativeWithin } from './__exact_env.mjs';
-import { bare, propertyName, walkRuntime } from './__exact_portable.mjs';
+import { bare, lineColumn, propertyName, walkRuntime } from './__exact_portable.mjs';
 
 const OWN_CODE=/\.[cm]?[jt]sx?$/;
 
@@ -63,6 +63,107 @@ export async function unownedTools(checker, module, names, { SymbolFlags, TypeFl
       unowned.push(name);
   }
   return unowned;
+}
+
+/** Source names declared in `app.contract.d.ts`'s `SourceMap`, or an empty set. */
+export function declaredSourceNames(stage) {
+  let text='';
+  try { text=readFileSync(resolve(stage,'app.contract.d.ts'),'utf8'); } catch { return new Set(); }
+  const map=text.match(/export interface SourceMap \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
+  return new Set([...map.matchAll(/^\s+("[^"]+"|[A-Za-z_$][\w$]*):/gm)].map(m=>m[1].replace(/^"|"$/g,'')));
+}
+
+/** Declared source names when `app.ts` contains a spread object literal that could be a source table; otherwise null. */
+export function sourceSpreadCandidates(stage, parse) {
+  const names=declaredSourceNames(stage);
+  if (!names.size) return null;
+  const appPath=resolve(stage,'app.ts');
+  if (!existsSync(appPath)) return null;
+  const code=readFileSync(appPath,'utf8');
+  if (!code.includes('...')) return null;
+  const parsed=parse('app.ts',code);
+  if (parsed.errors?.length) return null;
+  let found=false;
+  const visit=node=>{
+    if (found || !node || typeof node!=='object') return;
+    if (Array.isArray(node)) { for (const child of node) visit(child); return; }
+    if (node.type==='ObjectExpression' && node.properties.length>=2 && node.properties.some(p=>p.type==='SpreadElement')) {
+      const directOk=node.properties.every(p=>p.type==='SpreadElement' || (propertyName(p)!==null && names.has(propertyName(p))));
+      if (directOk) { found=true; return; }
+    }
+    for (const key in node) visit(node[key]);
+  };
+  visit(parsed.program ?? parsed);
+  return found ? names : null;
+}
+
+/** Refuse object literals in `app.ts` that compose Contract source tables with overlapping source names (#3304). */
+export async function overlappingSourceSpreads(stage, checker, api, program, sourceNames) {
+  const appPath=resolve(stage,'app.ts');
+  const file=await program.getSourceFile(appPath);
+  if (!file) return [];
+  const code=readFileSync(appPath,'utf8'), at=lineColumn(code), errors=[];
+  const tokenStart=(pos,end)=>{
+    const m=/^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*/.exec(code.slice(pos,end));
+    return pos+(m ? m[0].length : 0);
+  };
+  const isCallable=async sym=>{
+    const t=await checker.getTypeOfSymbol(sym);
+    return Boolean(t && (await checker.getSignaturesOfType(t,api.SignatureKind.Call)).length>0);
+  };
+  const operandKeys=async type=>{
+    if (!type || type.flags & (api.TypeFlags.Any | api.TypeFlags.Unknown | api.TypeFlags.Never)) return [];
+    const parts=api.isUnionType(type) ? type.types : [type];
+    const keys=new Set();
+    for (const part of parts) {
+      if (!part || part.flags & (api.TypeFlags.Any | api.TypeFlags.Unknown | api.TypeFlags.Never)) continue;
+      for (const sym of await checker.getPropertiesOfType(part)) {
+        if (sourceNames.has(sym.name)) keys.add(sym.name);
+      }
+    }
+    return [...keys];
+  };
+  const walk=async node=>{
+    if (!node) return;
+    if (Array.isArray(node.properties) && node.properties.length>=2 && node.properties.some(p=>!p.name && p.expression)) {
+      const objType=await checker.getTypeAtLocation(node);
+      const objProps=objType ? await checker.getPropertiesOfType(objType) : [];
+      let isTable=objProps.length>0;
+      if (isTable) {
+        for (const sym of objProps) {
+          if (!sourceNames.has(sym.name) || !(await isCallable(sym))) { isTable=false; break; }
+        }
+      }
+      if (isTable) {
+        const seen=new Map();
+        for (const p of node.properties) {
+          const where=at(tokenStart(p.pos,p.end));
+          if (!p.name && p.expression) {
+            const label=`\`...${code.slice(p.expression.pos,p.expression.end).trim()}\``;
+            const spreadType=await checker.getTypeAtLocation(p.expression);
+            for (const name of await operandKeys(spreadType)) {
+              if (seen.has(name)) errors.push(`app.ts:${where}: duplicate source ${JSON.stringify(name)}: answered by both ${seen.get(name)} and ${label}`);
+              else seen.set(name,label);
+            }
+          } else if (p.name) {
+            const name=p.name.text ?? p.name.expression?.text;
+            if (name && sourceNames.has(name)) {
+              const label=`property \`${name}\``;
+              if (seen.has(name)) errors.push(`app.ts:${where}: duplicate source ${JSON.stringify(name)}: answered by both ${seen.get(name)} and ${label}`);
+              else seen.set(name,label);
+            }
+          }
+        }
+      }
+    }
+    if (typeof node.forEachChild==='function') {
+      const kids=[];
+      node.forEachChild(c=>{ kids.push(c); });
+      for (const c of kids) await walk(c);
+    }
+  };
+  await walk(file);
+  return errors;
 }
 
 /** Literal model tools in reachable data code; unresolved expressions retain the runtime check. */

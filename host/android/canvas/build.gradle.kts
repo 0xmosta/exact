@@ -72,12 +72,16 @@ android {
             "../../../packages/sign-in/android", "../../../packages/sign-in/test/android",
         ))
     }
-    // Robolectric keeps a sandbox for each SDK level and shadow set the tests name, more than
-    // Gradle's default 512 MB worker holds.
+    // Robolectric keeps a sandbox per SDK level and shadow set, and its native graphics
+    // runtime (`libnativeruntime`) holds permanent JNI global refs to loaded classes in
+    // each `SdkSandboxClassLoader`, preventing evicted sandboxes from unloading. Recycle
+    // the worker JVM every 20 test classes so heap and Metaspace stay bounded inside 1 GB
+    // across the full suite.
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = "1g"
+            it.forkEvery = 20L
             // Files outside this module read by unit tests: invalidate Gradle's cache when any changes.
             it.inputs.files(
                 "../../painted/src/presenter/requests.rs",

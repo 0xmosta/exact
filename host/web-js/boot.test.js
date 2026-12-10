@@ -281,3 +281,10 @@ test("deferred boot rollback discards mount-time data.ready callbacks while keep
     Resources.length = savedResources;
   }
 });
+
+test("tree.js lineHeight admits CSS var() in any ASCII case", async () => {
+  const { lineHeight } = await import("./tree.js");
+  const el = {};
+  expect(lineHeight(el, "VAR(--exact-leading, 24px)")).toBe("VAR(--exact-leading, 24px)");
+  expect(el.$badLeading).toBeUndefined();
+});

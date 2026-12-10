@@ -116,10 +116,7 @@ pub fn block_name(t: &Target) -> String {
 
 /// `var(--x)`'s name.
 pub fn reference(value: &str) -> Option<&str> {
-    value
-        .trim()
-        .strip_prefix("var(")?
-        .strip_suffix(')')
+    exact_color::function_args(value.trim(), "var")
         .map(str::trim)
         .filter(|n| n.starts_with("--") && !n.contains(','))
 }
@@ -626,5 +623,12 @@ mod tests {
             assert!(read.seen(&at, &format!("--color-c{n}")).0.is_some());
             assert_eq!(visits.get(), 0, "the resolved tail is memoized");
         }
+    }
+
+    #[test]
+    fn reference_matches_var_in_any_ascii_case() {
+        assert_eq!(reference("var(--ink)"), Some("--ink"));
+        assert_eq!(reference("VAR( --ink )"), Some("--ink"));
+        assert_eq!(reference("Var(--ink, #000)"), None);
     }
 }

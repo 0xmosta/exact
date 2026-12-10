@@ -403,3 +403,49 @@ mod window_commands;
 mod window_management;
 mod windows_shortcuts;
 mod zoom;
+
+/// This thread's CPU time on Unix (`CLOCK_THREAD_CPUTIME_ID`), or wall time elsewhere:
+/// excludes wait for a core when the suite runs alongside other builds.
+pub(crate) struct ThreadCpu {
+    #[cfg(unix)]
+    start: std::time::Duration,
+    #[cfg(not(unix))]
+    start: std::time::Instant,
+}
+
+impl ThreadCpu {
+    pub(crate) fn start() -> Self {
+        Self {
+            #[cfg(unix)]
+            start: Self::now(),
+            #[cfg(not(unix))]
+            start: std::time::Instant::now(),
+        }
+    }
+
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        #[cfg(unix)]
+        {
+            Self::now().saturating_sub(self.start)
+        }
+        #[cfg(not(unix))]
+        {
+            self.start.elapsed()
+        }
+    }
+
+    #[cfg(unix)]
+    fn now() -> std::time::Duration {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `t` is a valid `timespec` for `clock_gettime` to fill.
+        assert_eq!(
+            unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) },
+            0,
+            "this thread's CPU clock"
+        );
+        std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    }
+}

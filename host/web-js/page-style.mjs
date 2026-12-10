@@ -234,7 +234,7 @@ export function tokens(html) {
   return out;
 }
 
-const VAR = /var\(\s*(--[-\w]+)/g;
+const VAR = /var\(\s*(--[-\w]+)/gi;
 const ROOT = ':root{';
 
 /** The rules of `rules` (`analyze`'s) a document offering `have` can need, as one sheet. A `:root` rule keeps only

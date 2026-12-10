@@ -74,14 +74,21 @@ fn refusal(id: &str, message: String, span: Span) -> CompileError {
     }
 }
 
+fn has_ascii_ci(text: &str, needle: &[u8]) -> bool {
+    text.as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// A length the driver's style reader cannot resolve: `calc()` or `env()`,
 /// which the kernel lays out but the drawn box does not take.
 fn calculated(e: &Expr) -> bool {
+    let has = |s: &str| has_ascii_ci(s, b"calc(") || has_ascii_ci(s, b"env(");
     match e {
-        Expr::Str(s, _) => s.contains("calc(") || s.contains("env("),
-        Expr::Template(parts, _) => parts.iter().any(
-            |p| matches!(p, TemplatePart::Text(s) if s.contains("calc(") || s.contains("env(")),
-        ),
+        Expr::Str(s, _) => has(s),
+        Expr::Template(parts, _) => parts
+            .iter()
+            .any(|p| matches!(p, TemplatePart::Text(s) if has(s))),
         Expr::Ternary(_, a, b, _) => calculated(a) || calculated(b),
         _ => false,
     }
@@ -456,6 +463,18 @@ mod tests {
         assert_eq!(ids(branched), ["watch-image"]);
         let tokened = "component A\n  view\n    column border=\"1px solid accent.fill\" background-image=\"linear-gradient(accent.fill, white)\"\n      column background-image=\"conic-gradient(accent.fill, white)\"\n        text \"hi\"\n";
         assert_eq!(ids(tokened), ["snapshot-gradient"]);
+        // CSS function names match in any ASCII case (#3478).
+        let upper = "component A\n  view\n    column width=\"CALC(100% - 8px)\" padding-top=\"ENV(safe-area-inset-top)\" background-image=\"CONIC-GRADIENT(accent.fill, white)\"\n      column background-image=\"REPEATING-LINEAR-GRADIENT(accent.fill, white)\"\n        column background-image=\"URL(accent.fill)\"\n          text \"hi\"\n";
+        assert_eq!(
+            ids(upper),
+            [
+                "watch-calc",
+                "watch-calc",
+                "snapshot-gradient",
+                "snapshot-gradient",
+                "snapshot-gradient",
+            ]
+        );
     }
 
     /// An app directory holding `files`, removed on drop.

@@ -24,6 +24,17 @@ class WidgetsTest {
     @After
     fun tearDown() {
         storeDir.deleteRecursively()
+        File(context.filesDir, "data/widget-store-generation").delete()
+    }
+
+    private fun writeStoreRevision(value: String?) {
+        val file = File(context.filesDir, "data/widget-store-generation")
+        if (value == null) {
+            file.delete()
+        } else {
+            file.parentFile?.mkdirs()
+            file.writeText(value)
+        }
     }
 
     @Test
@@ -48,24 +59,58 @@ class WidgetsTest {
     }
 
     @Test
-    fun the_apps_request_drops_the_kept_timeline_before_a_refresh_that_fails() {
-        // Account A's timeline is kept; then the app signs out, offline, and asks its widgets to refresh.
+    fun the_apps_request_drops_the_kept_timeline_only_when_the_store_revision_changed() {
         val shown = """[{"date":0.0,"props":{"name":"account A"}}]"""
         val asked = Widgets.answer
         try {
-            for (fromApp in listOf(true, false)) {
-                // A kind each: the first request's worker still writes its retry while the second keeps.
-                val kind = "account-$fromApp"
-                Store(context, kind).keep(Timeline.admit(shown), Double.MAX_VALUE)
-                val kept = ArrayBlockingQueue<String>(1)
-                Widgets.answer = { c, k, _, _ ->
-                    kept.put(Store(c, k).timeline()?.current(0.0)?.props ?: "none")
-                    """{"error":"offline"}"""
-                }
-                Widgets.request(context, kind, true, null, null, fromApp)
-                // What a failed refresh falls back to: nothing after the app's request, the last good copy otherwise.
-                assertEquals("fromApp=$fromApp", if (fromApp) "none" else """{"name":"account A"}""", kept.poll(10, TimeUnit.SECONDS))
+            // 1. Unchanged store revision: visiting the app and stopping offline keeps the last timeline (#3539).
+            writeStoreRevision("1")
+            val unchanged = "account-unchanged"
+            Store(context, unchanged).keep(Timeline.admit(shown), Double.MAX_VALUE)
+            val keptUnchanged = ArrayBlockingQueue<String>(1)
+            Widgets.answer = { c, k, _, _ ->
+                keptUnchanged.put(Store(c, k).timeline()?.current(0.0)?.props ?: "none")
+                """{"error":"offline"}"""
             }
+            Widgets.request(context, unchanged, true, null, null, fromApp = true)
+            assertEquals("""{"name":"account A"}""", keptUnchanged.poll(10, TimeUnit.SECONDS))
+
+            // 2. Changed store revision (e.g. sign-out): APP_REFRESH drops the kept timeline before refresh.
+            val changed = "account-changed"
+            Store(context, changed).keep(Timeline.admit(shown), Double.MAX_VALUE)
+            writeStoreRevision("2")
+            val keptChanged = ArrayBlockingQueue<String>(1)
+            Widgets.answer = { c, k, _, _ ->
+                keptChanged.put(Store(c, k).timeline()?.current(0.0)?.props ?: "none")
+                """{"error":"offline"}"""
+            }
+            Widgets.request(context, changed, true, null, null, fromApp = true)
+            assertEquals("none", keptChanged.poll(10, TimeUnit.SECONDS))
+
+            // 3. Corrupt revision counter fails closed and drops the kept timeline.
+            val corrupt = "account-corrupt"
+            Store(context, corrupt).keep(Timeline.admit(shown), Double.MAX_VALUE)
+            writeStoreRevision("corrupt")
+            val keptCorrupt = ArrayBlockingQueue<String>(1)
+            Widgets.answer = { c, k, _, _ ->
+                keptCorrupt.put(Store(c, k).timeline()?.current(0.0)?.props ?: "none")
+                """{"error":"offline"}"""
+            }
+            Widgets.request(context, corrupt, true, null, null, fromApp = true)
+            assertEquals("none", keptCorrupt.poll(10, TimeUnit.SECONDS))
+
+            // 4. A store write landing mid-refresh never persists the answer computed under the older revision.
+            writeStoreRevision("3")
+            val raced = "account-raced"
+            val done = ArrayBlockingQueue<Unit>(1)
+            Widgets.answer = { _, _, _, _ ->
+                writeStoreRevision("4")
+                shown
+            }
+            Widgets.request(context, raced, true, null, null, fromApp = false)
+            Widgets.worker.post { done.put(Unit) }
+            assertTrue(done.poll(10, TimeUnit.SECONDS) != null)
+            assertNull(Store(context, raced).timeline())
         } finally {
             Widgets.answer = asked
         }

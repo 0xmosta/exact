@@ -766,7 +766,9 @@ fn looks_like_length(v: &str) -> bool {
     ["px", "rem", "em", "%"].iter().any(|u| {
         v.strip_suffix(u)
             .is_some_and(|n| n.trim().parse::<f64>().is_ok())
-    }) || v.starts_with("calc(")
+    }) || v
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("calc("))
 }
 
 /// The role overrides the mapped tokens mean, each offered alone; none
