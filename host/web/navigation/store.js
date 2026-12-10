@@ -38,7 +38,7 @@ export function pageEntries(windowScoped, owed = [], prefix) {
   const area = windowScoped ? sessionStorage : localStorage, entries = new Map();
   for (let i = 0; i < area.length; i++) {
     const key = area.key(i), name = storeName(key, windowScoped, prefix), value = name == null ? null : area.getItem(key);
-    if (value != null) entries.set(name, value);
+    if (value != null && !value.startsWith("exact.key:mem:")) entries.set(name, value);
   }
   for (const [name, value] of owed) value == null ? entries.delete(name) : entries.set(name, value);
   return Array.from(entries, ([name, value]) => [wellFormed(name), wellFormed(value)]);
@@ -53,7 +53,7 @@ export function storeInPage(
   prefix = typeof EXACT_RELEASE_STATE === "string" && EXACT_RELEASE_STATE ? EXACT_RELEASE_STATE : "exact.state.",
 ) {
   const key = name.startsWith("exact.state.") ? prefix + name.slice("exact.state.".length) : "exact.secret." + name,
-    write = () => value == null ? storage.removeItem(key) : storage.setItem(key, value);
+    write = () => value == null || String(value).startsWith("exact.key:mem:") ? storage.removeItem(key) : storage.setItem(key, value);
   try {
     try {
       write();
@@ -89,16 +89,25 @@ export function storeInPage(
   locks = globalThis.navigator?.locks,
   prefix = typeof EXACT_RELEASE_STATE === "string" && EXACT_RELEASE_STATE ? EXACT_RELEASE_STATE : "exact.state.",
 ) {
-  const pending = new Map();
+  const pending = new Map(), ephemeral = new Map();
   const storageKey = name => name.startsWith("exact.state.") ? prefix + name.slice("exact.state.".length) : "exact.secret." + name;
+  const track = (name, value) => {
+    if (!name.startsWith(WINDOW_STATE) && typeof value === "string" && value.startsWith("exact.key:mem:")) ephemeral.set(name, value);
+    else ephemeral.delete(name);
+  };
   return {
-    discard(name) {
+    discard(name, value) {
       pending.delete(name);
+      if (arguments.length > 1) track(name, value);
     },
     // Another tab or frame wrote `name` in `localStorage` or, `windowScoped`, `sessionStorage`, or with a null `name`
     // cleared it. That write is newer than a failed one of this page's to the same key, which is let go with its retry
     // whatever the key holds now: `owed` cannot tell when the other tab put back the value seen at the failure.
     heard(name, windowScoped) {
+      if (!windowScoped) {
+        if (name == null) ephemeral.clear();
+        else ephemeral.delete(name);
+      }
       for (const [pendingName, entry] of pending) {
         const named = name == null ? pendingName.startsWith(WINDOW_STATE) === windowScoped : pendingName === name;
         if (named && Object.hasOwn(entry, "before")) pending.delete(pendingName);
@@ -107,9 +116,10 @@ export function storeInPage(
     // The writes to `localStorage` or, `windowScoped`, `sessionStorage` that failed and are owed still, as
     // `[name, value]` (a null value removes): each while its key holds what it held at the failure, as `flush` retries
     // it, so another tab's write to some other key leaves the choice on screen. A newer value there supersedes it, and
-    // its retry is let go.
+    // its retry is let go. Unpersisted in-memory key handles stay live in this page across unrelated peer events.
     owed(windowScoped) {
       const owed = [];
+      if (!windowScoped) for (const [name, value] of ephemeral) owed.push([name, value]);
       for (const [name, entry] of pending) {
         if (name.startsWith(WINDOW_STATE) !== windowScoped || !Object.hasOwn(entry, "before")) continue;
         const key = storageKey(name);
@@ -119,6 +129,7 @@ export function storeInPage(
       return owed;
     },
     set(name, value) {
+      track(name, value);
       pending.set(name, {
         value,
         warned: false

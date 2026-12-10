@@ -322,6 +322,33 @@ test('release Wasm state prefix scopes app state, window state, scheme, and loca
   }
 });
 
+test('volatile exact.key:mem: handles are never persisted to localStorage and stay live across unrelated peer storage events', async () => {
+  const local = page(4000, { 'exact.secret.dpop': 'stale-persisted', 'exact.state.tone': '"light"' });
+  const prevLocal = globalThis.localStorage;
+  globalThis.localStorage = local;
+  try {
+    const store = pageStore(async () => () => {}, () => local, () => {}, { request: (_k, fn) => fn() });
+    const handle = 'exact.key:mem:11111111-2222-3333-4444-555555555555';
+    store.set('dpop', handle);
+    await store.flush();
+    expect(local.getItem('exact.secret.dpop')).toBeNull();
+    // Unrelated peer storage event keeps this page's live in-memory key handle in pageEntries(false, owed).
+    local.setItem('exact.state.tone', '"dark"');
+    store.heard('exact.state.tone', false);
+    expect(pageEntries(false, store.owed(false))).toEqual([['exact.state.tone', '"dark"'], ['dpop', handle]]);
+    // A fresh reload reads no owed ephemeral entries and ignores any stray volatile handle in localStorage.
+    expect(pageEntries(false)).toEqual([['exact.state.tone', '"dark"']]);
+    local.setItem('exact.secret.dpop', handle);
+    expect(pageEntries(false)).toEqual([['exact.state.tone', '"dark"']]);
+    // Another tab writing the same secret supersedes the in-memory handle.
+    local.setItem('exact.secret.dpop', 'peer-value');
+    store.heard('dpop', false);
+    expect(pageEntries(false, store.owed(false))).toEqual([['exact.state.tone', '"dark"'], ['dpop', 'peer-value']]);
+  } finally {
+    if (prevLocal === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLocal;
+  }
+});
+
 test('release buildHostGlue binds EXACT_RELEASE_STATE into bundled glue.js and navigation.js', async () => {
   const root = resolve(import.meta.dir, '../../..');
   const out = mkdtempSync(resolve(tmpdir(), 'exact-wasm-host-scope-'));

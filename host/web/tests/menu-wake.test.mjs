@@ -20,7 +20,7 @@ const KEY_CODES = { ArrowDown: 40, ArrowUp: 38, Escape: 27, Enter: 13 };
 async function sendKey(cdp, sessionId, key) {
   const code = KEY_CODES[key];
   for (const type of ['keyDown', 'keyUp']) {
-    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code }, sessionId);
+    await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) }, sessionId);
   }
 }
 
@@ -85,7 +85,7 @@ check('JS activate=interaction page wakes on ArrowDown/ArrowUp on a menu button,
     expect(built.status, built.stdout + built.stderr).toBe(0);
     server = createServer(async (req, res) => {
       const path = new URL(req.url, 'http://127.0.0.1').pathname;
-      if (path.endsWith('/input-glue.js') && holdInputGlue) await holdInputGlue;
+      if (/\/input-glue(?:-[^/]+)?\.js$/.test(path) && holdInputGlue) await holdInputGlue;
       const rel = path === '/' ? 'index.html' : path.slice(1);
       try {
         const body = readFileSync(resolve(dist, rel));
@@ -93,7 +93,7 @@ check('JS activate=interaction page wakes on ArrowDown/ArrowUp on a menu button,
           : rel.endsWith('.js') ? 'text/javascript; charset=utf-8'
             : rel.endsWith('.css') ? 'text/css; charset=utf-8'
               : 'application/octet-stream';
-        res.writeHead(200, { 'content-type': type });
+        res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
         res.end(body);
       } catch {
         res.writeHead(404);
@@ -200,6 +200,32 @@ check('JS activate=interaction page wakes on ArrowDown/ArrowUp on a menu button,
         poll();
       })`);
       expect(await evalIn(cdp, sid, '[document.activeElement?.dataset?.testid, document.querySelector("[data-testid=keys-count]").textContent]')).toEqual(['m2-b', 'keys:1']);
+    }
+
+    // 7. Post-adoption gap while input-glue.js is still loading: opening a menu with Enter and pressing ArrowDown moves focus immediately, and releasing input-glue.js does not double-step.
+    {
+      holdInputGlue = new Promise(ok => { releaseInputGlue = ok; });
+      const sid = await openSleeping();
+      await evalIn(cdp, sid, 'document.querySelector("[data-testid=btn-plain]").focus()');
+      await sendKey(cdp, sid, 'Enter');
+      await evalIn(cdp, sid, `new Promise((ok, no) => {
+        const by = Date.now() + 5000;
+        const poll = () => document.activeElement?.dataset?.testid === 'm1-a'
+          ? ok() : Date.now() > by ? no(new Error('m1 did not focus first row on Enter')) : setTimeout(poll, 10);
+        poll();
+      })`);
+      expect(await evalIn(cdp, sid, '!!self.exact?.strayClick')).toBe(false);
+      await sendKey(cdp, sid, 'ArrowDown');
+      expect(await evalIn(cdp, sid, 'document.activeElement?.dataset?.testid')).toBe('m1-b');
+      releaseInputGlue();
+      holdInputGlue = null;
+      await evalIn(cdp, sid, `new Promise((ok, no) => {
+        const by = Date.now() + 5000;
+        const poll = () => self.exact?.strayClick ? ok() : Date.now() > by ? no(new Error('input-glue did not install')) : setTimeout(poll, 10);
+        poll();
+      })`);
+      await sendKey(cdp, sid, 'ArrowDown');
+      expect(await evalIn(cdp, sid, 'document.activeElement?.dataset?.testid')).toBe('m1-a');
     }
   } finally {
     releaseInputGlue?.();

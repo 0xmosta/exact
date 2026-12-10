@@ -58,6 +58,28 @@ export function analyzeWriterFile(file, code) {
   const planHelperNames = PLAN_HELPERS[file.split(/[/\\]/).pop()];
   const reassigned = new Set(), declared = new Set(), iterated = new Set(), observed = new Set(), exported = new Set(), exportedPlan = new Set(), read = new Set(), helpers = [];
   const add = (map, k, v) => { let list = map.get(k); if (!list) map.set(k, list = []); list.push(v); };
+  // String literals inside a MutationObserver `attributeFilter`: either a literal array or `"a b".split(" ")`
+  // (including `+`-concatenated literals), which read attributes and never write them.
+  const isStringConcat = n => !!n && (literal(n) !== null
+    || (n.type === 'ParenthesizedExpression' && isStringConcat(n.expression))
+    || (n.type === 'BinaryExpression' && n.operator === '+' && isStringConcat(n.left) && isStringConcat(n.right)));
+  const markStringConcat = n => {
+    if (!n) return;
+    if (literal(n) !== null) read.add(n.start);
+    else if (n.type === 'ParenthesizedExpression') markStringConcat(n.expression);
+    else if (n.type === 'BinaryExpression') { markStringConcat(n.left); markStringConcat(n.right); }
+  };
+  const markFilterLiterals = node => {
+    if (!node) return;
+    if (node.type === 'ArrayExpression') {
+      for (const e of node.elements) if (e && (e.type === 'Literal' || e.type === 'TemplateLiteral')) read.add(e.start);
+    } else if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed
+      && node.callee.property.name === 'split' && node.arguments.every(a => literal(a) !== null)
+      && isStringConcat(node.callee.object)) {
+      markStringConcat(node.callee.object);
+      for (const a of node.arguments) read.add(a.start);
+    }
+  };
   // Every name an assignment's target sets: `x = …`, `[x] = …`, `({ x } = …)`, a loop's head without a declaration.
   const targets = node => !node ? [] : node.type === 'Identifier' ? [node]
     : node.type === 'ArrayPattern' ? node.elements.flatMap(targets)
@@ -105,7 +127,7 @@ export function analyzeWriterFile(file, code) {
         if (node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.property.name === 'observe' && node.arguments[1]?.type === 'ObjectExpression') {
           const prop = node.arguments[1].properties.find(p => p.type === 'Property' && !p.computed && (p.key.type === 'Identifier' ? p.key.name : literal(p.key)) === 'attributeFilter');
           if (prop?.value.type === 'Identifier') observed.add(prop.value.start);
-          else if (prop?.value.type === 'ArrayExpression') for (const e of prop.value.elements) if (e && (e.type === 'Literal' || e.type === 'TemplateLiteral')) read.add(e.start);
+          else markFilterLiterals(prop?.value);
         }
         return;
       }
@@ -208,8 +230,8 @@ export function analyzeWriterFile(file, code) {
   const names = v => v && !v.objects.length && v.built.every(pieces => pieces.some(Boolean));
   for (const [k, init] of values) {
     const rs = refs.get(k);
-    if (!reassigned.has(k) && !exported.has(k) && init.type === 'ArrayExpression' && rs?.length && rs.every(start => observed.has(start))) {
-      for (const e of init.elements) if (e && (e.type === 'Literal' || e.type === 'TemplateLiteral')) read.add(e.start);
+    if (!reassigned.has(k) && !exported.has(k) && rs?.length && rs.every(start => observed.has(start))) {
+      markFilterLiterals(init);
     }
   }
   const isElementProto = n => n?.type === 'MemberExpression' && !n.computed && n.property.name === 'prototype'

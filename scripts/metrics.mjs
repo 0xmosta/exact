@@ -299,14 +299,13 @@ if (process.argv.includes('--stress-url')) {
 // entry moves +13 B from runtime chunk filename hash churn.
 // Web runtime fixes (#2788 media translate, #2778 pointerup/offsets, #2782 link roles, package-call lifecycle, #2292
 // app:/ roots/refresh): starter eager drops 43 B; realworld/caltrain eager rise +76/+45 B and caltrain entry +2 B.
-// Covered route hiding (#4057, `data-exact-route-hidden` in routes.js): starter/caltrain eager +10/+22 B, realworld entry +19 B (hash churn), realworld eager -11 B, caltrain entry -5 B (LLP 1047.002 D5.1).
-// Advance-refusal preservation (clock.js/schedule.js): starter/realworld eager -117/-21 B, caltrain entry -31 B, caltrain eager +38 B (LLP 1047.002 D5.1).
+// Covered route hiding (#4057), advance-refusal preservation (clock.js/schedule.js), and memory-only kept-key handles (`exact.key:mem:`): LLP 1047.002 D5.1 tripwires.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 9086, eager: 9086 },
-  starter: { target: 45 * 1024, entry: 3142, eager: 87778 },
-  realworld: { target: 45 * 1024, entry: 11584, eager: 119014 },
+  starter: { target: 45 * 1024, entry: 3142, eager: 88140 },
+  realworld: { target: 45 * 1024, entry: 11584, eager: 119082 },
   'video-player': { target: 17 * 1024, entry: 4888, eager: 46260 },
-  caltrain: { target: 25 * 1024, entry: 10807, eager: 135308 },
+  caltrain: { target: 25 * 1024, entry: 10829, eager: 135407 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

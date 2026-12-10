@@ -432,7 +432,7 @@ function apply(batch) {
           // starts from nothing; a named `--storage` keeps this origin's keys.
           if (agentKeepsStore) {
             if (op.durable) {
-              pendingStore.discard(op.name);
+              pendingStore.discard(op.name, op.value);
             } else {
               pendingStore.set(op.name, op.value);
             }

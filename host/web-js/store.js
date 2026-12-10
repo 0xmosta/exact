@@ -2,6 +2,7 @@
 // writes kept once it stands, another tab's taken, and `exclusive` leases. Linked by a plan with a data module, the only
 // code that reads or writes the store (host/web-js/build.mjs).
 import { Store, secretPrefix, say } from './rt.js';
+const MEM = 'exact.key:mem:';
 Object.assign(Store, {
   exclusive(k, work) {
     return import('./storage-environment.js').then(m => m.exclusiveSecret(this, secretPrefix(), k, work));
@@ -28,7 +29,7 @@ Object.assign(Store, {
               return;
             }
             entry.before = before;
-            entry.v == null ? localStorage.removeItem(p + k) : localStorage.setItem(p + k, entry.v);
+            entry.v == null || entry.v.startsWith(MEM) ? localStorage.removeItem(p + k) : localStorage.setItem(p + k, entry.v);
             this.pending.delete(k);
           } catch (e) {
             failed(e);
@@ -52,7 +53,10 @@ Object.assign(Store, {
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k.startsWith(p)) this.map.set(k.slice(p.length), localStorage.getItem(k));
+        if (k.startsWith(p)) {
+          const v = localStorage.getItem(k);
+          if (!v?.startsWith(MEM)) this.map.set(k.slice(p.length), v);
+        }
       }
     } catch {}
     // Another tab of the app wrote or removed a key, or cleared the store (LLP 1030.004 D2).

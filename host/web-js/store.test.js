@@ -629,6 +629,56 @@ test("a kept key's name holds its new handle only once the pair is kept, and the
   expect(await store.key('token')).toBe(second);
 });
 
+test('a memory-only kept key stays live in this page, never persists to localStorage, and clears any older persisted entry', async () => {
+  const { keyStore, exclusiveSecret } = await import('../web/storage-environment.js');
+  const granted = { version: 1, entries: [[1, 'secret.keep token', ['secret-keep', 'token'], null]], error: null, seal: 'b22a759eedfe6bc2' };
+  const disk = new Map([['exact.secret.token', 'stale-persisted']]);
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const pair = { privateKey: { kind: 'priv' }, publicKey: { kind: 'pub' } };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    get length() { return disk.size; },
+    key: i => [...disk.keys()][i] ?? null,
+    getItem: k => disk.get(k) ?? null,
+    setItem: (k, v) => { disk.set(k, String(v)); },
+    removeItem: k => { disk.delete(k); },
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request: (_k, fn) => Promise.resolve().then(fn) } } });
+  Store.map.clear(); Store.writes.length = 0; Store.pending.clear();
+  try {
+    Store.load();
+    expect(Store.get('token')).toBe('stale-persisted');
+    // No indexedDB -> memory-only keyStore (same non-persisted path as WebKit DataCloneError).
+    const service = keyStore('test-mem', null, () => {});
+    const facade = createSecretFacade(
+      { get: k => Store.get(k), set: (k, v) => Store.set(k, v), exclusive: (k, w) => exclusiveSecret(Store, 'exact.secret.', k, w) },
+      granted, () => Promise.resolve(service),
+    );
+    await facade.keepKey('token', pair);
+    await Store.persist();
+    expect(facade.has('token')).toBe(true);
+    expect(Store.get('token')).toMatch(/^exact\.key:mem:/);
+    expect(await facade.key('token')).toEqual(pair);
+    expect(disk.has('exact.secret.token')).toBe(false);
+    // An exclusive lease on the same page keeps the in-memory handle alive while recovery clears it.
+    expect(await facade.exclusive('token', () => facade.key('token'))).toEqual(pair);
+    expect(disk.has('exact.secret.token')).toBe(false);
+    disk.set('exact.exclusive.exact.secret.token', '1');
+    expect(await facade.exclusive('token', () => facade.has('token'))).toBe(false);
+    // After a reload (new page loading localStorage), neither has() nor key() sees the unpersisted handle.
+    await facade.keepKey('token', pair);
+    await Store.persist();
+    Store.map.clear(); Store.writes.length = 0; Store.pending.clear();
+    Store.load();
+    expect(facade.has('token')).toBe(false);
+    expect(await facade.key('token')).toBeNull();
+  } finally {
+    Store.map.clear(); Store.writes.length = 0; Store.pending.clear();
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage); else delete globalThis.localStorage;
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator;
+  }
+});
+
 test('secret names and values use the native string conversion', () => {
   const granted = { version: 1, entries: [[1, 'secret.keep token', ['secret-keep', 'token'], null]], error: null, seal: 'b22a759eedfe6bc2' };
   const backing = new Map(), store = createSecretFacade(backing, granted, () => Promise.resolve({}));

@@ -854,7 +854,7 @@ export function mutate(work) {
 host.ready = undefined;
 globalThis.exact = {
   ...globalThis.exact,
-  discardSecretWrite: (name) => pendingStore.discard(name),
+  discardSecretWrite: (...args) => pendingStore.discard(...args),
   mutate,
   devFirst: () => devFirst(),
   pageFacts: Object.assign(pageFacts, { changed: () => pageChanged() }),

@@ -308,6 +308,29 @@ function menuRows() {
     else if (ROVING) globalThis.exact?.menuArrow?.delete(pop);
     toggled(pop, true, source);
   }
+  // Bridge menu arrow navigation before after-paint input-glue.js installs (`exact.strayClick`), so pressing
+  // ArrowDown/ArrowUp/Home/End inside a menu that woke a rendered page moves focus immediately instead of dropping.
+  if (ROVING) document.addEventListener("keydown", e => {
+    if (globalThis.exact?.strayClick || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.key === "Process" || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!/^(Arrow(Up|Down)|Home|End)$/.test(e.key)) return;
+    const el = e.target, root = document.getElementById("exact-root");
+    if (!(el instanceof Element) || !root || !contains(root, el) || matches(el, "input, textarea, select, [contenteditable]")) return;
+    const menu = Element.prototype.closest.call(el, '[role="menu"]');
+    if (!menu || !contains(root, menu)) return;
+    const all = [...Element.prototype.querySelectorAll.call(menu, 'button, a[href], [role^="menuitem"]')].filter(n => Element.prototype.closest.call(n, '[role="menu"]') === menu);
+    const ok = all.filter(n => usable(n) && menuRowFocusable(n));
+    const quiet = hasAttr(menu, "data-exact-quiet");
+    if (!quiet && !all.includes(el)) return;
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    const rows = all.filter(n => n === el || ok.includes(n));
+    const next = quiet ? ok.at(e.key === "ArrowDown" || e.key === "Home" ? 0 : -1)
+      : step ? rows[(rows.indexOf(el) + step + rows.length) % rows.length]
+      : e.key === "Home" ? ok[0] ?? el : ok.at(-1) ?? el;
+    if (!next) return;
+    e.preventDefault();
+    if (next !== el) next.focus();
+    if (document.activeElement === next) removeAttr(menu, "data-exact-quiet");
+  });
 }
 
 (globalThis.exact ??= {}).menuRows = menuRows;

@@ -63,8 +63,11 @@ test("an attribute is written where Exact's code names it outside a read, sets i
       if (el.matches('[data-listrows]') && el.getAttribute('data-liststyle')) el.removeAttribute('swipecontent');
       tree.carrying('navigationPresentation');
       const WATCHED = ['data-watched-only', 'data-destructive'];
+      const SPLIT_WATCHED = ('data-split-one ' + 'data-split-two').split(' ');
       observer.observe(root, { attributes: true, attributeFilter: WATCHED });
+      observer.observe(root, { attributes: true, attributeFilter: SPLIT_WATCHED });
       observer.observe(el, { attributes: true, attributeFilter: ['data-inline-filter'] });
+      observer.observe(el, { attributes: true, attributeFilter: 'data-inline-split-a data-inline-split-b'.split(' ') });
       Element.prototype.closest.call(el, '[data-proto-read]');
       globalThis.Element.prototype.matches.call(el, '[data-global-proto-read]');
       const matches = (e, sel) => Element.prototype.matches.call(e, sel);
@@ -95,7 +98,7 @@ test("an attribute is written where Exact's code names it outside a read, sets i
   const written = ['role', 'aria-checked', 'data-button-style', 'tabindex', 'aria-invalid', 'aria-label', 'title', 'muted', 'loop',
     'data-exact-width', 'data-exact-field', 'data-exact-on', 'data-exact-quiet', 'aria-selected', 'viewbox'];
   expect([written.filter(a => !code.writes(`a:${a}`)),
-    ['data-listrows', 'data-liststyle', 'swipecontent', 'data-destructive', 'navigationpresentation', 'data-watched-only', 'data-inline-filter', 'data-proto-read', 'data-global-proto-read', 'data-global-wrap-read'].filter(a => code.writes(`a:${a}`))])
+    ['data-listrows', 'data-liststyle', 'swipecontent', 'data-destructive', 'navigationpresentation', 'data-watched-only', 'data-split-one', 'data-split-two', 'data-inline-filter', 'data-inline-split-a', 'data-inline-split-b', 'data-proto-read', 'data-global-proto-read', 'data-global-wrap-read'].filter(a => code.writes(`a:${a}`))])
     .toEqual([[], []]);
   expect(code.open).toEqual({ tags: false, attributes: false });
   const readOnlyMatches = writes(`const matches = (e, sel) => Element.prototype.matches.call(e, sel); matches(el, 'button[data-button-style]');`);

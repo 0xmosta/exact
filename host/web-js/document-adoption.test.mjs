@@ -1221,6 +1221,8 @@ component Page
                 text "Ext"
               link testId="disabled-link"
                 text "Disabled"
+              link role="link" testId="authored-disabled-link"
+                text "Authored disabled"
               button "Flip" press=flip testId="flip"
               column height=1500
 `;
@@ -1251,6 +1253,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`persisted if-ar
           const row = document.querySelector('[data-testid="list-row"]');
           const ext = document.querySelector('[data-testid="ext-link"]');
           const dis = document.querySelector('[data-testid="disabled-link"]');
+          const authoredDis = document.querySelector('[data-testid="authored-disabled-link"]');
           const menuBtn = document.querySelector('[data-testid="menu-btn"]');
           return {
             adopted: exact.journal.some(l => l.endsWith('adopted the document')),
@@ -1263,6 +1266,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`persisted if-ar
             extTarget: ext.getAttribute('target'),
             extRel: ext.getAttribute('rel'),
             disRole: dis.getAttribute('role'),
+            authoredDisRole: authoredDis.getAttribute('role'),
           };
         });
         expect(matched, `${engine} matching unmarked=${unmarked}`).toEqual({
@@ -1275,7 +1279,8 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`persisted if-ar
           wrapperRole: 'listitem',
           extTarget: '_blank',
           extRel: 'external noopener',
-          disRole: 'link',
+          disRole: null,
+          authoredDisRole: 'link',
         });
         if (unmarked) {
           await page.click('[data-testid="flip"]');

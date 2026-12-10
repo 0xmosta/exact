@@ -1204,9 +1204,10 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       pointer(el, on, fire) {
         const contacts = new Map(), hover = { move: null, spent: false };
         let frame = 0;
+        const live = () => el.isConnected && !el.closest("[data-exiting]");
         const wants = kind => el.exactHandlers?.includes(kind);
         const record = (e, lifted = false, button) => pointerLine(el, e, lifted, button);
-        const flushOne = c => { const m = c.move; c.move = null; if (m && wants("pointermove") && ready()) fire(31, record(m)); };
+        const flushOne = c => { const m = c.move; c.move = null; if (m && wants("pointermove") && ready() && live()) fire(31, record(m)); };
         // A move goes out in its own event unless one went out for that contact since the last animation frame; then
         // the latest goes at the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
         const tick = () => {
@@ -1244,7 +1245,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
             const all = [...contacts.entries()], s = (e.exactStopped ??= {}); contacts.clear(); detach();
             for (const [id, c] of all) {
               releaseCapturedPointer(c.start, id); suppressPointerClick(id); flushOne(c);
-              if (wants("pointercancel") && ready() && el.isConnected && !(s[id] ??= {}).exactStopped) fire(65, record(c.last, true, -1), s[id]);
+              if (wants("pointercancel") && ready() && live() && !(s[id] ??= {}).exactStopped) fire(65, record(c.last, true, -1), s[id]);
             }
             return;
           }
@@ -1253,7 +1254,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
           // Losing capture ends a contact a `pan` took (`exactPan`, below; LLP 1057.001 §6), except the capture that pan
           // moves to its own node; for non-pan contacts, transfer capture to a surviving holder if the captured node detached.
           if (e.type === "lostpointercapture") {
-            if (!c.start.exactPan) { if (el.isConnected && !el.closest("[data-exiting]")) recapturePointer(e, c.start, el); return; }
+            if (!c.start.exactPan) { if (live()) recapturePointer(e, c.start, el); return; }
             if (e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId))) return;
           }
           const lifted = e.type === "pointerup";
@@ -1262,8 +1263,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
           flushOne(c);
           contacts.delete(e.pointerId);
           if (contacts.size === 0) detach();
-          // Never for a removed node, nor past a handler further in that stopped this up (`exactStopped`, glue.js).
-          if (wants(lifted ? "pointerup" : "pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(lifted ? 30 : 65, record(stale ? c.last : e, true, lifted ? e.button : -1), e);
+          // Never for a removed node, or one kept only for its exit animation, nor past a handler further in that stopped this up (`exactStopped`, glue.js).
+          if (wants(lifted ? "pointerup" : "pointercancel") && ready() && live() && !e.exactStopped) fire(lifted ? 30 : 65, record(stale ? c.last : e, true, lifted ? e.button : -1), e);
         };
         const disabled = () => el.matches(":disabled") || el.hasAttribute("disabled") || inertAncestor(el);
         // A free pointer over it: the innermost node hearing moves takes them.
@@ -1276,11 +1277,11 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         return (e, hold) => {
           if (!hold) {
             const c = contacts.get(e.pointerId);
-            if (c?.downOf === e && el.isConnected && !disabled() && wants("pointerdown") && ready() && !e.exactStopped) { c.downOf = null; fire(29, record(e), e); }
+            if (c?.downOf === e && live() && !disabled() && wants("pointerdown") && ready() && !e.exactStopped) { c.downOf = null; fire(29, record(e), e); }
             return;
           }
           // Any button or simultaneous touch (LLP 1005 §Events, #3002; studio diary R22).
-          if (contacts.has(e.pointerId) || !el.isConnected || disabled()) return;
+          if (contacts.has(e.pointerId) || !live() || disabled()) return;
           const owner = !e.exactPointerOwner;
           if (!owner && !wants("pointerdown") && !wants("pointerup") && !wants("pointercancel")) return;
           e.exactPointerOwner = el;

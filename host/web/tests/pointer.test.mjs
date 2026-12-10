@@ -256,6 +256,26 @@ check('down before the press, up wherever the button lifts, nothing when disable
     })()`);
     expect(await log()).toEqual(['tapkid down', 'hoverbox down', 'tapkid down', 'hoverbox down', 'tapkid cancel', 'tapkid cancel', 'hoverbox cancel']);
     expect((await records()).map(r => +r[6])).toEqual([30, 30, 31, 31, 30, 31, 31]);
+    // A node kept for its exit animation (`data-exiting` on itself or an ancestor) hears no pointerup,
+    // pointercancel, pointermove or new pointerdown on the wasm target, matching host/web-js/pointer.js.
+    await evaluate(`(() => {
+      const box = document.getElementById('hoverbox'), kid = document.getElementById('tapkid'), rk = kid.getBoundingClientRect();
+      const fire = (target, type, opts) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0, ...opts }));
+      window.log.length = 0;
+      fire(kid, 'pointerdown', { pointerId: 40, isPrimary: true, buttons: 1, clientX: rk.x + 5, clientY: rk.y + 5 });
+      box.setAttribute('data-exiting', '');
+      fire(document, 'pointermove', { pointerId: 40, isPrimary: true, button: -1, buttons: 1, clientX: rk.x + 20, clientY: rk.y + 5 });
+      fire(document, 'pointerup', { pointerId: 40, isPrimary: true, buttons: 0, clientX: rk.x + 20, clientY: rk.y + 5 });
+      fire(kid, 'pointerdown', { pointerId: 41, isPrimary: true, buttons: 1, clientX: rk.x + 5, clientY: rk.y + 5 });
+      fire(document, 'pointerup', { pointerId: 41, isPrimary: true, buttons: 0, clientX: rk.x + 5, clientY: rk.y + 5 });
+      box.removeAttribute('data-exiting');
+      fire(kid, 'pointerdown', { pointerId: 42, isPrimary: true, buttons: 1, clientX: rk.x + 5, clientY: rk.y + 5 });
+      kid.setAttribute('data-exiting', '');
+      window.dispatchEvent(new Event('blur'));
+      kid.removeAttribute('data-exiting');
+    })()`);
+    await frame();
+    expect(await log()).toEqual(['tapkid down', 'hoverbox down', 'tapkid down', 'hoverbox down', 'hoverbox cancel']);
   } finally {
     await suite.close();
     server.close();
