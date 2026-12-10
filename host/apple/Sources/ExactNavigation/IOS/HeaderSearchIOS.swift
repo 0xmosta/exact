@@ -53,6 +53,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// filled with the design's Field over UIKit's capsule: each is reset once the colour goes unsaid, since the search
     /// bar can show again a field it showed before (the folded iPhone Duo's collapsed one).
     private let inked = NSHashTable<UITextField>.weakObjects(), grounded = NSHashTable<UITextField>.weakObjects()
+    /// Whether a removed header field on a covered active search waits for the push to cover it before detaching.
+    var detachAfterCover = false
     /// The scope bar's tabs, and the segment last chosen or set (LLP 1134 D3).
     var scopeTabs: [UInt32] = [], scopeIDs: [String?] = [], scopeSettled: Int?
     weak var scopeList: NodeView?

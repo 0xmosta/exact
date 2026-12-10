@@ -326,7 +326,7 @@ extension NavigationHost {
         lastTransition = "completed"
         state.followingResultsBack = pop.returnsToResults
         if pop.steps == 1, pop.origin == pop.source { goBack() }
-        else { goBack(from: pop.origin, to: pop.landing) }
+        else { goBack(from: pop.origin, to: pop.landing, holdOnRefusal: true) }
         state.followingResultsBack = false
         if pop.returnsToResults {
             let returned = selectedKey == pop.landing && presenter.session?.runtime.visitLocation(pop.landing) == location

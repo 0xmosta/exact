@@ -113,5 +113,48 @@ extension NavigationBarIOSTests {
         XCTAssertTrue(session.app.rebuild(), "rebuild succeeds on the first try once clock settle returns")
         XCTAssertNil(session.app.replacements.reason)
     }
+
+    /// Removing a search root's inactive header search field in the action that pushes a route
+    /// detaches `navigationItem.searchController` immediately while the root is covered.
+    func testRemovingSearchFieldWhilePushingRouteDetachesSearchControllerWhileCovered() throws {
+        let session = try fixture("search-detach-covered-inactive", module: false)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        let search = try XCTUnwrap(home.navigationItem.searchController)
+        XCTAssertFalse(search.isActive)
+        let field = try node(session, "header-search")
+        field.style["display"] = .string("none")
+        XCTAssertTrue(session.navigate("/photo"))
+        waitFor("photo is pushed over home") {
+            (nav.topViewController as? RouteController)?.node.props["testId"] == "route-photo" && nav.transitionCoordinator == nil
+        }
+        XCTAssertNil(home.search, "covered root detaches Exact search once its header field is removed")
+        XCTAssertNil(home.navigationItem.searchController, "covered root clears navigationItem.searchController while covered")
+    }
+
+    /// Removing an active header search field in the action that pushes a route completes
+    /// UIKit's push and detaches `navigationItem.searchController` once the root is covered.
+    func testRemovingActiveSearchFieldWhilePushingRouteCompletesPushAndDetaches() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "a search controller presents only in a scene's window")
+        }
+        let session = try fixture("search-detach-covered-active", module: false)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        let search = try XCTUnwrap(home.navigationItem.searchController)
+        search.isActive = true
+        waitFor("the header search is active") { search.isActive && search.transitionCoordinator == nil }
+        let field = try node(session, "header-search")
+        field.style["display"] = .string("none")
+        XCTAssertTrue(session.navigate("/photo"))
+        waitFor("photo stays pushed and covered root detaches search") {
+            (nav.topViewController as? RouteController)?.node.props["testId"] == "route-photo"
+                && nav.transitionCoordinator == nil
+                && home.search == nil
+                && home.navigationItem.searchController == nil
+        }
+        XCTAssertNil(home.search)
+        XCTAssertNil(home.navigationItem.searchController)
+    }
 }
 #endif

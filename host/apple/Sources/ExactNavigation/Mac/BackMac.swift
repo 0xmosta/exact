@@ -53,12 +53,14 @@ extension NavigationHost {
     }
 
     /// Back beside the inspector's column: a history selection from the inspector's route to the visit beneath the
-    /// window's route, as iOS's Back there goes (`goBack(from:to:)`), where the inspector's route's own Back goes.
-    private var inspectorJump: (root: NodeView, from: String, to: String)? {
+    /// window's route, as iOS's Back there goes (`goBack(from:to:)`), where the inspector's route's own Back goes
+    /// and the visit beneath has a router location.
+    private var inspectorJump: (root: NodeView, from: String, to: String, location: String)? {
         guard let selection, let (root, inspector) = inspectorSource, way(from: root, inspector) != nil,
               let window = windowRoute, let at = selection.stack.firstIndex(of: window.route.id), at > 0,
-              let from = inspector.props["navigationKey"], let to = presenter.views[selection.stack[at - 1]]?.props["navigationKey"] else { return nil }
-        return (root, from, to)
+              let from = inspector.props["navigationKey"], let to = presenter.views[selection.stack[at - 1]]?.props["navigationKey"],
+              let location = presenter.session?.runtime.visitLocation(to) else { return nil }
+        return (root, from, to, location)
     }
 
     /// The Back controls a route declares: the live elements in it whose
@@ -184,9 +186,8 @@ extension NavigationHost {
     /// root's `navigate` with the location beneath, else the runner's `back`.
     @discardableResult func goBack() -> Bool {
         guard canGoBack else { return false }
-        if let jump = inspectorJump {
-            guard let session = presenter.session, let location = session.runtime.visitLocation(jump.to) else { return false }
-            if jump.root.handlers.contains("navigate") { session.navigate(location, at: jump.root) }
+        if let jump = inspectorJump, let session = presenter.session {
+            if jump.root.handlers.contains("navigate") { session.navigate(jump.location, at: jump.root) }
             else { session.hostBack(from: jump.from, to: jump.to) }
             return true
         }

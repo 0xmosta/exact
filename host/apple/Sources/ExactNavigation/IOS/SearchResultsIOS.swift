@@ -381,9 +381,15 @@ extension NavigationHost {
                      resultsOwner: RouteController?,
                      routeLive: @escaping @MainActor () -> Bool,
                      stillCurrent: @escaping @MainActor () -> Bool) -> Bool {
-        // A covered ordinary route keeps its search until its bar returns.
+        // A covered route whose search is active and still on top keeps it across the
+        // push so dismissing it mid-push does not cancel UIKit's push; once covered
+        // (or while inactive or paired), a removed field detaches at once.
+        let activeOnTop = covered && (stack as? UINavigationController)?.topViewController === c
+        let deferActiveDetach = c.search.map {
+            field == nil && !$0.paired && activeOnTop && ($0.controller.isActive || $0.presenting)
+        } ?? false
         let needsDetach = c.search.map {
-            $0.results?.owner !== resultsOwner || ($0.field !== field && (field != nil || !covered || $0.paired))
+            $0.results?.owner !== resultsOwner || ($0.field !== field && !deferActiveDetach)
         } ?? false
         let needsAttach = field != nil && (c.search == nil || needsDetach)
         let desiredPlacement: UINavigationItem.SearchBarPlacement?
@@ -415,6 +421,7 @@ extension NavigationHost {
         if needsDetach, let search = c.search {
             wrote = true
             c.detachSearch()
+            if !builtTabs.isEmpty { followSearchTab() }
             if routeLive() {
                 let transition = search.controller.transitionCoordinator ?? c.navigationController?.transitionCoordinator
                 transition?.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak c] _ in
@@ -424,6 +431,8 @@ extension NavigationHost {
                 }
             }
             guard stillCurrent() else { return wrote }
+        } else if deferActiveDetach {
+            c.search?.detachAfterCover = true
         }
         guard let field else { return wrote }
         let search = c.search ?? HeaderSearch(host: self, resultsOwner: resultsOwner,
@@ -479,6 +488,7 @@ extension NavigationHost {
         }
         #endif
         search.field = field
+        search.detachAfterCover = false
         if #available(iOS 26.0, *), ownsSearch, let placement = desiredPlacement {
             if c.navigationItem.preferredSearchBarPlacement != placement {
                 c.navigationItem.preferredSearchBarPlacement = placement
@@ -497,6 +507,30 @@ extension NavigationHost {
             if !searching(c), search.applyHiding() { wrote = true }
         }
         return wrote
+    }
+
+    /// Detaches any covered route's active search whose authored field was removed in the
+    /// action that pushed a route over it, once the push covers that route.
+    func finishCoveredSearchDetaches(in routes: [UIViewController], nav: UINavigationController,
+                                     transition: UIViewControllerTransitionCoordinator?) {
+        let pending = routes.dropLast().compactMap { $0 as? RouteController }.filter { $0.search?.detachAfterCover == true }
+        guard !pending.isEmpty else { return }
+        let finish = { [weak self, weak presenter = livePresenter, weak nav] in
+            guard let self, presenter != nil, let nav else { return }
+            var detached = false
+            for case let route as RouteController in nav.viewControllers.dropLast() where route.search?.detachAfterCover == true {
+                route.search?.detachAfterCover = false
+                route.detachSearch()
+                detached = true
+            }
+            if detached, !self.builtTabs.isEmpty { self.followSearchTab() }
+        }
+        if let transition {
+            let queued = transition.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async(execute: finish) }
+            if !queued { DispatchQueue.main.async(execute: finish) }
+        } else {
+            finish()
+        }
     }
     #endif
 }

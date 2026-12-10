@@ -116,7 +116,7 @@ extension NavigationHost {
             return false
         }
         lastTransition = "completed"
-        if target.steps == 1 { goBack() } else { goBack(from: top, to: target.to) }
+        if target.steps == 1 { goBack() } else { goBack(from: top, to: target.to, holdOnRefusal: true) }
         return true
     }
 
@@ -317,6 +317,9 @@ extension NavigationHost {
         if held.elementsEqual(routes, by: ===) {
             stackWriteRefusals.removeValue(forKey: id)
             exhaustedStackWrites.removeValue(forKey: id)
+            #if os(iOS)
+            finishCoveredSearchDetaches(in: routes, nav: nav, transition: transition)
+            #endif
             return true
         }
         #if os(iOS)

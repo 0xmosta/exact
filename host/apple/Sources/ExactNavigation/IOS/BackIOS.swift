@@ -26,9 +26,9 @@ extension NavigationHost {
 
     /// Back as a pop of the top of the stack shown takes it (`NavigationRules.beneathPoppedTop`): past the
     /// inspector's route (`inspecting`) to the route beneath the detail's top, else the selected route's Back.
-    func goBackFromTop(inspecting: String?) {
+    func goBackFromTop(inspecting: String?, holdOnRefusal: Bool = false) {
         if let selected = selectedKey, let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: inspecting, shownKeys: shownKeys) {
-            goBack(from: selected, to: to)
+            goBack(from: selected, to: to, holdOnRefusal: holdOnRefusal)
         } else {
             goBack()
         }
@@ -133,19 +133,22 @@ extension NavigationHost {
     }
 
     /// A history jump uses navigation; the authored Back control handles the adjacent intent.
-    func goBack(from source: String, to destination: String) {
-        projectionHeld = true
+    /// `holdOnRefusal` keeps `projectionHeld` set when UIKit already mutated its stack or sheet
+    /// (a swipe pop or user sheet dismissal) so the transition's completion restores it.
+    func goBack(from source: String, to destination: String, holdOnRefusal: Bool = false) {
+        if holdOnRefusal { projectionHeld = true }
+        let restore = holdOnRefusal ? "; the declared stack is restored" : ""
         guard let session = presenter.session, let root = container,
               let location = session.runtime.visitLocation(destination) else {
-            presenter.session?.log("Back history refused: the destination has no router visit; the declared stack is restored")
+            presenter.session?.log("Back history refused: the destination has no router visit\(restore)")
             return
         }
         if root.handlers.contains("navigate") {
             session.navigate(location, at: root)
-            if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit; the declared stack is restored") }
+            if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit\(restore)") }
         } else {
             session.hostBack(from: source, to: destination)
-            if selectedKey != destination { session.log("Back history: the requested destination is not selected; the declared stack is restored") }
+            if selectedKey != destination { session.log("Back history: the requested destination is not selected\(restore)") }
         }
     }
 
@@ -157,7 +160,7 @@ extension NavigationHost {
     /// several routes is (`followPops`). nil when the sheet's route is not in
     /// the stack shown, or when Back from the selected route is refused (its
     /// `navigationBack` control is disabled or has no `press`).
-    func sheetBack(from route: NodeView) -> (() -> Void)? {
+    func sheetBack(from route: NodeView, dismissed: Bool = false) -> (() -> Void)? {
         guard let key = route.props["navigationKey"], let at = shownKeys.firstIndex(of: key), at > 0,
               let top = selectedKey, shownKeys.last == top, back != nil else { return nil }
         if top == key {
@@ -169,7 +172,7 @@ extension NavigationHost {
         let beneath = shownKeys[at - 1]
         return { [weak self, weak presenter = livePresenter] in
             guard let self, presenter != nil else { return }
-            goBack(from: top, to: beneath)
+            goBack(from: top, to: beneath, holdOnRefusal: dismissed)
         }
     }
 

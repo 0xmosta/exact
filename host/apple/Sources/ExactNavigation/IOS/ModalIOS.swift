@@ -1131,7 +1131,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         // owner before dispatch, so an action may safely keep the same route.
         DispatchQueue.main.async { [weak self, weak presenter = presenterRef, layer] in
             guard let self, let presenter, layers.last === layer else { return }
-            let back = presenter.navigationHost.sheetBack(from: layer.route)
+            let back = presenter.navigationHost.sheetBack(from: layer.route, dismissed: true)
             closeTop(animated: false, refit: false)
             back?()
             presenter.navigationHost.modalDidDismiss()

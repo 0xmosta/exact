@@ -1422,7 +1422,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         for route in poppedByUIKit() where pops(route, on: navigationController) { route.held = false }
         lastTransition = "completed"
-        goBackFromTop(inspecting: poppingInspectorKey)
+        goBackFromTop(inspecting: poppingInspectorKey, holdOnRefusal: true)
     }
 
     func reset(clearFocus: Bool = true) {
