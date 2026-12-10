@@ -293,7 +293,7 @@ test('unsupported renderers, update bakes and authentication refuse a non-root b
       const made = await build(dir, args); expect(made.status).not.toBe(0); expect(made.output).toContain(message);
     }
     for (const [script, args, message] of [
-      ['host/web/build.mjs', [dir, '--wasm', '--out', resolve(dir, 'wasm')], 'wasm target and native update store require /'],
+      ['host/web/build.mjs', [dir, '--wasm', '--out', resolve(dir, 'dist/wasm')], 'wasm target and native update store require /'],
       ['scripts/deploy.mjs', [dir], 'signed update store require /'],
       ['host/web/dev.mjs', ['--app', dir], 'web/native development loop requires /'],
     ]) {

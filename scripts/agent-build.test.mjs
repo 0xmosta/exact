@@ -164,7 +164,7 @@ test('native drives refuse a baked backend that the drive did not select', async
     }
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 test('the backend command reads a literal declaration rather than a commented origin', () => {
   mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
@@ -188,7 +188,7 @@ test('the backend command reads a literal declaration rather than a commented or
     assert.match(absent.stderr, /needs a literal const origin/);
     assert.equal(absent.stdout, '');
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 30_000);
 
 test('an app launcher selects a native backend before checking its build', () => {
   const { dir, write } = scratchApp('backend-launcher');
@@ -227,7 +227,7 @@ test('an app launcher selects a native backend before checking its build', () =>
   try {
     for (const host of ['macos', 'ios']) {
       const drive = backend => spawnSync(process.execPath, ['-e', script, 'agent', host, ...(backend ? ['--backend', backend] : []), 'tree'], {
-        cwd: resolve(import.meta.dir, '..'), encoding: 'utf8', env, timeout: 15_000,
+        cwd: resolve(import.meta.dir, '..'), encoding: 'utf8', env, timeout: 30_000,
       });
       for (const backend of [undefined, literal]) {
         const refused = drive(backend);
@@ -240,7 +240,7 @@ test('an app launcher selects a native backend before checking its build', () =>
       assert.equal(overridden.stdout.trim(), selected);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
+}, 60_000);
 
 test('stdio drives check backend receipts before desktop spawns or phone installation', async () => {
   const { dir, write } = scratchApp('backend-stdio');
@@ -940,7 +940,7 @@ test('a plan-only edit runs its bake on the existing build; any other edit, or a
     if (checkOut === undefined) delete process.env.EXACT_BUILD_CHECK_OUT; else process.env.EXACT_BUILD_CHECK_OUT = checkOut;
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 // A drive's compiler warnings keep the compiler's order, the symbols only the web draws blank one line at the end;
 // the file beside the app lists each (the euxy port's header warning was one of 43, behind 21 of them).

@@ -18,7 +18,7 @@ export { unopenedHint } from './agent-compare.mjs';
 import { answerTimerNote, perfBounds, perfBoundsText, perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, refuseBrowserOwner, unsupportedPlatformView, webPort } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, refuseBrowserOwner, removeDriveStore, unsupportedPlatformView, webPort } from './agent-launch.mjs';
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
@@ -32,7 +32,7 @@ import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
 import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.mjs';
-import { formatStatePathError, formatStateValue, needsReveal, readStatePath, resolveStatePath } from './agent-test-state.mjs';
+import { formatStatePathError, formatStateValue, needsReveal, resolveStatePath } from './agent-test-state.mjs';
 export { formatStatePathError, resolveStatePath } from './agent-test-state.mjs';
 import {
   backendFetchPrefixes, backendOriginSource, backendPreflight, faultGrants, faultRequest, fetchOrigins,
@@ -521,15 +521,16 @@ export function stateExpectation(state, step, { revealed = false } = {}) {
   }
 }
 
-/** Compare the last arguments or call count recorded for a mutation source (#2458). */
-export function sentExpectation(state, step) {
+/** Compare the last arguments or call count recorded for a mutation source (#2458). Set `revealed` when `state` came from `{ reveal: true }` (LLP 1156.001 D6). */
+export function sentExpectation(state, step, { revealed = false } = {}) {
   const entry = state.sent?.[step.source];
-  const expected = step.state === undefined ? { value: step.value } : readStatePath(state, step.state);
-  if (expected.message) return expected;
+  const expected = step.state === undefined ? { ok: true, value: step.value } : resolveStatePath(state, step.state);
+  if (!expected.ok) return { message: formatStatePathError(expected, revealed) };
   const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
-  const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
+  const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${formatStateValue(expected.value, revealed)})`;
   if (step.times) {
     const got = entry?.times ?? 0;
+    if (!revealed && needsReveal(got, expected.value, step)) return { needsReveal: true };
     if (!stateHolds(got, { ...step, value: expected.value })) {
       return { message: `sent ${step.source} times is ${got}, expected ${operator}${operand}` };
     }
@@ -541,17 +542,18 @@ export function sentExpectation(state, step) {
     for (const field of step.path.split('.')) {
       if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
         const description = value !== null && typeof value === 'object' && !Array.isArray(value)
-          ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${JSON.stringify(value).slice(0, 200)}`;
+          ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${String(formatStateValue(value, revealed)).slice(0, 200)}`;
         return { message: `${path} has no field "${field}" (${description})` };
       }
       value = value[field]; path += `.${field}`;
     }
   }
+  if (!revealed && needsReveal(value, expected.value, step)) return { needsReveal: true };
   if (!stateHolds(value, { ...step, value: expected.value })) {
     const listHint = !step.path && Array.isArray(value) && !Array.isArray(expected.value) && (step.comparison === 'equal' || step.comparison === 'not-equal')
       ? ` (sent arguments are a list; use \`expect sent ${step.source}.0 ...\` or \`expect sent ${step.source} == [...]\`)`
       : '';
-    return { message: `${path} is ${JSON.stringify(value)}, expected ${operator}${operand}${listHint}` };
+    return { message: `${path} is ${formatStateValue(value, revealed)}, expected ${operator}${operand}${listHint}` };
   }
 }
 
@@ -1242,9 +1244,11 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
             break;
           }
           case 'expect-sent': {
-            const state = await s.state(undefined, undefined, false, false, { reveal: true });
-            const f = sentExpectation(state, st);
-            if (f) await fail(`${at}: ${f.message}`);
+            const state = await s.state();
+            let f = sentExpectation(state, st);
+            const revealed = Boolean(f?.needsReveal);
+            if (revealed) f = sentExpectation(await s.state(undefined, undefined, false, false, { reveal: true }), st, { revealed: true });
+            if (f) await fail(`${at}: ${f.message}`, revealed ? undefined : state);
             break;
           }
           case 'expect-fetch': {
@@ -1416,7 +1420,8 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
-    if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
+    if (chrome && !end?.keep) await removeDriveStore(driveStore(selected, store, env), store).catch(() => {});
+    else if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
     const result = { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
     if (cacheSlot?.cacheable) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });

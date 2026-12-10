@@ -1184,7 +1184,7 @@ test('a gpu/ crate that is not the app\'s GPU module is named, not skipped', asy
     };
     assert.equal(app('field-log-gpu', ['data', 'gpu']).hasGpu, true);
     assert.throws(() => app('my-app-gpu', ['data', 'gpu']).hasGpu, /gpu[/\\]Cargo\.toml: \[package\] name is "my-app-gpu"; it must be "<prefix>-gpu" \(here "field-log-gpu"\), the app's resolved crate prefix followed by "-gpu", because the module's library is found by that name$/);
-    assert.throws(() => app('field-log-gpu', ['data']).hasGpu, /gpu\/Cargo\.toml \(field-log-gpu\) is not a member of the app's Cargo workspace: add "gpu" to its members$/);
+    assert.throws(() => app('field-log-gpu', ['data']).hasGpu, /gpu[/\\]Cargo\.toml \(field-log-gpu\) is not a member of the app's Cargo workspace: add "gpu" to its members$/);
   } finally {
     if (was === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = was;
     rmSync(scratch, { recursive: true, force: true });

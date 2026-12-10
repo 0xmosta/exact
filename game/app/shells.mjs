@@ -509,13 +509,21 @@ export function lockDrift(captured, sdk) {
     added.add(name);
     for (const version of want.get(name)) queue.push(...(edges.get(`${name} ${version}`) ?? []));
   }
-  // What exact2's crates reach in the captured graph, package by package. A
-  // lock's dependency is "name", or "name version" when the name is ambiguous,
-  // or "name version (source)" when even that is (a git fork beside a crate).
+  // What exact2's crates reach in the captured graph, package by package, resolved as
+  // Cargo's `lookup_id` (`encode.rs`) does: prefer a path package on an unqualified
+  // name/version collision, and match git sources with or without a `#commit` fragment.
   const id = pkg => `${pkg.name} ${pkg.version} ${pkg.source ?? ''}`, byId = new Map(mine.map(pkg => [id(pkg), pkg]));
+  const byName = Map.groupBy(mine, pkg => pkg.name), lockSource = pkg => (pkg.source ?? '').split('#', 1)[0];
   const targets = dep => {
-    const [, name, version, from] = /^(\S+)(?: (\S+))?(?: \((.*)\))?$/.exec(dep) ?? [];
-    return mine.filter(pkg => pkg.name === name && (!version || pkg.version === version) && (!from || pkg.source === from)).map(id);
+    const [, name, version, source] = /^(\S+)(?: ([^\s(]+))?(?: \((.*)\))?$/.exec(dep) ?? [];
+    const packages = byName.get(name);
+    if (!packages) return [];
+    let matches = packages.filter(pkg => pkg.version === (version ?? packages[0].version));
+    if (!version && matches.length !== packages.length) return [];
+    if (source) matches = matches.filter(pkg => lockSource(pkg) === source.split('#', 1)[0]);
+    if (matches.length === 1) return [id(matches[0])];
+    const paths = source ? [] : matches.filter(pkg => !pkg.source);
+    return paths.length === 1 ? [id(paths[0])] : [];
   };
   const reached = new Set(), stack = mine.filter(pkg => !pkg.source && exact2.has(pkg.name)).map(id);
   while (stack.length) {

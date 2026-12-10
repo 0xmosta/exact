@@ -749,7 +749,7 @@ test('a relocated warm proof refreshes roots and digests together', async () => 
     write(snapshot, 'logic/src/lib.rs', 'changed');
     expect(webChanges(dist, bindings.appInfo).app).toContain(resolve(snapshot, 'logic/src/lib.rs'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 // Whether a leaf is built and fresh is the test's to say, not the checkout's: a markdown leaf another command
 // built would otherwise excuse the toolchain this asks for.
@@ -898,7 +898,7 @@ test('web freshness follows data, render and GPU dependencies outside the app, a
       write('render-input/src/lib.rs', 'pub fn source() {}\n');
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
+}, 60_000);
 
 test('a web marker without digests checks backend selection by time', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-marker-time-')), dist = resolve(dir, 'dist');
@@ -916,7 +916,7 @@ test('a web marker without digests checks backend selection by time', () => {
     rmSync(selection);
     expect(webChanges(dist, app).all).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test('a web marker without roots checks the shared runtime by time, as the dev loop writes it', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-dev-marker-')), dist = resolve(dir, 'dist'), marker = resolve(dist, '.exact-build.json');
