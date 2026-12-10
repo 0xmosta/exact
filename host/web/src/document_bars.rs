@@ -184,6 +184,50 @@ fn is_dialog_frame<S: Source>(src: &S, children: &[ViewId], sites: &SortedSet<Vi
     true
 }
 
+/// Mark a route with `navigationBar="transparent"` and its first live child `<header>` (when not
+/// drawn as written) so server-rendered pages paint the bar clear over its content before the
+/// runtime measures `--exact-bar-height` (`routes.js` `clearBar`, `neutral.css`). Returns the
+/// attribute value for `data-exact-bar-route` (`"ssr"` unless the header wrote `margin-bottom`,
+/// else `""`) and records the same mark for the header's `data-exact-clear`.
+pub(super) fn mark_clear_bar<S: Source>(
+    src: &S,
+    node: &NodeFacts<'_>,
+    children: &[ViewId],
+    sites: &SortedSet<ViewId>,
+    clear_bars: &mut SortedMap<ViewId, &'static str>,
+) -> Option<&'static str> {
+    if node.props.str(PropId::NavigationKey).is_none()
+        || node.props.str(PropId::NavigationBack).is_some()
+        || node.props.str(PropId::NavigationBar) != Some("transparent")
+    {
+        return None;
+    }
+    let first = children
+        .iter()
+        .copied()
+        .find(|&c| src.facts(c).is_some_and(|n| !n.node_type.is_metadata()))?;
+    let header = src.facts(first)?;
+    if header.props.str(PropId::SemanticTag) != Some("header")
+        || sites.contains(&first)
+        || (header.style.written.has(exact_kernel::StyleId::Appearance)
+            && header.style.appearance == exact_kernel::Appearance::None)
+        || site_header(src, first)
+    {
+        return None;
+    }
+    let value = if header
+        .style
+        .written
+        .has(exact_kernel::StyleId::MarginBottom)
+    {
+        ""
+    } else {
+        "ssr"
+    };
+    clear_bars.insert(first, value);
+    Some(value)
+}
+
 /// Mark modal/popover routes with `data-exact-dialog-frame` (`route` or `box` + `inner` on the
 /// wrapper child) on SSR pages, matching `navigation/routes.js` `syncDialogFrame` (#3648).
 pub(super) fn mark_dialog_frame<S: Source>(

@@ -272,7 +272,7 @@ export function markDocument(sync) {
       : readScrollPadding(nextPadded))
     : null;
   const path = [];
-  for (let a = page?.parentElement; a && a.id !== "exact-root"; a = a.parentElement) path.push(a);
+  for (let a = offered === offer?.route ? offered : page?.parentElement; a && a.id !== "exact-root"; a = a.parentElement) path.push(a);
   const frameExtras = nextMarked ? path.map(a => (!Path.includes(a) || mode !== wasMode ? frameExtra(a) : null)) : null;
   if (offered !== Offered) { Offered?.removeAttribute(PAGE); offered?.setAttribute(PAGE, ""); }
   for (const e of live) {

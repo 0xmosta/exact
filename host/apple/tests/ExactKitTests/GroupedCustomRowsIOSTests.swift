@@ -184,7 +184,7 @@ final class GroupedCustomRowsIOSTests: GroupedListFixture {
         // points from the symbol's leading edge to the right margin, and its chevron at the right margin.
         p.apply(wireBatch([
             ["op": "create", "id": 30, "kind": "image", "props": ["imageSource": "symbol:person", "symbolName": "person.circle"], "style": ["font_size": 17.0, "object_fit": "contain"]],
-            ["op": "create", "id": 31, "kind": "image", "props": ["imageSource": "symbol:forward-chevron", "symbolName": "chevron.forward"], "style": ["font_size": 17.0]],
+            ["op": "create", "id": 31, "kind": "image", "props": ["imageSource": "symbol:forward-chevron", "symbolName": "chevron.forward", "rowDisclosure": "semantic"], "style": ["font_size": 17.0]],
             ["op": "children", "id": 21, "ids": [30, 31]],
             ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": Double(card), "h": 61.0],
             ["op": "frame", "id": 30, "x": Double(left), "y": 20.5, "w": 24.0, "h": 20.0],
@@ -287,7 +287,7 @@ final class GroupedCustomRowsIOSTests: GroupedListFixture {
         p.apply(wireBatch([
             ["op": "create", "id": 30, "kind": "image", "props": ["imageSource": "symbol:person", "symbolName": "person.circle"], "style": ["font_size": 17.0, "object_fit": "contain"]],
             ["op": "create", "id": 32, "kind": "text", "props": ["text": "Profile"]],
-            ["op": "create", "id": 31, "kind": "image", "props": ["imageSource": "symbol:forward-chevron", "symbolName": "chevron.forward"], "style": ["font_size": 17.0]],
+            ["op": "create", "id": 31, "kind": "image", "props": ["imageSource": "symbol:forward-chevron", "symbolName": "chevron.forward", "rowDisclosure": "semantic"], "style": ["font_size": 17.0]],
             ["op": "children", "id": 21, "ids": [30, 32, 31]],
             ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": 370.0, "h": 61.0],
             ["op": "frame", "id": 30, "x": 16.0, "y": 20.5, "w": 24.0, "h": 20.0],
@@ -724,6 +724,49 @@ final class GroupedCustomRowsIOSTests: GroupedListFixture {
         XCTAssertEqual(try XCTUnwrap(l.cell(22)).frame.height, 61, accuracy: 0.5, "neighbor row keeps its height")
         XCTAssertGreaterThan(layout.testTargetedInvalidations, beforeTargeted, "height change uses targeted preferred-attributes invalidation")
         XCTAssertEqual(layout.testWholeInvalidations, beforeWhole, "single-row height change must not invalidate the whole layout")
+    }
+
+    func testLeadingSymbolAndSeparatorReadRowDisclosureInsteadOfChevronName() throws {
+        let p = presenter {
+            GroupedListModel(style: "inset-grouped", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [
+                    Row(view: 21, custom: true),
+                    Row(view: 22, custom: true),
+                    Row(view: 23, custom: true),
+                ]),
+            ])
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 22, "kind": "view"],
+            ["op": "create", "id": 23, "kind": "view"],
+            ["op": "create", "id": 30, "kind": "image", "props": ["imageSource": "symbol:forward-chevron", "symbolName": "chevron.forward"], "style": ["font_size": 17.0, "object_fit": "contain"]],
+            ["op": "create", "id": 31, "kind": "text", "props": ["text": "Artwork"]],
+            ["op": "create", "id": 32, "kind": "image", "props": ["imageSource": "symbol:forward-chevron", "symbolName": "chevron.forward", "rowDisclosure": "always"], "style": ["font_size": 17.0, "object_fit": "contain"]],
+            ["op": "create", "id": 33, "kind": "text", "props": ["text": "Marked"]],
+            ["op": "create", "id": 34, "kind": "image", "props": ["imageSource": "symbol:checkmark", "symbolName": "checkmark"], "style": ["font_size": 17.0, "object_fit": "contain"]],
+            ["op": "create", "id": 35, "kind": "text", "props": ["text": "Checked"]],
+            ["op": "children", "id": 21, "ids": [30, 31]],
+            ["op": "children", "id": 22, "ids": [32, 33]],
+            ["op": "children", "id": 23, "ids": [34, 35]],
+            ["op": "children", "id": 2, "ids": [21, 22, 23]],
+            ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": 370.0, "h": 44.0],
+            ["op": "frame", "id": 30, "x": 16.0, "y": 12.0, "w": 24.0, "h": 20.0],
+            ["op": "frame", "id": 31, "x": 52.0, "y": 11.0, "w": 120.0, "h": 22.0],
+            ["op": "frame", "id": 22, "x": 0.0, "y": 44.0, "w": 370.0, "h": 44.0],
+            ["op": "frame", "id": 32, "x": 16.0, "y": 12.0, "w": 24.0, "h": 20.0],
+            ["op": "frame", "id": 33, "x": 52.0, "y": 11.0, "w": 120.0, "h": 22.0],
+            ["op": "frame", "id": 23, "x": 0.0, "y": 88.0, "w": 370.0, "h": 44.0],
+            ["op": "frame", "id": 34, "x": 16.0, "y": 12.0, "w": 24.0, "h": 20.0],
+            ["op": "frame", "id": 35, "x": 52.0, "y": 11.0, "w": 120.0, "h": 22.0],
+        ]))
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(try XCTUnwrap(p.views[30]).listSymbol, "unmarked chevron artwork is eligible as a leading symbol")
+        XCTAssertFalse(try XCTUnwrap(p.views[32]).listSymbol, "rowDisclosure mark is never a leading symbol")
+        XCTAssertFalse(try XCTUnwrap(p.views[34]).listSymbol, "checkmark accessory is never a leading symbol")
+        XCTAssertEqual(try XCTUnwrap(l.lineStart(21)), 52.0, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(l.lineStart(22)), 0.0, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(l.lineStart(23)), 0.0, accuracy: 0.5)
     }
 }
 #endif

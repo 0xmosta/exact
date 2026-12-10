@@ -510,6 +510,7 @@ fn write<S: Source>(
         routes: before.routes,
         bars: before.bars,
         sites: SortedSet::new(),
+        clear_bars: SortedMap::new(),
         dialog_frames: SortedMap::new(),
         keyframes: SortedMap::new(),
         out: String::new(),
@@ -670,6 +671,8 @@ struct Walk<'r, 'w, S: Source> {
     bars: SortedSet<ViewId>,
     /// The routes' headers marked as a site's ([`bars::site_header`]).
     sites: SortedSet<ViewId>,
+    /// The headers marked clear on a transparent-bar route ([`bars::mark_clear_bar`]).
+    clear_bars: SortedMap<ViewId, &'static str>,
     /// Modal/popover dialog frames marked as `route`, `box`, or `inner` ([`bars::mark_dialog_frame`]).
     dialog_frames: SortedMap<ViewId, &'static str>,
     keyframes: SortedMap<String, String>,
@@ -842,6 +845,13 @@ impl<S: Source> Walk<'_, '_, S> {
         // `glue.js` create: a canvas is a `div` holding the surface element.
         let element = if tag == "canvas" { "div" } else { tag };
         bars::mark_sites(self.src, &node, &children, &mut self.sites);
+        let bar_route = bars::mark_clear_bar(
+            self.src,
+            &node,
+            &children,
+            &self.sites,
+            &mut self.clear_bars,
+        );
         bars::mark_dialog_frame(
             self.src,
             id,
@@ -1051,6 +1061,18 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if self.sites.contains(&id) {
             attrs.push(("data-exact-site".into(), None));
+        }
+        if let Some(value) = bar_route {
+            attrs.push((
+                "data-exact-bar-route".into(),
+                (!value.is_empty()).then(|| value.into()),
+            ));
+        }
+        if let Some(&value) = self.clear_bars.get(&id) {
+            attrs.push((
+                "data-exact-clear".into(),
+                (!value.is_empty()).then(|| value.into()),
+            ));
         }
         if let Some(&mode) = self.dialog_frames.get(&id) {
             attrs.push(("data-exact-dialog-frame".into(), Some(mode.into())));

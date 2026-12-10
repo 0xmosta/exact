@@ -916,3 +916,118 @@ chromeTest('a transparent bar skips an offpage scroll document ahead of a visibl
     } finally { await browser.close(); server.stop(true); }
   });
 }, 120000);
+
+// A route that is itself the scroller (`column navigationKey=... position="absolute" inset=0 overflow-y="auto"`,
+// as RealWorld's routes are) carries `data-exact-frame` alongside `data-exact-page-scroller` so it is not pinned
+// `position: fixed`, expands when content loads asynchronously, scrolls via the document, holds a sticky app bar
+// above its flow without overlapping content, and restores its scroll offset across push/pop.
+const SELF_SCROLLER = `routes nav
+  home "/"
+    bar "/bar"
+
+component SelfScroller
+  state loaded = false
+  action load
+    loaded = true
+  action openBar
+    nav = push(nav, path("bar"))
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" width="100%" height="100%" position="relative" display="flex" flex-direction="column"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 overflow-y="auto" testId="route-home"
+            header
+              nav aria-label="Site"
+                link href="/"
+                  text "Home"
+                link href="/bar"
+                  text "Bar"
+            button "Load" press=load testId="load"
+            button "Bar" press=openBar testId="open-bar"
+            if loaded
+              column height=1600 testId="tall-feed"
+                text "Loaded feed"
+            else
+              column height=120 testId="short-feed"
+                text "Loading..."
+        else
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 overflow-y="auto" testId="route-bar"
+            header
+              text "App Bar" role="heading" aria-level=1
+            column height=1600 testId="bar-body"
+              text "Under bar"
+`;
+
+chromeTest('a route that is its own scroller scrolls the page, grows asynchronously, and holds its sticky bar', async () => {
+  await renderedPages(SELF_SCROLLER, async (_, __, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser('chromium');
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 700 } });
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      await page.waitForFunction(() =>
+        document.documentElement.getAttribute('data-scrolldocument') === 'route'
+        && document.querySelector('[data-testid="route-home"]')?.hasAttribute('data-exact-page-scroller'), null, { timeout: 5000 });
+      const short = await page.evaluate(() => {
+        const route = document.querySelector('[data-testid="route-home"]'), cs = getComputedStyle(route);
+        return {
+          frame: route.hasAttribute('data-exact-frame'),
+          fits: route.hasAttribute('data-exact-page-fits'),
+          position: cs.position,
+          overflowY: cs.overflowY,
+        };
+      });
+      expect(short).toEqual({ frame: true, fits: false, position: 'relative', overflowY: 'visible' });
+
+      // Grow asynchronously from short loading state to 1600 px feed and wheel-scroll the page.
+      await page.click('[data-testid="load"]');
+      await page.waitForSelector('[data-testid="tall-feed"]', { timeout: 5000 });
+      await page.mouse.move(195, 350);
+      await page.mouse.wheel(0, 500);
+      await page.waitForFunction(() => scrollY >= 400, null, { timeout: 5000 });
+      const scrolledHome = await page.evaluate(() => ({
+        docHeight: document.scrollingElement.scrollHeight,
+        routeHeight: Math.round(document.querySelector('[data-testid="route-home"]').getBoundingClientRect().height),
+        y: Math.round(scrollY),
+      }));
+      expect(scrolledHome.docHeight).toBeGreaterThan(1500);
+      expect(scrolledHome.routeHeight).toBeGreaterThan(1500);
+      expect(scrolledHome.y).toBeGreaterThanOrEqual(400);
+
+      // Push a self-scrolling route with a sticky app bar: bar stays fixed at top: 0 and content starts below it.
+      await page.evaluate(() => document.querySelector('[data-testid="open-bar"]').click());
+      await page.waitForFunction(() =>
+        document.querySelector('[data-testid="route-bar"]')?.hasAttribute('data-exact-page-scroller'), null, { timeout: 5000 });
+      const barTop = await page.evaluate(() => {
+        const route = document.querySelector('[data-testid="route-bar"]');
+        const header = route.querySelector(':scope > header');
+        const body = document.querySelector('[data-testid="bar-body"]');
+        const hr = header.getBoundingClientRect(), br = body.getBoundingClientRect();
+        return {
+          frame: route.hasAttribute('data-exact-frame'),
+          held: header.hasAttribute('data-exact-page-held'),
+          headerPos: getComputedStyle(header).position,
+          headerTop: Math.round(hr.top),
+          gap: Math.round(br.top - hr.bottom),
+          homeFixed: getComputedStyle(document.querySelector('[data-testid="route-home"]')).position,
+        };
+      });
+      expect(barTop).toEqual({ frame: true, held: true, headerPos: 'fixed', headerTop: 0, gap: 0, homeFixed: 'fixed' });
+
+      await page.mouse.wheel(0, 400);
+      await page.waitForFunction(() => scrollY >= 300, null, { timeout: 5000 });
+      expect(await page.evaluate(() => Math.round(document.querySelector('[data-testid="route-bar"] > header').getBoundingClientRect().top))).toBe(0);
+
+      // Popping back restores the first self-scrolling route and its previous document scroll offset.
+      await page.evaluate(() => history.back());
+      await page.waitForFunction(() =>
+        document.querySelector('[data-testid="route-home"]')?.hasAttribute('data-exact-page-scroller') && Math.abs(scrollY - 500) <= 5, null, { timeout: 5000 });
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);

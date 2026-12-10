@@ -33,7 +33,7 @@ let holding = null, place = null, room = 0, resized = null, resizeFrame = 0;
  * past it. That height is the route's `min-height` there, the small viewport's (CSS Values 4), which is less than the
  * window's while a browser's toolbars are retracted, as iPhone Safari's are once the reader scrolls: compared with the
  * window's, content between the two would keep the mark and overflow the route. */
-const fit = () => holding?.route.toggleAttribute(FITS, holding.scroller.getBoundingClientRect().bottom - holding.route.getBoundingClientRect().top < parseFloat(getComputedStyle(holding.route).minHeight) + 1);
+const fit = () => holding && holding.scroller !== holding.route && holding.route.toggleAttribute(FITS, holding.scroller.getBoundingClientRect().bottom - holding.route.getBoundingClientRect().top < parseFloat(getComputedStyle(holding.route).minHeight) + 1);
 /** Each inner scroller's place as it last scrolled, kept once a navigation root is offered for. A resize that ends a
  * split lays the detail column out at the new width before the projection makes its scroller the page's, and the
  * browser moves the column's offset there (WebKit to its end), so the page takes the place the reader left instead. */
@@ -202,8 +202,16 @@ function measure(route, scroller, start, clear, written) {
     && style.overflowX !== "scroll" && scroller.scrollWidth <= scroller.clientWidth + 1 && style.scrollSnapType === "none")) {
     return null;
   }
-  const barStyle = header && getComputedStyle(header);
-  let bar = !!header && (barStyle.position === "sticky" || clear && /^(static|relative)$/.test(barStyle.position));
+  const barStyle = header && getComputedStyle(header), self = scroller === route;
+  const ssr = clear === 2 && barStyle?.position === "absolute";
+  let bar = !!header && (barStyle.position === "sticky" || ssr || !!clear && /^(static|relative)$/.test(barStyle.position));
+  if (self && bar) {
+    for (const beside of route.children) {
+      if (beside === header) break;
+      const box = beside.getBoundingClientRect(), position = getComputedStyle(beside).position;
+      if (box.width && box.height && position !== "fixed" && position !== "absolute") return null;
+    }
+  }
   const besides = [];
   for (let a = scroller; a !== route; a = a.parentElement) {
     for (const beside of a.parentElement.children) {
@@ -221,8 +229,8 @@ function measure(route, scroller, start, clear, written) {
     return null;
   }
   // A bar that is not shown has no part in the layout, whatever margin its styles compute
-  const boxed = bar && header.getClientRects().length > 0, margin = boxed ? parseFloat(barStyle.marginBottom) : 0;
-  const flow = boxed ? header.getBoundingClientRect().height + margin : 0, shell = clear && (Number.isNaN(written) ? !margin : margin === -written);
+  const boxed = bar && header.getClientRects().length > 0, margin = boxed ? parseFloat(barStyle.marginBottom) : 0, ssrOver = ssr && !margin;
+  const flow = boxed && !ssrOver ? header.getBoundingClientRect().height + margin : 0, shell = !!clear && (ssrOver || (Number.isNaN(written) ? !margin : margin === -written));
   const under = (el) => bar && el !== header && !!(header.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
   const spot = (el) => ({ top: el.getBoundingClientRect().top - r.top - (under(el) ? flow : 0), under: under(el) });
   const boxes = (bar ? [header, ...besides] : besides).map((el) => {
@@ -245,7 +253,7 @@ function measure(route, scroller, start, clear, written) {
     && (parseFloat(style.marginTop) || 0) === 0;
   const exactTop = simpleFlow ? (parseFloat(routeStyle.borderTopWidth) || 0) + (parseFloat(routeStyle.paddingTop) || 0) : null;
   const scrollPadding = ["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"].map((n) => style.getPropertyValue(n));
-  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, fits: scroller.scrollHeight <= scroller.clientHeight + 1, exactTop, scrollPadding, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin, flow } : null };
+  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, fits: !self && scroller.scrollHeight <= scroller.clientHeight + 1, exactTop, scrollPadding, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin, flow } : null };
 }
 
 /** Holds the boxes of `offer` (null for none) fixed to the window, each at its place under the bar (`--exact-page-top`),
@@ -315,9 +323,9 @@ function hold(offer) {
     const tops = held.boxes.map(at);
     const scrollerRect = scroller.getBoundingClientRect(), routeRect = route.getBoundingClientRect();
     const minHeight = checkFit || inObserver ? parseFloat(getComputedStyle(route).minHeight) : NaN;
-    const nextRoom = Math.max(0, room + at(held) - (scrollerRect.top - routeRect.top));
+    const self = scroller === route, nextRoom = self ? lift : Math.max(0, room + at(held) - (scrollerRect.top - routeRect.top));
     const delta = nextRoom - room;
-    const fits = scrollerRect.bottom + delta - routeRect.top < minHeight + 1;
+    const fits = !self && scrollerRect.bottom + delta - routeRect.top < minHeight + 1;
     // Inside a ResizeObserver delivery, mutating `--exact-page-room` when the route fits its min-height (before or
     // after) can resize an observed `flex: 1` scroller at the same depth; defer it to `resizeFrame`, while keeping
     // tall-page room adjustments synchronous so scroll anchoring settles in the same frame.

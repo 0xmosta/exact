@@ -515,49 +515,52 @@ const siteHeader = (header, links = 0) => {
     }
   }
 }, asWritten = (header) => header.matches(`${authored}, [data-exact-site]`);
-// The items of the bar iOS makes of a shown `header`, or null where it makes none: kernel/src/bars.rs `header_bar`,
-// ported to the elements both runtimes write alike, since the JS target keeps no kernel to ask. `walk` is `Walk::walk`:
-// a bar's header holds one heading, or none and only what the bar places (`unplaced`: a node that is no box), and an item is a pressable it reaches, not the title's, or a disabled button. A header drawn as written is no bar.
-function barItems(route, header) {
+// The items of the bar iOS makes of a shown `header`, or null where it makes none: kernel/src/bars.rs `header_bar`
+// and `Walk::walk`, ported whole to the elements both runtimes write alike, since the JS target keeps no kernel to ask.
+const NON_BOX = /^(a|button|input|select|textarea|option|progress|img|svg|canvas|iframe|video|audio|h[1-6]|template)$|-/;
+export function barItems(route, header) {
   if (route.getAttribute("data-navigationbar") === "none" || liveChildren(route)[0] !== header || asWritten(header)) {
     return null;
   }
-  const heading = "[data-exact-text][role=heading]", press = "[data-exact-on~=\"press\"]", layer = (el) => el.matches("[popover], dialog");
-  const holds = (el) => [...el.children].some((child) => !leaving(child) && !layer(child) && (child.matches(heading) || holds(child)));
-  const disabled = (el) => el.matches("button[disabled]") && !el.hasAttribute("role") && root?.getAttribute("aria-busy") !== "true";
-  // `fact::DISABLED`, dimmed whether or not it presses; a `button` element carries no `role` unless it has another one (element.rs); until input is ready, the glue disables every control itself (glue.js)
-  // `fact::BOX`: a plain box, a `div` that is no text or a semantic box (element.rs `element`)
-  const box = (el) => el.localName === "div" ? !el.hasAttribute("data-exact-text") : /^(main|header|nav|section|footer|article|aside)$/.test(el.localName);
+  const heading = "[data-exact-text][role=heading]", press = "[data-exact-on~=\"press\"]", slot = 'input[type="search"],[role=tablist]',
+    hidden = (el) => el.hidden || hasAttr(el, "data-exact-hidden") || el.style?.getPropertyValue?.("display") === "none"
+      || !hasAttr(el, "data-exact-bar-back") && (!el.$exactTree || hasAttr(el, "data-exact-media")) && globalThis.getComputedStyle?.(el)?.display === "none",
+    unshown = (el) => leaving(el) || el.matches("[popover],dialog") || hidden(el),
+    button = (el) => el.localName === "button" || el.localName === "a" && !hasAttr(el.parentElement, "data-exact-text"),
+    disabled = (el) => el.matches("button[disabled]") && !hasAttr(el, "role") && root?.getAttribute("aria-busy") !== "true",
+    box = (el) => !NON_BOX.test(el.localName) && !el.matches("[data-exact-text],[data-exact-list],[data-exact-progress],[data-scroll=true]")
+      && (el.localName !== "span" || !hasAttr(el.parentElement, "data-exact-text")),
+    part = (el) => el.matches(`${heading},${slot},${press},[role=status]`) || opens(el) || button(el),
+    holds = (el, pred) => [...el.children].some((c) => !unshown(c) && (pred(c) || !c.matches(slot) && holds(c, pred))),
+    holdsHeading = (el) => holds(el, (c) => c.matches(heading)),
+    empty = (el) => box(el) && [...el.children].every((c) => unshown(c) || empty(c));
   let headings = 0, tap = null, placed = 0, unplaced = false, searches = 0, tablists = 0;
-  const items = [], walk = (node) => {
+  const items = [], walk = (node, title, kept) => {
     for (const child of node.children) {
-      if (leaving(child) || layer(child)) {
-        continue;
-      }
-      if (child.matches(`[role=tablist], input[type="search"], ${authored}`)) {
-        placed++;
-        // The bar has one place for a search field and one for a tablist: a second is unplaced. One its author keeps in the page takes neither.
-        if (!child.matches(authored) && (child.matches('input[type="search"]') && searches++ || child.matches("[role=tablist]") && tablists++)) unplaced = true;
-        continue;
-      }
-      // a layer, the bar's segments, its search field, or what its author wrote `appearance: none` on (iOS projects none of it): no item
+      if (unshown(child)) continue;
+      const nextKept = kept || child.matches(authored);
       if (child.matches(heading)) {
         headings++;
-      } else if (child.matches(press) || opens(child) || disabled(child) && !holds(child)) {
-        if (!tap && child.matches(press) && holds(child)) {
-          walk(tap = child);
-        } else {
-          items.push(child);
-        }
-      } else if (child.matches("[role=status]") && !holds(child)) {
+      } else if (child.matches(slot)) {
         placed++;
-      } else {
-        unplaced ||= !box(child);
-        walk(child);
+        if (!nextKept && (child.localName === "input" ? searches++ : tablists++)) unplaced = true;
+      } else if (child.matches(press) || opens(child) || (button(child) && getAttr(child, "href") || disabled(child)) && !holdsHeading(child)) {
+        if (!tap && child.matches(press) && holdsHeading(child)) {
+          walk(tap = child, true, nextKept);
+          continue;
+        }
+        items.push(child);
+      } else if (child.matches("[role=status]") && !holdsHeading(child)) {
+        placed++;
+      } else if (holds(child, part)) {
+        if (!box(child)) unplaced = true;
+        walk(child, title || holdsHeading(child), nextKept);
+      } else if (!box(child) || !title && !empty(child)) {
+        unplaced = true;
       }
     }
   };
-  walk(header);
+  walk(header, false, false);
   return headings === 1 || headings === 0 && !unplaced && (items.length > 0 || placed > 0) ? items : null;
 }
 // Modal/popover dialog-frame classification (neutral.css): marks a modal/popover route (outside a split inspector)
@@ -640,6 +643,11 @@ export function markBars(node) {
     const header = child.hasAttribute("navigationKey") && !child.hasAttribute("navigationBack") && headerOf(child);
     if (header) {
       header.toggleAttribute("data-exact-bar", !!barItems(child, header));
+      if (CLEAR_BARS && child.getAttribute("data-navigationbar") === "transparent" && liveChildren(child)[0] === header && !asWritten(header)) {
+        const value = header.style?.getPropertyValue?.("margin-bottom") ? "" : "ssr";
+        child.setAttribute("data-exact-bar-route", value);
+        header.setAttribute("data-exact-clear", value);
+      }
     }
     markBars(child);
   }
@@ -710,7 +718,7 @@ function clearBar(route) {
     }
   }
   if (!clear) {
-    if (barHeights.has(route)) {
+    if (barHeights.has(route) || route.hasAttribute("data-exact-bar-route")) {
       drop(route, "--exact-bar-height");
       route.removeAttribute("data-exact-bar-route");
       barHeights.delete(route);
@@ -723,7 +731,9 @@ function clearBar(route) {
     barResized ??= watchClearBars();
     clearBars.set(header, route);
     liveClearBars.add(header);
-    header.setAttribute("data-exact-clear", "");
+    if (!header.hasAttribute("data-exact-clear")) {
+      header.setAttribute("data-exact-clear", "");
+    }
     barResized?.observe(header, { box: "border-box" });
   }
   pendingBars.add(route);
@@ -749,8 +759,9 @@ function measureBars() {
     // Owned, so a write of the route's whole inline style keeps it (inputs.js)
     barHeights.set(route, height);
     own(route, "--exact-bar-height", `${height}px`);
-    route.setAttribute("data-exact-bar-route", "");
-    header.setAttribute("data-exact-clear", scrolled ? "scrolled" : "");
+    if (route.getAttribute("data-exact-bar-route") !== "") route.setAttribute("data-exact-bar-route", "");
+    const next = scrolled ? "scrolled" : "";
+    if (header.getAttribute("data-exact-clear") !== next) header.setAttribute("data-exact-clear", next);
   }
 }
 function watchClearBars() {
@@ -1356,7 +1367,8 @@ export const navigation = {
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
         const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
-        stack === at && offerPage(nav, split && (alone === null || routes.indexOf(alone) <= found.leadingEnd || inspector >= 0) ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
+        const aloneBar = CLEAR_BARS && alone && headerOf(alone);
+        stack === at && offerPage(nav, split && (alone === null || routes.indexOf(alone) <= found.leadingEnd || inspector >= 0) ? null : alone, split ? found.detail : 0, CLEAR_BARS && clearBars.has(aloneBar) ? (getAttr(aloneBar, "data-exact-clear") === "ssr" ? 2 : 1) : 0, barHeights.get(alone));
         if (!SPLITS) {
           continue;
         }
