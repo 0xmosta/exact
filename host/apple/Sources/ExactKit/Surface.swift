@@ -165,9 +165,8 @@ extension NodeView {
         let shape = CornerShape(style["corner_shape"])
         // A background clipped inside the border box is drawn, in the clip `paintBackground` takes (`backgroundOutline`).
         let clipped = backgroundClip != "border-box"
-        let said = !clipped && !styles.contains(where: { $0 == "dotted" || $0 == "dashed" }) && gradients.isEmpty && (shape == nil || shape?.isAppleContinuous == true) && sizes.allSatisfy { $0.width == $0.height }
-            && widths.allSatisfy { $0 == widths[0] } && (widths[0] == 0 || colors.allSatisfy { $0 == colors[0] })
-            && radii.allSatisfy { $0 == 0 || $0 == radius } && radius <= min(box.width, box.height) / 2
+        let said = !clipped && !styles.contains(where: { $0 == "dotted" || $0 == "dashed" }) && gradients.isEmpty && (shape == nil || shape?.isAppleContinuous == true)
+            && widths.allSatisfy { $0 == widths[0] } && (widths[0] == 0 || colors.allSatisfy { $0 == colors[0] }) && oneLayerRadius(sizes, in: box)
         if said {
             var corners: CACornerMask = []
             let masks: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]

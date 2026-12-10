@@ -230,9 +230,8 @@ extension NodeView {
                 border = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
             } else if !clipsItself, hasRadius {
                 let widest = sizes.map(\.width).max() ?? 0
-                // One circle within Core Animation's own limit, half the shorter side, as `applyBoxLayer` asks of the box's.
-                let oneCircle = widest <= min(box.width, box.height) / 2 + 0.01 && (shape?.isAppleContinuous ?? true)
-                    && sizes.allSatisfy { abs($0.width - $0.height) < 0.01 && ($0.width == 0 || abs($0.width - widest) < 0.01) }
+                // One circle the layer's radius says, as the box's own (`oneLayerRadius`)
+                let oneCircle = (shape?.isAppleContinuous ?? true) && oneLayerRadius(sizes, in: box)
                 if oneCircle {
                     radius = widest
                     corners = CACornerMask(zip(sizes, each).filter { $0.0.width > 0 }.map(\.1))

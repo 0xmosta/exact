@@ -466,7 +466,7 @@ extension NodeView {
     var linkPressed: String? { get { extras?.linkPressed } set { if newValue != nil || extras != nil { more.linkPressed = newValue } } }
     var svgPressed: UInt32? { get { extras?.svgPressed } set { if newValue != nil || extras != nil { more.svgPressed = newValue } } }
     package var clipPath: CGPath? { get { extras?.clipPath } set { if newValue != nil || extras != nil { more.clipPath = newValue } } }
-    var clipRule: CGPathFillRule { get { extras?.clipRule ?? .winding } set { if newValue != .winding || extras != nil { more.clipRule = newValue } } }
+    package var clipRule: CGPathFillRule { get { extras?.clipRule ?? .winding } set { if newValue != .winding || extras != nil { more.clipRule = newValue } } }
     var fieldInCell: Bool { get { extras?.fieldInCell ?? false } set { if newValue || extras != nil { more.fieldInCell = newValue } } }
     var paintMore: NodePaintExtras {
         if let paintExtras { return paintExtras }
@@ -524,7 +524,16 @@ extension NodeView {
         }
     }
     /// While it flies as a shared element (LLP 1013.000 D4): where its image is drawn.
-    package var flightLook: FlightLook? { get { extras?.flightLook } set { if newValue != nil || extras != nil { more.flightLook = newValue } } }
+    /// How a flight shows the box. As a flight that holds the box's corners (`flightHoldsCorners`) lets go, the
+    /// style's clip comes back, and the mask follows at once both ways.
+    package var flightLook: FlightLook? {
+        get { extras?.flightLook }
+        set {
+            let held = flightHoldsCorners
+            if newValue != nil || extras != nil { more.flightLook = newValue }
+            if flightHoldsCorners != held { syncShadowClip(); applyBoxMask() }
+        }
+    }
     /// LLP 1093 D7: fragments or columns.
     package var columnRecord: ColumnRecord? { get { extras?.columnRecord } set { if newValue != nil || extras != nil { more.columnRecord = newValue } } }
     var columnRulesLayer: CALayer? { get { extras?.columnRulesLayer } set { if newValue != nil || extras != nil { more.columnRulesLayer = newValue } } }

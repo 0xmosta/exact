@@ -715,7 +715,13 @@ extension NodeView {
         syncClipBox(overflowClips && (kind != "text" || clipText) && scroll == nil
                     && (clipsOneAxis || (shadowColor != nil || hasFocusOutline) && canHoldChildren))
         let wasClip = clipsToBounds
-        if clipsToBounds != clipsItself { clipsToBounds = clipsItself }
+        #if os(iOS) || os(tvOS)
+        // An image's flight owns the box's clip until it lands, clipping it at the radius it interpolates
+        let flying = flightHoldsCorners
+        #else
+        let flying = false
+        #endif
+        if !flying, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
         #if os(macOS)
         var materialClipChanged = false
         if let content = materialContent {

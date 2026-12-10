@@ -197,11 +197,13 @@ final class BoxFilterTests: XCTestCase {
     }
 
     /// A filtered box that clips its overflow and rounds only its top corners keeps the top corners rounded and the
-    /// bottom corners square, both when the layer's own radius rounds them and when the box draws itself.
+    /// bottom corners square, along a circle or Apple's curve, and when the box draws itself. Its picture carries no
+    /// outline: the overflow clips the filter's input (LLP 1055.000 D14).
     func testAFilteredBoxThatClipsShowsTheCornersItRounds() throws {
         let rounded: [String: Any] = ["background_color": [255, 0, 0, 255], "overflow_x": "hidden", "overflow_y": "hidden",
                                       "border_radius_top_left": 16, "border_radius_top_right": 16]
-        var dashed = rounded
+        var dashed = rounded, apple = rounded
+        apple["corner_shape"] = ["apple", "apple", "apple", "apple"]
         dashed["border_width"] = 2; dashed["border_color_top"] = [0, 0, 255, 255]
         for side in ["top", "right", "bottom", "left"] { dashed["border_style_" + side] = "dashed" }
         try card(rounded, ["background_color": [0, 255, 0, 255]])
@@ -214,13 +216,13 @@ final class BoxFilterTests: XCTestCase {
             return Array(UnsafeBufferPointer(start: bytes, count: 40 * 40 * 4))
         }
         func alpha(_ bytes: [UInt8], _ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + 3] }
-        for (drawn, style) in [(false, rounded), (true, dashed)] {
+        for (drawn, style) in [(false, rounded), (false, apple), (true, dashed)] {
             var filtered = style
             filtered["filter"] = ["p": try program()]
             show([["op": "style", "id": 1, "style": filtered]])
             settle()
-            XCTAssertEqual(box.layer.cornerRadius, drawn ? 0 : 16)
-            XCTAssertTrue(box.boxFilter?.picture.mask is CAShapeLayer, "the outline, drawn: \(drawn)")
+            XCTAssertEqual(box.layer.cornerRadius, 0, "a path, not a radius over some corners, drawn: \(drawn)")
+            XCTAssertNil(box.boxFilter?.picture.mask, "the outline clips the filter's input, not its output, drawn: \(drawn)")
             // Verify both the first batch render and a subsequent explicit render keep square corners square.
             for pass in 0..<2 {
                 if pass == 1 { box.renderFilter(); settle() }
@@ -231,38 +233,184 @@ final class BoxFilterTests: XCTestCase {
         }
     }
 
+    /// A batch that restyles a filtered box draws its picture from the new style, not from the drawing of the old one.
+    func testAFilteredBoxsRestyleIsDrawnInItsBatch() throws {
+        var style: [String: Any] = ["background_color": [255, 0, 0, 255], "overflow_x": "hidden", "overflow_y": "hidden",
+                                    "border_radius_top_left": 16, "border_radius_top_right": 16]
+        try card(style)
+        let box = try XCTUnwrap(p.views[1])
+        style["background_color"] = [0, 255, 0, 255]
+        style["filter"] = ["p": try program()]
+        show([["op": "style", "id": 1, "style": style]])
+        XCTAssertEqual(try pixel(picture(box), x: 20, y: 20), [0, 255, 0, 255])
+    }
+
+    /// What a box's rounded corners hide stays out of its filter's input, whether a radius says them or an outline
+    /// draws them (corners that differ): a blur spreads a child inside the box, and nothing of one the top-left corner
+    /// cuts away. The overflow clips before the filter, `clip-path` after it (LLP 1055.000 D14).
+    func testWhatRoundedCornersHideStaysOutOfABlur() throws {
+        // `blur(4px)` as the kernel encodes it for a box: its region 3σ past the box, its subregion everywhere
+        let blur: [Double] = [-12, -12, 24, 24, 1, 0, -1, -3, -1e6, -1e6, 2e6, 2e6, 0, 4, 4]
+        guard SvgFilterGPU.runs(blur.map(Float.init)) else { throw missing("metal", "no GPU filter path") }
+        let blue: [String: Any] = ["background_color": [0, 0, 255, 255]]
+        for (pass, topRight) in [16, 8].enumerated() {
+        let id = { (n: Int) in UInt32(n + 10 * pass) }
+        show([
+            ["op": "create", "id": id(3), "kind": "view"],
+            ["op": "create", "id": id(1), "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "hidden", "filter": ["p": blur],
+                                                                   "border_radius_top_left": 16, "border_radius_top_right": topRight]],
+            ["op": "create", "id": id(2), "kind": "view", "style": blue], ["op": "create", "id": id(4), "kind": "view", "style": blue],
+            ["op": "children", "id": id(1), "ids": [id(2), id(4)]], ["op": "children", "id": id(3), "ids": [id(1)]], ["op": "roots", "ids": [id(3)]],
+            ["op": "frame", "id": id(3), "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0],
+            ["op": "frame", "id": id(1), "x": 10.0, "y": 10.0, "w": 40.0, "h": 40.0],
+            // Outside the top-left corner's curve, and well inside the box
+            ["op": "frame", "id": id(2), "x": 0.0, "y": 0.0, "w": 4.0, "h": 4.0],
+            ["op": "frame", "id": id(4), "x": 28.0, "y": 28.0, "w": 4.0, "h": 4.0],
+        ])
+        let box = try XCTUnwrap(p.views[id(1)])
+        // The picture as it shows over the box; a bitmap's rows run bottom-up
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        try XCTUnwrap(box.boxFilter?.picture).render(in: ctx)
+        let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + 3] }
+        XCTAssertGreaterThan(alpha(30, 30), 0, "the blurred child inside, top right \(topRight)")
+        XCTAssertEqual(alpha(6, 6), 0, "nothing of the child the corner cuts away, top right \(topRight)")
+        }
+    }
+
+    /// A filtered box that clips its overflow with a radius over some corners keeps the others square, along a circle
+    /// or Apple's curve, with a fill, a border that follows the curve, a gradient, or an outer shadow (a clip box). No
+    /// layer of it keeps a radius over some corners only, which `CALayer.render(in:)` would draw over all four.
     func testAFilteredClippingBoxKeepsPartialCornersAcrossBordersGradientsAndShadows() throws {
         let box = node(1), effect = try filter()
         let corners = ["top_left", "top_right", "bottom_right", "bottom_left"]
         let gradient: BatchValue = ["linear": 90, "stops": [0, 255, 0, 0, 255, 1, 0, 0, 255, 255]]
         let shadow: BatchValue = [["o": [0, 2], "b": 4, "s": 0, "c": [0, 0, 0, 128]]]
-        func sampleChannel(_ offset: Int) throws -> ([UInt8], UInt8) {
+        // The picture as it shows over the box: a channel of the pixel at (x, y), y down
+        func picture() throws -> (Int, Int, Int) -> UInt8 {
             let ctx = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             try XCTUnwrap(box.boxFilter?.picture).render(in: ctx)
-            let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-            func ch(_ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + offset] }
-            return ([ch(1, 1), ch(38, 1), ch(38, 38), ch(1, 38)], ch(20, 20))
+            let bytes = Array(UnsafeBufferPointer(start: try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self), count: 40 * 40 * 4))
+            return { x, y, channel in bytes[((39 - y) * 40 + x) * 4 + channel] }
         }
-        for selected in 1..<15 {
-            let want: [UInt8] = (0..<4).map { selected & (1 << $0) == 0 ? 255 : 0 }
-            for (label, channel, extra) in [
-                ("fill", 3, ["background_color": [255, 0, 0, 255]] as NodeStyle),
-                ("border", 3, ["background_color": [255, 0, 0, 255], "border_width": 4, "border_color_top": [0, 0, 255, 255]]),
-                ("gradient", 3, ["background_image": gradient]),
-                // Sample the red fill channel so the black outer shadow below the bottom edge does not mask rounded bottom corners.
-                ("shadow", 0, ["background_color": [255, 0, 0, 255], "box_shadow": shadow]),
-            ] {
-                var style: NodeStyle = ["overflow_x": "hidden", "overflow_y": "hidden", "filter": effect]
-                for (k, v) in extra { style[k] = v }
-                for (i, corner) in corners.enumerated() { style["border_radius_" + corner] = .number(selected & (1 << i) == 0 ? 0 : 16) }
-                box.applyStyle(style)
-                box.renderFilter(); settle()
-                let (got, center) = try sampleChannel(channel)
-                XCTAssertEqual(got, want, "\(label) corners \(selected)")
-                XCTAssertEqual(center, 255, "\(label) center \(selected)")
+        func partialRadii(_ layer: CALayer) -> [CALayer] {
+            let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            return (layer.cornerRadius > 0 && layer.maskedCorners != all ? [layer] : []) + (layer.sublayers ?? []).flatMap(partialRadii)
+        }
+        for apple in [false, true] {
+            for selected in 1..<15 {
+                let want: [UInt8] = (0..<4).map { selected & (1 << $0) == 0 ? 255 : 0 }
+                for (label, channel, extra) in [
+                    ("fill", 3, ["background_color": [255, 0, 0, 255]] as NodeStyle),
+                    ("border", 3, ["background_color": [255, 0, 0, 255], "border_width": 4, "border_color_top": [0, 0, 255, 255]]),
+                    ("gradient", 3, ["background_image": gradient]),
+                    // Sample the red fill channel so the black outer shadow below the bottom edge does not mask rounded bottom corners.
+                    ("shadow", 0, ["background_color": [255, 0, 0, 255], "box_shadow": shadow]),
+                ] {
+                    var style: NodeStyle = ["overflow_x": "hidden", "overflow_y": "hidden", "filter": effect]
+                    for (k, v) in extra { style[k] = v }
+                    for (i, corner) in corners.enumerated() { style["border_radius_" + corner] = .number(selected & (1 << i) == 0 ? 0 : 16) }
+                    if apple { style["corner_shape"] = ["apple", "apple", "apple", "apple"] }
+                    box.applyStyle(style)
+                    box.renderFilter(); settle()
+                    let at = try picture(), name = "\(label) corners \(selected) apple \(apple)"
+                    XCTAssertEqual([at(1, 1, channel), at(38, 1, channel), at(38, 38, channel), at(1, 38, channel)], want, name)
+                    XCTAssertEqual(at(20, 20, channel), 255, name)
+                    XCTAssertEqual(partialRadii(box.layer), [], name)
+                    if label == "border", selected & 1 != 0 {
+                        // Inside the top-left corner's curve and its border's inner curve
+                        XCTAssertEqual((0..<3).map { at(6, 6, $0) }, [0, 0, 255], "the border follows the curve: \(name)")
+                    }
+                }
             }
         }
+    }
+
+    /// A filtered box's new corners are drawn although nothing of its layer tree reads otherwise: the outline its
+    /// overflow clips to clips the drawing (`BoxFilter`'s input), not a layer of the tree.
+    func testAFilteredBoxsNewCornersAreDrawn() throws {
+        var style: [String: Any] = ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 16, "border_radius_top_right": 16]
+        try card(style, ["background_color": [0, 255, 0, 255]])
+        XCTAssertEqual(try pixel(drawing(1), x: 2, y: 2)[3], 0, "outside the top-left curve")
+        style["border_radius_top_left"] = 4; style["border_radius_top_right"] = 4
+        style["filter"] = ["p": try program()]
+        show([["op": "style", "id": 1, "style": style]])
+        XCTAssertEqual(try pixel(drawing(1), x: 2, y: 2)[3], 255, "inside the new one")
+    }
+
+    /// A restyle of a filtered box's child, which the child puts on its layer as it displays, is drawn when the
+    /// picture is drawn next, as a batch that restyled the child ends, not the child's old style.
+    func testAChildsRestyleIsDrawnInItsBatch() throws {
+        let box = node(1), child = node(2, in: box)
+        box.applyStyle(["filter": try filter()])
+        child.applyStyle(["background_color": [255, 0, 0, 255]])
+        child.layer.displayIfNeeded()
+        box.renderFilter(); settle()
+        XCTAssertEqual(try pixel(drawing(1), x: 20, y: 20), [255, 0, 0, 255])
+        child.applyStyle(["background_color": [0, 255, 0, 255]])
+        XCTAssertTrue(child.layer.needsDisplay(), "the restyle waits for display")
+        box.renderFilter()
+        XCTAssertEqual(try pixel(drawing(1), x: 20, y: 20), [0, 255, 0, 255])
+        settle()
+    }
+
+    /// A new `clip-path` on a filtered box changes only what its picture shows through, after the filter: the drawing
+    /// made through the box's overflow outline stands.
+    func testANewClipPathKeepsTheDrawing() throws {
+        var style: [String: Any] = ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 16, "border_radius_top_right": 8]
+        try card(style, ["background_color": [0, 255, 0, 255]])
+        let first = try drawing(1)
+        style["clip_path"] = ["commands": [["M", [0, 0]], ["L", [30, 0]], ["L", [30, 30]], ["L", [0, 30]], ["Z", []]]]
+        style["filter"] = ["p": try program()]
+        show([["op": "style", "id": 1, "style": style]])
+        XCTAssertTrue(try drawing(1) === first)
+    }
+
+    /// A layout transition's surface, a layer of the box the picture draws, rounds a pictured box's partial corners with
+    /// a path too (`oneLayerRadius`).
+    func testAPicturedBoxsSurfaceHasNoPartialRadius() throws {
+        try card(["background_color": [255, 0, 0, 255], "border_radius_top_left": 16, "border_radius_top_right": 16])
+        let box = try XCTUnwrap(p.views[1])
+        XCTAssertTrue(box.pictured)
+        show([["op": "present", "id": 1, "property": "layout", "x": 0.0, "y": 0.0, "w": -8.0, "h": 0.0]])
+        let surface = try XCTUnwrap(box.surface)
+        XCTAssertFalse(surface.cornerRadius > 0 && surface.maskedCorners != [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner])
+    }
+
+    /// During a layout transition a pictured box clips its children at the size its surface shows, not the size laid
+    /// out, as the box itself would.
+    func testAPicturedBoxClipsItsChildrenAtTheSizeItShows() throws {
+        show([
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "hidden", "filter": ["p": try program()]]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 3, "ids": [1]], ["op": "roots", "ids": [3]],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0], ["op": "frame", "id": 1, "x": 10.0, "y": 10.0, "w": 100.0, "h": 40.0],
+            ["op": "frame", "id": 2, "x": 70.0, "y": 0.0, "w": 20.0, "h": 40.0],
+        ])
+        // The drawing is the box's 100 by 40 points, read as 40 pixels square: x 32 is 80 points in
+        XCTAssertEqual(try pixel(drawing(1), x: 32, y: 20)[3], 255, "the child, inside the box laid out")
+        show([["op": "present", "id": 1, "property": "layout", "x": 0.0, "y": 0.0, "w": -60.0, "h": 0.0]])
+        XCTAssertEqual(try pixel(drawing(1), x: 32, y: 20)[3], 0, "past the 40 points shown")
+    }
+
+    /// A lone `opacity()` shows the box itself (`BoxFilter`), so a box that clips with a radius over some corners keeps
+    /// that radius on its layer, as any box does, rather than an outline of a fixed size.
+    func testALoneOpacityKeepsTheLayersRadius() throws {
+        let box = node(1)
+        // `opacity(0.5)` as the kernel encodes it for a box
+        let opacity: [Double] = [0, 0, 0, 0, 1, 9, -1, -3, -1e6, -1e6, 2e6, 2e6, 0, 0, 0, 0, 1, 2, 0, 0.5]
+        box.applyStyle(["background_color": [255, 0, 0, 255], "border_width": 2, "border_color_top": [0, 0, 255, 255],
+                        "overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 16, "border_radius_top_right": 16,
+                        "filter": ["p": .array(opacity.map(BatchValue.number))]])
+        box.layer.displayIfNeeded()
+        box.renderFilter(); settle()
+        XCTAssertNotNil(box.boxFilter?.opacity)
+        XCTAssertEqual(box.layer.cornerRadius, 16)
+        XCTAssertEqual(box.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        XCTAssertNil(box.layer.mask, "no outline")
     }
     #endif
 
@@ -811,9 +959,9 @@ final class BoxFilterTests: XCTestCase {
 
         parent.applyStyle(["accent_color": [0, 0, 0, 26]])
         child.applyStyle(["mask_image": tintMask, "filter": try filter()])
-        XCTAssertEqual(try topAlpha(child.resolvedClipMask()), 26.0 / 255.0, accuracy: 0.03)
+        XCTAssertEqual(try topAlpha(child.filterMasks(pictured: true).clip), 26.0 / 255.0, accuracy: 0.03)
         parent.applyStyle(["accent_color": [0, 0, 0, 255]])
-        XCTAssertEqual(try topAlpha(child.resolvedClipMask()), 1.0, accuracy: 0.02, "resolvedClipMask must rebuild when ancestor accent-color changes")
+        XCTAssertEqual(try topAlpha(child.filterMasks(pictured: true).clip), 1.0, accuracy: 0.02, "the filter mask must rebuild when ancestor accent-color changes")
     }
 
     func testAnExitingViewsPresentAndDestroyUpdateItsFilteredAncestor() throws {

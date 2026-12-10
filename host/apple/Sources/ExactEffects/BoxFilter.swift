@@ -40,6 +40,8 @@ final class BoxFilter: BoxFilterEffect {
     private let content = CALayer()
     /// The box's mask while filtered: nothing of the box itself shows.
     let hide = CALayer()
+    /// The box's mask as it is drawn: the outline its overflow clips to.
+    private let inputMask = CAShapeLayer()
     /// `Filter::encode` over a box of no size: its region is how far past
     /// the box the result reaches. `darkProgram`: the chain under a dark
     /// appearance, when its colours differ there (LLP 1095 D5).
@@ -60,9 +62,10 @@ final class BoxFilter: BoxFilterEffect {
     /// for it to finish. Each drawing is numbered; one numbered `cleared`
     /// or below is not shown.
     private struct Job { let source: CGImage, program: [Float], rect: CGRect, scale: CGSize, generation: Int }
-    /// The last drawing, the chain run over it, and its layer tree's inputs
-    /// as drawn (nil: unknowable, so it is drawn again whenever asked).
-    private struct Kept { let job: Job; let inputs: RenderInputs? }
+    /// The last drawing, the chain run over it, the outline it was drawn
+    /// through, and its layer tree's inputs as drawn (nil: unknowable, so it
+    /// is drawn again whenever asked).
+    private struct Kept { let job: Job; let input: CGPath?; let inputs: RenderInputs? }
     private var kept: Kept?
     /// The last unfiltered drawing of the box, for tests.
     var lastDrawing: CGImage? { kept?.job.source }
@@ -73,9 +76,9 @@ final class BoxFilter: BoxFilterEffect {
     /// The box casts its filter as a layer shadow: nothing to draw.
     var casts: Bool { caster != nil }
     var snapshots: Bool { opacity == nil && !casts }
-    private static let allCorners: CACornerMask = [
-        .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
-    ]
+    /// A layer that clips its bounds would clip its shadow, which CSS draws past an `overflow: hidden` box: that box
+    /// is pictured.
+    func pictures(_ box: CALayer) -> Bool { opacity == nil && (shadow == nil || box.masksToBounds) }
     private static let queue = DispatchQueue(label: "exact.box-filter", qos: .userInteractive)
 
     init() {
@@ -130,11 +133,14 @@ final class BoxFilter: BoxFilterEffect {
     /// Stand where the box stands and, when `fresh` (what the box shows
     /// may have changed: drawn again unless its layer tree reads as it did)
     /// or its size, scale or appearance changed, draw its picture again,
-    /// `scale` pixels per point. `clip`: the box's `clip-path` as a
-    /// mask for the picture. `node`: the box's node, a new one in a reused
-    /// view. `shown`: whether the box is on screen, where its first picture
-    /// is waited for. `landed`: new filtered pixels or a layer effect showed.
-    func render(_ box: CALayer, clip: CALayer?, scale: CGFloat, dark: Bool, node: UInt32, fresh: Bool = true,
+    /// `scale` pixels per point. `input`: the outline the box's overflow
+    /// clips to, which the drawing is made through. `clip`: the box's `clip-path`
+    /// and `mask-image` as a mask for the picture, or every mask of a box
+    /// that shows itself (`pictures`). `node`: the box's node, a new one in a
+    /// reused view. `shown`: whether the box is on screen, where its first
+    /// picture is waited for. `landed`: new filtered pixels or a layer effect
+    /// showed.
+    func render(_ box: CALayer, input: CGPath? = nil, clip: CALayer?, scale: CGFloat, dark: Bool, node: UInt32, fresh: Bool = true,
                 shown: Bool = true, landed: @escaping () -> Void = {}) {
         let program = dark ? darkProgram ?? self.program : self.program
         guard let parent = box.superlayer, program.count > 5 else { return }
@@ -157,9 +163,7 @@ final class BoxFilter: BoxFilterEffect {
             return
         }
         unfade()
-        // A layer that clips its bounds would clip its shadow, which CSS
-        // draws past an `overflow: hidden` box: that box is pictured.
-        if let shadow, !box.masksToBounds {
+        if !pictures(box), let shadow {
             if picture.superlayer != nil { picture.removeFromSuperlayer(); clear() }
             // The box shows, and its `clip-path` clips the shadow with it,
             // as CSS clips a filter's result.
@@ -186,6 +190,8 @@ final class BoxFilter: BoxFilterEffect {
         if picture.mask !== clip { picture.mask = clip }
         let now = Drawn(node: node, size: b.size, scale: scale, dark: dark)
         guard fresh || drawn != now else { return }
+        // What a box under it shows is current: a restyle is put on its layers as it displays
+        box.displayTreeIfNeeded()
         // Out to whole device pixels: over a fraction of one the box is drawn
         // resampled and shifted by it, and a moving blur's region changes
         // every frame, so its picture would wobble (LLP 1003.002 D8).
@@ -200,11 +206,12 @@ final class BoxFilter: BoxFilterEffect {
         let region = CGRect(x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale)
         let extent = FilterExtent.extent(region, k: scale, seen: nil, limit: FilterExtent.budget / 24)
         // The tree reads as drawn, over the same region: the drawing stands.
-        if drawn == now, let kept, let (rect, _, _, _) = extent, rect == kept.job.rect, let was = kept.inputs, RenderInputs(box) == was {
+        if drawn == now, let kept, let (rect, _, _, _) = extent, rect == kept.job.rect, kept.input == input, let was = kept.inputs,
+           RenderInputs(box) == was {
             guard program != kept.job.program else { return }
             generation += 1
             let job = Job(source: kept.job.source, program: program, rect: rect, scale: kept.job.scale, generation: generation)
-            self.kept = Kept(job: job, inputs: was)
+            self.kept = Kept(job: job, input: input, inputs: was)
             run(job, landed: landed)
             return
         }
@@ -225,38 +232,23 @@ final class BoxFilter: BoxFilterEffect {
         ctx.scaleBy(x: 1, y: -1)
         ctx.scaleBy(x: CGFloat(w) / rect.width, y: CGFloat(h) / rect.height)
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
-        // The box as it shows unfiltered: without the mask that hides it
-        // (or its clip, which the picture takes), at its own opacity (the
-        // picture's). `CALayer.render(in:)` rounds every corner of a layer's
-        // `cornerRadius` and ignores `maskedCorners`, so where the picture
-        // carries the outline mask, clear a partial radius for the draw.
-        box.displayIfNeeded()
-        let (mask, opacity, cornerRadius) = (box.mask, box.opacity, box.cornerRadius)
-        let clearPartialRadius = clip != nil && box.masksToBounds && cornerRadius > 0 && box.maskedCorners != Self.allCorners
-        var clearedSublayers: [(CALayer, CGFloat)] = []
-        if clearPartialRadius {
-            box.cornerRadius = 0
-            for sub in box.sublayers ?? [] where sub.delegate == nil && sub.cornerRadius > 0
-                && sub.maskedCorners == box.maskedCorners && sub.bounds == box.bounds {
-                clearedSublayers.append((sub, sub.cornerRadius))
-                sub.cornerRadius = 0
-            }
-        }
-        box.mask = nil
+        // The box as it shows unfiltered (LLP 1055.000 D14): through the
+        // outline its overflow clips to rather than the mask that hides it,
+        // at its own opacity (the picture's). Its `clip-path` clips the
+        // picture instead, after the filter.
+        let (mask, opacity) = (box.mask, box.opacity)
+        inputMask.path = input
+        box.mask = input == nil ? nil : inputMask
         box.opacity = 1
         outerShadow?.drawShadows(in: ctx, scale: CGFloat(w) / rect.width)
         box.render(in: ctx)
-        if clearPartialRadius {
-            box.cornerRadius = cornerRadius
-            for (sub, radius) in clearedSublayers { sub.cornerRadius = radius }
-        }
         box.mask = mask
         box.opacity = opacity
         guard let source = ctx.makeImage() else { clear(); return }
         generation += 1
         let job = Job(source: source, program: program, rect: rect,
                       scale: CGSize(width: CGFloat(w) / rect.width, height: CGFloat(h) / rect.height), generation: generation)
-        kept = Kept(job: job, inputs: RenderInputs(box))
+        kept = Kept(job: job, input: input, inputs: RenderInputs(box))
         if first && shown {
             show(Self.run(job), in: rect)
         } else {

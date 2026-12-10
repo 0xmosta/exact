@@ -1180,6 +1180,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package private(set) var boxFilter: (any BoxFilterEffect)?
     var hasBoxFilter: Bool { boxFilter != nil }
     private var filterLayer: CALayer? { frameHolder?.layer ?? layer }
+    /// Whether a filter shows the box as its picture, which `CALayer.render(in:)` draws (`BoxFilterEffect.pictures`)
+    var pictured: Bool { boxFilter.map { f in filterLayer.map(f.pictures) ?? false } ?? false }
     func applyFilter() {
         // A node with no filter makes no BoxFilter to learn so (three layers
         // per styled node otherwise; iOS's 50e9abf6e).
@@ -1217,7 +1219,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // properties (`BoxLayerMac.swift`) gets them now, not at the next
         // display, so a new filtered box is not pictured empty.
         if layerBoxEligible, !Capture.capturing { applyLayerPaint() }
-        f.render(target, clip: resolvedClipMask(), scale: pixelScale ?? 2, dark: drawsDark,
+        // A box the batch restyled displays before its picture is compared with its last drawing
+        target.displayIfNeeded()
+        let (input, clip) = filterMasks(pictured: pictured)
+        f.render(target, input: input, clip: clip, scale: pixelScale ?? 2, dark: drawsDark,
                  node: id, fresh: fresh, shown: window == nil || !visibleRect.isEmpty) { [weak self] in
             if let self { overflowClipGeometryChanged(); presenter?.boxFilters?.landed(self) }
         }

@@ -27,14 +27,21 @@ package protocol BoxFilterEffect: AnyObject {
     var drawing: Bool { get }
     /// Whether the box shows as a picture, not as a layer effect.
     var snapshots: Bool { get }
+    /// Whether `box` would show as a picture (`render`) rather than as its own layer's effect: a chain other than a
+    /// lone `opacity()` (UIKit) or a lone `drop-shadow()` on a layer that does not clip its bounds. A pictured box is
+    /// drawn by `CALayer.render(in:)`.
+    func pictures(_ box: CALayer) -> Bool
     /// The `filter` value; whether the box has a chain to draw.
     func set(_ value: BatchValue?) -> Bool
     /// The box's opacity, which a lone `opacity()` multiplies.
     func presentOpacity(_ value: Float, on box: CALayer)
-    /// Draw `box`'s picture. `node`: the box's node, a new one in a reused
-    /// view. `shown`: whether the box is on screen, where its first picture
-    /// is waited for. `landed`: new filtered pixels or a layer effect showed.
-    func render(_ box: CALayer, clip: CALayer?, scale: CGFloat, dark: Bool, node: UInt32, fresh: Bool, shown: Bool, landed: @escaping () -> Void)
+    /// Draw `box`'s picture. `input`: the outline its overflow clips to, which the filter's input is drawn through.
+    /// `clip`: its `clip-path` and `mask-image`, which the picture shows through after the filter, or every mask the box
+    /// shows through where it shows itself rather than a picture (`pictures`). `node`: the box's node, a new one in a reused view.
+    /// `shown`: whether the box is on screen, where its first picture is waited for. `landed`: new filtered pixels or
+    /// a layer effect showed.
+    func render(_ box: CALayer, input: CGPath?, clip: CALayer?, scale: CGFloat, dark: Bool, node: UInt32, fresh: Bool, shown: Bool,
+                landed: @escaping () -> Void)
     /// The box no longer has a filter, or left the tree.
     func remove()
 }
@@ -70,4 +77,14 @@ package enum BoxFilterLink {
     /// Make the GPU filter pipelines now, off the main thread, for a plan
     /// that can show a filter, before its first picture.
     package static var prewarm: (() -> Void)?
+}
+
+extension CALayer {
+    /// Display this layer and each layer under it that waits for display, parents first. A box puts a restyle on its
+    /// layers as it displays (`applyBoxLayer`), so a drawing of the tree (`CALayer.render(in:)`) or a reading of its
+    /// properties is current only after this.
+    package func displayTreeIfNeeded() {
+        displayIfNeeded()
+        for sublayer in sublayers ?? [] { sublayer.displayTreeIfNeeded() }
+    }
 }

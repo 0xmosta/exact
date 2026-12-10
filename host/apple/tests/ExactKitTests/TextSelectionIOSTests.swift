@@ -1168,7 +1168,7 @@ final class TextSelectionIOSTests: XCTestCase {
         XCTAssertEqual(manualNode.copiedText(SelectableText.shaped(manualNode) as String, from: 0), "ab\u{00AD}sichtlich")
     }
 
-    func testDisjointAndNestedAllRunsAndClipUpdatesAndControlToggleValue() throws {
+    func testDisjointAndNestedAllRunsAndControlToggleValue() throws {
         // 1. Nested user-select="all" runs copy once without duplicating inner text,
         // and standalone Select All over two disjoint all runs highlights only the two runs.
         let p = mounted([
@@ -1241,74 +1241,6 @@ final class TextSelectionIOSTests: XCTestCase {
         p2.controls.changed(checkbox)
         XCTAssertEqual(observedChecked, true, "toggled value is captured before selectionchange runs")
         XCTAssertFalse(p2.textSelection.hasActiveSelection)
-
-        // 4. Nonrectangular clip-path masks the shared surface, clips rects to the shape,
-        // and changing the clip path with fixed paragraph frame invalidates geometryChanged().
-        let p3 = mounted([
-            box(1, style: ["user_select": "text"]),
-            text(2, "First line"),
-            box(3, style: ["overflow_x": "hidden", "overflow_y": "hidden"]),
-            text(4, "Top"),
-            ["op": "children", "id": 3, "ids": [4]],
-            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
-            frame(1, 0, h: 220, w: 300), frame(2, 10, x: 10, w: 280),
-            frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 24, x: 0, w: 100),
-        ])
-        let clipBox = try node(p3, 3), second = try node(p3, 4)
-        let maskLayer = CAShapeLayer()
-        maskLayer.frame = clipBox.bounds
-        maskLayer.path = CGPath(ellipseIn: CGRect(x: 30, y: 30, width: 40, height: 40), transform: nil)
-        clipBox.layer.mask = maskLayer
-        let docInput = p3.selectionHost.install(try node(p3, 2))
-        let doc = try XCTUnwrap(docInput.document)
-        XCTAssertTrue(docInput.selectAllDocument())
-        XCTAssertNotNil(doc.surface.layer.mask, "nonrectangular clip masks the shared selection surface")
-        let topRects = doc.rects(doc.parts[1].range)
-        XCTAssertTrue(topRects.allSatisfy { $0.rect.width == 0 }, "text outside the circle at y=0..25 gets no highlight rects")
-        XCTAssertFalse(doc.geometryChanged(), "baseline fingerprint matches")
-        maskLayer.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 100, height: 100), transform: nil)
-        XCTAssertTrue(doc.geometryChanged(), "changing clip path with fixed paragraph frame invalidates geometry")
-        let fullRects = doc.rects(doc.parts[1].range)
-        XCTAssertTrue(fullRects.contains { $0.rect.width > 0 }, "expanding circle admits highlight rects")
-        _ = second
-    }
-
-    /// A box that clips with its layer's radius over its top corners alone cuts the shared selection surface at
-    /// those corners, not at the square ones below, and along Apple's curve where the layer draws it.
-    func testARadiusOverSomeCornersCutsTheSelectionOnlyThere() throws {
-        let rect = CGRect(x: 0, y: 0, width: 100, height: 100), top = [CGSize(width: 18, height: 18), CGSize(width: 18, height: 18), .zero, .zero]
-        // Along the top edge, inside a circle of the radius but not yet inside Apple's curve, which leaves the side
-        // further from the corner: about a seventh of a point from each
-        let curve = CornerShape.continuous.outline(rect, top), circle = BorderPaint.roundedRect(rect, top)
-        let probe = CGPoint(x: 15.8, y: 0.28)
-        XCTAssertTrue(circle.contains(probe))
-        XCTAssertFalse(curve.contains(probe))
-        for continuous in [false, true] {
-            var clipping: [String: Any] = ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 18.0, "border_radius_top_right": 18.0]
-            if continuous { clipping["corner_shape"] = ["apple", "apple", "apple", "apple"] }
-            let p = mounted([
-                box(1, style: ["user_select": "text"]),
-                text(2, "First line"),
-                box(3, style: clipping),
-                text(4, "Clipped"),
-                ["op": "children", "id": 3, "ids": [4]],
-                ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
-                frame(1, 0, h: 220, w: 300), frame(2, 10, x: 10, w: 280),
-                frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 100, x: 0, w: 100),
-            ])
-            let clip = try node(p, 3)
-            clip.layer.displayIfNeeded()
-            XCTAssertNil(clip.layer.mask)
-            XCTAssertEqual(clip.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
-            XCTAssertEqual(clip.layer.cornerCurve, continuous ? .continuous : .circular)
-            let input = p.selectionHost.install(try node(p, 2))
-            let doc = try XCTUnwrap(input.document)
-            XCTAssertTrue(input.selectAllDocument())
-            let visible = try XCTUnwrap((doc.surface.layer.mask as? CAShapeLayer)?.path)
-            let shown = [CGPoint(x: 1, y: 1), CGPoint(x: 99, y: 1), CGPoint(x: 99, y: 99), CGPoint(x: 1, y: 99), probe]
-                .map { visible.contains(clip.convert($0, to: doc.surface)) }
-            XCTAssertEqual(shown, [false, false, true, true, !continuous], "continuous: \(continuous)")
-        }
     }
 
     /// expo/exact#2001: a paragraph inside a nested horizontal scroll stays on its

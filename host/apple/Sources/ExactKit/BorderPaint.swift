@@ -16,7 +16,72 @@
 import CoreGraphics
 import QuartzCore
 
+extension CACornerMask {
+    /// The four corners in the order `BorderPaint` takes radii
+    package static let each: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+}
+
 package enum BorderPaint {
+    /// The outline `layer`'s radius clips to: its bounds with `cornerRadius`
+    /// on the corners of `maskedCorners`, along its `cornerCurve`, the radius
+    /// held to half the shorter side as Core Animation holds it.
+    package static func radiusOutline(of layer: CALayer) -> CGPath {
+        let rect = layer.bounds
+        let r = min(layer.cornerRadius, min(rect.width, rect.height) / 2)
+        if layer.cornerCurve == .continuous { return continuousOutline(rect, radius: r, corners: layer.maskedCorners) }
+        return roundedRect(rect, CACornerMask.each.map { layer.maskedCorners.contains($0) ? CGSize(width: r, height: r) : .zero })
+    }
+
+    /// `rect` with Core Animation's continuous corners (`cornerCurve =
+    /// .continuous`) of `radius` on `corners` and the others square, as
+    /// measured against its drawing on iOS 27 (`BoxLayerIOSTests`). Each
+    /// corner is UIKit's three cubic segments reaching 1.528665 radii along
+    /// each side (LLP 1077 D1). Along a side shorter than twice that, it
+    /// reaches half the side, and only the control points of the segment that
+    /// leaves that side move, toward the corner, in proportion. A square
+    /// corner changes none of the others: Core Animation shapes them as though
+    /// all four were rounded. UIKit's `UIBezierPath` instead bends a tight
+    /// box's corners toward a circle, and the kernel's curve shrinks the radius.
+    package static func continuousOutline(_ rect: CGRect, radius: CGFloat, corners: CACornerMask) -> CGPath {
+        let r = min(radius, min(rect.width, rect.height) / 2)
+        guard r > 0 else { return CGPath(rect: rect, transform: nil) }
+        let path = CGMutablePath()
+        // Clockwise from the top-left corner on screen: each corner, the way back along the side that reaches it, and
+        // the way on along the side that leaves it
+        let turns: [(CACornerMask, CGPoint, CGVector, CGVector)] = [
+            (.layerMinXMinYCorner, CGPoint(x: rect.minX, y: rect.minY), CGVector(dx: 0, dy: 1), CGVector(dx: 1, dy: 0)),
+            (.layerMaxXMinYCorner, CGPoint(x: rect.maxX, y: rect.minY), CGVector(dx: -1, dy: 0), CGVector(dx: 0, dy: 1)),
+            (.layerMaxXMaxYCorner, CGPoint(x: rect.maxX, y: rect.maxY), CGVector(dx: 0, dy: -1), CGVector(dx: -1, dy: 0)),
+            (.layerMinXMaxYCorner, CGPoint(x: rect.minX, y: rect.maxY), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: -1)),
+        ]
+        for (i, (corner, at, back, on)) in turns.enumerated() {
+            // A point `a` radii back along the side that reaches the corner and `b` on along the one that leaves it
+            func point(_ a: CGFloat, _ b: CGFloat) -> CGPoint {
+                CGPoint(x: at.x + (back.dx * a + on.dx * b) * r, y: at.y + (back.dy * a + on.dy * b) * r)
+            }
+            guard corners.contains(corner) else {
+                if i == 0 { path.move(to: at) } else { path.addLine(to: at) }
+                continue
+            }
+            // How far along each side the corner reaches, in radii, and its first segment's control points there
+            func reach(_ side: CGFloat) -> (CGFloat, CGFloat, CGFloat) {
+                let s = min(continuousReach, side / 2 / r), t = (s - 1) / (continuousReach - 1)
+                return (s, 0.96 + (1.088492 - 0.96) * t, 0.82 + (0.868406 - 0.82) * t)
+            }
+            let (backSide, onSide) = i % 2 == 0 ? (rect.height, rect.width) : (rect.width, rect.height)
+            let (s, c1, c2) = reach(backSide), (s2, d1, d2) = reach(onSide)
+            if i == 0 { path.move(to: point(s, 0)) } else { path.addLine(to: point(s, 0)) }
+            path.addCurve(to: point(0.631494, 0.074911), control1: point(c1, 0), control2: point(c2, 0))
+            path.addCurve(to: point(0.074911, 0.631494), control1: point(0.372824, 0.169060), control2: point(0.169060, 0.372824))
+            path.addCurve(to: point(0, s2), control1: point(0, d2), control2: point(0, d1))
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// How far UIKit's continuous corner reaches along each side, in radii
+    private static let continuousReach: CGFloat = 1.528665
+
     private static let cornerKeys = [
         "border_radius_top_left",
         "border_radius_top_right",

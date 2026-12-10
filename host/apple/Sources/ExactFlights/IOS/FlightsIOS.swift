@@ -325,14 +325,12 @@ extension Presenter {
             view.alpha = s.alpha
         }
         // Its clip and corners are its style's as it lands, not as they were
-        // at lift. An image flew clipped by its own layer, and a style in
-        // flight may have changed its overflow. While it flew, a box pass
-        // left its layer's radius to the flight (`applyBoxLayer`), so a style
-        // that came or changed in flight (an arriver's first, a cluster's
-        // new joint) was never put on it; in a clip, the clip flew rounded,
-        // not the view. A gradient sublayer copies the layer's radius when
-        // the view displays, so it displays again.
-        view.layer.masksToBounds = view.clipsItself
+        // at lift. While an image flew, the flight owned its clip and corners
+        // (`flightHoldsCorners`), so a style that came or changed in flight
+        // (an arriver's first, a cluster's new joint) was not put on them; the
+        // clip went back to the style as the flight let go (`flightLook`). A
+        // gradient sublayer copies the layer's radius when the view displays,
+        // so it displays again.
         view.applyBoxLayer()
         view.setNeedsDisplay()
     }

@@ -1098,6 +1098,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// CSS `filter` (LLP 1055.000 D14), as a picture or the layer's own effect.
     package private(set) var boxFilter: (any BoxFilterEffect)?
     var hasBoxFilter: Bool { boxFilter != nil }
+    /// Whether a filter shows the box as its picture, which `CALayer.render(in:)` draws (`BoxFilterEffect.pictures`)
+    var pictured: Bool { boxFilter?.pictures(layer) == true }
     func applyFilter() {
         // A node with no `filter` and none before makes no `BoxFilter` (three
         // layers) to learn so: every styled node passes through here.
@@ -1129,10 +1131,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { overflowClipGeometryChanged() }
         guard let f = boxFilter else { return }
         guard superview != nil else { f.remove(); return }
+        // A box the batch restyled displays now, not at the display pass, so
+        // its picture and clip are read from its current style
+        // (`cornerLayer`).
+        layer.displayIfNeeded()
         setPaintPosition(paintZPosition)
         let shown = window.map { convert(bounds, to: $0).intersects($0.bounds) } ?? true
         // A placed canvas child's picture is drawn from the box as asked, and shows only through its surface.
-        let render = { f.render(self.layer, clip: self.resolvedClipMask(), scale: self.window?.screen.scale ?? self.traitCollection.displayScale, dark: self.drawsDark,
+        let (input, clip) = filterMasks(pictured: pictured)
+        let render = { f.render(self.layer, input: input, clip: clip, scale: self.window?.screen.scale ?? self.traitCollection.displayScale, dark: self.drawsDark,
                                 node: self.id, fresh: fresh, shown: shown) { [weak self] in if let self { self.overflowClipGeometryChanged(); self.presenter?.boxFilters?.landed(self); self.filterPublished() } } }
         let before = f.picture.sublayers?.first?.contents as AnyObject?
         let draw = { if let box = self.layer as? NodeLayer, box.drawnElsewhere { box.asAsked(render); f.picture.isHidden = true } else { render() } }

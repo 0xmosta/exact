@@ -255,8 +255,9 @@ final class FlightScaleIOSTests: XCTestCase {
     }
 
     /// A one-gradient fill is a sublayer that copies the layer's radius when
-    /// the view displays: displayed in flight it copied the lift's, and with
-    /// the overflow visible nothing else rounds it, so landing displays again.
+    /// the view displays. A card scaled whole in its flight's clip keeps its
+    /// own corners (LLP 1013.000 D4 step 4), so a radius restyled in flight
+    /// rounds the gradient then, and the card lands with it rounded.
     func testALandedGradientTakesItsCornersToo() throws {
         let scene = Scene()
         let gradient: BatchValue = .object(["linear": .number(180), "stops": .array([0, 5, 82, 240, 255, 1, 44, 107, 237, 255].map { .number($0) })])
@@ -268,7 +269,7 @@ final class FlightScaleIOSTests: XCTestCase {
         scene.card.applyStyle(style(18)); scene.card.applyBoxLayer()
         scene.card.setNeedsDisplay(); scene.card.layer.displayIfNeeded()
         let g = try XCTUnwrap(scene.card.boxGradient, "the gradient's layer")
-        XCTAssertEqual(g.cornerRadius, 0, "in flight it copied the layer's, held at the lift's")
+        XCTAssertEqual(g.cornerRadius, 18, accuracy: 0.01, "in flight, the card's own corners")
         scene.p.landFlight(try XCTUnwrap(scene.p.flights[2]))
         scene.card.layer.displayIfNeeded()
         XCTAssertEqual(scene.card.layer.cornerRadius, 18, accuracy: 0.01)
