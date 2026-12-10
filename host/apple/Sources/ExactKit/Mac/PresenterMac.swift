@@ -124,6 +124,7 @@ package final class Presenter {
     package lazy var leaves: HeavyLeafHolding? = LeavesLink.make?(self)
     lazy package var selection = TextSelection(self)
     let textRasters = TextRasterizer()
+    let restScheduler = MacRestScheduler()
     lazy var mouseSwipe = MouseSwipe(self)
     lazy var mouseLayoutPan = MouseLayoutPan(self)
     /// The mouse drags (LLP 1047.001 D4: the Drag module's, when linked).
@@ -255,6 +256,7 @@ package final class Presenter {
         hoverLink?.invalidate()
         followLink?.invalidate()
         followWake.cancel()
+        restScheduler.cancel()
     }
 
     /// How far past its visible part a paragraph's text is painted, and how
@@ -484,6 +486,7 @@ package final class Presenter {
     /// A scroll container moved. Nothing here may take long: AppKit is inside
     /// its scroll synchronizer, and the scrolling thread is waiting on it.
     func scrolled(id: UInt32? = nil) {
+        restScheduler.noteActivity(presenter: self)
         ImageLink.pixelated?.refresh(in: self)
         ImageLink.animated?.poke()
         followPointerAfterScroll()
@@ -1338,6 +1341,7 @@ package final class Presenter {
         let visibilityChanged = !reparented.isEmpty || ariaVisibilityChanged || (batch.controls && batch.controlReads == nil)
         syncAccessibility(changed: changed, disabledRoots: disabledRoots, visibilityChanged: visibilityChanged)
         _ = chrome.takeChangedNames()
+        if !batch.ops.isEmpty { restScheduler.noteActivity(presenter: self) }
     }
 
     /// A node's view, as its `create` op makes it; `register` puts it in the table.

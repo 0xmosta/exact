@@ -205,13 +205,13 @@ final class Canvas2DHost: Canvas2DEnv {
             let appFile = src.hasPrefix("app:/")
             let currentStamp = appFile ? AppFiles.stamp(src) : nil
             if appFile, images[src] != nil || failed.contains(src),
-               currentStamp == nil || appStamps[src] != currentStamp {
+               appStamps[src] != currentStamp {
                 if let old = images.removeValue(forKey: src) { imageBytes -= old.bytesPerRow * old.height }
                 appStamps.removeValue(forKey: src)
                 failed.remove(src)
                 drawnAt.removeValue(forKey: src)
             }
-            guard images[src] == nil && loading[src] == nil else { continue }
+            guard images[src] == nil && loading[src] == nil && (!appFile || !failed.contains(src)) else { continue }
             let ticket = UUID()
             loading[src] = ticket
             let remote = URL(string: src).flatMap { $0.scheme == "http" || $0.scheme == "https" ? $0 : nil }
@@ -254,7 +254,7 @@ final class Canvas2DHost: Canvas2DEnv {
                         self.drawnAt[src] = CACurrentMediaTime()
                         self.failed.remove(src)
                     } else {
-                        self.appStamps.removeValue(forKey: src)
+                        if let stampAtRead { self.appStamps[src] = stampAtRead } else { self.appStamps.removeValue(forKey: src) }
                         self.failed.insert(src)
                     }
                     self.onImage?(src, image)
@@ -282,6 +282,7 @@ final class Canvas2DHost: Canvas2DEnv {
         let pending = loading.removeValue(forKey: src) != nil
         guard old != nil || pending || failed.remove(src) != nil else { return }
         if let old { imageBytes -= old.bytesPerRow * old.height }
+        appStamps.removeValue(forKey: src)
         drawnAt.removeValue(forKey: src)
         onRelease?(src)
         load([src])

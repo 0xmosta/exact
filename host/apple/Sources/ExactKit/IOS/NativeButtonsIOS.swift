@@ -293,6 +293,9 @@ package final class NativeButtonIOS: UIButton {
     var menuShape: String?
     private(set) var isMenuOpen = false { didSet { notePresenting() } }
     private var menuConfiguration: UIContextMenuConfiguration? { didSet { notePresenting() } }
+    private(set) var presentationGeneration: UInt64 = 0
+    private var configurationPresentations = NSMapTable<UIContextMenuConfiguration, NSNumber>.weakToStrongObjects()
+    var activePresentation: KeptMenu.Presentation { .button(ObjectIdentifier(self), presentationGeneration) }
     private func notePresenting() { menus?.kept.notePullDown(self, presenting: isPresentingMenu) }
     /// True once an un-displayed configuration was cancelled by `dismissMenu()` while in a window,
     /// so the native button retires as a heavy leaf instead of parking into the next row.
@@ -308,10 +311,12 @@ package final class NativeButtonIOS: UIButton {
     func dismissMenu() {
         let wasOpen = isMenuOpen
         guard wasOpen || menuConfiguration != nil else { return }
+        let endedPresentation = activePresentation
         isMenuOpen = false
         if !wasOpen || window == nil {
             if !wasOpen && window != nil { menuAbandoned = true }
             menuConfiguration = nil
+            menus?.kept.end(endedPresentation)
             if wasOpen { menuFocus?.restore() }
         }
         if wasOpen { toggled?(false) }
@@ -320,8 +325,10 @@ package final class NativeButtonIOS: UIButton {
     package override func willMove(toWindow newWindow: UIWindow?) {
         if newWindow == nil {
             let wasOpen = isMenuOpen
+            let endedPresentation = activePresentation
             isMenuOpen = false
             menuConfiguration = nil
+            menus?.kept.end(endedPresentation)
             if wasOpen { toggled?(false); menuFocus?.restore() }
             contextMenuInteraction?.dismissMenu()
         }
@@ -330,6 +337,8 @@ package final class NativeButtonIOS: UIButton {
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard window != nil, let incarnation = owner?.incarnation, incarnation != 0 else { return nil }
         guard let configuration = super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) else { return nil }
+        presentationGeneration &+= 1
+        configurationPresentations.setObject(NSNumber(value: presentationGeneration), forKey: configuration)
         menuConfiguration = configuration
         configurationIncarnations.setObject(NSNumber(value: incarnation), forKey: configuration)
         return configuration
@@ -349,10 +358,17 @@ package final class NativeButtonIOS: UIButton {
     }
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-        guard menuConfiguration === configuration else { return }
+        let endedToken = configurationPresentations.object(forKey: configuration)?.uint64Value ?? presentationGeneration
+        let endedPresentation = KeptMenu.Presentation.button(ObjectIdentifier(self), endedToken)
+        guard menuConfiguration === configuration else {
+            menus?.kept.end(endedPresentation)
+            return
+        }
         if isMenuOpen { isMenuOpen = false; toggled?(false) }
         let ended: () -> Void = { [weak self] in
-            guard let self, self.menuConfiguration === configuration else { return }
+            guard let self else { return }
+            self.menus?.kept.end(endedPresentation)
+            guard self.menuConfiguration === configuration else { return }
             self.menuConfiguration = nil
             self.menuFocus?.restore()
         }

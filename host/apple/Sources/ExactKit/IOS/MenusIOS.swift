@@ -498,8 +498,26 @@ package final class MenuHost {
                 return
             }
             let stale = bar != nil && self.barMenuClosed() // (closed unseen: Escape, VoiceOver's escape)
-            let items = self.items(of: invocation.target, opener: invoker)
-            if let bar, !items.isEmpty { self.barMenuOpened(invocation.target, from: invoker, in: bar, afterClose: stale) }
+            let barToken = bar != nil ? self.kept.nextBarToken() : nil
+            let presentation: KeptMenu.Presentation?
+            #if os(iOS)
+            if let barToken {
+                presentation = .bar(barToken)
+            } else if let button = self.overlays[invoker.id] as? MenuButton {
+                presentation = button.activePresentation
+            } else if let button = self.nativeMenus[invoker.id] {
+                presentation = button.activePresentation
+            } else {
+                presentation = nil
+            }
+            #else
+            presentation = barToken.map(KeptMenu.Presentation.bar)
+            #endif
+            let items = self.items(of: invocation.target, opener: invoker, presentation: presentation)
+            if let bar, let barToken {
+                if !items.isEmpty { self.barMenuOpened(invocation.target, from: invoker, in: bar, afterClose: stale, token: barToken) }
+                else { self.kept.end(.bar(barToken)) }
+            }
             completion(self.shown(items, of: invocation.target, heading: heading, headed: headed))
         }
     }
@@ -709,7 +727,7 @@ package final class MenuHost {
     func reset() {
         focus.reset(); resetConfirmation(); sheets.reset(); barMenuClosed(dismissing: true)
         for id in Array(overlays.keys) { dropOverlay(id) }
-        overlays.removeAll(); menuShapes.removeAll(); kept.notedShapes.removeAll()
+        overlays.removeAll(); menuShapes.removeAll(); kept.notedShapes.removeAll(); kept.reset()
         #if os(iOS)
         nativeMenus.values.forEach(Self.endNativeMenu); nativeMenus.removeAll(); touchedMenuInvokers.removeAllObjects(); context.reset()
         #endif

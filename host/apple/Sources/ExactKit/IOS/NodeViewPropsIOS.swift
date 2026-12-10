@@ -196,8 +196,9 @@ extension NodeView {
             if (a11yDirty & A11yDirty.traits) != 0, !heldAccessibilityTraits.isDisjoint(with: stale) {
                 accessibilityTraits = heldAccessibilityTraits.subtracting(stale)
             }
-            if !isParagraph, (a11yDirty & A11yDirty.value) != 0, accessibilityValue != nil {
-                accessibilityValue = nil
+            let gripPressedValue = isPlainReorderGrip ? pressedState.map { $0 == "mixed" ? "2" : $0 == "true" ? "1" : "0" } : nil
+            if !isParagraph, gripPressedValue != nil || (a11yDirty & A11yDirty.value) != 0 {
+                if accessibilityValue != gripPressedValue { accessibilityValue = gripPressedValue }
             }
         }
         if #available(iOS 18, tvOS 18, *) {

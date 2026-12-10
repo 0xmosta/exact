@@ -97,7 +97,7 @@ extension NodeView {
         while let view = next {
             if let node = view as? NodeView,
                node.hasOwnContextMenu || point.map({ node.inlineContextTarget(at: node.convert($0, from: self)) != nil }) == true { return node }
-            next = presenter.listenerParent(of: view)
+            next = presenter.groupedLists?.logicalParent(of: view) ?? presenter.listenerParent(of: view)
         }
         return nil
     }

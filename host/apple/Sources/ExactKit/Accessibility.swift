@@ -643,8 +643,9 @@ extension NodeView {
         return focusedMenuRow.map { [presenter.keyView(of: $0)] } ?? []
     }
     package override func isAccessibilitySelected() -> Bool {
-        guard isMenuItem, let menu = owningMenu else { return super.isAccessibilitySelected() }
-        return menu.focusedMenuRow === self
+        if isMenuItem, let menu = owningMenu { return menu.focusedMenuRow === self }
+        if isReorderAccessibilityButton { return props["accessibilitySelected"] == "true" }
+        return super.isAccessibilitySelected()
     }
     private var offersUnansweredMenu: Bool {
         guard let presenter, presenter.views[id] === self, presenter.contextTarget(self) == nil, presenter.contextUnanswered(self),

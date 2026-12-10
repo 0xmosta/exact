@@ -545,7 +545,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         NSAccessibility.post(element: $0, notification: $1)
     }
     package override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
-        var names = withTableAttributes(super.accessibilityAttributeNames())
+        var names = appendingReorderAttributes(to: withTableAttributes(super.accessibilityAttributeNames()))
         if props["accessibilityExpanded"] != nil {
             if !names.contains(.expanded) { names.append(.expanded) }
         } else {
@@ -555,7 +555,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
     package override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .parent, let parent = dialogWebArea ?? modalAccessibilityParent { return parent }
-        if attribute == .role, let role = reorderAccessibilityRole { return role.rawValue }
+        if let value = reorderAccessibilityAttributeValue(attribute) { return value }
         if attribute == .expanded { return props["accessibilityExpanded"].map { $0 == "true" } }
         if attribute.rawValue == "AXLanguage" {
             let language = paragraphLanguage
@@ -568,8 +568,6 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func isAccessibilityElement() -> Bool {
         accessibilityExposed && props["accessibilityElementsHidden"] != "true" && !held && (semanticTag != "table" || presenter?.dataTables.native(self) == nil) && (super.isAccessibilityElement() || isReorderAccessibilityButton)
     }
-    /// A grouped grip's role, for AppKit's typed and legacy getters alike.
-    private var reorderAccessibilityRole: NSAccessibility.Role? { isReorderAccessibilityButton ? .button : nil }
     package override func accessibilityRole() -> NSAccessibility.Role? { reorderAccessibilityRole ?? (hasSvgInteractiveAccessibility && super.accessibilityRole() == .image ? .group : super.accessibilityRole()) }
     /// Where an image source resolves, as a page resolves `src`: an `http(s)`
     /// URL as is; a relative path under the asset root (`EXACT_ASSETS`, else

@@ -82,11 +82,11 @@ extension MenuHost {
     ///
     /// `afterClose`: a close was reported in this turn, which the open
     /// follows on the next, so the two are not coalesced into one event.
-    func barMenuOpened(_ pop: NodeView, from invoker: NodeView, in bar: @escaping () -> UIView?, afterClose: Bool) {
+    func barMenuOpened(_ pop: NodeView, from invoker: NodeView, in bar: @escaping () -> UIView?, afterClose: Bool, token: UInt64 = 0) {
         let kind = pop.popoverKind ?? .auto
         let stack: PopoverStack? = kind == .manual ? nil : prepareShow(pop, kind: kind, source: invoker, name: pop.props["id"])?.stack ?? (kind == .hint ? .hint : .auto)
         opened += 1
-        let menu = BarMenu(popover: pop, invoker: invoker, bar: bar, order: opened, stack: stack)
+        let menu = BarMenu(popover: pop, invoker: invoker, bar: bar, order: opened, stack: stack, presentationToken: token)
         barMenu = menu
         guard afterClose else { presenter?.popoverEvents.changed(pop, open: true); return }
         DispatchQueue.main.async { [weak self, weak menu] in
@@ -108,6 +108,7 @@ extension MenuHost {
             deps = []
         }
         barMenu = nil
+        kept.end(.bar(menu.presentationToken))
         if !deps.isEmpty { closeByIDs(deps) }
         if recordsGiven { presentedMenu = [:] }
         if dismissing, let bar = menu.bar() { Self.dismissMenus(of: bar) }
@@ -210,8 +211,9 @@ final class BarMenu {
     let bar: () -> UIView?
     let order: Int
     let stack: PopoverStack?
-    init(popover: NodeView, invoker: NodeView, bar: @escaping () -> UIView?, order: Int, stack: PopoverStack?) {
-        self.popover = popover; self.invoker = invoker; self.bar = bar; self.order = order; self.stack = stack
+    let presentationToken: UInt64
+    init(popover: NodeView, invoker: NodeView, bar: @escaping () -> UIView?, order: Int, stack: PopoverStack?, presentationToken: UInt64 = 0) {
+        self.popover = popover; self.invoker = invoker; self.bar = bar; self.order = order; self.stack = stack; self.presentationToken = presentationToken
     }
 }
 #endif

@@ -214,7 +214,7 @@ final class WatchSyncTests: XCTestCase {
                     self.contexts.append(context)
                     let taken = self.publications.isEmpty || self.publications.removeFirst()
                     if taken { self.published() }
-                    return taken
+                    return taken ? .published : .retryable
                 },
                 schedule: { _, work in self.timers.append(work) }))
         }
@@ -472,8 +472,8 @@ final class WatchSyncTests: XCTestCase {
             XCTAssertEqual(result(submit()), "refused(ExactWatchSync.WatchSend.Refusal.oversized)")
             XCTAssertEqual(handed, [1], "an oversized snapshot was handed over")
             try stored(3, seed: "small again")
-            XCTAssertEqual(result(submit()), "accepted")
-            XCTAssertEqual(result(submit()), "accepted")
+            XCTAssertEqual(result(submit()), "accepted"); XCTAssertEqual(result(submit()), "accepted"); XCTAssertEqual(handed, [1, 2])
+            try stored(4, seed: "changed"); XCTAssertEqual(result(submit()), "accepted")
             XCTAssertEqual(handed, [1, 2, 3], "a revision was spent on a snapshot that never left")
         }
     }

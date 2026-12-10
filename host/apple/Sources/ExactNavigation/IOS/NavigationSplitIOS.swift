@@ -391,10 +391,17 @@ extension NavigationHost {
             return
         }
         #endif
-        // Nested, a pushed column's bar is UIKit's; N0's shows the top of the column on top (`showBar`)
+        // Nested, the top pushed column's `showBar` sets both its own `isToolbarHidden`
+        // (which UIKit reads for the collapsed toolbar) and the list column's bars.
         if !split.detailNested { showBar(split.detail, animated: false) }
         if let supplementary = split.supplementary, !split.supplementaryNested { showBar(supplementary, animated: false) }
-        showBar(split.list, animated: false)
+        if split.detailNested && split.list.topViewController === split.detail {
+            showBar(split.detail, animated: false)
+        } else if let supplementary = split.supplementary, split.supplementaryNested && split.list.topViewController === supplementary {
+            showBar(supplementary, animated: false)
+        } else {
+            showBar(split.list, animated: false)
+        }
         coversChanged()
         presenter.owners.publish()
         // Beside the detail the list is UIKit's sidebar list, collapsed its authored style (LLP 1127 D7),

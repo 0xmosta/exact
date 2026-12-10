@@ -25,6 +25,7 @@ extension Presenter {
             followLink?.invalidate(); followLink = nil
             scrollRestFollow?.cancel(); scrollRestFollow = nil
             followWake.cancel()
+            restScheduler.cancel()
             pointerHeld = nil; pointerPath = []; pointerSource = nil; pointerDrag = nil
             mouseChain.clearPointerDown()
             trackedPointerEvent = nil; trackedCanvas = nil

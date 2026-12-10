@@ -352,7 +352,9 @@ final class RasterBackend: @unchecked Sendable {
         let key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver))
         if let known = byName[key], let source = sources[known]?.value, source.resolver === resolver,
            !source.cancellation.isCancelled {
-            if isAppFile && (appStamp == nil || source.appStamp != appStamp) {
+            // Share a known missing `app:/` source (both stamps nil) until the file arrives;
+            // evict when the file appears, disappears, or changes stamp on disk.
+            if isAppFile && source.appStamp != appStamp {
                 cold.removeAll { $0 === source }
                 byName.removeValue(forKey: key)
                 sources.removeValue(forKey: source.id)

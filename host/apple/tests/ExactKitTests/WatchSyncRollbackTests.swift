@@ -225,7 +225,7 @@ final class WatchSyncRollbackTests: XCTestCase {
                 open: { _ in },
                 refresh: {},
                 reloadComplications: {},
-                publish: { contexts.append($0); return true },
+                publish: { contexts.append($0); return .published },
                 schedule: { _, _ in }))
             receiver.feed(.launch)
 
@@ -272,7 +272,7 @@ final class WatchSyncRollbackTests: XCTestCase {
                 open: { _ in },
                 refresh: {},
                 reloadComplications: {},
-                publish: { contexts.append($0); return true },
+                publish: { contexts.append($0); return .published },
                 schedule: { _, _ in }))
             receiver.feed(.launch)
 
@@ -285,5 +285,88 @@ final class WatchSyncRollbackTests: XCTestCase {
             XCTAssertEqual(contexts.last?["publicKey"] as? Data, liveKey.publicKey.rawRepresentation)
             XCTAssertNotNil(contexts.last?["publicKey2"] as? Data)
         }
+    }
+
+    /// `WatchSyncStore.submit` skips reserving a revision and sending when the selected
+    /// snapshot values match the last accepted send for that recipient, and sends again
+    /// when a selected value or the recipient's key changes.
+    func testWatchSyncStoreSkipsReserveAndSendWhenSelectedSnapshotIsUnchanged() throws {
+        try withStore { store, _, _ in
+            let peerKey = Curve25519.KeyAgreement.PrivateKey()
+            let recipient = UUID().uuidString
+            let sender = UUID().uuidString
+            let peer = try XCTUnwrap(WatchPeer(["installation": recipient, "publicKey": peerKey.publicKey.rawRepresentation]))
+            var handed: [WatchEnvelope] = []
+            let hand: ([String: Any]) throws -> Void = { context in
+                let data = try XCTUnwrap(context["snapshot"] as? Data)
+                handed.append(try JSONDecoder().decode(WatchEnvelope.self, from: data))
+            }
+            let first = store.submit(sender: sender, peer: peer, suite: false, hand: hand)
+            if case .accepted = first {} else { XCTFail("expected .accepted, got \(first)") }
+            XCTAssertEqual(handed.count, 1)
+            XCTAssertEqual(handed[0].revision, 1)
+
+            // Repeated submit with identical values skips reserve & hand completely.
+            let second = store.submit(sender: sender, peer: peer, suite: false, hand: hand)
+            if case .accepted = second {} else { XCTFail("expected .accepted, got \(second)") }
+            XCTAssertEqual(handed.count, 1, "unchanged selected values must not spend a revision or call hand")
+
+            // Rotating the recipient's public key sends a new revision even when values match.
+            let rotatedKey = Curve25519.KeyAgreement.PrivateKey()
+            let rotatedPeer = try XCTUnwrap(WatchPeer(["installation": recipient, "publicKey": rotatedKey.publicKey.rawRepresentation]))
+            let third = store.submit(sender: sender, peer: rotatedPeer, suite: false, hand: hand)
+            if case .accepted = third {} else { XCTFail("expected .accepted, got \(third)") }
+            XCTAssertEqual(handed.count, 2)
+            XCTAssertEqual(handed[1].revision, 2)
+        }
+    }
+
+    /// `WatchReceive` matches application contexts to skip redundant writes, classifies
+    /// permanent vs retryable `WCErrorDomain` codes, stops 32 s retry loops on permanent
+    /// errors until foreground/activation, and skips unconditional foreground republishing
+    /// once the active key has already been published.
+    func testWatchReceiveContextMatchPermanentErrorsAndForegroundRepublish() {
+        let keyA = Data([1, 2, 3, 4]), keyB = Data([5, 6, 7, 8])
+        let ctx1: [String: Any] = ["installation": "inst-1", "publicKey": keyA, "publicKey2": keyB]
+        let ctx2: [String: Any] = ["installation": "inst-1", "publicKey": keyA, "publicKey2": keyB]
+        let ctx3: [String: Any] = ["installation": "inst-1", "publicKey": keyB, "publicKey2": keyB]
+        XCTAssertTrue(WatchReceive.contextsMatch(ctx1, ctx2))
+        XCTAssertFalse(WatchReceive.contextsMatch(ctx1, ctx3))
+        XCTAssertFalse(WatchReceive.contextsMatch([:], ctx1))
+
+        for code in [7002, 7005, 7006, 7008, 7009, 7010, 7018, 7019] {
+            XCTAssertEqual(WatchReceive.classifyPublishError(domain: "WCErrorDomain", code: code), .permanent, "code \(code)")
+        }
+        for code in [7001, 7007, 7014] {
+            XCTAssertEqual(WatchReceive.classifyPublishError(domain: "WCErrorDomain", code: code), .retryable, "code \(code)")
+        }
+        XCTAssertEqual(WatchReceive.classifyPublishError(domain: "OtherDomain", code: 7005), .retryable)
+
+        // Permanent publish failure clears keyOwed so no 32 s retry loop runs.
+        var state = WatchReceive.State()
+        _ = WatchReceive.step(&state, .launch)
+        _ = WatchReceive.step(&state, .scene(active: true))
+        let act = WatchReceive.step(&state, .activated)
+        XCTAssertTrue(act.contains(.publishKey))
+        _ = WatchReceive.step(&state, .reconciled(.settled, ready: true))
+        let perm = WatchReceive.step(&state, .published(false, permanent: true))
+        XCTAssertFalse(state.keyOwed, "permanent WCError must stop automatic retry loop")
+        XCTAssertTrue(state.keyPermanentError)
+        XCTAssertFalse(WatchReceive.owed(state))
+        XCTAssertFalse(perm.contains { if case .schedule = $0 { return true }; return false })
+
+        // Next foreground activation re-checks once.
+        _ = WatchReceive.step(&state, .scene(active: false))
+        let recheck = WatchReceive.step(&state, .scene(active: true))
+        XCTAssertFalse(state.keyPermanentError)
+        XCTAssertTrue(recheck.contains(.publishKey))
+
+        // Once published, returning to foreground does not republish unconditionally.
+        _ = WatchReceive.step(&state, .published(true))
+        XCTAssertTrue(state.keyPublished)
+        XCTAssertFalse(state.keyOwed)
+        _ = WatchReceive.step(&state, .scene(active: false))
+        let fgAgain = WatchReceive.step(&state, .scene(active: true))
+        XCTAssertFalse(fgAgain.contains(.publishKey), "already-published key must not republish on every foreground")
     }
 }

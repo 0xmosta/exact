@@ -288,10 +288,11 @@ final class TextRasterizer {
         if node.textRasterKey != key, node.textRasterServes(key) { node.adoptTextRaster(key) }
         if node.textRasterKey == key && node.textRasterNamespace == namespace && node.textRasterReady { return true }
         let missingPixels = !urgent ? false : (node.textRaster == nil || now || node.specs?.paintedNamespace != namespace || {
-            let otherWords = key.clip == nil && node.textRasterSpec != key.spec
+            let otherLayout = key.clip == nil
+                && (node.textRasterSpec != key.spec || abs((node.specs?.paintedSize.width ?? 0) - key.box.width) > 0.5)
                 && key.spec.shadow == nil && !key.spec.runs.contains { $0.shadow != nil }
                 && key.spec.runs.reduce(0) { $0 + $1.text.utf16.count } <= Self.urgentWords
-            if otherWords { return true }
+            if otherLayout { return true }
             let visible = node.presenter?.textUrgentRect(node) ?? .zero
             return !node.textRasterFrame.contains(visible)
         }())
@@ -761,11 +762,13 @@ extension NodeView {
     /// The view's bounds in its text's box's space: where the paragraph's
     /// ink is kept (`TextRasterKey.room`).
     func textRasterRoom(_ box: CGRect) -> CGRect { bounds.offsetBy(dx: -box.minX, dy: -box.minY) }
-    /// Whether the pixels shown cover `visible`. Ones painted in another text
-    /// namespace (`TextNamespace`) may show its words on other lines than a
-    /// tap reads, so they cover nothing.
+    /// Whether the pixels shown cover `visible` at the current layout width.
+    /// Ones painted in another text namespace (`TextNamespace`) or at another
+    /// box width may show lines wrapped differently than what is laid out now.
     func textRasterCovers(_ visible: CGRect) -> Bool {
-        textRaster != nil && specs?.paintedNamespace == text?.namespace && textRasterFrame.contains(visible)
+        textRaster != nil && specs?.paintedNamespace == text?.namespace
+            && abs((specs?.paintedSize.width ?? 0) - paragraphBox().width) <= 0.5
+            && textRasterFrame.contains(visible)
     }
     /// Whether the pixels shown are exactly `key`'s (`TextRasterKey.serves`).
     func textRasterServes(_ key: TextRasterKey) -> Bool {
