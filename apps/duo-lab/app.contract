@@ -151,7 +151,11 @@ fn lineOffsetY(v: PaneViewport): string = match v.segments.at(0) { case some(a) 
 // The posture in words, as a person holds the device
 fn postureSaid(v: Viewport): string = v.devicePosture == "folded" ? (v.horizontalViewportSegments == 2 ? "Folded like a book: two segments side by side" : v.verticalViewportSegments == 2 ? "Folded like a laptop: one segment above the other" : "Folded") : "Flat: one segment"
 
+shape DuoPage
+  platform: string
+
 component DuoLab
+  resource page = exactPage() as shape DuoPage
   resource paneSupport = arrangementSupport() as shape ArrangementSupport
   resource viewport = exactViewport() as shape Viewport
   resource paneViewport = exactViewport() as shape PaneViewport
@@ -197,6 +201,7 @@ component DuoLab
   derive seamClear = twoAcross ? seamClearX(paneViewport) : twoDown ? seamClearY(paneViewport) : "0px"
   derive lineLeft = across ? (twoAcross ? lineOffsetX(paneViewport) : "-1px") : "0px"
   derive lineTop = across ? "0px" : (twoDown ? lineOffsetY(paneViewport) : "-1px")
+  derive lineShadow = page.platform == "ios" ? (across ? "-2px 0 5px 1px rgba(0, 0, 0, 0.18)" : "0 -2px 5px 1px rgba(0, 0, 0, 0.18)") : "none"
   // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
@@ -495,8 +500,8 @@ component DuoLab
                         ItemList(items=items, selected=selected, choose=choose)
                     column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" -exact-layout-transition=detailSpring background-color="-exact-secondary-background"
                       Detail(items=items, selected=selected, show=navigate, showSheet=showSheet(`fold-sheet-${entry.id}`), padTop=(across ? safeTop : seamClear), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? seamClear : safeLeft))
-                      // The line: centred in the fold band (or 1px outside `pane-detail` flat/bandless), its right or bottom border a hairline
-                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=lineTop left=lineLeft right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid -exact-separator" : none) border-bottom=(across ? none : "-exact-hairline solid -exact-separator") testId="pane-line"
+                      // Centre the hairline and its shadow in the fold band, or just against the detail when flat
+                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=lineTop left=lineLeft right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid -exact-separator" : none) border-bottom=(across ? none : "-exact-hairline solid -exact-separator") box-shadow=lineShadow testId="pane-line"
                     // The sheet a claim opens, which UIKit places
                     dialog id=`fold-sheet-${entry.id}` testId="fold-sheet" width="100%" box-sizing="border-box"
                       header
