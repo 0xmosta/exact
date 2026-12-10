@@ -185,6 +185,10 @@ extension NodeView {
         // A rule is placed, never animated to its place.
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        #if os(iOS) || os(tvOS)
+        // The rules are paint a rounded clip held off above may have to cut (`ClipElisionIOS.swift`)
+        defer { paintMoved() }
+        #endif
         let width = CGFloat(number("column_rule_width", 3))
         // Linux `column_rules` returns when the container does not paint.
         guard !cssVisibilityHidden, let columns = columnRecord?.columns, columns.count > 1, width > 0,

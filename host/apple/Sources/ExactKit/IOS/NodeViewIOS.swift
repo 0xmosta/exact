@@ -654,6 +654,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if let prior = panSwipeHold { panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false; DispatchQueue.main.async { prior.cancel() } }
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
+        forgetRoundedClip()
         cancelSurfaceControls()
         if kind != "canvas", presenter?.session?.canvases.isEmpty == false, let owner = canvasFocusOwner() {
             owner.inputCanvas?.canvasInput?.focusLeft()
@@ -1163,6 +1164,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         Self.textRasterAncestryChanged(self)
         Self.extensionsUnder(self, in: presenter)
         ScrollMembership.epoch &+= 1
+        if superview != nil { dropCornersHeldElsewhere() }
         overflowClipGeometryChanged()
         Self.textGeometry &+= 1
         paintOrderMoved()
@@ -1216,6 +1218,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         applySpace(changedFrom: old)
         decorationChanged(from: old)
         setNeedsDisplay()
+        roundedClipStyled()
     }
 
     /// Scrolling and clipping come from the effective overflow the host

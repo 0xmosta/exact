@@ -749,7 +749,8 @@ extension NodeView {
     }
 
     /// Whether the node's own bounds clip its children: its overflow clips and
-    /// no clip box holds them. A scroller drawn past its box by reach (`setReach`),
+    /// no clip box holds them, or on iOS it clips the corners of its parent's
+    /// rounded clip it holds (`heldCorners`). A scroller drawn past its box by reach (`setReach`),
     /// or with an outward focus outline, leaves the clip to its scroll view where
     /// that holds all it draws (`scrollHoldsContent`, or a scrollable pressable);
     /// the node's own clip would cut off the reached strip or focus ring.
@@ -758,6 +759,7 @@ extension NodeView {
         if scrollView != nil, (scrollHoldsContent || kind == "button"), hasFocusOutline { return false }
         if materialClipsContent { return false }
         if reach != .zero, scrollHoldsContent { return false }
+        if heldCorners?.clips == true { return true }
         #else
         if scroll != nil, (scrollHoldsContent || kind == "button"), hasFocusOutline { return false }
         if materialClipsContent { return false }
@@ -886,13 +888,28 @@ extension NodeView {
     }
 
     /// Descendant geometry can extend the visible axis without changing this
-    /// node's size. Refit each enclosing one-axis clip in the same transaction.
-    package func overflowClipGeometryChanged() {
+    /// node's size. Refit each enclosing one-axis clip in the same transaction
+    /// (unless `oneAxis` is false: paint that moved within its box);
+    /// on iOS, put each enclosing rounded clip that is off back on until it
+    /// settles again (`ClipElisionIOS.swift`).
+    package func overflowClipGeometryChanged(oneAxis: Bool = true) {
+        #if os(iOS) || os(tvOS)
+        let rounded = presenter?.roundedClips.isEmpty == false
+        let oneAxis = oneAxis && presenter?.oneAxisClips.isEmpty != true
+        if !oneAxis, !rounded { return }
+        #else
         if let p = presenter, p.oneAxisClips.isEmpty { return }
+        #endif
+        func refit(_ node: NodeView) {
+            if oneAxis, node.clipBox != nil, node.clipsOneAxis { node.placeClipBox() }
+            #if os(iOS) || os(tvOS)
+            if rounded, presenter?.roundedClips.contains(ObjectIdentifier(node)) == true { node.roundedClipChanged() }
+            #endif
+        }
+        refit(self)
         var view = superview
-        if clipBox != nil, clipsOneAxis { placeClipBox() }
         while let current = view {
-            if let node = current as? NodeView, node.clipBox != nil, node.clipsOneAxis { node.placeClipBox() }
+            if let node = current as? NodeView { refit(node) }
             view = current.superview
         }
     }

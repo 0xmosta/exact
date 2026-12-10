@@ -76,7 +76,7 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); roundedClips.removeAll(); clipSettles.reset(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false

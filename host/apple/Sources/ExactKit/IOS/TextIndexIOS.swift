@@ -18,7 +18,7 @@ extension NodeView {
             Self.textGeometry &+= 1
             if oldValue.size != frame.size { handleBoundsResize(from: oldValue.size) }
             if isParagraph { presenter?.noteOwedText(self) }
-            if presenter?.oneAxisClips.isEmpty != true { overflowClipGeometryChanged() }
+            if presenter?.tracksClipGeometry != false { overflowClipGeometryChanged() }
         }
     }
     package override var bounds: CGRect {
@@ -26,13 +26,13 @@ extension NodeView {
             Self.textGeometry &+= 1
             if oldValue.size != bounds.size { handleBoundsResize(from: oldValue.size) }
             if isParagraph { presenter?.noteOwedText(self) }
-            if presenter?.oneAxisClips.isEmpty != true { overflowClipGeometryChanged() }
+            if presenter?.tracksClipGeometry != false { overflowClipGeometryChanged() }
         }
     }
     package override var center: CGPoint {
         didSet {
             Self.textGeometry &+= 1
-            if presenter?.oneAxisClips.isEmpty != true { overflowClipGeometryChanged() }
+            if presenter?.tracksClipGeometry != false { overflowClipGeometryChanged() }
         }
     }
     // A box under a transform is not indexed (`TextIndex.build`), so only

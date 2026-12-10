@@ -139,11 +139,16 @@ extension NodeView {
 
     /// The box's corner record: the layer whose `cornerRadius`,
     /// `maskedCorners` and `cornerCurve` round its corners and clip its
-    /// children where it clips them. `applyBoxLayer` alone writes them, from
-    /// the style as the box displays, apart from the radius and corners a
-    /// flight writes while it flies (LLP 1013.000 D4). Read it once the box
+    /// children where it clips them. `applyBoxLayer` writes them from the
+    /// style as the box displays. Otherwise a flight writes the radius and
+    /// corners while it flies (LLP 1013.000 D4), and a box that holds corners
+    /// of its parent's rounded clip (`heldCorners`) takes the parent's radius,
+    /// corners and curve, which `paintHeldCorners` writes again when the
+    /// parent's record changes (`ClipElisionIOS.swift`). Read it once the box
     /// has displayed its current style: in `display`, or after
-    /// `layer.displayIfNeeded()`.
+    /// `layer.displayIfNeeded()`. Lent corners are current whenever read: a
+    /// parent lends them only once it has displayed, and takes them back in
+    /// the call that reports any change to it.
     package var cornerLayer: CALayer { separateClipLayer ?? layer }
 
     /// Whether the corner record says the corners the style rounds, whether

@@ -9,13 +9,31 @@ import AppKit
 /// tracks played by Core Animation without presenter geometry callbacks.
 enum OverflowPaint {
     static func bounds(_ layer: CALayer) -> CGRect {
-        var rect = layer.bounds
         // A box's extension paints its own bounds; what the platform holds inside it is its own (LLP 1123 D13)
         #if os(iOS) || os(tvOS)
-        if let view = layer.delegate as? UIView, view.isBoxExtension { return rect }
+        if let view = layer.delegate as? UIView, view.isBoxExtension { return layer.bounds }
         #else
-        if let view = layer.delegate as? NSView, view.isBoxExtension { return rect }
+        if let view = layer.delegate as? NSView, view.isBoxExtension { return layer.bounds }
         #endif
+        var rect = shape(layer)
+        for child in layer.sublayers ?? [] {
+            let paint = inParent(bounds(child), of: child)
+            if finite(paint) { rect = rect.union(paint) }
+        }
+        if layer.shadowOpacity > 0 {
+            let source = layer.shadowPath?.boundingBoxOfPath ?? rect
+            let blur = 3 * layer.shadowRadius
+            rect = rect.union(source.insetBy(dx: -blur, dy: -blur)
+                .offsetBy(dx: layer.shadowOffset.width, dy: layer.shadowOffset.height))
+        }
+        return rect
+    }
+
+    /// What `layer` itself paints, before its sublayers and shadow: its
+    /// bounds and a shape's path with its stroke, through every path a track
+    /// plays.
+    static func shape(_ layer: CALayer) -> CGRect {
+        var rect = layer.bounds
         let stroke = (layer as? CAShapeLayer).map(strokeReach) ?? 0
         if let shape = layer as? CAShapeLayer, let path = shape.path {
             rect = rect.union(path.boundingBoxOfPath.insetBy(dx: -stroke, dy: -stroke))
@@ -28,16 +46,6 @@ enum OverflowPaint {
                     rect = rect.union(path.boundingBox.insetBy(dx: -stroke, dy: -stroke))
                 }
             }
-        }
-        for child in layer.sublayers ?? [] {
-            let paint = inParent(bounds(child), of: child)
-            if finite(paint) { rect = rect.union(paint) }
-        }
-        if layer.shadowOpacity > 0 {
-            let source = layer.shadowPath?.boundingBoxOfPath ?? rect
-            let blur = 3 * layer.shadowRadius
-            rect = rect.union(source.insetBy(dx: -blur, dy: -blur)
-                .offsetBy(dx: layer.shadowOffset.width, dy: layer.shadowOffset.height))
         }
         return rect
     }
@@ -97,10 +105,13 @@ enum OverflowPaint {
                              m41: f(a.m41, b.m41), m42: f(a.m42, b.m42), m43: f(a.m43, b.m43), m44: f(a.m44, b.m44))
     }
 
+    /// The keyframe tracks `inParent` follows over their whole range.
+    static let trackedKeys = ["transform.translation.x", "transform.translation.y", "transform.scale.x", "transform.scale.y", "transform.rotation.z", "position.x", "position.y"]
+
     static func inParent(_ own: CGRect, of layer: CALayer) -> CGRect {
         guard let parent = layer.superlayer else { return own }
         let rect = eased(own, of: layer)
-        let keys = ["transform.translation.x", "transform.translation.y", "transform.scale.x", "transform.scale.y", "transform.rotation.z", "position.x", "position.y"]
+        let keys = trackedKeys
         var ranges: [String: ClosedRange<CGFloat>] = [:]
         for name in layer.animationKeys() ?? [] {
             guard let track = layer.animation(forKey: name) as? CAKeyframeAnimation,

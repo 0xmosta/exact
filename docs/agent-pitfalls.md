@@ -402,6 +402,18 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 ## Lists and scrolling
 
+- **On iOS a screen stutters on a phone while its frames are on time.** The render server does work of its
+  own that frame timing does not show: Core Animation renders some layers offscreen, with everything under
+  them, in every frame it composites them. Exact removes a rounded clip that clips nothing and moves one to a
+  child that alone reaches a corner (LLP 1171 D26), so a card that pads its content needs no pass; what still
+  needs one is listed in the agent guide's [CSS layout and painting](contract-for-agents.md#css-layout-and-painting).
+  Find it: choose Record Frames in the development menu, show the screen, choose it again, and read the
+  trace's `render` (`bun scripts/agent.mjs trace <file> --json`): `features` gives each kind's count and
+  device pixels, and `rows` names the nodes by test id. Then move what reaches a rounded clip's corners inside
+  its padding, or put the radius on the full-bleed child itself where the box behind it has no background;
+  use `box-shadow` rather than `filter="drop-shadow(…)"` on a box, over an opaque background; and put an `opacity` below 1 on the boxes
+  that paint rather than on a box that holds them, where none overlap. (Lexy's Status screen and a scratch
+  status screen on an iPhone Duo simulator, iOS 27.1, 2026-12-09.)
 - **On the web, a route scrolls the page only when it is its bar, its scroller and nothing else.** A route the
   window shows alone, or a split's detail beside its list, scrolls the document with the scroller its bar follows
   (the list stays pinned to the window and keeps its own scrolling), so the browser draws its scroll bar at

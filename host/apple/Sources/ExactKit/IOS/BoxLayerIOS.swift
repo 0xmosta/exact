@@ -64,6 +64,14 @@ final class NodeLayer: CALayer {
         }
     }
     private var passingWrites = false
+    // A sublayer that joins (a raster, a ring, a part of the box) can paint
+    // past a rounded clip held off above it (`ClipElisionIOS.swift`)
+    override func addSublayer(_ layer: CALayer) { super.addSublayer(layer); sublayersChanged() }
+    override func insertSublayer(_ layer: CALayer, at idx: UInt32) { super.insertSublayer(layer, at: idx); sublayersChanged() }
+    override func insertSublayer(_ layer: CALayer, above sibling: CALayer?) { super.insertSublayer(layer, above: sibling); sublayersChanged() }
+    override func insertSublayer(_ layer: CALayer, below sibling: CALayer?) { super.insertSublayer(layer, below: sibling); sublayersChanged() }
+    override func replaceSublayer(_ oldLayer: CALayer, with newLayer: CALayer) { super.replaceSublayer(oldLayer, with: newLayer); sublayersChanged() }
+    private func sublayersChanged() { node?.paintMoved() }
     /// `body`'s writes to the layer's opacity as passing ones, put back by
     /// the time it returns (a filter's raise to 1) or a read ends (its held
     /// motion, `showHeldMotion`): none asks its canvas to list its children
@@ -87,8 +95,10 @@ final class NodeLayer: CALayer {
     /// redraws a store in place, keeping its object, so `Shadow` tells a
     /// redraw by this count.
     var displayGeneration: UInt64 = 0
+    /// The node whose layer this is.
+    var node: NodeView? { delegate as? NodeView }
     override func display() {
-        guard let node = delegate as? NodeView else { super.display(); displayGeneration &+= 1; return }
+        guard let node else { super.display(); displayGeneration &+= 1; return }
         // Give a child left alone at depth 0 its depth back once a box layer joins, after Core Animation's layout
         defer { node.settleAlone() }
         node.applyBoxLayer()
@@ -98,7 +108,8 @@ final class NodeLayer: CALayer {
         // arrives (LLP 1123 D13)
         node.applyExtension()
         node.boxLayerDisplayed = true
-        if node.drawsPaint { super.display(); displayGeneration &+= 1; return }
+        // The box's own picture is rounded only by a clip: each held off at or above it comes back (`ClipElisionIOS.swift`)
+        if node.drawsPaint { node.paintMoved(); super.display(); displayGeneration &+= 1; return }
         contents = nil
         node.drewFallbackText = false
         if node.isParagraph {
@@ -114,7 +125,10 @@ final class NodeLayer: CALayer {
                     node.presenter?.requestTextPublication()
                 }
             }
-            if node.textRasterFailed && node.textRasterKey != nil && node.textRasterNamespaceCurrent { super.display(); displayGeneration &+= 1; return }
+            if node.textRasterFailed && node.textRasterKey != nil && node.textRasterNamespaceCurrent {
+                node.paintMoved()
+                super.display(); displayGeneration &+= 1; return
+            }
         }
         node.repaintThrough()
         if node.presenter?.views[node.id] === node { node.firstDraw?.drawn() }
@@ -176,6 +190,9 @@ extension NodeView {
     /// whole rectangle, so the template is `draw(_:)`'s, from the same pixels.
     package func applyImageLayer() {
         if kind != "image", imageLayer == nil { return }
+        // A parent that takes its corners back while this runs (a sublayer joining reaches it) is painted again
+        let lentBefore = heldCorners
+        defer { if heldCorners != lentBefore { applyImageLayer() } }
         if ImageLink.pixelated?.apply(self) == true { return }
         if ImageLink.pixelated?.owns(imageLayer) == true { imageLayer?.removeFromSuperlayer(); imageLayer = nil }
         guard !cssVisibilityHidden, style["image_rendering"]?.string != "pixelated", kind == "image", !hasSymbol, style["tint_color"] == nil, let bitmap = raster?.image ?? flightLook?.stand?.image else {
@@ -207,15 +224,17 @@ extension NodeView {
         let rect = RasterGeometry.rect(natural: bitmap.naturalSize, content: content, fit: fit, position: style["object_position"]?.array)
         let pixels = ImageLink.animated?.frame(for: self) ?? bitmap.image
         let shown = rect.intersection(content)
+        let lent = heldCorners
         let hasRadius = style["border_radius"] != nil || style["border_radius_top_left"] != nil
             || style["border_radius_top_right"] != nil || style["border_radius_bottom_right"] != nil
-            || style["border_radius_bottom_left"] != nil
+            || style["border_radius_bottom_left"] != nil || lent != nil
         var radius: CGFloat = 0
         var corners: CACornerMask = []
         let fits: Bool
         let paintBox = ownBox
         if hasRadius {
-            let sizes = cornerSizes(in: paintBox)
+            let sizes = lent.map { lent in CACornerMask.each.map { lent.corners.contains($0) ? CGSize(width: lent.radius, height: lent.radius) : .zero } }
+                ?? cornerSizes(in: paintBox)
             let r0 = sizes[0].width, r1 = sizes[1].width, r2 = sizes[2].width, r3 = sizes[3].width
             radius = max(max(r0, r1), max(r2, r3))
             let oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
@@ -526,7 +545,7 @@ extension NodeView {
            style["corner_shape"] == nil,
            shadowCaster == nil, !hasOwnBoxShadow, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
            boxBorder == nil, boxFill == nil, clipBox == nil, !materialClipsContent, boxExtension == nil, extras?.lentFill == nil,
-           vibrancyView == nil, flightLook == nil,
+           vibrancyView == nil, flightLook == nil, heldCorners == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
             boxDrawn = false
             boxResizeDisplay = false
@@ -538,7 +557,11 @@ extension NodeView {
         }
         let paintBox = ownBox
         let coveredPastOwn = hasCoverPastOwn
+        let clipCornersBefore = clipCorners, lentBefore = heldCorners
         defer {
+            if clipCornersBefore != clipCorners { roundedClipCornersChanged() }
+            // The parent took its corners back while this ran (its shadow's geometry reached the parent): paint again
+            if heldCorners != lentBefore { applyBoxLayer() }
             // A radius that is not a length in points (a percentage, a calculation) resolves against the box's size
             let sizedRadius = [style["border_radius"], style["border_radius_top_left"], style["border_radius_top_right"],
                                style["border_radius_bottom_right"], style["border_radius_bottom_left"]].contains { $0 != nil && $0?.number == nil }
@@ -586,14 +609,18 @@ extension NodeView {
         // continuous curve over one radius is the layer's `cornerCurve`.
         let shape = style["corner_shape"] != nil ? CornerShape(style["corner_shape"]) : nil
         let continuous = shape?.isAppleContinuous == true && oneRadius
-        let curve: CALayerCornerCurve = continuous ? .continuous : .circular
+        // The corners a parent's rounded clip lends a box with none of its own (`ClipElisionIOS.swift`)
+        let lent = hasRadius ? nil : heldCorners
+        let curve: CALayerCornerCurve = lent?.curve ?? (continuous ? .continuous : .circular)
         // A layout transition's size shows the surface on its own layer.
         let away = surface != nil
         // A border that draws is under the children, as the web paints it,
-        // unless none can reach it: they are clipped, scrolled, or painted
-        // through a surface. Then it is the layer's own, which Core Animation
-        // paints over the sublayers (never on `layer` while ancestor cover expands `bounds`).
-        let own = !coveredPastOwn && (clipsToBounds || clipBox != nil || materialClipsContent || scrollView != nil || groupedOwner || overlay != nil)
+        // unless none can reach it: the style clips them (whether or not the
+        // clip is held off, `ClipElisionIOS.swift`), or they are scrolled or
+        // painted through a surface. Then it is the layer's own, which Core
+        // Animation paints over the sublayers (never on `layer` while ancestor
+        // cover expands `bounds`).
+        let own = !coveredPastOwn && (clipsToBounds || clipsItself || clipBox != nil || materialClipsContent || scrollView != nil || groupedOwner || overlay != nil)
         // Sides in one colour that differ only in width, square-cornered and
         // under the children (a row's `border-bottom` separator): each side
         // a rectangle of one shape layer. Where two sides meet, the web's
@@ -629,6 +656,7 @@ extension NodeView {
         boxDrawn = !away && ((shapedRadii && paintsContent) || patterned || !((oneBorder || edges) && (oneRadius || shapedRadii) && (shape == nil || continuous)) || gradientDraws || backgroundClip != "border-box") && (fill != nil || gradient || anyBorder)
         let onLayer = !boxDrawn
         var cornerRadius = onLayer && oneRadius && !shapedRadii && (shape == nil || continuous) ? radius : 0
+        if let lent { (cornerRadius, corners) = (lent.radius, lent.corners) }
         // The design's Field under a field's own bezel: on the bezel's corners.
         if ground != nil, onLayer, cornerRadius == 0, !isCellField {
             cornerRadius = FieldChromeCache.textareaRadius

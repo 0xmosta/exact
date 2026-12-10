@@ -122,7 +122,7 @@ package final class Presenter {
     var leftBeforeFrame: [UInt32: CGFloat] = [:]
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
-    var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = []
+    var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = [], roundedClips: Set<ObjectIdentifier> = []; let clipSettles = ClipSettles()
     let glassGroups = GlassGroups()
     var contextNodes: Set<UInt32> = []
     var inlineOwners: [UInt32: (owner: UInt32, index: Int)] = [:]

@@ -9815,6 +9815,41 @@ hosts, so it scrolls on either axis whose content overflows (the terminal
 scrolls vertically and clips sideways); write `overflow-x="hidden"` to keep a
 vertical `scroll` from scrolling sideways by touch or wheel.
 
+On iOS and tvOS a `border-radius` that clips (`overflow` `clip` or `hidden`)
+needs no offscreen pass while it clips nothing. Core Animation draws a layer whose rounded
+corners clip its children offscreen, the whole box, in every frame that shows
+it. Exact turns that clip off while everything inside paints within the rounded
+corners, as a card's padded content does, and back on before anything reaches
+past them. Where the box paints nothing of its own, a child that alone reaches
+a corner takes the radius instead: a plain box, or an image shown with
+`object-fit` `fill`, `contain` or `cover` and centred, with no pass, and a box
+holding more content as a clip over its own area (LLP 1171 D26). These still
+need an offscreen pass in every frame:
+
+- a rounded clip around a child that reaches its corners over the box's own
+  background, such as a full-bleed image, map, video or band at a card's edge,
+  or around content whose reach the host cannot know: a native control or view,
+  a scroller, a shadow, an outline, a filter, or an animation while it runs;
+- `opacity` below 1 on a box with children (group opacity);
+- a lone `filter="drop-shadow(…)"`, a shadow Core Animation casts without a
+  path, and a `box-shadow` on a box whose background is not opaque, masked to
+  outside the box (over an opaque background it needs none);
+- `backdrop-filter`, a material or glass, which render what lies behind them
+  first, and an SVG `mix-blend-mode`, a compositing filter;
+- `mask-image`, `clip-path`, and a clip whose corners have different radii,
+  are elliptical or have a `corner-shape` other than `-exact-continuous`, which
+  are masks.
+
+Any other `filter` draws the box into a picture when its content changes, and
+`text-shadow` is rasterized when its text changes: a pass then, none in each
+frame (the census still lists the text under `shadow` and `rasterize`).
+
+To see what a screen costs, choose Record Frames in the development menu, show
+the screen, and choose it again; in the trace, `render.features` counts each
+kind and the device pixels it covers (`corner`, `group`, `shadow`, `filter`,
+`mask`, `material`), and `render.rows` names the nodes by test id ([Frame trace
+fields](contract-grammar.md#frame-trace-fields)).
+
 `filter` on a box or an `image` takes CSS's functions in order (`blur`,
 `brightness`, `contrast`, `drop-shadow`, `grayscale`, `hue-rotate`, `invert`,
 `opacity`, `saturate`, `sepia`): `image "assets/logo.png" filter="brightness(0.6)"`

@@ -472,11 +472,15 @@ package final class FlatLeaves {
         if needTransaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if needTransaction { CATransaction.commit() } }
         if l.backgroundColor != fill { l.backgroundColor = fill }
-        let cornerRadius = oneRadius ? radius : 0
+        let lent = radius == 0 ? heldCorners(of: leaf) : nil
+        let cornerRadius = lent?.radius ?? (oneRadius ? radius : 0)
+        if let lent { corners = lent.corners }
         if l.cornerRadius != cornerRadius { l.cornerRadius = cornerRadius }
         if cornerRadius > 0, l.maskedCorners != corners { l.maskedCorners = corners }
+        if l.masksToBounds != (lent?.clips == true) { l.masksToBounds = lent?.clips == true }
         // A bare layer's default curve is continuous; a view's box is circular (`applyBoxLayer`).
-        if l.cornerCurve != .circular { l.cornerCurve = .circular }
+        let curve = lent?.curve ?? .circular
+        if l.cornerCurve != curve { l.cornerCurve = curve }
         let hidden = s.hidden
         if l.isHidden != hidden { l.isHidden = hidden }
         if shadows.isEmpty {
@@ -497,6 +501,26 @@ package final class FlatLeaves {
         }
         changed(leaf)
         touch(leaf)
+        host(of: leaf.id)?.paintMoved()
+    }
+
+    /// The leaf drawn as `layer`.
+    func leaf(drawnAs layer: CALayer) -> FlatLeaf? { layer is FlatLeafLayer ? leaves.values.first { $0.layer === layer } : nil }
+
+    /// The corners of its parent's rounded clip the leaf holds (`ClipElisionIOS.swift`).
+    private func heldCorners(of leaf: FlatLeaf) -> LentCorners? { leaf.parent.flatMap { presenter.views[$0] }?.cornersHeld(by: leaf.id) }
+
+    /// Leaf `id`'s corners onto its layer, as its parent's record names them
+    /// now. Only its corners change, so it is not placed again; with none
+    /// held, it is painted with its own where it showed others.
+    func paintCorners(of id: UInt32) {
+        guard let leaf = leaves[id], leaf.paint.radii.allSatisfy({ $0 == 0 }) else { return }
+        let l = leaf.layer
+        guard let held = heldCorners(of: leaf) else {
+            if l.cornerRadius != 0 || l.masksToBounds { paint(leaf) }
+            return
+        }
+        (l.cornerRadius, l.maskedCorners, l.cornerCurve, l.masksToBounds) = (held.radius, held.corners, held.curve, held.clips)
     }
 
     /// `parent`'s children op placed its views: its flat leaves are laid in
@@ -510,6 +534,7 @@ package final class FlatLeaves {
                 gone.layer.removeFromSuperlayer()
                 gone.layer.flatHit = nil
                 gone.parent = nil
+                paintCorners(of: old)
             }
         }
         let flat = ids.filter { leaves[$0] != nil }
@@ -518,7 +543,7 @@ package final class FlatLeaves {
             return []
         }
         order[parent.id] = ids
-        for id in flat { leaves[id]?.parent = parent.id }
+        for id in flat where leaves[id]?.parent != parent.id { leaves[id]?.parent = parent.id; paintCorners(of: id) }
         regrid(parent: parent)
         guard Self.parents.contains(parent.kind), parent.scroll == nil, parent.overlay == nil,
               parent.canvasAbove == nil, parent.surface == nil else { return flat }
@@ -536,11 +561,14 @@ package final class FlatLeaves {
                 gone.layer.removeFromSuperlayer()
                 gone.layer.flatHit = nil
                 gone.parent = nil
+                paintCorners(of: old)
             }
         }
         order[id] = ids.isEmpty ? nil : ids
         for kid in ids.compactMap({ leaves[$0] }) {
+            let moved = kid.parent != id
             kid.parent = id
+            if moved { paintCorners(of: kid.id) }
             reposition(kid)
         }
         dirty.insert(id)

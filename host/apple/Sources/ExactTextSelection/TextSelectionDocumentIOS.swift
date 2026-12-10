@@ -114,7 +114,7 @@ final class SelectionDocument {
             var clips: [CGRect] = [], paths: [CGPath] = [], radii: [CGFloat] = []
             for view in clipAncestors(of: part.node) {
                 if let clip = nonrectangularClip(of: view) { paths.append(clip.path) }
-                if view.clipsToBounds {
+                if view.clipsShown {
                     clips.append(view.convert(view.bounds, to: surface))
                     if view.layer.cornerRadius > 0 { radii.append(view.layer.cornerRadius) }
                 }
@@ -183,7 +183,7 @@ final class SelectionDocument {
         } else if let mask = view.layer.mask as? CAShapeLayer, let path = mask.path {
             raw = path
             offset = mask.frame.origin
-        } else if view.clipsToBounds, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
+        } else if view.clipsShown, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
             raw = BorderPaint.radiusOutline(of: view.layer)
         }
         guard let raw else { return nil }
@@ -229,7 +229,7 @@ final class SelectionDocument {
         guard owner?.container != nil else { return rect }
         var box = rect
         for view in clipAncestors(of: node) {
-            if view.clipsToBounds {
+            if view.clipsShown {
                 box = box.intersection(view.convert(view.bounds, to: surface))
                 if box.isNull || box.height <= 0 || (!allowZeroWidth && box.width <= 0) { return nil }
             }

@@ -150,6 +150,9 @@ final class NodeExtras {
     package var clipPath: CGPath?
     var clipRule: CGPathFillRule = .winding
     var clipBox: PlainView?
+    /// The children, by node id, that hold its rounded overflow clip's corners in its place, and whether an animation
+    /// that kept the clip on will settle it again (LLP 1171 D26, `ClipElisionIOS.swift`).
+    var heldCorners: [UInt32: CornerHold] = [:], clipRetryOwed = false
     /// The box layout moved it from (LLP 1063).
     var layoutOffset: CGPoint = .zero
     /// How far its scroller's scroll moves a sticky box (LLP 1083, `Sticky.swift`).

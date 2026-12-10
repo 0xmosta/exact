@@ -878,6 +878,7 @@ extension NodeView {
             ink.applyTextCast(result.cast, headroom: result.castHeadroom, limit: limit, rolling: roll)
         }
         textRasterLayer = ink
+        paintMoved()
         presenter?.boxFilters?.changed(self)
         switch result.content {
         case .pixels(let pixels):
@@ -1059,6 +1060,8 @@ extension NodeView {
     /// (`showTextRaster`).
     func placeTextRaster() {
         guard let specs, textBoxLayer != nil || textRasterLayer != nil else { return }
+        let placed = textLayer?.frame
+        defer { if textLayer?.frame != placed { paintMoved() } }
         let at = textPlace(scale: textRasterScale), size = paragraphBox().size
         if textBoxLayer == nil, let ink = textRasterLayer {
             // Pixels with no box take their place at once. Ones placed before,
