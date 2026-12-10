@@ -136,9 +136,7 @@ extension NodeView {
     }
 
     fileprivate static func rankChildren(of parent: PaintView) {
-        #if os(iOS) || os(tvOS)
         if let holder = parent as? FixedHolder { holder.onChildrenChanged?() }
-        #endif
         let all = parent.subviews
         if DensePaintRanks.existing(parent) == nil {
             var allZero = true
@@ -196,7 +194,12 @@ extension NodeView {
         // place — the routes' place in the tree (`placeOwner`) — orders it,
         // as CSS paints positioned siblings in tree order.
         #if os(macOS)
-        let depths = children.map { position($0.siblingPaintRank)! }
+        let depths = children.map { (child: PaintView) -> CGFloat in
+            let own = position(child.siblingPaintRank)!
+            // Place a qualifying fixed holder just past its plane so ties (plane 1 vs rank 1) win without reordering subviews.
+            if child is FixedHolder { return own + 0.00095 }
+            return own
+        }
         #else
         // A child beside the routes can clear the native navigation view, whose box extends beyond them.
         // Its peers at the navigation rank already in front of that view share the top of the same step.
@@ -362,6 +365,9 @@ extension PaintView {
     package func setPaintBehind() { setPaintPlane(Int64.min) }
 
     func setPaintPlane(_ plane: Int64?) {
+        #if os(macOS)
+        if plane != nil { wantsLayer = true }
+        #endif
         objc_setAssociatedObject(self, &paintForegroundKey, plane, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // A view leaving the plane leaves the ranking too: back to the origin.
         if plane == nil, !(self is NodeView) { setPaintPosition(0) }

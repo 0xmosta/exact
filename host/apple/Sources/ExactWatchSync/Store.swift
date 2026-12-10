@@ -72,21 +72,31 @@ final class WatchStore {
             }
             clear = decrypted
             let needsRetirement = !candidate.markerRetired || candidate.account1 != nil || candidate.hasLegacy || candidate.hasStaged
+            var stagedDurable = candidate.explicitlyRetired
             if needsRetirement && !candidate.explicitlyRetired {
                 // An authenticated envelope can establish retirement even if the marker write
                 // and Keychain deletion both fail, or its X-Wing key is subsequently lost.
+                // If staging fails, still attempt marker write and Keychain deletion so
+                // format 1 cannot be accepted from the same sender before the retry.
                 do {
                     try stage(data)
+                    stagedDurable = true
                 } catch {
-                    return (.failed, retired)
+                    stagedDurable = false
                 }
             }
             if needsRetirement {
                 let outcome = retire(candidate)
                 switch outcome {
-                case .complete, .markerFailed:
-                    // Keychain deletion succeeded (durably retiring format 1).
+                case .complete:
+                    // Both the retirement marker and Keychain deletion succeeded.
                     retired = true
+                case .markerFailed:
+                    // Keychain deletion succeeded. Require a durable retirement record (marker
+                    // or staged envelope) before importing format 2 so rollback stays distinct
+                    // from Curve25519 key loss.
+                    retired = true
+                    if !stagedDurable { return (.failed, true) }
                 case .deletionFailed, .failed:
                     // Keychain deletion gates format-2 import; marker or staged envelope blocks format 1.
                     return (.failed, true)

@@ -63,7 +63,10 @@ extension Presenter {
         }
         let trailing = current.filter { ($0 as? NodeView).map { !keepsSlot($0) } == true && !wanted.contains(ObjectIdentifier($0)) }
         let native = current.filter { !($0 is NodeView) && !($0 is FlightSlot) }
-        ordered = native.filter { !($0 is DataTableScrollView) } + ordered + trailing + native.filter { $0 is DataTableScrollView }
+        ordered = native.filter { !($0 is DataTableScrollView) && !($0 is FixedHolder) }
+            + ordered + trailing
+            + native.filter { $0 is DataTableScrollView }
+            + native.filter { $0 is FixedHolder }
         guard !ordered.elementsEqual(current, by: { $0 === $1 }) else { return }
         var ranks = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { (ObjectIdentifier($0.element), $0.offset) })
         withUnsafeMutablePointer(to: &ranks) { context in
