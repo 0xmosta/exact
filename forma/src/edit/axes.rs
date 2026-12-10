@@ -78,15 +78,19 @@ pub(super) fn check_removals(
     ops: &[Op],
     vocab: &crate::Vocab,
     params: &params::Params,
+    only: Option<(&str, &str)>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let removed: HashSet<_> = ops
-        .iter()
-        .filter_map(|op| match op {
-            Op::RemoveAxis { name } => Some((name.as_str(), None)),
-            Op::RemoveAxisValue { axis, value } => Some((axis.as_str(), Some(value.as_str()))),
-            _ => None,
-        })
-        .collect();
+    let removed: HashSet<_> = match only {
+        Some((axis, value)) => HashSet::from([(axis, Some(value))]),
+        None => ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::RemoveAxis { name } => Some((name.as_str(), None)),
+                Op::RemoveAxisValue { axis, value } => Some((axis.as_str(), Some(value.as_str()))),
+                _ => None,
+            })
+            .collect(),
+    };
     let declared: HashSet<_> = design
         .axes
         .iter()

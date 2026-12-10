@@ -48,12 +48,13 @@ const generatedBesideApp = (dir) => ['rust-toolchain.toml', '.cargo/config.toml'
  * The roots are explicit so paths such as `assets/dist/a.png` remain source. */
 export function sourcePaths(repo, app, exactRoot) {
   const workspace = canonicalPath(app.workspace ?? app.dir);
-  const dist = ['dist', ...BESIDE.map((name) => `dist.${name}`), `dist.${STAGE}*`]; // what `dist` keeps beside it: beside.mjs
+  const dist = ['dist', ...BESIDE.map((name) => `dist.${name}`)]; // what `dist` keeps beside it: beside.mjs
+  const distParents = [resolve(exactRoot, 'host/web'), app.dir];
   const outputs = [resolve(repo, 'target'), resolve(repo, 'node_modules'),
     resolve(repo, '.agent-skill-sources'), resolve(repo, '.agent-skill-backups'), resolve(repo, '.llp/ship-runs'),
     canonicalPath(app.target ?? resolve(workspace, 'target')), resolve(workspace, 'target'),
     resolve(workspace, 'node_modules'), resolve(app.dir, 'node_modules'), resolve(workspace, '.shells'), resolve(app.dir, '.shells'),
-    resolve(exactRoot, 'target'), resolve(exactRoot, 'node_modules'), resolve(exactRoot, 'llp'), ...dist.map((name) => resolve(exactRoot, 'host/web', name)),
+    resolve(exactRoot, 'target'), resolve(exactRoot, 'node_modules'), resolve(exactRoot, 'llp'),
     resolve(exactRoot, 'host/apple/.build'), resolve(exactRoot, 'host/apple/macos/.build'),
     // What a build of any app writes into the checkout: the Apple batch reader, and Lake's products for `verify`.
     resolve(exactRoot, 'host/apple/Sources/ExactCore/GeneratedBatch.swift'), resolve(exactRoot, 'semantics/.lake')];
@@ -72,10 +73,12 @@ export function sourcePaths(repo, app, exactRoot) {
     for (const entry of readdirSync(parent, { withFileTypes: true })) {
       const dir = resolve(parent, entry.name);
       if (!entry.isDirectory() || !existsSync(resolve(dir, 'app.contract'))) continue;
-      for (const output of ['target', '.shells', 'artifacts', ...dist]) outputs.push(resolve(dir, output));
+      distParents.push(dir);
+      for (const output of ['target', '.shells', 'artifacts']) outputs.push(resolve(dir, output));
     }
   }
-  for (const output of [...app.manifest?.game ? ['target', '.shells', 'artifacts'] : [], ...dist]) outputs.push(resolve(app.dir, output));
+  if (app.manifest?.game) for (const output of ['target', '.shells', 'artifacts']) outputs.push(resolve(app.dir, output));
+  for (const dir of distParents) for (const name of dist) outputs.push(resolve(dir, name));
   const android = resolve(exactRoot, 'host/android');
   outputs.push(...['build', '.gradle', '.kotlin', 'settings-gradle.lockfile'].map(name => resolve(android, name)));
   const crashes = [];
@@ -91,10 +94,20 @@ export function sourcePaths(repo, app, exactRoot) {
   const roots = (paths) => [...new Set(paths.flatMap((path) => [resolve(path), canonicalPath(path)])
     .filter((path) => path !== repo && inside(repo, path))
     .map((path) => unixPath(relative(repo, path))))];
+  // Escape Git pathspec glob metacharacters so literal brackets/wildcards in an app
+  // directory name (e.g. `apps/demo[1]/target`) do not widen exclusions to siblings.
+  const escapeGitGlob = (path) => path.replace(/[\\*?[\]]/g, '\\$&');
+  const dirGlobPatterns = (pairs) => pairs.flatMap(([dir, pattern]) =>
+    roots([resolve(dir, pattern)]).map((path) => {
+      const slash = path.lastIndexOf('/');
+      return slash < 0 ? path : `${escapeGitGlob(path.slice(0, slash))}${path.slice(slash)}`;
+    }));
+  const stagePatterns = [...new Set(dirGlobPatterns(distParents.map((dir) => [dir, `dist.${STAGE}*`])))];
   // A fixed set of patterns keeps accumulated crash reports off Git's command line.
-  const crashPatterns = roots(['hs_err_pid*.log', 'hs_err_pid*.mdmp', 'replay_pid*.log'].map(name => resolve(android, name)));
-  const excludeRoots = (paths) => paths.flatMap(path => [`:(exclude,top,literal)${path}`, `:(exclude,top,glob)${path}/**`]);
+  const crashPatterns = dirGlobPatterns(['hs_err_pid*.log', 'hs_err_pid*.mdmp', 'replay_pid*.log'].map((name) => [android, name]));
+  const excludeRoots = (paths) => paths.flatMap(path => [`:(exclude,top,literal)${path}`, `:(exclude,top,glob)${escapeGitGlob(path)}/**`]);
   const pathspec = ['.', ...excludeRoots(roots(outputs)),
+    ...stagePatterns.flatMap(path => [`:(exclude,top,glob)${path}`, `:(exclude,top,glob)${path}/**`]),
     ...crashPatterns.map(path => `:(exclude,top,glob)${path}`)];
   // The agent's container can hold tracked source alongside its untracked checkouts and bridge links.
   const agentState = [...new Set([repo, workspace, app.dir, exactRoot].map(root => resolve(root, '.claude/worktrees'))

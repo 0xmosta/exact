@@ -206,13 +206,13 @@ pub(crate) fn compatibility_id_inner(
     // Cargo must rebake even when only the explicit trust selection changes.
     // External apps call this same entrypoint from their own build scripts.
     if std::env::var_os("OUT_DIR").is_some() {
-        println!("cargo:rerun-if-env-changed=EXACT_UPDATE_TRUST");
-        println!("cargo:rerun-if-env-changed=EXACT_APPSTORE");
-        println!("cargo:rerun-if-env-changed=EXACT_VERSION");
-        println!("cargo:rerun-if-env-changed=EXACT_BUILD_NUMBER");
-        println!("cargo:rerun-if-env-changed=EXACT_TYPESCRIPT_PLACEMENT");
-        println!("cargo:rerun-if-env-changed=EXACT_RUST_PLACEMENT");
-        println!("cargo:rerun-if-env-changed=EXACT_WEB_RENDER_TOOL");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_UPDATE_TRUST");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_APPSTORE");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_VERSION");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_BUILD_NUMBER");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_TYPESCRIPT_PLACEMENT");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_RUST_PLACEMENT");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_WEB_RENDER_TOOL");
     }
     // Unset is development: such a binary checks only an origin the
     // developer names (EXACT_UPDATE_ORIGIN), never the manifest's.
@@ -349,7 +349,7 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["androidLinked"] =
             android_linked(app_dir, ships, manifest, entries, ceiling)?;
         if std::env::var_os("OUT_DIR").is_some() {
-            println!("cargo:rerun-if-env-changed=EXACT_ANDROID_MANIFEST_PERMISSIONS");
+            crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_ANDROID_MANIFEST_PERMISSIONS");
         }
         if let Ok(inventory) = std::env::var("EXACT_ANDROID_MANIFEST_PERMISSIONS") {
             let names: Vec<String> = serde_json::from_str(&inventory)
@@ -1072,7 +1072,7 @@ fn notification_service(
 ) -> Result<serde_json::Value, String> {
     let selected = std::env::var("EXACT_APPLE_EXTENSIONS").ok();
     if std::env::var_os("OUT_DIR").is_some() {
-        println!("cargo:rerun-if-env-changed=EXACT_APPLE_EXTENSIONS");
+        crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_APPLE_EXTENSIONS");
     }
     if platform != "ios" || target.contains("-tvos") || target.contains("-watchos") {
         return Ok(serde_json::Value::Null);
@@ -1097,7 +1097,7 @@ fn notification_service(
             platform,
             target,
         ) {
-            println!("cargo:rerun-if-changed={}", path.display());
+            crate::cargo_line!("cargo:rerun-if-changed={}", path.display());
         }
     }
     if !directory_exists {
@@ -1262,12 +1262,12 @@ fn data_crate(
     let (tree, files) = tree_digest(&dir, lock)?;
     let watch = std::env::var_os("OUT_DIR").is_some();
     if watch {
-        println!("cargo:rerun-if-changed={}", dir.display());
+        crate::cargo_line!("cargo:rerun-if-changed={}", dir.display());
     }
     let mut trees = std::collections::BTreeMap::<String, Vec<String>>::new();
     for (name, path) in dependencies {
         if watch {
-            println!("cargo:rerun-if-changed={}", path.display());
+            crate::cargo_line!("cargo:rerun-if-changed={}", path.display());
         }
         trees
             .entry(name)

@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
-import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest, physicalPath, useShellCheckout, writtenPath } from './paths.mjs';
+import { checkoutGit, checkoutHead, contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest, physicalPath, useShellCheckout, writtenPath } from './paths.mjs';
 export { parseManifest } from './paths.mjs';
 
 /** The hosts a `test`, `agent` or `verify` may name first. */
@@ -157,15 +157,15 @@ export function checkWarnings(report, source) {
 
 /** Which Exact checkout an app's command runs, and its commit: the launcher's own answer (`help`, each build). */
 export const checkoutLine = (exact2) => {
-  const commit = spawnSync('git', ['-C', exact2, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+  const commit = checkoutGit(exact2, ['rev-parse', '--short=9', 'HEAD']).stdout?.trim();
   return `Exact checkout: ${exact2}${commit ? ` at ${commit}` : ''}`;
 };
 
 /** Advisory stderr warning when the checkout's HEAD differs from the Exact commit recorded in `exact.mjs` (#2695). */
 export function commitMismatchWarning(recorded, exact2) {
   if (typeof recorded !== 'string' || !/^[0-9a-f]{40}$/.test(recorded)) return null;
-  const actual = spawnSync('git', ['-C', exact2, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
-  if (!actual || !/^[0-9a-f]{40}$/.test(actual) || actual === recorded) return null;
+  const actual = checkoutHead(exact2);
+  if (!actual || actual === recorded) return null;
   return `exact: exact.mjs records Exact commit ${recorded.slice(0, 9)}, but ${exact2} is at ${actual.slice(0, 9)} (run \`bun exact.mjs update\` to record ${actual.slice(0, 9)}, or \`git -C ${exact2} checkout --detach ${recorded}\`)`;
 }
 
@@ -502,7 +502,7 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
   const started = Date.now();
   // The diary's command log (exact2's docs/diary.md): which exact2, what ran, how it ended. No arguments.
   const log = (exit) => { if (verb !== 'feedback') try {
-    const commit = spawnSync('git', ['-C', exact2, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || null;
+    const commit = checkoutGit(exact2, ['rev-parse', '--short=9', 'HEAD']).stdout?.trim() || null;
     mkdirSync(resolve(dir, '.exact'), { recursive: true });
     appendFileSync(resolve(dir, '.exact/commands.jsonl'), JSON.stringify({ at: new Date(started).toISOString(), exact2: commit, verb: ['test', 'agent', 'verify'].includes(verb) ? `${verb} ${host ?? 'none'}` : verb, exit, ms: Date.now() - started }) + '\n');
   } catch {}

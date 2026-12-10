@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { assertCapturedPackageDependencies, contractCompiler, disposeSnapshot, materializeSnapshot, snapshotOf } from './deploy.mjs';
+import { assertCapturedPackageDependencies, contractCompiler, disposeSnapshot, materializeSnapshot, snapshotOf, sourcePaths } from './deploy.mjs';
 import { pinned } from './test-workspace.mjs';
 
 const parent = realpathSync.native(tmpdir());
@@ -929,3 +929,32 @@ test('deploy honors semver overrides, optional peers, unused overrides, slash-sc
   run(tgzSrc, process.execPath, 'pm', 'pack', '--destination', join(capApp, 'bundles'));
   expect(() => assertCapturedPackageDependencies(capApp, capRoot)).not.toThrow();
 }, 60000);
+
+test('sourcePaths escapes glob characters in app directory names (#2884)', () => {
+  const repo = mkdtempSync(join(fixture, 'glob-root-'));
+  const git = (...args) => {
+    const res = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout;
+  };
+  const bracketDir = join(repo, 'apps/demo[1]');
+  const siblingDir = join(repo, 'apps/demo1');
+  mkdirSync(join(bracketDir, 'target'), { recursive: true });
+  mkdirSync(join(bracketDir, 'dist.stage-a1'), { recursive: true });
+  mkdirSync(join(siblingDir, 'target'), { recursive: true });
+  mkdirSync(join(siblingDir, 'dist.stage-a1'), { recursive: true });
+  writeFileSync(join(bracketDir, 'app.contract'), 'component App\n  view\n    text "A"\n');
+  writeFileSync(join(bracketDir, 'target/out.txt'), 'artifact\n');
+  writeFileSync(join(bracketDir, 'dist.stage-a1/app.js'), 'staged\n');
+  writeFileSync(join(siblingDir, 'target/keep.txt'), 'source\n');
+  writeFileSync(join(siblingDir, 'dist.stage-a1/keep.js'), 'source\n');
+  git('init', '-q');
+  git('add', '-A');
+  const app = { dir: bracketDir, workspace: bracketDir, manifest: { game: true } };
+  const { pathspec } = sourcePaths(repo, app, repo);
+  const listed = git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...pathspec).split('\0').filter(Boolean);
+  expect(listed).not.toContain('apps/demo[1]/target/out.txt');
+  expect(listed).not.toContain('apps/demo[1]/dist.stage-a1/app.js');
+  expect(listed).toContain('apps/demo1/target/keep.txt');
+  expect(listed).toContain('apps/demo1/dist.stage-a1/keep.js');
+});

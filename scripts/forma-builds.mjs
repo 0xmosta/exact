@@ -37,6 +37,7 @@
 //   (`hold-cleared`).
 
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const ID = /^[\w.:-]{1,64}$/;
 // A polled stream unpolled this long is gone; at most this many are open,
@@ -82,6 +83,25 @@ const CANONICAL = /^\/(?:[A-Za-z0-9\-._~!$&()*+,;=:@/?#]|%[0-9A-Fa-f]{2})*$/;
 const routable = v => located(v) && CANONICAL.test(v);
 // The states a hold names (LLP 1122 D8), and why a build lets one go.
 const HELD = ['active', 'hover', 'focus-visible'], DROPS = ['input', 'disabled', 'gone', 'replaced'];
+
+function parseDesignAxes(text) {
+  const axes = new Map();
+  let inAxes = false, blockIndent = -1;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\/\/.*$/, '');
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length, trimmed = line.trim();
+    if (!inAxes) { if (indent === 0 && trimmed === 'axes') { inAxes = true; blockIndent = indent; } continue; }
+    if (indent <= blockIndent) { inAxes = indent === 0 && trimmed === 'axes'; continue; }
+    const eq = trimmed.indexOf('=');
+    if (eq < 0) continue;
+    const name = trimmed.slice(0, eq).trim();
+    const rhs = trimmed.slice(eq + 1).replace(/\s+under\s+.*$/, '').trim();
+    const values = new Set(rhs.split('|').map(v => v.trim()).filter(Boolean));
+    if (name && values.size) axes.set(name, values);
+  }
+  return axes;
+}
 
 /** A hold as a client gives it: `{site, instance, state}`, or null. The
  * refusal's text, or null. */
@@ -591,6 +611,32 @@ export function buildChannel({ send = () => {}, log = () => {}, selected = null,
       log(`forma: ${client} pinned ${JSON.stringify(pin)} on ${targets.join(', ') || 'no build'} (revision ${revision})`);
       announce();
       return { builds: targets, revision };
+    },
+    /** Drop pinned mode entries whose axis or value no longer exists in the design at `designFile`,
+     * sending the updated (or cleared) pin to affected builds. */
+    pruneModes(designFile) {
+      if (!pins.size) return;
+      let text;
+      try { text = readFileSync(designFile, 'utf8'); } catch { return; }
+      const axes = parseDesignAxes(text);
+      const changed = [];
+      for (const [id, entry] of pins) {
+        if (!entry.pin?.mode) continue;
+        const kept = Object.entries(entry.pin.mode).filter(([a, v]) => axes.get(a)?.has(v));
+        if (kept.length === Object.keys(entry.pin.mode).length) continue;
+        const next = { ...entry.pin };
+        if (kept.length) next.mode = Object.fromEntries(kept);
+        else delete next.mode;
+        changed.push([id, entry.client, Object.keys(next).length ? next : null]);
+      }
+      if (!changed.length) return;
+      revision += 1;
+      for (const [id, client, pruned] of changed) {
+        if (pruned === null) pins.delete(id);
+        else pins.set(id, { client, pin: pruned, revision });
+        sendPin(id, { kind: 'pin', revision, pin: pruned });
+      }
+      announce();
     },
     /** `client` turns inspect mode on or off (`refresh`: the selection
      * reported again, under the digests now) on build `id`, or on every

@@ -76,7 +76,12 @@ impl GraphBase {
             &self.params,
             &self.loaded_identities,
         );
-        format!("parses {parses}\ntokens {tokens:?}\nrefused {refused:?}\nmotion {motion:?}\npackages unread {unread:?}\n")
+        let vars = contract_lower::var_tokens::Tokens::of(
+            Some(source.text.as_str()),
+            &package_designs,
+            None,
+        );
+        format!("parses {parses}\ntokens {tokens:?}\nrefused {refused:?}\nmotion {motion:?}\nvars {vars:?}\npackages unread {unread:?}\n")
     }
 
     /// The graph from these sources and the design files as they are on disk now: the app's design, its packages'

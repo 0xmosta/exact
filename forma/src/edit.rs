@@ -598,7 +598,33 @@ fn run(
                         }
                     }
                 }
-                let (next, undo) = step(&text, &ops[k], vocab, params, &mut removed_axes)?;
+                let (next, undo) = match step(&text, &ops[k], vocab, params, &mut removed_axes) {
+                    Ok(done) => done,
+                    Err(mut errors) => {
+                        if let Op::RemoveAxisValue { axis, value } = &ops[k] {
+                            if let Ok(mut design) = crate::parse(&text) {
+                                if let Some(a) =
+                                    design.axes.iter_mut().find(|a| a.name.value == *axis)
+                                {
+                                    if a.values.len() == 1 && a.values[0] == *value {
+                                        a.values.clear();
+                                        if let Err(dangling) = axes::check_removals(
+                                            src,
+                                            &design,
+                                            &ops[..=k],
+                                            vocab,
+                                            params,
+                                            Some((axis.as_str(), value.as_str())),
+                                        ) {
+                                            errors.extend(dangling);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return Err(errors);
+                    }
+                };
                 text = next;
                 inverse.push(undo);
                 k += 1;
@@ -612,7 +638,7 @@ fn run(
         .iter()
         .any(|op| matches!(op, Op::RemoveAxis { .. } | Op::RemoveAxisValue { .. }))
     {
-        axes::check_removals(src, &design, ops, vocab, params)?;
+        axes::check_removals(src, &design, ops, vocab, params, None)?;
     }
     if !params.is_empty() {
         design = crate::params::laid(&design, params);

@@ -645,3 +645,22 @@ fn a_length_token_in_a_math_function_compiles() {
         }
     }
 }
+
+/// An argument's `var()` naming no token is refused even inside a constant-false
+/// branch that pruning drops before `Lowerer::attr` reaches the row.
+#[test]
+fn an_unknown_carried_var_under_a_dead_branch_is_refused() {
+    let path = app(
+        "dead-carried-var",
+        &[
+            ("app.forma", DESIGN),
+            (
+                "app.contract",
+                "component App\n  view\n    column\n      if false\n        Card(edge=\"1px solid var(--missing)\")\n      text \"ok\"\n\ncomponent Card\n  props\n    edge: string\n  view\n    box border=edge\n      text \"a\"\n",
+            ),
+        ],
+    );
+    let e = contract::compile_path(&path).unwrap_err();
+    assert_eq!(e.id, "forma-unknown-token", "{e:?}");
+    assert!(e.message.contains("missing"), "{}", e.message);
+}

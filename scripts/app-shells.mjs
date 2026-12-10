@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cargoCheckout, cargoEnvironment, checkoutPathRefusal, lockedMetadata, pathFrom, patchLines, readManifest as readAppManifest } from './app.mjs';
-import { dependencyTables, pathWithin, useShellCheckout } from './paths.mjs';
+import { checkoutHead, dependencyTables, pathWithin, useShellCheckout } from './paths.mjs';
 import { baseManifest } from './variants.mjs';
 import { directDependencies, nativePackages } from './package-libraries.mjs';
 import { MEMBER_OF, appCrates, authoredWorkspace, gpuShellsDir, notAMember, readToml, shellsDir } from './cargo-check.mjs';
@@ -697,7 +697,7 @@ function writeShells(dir, manifest = readBaseManifest(dir), name = null, shells,
   // The inputs whose change rewrites the workspace: the app's path, the checkout's and its commit, the templates (this
   // module), the files copied from the checkout, its patch table and its lock (a dependency the SDK moved), the
   // manifest's platforms, the app's name, its own crates and the package that fills the native slot.
-  const commit = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() ?? '';
+  const commit = checkoutHead(ROOT) ?? '';
   const stamp = {
     exact2: ROOT, app: dir, commit, name, title, crates, native, members: own, taken: taken.stamp, data, typescript,
     ...(preload ? { preload } : {}),

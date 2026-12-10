@@ -475,3 +475,15 @@ test("history reads a .contract commit's state rows, and a revert undoes them, l
     rmSync(repo, { recursive: true, force: true });
   }
 }, 600_000);
+
+test('reverting a committed token deletion preserves its trailing comment in the proposed add-token', async () => {
+  const before = 'forma t\n\ntheme\n  ink = #112233  // artwork\n  edge = #101010\n';
+  const after = 'forma t\n\ntheme\n  edge = #101010\n';
+  await paramHistory(before, after, async ({ call, commit, read }) => {
+    const held = await call({ method: 'revert', commit });
+    expect(held.status, JSON.stringify(held)).toBe(200);
+    expect(held.ok.ops).toMatchObject([{ op: { op: 'add-token', name: 'ink', value: '#112233', comment: '// artwork' } }]);
+    expect((await call({ method: 'accept', proposal: held.ok.proposal })).status).toBe(200);
+    expect(read()).toBe(before);
+  });
+}, 120_000);

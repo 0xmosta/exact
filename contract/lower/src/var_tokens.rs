@@ -202,11 +202,15 @@ fn view_attrs(tree_nodes: &[Node]) -> impl Iterator<Item = &Attr> {
 /// `tree_nodes` with each element's attributes passed through `write_attrs`.
 fn rewrite_element_attrs(
     tree_nodes: Vec<Node>,
-    mut write_attrs: impl FnMut(&mut [Attr]),
+    mut write_attrs: impl FnMut(&mut Vec<Attr>),
 ) -> Vec<Node> {
     Node::rewrite_tree(tree_nodes, |mut view_node| {
-        if let Node::Element { attrs, .. } = &mut view_node {
-            write_attrs(attrs.as_mut_slice());
+        if let Node::Element {
+            attrs: element_attrs,
+            ..
+        } = &mut view_node
+        {
+            write_attrs(element_attrs);
         }
         Rewrite::Keep(view_node)
     })
@@ -337,16 +341,17 @@ impl<'a> FileTokens<'a> {
 }
 
 /// `checked` with each `var()` that expansion carried into a style row and
-/// that names a token written as the name, when any is, and the fallbacks
-/// ignored. A row stays as written when [`carried`] refuses it, for the
-/// refusal's words, or when a `let` binds a carried `var()`, which its body
-/// may read as text. Lowering reports these fallbacks in its own
-/// `forma-var-fallback` warning, so an app with a fallback in a source row
-/// too is warned twice, as it is of [undeclared names][carried_undeclared].
+/// that names a token written as the name, when any is, the fallbacks
+/// ignored, and any refused carried row refused and dropped before pruning
+/// (as the loader does). A row stays as written when a `let` binds a carried
+/// `var()`, which its body may read as text. Lowering reports these fallbacks
+/// in its own `forma-var-fallback` warning, so an app with a fallback in a
+/// source row too is warned twice, as it is of [undeclared
+/// names][carried_undeclared].
 pub(crate) fn carry<'a>(
     checked: &Checked<'a>,
     file: &mut FileTokens<'_>,
-) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
+) -> (Option<Checked<'a>>, Vec<(Span, String)>, Vec<LowerError>) {
     let foreign = |span| !file.own_literals().contains(&span);
     let candidate = |a: &Attr| {
         tags::style(&a.name)
@@ -357,24 +362,28 @@ pub(crate) fn carry<'a>(
                 .any(|e| matches!(e, Expr::Let { value, .. } if mentions(value, &foreign)))
     };
     if !view_attrs(&checked.expanded.root.view).any(candidate) {
-        return (None, Vec::new());
+        return (None, Vec::new(), Vec::new());
     }
     let mut next = Checked {
         file: checked.file,
         types: checked.types.clone(),
         expanded: checked.expanded.clone(),
     };
-    let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
+    let (mut carried_rows, mut fallbacks, mut errors) = (Vec::new(), Vec::new(), Vec::new());
     let mut said: Vec<Span> = Vec::new();
     let (tokens, own) = (file.get(), file.own_literals());
     let view = std::mem::take(&mut next.expanded.root.view);
     next.expanded.root.view = rewrite_element_attrs(view, |attrs| {
-        for a in attrs.iter_mut().filter(|a| candidate(a)) {
+        attrs.retain_mut(|a| {
+            if !candidate(a) {
+                return true;
+            }
             let mut written = a.value.clone();
             let (mut out, mut refused) = (Rewritten::default(), None);
             value(&mut written, tokens, row_mode(a), &mut out, &mut refused);
-            if refused.is_some() {
-                continue;
+            if let Some((why, literal, span)) = refused {
+                errors.push(refusal(a, why, &literal, span, tokens, true));
+                return false;
             }
             if written != a.value {
                 a.value = written;
@@ -387,11 +396,12 @@ pub(crate) fn carry<'a>(
                 .collect();
             said.extend(fresh.iter().map(|(span, _)| *span));
             fallbacks.extend(fresh);
-        }
+            true
+        });
     });
-    let changed = !carried_rows.is_empty();
+    let changed = !carried_rows.is_empty() || !errors.is_empty();
     file.carried_rows = carried_rows;
-    (changed.then_some(next), fallbacks)
+    (changed.then_some(next), fallbacks, errors)
 }
 
 /// A style row's `var()` that reached it through a component's argument and

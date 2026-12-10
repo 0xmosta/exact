@@ -897,9 +897,13 @@ fn axis_removal_checks_parameter_conditions_and_the_last_value() {
         axis: "other".into(),
         value: "one".into(),
     };
-    assert!(apply(src, &last, &vocab()).unwrap_err()[0]
+    let last_errors = apply(src, &last, &vocab()).unwrap_err();
+    assert_eq!(last_errors.len(), 2, "{last_errors:?}");
+    assert!(last_errors[0].message.contains("use `remove-axis`"));
+    assert_eq!(last_errors[1].line, 7);
+    assert!(last_errors[1]
         .message
-        .contains("use `remove-axis`"));
+        .contains("param `Card.fill` still uses `when other=one tone=deep`"));
     // Only the host's scheme can appear in an axis's under clause.
     let bad = src.replace("other = one", "other = one under tone=deep");
     let errors = apply(&bad, &remove, &vocab()).unwrap_err();

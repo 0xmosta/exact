@@ -389,7 +389,7 @@ pub fn lower_all(
         }]);
     }
     let mut var_tokens = var_tokens::FileTokens::new(checked.file);
-    let (carried, fallbacks) = var_tokens::carry(checked, &mut var_tokens);
+    let (carried, fallbacks, var_refusals) = var_tokens::carry(checked, &mut var_tokens);
     let checked = carried.as_ref().unwrap_or(checked);
     let pruned = prune::prune_checked(checked);
     let lifted = panels::lift_checked(checked, pruned);
@@ -402,6 +402,7 @@ pub fn lower_all(
             bundled::check(&checking.expanded(), root)
         })
         .unwrap_or_default();
+    asset_errors.extend(var_refusals);
     asset_errors.extend(tags::id_refusals(checked));
     asset_errors.extend(menus::duplicate_dialog_ids(checked));
     let mut text_styles = warnings::TextStyles::new();

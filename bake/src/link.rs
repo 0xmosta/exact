@@ -103,7 +103,7 @@ pub(crate) fn name_into(
     out: &std::path::Path,
     entries: &std::collections::BTreeMap<String, contract::snapshot::Entry>,
 ) -> Result<(), String> {
-    println!("cargo:rerun-if-env-changed=EXACT_APPLE_LINK");
+    crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_APPLE_LINK");
     let by_plan = std::env::var("EXACT_APPLE_LINK").map_or_else(
         |_| std::env::var("EXACT_UPDATE_TRUST").is_ok_and(|v| v == "production"),
         |v| v == "plan",
@@ -486,7 +486,7 @@ fn registers(key: &str, android: bool) -> bool {
 pub fn take_linked(files: &[&str]) -> Result<bool, String> {
     use sha2::{Digest, Sha256};
     use std::{env, fs, path::PathBuf, process::Command};
-    println!("cargo:rerun-if-env-changed=EXACT_BAKED");
+    crate::cargo_line!("cargo:rerun-if-env-changed=EXACT_BAKED");
     let Some(mut baked) = env::var_os("EXACT_BAKED").map(PathBuf::from) else {
         return Ok(false);
     };
@@ -497,7 +497,7 @@ pub fn take_linked(files: &[&str]) -> Result<bool, String> {
     let executable = env::current_exe().map_err(|e| e.to_string())?;
     let android = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
     if android {
-        println!(
+        crate::cargo_line!(
             "cargo:rerun-if-changed={}",
             baked.join(".cargo-watch").display()
         );
@@ -555,13 +555,13 @@ pub fn take_linked(files: &[&str]) -> Result<bool, String> {
         if name == "warning"
             || (android && !matches!(name, "rerun-if-changed" | "rerun-if-env-changed"))
         {
-            println!("{line}");
+            crate::cargo_line!("{line}");
         }
     }
     for file in files {
         let from = baked.join(file);
         if !android {
-            println!("cargo:rerun-if-changed={}", from.display());
+            crate::cargo_line!("cargo:rerun-if-changed={}", from.display());
         }
         let bytes = fs::read(from).map_err(|e| e.to_string())?;
         let to = out.join(file);
@@ -582,7 +582,7 @@ pub fn take_linked(files: &[&str]) -> Result<bool, String> {
             _ => {}
         }
     }
-    println!("cargo:rerun-if-changed=build.rs");
+    crate::cargo_line!("cargo:rerun-if-changed=build.rs");
     Ok(true)
 }
 

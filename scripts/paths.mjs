@@ -312,8 +312,42 @@ export function checkoutSeed(app, checkout = CHECKOUT) {
   return nodePath.isAbsolute(hint) ? '../' + basename(named) : hint;
 }
 
+/** Git variables that pick a repository, index or object store instead of `-C <checkout>`'s own.
+ * Caller Git config controls (`GIT_CONFIG_*`, `HOME`, etc.) stay intact. */
+const GIT_REPO_SELECTION = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_GRAFT_FILE',
+  'GIT_SHALLOW_FILE',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+  'GIT_SUPER_PREFIX',
+  'GIT_CEILING_DIRECTORIES',
+]);
+
+/** Environment for Git lookups against a specific checkout, cleared of ambient repository-selection variables. */
+export function checkoutGitEnv(env = process.env, extra = undefined) {
+  const clean = Object.fromEntries(Object.entries(env).filter(([key]) => !GIT_REPO_SELECTION.has(key.toUpperCase())));
+  return extra ? { ...clean, ...extra } : clean;
+}
+
+/** Run `git -C <checkout> <args>` isolated from ambient repository-selection variables (`GIT_DIR`, `GIT_COMMON_DIR`, …). */
+export function checkoutGit(checkout, args, options = {}) {
+  const { env, extraEnv, ...rest } = options;
+  return spawnSync('git', ['-C', checkout, ...args], {
+    encoding: 'utf8',
+    ...rest,
+    env: checkoutGitEnv(env ?? process.env, extraEnv),
+  });
+}
+
 export function checkoutHead(checkout = CHECKOUT) {
-  const head = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+  const head = checkoutGit(checkout, ['rev-parse', 'HEAD']).stdout?.trim();
   return /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
 }
 

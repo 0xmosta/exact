@@ -66,7 +66,21 @@ impl AppParams {
         if self.tokens.is_empty() {
             return v;
         }
-        serde_json::from_str(&self.shown(&v.to_string())).unwrap_or(v)
+        fn rewrite(app: &AppParams, v: Value) -> Value {
+            match v {
+                Value::String(s) => Value::String(app.shown(&s)),
+                Value::Array(items) => {
+                    Value::Array(items.into_iter().map(|x| rewrite(app, x)).collect())
+                }
+                Value::Object(obj) => Value::Object(
+                    obj.into_iter()
+                        .map(|(k, val)| (app.shown(&k), rewrite(app, val)))
+                        .collect(),
+                ),
+                other => other,
+            }
+        }
+        rewrite(self, v)
     }
 
     /// `message` with each param's token name written as its full name
