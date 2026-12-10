@@ -737,7 +737,7 @@ vgen.write('page-checkpoint.js', localImports(checkpointFlags.length ? writeFals
 // The behaviours a flag says the plan cannot use (input.flag, navigation.flag; LLP 1047.002 D2.1, D4.2), which the page
 // leaves out; `left-out.json` names them for the hourly check (conform-cut.mjs).
 const unusedOf = flag => otherWriter ? [] : readFileSync(resolve(gen, flag), 'utf8').split('\n').filter(Boolean);
-const unusedNav = unusedOf('navigation.flag'), unusedInput = unusedOf('input.flag');
+const unusedNav = unusedOf('navigation.flag'), unusedInput = unusedOf('input.flag'), hasScrollLock = !!(otherWriter || dialogs || !unusedNav.includes('SHEETS') || hasLists || languages || plan.includes('presence-glue.js') || plan.includes('"inert"') || plan.includes('shared.js'));
 writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedNav, ...unusedInput]));
 // The web host's own pieces the runtime loads (glue.mjs).
 vgen.stageHostGlue([...unusedInput, ...unusedNav.includes('NAV_ROOTS') ? ['NAV_ROOTS'] : []]);
@@ -750,7 +750,7 @@ vgen.bindConstants([['auth-glue.js', 'RELEASE_AUTH_RETURN', releaseAuthReturn]])
   vgen.write('input-glue.js', lines.reduce((text, line) => text.replace(line, ''), code));
 }
 // Keep navigation one runtime module and admission a separate lazy module on the JS target.
-vgen.write('navigation.js', await cachedHost('navigation.js', { grants: true, production, hrefBase: siteBase, unused: unusedNav }));
+vgen.write('navigation.js', await cachedHost('navigation.js', { grants: true, production, hrefBase: siteBase, unused: hasScrollLock ? unusedNav : [...unusedNav, 'SCROLL_LOCK'] }));
 
 const [grantModule, networkModule] = await Promise.all([
   import('../web/grant-admission.js'),

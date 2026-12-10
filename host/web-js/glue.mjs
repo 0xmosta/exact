@@ -209,7 +209,8 @@ export async function bundleHostModule(root, name, { grants = false, production 
     plugins: [{
       name: 'host-module-boundary',
       transform(code, id) {
-        if (id.endsWith('/host/web/navigation/routes.js')) code = writeFalse(code, 'host/web/navigation/routes.js', unused);
+        if (id.endsWith('/host/web/navigation/routes.js')) code = writeFalse(code, 'host/web/navigation/routes.js', unused.filter(k => k !== 'SCROLL_LOCK'));
+        if (id.endsWith('/host/web/navigation/scroll.js') && unused.includes('SCROLL_LOCK')) code = writeFalse(code, 'host/web/navigation/scroll.js', ['SCROLL_LOCK']);
         return production ? gateAgent(code, id) : code;
       },
       resolveId(source, importer) {
