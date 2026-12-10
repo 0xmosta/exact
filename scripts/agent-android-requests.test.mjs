@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { adbInstallError, dropPushes, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
+import { adbInstallError, adbOutput, dropPushes, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
 
 test('the Android carrier waits for the hold duration acknowledged by the host', async () => {
   const request = { op: 'tap', phase: 'hold', ms: 250 };
@@ -85,11 +85,16 @@ test('readerScreenshotReply attaches logical viewport w/h from layout alongside 
     .toEqual({ error: 'screencap: denied' });
 });
 
-test('adbInstallError adds a MIUI/HyperOS hint for INSTALL_FAILED_USER_RESTRICTED', () => {
+test('adbInstallError adds a hint for INSTALL_FAILED_USER_RESTRICTED and INSTALL_FAILED_VERSION_DOWNGRADE', () => {
   const restricted = adbInstallError('Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]', 'adb install app.apk');
   expect(restricted).toContain('INSTALL_FAILED_USER_RESTRICTED');
   expect(restricted).toContain('Install via USB');
   expect(restricted).toContain('MIUI/HyperOS');
+  // A warning on stderr keeps the failure stdout carries, and with it the hint.
+  const downgrade = adbInstallError(adbOutput({ stderr: 'adb: warning: slow transfer\n',
+    stdout: 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 1 is older than current 2026121001]\n' }), 'adb install', 'dev.exact.fixture');
+  expect(downgrade).toContain('EXACT_BUILD_NUMBER');
+  expect(downgrade).toContain('adb uninstall dev.exact.fixture');
   expect(adbInstallError('Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]'))
     .toBe('adb install: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]');
 });

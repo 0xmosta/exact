@@ -58,12 +58,18 @@ export async function readerReply(request, ask, wait = Bun.sleep, sh) {
   return reply;
 }
 
-/** Format an `adb install` failure, adding the MIUI/HyperOS USB-install hint when the device rejects install. */
-export function adbInstallError(output, what = 'adb install') {
+/** What a finished adb command said: both streams, as adb prints a failure on either, and a spawn error. */
+export const adbOutput = r => [r.stderr, r.stdout, r.error?.message].filter(s => s?.trim()).join('\n');
+
+/** Format an `adb install` failure of the app `id`, adding a hint for the rejections that have a known way past. */
+export function adbInstallError(output, what = 'adb install', id = '<package>') {
   const detail = (output || '').trim();
   const hint = /INSTALL_FAILED_USER_RESTRICTED/.test(detail)
     ? '\nHint: enable Developer Options -> "Install via USB" (MIUI/HyperOS) and accept the on-device install prompt.'
-    : '';
+    : /INSTALL_FAILED_VERSION_DOWNGRADE/.test(detail)
+      ? '\nHint: the device holds this app with a higher versionCode than this build\'s EXACT_BUILD_NUMBER (1 by default).'
+        + ` Build again with a higher EXACT_BUILD_NUMBER, or remove the installed app first with adb uninstall ${id}, which deletes its data.`
+      : '';
   return `${what}: ${detail}${hint}`;
 }
 
