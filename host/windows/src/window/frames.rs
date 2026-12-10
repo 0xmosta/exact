@@ -99,41 +99,40 @@ impl FrameSchedule {
     }
 }
 
-/// The run's frame statistics, on stderr: the means, the recent frames'
-/// medians and 95th percentiles, and, where the presenter recorded them in
-/// frame health, the frames whose work ended past their vblank.
-pub(super) fn report<D: DataSource>(
-    frames: u64,
-    paint_ms: f64,
-    present_ms: f64,
-    samples: &[(f64, f64, f64)],
-    presenter: Option<&mut Presenter<D>>,
-) {
-    if frames > 0 {
-        eprintln!(
-            "exact-windows: {} frames; mean paint {:.2} ms; mean present {:.2} ms",
-            frames,
-            paint_ms / frames as f64,
-            present_ms / frames as f64
-        );
-        let percentile = |column: fn(&(f64, f64, f64)) -> f64, fraction: f64| {
-            let mut values: Vec<_> = samples.iter().map(column).collect();
-            values.sort_by(f64::total_cmp);
-            values[((values.len() - 1) as f64 * fraction).round() as usize]
-        };
-        if !samples.is_empty() {
-            eprintln!("exact-windows: recent {} frames p50/p95 ms: interval {:.2}/{:.2}, paint {:.2}/{:.2}, present {:.2}/{:.2}",
-                samples.len(), percentile(|s| s.0, 0.5), percentile(|s| s.0, 0.95),
-                percentile(|s| s.1, 0.5), percentile(|s| s.1, 0.95),
-                percentile(|s| s.2, 0.5), percentile(|s| s.2, 0.95));
-        }
-        if let Some((late, recorded)) = presenter.and_then(|p| p.display_frames_late()) {
-            eprintln!("exact-windows: {late} of {recorded} frames late: their work ended past the next vblank on DWM's grid");
+impl<D: exact_runner::DataSource + Default + 'static> super::App<D> {
+    /// The run's frame statistics, on stderr: the means, the recent frames'
+    /// medians and 95th percentiles, and, where frame health recorded them,
+    /// the frames whose work ended past their vblank.
+    pub(super) fn report_frames(&mut self) {
+        let (frames, samples) = (self.frames, &self.samples);
+        if frames > 0 {
+            eprintln!(
+                "exact-windows: {} frames; mean paint {:.2} ms; mean present {:.2} ms",
+                frames,
+                self.paint_ms / frames as f64,
+                self.present_ms / frames as f64
+            );
+            let percentile = |column: fn(&(f64, f64, f64)) -> f64, fraction: f64| {
+                let mut values: Vec<_> = samples.iter().map(column).collect();
+                values.sort_by(f64::total_cmp);
+                values[((values.len() - 1) as f64 * fraction).round() as usize]
+            };
+            if !samples.is_empty() {
+                eprintln!("exact-windows: recent {} frames p50/p95 ms: interval {:.2}/{:.2}, paint {:.2}/{:.2}, present {:.2}/{:.2}",
+                    samples.len(), percentile(|s| s.0, 0.5), percentile(|s| s.0, 0.95),
+                    percentile(|s| s.1, 0.5), percentile(|s| s.1, 0.95),
+                    percentile(|s| s.2, 0.5), percentile(|s| s.2, 0.95));
+            }
+            if let Some((late, recorded)) = self
+                .presenter
+                .as_mut()
+                .and_then(|p| p.display_frames_late())
+            {
+                eprintln!("exact-windows: {late} of {recorded} frames late: their work ended past the next vblank on DWM's grid");
+            }
         }
     }
-}
 
-impl<D: exact_runner::DataSource + Default + 'static> super::App<D> {
     /// Tell the counters the window's display's refresh rate.
     pub(super) fn observe_monitor(&self) {
         if exact_ink::counters::enabled() {

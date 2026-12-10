@@ -357,7 +357,7 @@ impl Images {
         let (asked, let_go, demand, decode) = {
             let (asked, let_go) = self.request_cached_before_parts(demand);
             #[cfg(windows)]
-            let (asked, let_go, demand, decode) = if asked == Err(Refusal::Stale) {
+            let (asked, let_go, demand, decode) = if asked == Err(exact_raster::Refusal::Stale) {
                 if let Some(streamed) = decode.streamed() {
                     let mut streamed_demand = demand;
                     streamed_demand.key.variant = streamed.storage();

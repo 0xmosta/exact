@@ -442,13 +442,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         eprintln!("exact-windows: the first-screen readiness target was not painted");
         state.failed = true;
     }
-    frames::report(
-        state.frames,
-        state.paint_ms,
-        state.present_ms,
-        &state.samples,
-        state.presenter.as_mut(),
-    );
+    state.report_frames();
     i32::from(state.failed)
 }
 
