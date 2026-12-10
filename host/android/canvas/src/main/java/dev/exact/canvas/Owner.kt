@@ -755,8 +755,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // Android recycles the delivered event as soon as the reader returns.
         val batch = history?.let { MotionEvent.obtain(it) }
         return answer(waitMs) {
-            try { batch?.forwardHistory(tool) { h -> pairTo(paired, h) } } finally { batch?.recycle() }
-            val list = Native.touch(action, x, y, tool, at, crossing)
+            val current = if (crossingSample >= (batch?.historySize ?: 0)) crossing else 0
+            try { batch?.forwardHistory(tool, crossing, crossingSample) { h -> pairTo(paired, h) } } finally { batch?.recycle() }
+            val list = Native.touch(action, x, y, tool, at, current)
             if (list != null && released != null) main.post { released(list) }
             pairTo(paired, -1)
             if (action == 0 && ahead) { handler.removeCallbacks(aheadSlice); handler.post(aheadSlice) }

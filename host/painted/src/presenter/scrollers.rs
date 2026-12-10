@@ -89,7 +89,7 @@ pub struct Under {
 /// revision it knows and where its own moves left the offset.
 #[derive(Default)]
 pub(super) struct Reader {
-    pub(super) lifting_touch: bool,
+    pub(super) lifting_slop: Option<super::contact::crossing::Slop>,
     pub(super) pending_height_end: Option<exact_kernel::NodeKey>,
     pub(super) height_scroll_release: Option<(exact_kernel::NodeKey, f32)>,
     /// What a pair became since the reader was last told, for the reader

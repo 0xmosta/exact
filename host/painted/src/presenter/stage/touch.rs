@@ -507,7 +507,7 @@ impl<D: DataSource> Presenter<D> {
             }) => {
                 let (sideways, upward) = match slop {
                     Slop::Reader(Some(crossing)) => (crossing.sideways, crossing.signs.1 < 0),
-                    Slop::Reader(None) | Slop::ReaderUnowned => return false,
+                    Slop::Reader(None) | Slop::ReaderUnowned | Slop::ReaderDisarm => return false,
                     Slop::Local => {
                         let dx = (x - finger.0).abs();
                         let dy = (y - finger.1).abs();

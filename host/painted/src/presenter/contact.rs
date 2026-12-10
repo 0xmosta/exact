@@ -745,14 +745,16 @@ impl<D: DataSource> Presenter<D> {
             if !self.input_allowed(hit_key) {
                 return Ok(false);
             }
-            let Some(pan) = self.pan_candidate(hit_key) else {
+            let Some(Candidate::Pan(pan_key)) = self.pan_candidate(hit_key) else {
                 return Ok(false);
             };
+            let touch = self.pan_touch_claim(hit_key, pan_key);
             let mut pan_velocity = VelocityTracker::new();
             pan_velocity.push(event_ms / 1000., Value::new(x as f64, y as f64));
             self.contact = Some(Contact {
-                candidate: Some(pan),
+                candidate: Some(Candidate::Pan(pan_key)),
                 pan_velocity,
+                touch,
                 ..Contact::new((x, y), now_ms, event_ms, press)
             });
             self.set_collection_interaction(view);
@@ -984,59 +986,11 @@ impl<D: DataSource> Presenter<D> {
         let crossing = slop.at(origin, (x as f64, y as f64), self.slop);
         let unowned = matches!(slop, Slop::ReaderUnowned);
         let pending = contact.hold.is_none() && !contact.group && !contact.panning;
-        if unowned && pending {
-            // A page pan may use the move without closing the reader's other axis.
-            let pan = contact
-                .candidate
-                .iter()
-                .chain(&contact.rest)
-                .copied()
-                .find(|c| matches!(c, Candidate::Pan(_)));
-            if let Some(pan) = pan {
-                contact.candidate = Some(pan);
-                contact.rest.clear();
-            } else {
-                if !contact.press_activates {
-                    contact.press_cancelled = true;
-                    if let Some(key) = contact.feedback.take() {
-                        self.press_feedback(key, Edge::Cancel, now_ms);
-                    }
-                }
-                contact.position = (x, y);
-                self.contact = Some(contact);
-                return Ok(false);
-            }
-        } else if let Some(crossing) = crossing.filter(|_| pending) {
-            // The first candidate whose axis rule accepts begins; the ones
-            // before it fall away (LLP 1057.001 §1).
-            let mut rest = std::mem::take(&mut contact.rest);
-            if self.contact_is_direct() {
-                let direction = crossing.direction();
-                let css_keeps = contact.touch.intersects(direction);
-                let keep = |c: &Candidate| match c {
-                    Candidate::Transform(_) => contact.transform_claim.intersects(direction),
-                    Candidate::Arrange(_) => css_keeps || !self.separate_surface_windows(),
-                    Candidate::Swipe(_) => css_keeps || contact.retained.is_some(),
-                    _ => true,
-                };
-                contact.candidate = contact.candidate.filter(keep);
-                rest.retain(keep);
-            }
-            let mut queue = contact.candidate.into_iter().chain(rest);
-            while let Some(next) = queue.find(|c| {
-                c.accepts(crossing) && self.starts_toward(c, contact.retained.as_ref(), dx)
-            }) {
-                contact.candidate = Some(next);
-                if !matches!(next, Candidate::Lift { .. }) {
-                    break;
-                }
-                // The host takes the drag and the contact ends, or declines it
-                // and the candidates after it go on with this move
-                let Some(back) = self.lift_contact(contact, now_ms) else {
-                    return Ok(true);
-                };
-                contact = back;
-            }
+        if pending {
+            contact = match self.resolve_pending_slop(contact, slop, crossing, (x, y), dx, now_ms) {
+                Ok(contact) => contact,
+                Err(accepted) => return Ok(accepted),
+            };
         }
         if let Some(Candidate::Pan(key)) = contact.candidate {
             let from = if contact.panning {
@@ -1164,6 +1118,9 @@ impl<D: DataSource> Presenter<D> {
                             && contact.retained.is_none()
                             && (!self.contact_is_direct() || kept))
                     {
+                        if matches!(slop, Slop::Reader(Some(_))) && !contact.press_activates {
+                            contact.press_cancelled = true;
+                        }
                         self.contact = Some(contact);
                     } else {
                         if let Some(key) = contact.feedback {
@@ -1328,8 +1285,8 @@ impl<D: DataSource> Presenter<D> {
             held.lifting = true;
         }
         self.handler_tap_moved((x, y), event_ms);
-        let slop = if self.reader.lifting_touch && self.contact_is_direct() {
-            Slop::Reader(None)
+        let slop = if self.contact_is_direct() {
+            self.reader.lifting_slop.unwrap_or(Slop::Local)
         } else {
             Slop::Local
         };
