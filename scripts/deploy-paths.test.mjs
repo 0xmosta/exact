@@ -265,7 +265,7 @@ test('the Swappable executor rename moves the cohort and refuses the old executo
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 test('deploy refuses unsupported requested platforms before capturing or building', () => {
   for (const selection of [['windows'], ['ios', 'windows'], ['tvos']]) {

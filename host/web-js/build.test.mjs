@@ -7,6 +7,7 @@ import { brotliDecompressSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { moduleGrants, webCompiler } from './module.mjs';
+import { compilerCargo } from '../../scripts/tools.mjs';
 import { builtFile } from './content-names.mjs';
 import { spawnOwned } from '../../scripts/test-children.mjs';
 import { open } from '../../scripts/agent.mjs';
@@ -19,7 +20,8 @@ beforeAll(() => {
   mkdirSync(resolve(ROOT, 'target'), { recursive: true });
   const compiler = webCompiler();
   if (compiler.cmd === 'cargo') {
-    const built = spawnSync('cargo', ['build', '-q', '-p', 'exact-web-js'], { cwd: ROOT, env: compiler.env, encoding: 'utf8' });
+    const cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' });
+    const built = spawnSync(cargo.cmd, cargo.pre, { cwd: ROOT, env: cargo.env, encoding: 'utf8' });
     if (built.status !== 0) throw new Error(built.stderr || built.error?.message || 'cargo build -p exact-web-js failed');
     compiler.done?.();
   }

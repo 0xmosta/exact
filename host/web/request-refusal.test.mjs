@@ -15,6 +15,7 @@ import { need } from '../../scripts/coverage.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 import { bundleHostModule, localImports } from '../web-js/glue.mjs';
 import { loadEmpty, runtimeSource, stageRuntime, stageHostHelpers } from './tests/stand-ins.mjs';
+import { compilerCargo } from '../../scripts/tools.mjs';
 const { unavailable } = chromium(), chromeTest = need('chrome', unavailable);
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -23,17 +24,16 @@ const realHelpers = `export { fetchTarget, ownWithout, redirectOf, signalDeadlin
 const sets = new Map();
 const normalizers = new Map();
 function builtNormalizer(target, run = spawnSync) {
-  const result = run('cargo', ['build', '-q', '-p', 'exact-web-js'], { cwd: ROOT, encoding: 'utf8' });
+  const cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' }), result = run(cargo.cmd, cargo.pre, { cwd: ROOT, env: cargo.env, encoding: 'utf8' });
   if (result.status !== 0) throw new Error(result.stderr || 'grant normalizer build failed');
   return target;
 }
-const normalizerTarget = resolve(process.env.CARGO_TARGET_DIR || resolve(ROOT, 'target'), `debug/exact-web-js${process.platform === 'win32' ? '.exe' : ''}`);
+const normalizerTarget = resolve(ROOT, process.env.CARGO_TARGET_DIR || 'target', `debug/exact-web-js${process.platform === 'win32' ? '.exe' : ''}`);
 normalizers.set(normalizerTarget, builtNormalizer(normalizerTarget));
 function normalized(spec, { target = normalizerTarget, build = spawnSync, run = spawnSync } = {}) {
   if (sets.has(spec)) return sets.get(spec);
   if (!normalizers.has(target)) normalizers.set(target, builtNormalizer(target, build));
-  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-grants-'));
-  const input = resolve(scratch, 'grants.txt');
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-grants-')), input = resolve(scratch, 'grants.txt');
   writeFileSync(input, spec);
   const result = run(normalizers.get(target), ['normalize-grants', input], { cwd: ROOT, encoding: 'utf8' });
   rmSync(scratch, { recursive: true });
@@ -63,7 +63,7 @@ test('grant normalization rebuilds when an old binary exists', () => {
       },
     });
     expect(set).toEqual({ grants: [] });
-    expect(calls).toEqual([['cargo', ['build', '-q', '-p', 'exact-web-js']]]);
+    expect(calls).toEqual([['cargo', compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' }).pre]]);
   } finally { rmSync(scratch, { recursive: true }); }
 });
 const text = result => new TextDecoder().decode(result.body);

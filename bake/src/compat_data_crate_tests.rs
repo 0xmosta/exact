@@ -292,3 +292,68 @@ fn nested_packages_are_excluded_from_path_crate_digest() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An app whose authored host crate borrows a named data crate via a workspace
+/// path dependency (like `apps/unsaid` and `apps/weather-now` borrowing
+/// `hello-data`) fingerprints that crate through Cargo metadata.
+#[test]
+fn a_borrowed_workspace_data_crate_is_fingerprinted_via_metadata() {
+    let root = app("borrowed-data");
+    std::fs::remove_dir_all(root.join("data")).unwrap();
+    let app_dir = root.join("apps/demo");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    let json = std::fs::read_to_string(root.join("app.json")).unwrap();
+    let named = json.replacen(
+        '{',
+        r#"{"rust":{"data":{"crate":"shared-data","type":"shared_data::Shared"}},"#,
+        1,
+    );
+    std::fs::write(app_dir.join("app.json"), named).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"apps/demo/apple\", \"shared-data\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    krate(&root.join("shared-data"), "shared-data", "");
+    krate(
+        &app_dir.join("apple"),
+        "demo-apple",
+        "[dependencies]\nshared-data = { path = \"../../../shared-data\" }\n",
+    );
+
+    let first_inputs = inputs(&app_dir);
+    assert!(
+        first_inputs["dataCrate"].is_object(),
+        "borrowed workspace data crate must be fingerprinted, got {first_inputs}"
+    );
+    let first = id(&app_dir, "ios");
+    std::fs::write(
+        root.join("shared-data/src/lib.rs"),
+        "pub const A: u8 = 2;\n",
+    )
+    .unwrap();
+    let edited = id(&app_dir, "ios");
+    assert_ne!(
+        first, edited,
+        "editing the borrowed workspace data crate must move the compatibility id"
+    );
+
+    // Also works when the borrowed crate is an external path dependency outside workspace members.
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"apps/demo/apple\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    let outside_first = id(&app_dir, "ios");
+    std::fs::write(
+        root.join("shared-data/src/lib.rs"),
+        "pub const A: u8 = 3;\n",
+    )
+    .unwrap();
+    assert_ne!(
+        outside_first,
+        id(&app_dir, "ios"),
+        "editing an out-of-workspace path data crate must move the compatibility id"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

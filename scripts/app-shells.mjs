@@ -676,7 +676,7 @@ export function ensureShells(dir, manifest, name) {
 }
 
 function writeShells(dir, manifest = readBaseManifest(dir), name = null, shells, before) {
-  if (manifest.variant) manifest = manifest[baseManifest] ?? readBaseManifest(dir);
+  if (manifest.variant) manifest = existsSync(resolve(dir, 'app.json')) ? readBaseManifest(dir) : (manifest[baseManifest] ?? readBaseManifest(dir));
   name = appCrateName(dir, name ?? basename(dir));
   const crates = shellCrates(manifest), members = appMembers(dir, name);
   const config = hostConfiguration(dir, manifest, name, members.host, true);

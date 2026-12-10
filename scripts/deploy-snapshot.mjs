@@ -457,7 +457,8 @@ function stageBridgingLinks(refs, sources, common, stagedRoot) {
 function contractPackageRoots(app, exactRoot, compiler, excludedFor = () => () => false) {
   // Only relative local paths move with the snapshot. Check every install root
   // whose lockfile materializeSnapshot can install before reading packages.
-  for (const { readRoot: root, rootPkg, lock, members } of discoverPackageRoots([exactRoot, app.workspace ?? app.dir, app.dir], (path) => path, excludedFor)) {
+  const packageRoots = discoverPackageRoots([exactRoot, app.workspace ?? app.dir, app.dir], (path) => path, excludedFor);
+  for (const { readRoot: root, rootPkg, lock, members } of packageRoots) {
     validateInstallRootDependencies(root, rootPkg, lock, members);
   }
   const owned = new Set([repoTop(app.dir, 'app source'), repoTop(exactRoot, 'Exact source')]);
@@ -466,6 +467,35 @@ function contractPackageRoots(app, exactRoot, compiler, excludedFor = () => () =
     if (installedContractPackage(app.dir, pkg.root)) continue;
     const repo = repoTop(pkg.root, `Contract package ${pkg.name}`);
     if (!owned.has(repo)) repos.add(repo);
+  }
+  // Local `file:` directory packages (for example, one that only supplies a GPU surface)
+  // are absent from Cargo's and Contract's graphs, yet materializeSnapshot's
+  // `bun install --frozen-lockfile` reads them.
+  const addLocalTarget = (baseDir, relPath) => {
+    if (!relPath || isUnrelocatableLocalPath(relPath)) return;
+    const target = resolve(baseDir, relPath);
+    if (!existsSync(target)) return;
+    const canon = canonicalPath(target);
+    if (!statSync(canon).isDirectory()) return;
+    const probed = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: canon, encoding: 'utf8' });
+    if (probed.status !== 0 || !probed.stdout.trim()) return;
+    const repo = canonicalPath(probed.stdout.trim());
+    if (!owned.has(repo)) repos.add(repo);
+  };
+  for (const { liveRoot, readRoot, rootPkg, lock, members, isExcluded } of packageRoots) {
+    const installConfig = readBunInstallConfig(readRoot);
+    if (lock?.packages && typeof lock.packages === 'object') {
+      const packages = selectedLockPackages(liveRoot, lock, lockPackageResolutions(lock), installConfig, isExcluded, readRoot);
+      for (const { kind, path } of packages) {
+        if (kind === 'file') addLocalTarget(liveRoot, path);
+      }
+      continue;
+    }
+    if (!rootPkg) continue;
+    for (const relPath of packageLocalSpecs(rootPkg, true, installConfig)) addLocalTarget(liveRoot, relPath);
+    for (const { liveDir, pkg } of members) {
+      for (const relPath of packageLocalSpecs(pkg, false, installConfig)) addLocalTarget(liveDir, relPath);
+    }
   }
   return [...repos].sort().map((cwd) => ({ role: 'contract', cwd }));
 }
@@ -623,13 +653,13 @@ function captureRepository(source, sources, captureRoot, stagedRoot, common, pat
     const ignored = gitText(source.repo, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--',
       ...untrackedPathspec], 'could not inventory ignored source inputs').split('\0').filter(allowed);
     addCapturedPaths(source.repo, env, ignored, true, 'could not capture ignored source inputs');
-    const tree = gitText(source.repo, ['write-tree'], 'could not freeze the captured source tree', { env }).trim();
+    const rawTree = gitText(source.repo, ['write-tree'], 'could not freeze the captured source tree', { env }).trim();
     const status = gitText(source.repo,
-      ['diff-tree', '-r', '--no-commit-id', '--name-status', '-z', '--no-renames', source.commit, tree, '--', ...pathspec],
+      ['diff-tree', '-r', '--no-commit-id', '--name-status', '-z', '--no-renames', source.commit, rawTree, '--', ...pathspec],
       'could not inventory captured changes', { env }).split('\0').filter(Boolean);
     if (status.length % 2 !== 0) refuse(`${source.repo}: malformed captured change inventory`);
     const changes = [];
-    const { absoluteLinks, checkoutLinks, symlinks, linksThroughBridges } = validateCapturedTree(source, sources, env, tree, bridges);
+    const { absoluteLinks, checkoutLinks, symlinks, linksThroughBridges } = validateCapturedTree(source, sources, env, rawTree, bridges);
     for (let index = 0; index < status.length; index += 2) {
       // The bootstrap link is captured and relocated, but its machine-local target is not an authored edit.
       if (!checkoutLinks.has(status[index + 1])) changes.push(`${status[index].padEnd(2)} ${status[index + 1]}`);
@@ -640,14 +670,24 @@ function captureRepository(source, sources, captureRoot, stagedRoot, common, pat
     gitResult(source.repo, ['checkout-index', '--all', '--force', `--prefix=${destination}${sep}`],
       'could not materialize the captured source tree', { env });
     // An absolute link into a captured repository has safe source semantics,
-    // but its literal checkout would point back at the live tree. Relocate it
-    // to the corresponding captured path before any bake can observe it.
-    for (const link of absoluteLinks) {
-      const path = resolve(destination, link.name);
-      const target = resolve(stagedRoot, relative(common, link.originalTarget));
-      if (!inside(destination, path) || !inside(stagedRoot, target)) refuse(`${source.repo}: captured symlink ${link.name} cannot be relocated safely`);
-      rmSync(path);
-      symlinkSync(relative(dirname(path), target) || '.', path);
+    // but its literal checkout would point back at the live tree and vary the
+    // tree digest by machine path. Relocate it to the corresponding captured
+    // relative path on disk and in the private index before hashing.
+    let tree = rawTree;
+    if (absoluteLinks.length) {
+      for (const link of absoluteLinks) {
+        const path = resolve(destination, link.name);
+        const target = resolve(stagedRoot, relative(common, link.originalTarget));
+        if (!inside(destination, path) || !inside(stagedRoot, target)) refuse(`${source.repo}: captured symlink ${link.name} cannot be relocated safely`);
+        const relTarget = relative(dirname(path), target) || '.';
+        rmSync(path);
+        symlinkSync(relTarget, path);
+        const oid = gitText(source.repo, ['hash-object', '-w', '--stdin'],
+          `could not hash relocated symlink ${link.name}`, { env, input: Buffer.from(unixPath(relTarget)) }).trim();
+        gitResult(source.repo, ['update-index', '--cacheinfo', '120000', oid, link.name],
+          `could not update relocated symlink ${link.name}`, { env });
+      }
+      tree = gitText(source.repo, ['write-tree'], 'could not freeze the relocated source tree', { env }).trim();
     }
     return { ...source, tree, pathspec, symlinks, linksThroughBridges,
       workingSha256: sha256(Buffer.from(`exact2 working source tree v3\n${tree}\n`)), changes };

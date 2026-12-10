@@ -53,9 +53,10 @@ function inDir(body) {
 
 test('the ranked preview names the remainder and the JSON and web drive records keep every warning', async () => {
   const root = resolve(import.meta.dir, '..');
-  const { toolEnv } = await import('./tools.mjs');
+  const { compilerCargo, toolEnv } = await import('./tools.mjs');
   const { bakeWarnings } = await import('./linked-plan.mjs');
-  const build = spawnSync('cargo', ['build', '-q', '-p', 'contract', '-p', 'exact-web-js', '--message-format=json'], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  const cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js', extra: ['-p', 'contract', '--message-format=json'] });
+  const build = spawnSync(cargo.cmd, cargo.pre, { cwd: root, env: cargo.env, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
   assert.equal(build.status, 0, build.stderr || build.error?.message);
   const artifacts = build.stdout.trimEnd().split('\n').map(JSON.parse).filter(message => message.reason === 'compiler-artifact' && message.executable);
   const compiler = name => {

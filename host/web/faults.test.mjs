@@ -12,10 +12,12 @@ import { request } from './http-body.js';
 import { fetchWith } from '../web-js/admission.js';
 import { rt } from '../web-js/rt-link.js';
 import { runtimeSource, stageHostHelpers, stageRuntime } from './tests/stand-ins.mjs';
+import { compilerCargo } from '../../scripts/tools.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const target = resolve(process.env.CARGO_TARGET_DIR || resolve(ROOT, 'target'), `debug/exact-web-js${process.platform === 'win32' ? '.exe' : ''}`);
-const built = spawnSync('cargo', ['build', '-q', '-p', 'exact-web-js'], { cwd: ROOT, encoding: 'utf8' });
+const target = resolve(ROOT, process.env.CARGO_TARGET_DIR || 'target', `debug/exact-web-js${process.platform === 'win32' ? '.exe' : ''}`);
+const cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' });
+const built = spawnSync(cargo.cmd, cargo.pre, { cwd: ROOT, env: cargo.env, encoding: 'utf8' });
 if (built.status !== 0) throw new Error(built.stderr || 'grant normalizer build failed');
 function normalized(spec) {
   const scratch = mkdtempSync(resolve(tmpdir(), 'exact-grants-'));

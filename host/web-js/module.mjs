@@ -29,7 +29,7 @@ import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
 import { webPackageBindingChanged, webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { proofInputs } from '../../game/inputs.mjs';
 import { keptProducts } from '../../scripts/kept.mjs';
-import { RustMissing, compilerFrom, fromSet, fromSets, fetchedTool, launch, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
+import { RustMissing, compilerCargo, compilerFrom, fromSet, fromSets, fetchedTool, launch, pinnedToolchain, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
 import { EXE, physicalPath, slashRelative, within, writtenPath } from '../../scripts/paths.mjs';
 import { sourceDateEpoch } from '../../scripts/install-page.mjs';
 import { runnerOwnedSource } from '../../scripts/source-compat.mjs';
@@ -285,7 +285,7 @@ const checkStd = (cwd, what) => {
 const WASM_FLAGS_KEY = () => WASM_FLAGS().map(f => f.replaceAll(root, '.'));
 // Under this checkout's own target/ (AGENTS.md: never another checkout's):
 // a module built from one worktree's sources is never another's.
-const TARGET_DIR = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target');
+const TARGET_DIR = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : resolve(root, 'target');
 const MODULES = resolve(TARGET_DIR, 'web-js-modules');
 const TARGET = resolve(MODULES, 'target');
 // A leaf module's own target directory: the leaves build at once, and one
@@ -964,7 +964,7 @@ export const withRuntimeStamp = (text, files) => text.replace('"exact-runtime-un
 export const withoutDev = (text) => text.replace(/^[ \t]*\/\/ dev-only \{.*\n[\s\S]*?^[ \t]*\/\/ dev-only \}.*\n/gm, '');
 
 const COMPILER = resolve(TARGET_DIR, `debug/exact-web-js${EXE}`);
-const compilerKept = () => kept({ crate: 'exact-web-js', product: COMPILER, depInfo: depInfoOf(COMPILER), group: ['debug'], buildDirs: [resolve(TARGET_DIR, 'debug/build')], stamp: resolve(MODULES, 'kept', 'exact-web-js.json') });
+const compilerKept = () => kept({ crate: 'exact-web-js', product: COMPILER, depInfo: depInfoOf(COMPILER), toolchain: pinnedToolchain(), group: ['debug'], buildDirs: [resolve(TARGET_DIR, 'debug/build')], stamp: resolve(MODULES, 'kept', 'exact-web-js.json') });
 export function webCompilerFrom(env = process.env, { rehash = false, sayKept } = {}) {
   // The dev loop can lend a fresh copy of its optimized design reader to this build.
   const fast = env.EXACT_WEB_COMPILER;
@@ -978,9 +978,8 @@ export function webCompiler(options) {
   if (selected) return launch(selected.path);
   if (rustMissing()) throw new RustMissing('exact-web-js');
   const started = Date.now();
-  const tool = launch('cargo', ['run', '-q', '-p', 'exact-web-js', '--'], () => compilerKept().keep(started));
-  if (tool.env?.CARGO_TARGET_DIR) tool.env = { ...tool.env, CARGO_TARGET_DIR: resolve(tool.env.CARGO_TARGET_DIR) };
-  return tool;
+  const cargo = compilerCargo('run', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' });
+  return launch(cargo.cmd, cargo.pre, () => compilerKept().keep(started), cargo.env);
 }
 /** The selected compiler's tool set supplies the web build's Cargo metadata (LLP 1174 D5). */
 export function compilerSet() {
@@ -1105,8 +1104,8 @@ async function prebuild() {
     rmSync(COMPILER, { force: true });
     // Already kept from these sources (this checkout took it): nothing to do.
     if (compiler.find()) return held.set('exact-web-js', true);
-    const started = Date.now();
-    if ((await run('cargo', ['build', '-q', '-p', 'exact-web-js'], { cwd: root })).status !== 0) throw new Error('exact-web-js did not build');
+    const started = Date.now(), cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' });
+    if ((await run(cargo.cmd, cargo.pre, { cwd: root, env: cargo.env })).status !== 0) throw new Error('exact-web-js did not build');
     held.set('exact-web-js', compiler.keep(started));
   })();
   await Promise.all([buildMarkdown, buildMotion, buildEditor, buildFlow].map(build => build({ keepFresh: true })));

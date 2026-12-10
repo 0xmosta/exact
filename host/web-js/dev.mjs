@@ -36,7 +36,7 @@ import { projectCanvas } from '../../scripts/forma-canvas.mjs';
 import { mapCard, residentPlanMaps } from '../../scripts/forma-inspect.mjs';
 import { serveCommands, serveReport, streamFrame } from '../../scripts/forma-builds.mjs';
 import { EXE, depInfoOf, fresh, freshCompiler, webCompiler, webCompilerFrom } from './module.mjs';
-import { RustMissing, launch, rustMissing, toolEnv } from '../../scripts/tools.mjs';
+import { RustMissing, compilerCargo, hasDevFlags, launch, rustMissing, toolEnv } from '../../scripts/tools.mjs';
 import { developmentStatePrefix, hostModuleSources } from './glue.mjs';
 import { engagement, whenRendered } from '../web/engagement.js';
 import { schemeHead } from '../web/look.mjs';
@@ -266,7 +266,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // Optimised (host-dev), built as the loop starts and again after any edit that is not a design's, so it is the
   // compiler the builds use; until it is, the debug compiler answers. A verified tool set can supply the reader
   // while the optimized build is stale (LLP 1174 D5).
-  const ownTool = resolve(process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target'), `host-dev/exact-web-js${EXE}`);
+  const targetDir = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : resolve(root, 'target'), ownTool = resolve(targetDir, `host-dev/exact-web-js${EXE}`), debugTool = resolve(targetDir, `debug/exact-web-js${EXE}`);
   const tool = { path: ownTool, ready: false, built: null, child: null, cleaner: null };
   const readerCompiler = () => webCompilerFrom(process.env, { rehash: true });
   let checkedUntil = 0, current = false;
@@ -456,7 +456,8 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     const started = new Date();
     // In the scripts' Cargo environment (`cargoEnvironment`): Cargo builds ibex2 and all above it again whenever a
     // build into host-dev names another macOS deployment target than the last, and a design edit waits that out.
-    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
+    const cargo = compilerCargo('build', process.env, targetDir, { pkg: 'exact-web-js', extra: ['--profile', 'host-dev'] });
+    const child = tool.child = spawn(cargo.cmd, cargo.pre, { cwd: root, env: cargo.env, stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     let err = '';
     child.stderr.on('data', (d) => { err = (err + d).slice(-64000); });
     child.on('error', (e) => { if (tool.child === child) { tool.child = null; console.log(`the design reader did not build (design edits take the full build): ${e.message}`); resumeAfterReader(); } });
@@ -478,7 +479,8 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
         cleaned = true;
         console.log(`the design reader did not link (stale incremental state in ${stale.join(', ')}): cleaning ${stale.length === 1 ? 'it' : 'them'} from host-dev and building it again`);
         // A group of its own, which the loop's stop ends too.
-        const clean = tool.cleaner = spawn('cargo', ['clean', '-q', '--profile', 'host-dev', ...stale.flatMap((c) => ['-p', c])], { cwd: root, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
+        const cleanCargo = compilerCargo('clean', process.env, targetDir, { pkg: null, extra: ['--profile', 'host-dev', ...stale.flatMap((c) => ['-p', c])] });
+        const clean = tool.cleaner = spawn(cleanCargo.cmd, cleanCargo.pre, { cwd: root, env: cleanCargo.env, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
         clean.on('exit', (code) => {
           if (tool.cleaner !== clean) return;
           tool.cleaner = null;
@@ -615,7 +617,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   const previewOptions = { app, root, appDist: dist, channel: () => forma?.channel, design: () => design?.digest ?? null, idleMs: Number(process.env.EXACT_DEV_GALLERY_IDLE_MS) || undefined,
     // (The reader's binary while it is fresh, asked without building it or the reader again; else no table yet.)
     tableTool: () => (tool.ready && tool.path && toolCurrent() ? launch(tool.path) : null),
-    compiler: () => { const copy = compilerCopy(app); return freshCompiler(copy) ? copy : null; },
+    compiler: () => { const copy = compilerCopy(app); return !(hasDevFlags(process.env) && freshCompiler(debugTool)) && freshCompiler(copy) ? copy : null; },
   };
   const gallery = galleryLoop({ ...previewOptions,
     client: (n, epoch, numbered) => client(n, null, { epoch, numbered, base: '/__dev/gallery', stream: '/__dev/gallery/stream', page: 'gallery' }) });
@@ -719,7 +721,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     // target/ may have linked one since, not yet dated to its start).
     if (tool.ready && tool.built !== null && freshCompiler(tool.path)) copyCompiler(tool.path, copy, tool.built);
     const explicit = process.env.EXACT_WEB_COMPILER;
-    const compiler = explicit && freshCompiler(explicit) ? explicit : freshCompiler(copy) ? copy : null;
+    const compiler = explicit && freshCompiler(explicit) ? explicit : !(hasDevFlags(process.env) && freshCompiler(debugTool)) && freshCompiler(copy) ? copy : null;
     // Anything else may move the compiler: the design tool is built again.
     if (!designOnly) buildTool();
     // What a full build reads from disk is what changed since it began.

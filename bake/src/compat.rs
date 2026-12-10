@@ -21,7 +21,9 @@
 
 #[cfg(test)]
 use crate::path_crates::path_crates;
-use crate::path_crates::{path_crates_in, resolve_data_crate_closure, DataCrateReplay};
+use crate::path_crates::{
+    path_crates_in, resolve_data_crate_closure, resolve_named_data_crate, DataCrateReplay,
+};
 use contract::Manifest;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -1241,7 +1243,7 @@ fn data_crate(
     host_spec: HostSpec<'_>,
 ) -> Result<(serde_json::Value, DataCrateReplay), String> {
     let dir = named
-        .and_then(|name| crate_beside(app_dir, name))
+        .and_then(|name| resolve_named_data_crate(app_dir, name, platform, host_spec.crate_name))
         .unwrap_or_else(|| app_dir.join("data"));
     if !dir.join("Cargo.toml").is_file() {
         return Ok((serde_json::Value::Null, DataCrateReplay::default()));
@@ -1388,24 +1390,9 @@ fn walk(
     Ok(())
 }
 
-/// The directory beside app.json whose `Cargo.toml` names the package `name`
-/// (the app's own crates, LLP 1153.003 D1.1).
-fn crate_beside(app_dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(app_dir)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_dir())
-        .collect();
-    dirs.sort();
-    dirs.into_iter().find(|dir| {
-        std::fs::read_to_string(dir.join("Cargo.toml"))
-            .is_ok_and(|text| package_name(&text).as_deref() == Some(name))
-    })
-}
-
 /// `[package] name` of a Cargo manifest, read without a TOML parser, a
 /// comment after the header or the name left out as Cargo leaves it.
-fn package_name(manifest: &str) -> Option<String> {
+pub(crate) fn package_name(manifest: &str) -> Option<String> {
     let mut in_package = false;
     for line in manifest.lines().map(str::trim) {
         // A package name holds no `#` or quote, so a comment ends at either.

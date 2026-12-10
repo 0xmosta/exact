@@ -958,3 +958,92 @@ test('sourcePaths escapes glob characters in app directory names (#2884)', () =>
   expect(listed).toContain('apps/demo1/target/keep.txt');
   expect(listed).toContain('apps/demo1/dist.stage-a1/keep.js');
 });
+
+test('snapshotOf captures a third-repository file: package that supplies only a GPU surface', () => {
+  const root = mkdtempSync(join(fixture, 'gpu-file-pkg-'));
+  const compiler = stubCompiler();
+  const git = (cwd, ...args) => {
+    const res = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout;
+  };
+  const initRepo = (cwd) => {
+    git(cwd, 'init', '-q');
+    git(cwd, 'add', '-A');
+    git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'init');
+  };
+  const exact = join(root, 'exact');
+  const appDir = join(root, 'app');
+  const skyDir = join(root, 'sky');
+  mkdirSync(exact, { recursive: true });
+  mkdirSync(appDir, { recursive: true });
+  mkdirSync(skyDir, { recursive: true });
+  writeFileSync(join(exact, 'README.md'), 'exact\n');
+  initRepo(exact);
+  writeFileSync(join(skyDir, 'package.json'), JSON.stringify({ name: 'sky', version: '0.1.0' }) + '\n');
+  writeFileSync(join(skyDir, 'exact.json'), JSON.stringify({ gpu: { crate: 'crate', surfaces: ['sky'] } }) + '\n');
+  initRepo(skyDir);
+  writeFileSync(join(appDir, 'app.contract'), 'component App\n  view\n    canvas surface=sky() width=100 height=100\n');
+  writeFileSync(join(appDir, 'app.json'), JSON.stringify({ name: 'App', app: { id: 'com.exact.skyapp', name: 'App' } }) + '\n');
+  writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'app', private: true, dependencies: { sky: 'file:../sky' } }) + '\n');
+  const installed = spawnSync(process.execPath, ['install'], { cwd: appDir, encoding: 'utf8' });
+  expect(installed.status, installed.stderr).toBe(0);
+  writeFileSync(join(appDir, '.gitignore'), 'node_modules/\n');
+  initRepo(appDir);
+  const app = { name: 'app', dir: appDir, workspace: appDir, manifest: {} };
+  const snapshot = snapshotOf(app, { compiler }, exact);
+  try {
+    expect(snapshot.sources.map((s) => s.repo)).toContain(realpathSync(skyDir));
+    const materialized = materializeSnapshot(snapshot, join(root, 'run'), app);
+    expect(existsSync(join(materialized.app.dir, 'node_modules', 'sky', 'exact.json'))).toBe(true);
+  } finally {
+    disposeSnapshot(snapshot);
+  }
+}, 60000);
+
+test('snapshotOf gives two checkouts at the same commits the same id despite different .exact/checkout paths', () => {
+  const compiler = stubCompiler();
+  const git = (cwd, ...args) => {
+    const res = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout;
+  };
+  const makeMachine = (label) => {
+    const base = mkdtempSync(join(fixture, `machine-${label}-`));
+    const exact = join(base, 'exact');
+    const appDir = join(base, 'app');
+    mkdirSync(exact, { recursive: true });
+    mkdirSync(join(appDir, '.exact'), { recursive: true });
+    writeFileSync(join(exact, 'README.md'), 'exact\n');
+    writeFileSync(join(appDir, 'app.contract'), 'component App\n  view\n    text "ok"\n');
+    writeFileSync(join(appDir, 'app.json'), JSON.stringify({ name: 'App', app: { id: 'com.exact.same', name: 'App' } }) + '\n');
+    const commitEnv = {
+      ...process.env,
+      GIT_AUTHOR_DATE: '2026-12-01T00:00:00Z',
+      GIT_COMMITTER_DATE: '2026-12-01T00:00:00Z',
+    };
+    const initFixed = (cwd) => {
+      git(cwd, 'init', '-q');
+      git(cwd, 'add', '-A');
+      const res = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'init'], { encoding: 'utf8', env: commitEnv });
+      expect(res.status, res.stderr).toBe(0);
+    };
+    initFixed(exact);
+    initFixed(appDir);
+    symlinkSync(realpathSync(exact), join(appDir, '.exact/checkout'), process.platform === 'win32' ? 'junction' : 'dir');
+    return { exact, appDir };
+  };
+  const a = makeMachine('a');
+  const b = makeMachine('b');
+  const snapA = snapshotOf({ name: 'app', dir: a.appDir, workspace: a.appDir, manifest: {} }, { compiler }, a.exact);
+  const snapB = snapshotOf({ name: 'app', dir: b.appDir, workspace: b.appDir, manifest: {} }, { compiler }, b.exact);
+  try {
+    expect(snapA.dirty).toBe(false);
+    expect(snapB.dirty).toBe(false);
+    expect(snapA.id).toBe(snapB.id);
+    expect(snapA.sources.map((s) => s.workingSha256)).toEqual(snapB.sources.map((s) => s.workingSha256));
+  } finally {
+    disposeSnapshot(snapA);
+    disposeSnapshot(snapB);
+  }
+}, 60000);

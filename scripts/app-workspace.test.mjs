@@ -1457,3 +1457,31 @@ test('rust.data generates host crates over the data crate, composed with app.ts 
     assert.match(read('web/build.rs'), /exact_js_bake::build\(/);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }, 180_000);
+
+test('ensureShells with a saved Mac variant keeps a Linux platform added by namePlatform (#1590)', async () => {
+  const { ensureShells, namePlatform } = await import('./app-shells.mjs');
+  const { readManifest } = await import('./app.mjs');
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-stale-variant-')));
+  const { EXACT_VARIANT, EXACT_VARIANT_APP } = process.env;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'Notes', app: { id: 'dev.example.notes', name: 'Notes' },
+      host: { macos: {} }, variants: { dev: { idSuffix: '.dev', name: 'Notes Dev' } },
+    }));
+    process.env.EXACT_VARIANT = 'dev';
+    process.env.EXACT_VARIANT_APP = dir;
+    const saved = readManifest(dir, 'notes');
+    const first = ensureShells(dir, saved);
+    assert.deepEqual(first.crates, ['web', 'apple']);
+    namePlatform(dir, 'linux');
+    assert.deepEqual(ensureShells(dir).crates, ['web', 'apple', 'linux']);
+    const after = ensureShells(dir, saved);
+    assert.equal(after.wrote, false);
+    assert.deepEqual(after.crates, ['web', 'apple', 'linux']);
+    assert.equal(existsSync(resolve(first.workspace, 'linux/Cargo.toml')), true);
+  } finally {
+    if (EXACT_VARIANT === undefined) delete process.env.EXACT_VARIANT; else process.env.EXACT_VARIANT = EXACT_VARIANT;
+    if (EXACT_VARIANT_APP === undefined) delete process.env.EXACT_VARIANT_APP; else process.env.EXACT_VARIANT_APP = EXACT_VARIANT_APP;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
