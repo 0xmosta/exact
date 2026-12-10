@@ -745,18 +745,21 @@ class Natives internal constructor(
                 else -> pool[e.module]?.isEmpty() != false
             }
             if (none) {
-                // Then one held by a row near but out of view (behind, or ahead of this one): a view is made only
-                // when every other is in view, or this row is. Otherwise this one waits for the next call. (A
-                // window that leads names rows a viewport ahead while the last still has its view half a viewport
-                // behind: two maps for map rows two viewports apart, 110 MB each, and both kept after.)
+                // Then, for a row in view, one held by a row near but out of view (behind, or ahead of this one). A
+                // row itself out of view takes none from another, or the two would lend one view back and forth at
+                // every call: it waits for the next one, and a view is made only when every other is in view, or
+                // this row is. (A window that leads names rows a viewport ahead while the last still has its view
+                // half a viewport behind: two maps for map rows two viewports apart, 110 MB each, and both kept
+                // after.)
                 val other = { o: Element ->
                     o !== e && !o.parked && o.kind == e.kind && o.audio == e.audio && o.module == e.module &&
                         o.placed && !o.rows.contains(0) && !boxless(o) && players[o.view]?.backgroundPlayback != true
                 }
+                val outOfView = e.placed && e.rows.none { seen.contains(it) }
                 val lend = elements.values.firstOrNull { o -> o.kind == e.kind && o.audio == e.audio && o.module == e.module && far(o, show) }
-                    ?: elements.values.firstOrNull { o -> other(o) && o.rows.none { seen.contains(it) } }
+                    ?: if (outOfView) null else elements.values.firstOrNull { o -> other(o) && o.rows.none { seen.contains(it) } }
                 if (lend != null) park(lend)
-                else if (e.placed && e.rows.none { seen.contains(it) } && elements.values.any(other)) continue
+                else if (outOfView && elements.values.any(other)) continue
             }
             unpark(e); any = true
         }
