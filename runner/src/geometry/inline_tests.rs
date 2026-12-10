@@ -377,6 +377,7 @@ fn inline_paragraph_fragments_compose_through_paragraphs_client_map() {
     rot = "x 30deg"
   action set_rot90
     rot = "90deg"
+    sx = 1
   action set_collapse
     rot = "0deg"
     sx = 0
@@ -516,6 +517,34 @@ fn inline_paragraph_fragments_compose_through_paragraphs_client_map() {
     ] {
         assert!((got - expected).abs() < 1e-9, "{got} vs {expected}");
     }
+
+    // Under a 90° rotation, a zero-width ligature tail has zero height under
+    // the exact quarter-turn matrix and stays excluded at every scroll offset;
+    // even with a floating-point `cos(90°)` residual, classifying by the linear
+    // part keeps width invariant across translations/scroll.
+    r.act("set_rot90", vec![]).unwrap();
+    *local.rects.borrow_mut() = vec![[10.0, 0.0, 0.0, 20.0], [0.0, 20.0, 40.0, 20.0]];
+    for scroll in [(0.0, 0.0), (0.0, 10.0), (0.0, 100.0), (35.0, -40.0)] {
+        scrolled.page = scroll;
+        let rot90_ligature = kernel_frame(r.kernel(), &scrolled, run);
+        assert!(!rot90_ligature.unavailable);
+        assert!((rot90_ligature.width - 20.0).abs() < 1e-9);
+        assert!((rot90_ligature.height - 40.0).abs() < 1e-9);
+    }
+    scrolled.page = (0.0, 0.0);
+    let (s90, c90) = 90.0_f64.to_radians().sin_cos();
+    let near90_at = |tx, ty| {
+        inline_frame::bound_rects(
+            [c90, s90, -s90, c90, tx, ty],
+            [[10.0, 0.0, 0.0, 20.0], [0.0, 20.0, 40.0, 20.0]],
+            false,
+        )
+    };
+    let near90_a = near90_at(0.0, 100.0);
+    let near90_b = near90_at(0.0, -10.0);
+    assert!((near90_a.width - near90_b.width).abs() < 1e-9);
+    assert!((near90_a.height - near90_b.height).abs() < 1e-9);
+    r.act("set_collapse", vec![]).unwrap();
 
     // Single zero-width empty run still answers its insertion height; all-empty keeps the first.
     *local.rects.borrow_mut() = vec![[16.0, 0.0, 0.0, 19.0]];

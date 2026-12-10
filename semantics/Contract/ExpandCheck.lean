@@ -45,10 +45,12 @@ def firstDiffBy {α} [Repr α] (same : α → α → Bool) (what : String) (xs y
 def firstDiff {α} [Repr α] (what : String) (xs ys : List α) : Option String :=
   firstDiffBy (fun x y => reprStr x == reprStr y) what xs ys
 
-/-- A lifted member's name `x#ns` as its member and its use's namespace. -/
-private def lifted? (name : String) : Option (String × String) :=
+/-- A lifted member's name `x#ns` (or its placeholder row `x#ns#else`) as
+its member, its use's namespace, and any `#else` suffix. -/
+private def lifted? (name : String) : Option (String × String × String) :=
   match name.splitOn "#" with
-  | [x, ns] => if x.isEmpty || ns.isEmpty then none else some (x, ns)
+  | [x, ns] => if x.isEmpty || ns.isEmpty then none else some (x, ns, "")
+  | [x, ns, "else"] => if x.isEmpty || ns.isEmpty then none else some (x, ns, "#else")
   | _ => none
 
 /-- Each use's number in Lean's expansion with its digest in Rust's, read
@@ -64,9 +66,9 @@ private def namespaceRenaming (l r : Program) : Except String (List (String × S
     pairs TaskDecl.name l.tasks r.tasks
   let mut namespaces : List (String × String) := []
   for (leanName, rustName) in names do
-    let some (_, n) := (lifted? leanName).filter (·.2.toList.all Char.isDigit) | continue
+    let some (_, n, _) := (lifted? leanName).filter (·.2.1.toList.all Char.isDigit) | continue
     let digest (h : String) := h.length == 64 && h.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
-    let some (_, h) := (lifted? rustName).filter (digest ·.2)
+    let some (_, h, _) := (lifted? rustName).filter (digest ·.2.1)
       | throw s!"lifted names: lean {leanName}, rust {rustName} carries no use's digest"
     if let some (number, digest) := namespaces.find? fun (number, digest) => number == n || digest == h then
       if digest != h || number != n then
@@ -75,10 +77,11 @@ private def namespaceRenaming (l r : Program) : Except String (List (String × S
       namespaces := (n, h) :: namespaces
   return namespaces
 
-/-- `x#n` as `x#h` where `n` is paired with `h`; any other name unchanged. -/
+/-- `x#n` as `x#h` (and `x#n#else` as `x#h#else`) where `n` is paired with `h`;
+any other name unchanged. -/
 private def renameNamespace (namespaces : List (String × String)) (name : String) : String :=
   match lifted? name with
-  | some (x, n) => ((namespaces.lookup n).map (x ++ "#" ++ ·)).getD name
+  | some (x, n, suffix) => ((namespaces.lookup n).map (x ++ "#" ++ · ++ suffix)).getD name
   | none => name
 
 /-- `e` with `name` applied wherever a declaration is named: a string
@@ -249,17 +252,28 @@ private def liftedMembers (ns : String) : Program :=
 
 #guard (structDiff (liftedMembers "1") (liftedMembers digestA)).isNone
 
--- The spelling the Lean expander gives a child's source-backed placeholder
--- row is not Rust's, and stays a difference.
+-- A child's source-backed placeholder row `x#n#else` pairs with Rust's
+-- `x#h#else`; a swapped suffix or mismatched namespace is still a difference.
 private def answerResources (answer placeholder : String) : Program :=
   { resources := [
       { name := answer, ty := .string, source := "fetchValue", args := [] },
       { name := placeholder, ty := .string, source := "fallback", args := [] }] }
 
 #guard
+  let l := answerResources "answer#1" "answer#1#else"
+  let r := answerResources ("answer#" ++ digestA) ("answer#" ++ digestA ++ "#else")
+  (structDiff l r).isNone
+
+#guard
   let l := answerResources "answer#1" "answer#else#1"
   let r := answerResources ("answer#" ++ digestA) ("answer#" ++ digestA ++ "#else")
   ((structDiff l r).getD "").startsWith "resources[1]"
+
+#guard
+  let l := answerResources "answer#1" "answer#2#else"
+  let r := answerResources ("answer#" ++ digestA) ("answer#" ++ digestA ++ "#else")
+  ((structDiff l r).getD "").startsWith
+    ("namespace conflict at lean answer#2#else, rust answer#" ++ digestA)
 
 /-- A curried argument's hidden parameter, `@capture:n:aI:J` (a prop's or an
 inject's is `@capture:n:i`). -/

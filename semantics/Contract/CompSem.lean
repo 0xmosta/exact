@@ -566,6 +566,7 @@ does. A local or state read remains a read even when its value is constant. -/
 def cliteral : Nat → CProgram → Frame → Locals → Expr → Expr
   | 0, _, _, _, e => e
   | fuel + 1, p, f, ls, .typed e _ => cliteral fuel p f ls e
+  | fuel + 1, p, f, ls, .template parts => .template (parts.map (cliteral fuel p f ls))
   | fuel + 1, p, f@(.inst c _ binds), ls, e@(.var x) =>
     if (lookup x ls).isSome then e else
       match p.component? c with

@@ -990,3 +990,108 @@ fn mac_native_tab_with_badge_is_a_title_tab_and_non_button_disabled_role_is_not_
         );
     }
 }
+
+#[test]
+fn readout_choices_are_checked_as_if_each_arm_were_taken() {
+    let compile_readout = |name: &str, body: &str| {
+        let dir = crate::scratch::Scratch::new(format!(
+            "exact-readout-choice-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::write(
+            dir.join("app.json"),
+            format!(
+                r#"{{"app":{{"id":"test.readout.{name}","name":"Readout"}},"host":{{{IOS}}}}}"#
+            ),
+        )
+        .unwrap();
+        let src = format!(
+            "routes nav
+  home \"/\"
+component App
+  state on = true
+  state opt: option<string> = some(\"x\")
+  action go
+    on = !on
+  view
+    main navigationKey=`${{top(nav).id}}`
+      for e in stack(nav) key=e.id
+        column navigationKey=`${{e.id}}`
+          header
+            text \"Home\" role=\"heading\"
+            row role=\"status\"
+{body}
+          text \"Body\"
+"
+        );
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        contract::compile_path_all_warned(&dir.at("app.contract"), false)
+            .0
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.id, e.message))
+            .collect::<Vec<_>>()
+    };
+
+    // Button, picture, link, and second progress inside `if` / `match` arms refuse with `lower-header-item`.
+    for (name, body, needle) in [
+        (
+            "readout-if-button",
+            "              if on\n                button press=go\n                  text \"Go\"",
+            "a button",
+        ),
+        (
+            "readout-match-button",
+            "              match opt\n                case some(v)\n                  text v\n                case none\n                  button press=go\n                    text \"Retry\"",
+            "a button",
+        ),
+        (
+            "readout-if-picture",
+            "              if on\n                image \"photo.png\"",
+            "this `image`",
+        ),
+        (
+            "readout-if-link-text",
+            "              if on\n                text \"Open\" href=\"/next\"",
+            "a text that presses or follows a link",
+        ),
+        (
+            "readout-two-progress-with-if",
+            "              progress\n              if on\n                progress",
+            "a second `progress`",
+        ),
+        (
+            "readout-two-progress-in-arm",
+            "              if on\n                progress\n                progress",
+            "a second `progress`",
+        ),
+    ] {
+        let errors = compile_readout(name, body);
+        assert!(
+            errors
+                .iter()
+                .any(|(id, m)| id == "lower-header-item" && m.contains(needle)),
+            "{name}: expected lower-header-item ({needle}), got {errors:?}"
+        );
+    }
+
+    // One `progress` in each exclusive arm of `if`/`else` or `match` is allowed.
+    for (name, body) in [
+        (
+            "readout-exclusive-progress",
+            "              if on\n                progress\n              else\n                progress",
+        ),
+        (
+            "readout-match-progress",
+            "              match opt\n                case some(v)\n                  progress\n                  text v\n                case none\n                  progress",
+        ),
+        (
+            "readout-if-symbol",
+            "              if on\n                image \"symbol:star\"",
+        ),
+    ] {
+        let errors = compile_readout(name, body);
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+    }
+}

@@ -71,9 +71,26 @@ def CComponent.deviceResources (c : CComponent) : List ResourceDecl :=
   c.resources.filter fun r =>
     (r.source == "exactViewport" || r.source == "exactPage") && r.args.isEmpty && r.each.isNone
 
-/-- A child's requests: every resource but its device facts. -/
+/-- The base resource name of a synthetic placeholder row `x#else`. -/
+def placeholderBase? (name : String) : Option String :=
+  if name.endsWith "#else" then
+    .some (toString (name.dropSuffix "#else"))
+  else
+    .none
+
+/-- A child's requests: every resource but its device facts and synthetic
+placeholder rows (`x#else`). -/
 def CComponent.ownedResources (c : CComponent) : List ResourceDecl :=
-  c.resources.filter fun r => !c.deviceResources.any (·.name == r.name)
+  c.resources.filter fun r =>
+    !r.name.endsWith "#else" && !c.deviceResources.any (·.name == r.name)
+
+/-- Synthetic source-backed placeholder rows (`x#else`) emitted for a child's
+requests (`lean.rs` `resources_list`). -/
+def CComponent.placeholderResources (c : CComponent) : List ResourceDecl :=
+  c.resources.filter fun r =>
+    match placeholderBase? r.name with
+    | .some base => c.ownedResources.any (·.name == base)
+    | .none => false
 
 /-- One root resource for a child declaration, shared by all its instances. -/
 def hoisted (component name : String) : String := s!"{name}@{component}"
@@ -111,7 +128,16 @@ def CProgram.resources (p : CProgram) (owned : List ResourceDecl := []) : List R
   let (root, placeholders) := p.root.resources.partition fun r => !r.name.endsWith "#else"
   let children := p.components.flatMap fun c =>
     c.deviceResources.map fun r => { r with name := hoisted c.name r.name }
-  root ++ children ++ owned ++ placeholders
+  let childPlaceholders := p.components.flatMap fun c =>
+    c.resources.filterMap fun r =>
+      match placeholderBase? r.name with
+      | .some base =>
+        if c.deviceResources.any (·.name == base) then
+          .some { r with name := s!"{hoisted c.name base}#else" }
+        else .none
+      | .none => .none
+  let (owned, ownedPlaceholders) := owned.partition fun r => !r.name.endsWith "#else"
+  root ++ children ++ owned ++ placeholders ++ childPlaceholders ++ ownedPlaceholders
 
 /-- The resolved locale's slot, as `contract lean` writes it: a root state
 of the base locale (the first table's), after the router's. -/

@@ -723,13 +723,23 @@ component Editor
     text draft
 ";
     let unnamed = src.replace(" navigationBack=\"back\"", "");
+    let templated = src.replace("column role=kind", "column role=`tab${\"panel\"}`");
+    let prop_template = src
+        .replace("Panel(kind=\"tabpanel\"", "Panel(kind=\"panel\"")
+        .replace("column role=kind", "column role=`tab${kind}`");
     let later = unnamed.replacen(
         "    main navigationKey=`${top(nav).id}`\n      for t in nav.tabs key=t.name\n        Panel",
         "    column\n      main navigationKey=`${top(nav).id}`\n        for t in nav.tabs key=t.name\n          Panel",
         1,
     );
     assert_ne!(later, unnamed);
-    for (source, panel_arms) in [(src, 1), (&unnamed, 1), (&later, 0)] {
+    for (source, panel_arms) in [
+        (src, 1),
+        (&unnamed, 1),
+        (&templated, 1),
+        (&prop_template, 1),
+        (&later, 0),
+    ] {
         let file = crate::parse(source).unwrap();
         let plain = super::expand(&file).unwrap();
         let (typed, errors) = super::expand_typed(&file);

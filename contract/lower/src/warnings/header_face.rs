@@ -468,43 +468,60 @@ fn follows_href(attrs: &[Attr]) -> bool {
 }
 
 /// The first part of a readout that the bar does not draw, and why: it holds
-/// words, symbols, dots and boxes, and one `progress`; nothing that presses,
-/// no field, no picture.
+/// words, symbols, dots and boxes, and one `progress` per rendering; nothing
+/// that presses, no field, no picture. Each `if` and `match` arm is read as if
+/// taken.
 pub(super) fn readout_part(
     readout: HeaderNode<'_>,
     may_hide_or_keep: bool,
 ) -> Option<(Span, String)> {
     const INTERACTIVE: &str = "a text that presses or follows a link";
-    fn walk(
-        node: HeaderNode<'_>,
+    fn walk_region(
+        region: HeaderRegion<'_>,
         check_links: bool,
-        spinners: &mut usize,
-    ) -> Option<(Span, String)> {
-        let check_links = check_links && !hidden_visibility(node);
-        for k in node.children() {
-            let what = match (part(k), k.element()) {
-                (Part::Hidden | Part::Doubt, _) => continue,
-                (Part::Text, _) if check_links && interactive_text(k) => INTERACTIVE.to_string(),
-                (Part::Text, _) => continue,
-                (Part::Box, _) => match walk(k, check_links, spinners) {
-                    Some(found) => return Some(found),
-                    None => continue,
-                },
-                (Part::Other, Some(("image", _, _))) if symbol(k) => continue,
-                (Part::Other, Some(("progress", _, _))) => {
-                    *spinners += 1;
-                    if *spinners == 1 {
-                        continue;
+    ) -> Result<(Place, Option<Span>), (Span, String)> {
+        let mut place = Place::Free;
+        let mut first_spinner = None;
+        for k in region.roots() {
+            let next = if k.is_choice() {
+                let [first, second] = k.regions();
+                let (a, sa) = walk_region(first, check_links)?;
+                let (b, sb) = walk_region(second, check_links)?;
+                (Place::join([a, b]), sa.or(sb))
+            } else {
+                match (part(k), k.element()) {
+                    (Part::Hidden | Part::Doubt, _) => continue,
+                    (Part::Text, _) if check_links && interactive_text(k) => {
+                        return Err((k.span(), INTERACTIVE.to_string()));
                     }
-                    "a second `progress`".to_string()
+                    (Part::Text, _) => continue,
+                    (Part::Box, _) => {
+                        walk_region(k.regions()[0], check_links && !hidden_visibility(k))?
+                    }
+                    (Part::Other, Some(("image", _, _))) if symbol(k) => continue,
+                    (Part::Other, Some(("progress", _, _))) => (Place::Taken, Some(k.span())),
+                    (Part::Pressable, _) => return Err((k.span(), "a button".to_string())),
+                    (_, Some((tag, _, _))) => return Err((k.span(), format!("this `{tag}`"))),
+                    _ => return Err((k.span(), "this node".to_string())),
                 }
-                (Part::Pressable, _) => "a button".to_string(),
-                (_, Some((tag, _, _))) => format!("this `{tag}`"),
-                _ => "this node".to_string(),
             };
-            return Some((k.span(), what));
+            place = match (place, next.0) {
+                (Place::Free, x) => {
+                    first_spinner = next.1;
+                    x
+                }
+                (x, Place::Free) => x,
+                // Separate choices may be exclusive.
+                (Place::Maybe, Place::Maybe) => Place::Maybe,
+                _ => {
+                    return Err((
+                        next.1.or(first_spinner).unwrap_or_else(|| k.span()),
+                        "a second `progress`".to_string(),
+                    ));
+                }
+            };
         }
-        None
+        Ok((place, first_spinner))
     }
     if !may_hide_or_keep
         && readout
@@ -514,5 +531,9 @@ pub(super) fn readout_part(
     {
         return Some((readout.span(), INTERACTIVE.into()));
     }
-    walk(readout, !may_hide_or_keep, &mut 0)
+    walk_region(
+        readout.regions()[0],
+        !may_hide_or_keep && !hidden_visibility(readout),
+    )
+    .err()
 }

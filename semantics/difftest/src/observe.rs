@@ -514,7 +514,7 @@ impl Driver {
         let mut due = None;
         let mut journaled = r.journal_start() + r.journal().count();
         if let Some(arrival) = arrival(r, event) {
-            let ((result, receipts), ran) = r.trace_commits(before_input);
+            let (result, receipts, ran) = before_input(r);
             if ran.iter().any(|l| l.starts_with("ran ")) && !r.is_poisoned() {
                 let (block, after) = self.block("due", journaled, &result, receipts, ran, &before);
                 // The due work's commands are printed with it, not carried
@@ -819,15 +819,42 @@ fn input(
 
 /// Apply work due at the input's arrival. The handler can arm more change
 /// actions for the host's next turn, so its receipt ends this delivery.
-fn before_input(r: &mut Runner<Oracle>) -> (Result<(), exact_runner::RunnerError>, usize) {
+fn before_input(
+    r: &mut Runner<Oracle>,
+) -> (Result<(), exact_runner::RunnerError>, usize, Vec<String>) {
     let now = r.now_ms();
     let mut result = Ok(());
     let mut receipts = 0;
     let mut firings = 0;
+    let mut ran = Vec::new();
+    let mut untraced = false;
     loop {
-        let advanced = r.advance_timed(now);
+        let (advanced, step_ran) = r.trace_commits(|r| r.advance_timed(now));
+        let mut traced_firings = 0usize;
+        let mut iter = step_ran.into_iter().peekable();
+        while let Some(line) = iter.next() {
+            if line == OMITTED_COMMIT
+                && iter.peek().map(String::as_str) == Some("untraced configuration moved")
+            {
+                iter.next();
+                untraced = true;
+                continue;
+            }
+            if line.starts_with("ran ") {
+                traced_firings += 1;
+            }
+            ran.push(line);
+        }
         receipts += advanced.receipts.len();
-        firings += advanced.receipts.len() + usize::from(advanced.error.is_some());
+        // A refused queued `next` whose ask fails can also commit the end of
+        // the send (`a refused queued send`), producing both a receipt and an
+        // error for one firing; `trace_commits` records that firing once, as
+        // Lean's `advanceTrace` spends one step.
+        firings += if traced_firings > 0 {
+            traced_firings
+        } else {
+            advanced.receipts.len() + usize::from(advanced.error.is_some())
+        };
         let refused = advanced.error.is_some();
         if let Some(error) = advanced.error {
             let stop = r.is_poisoned()
@@ -852,7 +879,11 @@ fn before_input(r: &mut Runner<Oracle>) -> (Result<(), exact_runner::RunnerError
             break;
         }
     }
-    (result, receipts)
+    if untraced {
+        ran.push(OMITTED_COMMIT.into());
+        ran.push("untraced configuration moved".into());
+    }
+    (result, receipts, ran)
 }
 
 /// Each DOM event gets its own path. A keydown handler can remove the focus
@@ -1050,7 +1081,7 @@ pub(crate) fn apply(
     e: &Event,
 ) -> (Result<(), exact_runner::RunnerError>, usize) {
     if let Some(arrival) = arrival(r, e) {
-        let (due, receipts) = before_input(r);
+        let (due, receipts, _) = before_input(r);
         let (result, more) = input(r, arrival, due);
         return (result, receipts + more);
     }

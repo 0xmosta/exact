@@ -813,11 +813,10 @@ fn windows_submenu_rows_draw_a_trailing_chevron() {
     assert_eq!(
         inks,
         [
-            Role::OnSurfaceVariant,
-            Role::Disabled,
-            Role::OnSurfaceVariant
+            Role::OnSurfaceVariant.color(false),
+            crate::paint::look::role("GrayText", false),
+            Role::OnSurfaceVariant.color(false),
         ]
-        .map(|r| r.color(false))
     );
     assert!(label_end(layout, 4) <= drawn[2].0 - 24. + 0.01);
     assert!(layout.items.iter().any(|item| match item {

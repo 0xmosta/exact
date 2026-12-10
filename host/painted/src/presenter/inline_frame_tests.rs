@@ -596,6 +596,25 @@ fn inline_frame_gives_a_cross_run_ligature_to_its_first_character() {
         next[1]
     );
     close(rotated, expected, 0.01);
+
+    // Rotating 90° leaves the zero-width ligature tail with zero height, so
+    // `run` keeps only Next's line width across scroll offsets (#3145).
+    let mut r90 = boot(&multiline.replace(
+        "scale=sc transform-origin=\"0 0\"",
+        "rotate=\"90deg\" transform-origin=\"0 0\"",
+    ));
+    let port90 = view(&r90, "port");
+    let before = measure(&mut r90, 1).unwrap();
+    close([before[2], before[3], 0., 0.], [pr[3], pr[2], 0., 0.], 0.01);
+    for dy in [17.0, 43.0, 80.0, -60.0] {
+        r90.scroll_by(port90, dy);
+        let after = measure(&mut r90, 1).unwrap();
+        close(
+            [after[2], after[3], 0., 0.],
+            [before[2], before[3], 0., 0.],
+            0.001,
+        );
+    }
 }
 
 #[test]

@@ -743,21 +743,18 @@ fn menu(
             0.
         }
     };
-    let has_symbols = rows().any(|r| lead(r).is_some());
-    // LLP 1115.001 D10 (#1956): reserve the leading slot across sibling rows
-    // whenever any item has a leading symbol or is checkable without a symbol.
-    let has_lead = has_symbols || (!desktop && rows().any(|r| r.checkable && r.symbol.is_none()));
+    // LLP 1115.001 D10 (#1956) and LLP 1115.004 D10.4: reserve the leading slot
+    // across sibling rows whenever any item has a leading symbol or is
+    // checkable without a symbol, so toggling selection or opening a select
+    // with an unmatched bound value never shifts label alignment.
+    let has_lead = rows().any(|r| lead(r).is_some() || (r.checkable && r.symbol.is_none()));
     let indent = |_row: &Row| {
-        if desktop {
-            if has_symbols {
-                28.
-            } else {
-                0.
-            }
-        } else if has_lead {
-            MENU_SYMBOL + MENU_INSET
-        } else {
+        if !has_lead {
             0.0
+        } else if desktop {
+            28.
+        } else {
+            MENU_SYMBOL + MENU_INSET
         }
     };
     // WinUI's MenuFlyout has no section title: one in its caption type.

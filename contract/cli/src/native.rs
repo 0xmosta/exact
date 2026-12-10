@@ -820,6 +820,25 @@ fn words(manifest: &Manifest, kind: &Words) -> Result<Vec<String>, String> {
         .collect()
 }
 
+/// Check `data-*` words across parsed files before scoping or lowering runs,
+/// so loader-phase refusals do not hide `bake-undeclared-data` (#3272).
+pub(crate) fn check_undeclared_data<'a>(
+    files: impl IntoIterator<Item = &'a File>,
+    app_root: &Path,
+    sources: &crate::sources::Sources,
+    undeclared: &mut Vec<CompileError>,
+) {
+    let used: Vec<(String, Span)> = files
+        .into_iter()
+        .flat_map(contract_lower::data_words)
+        .collect();
+    for error in check_words(used, app_root, &Words::DATA) {
+        if error.id == Words::DATA.refusal {
+            undeclared.push(sources.resolve(error));
+        }
+    }
+}
+
 /// Every module tag, `data-` word and `hatch` word in `file` against what the
 /// app at `app_root` declares; the package views the file places, for the
 /// plan's `views` table. Lowering uses the authored data names directly, so

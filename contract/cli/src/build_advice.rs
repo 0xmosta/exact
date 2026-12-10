@@ -220,7 +220,8 @@ pub fn compile_path_advised(
     let mut refused = sources::Refused::default();
     let loaded = read_source(path).map_err(|e| vec![e]).and_then(|src| {
         let root = app_root(path)?;
-        let (file, sources) = sources::load_partial(path, &src, &root, &mut refused)?;
+        let (file, sources) =
+            sources::load_partial_with(path, &src, &root, Some(&root), &mut refused, None, None)?;
         Ok((root, file, sources))
     });
     let (root, file, sources) = match loaded {

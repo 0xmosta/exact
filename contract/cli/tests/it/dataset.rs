@@ -960,3 +960,40 @@ fn a_data_attribute_name_cannot_shadow_subtraction_in_a_template() {
         Some("2")
     );
 }
+
+#[test]
+fn loader_refusals_still_report_undeclared_data_words() {
+    // Unknown `param.*` in `params::rewrite`.
+    let unknown_param = App::new(
+        "loader-data-param",
+        "",
+        "column data-state=\"on\" padding=\"param.unknown\"",
+    );
+    let errors = unknown_param.compile().unwrap_err();
+    let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+    assert!(ids.contains(&"bake-undeclared-data"), "{ids:?}");
+    assert!(ids.contains(&"forma-param-unknown"), "{ids:?}");
+
+    // Missing `use` file in `load_entries`.
+    let missing_use = App::new("loader-data-use", "", "column data-state=\"on\"");
+    std::fs::write(
+        missing_use.0.join("app.contract"),
+        "use Missing from \"./missing.contract\"\ncomponent App\n  view\n    column data-state=\"on\"\n      Missing()\n",
+    )
+    .unwrap();
+    let errors = missing_use.compile().unwrap_err();
+    let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+    assert!(ids.contains(&"bake-undeclared-data"), "{ids:?}");
+    assert!(
+        ids.iter().any(|id| id.starts_with("contract-use-")),
+        "{ids:?}"
+    );
+
+    // Bad design file (e.g., retired `.tamber` filename causes a loader refusal).
+    let bad_design = App::new("loader-data-design", "", "column data-state=\"on\"");
+    std::fs::write(bad_design.0.join("app.tamber"), "forma t\n").unwrap();
+    let errors = bad_design.compile().unwrap_err();
+    let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+    assert!(ids.contains(&"bake-undeclared-data"), "{ids:?}");
+    assert!(ids.contains(&"forma-name"), "{ids:?}");
+}

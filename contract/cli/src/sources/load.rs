@@ -7,6 +7,41 @@ use contract_syntax::Span;
 use std::path::Path;
 
 impl Loader<'_> {
+    /// Entry point for [`super::load_partial_with`]: run the loader and, on a
+    /// post-parse loader refusal, still check `data-*` words against `manifest_dir`.
+    pub(super) fn run_partial(
+        path: &Path,
+        src: &str,
+        app_root: &Path,
+        manifest_dir: Option<&Path>,
+        refused: &mut super::Refused,
+        visit: Option<super::ViewVisitor<'_>>,
+        frame: Option<&Path>,
+    ) -> Result<(contract_syntax::File, super::Sources), Vec<CompileError>> {
+        #[cfg(test)]
+        super::LOADS.with(|loads| loads.set(loads.get() + 1));
+        let root_key = path.canonicalize().unwrap_or_else(|_| {
+            path.file_name()
+                .map(|name| app_root.join(name))
+                .unwrap_or_else(|| app_root.to_path_buf())
+        });
+        let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
+        loader.view_ranges = visit.is_some();
+        let loaded = loader.load_all(path, src, root_key, visit, frame);
+        if loaded.is_err() {
+            if let Some(dir) = manifest_dir.filter(|_| !loader.refused.whole) {
+                crate::native::check_undeclared_data(
+                    loader.units.iter().map(|u| &u.file),
+                    dir,
+                    &loader.sources,
+                    &mut loader.refused.data_words,
+                );
+            }
+        }
+        *refused = std::mem::take(&mut loader.refused);
+        loaded.map(|file| (file, loader.sources))
+    }
+
     /// Load the app first so a frame importing its root gets the same declarations
     /// and source identities as the app. Each entry has its own import stack.
     pub(super) fn load_entries(

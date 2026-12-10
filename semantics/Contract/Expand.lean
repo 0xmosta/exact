@@ -1090,7 +1090,7 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
       let props := props.map fun (a, e) => (a, mapAttrValue (substExpr s) a e)
       let tabs := (← get).tabs
       let panel := tabs && !kids.isEmpty &&
-        ((lookupField "role" props).map tabLiteral matches .some (.str "tabpanel")) &&
+        (lookupField "role" props).bind tabString == .some "tabpanel" &&
         props.all (fun (name, e) => name != "virtualized" || (tabLiteral e matches .bool false))
       modify fun ctx => { ctx with tabs := tabScope tabs first props }
       let kids ← if panel then do
@@ -1242,6 +1242,10 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
         modify fun ctx => { ctx with extraResources := ctx.extraResources ++
           [{ r with name := nameOf r.name, args := r.args.map (substExpr cs),
                     gate := r.gate.map (substExpr cs), owner := owner', late := owner == .instance }] }
+      for r in c.placeholderResources do
+        let base := (placeholderBase? r.name).getD r.name
+        modify fun ctx => { ctx with extraResources := ctx.extraResources ++
+          [{ r with name := s!"{nameOf base}#else", owner := .none, late := false }] }
       -- Each instance sends its mutations on its own (D6); a `then` runs
       -- its lifted action with the captured props a handler would pass.
       for md in c.mutations do

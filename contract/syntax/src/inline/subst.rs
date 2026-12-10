@@ -526,3 +526,36 @@ pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
         }
     }
 }
+
+/// A literal through the type ascriptions typed expansion puts on a prop's
+/// argument (`expand_typed`), so both expansions make the same arm.
+pub(super) fn literal(mut e: &Expr) -> &Expr {
+    while let Expr::Typed(inner, _, _) = e {
+        e = inner;
+    }
+    e
+}
+
+fn constant_string(e: &Expr, out: &mut String) -> bool {
+    match literal(e) {
+        Expr::Str(s, _) => {
+            out.push_str(s);
+            true
+        }
+        Expr::Template(parts, _) => parts.iter().all(|part| match part {
+            TemplatePart::Text(s) => {
+                out.push_str(s);
+                true
+            }
+            TemplatePart::Expr(inner) => constant_string(inner, out),
+        }),
+        _ => false,
+    }
+}
+
+/// Whether `e` is a constant string (literal or constant template, matching
+/// lowering's template folding) equal to `"tabpanel"`.
+pub(super) fn is_tabpanel(e: &Expr) -> bool {
+    let mut text = String::new();
+    constant_string(e, &mut text) && text == "tabpanel"
+}

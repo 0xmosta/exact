@@ -480,20 +480,121 @@ impl Lowerer<'_> {
 
     /// A grouped settings list's reorder rows: a row is an element in a
     /// section's card, keyed by the nearest `for` inside that card, and it
-    /// reorders when it holds a grip naming this list. A `reorderFor` that
-    /// is not constant may name it.
+    /// reorders when it renders an active grip naming this list — either in
+    /// place (not moved away by a constant `portal`) or delivered into a box
+    /// inside the row by a `portal`. Grips under literal `inert=true` or
+    /// `disabled=true` are inactive and ignored.
     fn check_grouped_reorder_keys(
         &self,
         attrs: &[Attr],
         children: &[Node],
         scope: &Scope,
     ) -> Result<(), LowerError> {
+        fn literal_true(attrs: &[Attr], name: &str) -> bool {
+            attrs
+                .iter()
+                .rev()
+                .find(|a| a.name == name)
+                .is_some_and(|a| matches!(a.value, Expr::Bool(true, _)))
+        }
+        fn inactive(attrs: &[Attr]) -> bool {
+            literal_true(attrs, "inert") || literal_true(attrs, "disabled")
+        }
+        #[derive(Clone)]
+        enum PortalTo {
+            None,
+            Const(String),
+            Computed,
+        }
+        let portal_of = |attrs: &[Attr]| match attrs.iter().rev().find(|a| a.name == "portal") {
+            None => PortalTo::None,
+            Some(a) => match crate::routes::constant_text(&a.value) {
+                Some(s) if s.is_empty() => PortalTo::None,
+                Some(s) => PortalTo::Const(s),
+                None => PortalTo::Computed,
+            },
+        };
+        let id_of = |attrs: &[Attr]| -> Option<Option<String>> {
+            let a = attrs.iter().rev().find(|a| a.name == "id")?;
+            match crate::routes::constant_text(&a.value) {
+                Some(s) if s.is_empty() => None,
+                Some(s) => Some(Some(s)),
+                None => Some(None),
+            }
+        };
+        let may_match = |to: &PortalTo, dest: &Option<String>| match (to, dest) {
+            (PortalTo::None, _) => false,
+            (PortalTo::Const(t), Some(d)) => t == d,
+            (PortalTo::Const(_), None) | (PortalTo::Computed, _) => true,
+        };
+        let blocks_portal_children = |tag: &str, attrs: &[Attr]| -> bool {
+            let plain = crate::tags::tag(tag).is_some_and(|t| {
+                let fixed = |p| {
+                    t.fixed_props
+                        .iter()
+                        .find(|(id, _)| *id == p)
+                        .map(|(_, v)| *v)
+                };
+                t.node_type == exact_kernel::NodeType::View
+                    && exact_kernel::props::plain_box(fixed(exact_kernel::PropId::SemanticTag))
+                    && fixed(exact_kernel::PropId::AccessibilityRole).is_none()
+            });
+            !plain
+                || tag == "list"
+                || tag == "svg"
+                || attrs
+                    .iter()
+                    .rev()
+                    .find(|a| a.name == "role")
+                    .and_then(|a| crate::routes::constant_text(&a.value))
+                    .as_deref()
+                    == Some("tablist")
+        };
+        let can_receive = |tag: &str, attrs: &[Attr], blocked_parent: bool| -> bool {
+            if blocked_parent || crate::tags::portal::popover(attrs) == Some(true) {
+                return false;
+            }
+            let plain = crate::tags::tag(tag).is_some_and(|t| {
+                let fixed = |p| {
+                    t.fixed_props
+                        .iter()
+                        .find(|(id, _)| *id == p)
+                        .map(|(_, v)| *v)
+                };
+                t.node_type == exact_kernel::NodeType::View
+                    && exact_kernel::props::plain_box(fixed(exact_kernel::PropId::SemanticTag))
+                    && fixed(exact_kernel::PropId::AccessibilityRole).is_none()
+            });
+            plain
+                && !["role", "navigationKey"].into_iter().any(|k| {
+                    attrs
+                        .iter()
+                        .rev()
+                        .find(|a| a.name == k)
+                        .and_then(|a| crate::routes::constant_text(&a.value))
+                        .is_some_and(|s| !s.is_empty())
+                })
+        };
+        if inactive(attrs) {
+            return Ok(());
+        }
         let name = |a: &Attr| crate::routes::constant_text(&a.value);
         let Some(id) = literal(attrs, "id")
             .map(name)
             .filter(|id| id.as_deref() != Some(""))
         else {
             return Ok(());
+        };
+        let matches_grip = |attrs: &[Attr]| {
+            attrs
+                .iter()
+                .rev()
+                .find(|a| a.name == "reorderFor")
+                .is_some_and(|grip| match (name(grip), &id) {
+                    (Some(grip), Some(id)) => grip == *id,
+                    (Some(grip), None) => !grip.is_empty(),
+                    (None, _) => true,
+                })
         };
         #[derive(Clone)]
         enum Place<'a> {
@@ -506,7 +607,10 @@ impl Lowerer<'_> {
             children,
             (Arc::new(scope.clone()), Place::List),
             |node, (scope, place)| {
-                if let Node::Element { tag, .. } = node {
+                if let Node::Element { tag, attrs, .. } = node {
+                    if inactive(attrs) {
+                        return [None, None];
+                    }
                     // `grouped::sections` wraps the rows in the section's column.
                     let next = match (place, tag.as_str()) {
                         (Place::List, "section") => Place::Section,
@@ -529,20 +633,127 @@ impl Lowerer<'_> {
                 })
             },
         );
+        // Walk a subtree (either a row or a portal mover) for active grips and
+        // receiving destinations that stay inside it. `root` is checked without
+        // applying `portal` exclusion to itself; descendants moved away by a
+        // constant `portal` or blocked by literal `inert=true`/`disabled=true`
+        // stop the descent.
+        let scan_subtree = |root: &Node, dests: &mut Vec<Option<String>>| -> bool {
+            let mut found = false;
+            let walk = Node::walk_with(
+                std::slice::from_ref(root),
+                (true, false),
+                |node, &(is_root, blocked_parent)| {
+                    let Node::Element { tag, attrs, .. } = node else {
+                        return [Some((false, blocked_parent)), Some((false, blocked_parent))];
+                    };
+                    if inactive(attrs) {
+                        return [None, None];
+                    }
+                    if !is_root && matches!(portal_of(attrs), PortalTo::Const(_)) {
+                        return [None, None];
+                    }
+                    let next_blocked = (blocked_parent || blocks_portal_children(tag, attrs))
+                        && tag != "foreignObject";
+                    [Some((false, next_blocked)), None]
+                },
+            );
+            for (node, (is_root, blocked_parent)) in walk {
+                let Node::Element { tag, attrs, .. } = node else {
+                    continue;
+                };
+                if inactive(attrs) || (!is_root && matches!(portal_of(attrs), PortalTo::Const(_))) {
+                    continue;
+                }
+                if matches_grip(attrs) {
+                    found = true;
+                }
+                if can_receive(tag, attrs, blocked_parent) {
+                    if let Some(dest_id) = id_of(attrs) {
+                        dests.push(dest_id);
+                    }
+                }
+            }
+            found
+        };
+        let mut rows: Vec<(&Expr, Arc<Scope>)> = Vec::new();
+        let mut has_grip: Vec<bool> = Vec::new();
+        let mut row_dests: Vec<(Option<String>, usize)> = Vec::new();
         for (row, (_, place)) in nodes {
-            let (Node::Element { .. }, Place::Card(Some((key, scope)))) = (row, place) else {
+            let (Node::Element { attrs, .. }, Place::Card(Some((key, scope)))) = (row, place)
+            else {
                 continue;
             };
-            if Node::walk(std::slice::from_ref(row)).any(|node| {
+            if inactive(attrs) {
+                continue;
+            }
+            let row_idx = rows.len();
+            rows.push((key, scope));
+            let mut dests = Vec::new();
+            let direct = scan_subtree(row, &mut dests);
+            has_grip.push(direct);
+            for d in dests {
+                row_dests.push((d, row_idx));
+            }
+        }
+        // Propagate grips moved by `portal` anywhere in the expanded view into
+        // receiving boxes inside the list's rows (including chained portals).
+        if !row_dests.is_empty() {
+            struct Mover {
+                to: PortalTo,
+                has_grip: bool,
+            }
+            let mut movers: Vec<Mover> = Vec::new();
+            let mut mid_dests: Vec<(Option<String>, usize)> = Vec::new();
+            for node in Node::walk(&self.checked.expanded.root.view) {
                 let Node::Element { attrs, .. } = node else {
-                    return false;
+                    continue;
                 };
-                literal(attrs, "reorderFor").is_some_and(|grip| match (name(grip), &id) {
-                    (Some(grip), Some(id)) => grip == *id,
-                    (Some(grip), None) => !grip.is_empty(),
-                    (None, _) => true,
-                })
-            }) {
+                let to = portal_of(attrs);
+                if matches!(to, PortalTo::None) || inactive(attrs) {
+                    continue;
+                }
+                let idx = movers.len();
+                let mut dests = Vec::new();
+                let grips = scan_subtree(node, &mut dests);
+                movers.push(Mover {
+                    to,
+                    has_grip: grips,
+                });
+                for d in dests {
+                    mid_dests.push((d, idx));
+                }
+            }
+            let mut visited = vec![false; movers.len()];
+            let mut queue: Vec<usize> = movers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| m.has_grip.then_some(i))
+                .collect();
+            for &i in &queue {
+                visited[i] = true;
+            }
+            let mut head = 0;
+            while head < queue.len() {
+                debug_assert!(head < movers.len());
+                let m = queue[head];
+                head += 1;
+                let to = &movers[m].to;
+                for (dest, row_idx) in &row_dests {
+                    if may_match(to, dest) {
+                        has_grip[*row_idx] = true;
+                    }
+                }
+                for (dest, outer) in &mid_dests {
+                    if !visited[*outer] && may_match(to, dest) {
+                        visited[*outer] = true;
+                        queue.push(*outer);
+                    }
+                }
+            }
+        }
+        for ((key, scope), active) in rows.into_iter().zip(has_grip) {
+            if active {
                 self.check_reorder_key(key, &scope)?;
             }
         }

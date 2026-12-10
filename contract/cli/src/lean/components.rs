@@ -9,7 +9,7 @@
 //! (its first entries); a child's carry the types the checker gave the
 //! child standalone (`Types::components`, file order).
 
-use super::{list, load, read, string, strings_beside, ty, Emitter};
+use super::{declared_views_beside, list, load, read, string, strings_beside, ty, Emitter};
 use crate::CompileError;
 use contract_syntax::{Component, File, Node, TypeExpr};
 use contract_types::{Checked, ComponentTypes};
@@ -21,20 +21,26 @@ pub fn lean_components(src: &str, name: &str) -> Result<String, CompileError> {
     crate::compile(src)?;
     let mut file = contract_syntax::parse(src)?;
     crate::params(&mut file)?;
-    emit_file(&file, name, None)
+    emit_file(&file, name, None, Default::default())
 }
 
 /// [`lean_components`] for a file, resolving its `use`s.
 pub fn lean_components_path(path: &Path, name: &str) -> Result<String, CompileError> {
     let src = read(path)?;
     crate::compile_path_source(path, &src)?;
-    emit_file(&load(path, &src)?, name, strings_beside(path)?)
+    emit_file(
+        &load(path, &src)?,
+        name,
+        strings_beside(path)?,
+        declared_views_beside(path)?,
+    )
 }
 
 fn emit_file(
     file: &File,
     name: &str,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
+    declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 ) -> Result<String, CompileError> {
     // `Contract.Components` has no `slot` lines yet (LLP 1006 §2); the
     // expanded program `contract lean` emits holds none.
@@ -52,6 +58,7 @@ fn emit_file(
         root: checked.expanded.root.clone(),
         format_used: Default::default(),
         records: Default::default(),
+        declared_views,
     };
     e.components(name)
 }
@@ -381,9 +388,16 @@ component Child
         )
         .expect("parse");
         let strings = strings(&[("greeting", "Hello, {$name}!")]);
-        let flat =
-            super::super::emit_file(&file, "flat", Some(strings.clone()), true).expect("flat");
-        let components = emit_file(&file, "components", Some(strings)).expect("components");
+        let flat = super::super::emit_file(
+            &file,
+            "flat",
+            Some(strings.clone()),
+            Default::default(),
+            true,
+        )
+        .expect("flat");
+        let components =
+            emit_file(&file, "components", Some(strings), Default::default()).expect("components");
         for (emitted, placeholders) in [
             (&flat, [r#"(.var "n")"#, r#"(.num 0x4039000000000000)"#]),
             (&components, [r#"(.var "n")"#, r#"(.var "ms")"#]),
@@ -415,8 +429,13 @@ component Child
 ",
         )
         .expect("parse");
-        let emitted =
-            emit_file(&file, "localized", Some(strings(&[("title", "Ready")]))).expect("emit");
+        let emitted = emit_file(
+            &file,
+            "localized",
+            Some(strings(&[("title", "Ready")])),
+            Default::default(),
+        )
+        .expect("emit");
         for slot in ["#locale", "#format"] {
             assert!(
                 emitted.contains(&format!(r#"(.var "{slot}")"#)),

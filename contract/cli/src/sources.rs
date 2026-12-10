@@ -179,7 +179,7 @@ pub(crate) fn load_partial(
     app_root: &Path,
     refused: &mut Refused,
 ) -> Result<(File, Sources), Vec<CompileError>> {
-    load_partial_with(path, src, app_root, refused, None, None)
+    load_partial_with(path, src, app_root, None, refused, None, None)
 }
 
 pub(crate) type ViewVisitor<'a> = &'a mut dyn FnMut(&Sources, &File);
@@ -189,22 +189,12 @@ pub(crate) fn load_partial_with(
     path: &Path,
     src: &str,
     app_root: &Path,
+    manifest_dir: Option<&Path>,
     refused: &mut Refused,
     visit: Option<ViewVisitor<'_>>,
     frame: Option<&Path>,
 ) -> Result<(File, Sources), Vec<CompileError>> {
-    #[cfg(test)]
-    LOADS.with(|loads| loads.set(loads.get() + 1));
-    let root_key = path.canonicalize().unwrap_or_else(|_| {
-        path.file_name()
-            .map(|name| app_root.join(name))
-            .unwrap_or_else(|| app_root.to_path_buf())
-    });
-    let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
-    loader.view_ranges = visit.is_some();
-    let loaded = loader.load_all(path, src, root_key, visit, frame);
-    *refused = std::mem::take(&mut loader.refused);
-    loaded.map(|file| (file, loader.sources))
+    Loader::run_partial(path, src, app_root, manifest_dir, refused, visit, frame)
 }
 
 /// Every source [`load_partial`] would read, read on past a `use` or

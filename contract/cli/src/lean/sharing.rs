@@ -66,6 +66,7 @@ pub fn sharing_context(src: &str, path: Option<&Path>) -> Result<SharingContext,
         checked: &checked,
         format_used: Default::default(),
         records: Default::default(),
+        declared_views: Default::default(),
     };
     let expressions = checked
         .expanded

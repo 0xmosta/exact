@@ -850,3 +850,63 @@ component App
         );
     }
 }
+
+#[test]
+fn lean_omits_declared_package_view_navigation_key_prop() {
+    let app = App::new(
+        "lean-nav-key",
+        r#"component App
+  state selected = "a"
+  action pick(name: string)
+    selected = name
+  view
+    main navigationKey=selected navigationBack="back"
+      row role="tablist"
+        button "A" role="tab" aria-controls="panel-a" aria-selected=(selected == "a") press=pick("a") testId="tab-a"
+        button "B" role="tab" aria-controls="panel-b" aria-selected=(selected == "b") press=pick("b") testId="tab-b"
+      column role="tabpanel" id="panel-a"
+        column navigationKey="a"
+          text "first" testId="first"
+      column role="tabpanel" id="panel-b"
+        pin-board testId="board" latitude=37.8 navigationKey="a"
+"#,
+    );
+    let mut declaration: serde_json::Value = serde_json::from_str(INTERFACE).unwrap();
+    declaration["views"]["pin-board"]["props"]["navigationKey"] = json!("option<string>");
+    std::fs::write(
+        app.0.join("node_modules/@fixture/pinboard/exact.json"),
+        declaration.to_string(),
+    )
+    .unwrap();
+
+    // The runner sends `navigationKey` to the module alone, so `panel-b` waits at boot.
+    let r = boot(&app);
+    assert!(
+        r.kernel().find_by_test_id("board").is_empty(),
+        "panel-b should not open at boot"
+    );
+
+    let entry = app.0.join("app.contract");
+    for (label, emitted) in [
+        ("flat", contract::lean::lean_path(&entry, "nav").unwrap()),
+        (
+            "components",
+            contract::lean::lean_components_path(&entry, "nav").unwrap(),
+        ),
+    ] {
+        let board = emitted
+            .find(r#"(.element "pin-board""#)
+            .unwrap_or_else(|| panic!("{label}: missing pin-board element:\n{emitted}"));
+        let tail = &emitted[board..];
+        let end = tail.find("[] [])").unwrap_or(tail.len());
+        let element = &tail[..end];
+        assert!(
+            !element.contains(r#"("navigationKey""#),
+            "{label}: declared package prop `navigationKey` must not reach Contract.Tabs:\n{element}"
+        );
+        assert!(
+            element.contains(r#"("testId", (.str "board"))"#),
+            "{label}: box attributes remain on pin-board:\n{element}"
+        );
+    }
+}

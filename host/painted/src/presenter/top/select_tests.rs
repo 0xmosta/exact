@@ -1296,3 +1296,55 @@ fn overlay_addressed_tap_at_explicit_point_hits_open_select_row() {
     assert!(list_owner(&p, "windows").is_none());
     assert_eq!(slot(&p, "value"), "b");
 }
+
+#[test]
+fn windows_select_keeps_label_inset_when_bound_value_matches_no_option() {
+    let source = r##"component App
+  state value = "z"
+  action choose(v: string)
+    value = v
+  view
+    column width="100%" height="100%" align-items="flex-start"
+      select value=value change=choose testId="pick" width=180 height=32
+        option "Alpha" value="a"
+        option "Beta" value="b"
+"##;
+    let mut p = boot_presenter(&crate::test_plan(source), "windows", (320., 400.));
+    let select = named(&p, "pick");
+    let label_xs = |p: &Presenter<()>| -> Vec<f32> {
+        p.top
+            .open
+            .as_ref()
+            .unwrap()
+            .layout
+            .texts()
+            .into_iter()
+            .map(|(_, (x, ..))| x)
+            .collect()
+    };
+
+    p.tap(select).unwrap();
+    let before = label_xs(&p);
+    assert_eq!(before.len(), 2);
+    for &x in &before {
+        assert!(
+            (x - 44.0).abs() < 1.0,
+            "expected 44 DIP inset, got {before:?}"
+        );
+    }
+
+    let first = p.host.kernel().select_choices(select)[0].view;
+    p.tap(first).unwrap();
+    assert!(p.surface().is_none());
+    assert_eq!(slot(&p, "value"), "a");
+
+    p.tap(select).unwrap();
+    let after = label_xs(&p);
+    assert_eq!(after.len(), 2);
+    for (a, b) in before.iter().zip(&after) {
+        assert!(
+            (a - b).abs() < 0.01,
+            "select label inset shifted from {before:?} to {after:?}"
+        );
+    }
+}

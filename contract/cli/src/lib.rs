@@ -880,7 +880,15 @@ fn compile_path_warned(
     // A file's syntax refusals do not stop the passes after it: they check
     // what parsed, and the refusals lead what they report (`Refused::join`).
     let mut refused = sources::Refused::default();
-    let loaded = sources::load_partial_with(path, src, &app_root, &mut refused, None, frame);
+    let loaded = sources::load_partial_with(
+        path,
+        src,
+        &app_root,
+        Some(&manifest.dir),
+        &mut refused,
+        None,
+        frame,
+    );
     let mut own = Vec::new();
     let mut web_capture = None;
     let capture = match capture {
@@ -990,23 +998,30 @@ fn compile_loaded(
     if let Some((selection, _)) = warned {
         debug_assert_eq!(Some(selection.targets()), manifest.targets.get().copied());
     }
-    let views = native::check(&file, app_root, profile, &sources, &mut refused.data_words)?;
+    let manifest_dir = &manifest.dir;
+    let views = native::check(
+        &file,
+        manifest_dir,
+        profile,
+        &sources,
+        &mut refused.data_words,
+    )?;
     let _declared = contract_lower::DeclaredViews::set(
         (views.iter())
             .map(|v| (v.tag.clone(), v.declared.clone()))
             .collect(),
     );
     let components = sources.frame_components.as_deref();
-    picker::check(&file, Some(app_root))
-        .and(orientationlock::check(&file, Some(app_root)))
-        .and(snapshot::placed::check(&file, app_root, components))
+    picker::check(&file, Some(manifest_dir))
+        .and(orientationlock::check(&file, Some(manifest_dir)))
+        .and(snapshot::placed::check(&file, manifest_dir, components))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         })?;
     // Surface findings join the compile's own refusals; neither hides the other.
-    let surface: Vec<CompileError> = match surfaces.then(|| surface::arguments(app_root)) {
+    let surface: Vec<CompileError> = match surfaces.then(|| surface::arguments(manifest_dir)) {
         Some(declared) => match declared.map_err(|e| vec![e])? {
             Some(declared) => contract_analyze::check_surface_arguments(&file, &declared)
                 .err()
@@ -1023,13 +1038,13 @@ fn compile_loaded(
         CompileError::distinct(all, MAX_DIAGNOSTICS)
     };
     retained::keep_paths(sources.paths());
-    let strings = strings::load(app_root, path).map_err(joined)?;
+    let strings = strings::load(manifest_dir, path).map_err(joined)?;
     let mut own = match warned {
-        Some(_) => grants::check(&file, app_root, strings.as_deref()),
+        Some(_) => grants::check(&file, manifest_dir, strings.as_deref()),
         None => Vec::new(),
     };
     if warned.is_some() {
-        own.extend(shortcut_warnings(&file, app_root));
+        own.extend(shortcut_warnings(&file, manifest_dir));
         let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
         own.extend(fallbacks.map(CompileError::warning));
         let undeclared = contract_lower::var_tokens::undeclared_warning(&sources.var_undeclared);
@@ -1040,7 +1055,7 @@ fn compile_loaded(
         contract_lower::Roots {
             assets: Some(app_root),
             assets_real: sources.real_dir.as_deref(),
-            manifest: Some(&manifest.dir),
+            manifest: Some(manifest_dir),
         },
         strings,
         mapped,
@@ -1080,7 +1095,7 @@ fn compile_loaded(
             &v.agent,
         );
     }
-    native::implementation_imports(path, app_root, &mut plan)?;
+    native::implementation_imports(path, manifest_dir, &mut plan)?;
     reach::from_manifest(path, manifest, profile, &file, &mut plan)?;
     declaration::origin::check_plan(Some(path), &plan)?;
     Ok((plan, sites.map(|sites| SourceMap::new(sites, sources))))
