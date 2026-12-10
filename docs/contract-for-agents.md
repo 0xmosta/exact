@@ -6214,7 +6214,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   while its tab is selected, so UIKit's Liquid Glass selection cross-fades between an
   outline and a filled form instead of tinting one picture (UIKit's `UITab.selectedImage`
   is iOS and tvOS 26.1 and later, so on iOS 18–26.0 a bar built from `UITab`s — an
-  iPad's, or an iPhone's with a search tab — draws only the unselected raster); the unselected
+  iPad's, or an iPhone's with a search tab — draws only the unselected raster). A tab
+  with no text whose one image is a symbol or a local raster (bundled or `app:/`),
+  named by `aria-label`, draws its glyph with no title, and VoiceOver speaks the label;
+  where the glyph fails to load, or the tabs show as a sidebar, the label is drawn
+  instead. A local raster icon takes the bar's tint unless the image sets
+  `-exact-symbol-rendering="multicolor"`, which keeps its own colours. The unselected
   colour, the label's font and the badge's colour and size are UIKit's, and nothing
   authored reaches them. `tap tab-…` works on every host. An app's `bun exact.mjs agent ios` and `test ios` drive what a
   person sees (`--chrome platform`; `--chrome agent` paints the authored tablist and
@@ -6964,13 +6969,14 @@ and the perpendicular axis open. That crossing can begin an authored `pan` and d
 plain `press`. The lift sample can also cross slop and disarm the press.
 Any button goes down, numbered as the DOM's: `button` 0 primary, 1 middle, 2
 secondary, 3 back, 4 forward (-1 on a move), `buttons` bits 1, 4, 2, 8, 16. A
-`contextmenu` action may take the same record, where the click was. On the
-web the browser still shows its own menu unless the action calls
-`preventDefault()`, as one that draws its own menu must; a `contextPopover`
-hides the browser's menu without it. On the wasm web target, if the event
-cannot answer before its DOM listener returns because it is queued behind a
-held batch, a due `change()` task or a loading module, the listener prevents
-the browser's menu. The back
+`contextmenu` action may take the same record, where the click was. On the web,
+on macOS for a right-click or Control-click (except over a canvas that takes
+the pointer), and on Windows over a text field, the host still shows its own
+menu unless the action calls `preventDefault()`, as one that draws its own menu
+must; a `contextPopover` hides that menu without it. On the wasm web target, if
+the event cannot answer before its DOM listener returns because it is queued
+behind a held batch, a due `change()` task or a loading module, the listener
+prevents the browser's menu. The back
 and forward buttons go Back and Forward at their release, as a browser's do,
 unless a `pointerup` handler calls `preventDefault()`. `wheel` hands a `WheelEvent` (deltas,
 modifiers; a trackpad pinch is a Control-held wheel) and `preventDefault()` keeps

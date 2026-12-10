@@ -1568,10 +1568,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   and the character goes to the field that heard the key. (The docs site's
   search, 2026-12-03.) **Candidate diagnostic:** a `key` action that reaches
   `close`, `showModal` or `focus` on a path with no `preventDefault()`.
-- **The browser's menu opens over the app's own on a right-click.** On the web a
-  `contextmenu` action hides the browser's menu only by calling `preventDefault()`,
-  as a DOM listener does; an action that draws its own menu calls it. A
-  `contextPopover` on the node hides the browser's menu without the call. (expo/exact#2778.)
+- **The system's menu opens over the app's own on a right-click.** On the web and
+  macOS, and on Windows over a text field, a `contextmenu` action hides the
+  browser's or the system's menu only by calling `preventDefault()`, as a DOM
+  listener does; an action that draws its own menu calls it. A `contextPopover` on
+  the node hides that menu without the call. (expo/exact#2778.)
 - **A `Meta` shortcut does nothing on Windows.** Every host matches a chord as
   written, and on Windows `Meta` is the Windows key, whose chords the shell takes
   (Win+N is Notification Center), so `"Meta+N"` alone never fires there. List the

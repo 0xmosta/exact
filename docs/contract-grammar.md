@@ -2962,7 +2962,7 @@ stop is that event's alone. A
 stopped `pointerdown` still sends its `pointerup` to every node it passed, and
 the pointer's moves stay with the node that holds them. The event's default
 action still happens: only `preventDefault()` stops a key's typing, a
-wheel's scroll, a press's focus move or a `contextmenu`'s browser menu,
+wheel's scroll, a press's focus move or a `contextmenu`'s system menu,
 and a stopped `pointerdown` or `pointerup` leaves the click's `press` alone.
 A `pointerdown` action that
 calls `preventDefault()` keeps the focus where it is, places no caret and
@@ -3432,12 +3432,16 @@ On Apple hosts, the unmodified `ContextMenu` key and Shift+F10 open it at the
 focused node's centre, after `key` handlers run, with `buttons=0` and
 `pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
 `contextmenu` handler runs before its `contextPopover` opens; either declaration
-is sufficient. On the web the `contextPopover` hides the browser's own menu,
-and a `contextmenu` action hides it only by calling `preventDefault()`, so an
-action that draws its own menu calls it; on the wasm web target, when the
-event is queued behind a held batch, a due `change()` task or a loading
-module and cannot answer before its DOM listener returns, the listener
-prevents the browser's menu. A text field keeps its editing menu.
+is sufficient. On the web, on macOS for a right-click or Control-click, and on
+Windows over a text field, a `contextPopover` hides the system's menu (the
+browser's, on macOS the view's, selectable text's or responder chain's, or on
+Windows the field's editing menu), and a `contextmenu` action hides it only by
+calling `preventDefault()` (on macOS a canvas that takes the pointer hides it
+too), so an action that draws its own menu calls it; on the wasm web target,
+when the event is queued behind a held batch, a due `change()` task or a
+loading module and cannot answer before its DOM listener returns, the listener
+prevents the browser's menu. On the web and Apple hosts, a text field keeps its
+editing menu.
 Drive it with `type "row" key "ContextMenu"` or `type "row" key "Shift+F10"`. UIKit presents
 keyboard-invoked actions through its native menu without the long-press preview.
 Disabled controls and inert nodes do not open menus. On macOS a request that
