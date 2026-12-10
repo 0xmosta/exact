@@ -366,6 +366,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/grouped-header.contract'), '-o', env[`${prefix}_GROUPED_HEADER_PLAN`] = resolve(dir, 'grouped-header.plan')]);
   // RestartListIOSTests': a restart over a route whose bar covers a virtualized list.
   contract([resolve(root, 'host/apple/tests/fixtures/restart-list.contract'), '-o', env[`${prefix}_RESTART_LIST_PLAN`] = resolve(dir, 'restart-list.plan')]);
+  // AgentRenderIOSTests' screen of known counts (LLP 1144 D10).
+  contract([resolve(root, 'host/apple/tests/fixtures/render-inventory.contract'), '-o', env[`${prefix}_RENDER_INVENTORY_PLAN`] = resolve(dir, 'render-inventory.plan')]);
   // NavigationTabsIOSTests': the selected tab tapped again over a list its press asks a row of.
   contract([resolve(root, 'host/apple/tests/fixtures/tab-top-request.contract'), '-o', env[`${prefix}_TAB_TOP_REQUEST_PLAN`] = resolve(dir, 'tab-top-request.plan')]);
   // TabStacksIOSTests': a tabpanel inside its root's tablist.

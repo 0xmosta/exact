@@ -371,7 +371,7 @@ A script drives the same session in JavaScript: `const s = await open({ host:
 (`size` is `[width, height]`, or the CLI's `'390x844'`), then
 `s.tap(target, opts)`, `s.type(target, text | { key })`, `s.clock(arg)`,
 `s.tree()`, `s.state()`, `s.logs()`, `s.layout()`, `s.screenshot(path)`,
-`s.resize(width, height)`, `s.prefer({ … })`, `s.perf(target)` and `s.close()` — the
+`s.resize(width, height)`, `s.prefer({ … })`, `s.perf(target)`, `s.render({ scroller })` (iOS) and `s.close()` — the
 CLI's operations by the same names. Their replies are the CLI's `--json` output: `s.tree()`
 is `{ roots, nodes: [{ id, type, depth, props: { testId, text, value, … }, children }] }`,
 every node in one preorder list (`depth` and `children` give the nesting),
@@ -9059,6 +9059,76 @@ keyed by its digest. Use it only for
 the accepted generation it describes. The driver can connect layout to the
 original declaration, component call sites, and winning style attribute.
 Production artifacts do not need a development source map.
+
+### What can cost the render server: `perf render`
+
+On iOS, `perf render` reads what the window gives Core Animation that can cost the render
+server an offscreen pass each frame it composites the screen (LLP 1144 D10). It waits
+for nothing by joining it. Each turn of the main run loop ends with Core Animation
+committing what UIKit changed; after each, the read samples what the app still has to
+show, as each part keeps it (the runner's work not yet landed, pictures loading, canvases
+being created or drawing, SVG pictures drawing, paragraphs rastering), and whether the
+window's layers are at rest (unchanged since the turn before, none animating, no system
+sheet arriving). It reads once nothing is pending and the layers have rested for 50 ms,
+within 6 s of the request, and it starts no measurement. What it reads is the trace's
+render inventory (`docs/contract-grammar.md`, "Frame trace fields", `render`). Per kind (`mask`,
+`group`, `shadow`, `corner`, `filter`, `rasterize`, `material`, and in a development build
+Core Animation's `backdrop` and `portal` layers) it gives the layers the window shows and
+their bounds in device pixels, then rows that place each kind by node. `--scroller <target>`
+(`page` for the document's own scroller, the active route's on a navigation stack) places
+the rows of what that scroller holds as `content`, in its content's coordinates: an Exact
+scroller's content, the document, or a native list's cells and supplementary views. The
+rest are `fixed`, in the window's coordinates, among them the views UIKit adds to a
+scroller (its indicators, scroll edge effects and refresh control).
+
+```sh
+bun scripts/agent.mjs ios "perf render --scroller feed"
+bun scripts/agent.mjs ios "perf render" --json
+```
+
+In Interaction Gallery's Photos tab, one card shows in the scroller, its picture
+clipped to rounded corners, and each paragraph draws through a mask:
+
+```
+189 layers mounted, 83 shown over 37,989,730 px · content of photos-scroll at 0 pt · read in 0.51 ms
+kind       layers   pixels
+mask           21  462,892
+group           0        0
+shadow          0        0
+corner          1  465,930
+filter          0        0
+rasterize       0        0
+material        0        0
+backdrop        0        0
+portal          0        0
+
+rows with the most pixels (12 of 44; --json lists them all):
+kind    place    node                shown   pixels  y (pt)
+corner  content  open-photo-00000   1 of 1  465,930  120 to 376
+mask    content  node 30            1 of 1   93,456  68 to 101
+mask    fixed    readiness          1 of 1   73,584  588 to 612.3
+…
+```
+
+A row's `shown` counts the layers the window shows of all it has: one below the port is
+mounted and counts nothing until a scroll brings it in. Its `pixels` are those layers'
+clipped areas, each kept in whole hundredths of a device pixel, and a kind's `features`
+are its rows' sums, the pixels rounded once. A layer no node holds is the node `""`, as
+the table prints it. `ms` is the walk's time, not the wait's. Where the deadline came
+before the screen settled, the reply says what was still pending: `landing`, the app's
+work; `loading`, the pictures; `drawing`, canvases or SVG pictures; `moving`;
+`rastering`, the paragraphs.
+`s.render({ scroller })` returns the reply, and `expect render` holds a budget on it in a test
+(`docs/contract-grammar.md`, "Authored tests").
+
+It reads the model layer tree, what the app gives Core Animation, not the render tree the
+render server builds from it, whether a pass ran, or how long the GPU took. So a count
+repeats wherever the same layer tree is shown, which takes the same screen on the same
+device type and iOS version, since UIKit adds layers of its own that differ between them (a
+scroll edge effect under a top safe area); a frame's time is a trace's, Instruments' and a
+phone's. Each other host's handler refuses `perf render`, naming what shows its own
+rendering. A drag's `during` and a held touch refuse it too: it reads the screen at rest,
+so read it after the release.
 
 ### The driver's operations
 

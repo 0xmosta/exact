@@ -7,10 +7,16 @@
 // and calls `install()`. Frame health's sampler, in the core, records the
 // frames; the core reaches the family only through `TraceLink`.
 import ExactKit
+#if EXACT_AGENT && canImport(UIKit)
+import UIKit
+#endif
 
 public enum ExactTraces {
     /// Set `TraceLink`'s slot, before any session is made.
     public static func install() {
         TraceLink.command = { $0.traceCommand($1, $2) }
+        #if EXACT_AGENT && canImport(UIKit)
+        TraceLink.renderInventory = { FrameSampler.renderInventory(in: $0, scroller: $1, content: $2, collapse: false, presentation: false) }
+        #endif
     }
 }

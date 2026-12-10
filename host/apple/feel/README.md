@@ -272,7 +272,7 @@ An inventory counts the layers in the key window, from its layer down:
 | Field | What it counts |
 |---|---|
 | `mounted` | the layers that are not hidden, whose opacity with their ancestors' is above zero, and that no empty mask hides |
-| `layers`, `bounds`, `boundsPerViewport` | of those, the ones whose bounds, clipped by their `masksToBounds` ancestors and the window, are not empty; their clipped bounds summed in device pixels; that sum over the window's pixels. Summed rectangles, not filled pixels: an empty container counts its rectangle, a border paints only its edges, a shadow reaches outside it, occlusion is not subtracted, a rotated layer counts its bounding rectangle, and a child that overflows an unclipped parent counts |
+| `layers`, `bounds`, `boundsPerViewport` | of those, the ones whose bounds, clipped by their `masksToBounds` ancestors and the window, are not empty; their clipped bounds summed in device pixels, each layer's kept in whole hundredths of a pixel and the sum rounded once, as every pixel count here is (the stopped recording's and the agent's inventory count the same way); that sum over the window's pixels. Summed rectangles, not filled pixels: an empty container counts its rectangle, a border paints only its edges, a shadow reaches outside it, occlusion is not subtracted, a rotated layer counts its bounding rectangle, and a child that overflows an unclipped parent counts |
 | `kinds` | the shown layers by what they draw, several per layer: `contents`, `background`, `border`, `gradient`, `shape`, `text` (a `CATextLayer`, a label's, a text view's, Exact's ink), `metal`, `material` |
 | `features` | `[count, pixels]` of the shown layers with each feature that can need an offscreen pass: `mask`, `group` (opacity below 1 over sublayers, with `allowsGroupOpacity`), `shadow` (without a `shadowPath`), `corner` (a rounded corner that clips sublayers), `filter` (filters, or a compositing filter that blends), `rasterize`, `material` (a `UIVisualEffectView`, counted once: its own layers count as nothing else) |
 | `private` | `[count, pixels]` of the backdrop (`CABackdropLayer`) and portal (`CAPortalLayer`) layers, which only a class name tells; `unavailable` where this runtime has no such class |
@@ -285,7 +285,8 @@ only, as a system bar's glass is held to another layer's geometry. Both are read
 settle rule compares take a held layer's model values and never ask for its presentation layer: asking for it wakes
 the app's main run loop every time, so a screen with one would never settle. A stopped recording's render inventory (`RenderInventoryIOS.swift`)
 counts `mounted`, `layers`, `bounds`, `features` and `private` the same way, and `bench/scroll-render/run.mjs known`
-holds the two together.
+holds the two together. The agent's `perf render` reads that inventory of a settled screen, and `expect render` holds a test
+to it (`docs/contract-for-agents.md`).
 
 ## Limits
 

@@ -35,6 +35,14 @@ pub(crate) const HOST_NAME: &str = if cfg!(windows) {
     "Linux"
 };
 
+/// Why `perf render` (LLP 1144 D10), which counts UIKit's layers, has no
+/// answer here, and what shows this host's rendering instead.
+const RENDER_REFUSAL: &str = if cfg!(target_os = "android") {
+    "perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); Android's GPU rendering profile and `adb shell dumpsys gfxinfo` show what its frames cost"
+} else {
+    "perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); Exact paints this host itself, with no Core Animation layers to count"
+};
+
 pub(crate) fn refusal(subsystem: &str, message: &str) -> serde_json::Value {
     let host = if cfg!(windows) {
         "windows"
@@ -191,6 +199,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         Some("tree") => tree(p, line),
         Some("check") => p.agent_check(&q),
         Some("keyboard") => p.agent_keyboard(&q),
+        Some("perf") if field_bool(line, "render") => refusal("render", RENDER_REFUSAL).to_string(),
         // The agent's clock presents no frame (LLP 1079 D4); the display
         // loop's are sampled there (frames.rs). `perf <target>` is the runner's.
         Some("perf") if field_bool(line, "frames") => r#"{"virtual":true}"#.to_string(),
@@ -1249,3 +1258,6 @@ fn handle_state<D: DataSource>(p: &mut Presenter<D>, line: &str, store: Option<&
 
 #[cfg(test)]
 mod tests;
+// `perf render`, which this host refuses
+#[cfg(test)]
+mod render_tests;

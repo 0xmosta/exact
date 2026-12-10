@@ -1,9 +1,10 @@
 // `tap <target> drag …` (LLP 1080.000 §11), the driver's half: validation,
 // the viewport, and the route to the touch runner (`host/apple/touches.mjs`)
 // or to the carrier's own contact phases. `agent.mjs` calls it from `tap`.
-import { MalformedOperation, pointerArguments, tapWords, inputJSON } from './agent-keys.mjs';
+import { MalformedOperation, pointerArguments, tapWords, inputJSON, stepWords } from './agent-keys.mjs';
 import { DRAG_BOUNDS, REACH_MS, reaches } from '../host/apple/touches.mjs';
 import { layoutArgs, perfOp, layoutBox } from './agent-inspect.mjs';
+import { isRenderStep } from './agent-render.mjs';
 import { cdpFailureContext, copyCdpFailureContext } from './agent-launch.mjs';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
@@ -70,13 +71,17 @@ export function pageContact(phase, point) {
  * same set, less `perf`. */
 export function duringAllowed(op) {
   const w = String(op).trim().split(/\s+/);
-  return ['tree', 'layout', 'state', 'logs', 'screenshot', 'clock', 'perf'].includes(w[0]) && !(w[0] === 'screenshot' && ['over', 'compare'].includes(w[2])) && !(w[0] === 'perf' && (w.includes('during') || w.includes('live')));
+  // `perf render` reads the screen at rest (LLP 1144 D10), which a gesture keeps in motion
+  return ['tree', 'layout', 'state', 'logs', 'screenshot', 'clock', 'perf'].includes(w[0]) && !(w[0] === 'screenshot' && ['over', 'compare'].includes(w[2])) && !(w[0] === 'perf' && (w.includes('during') || w.includes('live'))) && !isRenderStep(String(op));
 }
+
+/** Why a drag cannot run `op` in its `during` */
+const notDuring = op => (isRenderStep(String(op)) ? 'perf render reads the screen at rest; read it after the release' : `${JSON.stringify(op)} is not a read or the clock`);
 
 /** Run one allowed `during` op on the session. The reply is the op's. */
 export async function duringOp(s, op) {
-  if (!duringAllowed(op)) throw new MalformedOperation(`tap … drag … during: ${JSON.stringify(op)} is not a read or the clock`);
-  const args = String(op).trim().split(/\s+/), word = args[0];
+  if (!duringAllowed(op)) throw new MalformedOperation(`tap … drag … during: ${notDuring(op)}`);
+  const args = stepWords(String(op).trim()).words, word = args[0];
   if (word === 'clock') return s.clock(args.slice(1).join(' ') || 'settle');
   if (word === 'logs') return s.logs();
   if (word === 'perf') return perfOp(s, args.slice(1), String(op));
@@ -185,7 +190,7 @@ export function parseDrag(s, text) {
       const ops = [];
       while (words[i]?.startsWith('"')) {
         const op = inputJSON(words[i++]);
-        if (!duringAllowed(op)) throw new MalformedOperation(`tap … drag … during: ${JSON.stringify(op)} is not a read or the clock`);
+        if (!duringAllowed(op)) throw new MalformedOperation(`tap … drag … during: ${notDuring(op)}`);
         ops.push(() => duringOp(s, op));
       }
       if (!ops.length) throw new MalformedOperation(`tap … drag … during: each read is quoted, as during "state liked" or during 'state liked'`);
@@ -449,7 +454,7 @@ export function heldRead(s, line, run) {
     return true;
   }
   const clock = w[0] === 'clock' && /^\+\d+(\.\d+)?$/.test(w[1] ?? '') && (w.length === 2 || (w.length === 3 && w[2] === 'real'));
-  if (!duringAllowed(text) || (w[0] === 'clock' && !clock)) throw new Error(`under --touch platform tap <target> down … tap up is one real touch, played at tap up, and only tap hold, reads and clock +<ms> run inside it (tree, layout, state, logs, screenshot, perf): tap up or tap cancel before \`${text}\``);
+  if (!duringAllowed(text) || (w[0] === 'clock' && !clock)) throw new Error(`under --touch platform tap <target> down … tap up is one real touch, played at tap up, and only tap hold, reads and clock +<ms> run inside it (tree, layout, state, logs, screenshot, perf; not perf render, which reads the screen at rest): tap up or tap cancel before \`${text}\``);
   keep(whole, { ...(clock ? { clock: Number(w[1].slice(1)) } : {}), line: text, run });
   return true;
 }

@@ -750,6 +750,15 @@ fn drive_ops<D: DataSource>(mut host: Host<D>, mut args: Vec<String>) -> Result<
                     return Err(ExitCode::FAILURE);
                 }
             }
+            // The agent's `perf render` (LLP 1144 D10); a terminal measures no other `perf`
+            "perf" => {
+                if arg() == "render" {
+                    eprintln!("perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); a terminal draws cells, with no Core Animation layers to count");
+                } else {
+                    eprintln!("unknown operation \"perf\"");
+                }
+                return Err(ExitCode::FAILURE);
+            }
             other => {
                 eprintln!("unknown operation {other:?}");
                 return Err(ExitCode::FAILURE);

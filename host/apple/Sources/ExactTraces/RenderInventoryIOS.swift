@@ -30,52 +30,55 @@ extension FrameSampler {
     ///
     /// The rows place each of those kinds, and a Metal layer (MapKit's map),
     /// which the GPU draws itself: one per kind, place and node, its layers'
-    /// extent merged, or per kind and place when more than four nodes have it
-    /// there. `content` rows are in the followed scroller's content
-    /// coordinates, wherever they lie in it; `fixed` rows (bars, overlays) in
+    /// extent merged, and how many of them the window shows and their clipped
+    /// area in device pixels, to a hundredth. `features` sums each kind's
+    /// rows, its pixels rounded, so a budget summed over every row and rounded
+    /// agrees with it. `content` rows are under the
+    /// followed scroller's `content` layers (`Presenter.scrollContent`, else
+    /// the scroller's own), in its content coordinates, wherever they lie in
+    /// it; `fixed` rows (bars, overlays, the scroller's own edge effects) in
     /// the window's, those inside it. A list that builds its rows as they
     /// scroll in has only those near the viewport.
-    static func renderInventory(in window: UIWindow, scroller: UIScrollView?) -> [String: Any] {
+    ///
+    /// A trace reads a layer under an animation at its presentation values and
+    /// merges and caps its rows (`collapse`); the agent's `perf render` reads
+    /// model values only, so two reads of a settled screen agree, and keeps
+    /// every row (LLP 1144 D10).
+    static func renderInventory(in window: UIWindow, scroller: UIScrollView?, content: [CALayer]? = nil, collapse: Bool = true, presentation: Bool = true) -> [String: Any] {
         var rows: [String: RenderRow] = [:], order: [String] = []
-        var mounted = 0, layers = 0, bounds = 0.0
-        var tally: [String: (count: Int, pixels: Double)] = [:]
-        let content = scroller?.layer, root = window.layer, scale = Double(window.traitCollection.displayScale)
+        var mounted = 0, layers = 0, bounds = 0
+        let contentSpace = scroller?.layer, holders = content ?? scroller.map { [$0.layer] } ?? [], root = window.layer
+        let scale = Double(window.traitCollection.displayScale)
         func walk(_ layer: CALayer, node: String, inContent: Bool, clip: CGRect, opacity: Float, inMaterial: Bool) {
             // An animating layer's own presentation values, as the recorder reads them
-            let read = layer.animationKeys()?.isEmpty == false ? layer.presentation() ?? layer : layer
+            let read = presentation && layer.animationKeys()?.isEmpty == false ? layer.presentation() ?? layer : layer
             let shown = opacity * read.opacity
             guard !read.isHidden, shown > 0, layer.mask.map({ !$0.bounds.isEmpty }) ?? true else { return }
             mounted += 1
             let node = (layer.delegate as? NodeView).map { $0.props["testId"] ?? $0.props["id"].map { "#\($0)" } ?? "node \($0.id)" } ?? node
-            let inContent = inContent || (content != nil && layer === content)
+            let inContent = inContent || holders.contains { $0 === layer }
             let rect = read === layer ? layer.convert(layer.bounds, to: root) : read.convert(read.bounds, to: root.presentation() ?? root)
             let visible = rect.intersection(clip)
             let drawn = !visible.isNull && visible.width > 0 && visible.height > 0
             let effect = layer.delegate as? UIVisualEffectView, material = effect != nil && !inMaterial
             var kinds = privateKinds(layer)
             if material { kinds.append("material") } else if !inMaterial { kinds += renderCosts(read) }
+            let pixels = drawn ? hundredths(Double(visible.width * visible.height) * scale * scale) : 0
             if drawn {
-                let pixels = Double(visible.width * visible.height) * scale * scale
                 layers += 1
                 bounds += pixels
-                for kind in kinds where kind != "metal" {
-                    let held = tally[kind] ?? (0, 0)
-                    tally[kind] = (held.count + 1, held.pixels + pixels)
-                }
             }
             if !kinds.isEmpty {
-                let space = inContent ? content! : root
-                let frame = read === layer ? layer.convert(layer.bounds, to: space) : rect
+                let space = inContent ? contentSpace! : root
+                let frame = read === layer ? layer.convert(layer.bounds, to: space) : read.convert(read.bounds, to: space.presentation() ?? space)
                 if inContent || frame.intersects(window.bounds) {
                     for kind in kinds {
                         let place = inContent ? "content" : "fixed", key = "\(kind) \(place) \(node)"
-                        if var row = rows[key] {
-                            row.top = min(row.top, frame.minY); row.bottom = max(row.bottom, frame.maxY); row.count += 1
-                            rows[key] = row
-                        } else {
-                            rows[key] = RenderRow(kind: kind, place: place, node: node, top: frame.minY, bottom: frame.maxY, count: 1)
-                            order.append(key)
-                        }
+                        var row = rows[key] ?? RenderRow(kind: kind, place: place, node: node, top: frame.minY, bottom: frame.maxY, count: 0)
+                        if row.count == 0 { order.append(key) }
+                        row.top = min(row.top, frame.minY); row.bottom = max(row.bottom, frame.maxY); row.count += 1
+                        if drawn { row.shown += 1; row.pixels += pixels }
+                        rows[key] = row
                     }
                 }
             }
@@ -88,17 +91,35 @@ extension FrameSampler {
             }
         }
         walk(root, node: "", inContent: false, clip: window.bounds, opacity: 1, inMaterial: false)
-        let kept = collapsed(order.compactMap { rows[$0] }).prefix(renderRowsKept)
-        func count(_ kind: String) -> [Double] { [Double(tally[kind]?.count ?? 0), (tally[kind]?.pixels ?? 0).rounded()] }
+        let all = order.compactMap { rows[$0] }
+        let kept = collapse ? Array(collapsed(all).prefix(renderRowsKept)) : ordered(all)
+        // A kind's features are its rows' sums, so a budget summed over every row agrees with them
+        func count(_ kind: String) -> [Double] {
+            let mine = all.filter { $0.kind == kind }
+            return [Double(mine.reduce(0) { $0 + $1.shown }), Double(wholePixels(mine.reduce(0) { $0 + $1.pixels }))]
+        }
         var hidden: [String: Any] = [:]
         let classes: [(String, AnyClass?)] = [("backdrop", backdropClass), ("portal", portalClass)]
         for (kind, cls) in classes { hidden[kind] = cls == nil ? "unavailable" : count(kind) }
-        return ["mounted": mounted, "layers": layers, "bounds": bounds.rounded(),
+        return ["mounted": mounted, "layers": layers, "bounds": Double(wholePixels(bounds)),
                 "features": Dictionary(uniqueKeysWithValues: renderFeatures.map { ($0, count($0)) }), "private": hidden,
-                "rows": kept.map { [$0.kind, $0.place, $0.node, ($0.top * 10).rounded() / 10, (($0.bottom - $0.top) * 10).rounded() / 10, $0.count] as [Any] }]
+                "columns": renderColumns,
+                "rows": kept.map { [$0.kind, $0.place, $0.node, ($0.top * 10).rounded() / 10, (($0.bottom - $0.top) * 10).rounded() / 10,
+                                    $0.count, $0.shown, Double($0.pixels) / 100] as [Any] }]
     }
 
-    struct RenderRow { let kind: String, place: String, node: String; var top: Double, bottom: Double, count: Int }
+    /// An area in device pixels as whole hundredths of one, which add up the same in any order: the unit every area
+    /// here is kept in, as the scroll-feel recorder's inventory keeps it (`render.m`), and a row's `pixels` reads
+    static func hundredths(_ pixels: Double) -> Int { Int((pixels * 100).rounded()) }
+
+    /// Hundredths of a device pixel in whole pixels, half up
+    static func wholePixels(_ hundredths: Int) -> Int { (hundredths + 50) / 100 }
+
+    struct RenderRow {
+        let kind: String, place: String, node: String
+        /// `pixels` in hundredths of a device pixel (`hundredths`)
+        var top: Double, bottom: Double, count: Int, shown = 0, pixels = 0
+    }
 
     /// `rows`, fixed then by top, a kind more than `renderNodesKept` nodes have
     /// in one place (a mask on each paragraph of a screen's text) as one
@@ -106,14 +127,18 @@ extension FrameSampler {
     static func collapsed(_ rows: [RenderRow]) -> [RenderRow] {
         var grouped: [String: [RenderRow]] = [:]
         for row in rows { grouped["\(row.kind) \(row.place)", default: []].append(row) }
-        let merged = grouped.values.flatMap { group -> [RenderRow] in
+        return ordered(grouped.values.flatMap { group -> [RenderRow] in
             guard group.count > renderNodesKept, let first = group.first else { return group }
             return [RenderRow(kind: first.kind, place: first.place, node: "\(group.count) nodes", top: group.map(\.top).min() ?? 0,
-                              bottom: group.map(\.bottom).max() ?? 0, count: group.reduce(0) { $0 + $1.count })]
-        }
-        // The fixed rows first, which every frame shows, then the content's down the scroller
+                              bottom: group.map(\.bottom).max() ?? 0, count: group.reduce(0) { $0 + $1.count },
+                              shown: group.reduce(0) { $0 + $1.shown }, pixels: group.reduce(0) { $0 + $1.pixels })]
+        })
+    }
+
+    /// The fixed rows first, which every frame shows, then the content's down the scroller
+    static func ordered(_ rows: [RenderRow]) -> [RenderRow] {
         let order = { (row: RenderRow) in (row.place == "fixed" ? 0 : 1, row.top, row.kind) }
-        return merged.sorted { order($0) < order($1) }
+        return rows.sorted { order($0) < order($1) }
     }
 
     static let renderRowsKept = 40

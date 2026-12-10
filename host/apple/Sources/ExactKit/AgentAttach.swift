@@ -659,7 +659,7 @@ enum AttachRequest {
         if ["tap", "type", "call", "called"].contains(op) { return admitInput(id, op, object).map { (id, .input($0)) } }
         guard let fields = forms[op] else { return refuse(id, "unsupported", "\(op) is not offered to an attached session") }
         if op == "state", object["reveal"] != nil { return refuse(id, "masked", "an attached session reads state masked") }
-        if op == "perf", let control = ["capture", "hold", "track", "report", "health", "live", "source"].first(where: { object[$0] != nil }) {
+        if op == "perf", let control = ["capture", "hold", "track", "report", "health", "live", "source", "render"].first(where: { object[$0] != nil }) {
             return refuse(id, "unsupported", "perf \(control) is not offered to an attached session")
         }
         var request: [String: Any] = ["op": op]

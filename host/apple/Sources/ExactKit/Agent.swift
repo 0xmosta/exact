@@ -239,13 +239,17 @@ public final class Agent {
               let op = req["op"] as? String
         else { reply(["malformed": true, "error": "unreadable request: \(line)"]); return }
         if op == "quit" { exitAfterLanding(); return }
+        // A read's deadline counts from the request's arrival
+        let received = ContinuousClock.now
         // A slice building off main lands before the agent reads or acts
         // (LLP 1072 T9), and the views a reveal took down are removed. Under
         // the agent's clock both are synchronous, so this is for a carrier on
         // a run that keeps the platform's timing (`--live`).
         let boundedFrameRead = op == "perf" && req["frames"] as? Bool == true
             && (req["report"] as? Bool == true || req["health"] as? Bool == true || req["capture"] is String || req["track"] is String)
-        if !boundedFrameRead { ExactSession.drainAll() }
+        // `perf render` samples what the runner has still to land, without waiting for it (AgentRenderIOS.swift)
+        let sampledRead = op == "perf" && req["render"] as? Bool == true
+        if !boundedFrameRead && !sampledRead { ExactSession.drainAll() }
         let wanted = req["session"] as? String
         var target: ExactSession? = nil
         if let wanted {
@@ -258,10 +262,10 @@ public final class Agent {
             return
         }
         forwarded = true
-        target.agentInstance.handle(op: op, req, line: line, completed: completed)
+        target.agentInstance.handle(op: op, req, line: line, received: received, completed: completed)
     }
 
-    func handle(op: String, _ req: [String: Any], line: String, completed: @escaping () -> Void = {}) {
+    func handle(op: String, _ req: [String: Any], line: String, received: ContinuousClock.Instant = .now, completed: @escaping () -> Void = {}) {
         let emit: ([String: Any]) -> Void = { [self] value in
             Agent.reply(value["generation"] == nil ? tagged(value) : value)
         }
@@ -349,13 +353,15 @@ public final class Agent {
             emit(["error": "launch work is still pending"])
             return
         }
-        guard session.canvases.waitUntilReady() else {
+        // `perf render` samples canvas creation within its own deadline, and changes nothing, so it starts no measurement
+        let renderRead = op == "perf" && req["render"] as? Bool == true
+        guard renderRead || session.canvases.waitUntilReady() else {
             emit(["error": "canvas creation is still in flight"])
             return
         }
         // A release build counts work for `perf` from the agent's first request. No request starts a frame
         // sampler, so a `--live` or attached session's reads stay passive (LLP 1079 D3).
-        if session.frameHealth.liveCapture != true, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
+        if !renderRead, session.frameHealth.liveCapture != true, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
             session.measurePerf()
         }
         // Before `world` and `prefer` arms so Rust enforces conflicts; `exact_agent` refuses release for read-only callers, so `Host::extension` runs it.
@@ -526,6 +532,13 @@ public final class Agent {
             emit(session.canvases.decorate(req, reply))
         case "state":
             Agent.raw(stateReply(for: req, line: line))
+        // `perf render` (LLP 1144 D10): what the window gives Core Animation that can cost the render server an offscreen pass
+        case "perf" where req["render"] as? Bool == true:
+            #if os(iOS) || os(tvOS)
+            emit(tagged(render(req, until: received + .seconds(6))))
+            #else
+            emit(["error": "perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); AppKit decides which views have layers, so a Mac app's are not counted, and Instruments times its frames"])
+            #endif
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls, timed, and what their code recorded.
         case "perf" where req["hatches"] as? Bool == true:
             emit(session.hatchPerf())

@@ -363,12 +363,11 @@ extension CanvasesHost {
     }
 
     /// Creation waits for first pixel. An agent read must wait for that same work.
-    func waitUntilReady() -> Bool {
-        let deadline = Date(timeIntervalSinceNow: 20)
+    func waitUntilReady(until deadline: ContinuousClock.Instant) -> Bool {
         while !entries.isEmpty && !ready {
             loadIfNeeded()
             if ready { break }
-            if Date() >= deadline { return false }
+            if ContinuousClock.now >= deadline { return false }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
         return true

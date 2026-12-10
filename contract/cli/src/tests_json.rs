@@ -1025,6 +1025,39 @@ fn step_json(step: &Step, s: &mut String) {
                 if *at_most { "<=" } else { "==" }
             ));
         }
+        Step::ExpectRender {
+            kind,
+            scroller,
+            except,
+            pixels,
+            at_most,
+            value,
+            ..
+        } => {
+            s.push_str("{\"op\":\"expect-render\",\"kind\":");
+            q(kind, s);
+            if let Some(scroller) = scroller {
+                s.push_str(",\"scroller\":");
+                q(scroller, s);
+            }
+            if !except.is_empty() {
+                s.push_str(",\"except\":[");
+                for (i, name) in except.iter().enumerate() {
+                    if i > 0 {
+                        s.push(',');
+                    }
+                    q(name, s);
+                }
+                s.push(']');
+            }
+            if *pixels {
+                s.push_str(",\"pixels\":true");
+            }
+            s.push_str(&format!(
+                ",\"compare\":\"{}\",\"value\":{value}",
+                if *at_most { "<=" } else { "==" }
+            ));
+        }
         Step::ExpectNoFailures { .. } => s.push_str("{\"op\":\"expect-no-failures\""),
     }
     s.push_str(&format!(",\"line\":{line}}}"));

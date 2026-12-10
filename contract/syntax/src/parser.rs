@@ -29,6 +29,7 @@ pub use names::is_reserved;
 mod params;
 mod parts;
 mod properties;
+mod render_step;
 #[path = "routes.rs"]
 mod routes;
 mod sequence;

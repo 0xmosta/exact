@@ -32,6 +32,20 @@ export class MalformedOperation extends Error {
 
 /** A drive's flag written in a step (`"screenshot x.png --scale 3"`, `"state thread --json"`) is refused naming where it goes,
  * not read as one of the step's words; a number after it is its value. `own`: the step's own flags (`state … --full`). */
+/** A step's words: a target of several words quoted inside the op (`tap "Sky off"`) is one, decoded as a JSON string,
+ * and a picture's path with spaces is quoted, in either quote, and read as written (`C:\\Users\\…` keeps its
+ * backslashes). `named` and `pathed` are the matches that found them. */
+export function stepWords(trimmed) {
+  const named = trimmed.match(/^(tap|tree|state|layout|perf|session)\s+"((?:[^"\\]|\\.)*)"(?:\s+([\s\S]*))?$/);
+  const pathed = trimmed.match(/^(screenshot)\s+(["'])([^"']+)\2(?:\s+([\s\S]*))?$/);
+  const words = named
+    ? [named[1], inputJSON(`"${named[2]}"`), ...(named[3] ? named[3].split(/\s+/) : [])]
+    : pathed
+      ? [pathed[1], pathed[3], ...(pathed[4] ? pathed[4].split(/\s+/) : [])]
+      : trimmed.split(/\s+/);
+  return { words, named, pathed };
+}
+
 export function refuseDriveFlag(host, op, args, own = []) {
   const flag = args.findIndex((a) => a.startsWith('--') && !own.includes(a)), value = /^\d/.test(args[flag + 1] ?? '') ? 1 : 0;
   if (flag >= 0) throw new MalformedOperation(`${op}: ${args[flag]} is a flag of the drive, not of the step: write it before the steps, as \`${host} ${args.slice(flag, flag + 1 + value).join(' ')} "${[op, ...args.filter((_, i) => i < flag || i > flag + value)].join(' ')}"\``);

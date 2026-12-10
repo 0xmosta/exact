@@ -653,3 +653,18 @@ fn the_agent_lists_each_instances_requests_by_its_path() {
     let perf = agent::handle(&r, "{\"op\":\"perf\"}");
     assert!(perf.contains("{\"name\":\"works\",\"asked\":2}"), "{perf}");
 }
+
+/// `perf render` is the iOS host's (LLP 1144 D10), which answers it itself:
+/// one a host forwards to the runner is refused by name, before the runner
+/// says whether it measures work.
+#[test]
+fn a_forwarded_perf_render_is_refused_by_name() {
+    let r = boot(BOOKS, Works::default(), "/");
+    let render = agent::handle(&r, "{\"op\":\"perf\",\"render\":true}");
+    assert!(
+        render.contains(
+            "\"error\":\"perf render: the render inventory counts UIKit's layers, on iOS"
+        ),
+        "{render}"
+    );
+}

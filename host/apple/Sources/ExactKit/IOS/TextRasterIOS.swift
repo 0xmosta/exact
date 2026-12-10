@@ -91,6 +91,8 @@ final class TextRasterizer {
     /// the worker path, as every line of it is laid out to paint.
     private static let urgentWords = 1_000
     var inFlight: Int { working.count }
+    /// The paragraphs whose pixels are still to come: a worker's jobs and those that wait on a pre-raster.
+    var rastering: Int { working.count + preraster.waiterCount() }
     var hasRoom: Bool { working.count < Self.maxInFlight }
     /// A worker's slot freed, whatever became of its pixels: a pass that
     /// found none free can go on, and when no pass waits, a paragraph
@@ -603,8 +605,8 @@ final class TextRasterizer {
     /// A synchronous agent screenshot must observe the requested appearance,
     /// not a previous accepted raster. Rendering stays on the workers; their
     /// mailboxes can be published here without draining the main queue reentrantly.
-    func settleVisible(_ nodes: [NodeView]) {
-        let deadline = CACurrentMediaTime() + 1
+    func settleVisible(_ nodes: [NodeView], until end: ContinuousClock.Instant? = nil) {
+        let deadline = CACurrentMediaTime() + (end.map { min(1, max(0, ($0 - .now) / .seconds(1))) } ?? 1)
         repeat {
             for node in nodes where node.canRasterText { ensure(node, urgent: false) }
             let batch = working
@@ -1428,10 +1430,10 @@ extension Presenter {
         }
         return deferred
     }
-    func settlePump() {
+    func settlePump(until end: ContinuousClock.Instant? = nil) {
         leaves?.settle()
         scrollPump.settle()
-        textRasters.settleVisible(textViews.values.filter { textIsVisible($0) })
+        textRasters.settleVisible(textViews.values.filter { textIsVisible($0) }, until: end)
     }
 }
 #endif

@@ -65,13 +65,13 @@ static NSString *kindOf(id contents) {
   CGFloat scale;
   CGRect viewport;
   NSInteger visited, mounted, layers, animating, held;
-  double bounds;
+  long long bounds;  // in hundredths of a device pixel, as every area here
   BOOL settling;  // a read the settle rule compares, which reads a held layer at its model values (`walk`)
   NSInteger kinds[kKindCount];
   NSInteger features[kFeatureCount];
-  double featurePixels[kFeatureCount];
+  long long featurePixels[kFeatureCount];
   NSInteger backdrops, portals;
-  double backdropPixels, portalPixels;
+  long long backdropPixels, portalPixels;
   NSMutableArray *images, *surfaces;
   NSMutableDictionary<NSValue *, NSNumber *> *sources;  // a source's address → its ordinal
   NSMutableDictionary<NSNumber *, NSNumber *> *imageBytes;  // an image source's ordinal → its largest decoded footprint
@@ -218,7 +218,9 @@ static void walk(FeelWalk *w, CALayer *layer, CGRect clip, float opacity, BOOL i
   w->mounted++;
   CGRect rect = windowRect(w, layer, read), visible = CGRectIntersection(rect, clip);
   BOOL drawn = !CGRectIsNull(visible) && visible.size.width > 0 && visible.size.height > 0;
-  double pixels = drawn ? visible.size.width * visible.size.height * w->scale * w->scale : 0;
+  // An area is kept in whole hundredths of a device pixel, which add up the same in any order, as the stopped
+  // recording's and the agent's inventory keep it (RenderInventoryIOS.swift)
+  long long pixels = drawn ? llround(visible.size.width * visible.size.height * w->scale * w->scale * 100) : 0;
   UIView *view = [layer.delegate isKindOfClass:UIView.class] ? (UIView *)layer.delegate : nil;
   BOOL material = [view isKindOfClass:UIVisualEffectView.class] && !inMaterial;
   BOOL textView = inTextView || [view isKindOfClass:UITextView.class] || [view isKindOfClass:UITextField.class];
@@ -264,7 +266,9 @@ static void walk(FeelWalk *w, CALayer *layer, CGRect clip, float opacity, BOOL i
   for (CALayer *sublayer in layer.sublayers) walk(w, sublayer, inner, shown, inMaterial || (material && sublayer != content), textView);
 }
 
-static NSArray *tally(NSInteger count, double pixels) { return @[@(count), @(round(pixels))]; }
+/// Hundredths of a device pixel in whole pixels, half up
+static long long wholePixels(long long hundredths) { return (hundredths + 50) / 100; }
+static NSArray *tally(NSInteger count, long long pixels) { return @[@(count), @(wholePixels(pixels))]; }
 
 /// The inventory of `window`: its structural fields only, so two of the same tree are equal. `settling` reads a layer
 /// held by animations of infinite duration at its model values, for the settle rule's comparison (`walk`).
@@ -290,7 +294,7 @@ static NSMutableDictionary *inventory(UIWindow *window, BOOL settling) {
   return [@{
     @"style": window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light",
     @"visited": @(w->visited), @"mounted": @(w->mounted), @"layers": @(w->layers), @"animating": @(w->animating), @"held": @(w->held),
-    @"bounds": @(round(w->bounds)), @"boundsPerViewport": @(viewportPixels > 0 ? rounded(w->bounds / viewportPixels, 0.001) : 0),
+    @"bounds": @(wholePixels(w->bounds)), @"boundsPerViewport": @(viewportPixels > 0 ? rounded(w->bounds / 100.0 / viewportPixels, 0.001) : 0),
     @"kinds": kinds, @"features": features,
     @"private": @{@"backdrop": gBackdropClass ? tally(w->backdrops, w->backdropPixels) : @"unavailable",
                   @"portal": gPortalClass ? tally(w->portals, w->portalPixels) : @"unavailable"},

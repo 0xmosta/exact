@@ -1,0 +1,35 @@
+// AgentRenderIOSTests' screen of known counts (LLP 1144 D10): a bar over a scroller holding a rounded clip around
+// padded content, a mask, 45 more masks, more nodes than a trace keeps rows of, and a mask below the port. It has no
+// text and no box shadow, which draw through masks of their own.
+component RenderInventory
+  view
+    column width="100%" height="100%"
+      view testId="bar" height=60 flex-shrink=0 background-color="#f2f2f7"
+      scroll testId="feed" flex-grow=1
+        column
+          view testId="card"
+            margin=16
+            height=120
+            padding=16
+            box-sizing="border-box"
+            border-radius=16
+            overflow="hidden"
+            background-color="#e5e5ea"
+            view height=88 background-color="#34c759"
+          view testId="faded"
+            margin=16
+            height=100
+            background-color="#5856d6"
+            mask-image="linear-gradient(to bottom, black, transparent)"
+          row gap=10 margin=16 flex-wrap="wrap"
+            for i in range(45) key=i
+              view testId=`dot-${i}`
+                width=20
+                height=20
+                background-color="#ff9500"
+                mask-image="linear-gradient(to right, black, transparent)"
+          view height=2000 flex-shrink=0
+          view testId="faded-below"
+            height=100
+            background-color="#5856d6"
+            mask-image="linear-gradient(to bottom, black, transparent)"

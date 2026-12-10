@@ -193,6 +193,10 @@ fn static_parent(plan: &exact_plan::Plan, site: NodesId) -> Option<NodesId> {
 /// site-wide totals. `{"op":"perf","frames":true}` is the host's (D3); one
 /// that reaches here observes no presentation.
 pub fn reply<D: DataSource>(runner: &Runner<D>, request: &str) -> String {
+    // `perf render` (LLP 1144 D10) is the iOS host's, which answers it itself; a host that forwards it here has none
+    if field_bool(request, "render") {
+        return error("perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); this host has no Core Animation layers to count");
+    }
     if field_bool(request, "frames") {
         return "{\"unavailable\":true}".into();
     }

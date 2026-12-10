@@ -12,6 +12,7 @@ import { open } from './agent.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { nameExpectation } from './agent-ax.mjs';
+import { expectRender } from './agent-render.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, compareLayoutMeasures, measureLayoutBox, samplePoints, unopenedHint } from './agent-compare.mjs';
 export { unopenedHint } from './agent-compare.mjs';
@@ -1243,6 +1244,12 @@ export async function runTests({ host, browser, file, authored: precompiled, pla
           case 'expect-drag': {
             const f = dragExpectation(targetNode((await s.tree()).nodes, st.target), st);
             if (f) await fail(`${at}: ${f.message}`);
+            break;
+          }
+          // What the window gives Core Animation, at rest (LLP 1144 D10): the layers of a kind shown, or their pixels
+          case 'expect-render': {
+            const f = await expectRender(s, st);
+            if (f) failures.push(`${at}: ${f}`);
             break;
           }
           case 'expect-wakelock': {

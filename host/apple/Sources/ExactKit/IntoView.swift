@@ -362,17 +362,32 @@ extension Presenter {
         return groupedLists?.scroller(for: target.id) != nil || target.bounds.width > 0 || target.bounds.height > 0
     }
 
+    /// The scroll view that scrolls the document: the viewport, or the active route's under a native container.
+    package var documentScroller: UIScrollView {
+        documentFixed ? navigation.activeRouteSurface?.contentViewport ?? viewport : viewport
+    }
+
+    /// The views that hold what `scroller` scrolls, apart from what UIKit adds to it (its indicators, edge effects
+    /// and refresh control): a node scroller's content view, the document in a viewport, a native list's cells and
+    /// supplementary views; for any other scroll view, itself.
+    package func scrollContent(of scroller: UIScrollView) -> [UIView] {
+        if let content = (scroller as? ScrollView)?.content { return [content] }
+        if let page = scroller as? Viewport {
+            let document: UIView = page.documentNode ?? root
+            return document.isDescendant(of: page) ? [document] : []
+        }
+        if scroller is UICollectionView || scroller is UITableView {
+            return scroller.subviews.filter { $0 is UICollectionReusableView || $0 is UITableViewCell || $0 is UITableViewHeaderFooterView }
+        }
+        return [scroller]
+    }
+
     /// `scrollBy(x, y)` (LLP 1010 §6.5): moves the document viewport by CSS px,
     /// clamped to its travel (`Window.scrollBy`, CSSOM View). Zero travel moves zero.
     package func scrollDocumentBy(_ args: [Any]) {
         cancelFragment()
-        let sv: UIScrollView
-        if documentFixed, let route = navigation.activeRouteSurface, let content = route.contentViewport {
-            if route.viewIfLoaded?.window != nil { route.fitContentViewport(in: nil) }
-            sv = content
-        } else {
-            sv = viewport
-        }
+        let sv = documentScroller
+        if sv !== viewport, let route = navigation.activeRouteSurface, route.viewIfLoaded?.window != nil { route.fitContentViewport(in: nil) }
         elementScrolls.cutReveal(sv)
         let dx = IntoView.delta(args, 0), dy = IntoView.delta(args, 1)
         let inset = sv.adjustedContentInset

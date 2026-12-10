@@ -64,7 +64,8 @@ extension ExactSession {
         #if canImport(UIKit)
         if let window = presenter.viewport.window {
             let began = CACurrentMediaTime()
-            render = FrameSampler.renderInventory(in: window, scroller: recording.scroller)
+            render = FrameSampler.renderInventory(in: window, scroller: recording.scroller,
+                                                  content: recording.scroller.map { presenter.scrollContent(of: $0).map(\.layer) })
             render?["ms"] = ((CACurrentMediaTime() - began) * 100_000).rounded() / 100
         }
         #endif
@@ -356,14 +357,15 @@ extension FrameSampler {
             "motion": motion,
             "hatches": HatchDiagnosticsLink.available ? "timed" : "not timed in a production build",
         ]
-        if let render { out["render"] = render.merging(["columns": renderColumns]) { a, _ in a } }
+        if let render { out["render"] = render }
         return out
     }
 }
 
 extension FrameSampler {
-    /// The render inventory's columns (`renderInventory`, iOS and tvOS)
-    static let renderColumns = ["kind", "place", "node", "top", "height", "count"]
+    /// The render inventory's columns (`renderInventory`, iOS and tvOS): a row's `count` is all its layers,
+    /// wherever they lie; `shown` those the window shows, and `pixels` their clipped bounds, as `features` counts them
+    static let renderColumns = ["kind", "place", "node", "top", "height", "count", "shown", "pixels"]
     /// Late frames a compact copy keeps before the render inventory's rows
     static let compactLateFirst = 12
     static let compactTotals = ["frames", "ms", "hz", "missed", "lateFrames", "hitchMsPerS", "causes", "worstIntervalMs", "meanMainMs", "maxMainMs", "meanWorkMs", "maxWorkMs", "meanCommitMs", "probe", "ownMeanMs", "ownMaxMs"]

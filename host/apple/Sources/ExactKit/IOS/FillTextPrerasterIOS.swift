@@ -747,6 +747,11 @@ final class FillPrerasterStore {
         }
     }
 
+    /// How many paragraphs wait on a pre-raster for their pixels.
+    func waiterCount() -> Int {
+        lock.withLock { entries.values.reduce(0) { $0 + $1.waiters.count } }
+    }
+
     /// Detaches waiters whose nodes moved past the scrollport (`abandonStale`).
     func detachStaleWaiters(passed: (NodeView) -> Bool) {
         let cleared: [NodeView] = lock.withLock {

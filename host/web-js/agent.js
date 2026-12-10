@@ -569,6 +569,8 @@ export function install(exact, { passive = false } = {}) {
       case 'logs': { const j = exact.journal, from = Math.max(req.since ?? 0, j.start); return { lines: j.slice(from - j.start), from, next: j.start + j.length, ...tags() }; }
       // `perf <target>` (LLP 1079 D2): the plan sites under a view, with their work (perf.js).
       case 'perf': {
+        // `perf render` (LLP 1144 D10) counts UIKit's layers
+        if (req.render) return { error: "perf render: the render inventory counts UIKit's layers, on iOS (`agent ios \"perf render\"`); a browser composites its own layers, which Chrome DevTools' Layers panel lists" };
         if (req.frames) return { virtual: true }; // the agent's clock presents no frame (LLP 1079 D4)
         if (req.streams) return { ...tags(), streamTiming: streamTiming(req.start) }; // LLP 1133.003 §9 (ts-stream.js)
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls, timed, and what their code counted (hatches.js).

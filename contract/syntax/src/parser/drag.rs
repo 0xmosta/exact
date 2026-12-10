@@ -39,6 +39,7 @@ fn refused_during_expect_name(step: &Step) -> &'static str {
         Step::ExpectWakelock { .. } => "expect wakelock",
         Step::ExpectDrag { .. } => "expect drag",
         Step::ExpectPerf { .. } => "expect perf",
+        Step::ExpectRender { .. } => "expect render",
         Step::ExpectNoFailures { .. } => "expect no failures",
         Step::Midi { .. } => "expect midi",
         _ => "expect",

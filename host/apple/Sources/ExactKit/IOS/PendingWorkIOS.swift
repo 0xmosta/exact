@@ -12,7 +12,7 @@ public final class FeelPendingWork: NSObject {
         guard Thread.isMainThread else { return -1 }
         return MainActor.assumeIsolated {
             guard let session = DevMenu.session else { return -1 }
-            return (session.rasters?.loadingOnScreen ?? 0) + session.presenter.textRasters.inFlight
+            return (session.rasters?.loadingOnScreen ?? 0) + session.presenter.textRasters.rastering
         }
     }
 }

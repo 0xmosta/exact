@@ -144,6 +144,19 @@ impl Parser {
                 return duplicate("launch line", launch_word(a), a.span(), first.span());
             }
         }
+        // `expect render` counts UIKit's layers, which only an iOS drive reads (LLP 1144 D10)
+        let ios_only = !hosts.is_empty() && hosts.iter().all(|h| h == "ios");
+        if let Some(step) = steps
+            .iter()
+            .find(|s| matches!(s, Step::ExpectRender { .. }))
+            .filter(|_| !ios_only)
+        {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: "`expect render` counts UIKit's layers, which only an iOS drive reads: write `on ios` after the test's name".into(),
+                span: step.span(),
+            });
+        }
         if let Some(Step::ExpectPerf { span, .. }) = steps
             .iter()
             .take_while(|s| !matches!(s, Step::Perf { .. }))
@@ -171,6 +184,7 @@ impl Parser {
         for step in &steps {
             let refused = match step {
                 Step::Perf { .. } | Step::ExpectPerf { .. } => Some("a `perf` block measures steps; its `expect perf` lines follow it, and blocks do not nest".to_string()),
+                Step::ExpectRender { .. } => Some("`expect render` waits for the screen to settle on the wall clock, so it cannot run in a `perf` block; put it after the block".to_string()),
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Background { .. } => Some("`background` waits on iOS and the wall clock, so it cannot run in a `perf` block".to_string()),
@@ -1263,6 +1277,7 @@ impl Parser {
                     "mediasession" => self.expect_media_session(span)?,
                     "drag" => self.expect_drag(span)?,
                     "perf" => self.expect_perf(span)?,
+                    "render" => self.expect_render(span)?,
                     "no" => {
                         self.expect_word("failures")?;
                         Step::ExpectNoFailures { span }
@@ -1283,7 +1298,7 @@ impl Parser {
                         };
                         return self.err(
                             "syntax-expected-step",
-                            format!("`expect` reads `tree`, `text`, `name`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `open`, `closed`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
+                            format!("`expect` reads `tree`, `text`, `name`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `open`, `closed`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, `render`, or `no failures`, not `{other}`{hint}"),
                         );
                     }
                 }

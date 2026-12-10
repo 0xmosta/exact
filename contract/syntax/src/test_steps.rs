@@ -942,6 +942,26 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `expect render <kind> [in "<scroller>"] [except "<name>" …] [pixels]
+    /// ==|<= n` (LLP 1144 D10): the layers of a kind that can cost the render
+    /// server an offscreen pass that the window shows, or their pixels.
+    ExpectRender {
+        /// One of the render inventory's `features` or `private` names.
+        kind: String,
+        /// The scroller whose content alone counts, as a target, or `page`.
+        scroller: Option<String>,
+        /// The nodes whose layers do not count, by the names `perf render`
+        /// gives its rows (a testId, else `#id`, else `node N`).
+        except: Vec<String>,
+        /// Their pixels rather than how many.
+        pixels: bool,
+        /// `<=` rather than `==`.
+        at_most: bool,
+        /// The bound.
+        value: u64,
+        /// Where.
+        span: Span,
+    },
     /// `expect no failures`: no resource or send failed, and the runner
     /// raised no alert, that the test did not arrange (LLP 1146 D4).
     ExpectNoFailures {

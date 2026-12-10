@@ -132,6 +132,7 @@ let agentSources = development ? [] : [
     "IOS/AgentNativeIOS.swift",
     "IOS/AgentPanIOS.swift",
     "IOS/AgentPictureIOS.swift",
+    "IOS/AgentRenderIOS.swift",
     "IOS/AgentRevealIOS.swift",
     "IOS/AgentTitleIOS.swift",
     "Mac/AgentMac.swift",

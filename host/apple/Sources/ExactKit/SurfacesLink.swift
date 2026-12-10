@@ -110,7 +110,8 @@ package protocol Canvases: AnyObject {
     func lifecycleFrame()
     var lifecycleNeedsRetry: Bool { get }
     // The agent's seams (LLP 1046.001).
-    func waitUntilReady() -> Bool
+    /// Whether every canvas's creation finished by `deadline`.
+    func waitUntilReady(until deadline: ContinuousClock.Instant) -> Bool
     func sampledFrame(of view: NodeView) -> CGImage?
     func decorate(_ request: [String: Any], _ reply: [String: Any]) -> [String: Any]
     func worlds(_ request: [String: Any]) -> [[String: Any]]
@@ -131,6 +132,8 @@ package protocol Canvases: AnyObject {
 }
 
 extension Canvases {
+    /// Canvas creation, waited for up to 20 s.
+    func waitUntilReady() -> Bool { waitUntilReady(until: .now + .seconds(20)) }
     package func input(_ view: NodeView, _ event: [String: Any]) -> Bool { input(view, event, timestamp: nil) }
     func pressedControlKey(_ code: String, down: Bool, timestamp: Double?) -> Bool {
         pressedControlKey(code, down: down, canvas: nil, timestamp: timestamp)
@@ -162,7 +165,8 @@ package protocol Canvas2DCanvases: AnyObject {
     func pictureChanged(_ src: String)
     /// Lands before the frame commits the first pixels of each canvas that `shows` and has shown none.
     func landFirstPixels(where shows: (UInt32) -> Bool)
-    func waitForReplays(timeout: TimeInterval)
+    /// Whether every pending replay finished within `timeout`.
+    @discardableResult func waitForReplays(timeout: TimeInterval) -> Bool
     /// The kept bitmap of canvas `id` encoded as `type` at `quality`, or as a
     /// PNG where ImageIO cannot write that type; nil when it cannot be encoded
     /// (LLP 1056 D9, as amended for expo/exact#188 and #504). `snapshot` runs
@@ -171,7 +175,7 @@ package protocol Canvas2DCanvases: AnyObject {
 }
 
 extension Canvas2DCanvases {
-    func waitForReplays() { waitForReplays(timeout: 1) }
+    @discardableResult func waitForReplays() -> Bool { waitForReplays(timeout: 1) }
 }
 
 /// A GPU surface's view (a node's `metal`).
@@ -256,7 +260,7 @@ final class NoCanvases: Canvases {
     func refreshLifecycle() {}
     func lifecycleFrame() {}
     var lifecycleNeedsRetry: Bool { false }
-    func waitUntilReady() -> Bool { true }
+    func waitUntilReady(until deadline: ContinuousClock.Instant) -> Bool { true }
     func sampledFrame(of view: NodeView) -> CGImage? { nil }
     func decorate(_ request: [String: Any], _ reply: [String: Any]) -> [String: Any] { reply }
     func worlds(_ request: [String: Any]) -> [[String: Any]] { [] }
@@ -294,6 +298,6 @@ final class NoCanvas2D: Canvas2DCanvases {
     func drop(_ srcs: [String]) {}
     func pictureChanged(_ src: String) {}
     func landFirstPixels(where shows: (UInt32) -> Bool) {}
-    func waitForReplays(timeout: TimeInterval) {}
+    func waitForReplays(timeout: TimeInterval) -> Bool { true }
     func capture(_ id: UInt32, lifetime: UInt64, generation: UInt32, sequence: UInt64, width: Int, height: Int, type: String, quality: Double?, snapshot: @escaping (() -> Bool) -> Bool, done: @escaping (Data?) -> Void) { done(nil) }
 }

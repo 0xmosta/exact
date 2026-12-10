@@ -238,6 +238,16 @@ final class DocumentScrollByTests: XCTestCase {
         p.scrollDocumentBy([40, 180])
         XCTAssertEqual(contentViewport.contentOffset.x, 40 - inset.left, accuracy: 1)
         XCTAssertEqual(contentViewport.contentOffset.y, 180 - inset.top, accuracy: 1)
+        // `perf render` follows the same scroller, with the active route's document as its content
+        let masked = UIView(frame: CGRect(x: 0, y: 20, width: 100, height: 40))
+        masked.layer.mask = CALayer()
+        masked.layer.mask?.frame = masked.bounds
+        try XCTUnwrap(p.views[3]).addSubview(masked)
+        let render = Agent(session: session).render(["scroller": "page"])
+        masked.removeFromSuperview()
+        XCTAssertEqual(render["offset"] as? Double, (contentViewport.contentOffset.y * 100).rounded() / 100)
+        let mask = try XCTUnwrap((render["rows"] as? [[Any]])?.first { $0[0] as? String == "mask" }, "\(render)")
+        XCTAssertEqual([mask[1], mask[3], mask[4]] as NSArray, ["content", 20, 40] as NSArray, "in the document's coordinates")
         p.scrollDocumentBy([99999, 99999])
         XCTAssertEqual(contentViewport.contentOffset.x, maxX, accuracy: 1)
         XCTAssertEqual(contentViewport.contentOffset.y, maxY, accuracy: 1)

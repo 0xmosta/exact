@@ -182,6 +182,12 @@ extension ExactSession {
         if !applying, !landing { presenter.finishTeardown() }
     }
 
+    /// Whether the runner's work has yet to show: a slice staged, on the owner, or published and not landed, as
+    /// `drainFill` waits for it. A read samples it without waiting; the main queue lands it.
+    var fillPending: Bool {
+        stage != nil || ownerInFlight || hasPublished() || !pending.isEmpty || presenter.collections.waitingForOwner
+    }
+
     func landPublished(aligned: Bool = false) {
         if !aligned, deferLateFillLanding() { return }
         if !aligned { noteImmediatePublishedLanding() }

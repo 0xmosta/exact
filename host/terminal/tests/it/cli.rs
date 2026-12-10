@@ -834,6 +834,14 @@ fn typing_a_disabled_field_never_falls_back_to_previous_focus() {
     assert!(err.contains("#locked"), "{err}");
 }
 
+// LLP 1144 D10: a terminal has no layers for the agent's `perf render` to count, and says what does.
+#[test]
+fn perf_render_is_refused_naming_where_it_counts() {
+    let (ok, out, err) = run("render", &["perf", "render"]);
+    assert!(!ok, "{out}\n{err}");
+    assert!(err.contains("(`agent ios \"perf render\"`)"), "{err}");
+}
+
 fn run(name: &str, ops: &[&str]) -> (bool, String, String) {
     run_in("--inline", name, ops)
 }

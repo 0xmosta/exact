@@ -33,7 +33,7 @@
 //     (type <surface> message <text>: a world's Input::messages) | close | session <label> (the later ops go to the
 //     window that label names: main, a link's target, window-<n>; a sample host's pane) | sample <x> <y> […] (extended linear sRGB on Apple, screenshot sRGB elsewhere
 //     under view points, LLP 1100 D12) | prefer <media feature or page fact> <value> […] | perf [<target>] [during
-//     "<op>" …] | perf frames [late <n>] | perf hatches [during "<op>" …] | perf streams [start]
+//     "<op>" …] | perf frames [late <n>] | perf hatches [during "<op>" …] | perf streams [start] | perf render [--scroller <target>]
 //   bun scripts/agent.mjs trace <file> | trace --phone <name|udid> | trace --device | trace --pid <pid> [--plan
 //     <plan|map|dir>] [--out <file>] (a development session's trace, LLP 1079 D5: no app runs; a phone's last, copied
 //     off it; a running Mac or simulator app's, asked by SIGUSR1, LLP 1142 D5)
@@ -49,7 +49,7 @@
 import {
   refusalMessage,
   MalformedOperation,
-  inputJSON,
+  stepWords,
   holdOf,
   typeCommand,
   tapWords,
@@ -88,6 +88,7 @@ import { writeSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkOp } from './agent-check.mjs';
+import { isRenderStep, renderStep } from './agent-render.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
 import { compileTestFile, driveNotes, runTests, reloadWeb, faultGrants, loopbackOrigins, pageOriginOf, resolveNativeFaultOrigins, faultRequest, testScope, testUnlaunched } from './agent-test.mjs';
@@ -542,6 +543,7 @@ export async function main(argv, injected = {}) {
             'perf frames report [app|scroll|window]',
             'perf frames live <ms>',
             "perf streams [start] (each stream message's receipt to mapper entry, decode and commit, LLP 1133.003 §9)",
+            "perf render [--scroller <target>] (iOS: what the window gives Core Animation that can cost the render server an offscreen pass, per kind and by node; --scroller places rows in that scroller's content, page the document's)",
           ].join(' | '),
         "       bun scripts/agent.mjs trace <file>   (a development session's trace, LLP 1079 D5)",
         "       bun scripts/agent.mjs trace --phone <name|udid> | trace --device [--app <name>]   (a phone's last Save Trace, copied off it)",
@@ -663,15 +665,7 @@ export async function main(argv, injected = {}) {
     }
     if (/^(?:type|post)(\s|$)/.test(trimmed))
       return [trimmed.slice(0, 4), await s.type(...(trimmed.startsWith('post') ? postCommand : typeCommand)(trimmed))];
-    // A target of several words is quoted inside the op: `tap "Sky off"`.
-    const named = trimmed.match(/^(tap|tree|state|layout|perf|session)\s+"((?:[^"\\]|\\.)*)"(?:\s+([\s\S]*))?$/);
-    // A picture's path with spaces is quoted, in either quote, and read as written: `C:\Users\…` keeps its backslashes.
-    const pathed = trimmed.match(/^(screenshot)\s+(["'])([^"']+)\2(?:\s+([\s\S]*))?$/);
-    const [op, ...args] = named
-      ? [named[1], inputJSON(`"${named[2]}"`), ...(named[3] ? named[3].split(/\s+/) : [])]
-      : pathed
-        ? [pathed[1], pathed[3], ...(pathed[4] ? pathed[4].split(/\s+/) : [])]
-        : trimmed.split(/\s+/);
+    const { words: [op, ...args], named, pathed } = stepWords(trimmed);
     if (
       op === 'screenshot' &&
       !pathed &&
@@ -848,6 +842,11 @@ export async function main(argv, injected = {}) {
         break;
       }
       case 'perf':
+        // LLP 1144 D10: what can cost the render server an offscreen pass, at rest
+        if (isRenderStep(trimmed)) {
+          r = await renderStep(s, trimmed);
+          break;
+        }
         // `during` measures one session's work.
         r = await perfOp(s, args, line, l => {
           if (/^\s*session(\s|$)/.test(l)) throw new MalformedOperation('perf … during measures one session: put `session <label>` before the perf op');

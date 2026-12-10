@@ -610,9 +610,10 @@ final class Canvas2DHost: Canvas2DEnv {
     }
 
     /// An agent's picture waits for the replays already dispatched to show.
-    func waitForReplays(timeout: TimeInterval = 1) {
-        let end = Date(timeIntervalSinceNow: timeout)
-        while pending > 0 && Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002)) }
+    @discardableResult func waitForReplays(timeout: TimeInterval = 1) -> Bool {
+        let end = ContinuousClock.now + .seconds(timeout)
+        while pending > 0 && ContinuousClock.now < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002)) }
+        return pending == 0
     }
 
     func place(_ id: UInt32, in box: CGRect, radii: [CGSize], placement: @escaping (CGSize) -> CGRect) {

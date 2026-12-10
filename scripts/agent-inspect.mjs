@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSyn
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { renderAx } from './agent-ax.mjs';
+import { renderText } from './agent-render.mjs';
 import { dragNote } from './agent-drag-out.mjs';
 import { decodePng, encodePng, shrink } from './png.mjs';
 
@@ -833,6 +834,7 @@ function renderTrack(r) {
 }
 
 export function renderPerf(r) {
+  if (r.columns && r.features) return renderText(r); // `perf render`, LLP 1144 D10 (agent-render.mjs)
   if (r.format === 'exact.frame-health.track/1' || ((r.track === false || r.track === true) && r.sites === undefined)) return renderTrack(r);
   if (r.format === 'exact.frame-health.metrics/2') return renderFrameHealthMetrics(r);
   if (r.format === 'exact.frame-health/2') return renderFrameHealthReport(r);

@@ -103,6 +103,7 @@ leaves!(
     u16,
     [u16; 2],
     u32,
+    u64,
     usize,
     BinOp,
     LayoutOperand,
@@ -211,7 +212,7 @@ record_variants! {
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span }, ExpectDrag { target, kind, present, value, name, span },
-        Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectNoFailures { span },
+        Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectRender { kind, scroller, except, pixels, at_most, value, span }, ExpectNoFailures { span },
     }
 }
 // MIDI's test steps carry no spans of their own.
@@ -420,6 +421,7 @@ impl Step {
             | Step::ExpectMediaSessionAction { span, .. }
             | Step::Perf { span, .. }
             | Step::ExpectPerf { span, .. }
+            | Step::ExpectRender { span, .. }
             | Step::ExpectNoFailures { span } => *span,
         }
     }
