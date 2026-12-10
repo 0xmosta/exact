@@ -38,14 +38,18 @@ final class RasterRevealIOSTests: XCTestCase {
         return window
     }
 
-    /// Runs `body` where a press's handler runs: in the event dispatch of one of UIKit's updates of `view`, with a
-    /// whole allowance before the update's deadline. Before iOS 18 the host reads no update, and `body` runs at once.
+    /// Runs `body` where a press's handler runs: in the event dispatch of one of UIKit's updates of `view`, with the
+    /// update's time before its deadline. Before iOS 18 the host reads no update, and `body` runs at once.
     private func inAnUpdate(of view: UIView, _ body: @escaping () -> Void) {
         guard #available(iOS 18, *) else { body(); return }
-        var done = false
+        var updates = 0, done = false
         let link = UIUpdateLink(view: view)
         link.addAction(to: .beforeEventDispatch) { link, info in
-            guard !done, info.completionDeadlineTime - CACurrentMediaTime() > 1.5 * RevealCoordinator.allowanceSeconds else { return }
+            updates += 1
+            // Pass the first update the link's request brings: its model time has passed, so it can begin anywhere
+            // in its refresh. Those after it begin at their model time, a refresh before their deadline.
+            guard !done, updates > 1,
+                  info.completionDeadlineTime - CACurrentMediaTime() > 1.5 * RevealCoordinator.allowanceSeconds else { return }
             link.isEnabled = false
             body()
             done = true
@@ -53,6 +57,12 @@ final class RasterRevealIOSTests: XCTestCase {
         link.requiresContinuousUpdates = true
         link.isEnabled = true
         waitFor("one of UIKit's updates") { done }
+    }
+
+    /// The reveal journal's misses, which say why a wait was cut or skipped
+    private func journal(_ loader: RasterLoader) -> String {
+        let misses = (loader.diagnostics["reveal"] as? [String: Any])?["misses"] as? [[String: Any]] ?? []
+        return "misses: \(misses.map { "\($0["view"] ?? "?") \($0["reason"] ?? "?")" })"
     }
 
     private func mountBatch(id: UInt32, source: String, decoding: String?, size: Int = 48, hidden: Bool = false) -> Batch {
@@ -96,7 +106,7 @@ final class RasterRevealIOSTests: XCTestCase {
             }
         }
         let view = try XCTUnwrap(presenter.views[10])
-        XCTAssertNotNil(view.raster, "discrete-input reveal should wait for small sync thumbnail in the same frame")
+        XCTAssertNotNil(view.raster, "discrete-input reveal should wait for small sync thumbnail in the same frame; \(journal(loader))")
         XCTAssertNotNil(view.imageContentLayer?.contents, "pixels should be placed on layer before frame commit")
         let revealDiag = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
         if let waits = revealDiag["waits"] as? Int, waits > 0 {
@@ -125,7 +135,7 @@ final class RasterRevealIOSTests: XCTestCase {
         waitFor("ordinary async decode completes") { presenter.views[11]?.raster != nil }
     }
 
-    func testTwoEligibleChangesShareOneFrameAllowanceAndProjectionArmsFreshFrame() throws {
+    func testTwoEligibleChangesShareOneFrameAllowanceAndTheNextFrameArmsItsOwn() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "hosted test app required") }
         ExactImages.install()
         let session = ExactApp.shared.makeSession(label: "d6-reveal-allowance")
@@ -152,19 +162,19 @@ final class RasterRevealIOSTests: XCTestCase {
         let misses = (diag1["misses"] as? [[String: Any]]) ?? []
         XCTAssertTrue(misses.contains { ($0["reason"] as? String) == "allowance spent" }, "should journal spent allowance: \(misses)")
 
-        // Next frame submission resets allowance; a carried projection arms that frame's fresh allowance.
+        // The frame's submission ends its allowance; a reveal in the next frame arms that frame's own.
         loader.reveal.resetFrameAllowance()
         inAnUpdate(of: presenter.viewport) {
             loader.reveal.beginOrTakeOverReveal(.key)
             session.applyNow(self.mountBatch(id: 21, source: p2, decoding: "sync", size: 48))
-            if let root = presenter.views[21] { loader.presentProjection(root, in: session) }
         }
-        XCTAssertNotNil(presenter.views[21]?.raster, "expanded projection on next display tick arms fresh allowance and lands sync pixels")
+        XCTAssertNotNil(presenter.views[21]?.raster, "a reveal in the next frame arms its own allowance and lands sync pixels; \(journal(loader))")
     }
 
     /// An allowance armed while UIKit has an update scheduled or running is that update's. A main-queue turn before
-    /// the update's commit and a later phase of the update share it; the commit ends it, also when it was armed
-    /// within the update, as a press's handler arms it; and it stops at the update's deadline, after the commit too.
+    /// the update's commit and a later phase of the update share it; the commit ends it and its counts, also when it
+    /// was armed within the update, as a press's handler arms it; and it stops at the update's deadline, after the
+    /// commit too. One armed after the commit is that update's alone: a turn between updates arms its own.
     func testAnUpdatesRevealsShareItsAllowanceUntilItsCommit() throws {
         guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateInfo needs iOS 18") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit runs UI updates for a scene's windows") }
@@ -180,12 +190,14 @@ final class RasterRevealIOSTests: XCTestCase {
         var commits = 0
         var first: Double?, acrossTurn: Bool?, acrossPhases: Bool?, afterCommit: (end: Double, armed: Bool)?
         var stops: (deadline: Double, near: Double, far: Double)?, inEvents: Double?, afterItsCommit: (end: Double, armed: Bool)?
-        var committed: (deadline: Double, near: Double)?
+        var committed: (deadline: Double, near: Double)?, betweenUpdates: (end: Double, armed: Bool)?
+        var countedAfterCommit: Int?, countedAfterItsCommit: Int?
         let updates = UIUpdateLink(view: viewport)
         updates.addAction(to: .afterUpdateScheduled) { _, _ in
             guard acrossTurn == nil else { return }
             reveal.resetFrameAllowance()
             let armed = reveal.armAllowance(now: past + 1, for: viewport).end, before = commits
+            reveal.frameWaitedPictures = 3
             first = armed
             DispatchQueue.main.async {
                 // An update scheduled late commits before this turn: the next one decides
@@ -204,6 +216,7 @@ final class RasterRevealIOSTests: XCTestCase {
             stops = (deadline, near, far)
             reveal.resetFrameAllowance()
             inEvents = reveal.armAllowance(now: past + 5, for: viewport).end
+            reveal.frameWaitedPictures = 5
         }
         updates.addAction(to: .beforeCATransactionCommit) { _, _ in
             guard acrossTurn != nil, acrossPhases == nil, let first else { return }
@@ -213,26 +226,43 @@ final class RasterRevealIOSTests: XCTestCase {
         updates.addAction(to: .afterCATransactionCommit) { _, _ in commits += 1 }
         updates.addAction(to: .afterUpdateComplete) { _, info in
             if inEvents != nil, afterItsCommit == nil {
+                countedAfterItsCommit = reveal.frameWaitedPictures
                 afterItsCommit = reveal.armAllowance(now: past + 6, for: viewport)
                 reveal.resetFrameAllowance()
                 committed = (info.completionDeadlineTime, reveal.armAllowance(now: info.completionDeadlineTime - 0.001, for: viewport).end)
             }
-            if acrossPhases != nil, afterCommit == nil { afterCommit = reveal.armAllowance(now: past + 4, for: viewport) }
+            if committed != nil, betweenUpdates == nil {
+                reveal.resetFrameAllowance()
+                _ = reveal.armAllowance(now: past + 7, for: viewport)
+                DispatchQueue.main.async {
+                    // A turn that reads the next update, scheduled already, is not between updates: the next end decides
+                    guard betweenUpdates == nil, UIUpdateInfo.current(for: viewport) == nil else { return }
+                    betweenUpdates = reveal.armAllowance(now: past + 8, for: viewport)
+                }
+            }
+            if acrossPhases != nil, afterCommit == nil {
+                countedAfterCommit = reveal.frameWaitedPictures
+                afterCommit = reveal.armAllowance(now: past + 4, for: viewport)
+            }
         }
         updates.requiresContinuousUpdates = true
         updates.isEnabled = true
         defer { updates.isEnabled = false }
-        waitFor("UIKit's updates") { committed != nil }
+        waitFor("UIKit's updates") { betweenUpdates != nil }
         XCTAssertEqual(acrossTurn, true, "a main-queue turn before the scheduled update's commit shares its allowance")
         XCTAssertEqual(acrossPhases, true, "and so does a later phase of the update")
-        XCTAssertEqual(afterCommit?.armed, true, "the commit ended it")
+        XCTAssertEqual(countedAfterCommit, 0, "the commit ended it and its counts")
+        XCTAssertEqual(afterCommit?.armed, true)
         XCTAssertEqual(afterCommit?.end, past + 4 + whole)
         let s = try XCTUnwrap(stops)
         XCTAssertEqual(s.near, s.deadline, "an allowance armed 1 ms before the update's deadline stops at it")
         XCTAssertEqual(s.far, s.deadline - 0.010 + whole, "one armed 10 ms before it lasts its 4 ms")
         XCTAssertEqual(inEvents, past + 5 + whole)
-        XCTAssertEqual(afterItsCommit?.armed, true, "the update's commit ended the allowance armed in its event phase")
+        XCTAssertEqual(countedAfterItsCommit, 0, "the update's commit ended the allowance armed in its event phase")
+        XCTAssertEqual(afterItsCommit?.armed, true)
         XCTAssertEqual(committed?.near, committed?.deadline, "after its commit the update's deadline still stops an allowance")
+        XCTAssertEqual(betweenUpdates?.armed, true, "a turn between updates does not share an allowance armed in an update")
+        XCTAssertEqual(betweenUpdates?.end, past + 8 + whole)
     }
 
     /// An allowance armed between updates has no deadline and stands until UIKit commits. A later turn between
@@ -382,7 +412,7 @@ final class RasterRevealIOSTests: XCTestCase {
             }
         }
         let diag = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
-        XCTAssertEqual(diag["waits"] as? Int, 1, "bounded reveal wait should run once")
+        XCTAssertEqual(diag["waits"] as? Int, 1, "bounded reveal wait should run once; \(journal(loader))")
         let misses = (diag["misses"] as? [[String: Any]]) ?? []
         XCTAssertTrue(misses.contains { ($0["reason"] as? String) == "over 16 pictures" }, "17th sync image should journal cap miss: \(misses)")
     }

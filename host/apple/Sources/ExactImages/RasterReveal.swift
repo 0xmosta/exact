@@ -128,12 +128,13 @@ final class RevealCoordinator {
     }
 
     /// Whether a reveal shares `allowance` while `update` is scheduled or running (nil: between updates). In an update
-    /// it shares one armed in that update and one that ends after the update's model time; any other ran out before
-    /// this update's time began and took none of it. Between updates it shares one armed between updates, which
-    /// stands until UIKit commits.
+    /// it shares one armed in that update, and one armed between updates that ends after the update's model time.
+    /// One armed in another update is that update's alone, and one that ended sooner took none of this update's
+    /// time. Between updates it shares one armed between updates, which stands until UIKit commits.
     private func stands(_ allowance: (end: Double, update: Double?), in update: (model: Double, deadline: Double)?) -> Bool {
         guard let update else { return allowance.update == nil }
-        return allowance.update == update.model || allowance.end > update.model
+        if let armedIn = allowance.update { return armedIn == update.model }
+        return allowance.end > update.model
     }
 
     /// The `modelTime` and `completionDeadlineTime` of the UI update of `view` that is scheduled or running, on iOS
