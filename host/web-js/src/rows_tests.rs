@@ -911,3 +911,26 @@ fn viewport_translate_and_active_translate_emit_in_web_js() {
         "{combined}"
     );
 }
+
+#[test]
+fn computed_active_transition_alone_validates_on_web_js() {
+    let plan = contract::compile(
+        r#"component App
+  state timing = "translate 60ms ease-out"
+  action invalidate
+    timing = "translate bogus"
+  view
+    column press=invalidate testId="timing-only"
+      :active
+        transition = timing
+      text "Timing only"
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(
+        out.js.contains("invalid press-transition value") && out.js.contains("$parseTransition"),
+        "{}",
+        out.js
+    );
+}

@@ -748,16 +748,16 @@ impl Em<'_> {
                 writes
             }
             StyleId::PressTransition => {
-                if has_press {
+                let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
+                let (say, view) = (self.uses.rt("say"), self.uses.rt("viewId"));
+                let map = if has_press {
                     let spring = self.uses.constant("$transitionSpring", style::transition_spring);
-                    let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
-                    let (say, view) = (self.uses.rt("say"), self.uses.rt("viewId"));
-                    let map = crate::paint::press_timing_map(&parser, &spring, b.written, Some((&say, &view)));
-                    let map = self.uses.share('m', map);
-                    one("--exact-press-timing-in", Some(format!("v=>{map}(v,{e})")))
+                    crate::paint::press_timing_map(&parser, &spring, b.written, Some((&say, &view)))
                 } else {
-                    vec![]
-                }
+                    crate::paint::press_timing_check(&parser, &say, &view)
+                };
+                let map = self.uses.share('m', map);
+                one("--exact-press-timing-in", Some(format!("v=>{map}(v,{e})")))
             }
             StyleId::LayoutTransition => {
                 let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);

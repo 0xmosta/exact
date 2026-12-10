@@ -677,3 +677,71 @@ fn apple_host_bake_counts_tvos_target_in_safe_area_warnings() {
         assert_eq!(warned.len(), expected, "{target_os}: {warned:?}");
     }
 }
+
+#[test]
+fn portable_rel_prefixes_drive_like_posix_dirs_and_watch_app_includes_watch_entry_root() {
+    assert_eq!(
+        super::portable_rel(std::path::Path::new("C:/report.contract")),
+        "./C:/report.contract"
+    );
+    assert_eq!(
+        super::portable_rel(std::path::Path::new("views/report.contract")),
+        "views/report.contract"
+    );
+    #[cfg(unix)]
+    {
+        let root = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-bake-watch-root-{}", std::process::id())),
+        );
+        let stage = root.join("stage");
+        let phone = stage.join("CI_BUILDER/phone");
+        let watch = stage.join("CI_BUILDER/watch");
+        std::fs::create_dir_all(&phone).unwrap();
+        std::fs::create_dir_all(watch.join("node_modules/dial")).unwrap();
+        std::fs::write(
+            stage.join("app.json"),
+            r#"{"app":{"id":"com.example.w","name":"W"},"watch":{"source":"watch.contract","component":"Watch"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            phone.join("app.contract"),
+            "component App\n  view\n    text \"p\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            watch.join("node_modules/dial/package.json"),
+            r#"{"name":"dial","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            watch.join("node_modules/dial/index.contract"),
+            "component Dial\n  view\n    text \"d\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            watch.join("watch.contract"),
+            "use Dial from \"dial\"\ncomponent Watch\n  view\n    Dial()\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(phone.join("app.contract"), stage.join("app.contract")).unwrap();
+        std::os::unix::fs::symlink(watch.join("watch.contract"), stage.join("watch.contract"))
+            .unwrap();
+        let manifest = contract::Manifest::read(&stage).unwrap();
+        let (sources, _) = super::watch_app(
+            &stage,
+            &manifest,
+            Some(&stage.join("app.contract")),
+            false,
+            |_| (),
+        )
+        .unwrap();
+        let dial = watch
+            .join("node_modules/dial/index.contract")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(
+            sources.watch_names.get(&dial).map(String::as_str),
+            Some("node_modules/dial/index.contract")
+        );
+    }
+}

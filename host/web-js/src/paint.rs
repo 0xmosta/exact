@@ -100,6 +100,13 @@ pub(super) fn press_timing_map(
     )
 }
 
+/// Validate a computed `:active transition` on a node with no press paint, journaling invalid values.
+pub(super) fn press_timing_check(parser: &str, say: &str, view: &str) -> String {
+    format!(
+        "(v,el)=>{{if(v!=null&&!({parser})(v,false)){{{say}(`view ${{{view}(el)}}: invalid press-transition value ${{JSON.stringify(v)}}; unset`);}}return null;}}"
+    )
+}
+
 fn animations(plan: &Plan, words: &str) -> String {
     let names: Vec<_> = plan
         .keyframes

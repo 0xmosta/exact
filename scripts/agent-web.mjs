@@ -132,16 +132,14 @@ export function storedScript(env, origin) {
     if (window !== window.top || location.origin !== origin) return;
     globalThis.__exactSeedStored = (prefix, secret, plainSecrets) => {
       delete globalThis.__exactSeedStored;
-      const allowed = Array.isArray(plainSecrets) ? new Set(plainSecrets) : null;
-      if (allowed) {
-        for (const [name] of entries) {
-          if (!name.startsWith('#oauth.') && !name.startsWith('#secret.')) continue;
-          const key = name.startsWith('#oauth.') ? name.slice('#oauth.'.length) : name.slice('#secret.'.length);
-          if (!allowed.has(key)) {
-            const message = `stored: secret "${key}" requires a plain secret.keep grant`;
-            globalThis.__exactSeedError = message;
-            throw new Error(message);
-          }
+      const allowed = new Set(Array.isArray(plainSecrets) ? plainSecrets : []);
+      for (const [name] of entries) {
+        if (!name.startsWith('#oauth.') && !name.startsWith('#secret.')) continue;
+        const key = name.startsWith('#oauth.') ? name.slice('#oauth.'.length) : name.slice('#secret.'.length);
+        if (!allowed.has(key)) {
+          const message = `stored: secret "${key}" requires a plain secret.keep grant`;
+          globalThis.__exactSeedError = message;
+          throw new Error(message);
         }
       }
       for (const [name, json] of entries) {

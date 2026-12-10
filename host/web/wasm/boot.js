@@ -8,6 +8,20 @@ import { forgetList } from "./views.js";
 import { engagement } from "../engagement.js";
 import { loadOnce } from '../load-once.js';
 
+/** Plain `secret.keep` grant names baked into `compat.inputs.grantCeiling` (excluding presence-locked names). */
+export function plainSecretGrants(ceiling) {
+  const plain = new Set(), presence = new Set();
+  for (const raw of String(ceiling ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    let words = line.split(/\s+/);
+    if (words[0] === "development") words = words.slice(1);
+    if (words[0] === "secret.keep" && words.length >= 2) (words.length === 2 ? plain : presence).add(words[1]);
+  }
+  for (const name of presence) plain.delete(name);
+  return [...plain];
+}
+
 // A trap leaves the module as it stopped (a Rust borrow held, a batch half
 // applied), so every later call traps again. The first one stops the page's
 // calls: the clock ends, a later call throws `ModuleStopped` without entering
@@ -679,7 +693,7 @@ export async function main() {
   setInputReady(false);
   // Every data executor activates after the baked first pixel.
   if (agentKeepsStore) {
-    if (agentMode) globalThis.__exactSeedStored?.(statePrefix(), "exact.secret.");
+    if (agentMode) globalThis.__exactSeedStored?.(statePrefix(), "exact.secret.", plainSecretGrants(globalThis.exact.compat?.inputs?.grantCeiling));
     // Another tab's write or `forget`, or another frame's in this tab's `sessionStorage` (LLP 1018 D2): the area as it
     // is now, not the event's value, so two tabs that write at once end on the value the store holds, and the key the
     // event names, whose slot takes the store's value even when it looks unchanged. Before the first boot there is

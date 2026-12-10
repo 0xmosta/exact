@@ -149,5 +149,37 @@ test('tryFastSimulatorRun handles live reuse, checks moduleRefusal on TS edits, 
       log: () => {},
     });
     expect(widgetChange).toEqual({ handled: false, reason: 'widget contracts changed' });
+
+    // 5. A changed SOURCE_DATE_EPOCH bypasses fast reuse so the bundle is restamped.
+    writeFileSync(receiptFile, JSON.stringify({ built: '1970-01-01T00:00:01.000Z', build: { trust: 'development' } }));
+    const unchangedBuild = {
+      nativeBuild: () => ({ built: builtBundle, receipt: receiptFile, changed: [], missing: false }),
+      planSource: () => true,
+      buildRefusal: () => null,
+    };
+    const epochChanged = await tryFastSimulatorRun({
+      app, dev, args: ['--ios', '--run'],
+      launchEnv: {},
+      env: { SOURCE_DATE_EPOCH: '2' },
+      install: () => {}, installedCheck: () => true, bootSim: () => dev,
+      agentLaunchModule: fakeAgentLaunch,
+      agentBuildModule: unchangedBuild,
+      log: () => {},
+    });
+    expect(epochChanged).toEqual({ handled: false, reason: 'SOURCE_DATE_EPOCH changed' });
+
+    launches.length = 0;
+    const epochMatched = await tryFastSimulatorRun({
+      app, dev, args: ['--ios', '--run'],
+      launchEnv: {},
+      env: { SOURCE_DATE_EPOCH: '1' },
+      install: () => {}, installedCheck: () => true, bootSim: () => dev,
+      launchFn: async (_d, _id, env) => { launches.push(env); return { pid: 12 }; },
+      agentLaunchModule: fakeAgentLaunch,
+      agentBuildModule: unchangedBuild,
+      log: () => {},
+    });
+    expect(epochMatched.handled).toBe(true);
+    expect(launches).toEqual([{}]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

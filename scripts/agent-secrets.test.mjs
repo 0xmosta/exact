@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, toNamespacedPath } from 'node:path';
 import { appleArtifacts } from '../host/apple/build.mjs';
@@ -99,6 +99,30 @@ test('storedScript seeds #secret.<name> and enforces plainSecrets allowlist with
   expect(err).not.toContain('tok-42');
   expect(g2.__exactSeedError).toBe(err);
   expect(written.size).toBe(0);
+
+  // Missing allowlist fails closed for secret entries while still allowing ordinary stored slots.
+  const g3 = {}, written3 = new Map();
+  fn2(win, { origin: 'http://127.0.0.1:4000' }, { setItem: (k, v) => written3.set(k, v) }, { setItem: (k, v) => written3.set(k, v) }, g3);
+  let missingErr = '';
+  try { g3.__exactSeedStored('exact.state.', 'exact.secret.'); } catch (e) { missingErr = e.message; }
+  expect(missingErr).toContain('ok.token');
+  expect(g3.__exactSeedError).toBe(missingErr);
+  expect(written3.size).toBe(0);
+
+  // Wasm boot extracts plain secret.keep grants from compat.inputs.grantCeiling and passes them to __exactSeedStored.
+  const bootText = readFileSync(resolve(import.meta.dir, '../host/web/wasm/boot.js'), 'utf8');
+  expect(bootText).toContain('__exactSeedStored?.(statePrefix(), "exact.secret.", plainSecretGrants(globalThis.exact.compat?.inputs?.grantCeiling))');
+  const fnStart = bootText.indexOf('export function plainSecretGrants(');
+  const fnEnd = bootText.indexOf('\n}\n', fnStart) + 2;
+  const plainSecretGrants = new Function(`${bootText.slice(fnStart, fnEnd).replace(/^export /, '')}; return plainSecretGrants;`)();
+  expect(plainSecretGrants([
+    'secret.keep castle.session',
+    'development secret.keep dev.token',
+    'secret.keep vault.key user-presence',
+    'secret.keep castle.session user-presence',
+    'net.fetch https://api.example.com',
+  ].join('\n'))).toEqual(['dev.token']);
+  expect(plainSecretGrants(null)).toEqual([]);
 });
 
 test('withSeedTempFile removes temporary seed file even when staging throws', () => {

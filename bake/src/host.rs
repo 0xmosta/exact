@@ -71,22 +71,39 @@ pub(crate) struct ContractSources {
 }
 
 fn portable_rel(rel: &Path) -> String {
-    rel.components()
+    let out = rel
+        .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    if out.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && out.as_bytes().get(1) == Some(&b':')
+        && matches!(out.as_bytes().get(2), Some(b'/' | b'\\'))
+    {
+        format!("./{out}")
+    } else {
+        out
+    }
 }
 
-fn app_roots(app: &Path) -> Vec<PathBuf> {
+fn app_roots(app: &Path, entry: Option<&Path>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    let entry_dir = app
+    let entry_dir = entry
+        .and_then(|p| p.canonicalize().ok())
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let app_entry_dir = app
         .join("app.contract")
         .canonicalize()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
-    for candidate in [entry_dir, app.canonicalize().ok(), Some(app.to_path_buf())]
-        .into_iter()
-        .flatten()
+    for candidate in [
+        entry_dir,
+        app_entry_dir,
+        app.canonicalize().ok(),
+        Some(app.to_path_buf()),
+    ]
+    .into_iter()
+    .flatten()
     {
         if !roots.contains(&candidate) {
             roots.push(candidate);
@@ -325,7 +342,6 @@ pub(crate) fn watch_app<T>(
     parallel: bool,
     compile_main: impl FnOnce(contract::NativeWatch<'_>) -> T,
 ) -> Result<(ContractSources, Option<T>), String> {
-    let roots = app_roots(app);
     let watch = manifest.watch()?.map(|entry| app.join(entry.source));
     let mut sources = ContractSources::default();
     // Widgets and live activities select components from app.contract.
@@ -346,6 +362,7 @@ pub(crate) fn watch_app<T>(
     let mut compiled_main = None;
     for (path, sources, names, compile) in entries {
         let Some(path) = path else { continue };
+        let roots = app_roots(app, Some(path));
         let (graph, compiled) =
             contract::watch_native_build(path, parallel && compile.is_some(), |watch| {
                 compile.map(|compile| compile(watch))
