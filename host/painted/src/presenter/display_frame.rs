@@ -59,6 +59,7 @@ pub(super) struct Witness {
 pub(super) struct WitnessMenu {
     pub select: ViewId,
     pub key: NodeKey,
+    pub serial: u32,
     pub rect: crate::paint::Rect4,
     pub row: f32,
     pub offset: f32,

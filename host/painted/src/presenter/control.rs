@@ -491,6 +491,7 @@ impl<D: DataSource> Presenter<D> {
         let witness = display_frame::WitnessMenu {
             select: id,
             key: node.key,
+            serial: self.top.menu_serial,
             rect,
             row,
             offset,

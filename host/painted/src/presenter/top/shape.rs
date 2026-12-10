@@ -137,10 +137,14 @@ pub enum Plan {
         font_family: Option<u16>,
         /// The headline.
         title: Option<String>,
+        /// The authored text node backing `title`, when it did not come from `aria-label`.
+        title_node: Option<ViewId>,
         /// The title's computed direction, from its text node or the dialog's label.
         title_direction: Direction,
         /// The supporting text.
         message: Option<String>,
+        /// The authored text nodes backing `message`, in the order they are joined.
+        message_nodes: Vec<ViewId>,
         /// Each message line's computed direction, in the order it is joined.
         message_directions: Vec<Direction>,
         /// The buttons as presented: the cancel, then the actions in the
@@ -429,11 +433,12 @@ pub fn alert(
     {
         return None;
     }
-    let (lines, mut message_directions): (Vec<_>, Vec<_>) = texts
+    let mut text_lines: Vec<(ViewId, String, Direction)> = texts
         .iter()
-        .map(|n| (text_of(n, false), direction(n)))
-        .filter(|(line, _)| !line.is_empty())
-        .unzip();
+        .map(|n| (n.id, text_of(n, false), direction(n)))
+        .filter(|(_, line, _)| !line.is_empty())
+        .collect();
+    let lines: Vec<String> = text_lines.iter().map(|(_, line, _)| line.clone()).collect();
     if !is_alert(lines.len(), actions.len(), cancels.len()) {
         return None;
     }
@@ -442,11 +447,15 @@ pub fn alert(
         .str(PropId::AccessibilityLabel)
         .filter(|l| !l.is_empty());
     let (title, message) = alert_text(label, &lines);
-    let title_direction = if label.is_some() {
-        direction(&pop)
+    let (title_node, title_direction) = if label.is_some() {
+        (None, direction(&pop))
     } else {
-        message_directions.remove(0)
+        let (id, _, dir) = text_lines.remove(0);
+        (Some(id), dir)
     };
+    let (message_nodes, message_directions): (Vec<_>, Vec<_>) =
+        text_lines.into_iter().map(|(id, _, dir)| (id, dir)).unzip();
+    debug_assert_eq!(message_nodes.len(), message_directions.len());
     let mut rows: Vec<Row> = cancels
         .first()
         .map(|n| row(kernel, n, true))
@@ -460,8 +469,10 @@ pub fn alert(
             .has(StyleId::FontFamily)
             .then(|| pop.computed_row(StyleId::FontFamily, |s| s.font_family)),
         title,
+        title_node,
         title_direction,
         message,
+        message_nodes,
         message_directions,
         rows,
         cancellable: pop.props.str(PropId::Closedby) != Some("none"),

@@ -512,8 +512,34 @@ impl<D: DataSource> Presenter<D> {
             return self.alert_outside_tap(id);
         }
         let open = self.top.open.as_ref()?;
-        let (serial, order, pop, modal) = (open.serial, open.order, open.node, open.modal);
-        let row = open.layout.targets.iter().position(|t| t.node == id);
+        let (serial, order, pop, modal, detached) = (
+            open.serial,
+            open.order,
+            open.node,
+            open.modal,
+            open.detached,
+        );
+        let mut row = open.layout.targets.iter().position(|t| t.node == id);
+        let mut target_id = id;
+        let mut aim_in_surface = false;
+        let aim_by_point = row.is_none()
+            && self.top.overlay.enabled
+            && !detached
+            && aim.is_some()
+            && (id == pop || self.is_inside(pop, id));
+        if aim_by_point {
+            if let Some(((ax, ay), (left, top))) = aim.zip(self.surface_client((0., 0.))) {
+                let [width, height] = [open.frame[2], open.frame[3]].map(|v| v as f32 / open.scale);
+                let (lx, ly) = (ax - left, ay - top);
+                if lx >= 0. && ly >= 0. && lx < width && ly < height {
+                    aim_in_surface = true;
+                    if let Some(hit) = open.layout.target_at(lx, ly) {
+                        row = Some(hit);
+                        target_id = open.layout.targets[hit].node;
+                    }
+                }
+            }
+        }
         let enabled = row.is_some_and(|index| open.layout.targets[index].enabled);
         // Where the tap lands on a row, in the surface's own space: the
         // point it names, else the row's middle.
@@ -527,9 +553,34 @@ impl<D: DataSource> Presenter<D> {
         let manual = self.manual_surface();
         let outside = self.surface_outside();
         let now = self.host.now();
+        // A modal box that does not hold a manual select makes its rows inert too.
+        if manual && self.manual_surface_inert() {
+            return self.alert_outside_tap(id);
+        }
+        // An explicit point on an ancestor landing on a box above the overlay
+        // surface reaches that box (a hint or alert) instead of the surface.
+        if aim_by_point {
+            if let Some((ax, ay)) = aim {
+                if manual && self.alert_at_above(ax, ay, order) {
+                    return self.alert_outside_tap(id);
+                }
+                if !manual && !modal {
+                    let min_serial = if aim_in_surface { order } else { 0 };
+                    let hit = (!aim_in_surface || self.alert_above_surface())
+                        .then(|| self.hint_hit_at(ax, ay))
+                        .flatten();
+                    if self.press_hint_surface(hit, min_serial, !aim_in_surface, now) {
+                        return None;
+                    }
+                }
+            }
+        }
         // A node a manual select's list covers is reached only in a box
         // opened above the list, as a pointer at the tap's aim point is.
         if manual && row.is_none() {
+            if aim_in_surface {
+                return Some(Ok(format!("{{\"tapped\":{pop},\"surface\":{serial}}}")));
+            }
             let above = |p: &Self| {
                 (p.alerts.iter())
                     .any(|a| p.alert_over_surface(a, order) && p.open_holds_key(a.key, id))
@@ -541,20 +592,26 @@ impl<D: DataSource> Presenter<D> {
             }
             return self.alert_outside_tap(id);
         }
-        // A modal box that does not hold a manual select makes its rows inert too.
-        if manual && self.manual_surface_inert() {
-            return self.alert_outside_tap(id);
-        }
         if let Some(cover) = local.and_then(|at| self.box_over_surface(serial, at)) {
             return Some(Err(format!(
-                "view {id} is covered by view {cover}, opened above the surface (view {pop})"
+                "view {target_id} is covered by view {cover}, opened above the surface (view {pop})"
             )));
+        }
+        if row.is_none() && aim_in_surface {
+            return Some(Ok(format!("{{\"tapped\":{pop},\"surface\":{serial}}}")));
         }
         if row.is_none() && !modal {
             // What the surface covers is reached only in a hint opened above it.
             let covered = self.surface_covers(id, aim);
             let min_serial = if covered { order } else { 0 };
-            if self.press_hint_surface(Some(id), min_serial, !covered, now) {
+            let target = match aim {
+                Some((ax, ay)) if !covered || self.alert_above_surface() => {
+                    self.hint_hit_at(ax, ay)
+                }
+                Some(_) => None,
+                None => Some(id),
+            };
+            if self.press_hint_surface(target, min_serial, !covered, now) {
                 return None;
             }
             if covered {
@@ -565,21 +622,21 @@ impl<D: DataSource> Presenter<D> {
         }
         Some(match row {
             Some(_) if !enabled => Err(format!(
-                "view {id} is disabled in the open surface (view {pop})"
+                "view {target_id} is disabled in the open surface (view {pop})"
             )),
             Some(_) => {
-                let row_key = self.host.kernel().node(id).map(|n| n.key);
+                let row_key = self.host.kernel().node(target_id).map(|n| n.key);
                 if self.surface_press_dismiss(now) {
                     self.sync_surface();
                 }
-                if let Some(index) = self.live_surface_row(serial, id, row_key) {
+                if let Some(index) = self.live_surface_row(serial, target_id, row_key) {
                     let pressed = ptr
                         .then(|| local.and_then(|at| self.surface_client(at)))
                         .flatten()
                         .map(|p| (p, (1, pointer::HOST_POINTER_KIND.label())));
                     self.choose(index, now, pressed);
                 }
-                Ok(format!("{{\"tapped\":{id},\"surface\":{serial}}}"))
+                Ok(format!("{{\"tapped\":{target_id},\"surface\":{serial}}}"))
             }
             None if outside || (modal && self.alert_above_surface()) => {
                 let dismissed = if modal && self.alert_above_surface() {

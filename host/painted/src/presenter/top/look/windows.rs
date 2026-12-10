@@ -341,7 +341,9 @@ mod tests {
         Plan::Alert {
             font_family: None,
             title: Some("Delete message?".into()),
+            title_node: None,
             title_direction: Direction::Ltr,
+            message_nodes: Vec::new(),
             message_directions: message.split('\n').map(|_| Direction::Ltr).collect(),
             message: Some(message),
             rows: ["Cancel", "Delete", "Keep a copy"]

@@ -1246,6 +1246,9 @@ impl<D: DataSource> Presenter<D> {
         if bit == 8 && self.surfaces.aux & bit == 0 && self.select_mouse_back(down, at) {
             return !down;
         }
+        if bit != 8 && self.surfaces.aux & bit == 0 && self.painted_menu_aux(bit, down, x, y) {
+            return false;
+        }
         let before = self.surfaces.aux;
         self.surfaces.aux = if down { before | bit } else { before & !bit };
         let after = self.surfaces.aux;
@@ -1288,6 +1291,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn cancel_aux(&mut self, except: Option<u32>, at: f64) {
         let captured = self.surfaces.aux_canvas.take();
         self.surfaces.aux = 0;
+        self.clear_painted_menu_aux();
         if let Some(view) = captured.filter(|v| Some(*v) != except) {
             let (x, y) = self.surfaces.pointer.map_or((0., 0.), |(_, x, y)| (x, y));
             self.send_canvas_pointer(view, "cancel", 0, x, y, at);
