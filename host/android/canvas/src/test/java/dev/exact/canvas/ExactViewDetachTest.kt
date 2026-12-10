@@ -37,7 +37,7 @@ class ExactViewDetachTest {
     class Host {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long, deadline: Long) {}
+            @JvmStatic @Implementation fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long) {}
             @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? = null
             @JvmStatic @Implementation fun requests(): IntArray? = null
             @JvmStatic @Implementation fun timerObservation(a: Boolean, b: Boolean, c: Boolean, d: Boolean) = false

@@ -425,10 +425,6 @@ extension NavigationHost {
             state.pending = true
             return false
         }
-        if let results = split.pairedSearch?.results, let root = results.root, let session = presenter.session {
-            results.viewIfLoaded?.layoutIfNeeded()
-            session.rasters?.presentProjection(root, in: session)
-        }
         state.showInstalledDetail()
         FrameClock.shared.drop(state)
         publishSplitSearch()

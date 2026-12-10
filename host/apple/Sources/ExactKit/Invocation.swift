@@ -244,49 +244,37 @@ extension Presenter {
 extension ExactSession {
     func wireFieldAndKeyEvents() {
         presenter.fieldSelections.onChange = { [unowned self] id, value, selection in admit(id) {
-            withRevealSource(.textInput) {
-                let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
-                #if os(macOS)
-                if presenter.views[id]?.fieldComposing != true {
-                    applyAppKitEvent(batch)
-                    return
-                }
-                #endif
-                apply(batch)
+            let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
+            #if os(macOS)
+            if presenter.views[id]?.fieldComposing != true {
+                applyAppKitEvent(batch)
+                return
             }
+            #endif
+            apply(batch)
         } }
         presenter.onInput = { [unowned self] id, value in admit(id) { resumeAct(presenter.fieldSelections.takeEditAct(id)) {
-            withRevealSource(.textInput) {
-                if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
-                    #if os(macOS)
-                    let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
-                        && !edit.isComposing && presenter.views[id]?.fieldComposing == false
-                    #else
-                    let unlessEmpty = false
-                    #endif
-                    applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
-                } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
-            }
+            if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
+                #if os(macOS)
+                let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
+                    && !edit.isComposing && presenter.views[id]?.fieldComposing == false
+                #else
+                let unlessEmpty = false
+                #endif
+                applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
+            } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
         } } }
         presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
-            withRevealSource(.textInput) {
-                applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
-            }
+            applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
         }
         presenter.fieldSelections.onCompositionStart = { [unowned self] id, value in admit(id) {
-            withRevealSource(.textInput) {
-                applyInput(runtime.fieldEvent(id, 74, value, now: now()), at: id)
-            }
+            applyInput(runtime.fieldEvent(id, 74, value, now: now()), at: id)
         } }
         presenter.fieldSelections.onCompositionEnd = { [unowned self] id, value in admit(id) {
-            withRevealSource(.textInput) {
-                applyInput(runtime.fieldEvent(id, 75, value, now: now()), at: id)
-            }
+            applyInput(runtime.fieldEvent(id, 75, value, now: now()), at: id)
         } }
         presenter.onKey = { [unowned self] id, press in
-            withRevealSource(.key) {
-                applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
-            }
+            applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
         }
     }
 
@@ -342,7 +330,7 @@ extension ExactSession {
     /// beside it, from work due before it or from its own action, leaves it taken, as a DOM `drop` whose listener
     /// throws is followed by no `dragleave`.
     func deliverDrop(_ id: UInt32, _ line: String) -> Bool {
-        guard let batch = withRevealSource(.drop, { applyInput(at: id) { runtime.clipboard(id, 38, line, now: now()) } }) else { return false }
+        guard let batch = applyInput(at: id, { runtime.clipboard(id, 38, line, now: now()) }) else { return false }
         return !batch.refused && !batch.busy && !batch.held
     }
 

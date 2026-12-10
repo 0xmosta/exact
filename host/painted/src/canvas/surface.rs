@@ -113,8 +113,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// Begin a display tick; successful canvases cannot retry within this tick.
-    /// Live frames take Choreographer's monotonic timestamps onto the canvas clock
-    /// and clamp this frame's reveal allowance to Choreographer's frame deadline.
+    /// Live frames take Choreographer's two monotonic timestamps onto the canvas clock.
     pub fn display_frame(
         &mut self,
         vsync: i64,
@@ -122,27 +121,16 @@ impl<D: DataSource + Default> CanvasHost<D> {
         fastest: i64,
         thermal: u32,
         period: i64,
-        deadline: i64,
     ) {
         self.p.begin_display_frame();
-        if super::agent::clock(&self.p).is_none() {
+        if self.p.has_window_canvases() && super::agent::clock(&self.p).is_none() {
+            self.p.surfaces.period(period as f64 / 1e6);
             let now_ns = super::reader::monotonic_ns();
-            self.p
-                .set_frame_deadline(crate::image::Images::deadline_from_monotonic_ns(
-                    deadline,
-                    now_ns,
-                    std::time::Instant::now(),
-                ));
-            if self.p.has_window_canvases() {
-                self.p.surfaces.period(period as f64 / 1e6);
-                let now_ms = self.now();
-                let raw = super::present::monotonic_ms(vsync, now_ns, now_ms);
-                let callback = super::present::monotonic_ms(arrival, now_ns, now_ms);
-                let fastest = fastest.max(0) as f64 / 1e6;
-                self.p.surfaces.host_frame(raw, callback, fastest, thermal);
-            }
-        } else {
-            self.p.set_frame_deadline(None);
+            let now_ms = self.now();
+            let raw = super::present::monotonic_ms(vsync, now_ns, now_ms);
+            let callback = super::present::monotonic_ms(arrival, now_ns, now_ms);
+            let fastest = fastest.max(0) as f64 / 1e6;
+            self.p.surfaces.host_frame(raw, callback, fastest, thermal);
         }
     }
 }

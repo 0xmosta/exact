@@ -197,7 +197,7 @@ final class FirstBuildScalingIOSTests: XCTestCase {
                 }
             }
             let tr0 = CACurrentMediaTime()
-            session.rasters?.finishBatchReveal(in: session, cause: .press)
+            session.rasters?.finishBatchReveal()
             let tr1 = CACurrentMediaTime()
             window?.layoutIfNeeded()
             CATransaction.flush()

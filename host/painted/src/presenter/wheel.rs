@@ -302,8 +302,6 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         self.person_scrolls += 1;
-        self.host.reveal_cause = None;
-        self.images.cancel_reveal();
         if self.restore_scroll_anchors() {
             collection_limits = None;
             cached_bounds.clear();

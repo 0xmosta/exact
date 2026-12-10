@@ -1,6 +1,5 @@
 use super::*;
 use crate::image::png_decode;
-use crate::image::reveal::RevealCause;
 use crate::image::{Assets, Bitmap, Images, SESSION_BYTES};
 use crate::paint::reveal_walk::{RevealWalk, VisiblePicture};
 use exact_kernel::{
@@ -95,7 +94,8 @@ enum Step {
     SetBudget(u64),
     SetDisplay(ViewId, bool),
     SetVisible(ViewId, bool),
-    Reveal,
+    /// Paints a frame with nothing changed.
+    Frame,
     Renew(ViewId, &'static str),
 }
 
@@ -304,9 +304,7 @@ impl Machine {
             Step::SetVisible(id, vis) => {
                 self.visible.insert(id, vis);
             }
-            Step::Reveal => {
-                self.images.begin_reveal(RevealCause::Press);
-            }
+            Step::Frame => {}
             Step::Renew(id, src) => {
                 self.set_source(id, src);
                 self.layout();
@@ -328,18 +326,13 @@ impl Machine {
                     rank: id,
                     zoom: 1.0,
                     on_pixel_grid: true,
-                    decoding_sync: false,
-                    depends_on_natural_size: false,
                 });
             }
         }
-        let walk = RevealWalk {
-            pictures,
-            walk_us: 0.0,
-        };
-        let (rev_reports, _) =
-            self.images
-                .prepare_reveal_before_paint(&self.kernel, &walk, 1.0, false, false, false);
+        let walk = RevealWalk { pictures };
+        let rev_reports = self
+            .images
+            .prepare_reveal_before_paint(&self.kernel, &walk, 1.0);
         let (paint_sig, paint_bitmaps) = self.snapshot(&rev_reports, &self.images.load_events);
         self.images.frame_submitted();
         reports.extend(rev_reports);
@@ -386,7 +379,7 @@ fn fixed_and_generated_scenarios(
                 Step::SetVisible(3, true),
                 Step::ResizeBox(3, 800., 600.),
                 Step::Assign(3, "big.jpg"),
-                Step::Reveal,
+                Step::Frame,
             ],
         ),
         (
@@ -401,7 +394,7 @@ fn fixed_and_generated_scenarios(
                 Step::SetBudget(b_mid),
                 Step::ResizeBox(2, 128., 96.),
                 Step::SetVisible(2, true),
-                Step::Reveal,
+                Step::Frame,
                 Step::SetDisplay(3, true),
                 Step::SetVisible(3, true),
                 Step::SetBudget(b_small),
@@ -409,7 +402,7 @@ fn fixed_and_generated_scenarios(
                 Step::Assign(3, "big.jpg"),
                 Step::SetBudget(b_mid),
                 Step::ResizeBox(3, 128., 96.),
-                Step::Reveal,
+                Step::Frame,
             ],
         ),
         (
@@ -422,7 +415,7 @@ fn fixed_and_generated_scenarios(
                 Step::SetVisible(2, false),
                 Step::SetVisible(2, true),
                 Step::SetBudget(b_mid),
-                Step::Reveal,
+                Step::Frame,
                 Step::SetBudget(b_small),
                 Step::Assign(2, "small.png"),
                 Step::Assign(2, "big.jpg"),
@@ -438,7 +431,7 @@ fn fixed_and_generated_scenarios(
                 Step::ResizeBox(2, 400., 300.),
                 Step::Assign(2, "big.jpg"),
                 Step::SetDisplay(2, true),
-                Step::Reveal,
+                Step::Frame,
                 Step::SetDisplay(2, false),
                 Step::SetBudget(b_full),
                 Step::SetDisplay(3, true),
@@ -446,7 +439,7 @@ fn fixed_and_generated_scenarios(
                 Step::ResizeBox(3, 400., 300.),
                 Step::Assign(3, "big.jpg"),
                 Step::SetDisplay(2, true),
-                Step::Reveal,
+                Step::Frame,
             ],
         ),
         (
@@ -461,7 +454,7 @@ fn fixed_and_generated_scenarios(
                 Step::SetDisplay(2, false),
                 Step::SetBudget(b_mid),
                 Step::SetDisplay(2, true),
-                Step::Reveal,
+                Step::Frame,
             ],
         ),
     ];
@@ -496,7 +489,7 @@ fn fixed_and_generated_scenarios(
                 2 => Step::SetBudget(budgets[(next() as usize) % budgets.len()]),
                 3 => Step::SetDisplay(v, next() % 2 == 0),
                 4 => Step::SetVisible(v, next() % 2 == 0),
-                5 => Step::Reveal,
+                5 => Step::Frame,
                 _ => Step::Renew(v, sources[(next() as usize) % sources.len()]),
             };
             steps.push(step);
@@ -615,7 +608,7 @@ fn run_scenario_suite(
                     // Fixed-seed pixel-identity and dimension checks for rounds 12–16,
                     // asserting both the actual paint point (immediately after
                     // `prepare_reveal_before_paint`, catching any one-frame-late blank
-                    // reveal) and the settled state.
+                    // picture) and the settled state.
                     let thumb = Some((thumb_dims.0, thumb_dims.1, expected_tag));
                     let mid = Some((mid_dims.0, mid_dims.1, expected_tag));
                     let full = Some((big_dims.0, big_dims.1, expected_tag));

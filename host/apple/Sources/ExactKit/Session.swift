@@ -760,13 +760,13 @@ public final class ExactSession {
         }
         presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
-        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, input: presenter.pressInput, splitRow: pressSplitRow, now: now()), at: id) } }
+        presenter.onPress = { [unowned self] id in applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, input: presenter.pressInput, splitRow: pressSplitRow, now: now()), at: id) }
         // A text field's `input` and `change` carry the selection the edit
         // left, its `select` the one the person or a script made (x2apps
         // codeedit #2, `FieldSelections`).
         presenter.onChange = { [unowned self] id, value in admit(id) {
             let value = documentValue(id, value)
-            withRevealSource(.textInput) { applyInput(runtime.change(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
+            applyInput(runtime.change(id, value, selection: presenter.fieldSelections.reported(id, value), now: now()))
         } }
         presenter.fieldSelections.onReplacement = { [unowned self] id, value, selection in admit(id) { apply(runtime.fieldEvent(id, 54, (presenter.fieldSelections.input(id) ?? FieldInput(inputType: "insertReplacementText", cancelable: false)).payload(value, selection), now: now())) } }
         wireFieldAndKeyEvents()
@@ -775,13 +775,13 @@ public final class ExactSession {
         // each where the node hears it.
         presenter.onChecked = { [unowned self] id, on in admit(id) {
             let handlers = presenter.views[id]?.handlers ?? []
-            if handlers.contains("input") { withRevealSource(.textInput) { applyInput(runtime.checked(id, on, commit: false, now: now())) } }
-            if handlers.contains("change") { withRevealSource(.textInput) { applyInput(runtime.checked(id, on, commit: true, now: now())) } }
+            if handlers.contains("input") { applyInput(runtime.checked(id, on, commit: false, now: now())) }
+            if handlers.contains("change") { applyInput(runtime.checked(id, on, commit: true, now: now())) }
         } }
         presenter.onControlValue = { [unowned self] id, value, input, change in admit(id) {
             let handlers = presenter.views[id]?.handlers ?? []
-            if input, handlers.contains("input") { withRevealSource(.textInput) { applyInput(runtime.input(id, value, now: now())) } }
-            if change, handlers.contains("change") { withRevealSource(.textInput) { applyInput(runtime.change(id, presenter.controls.committedValue(id) ?? value, now: now())) } }
+            if input, handlers.contains("input") { applyInput(runtime.input(id, value, now: now())) }
+            if change, handlers.contains("change") { applyInput(runtime.change(id, presenter.controls.committedValue(id) ?? value, now: now())) }
         } }
         presenter.selectOptions = { [unowned self] id in runtime.selectOptions(id) }
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }
@@ -806,10 +806,10 @@ public final class ExactSession {
         }
         #endif
         presenter.onHover = { [unowned self] id, over in applyInput(runtime.hover(id, over: over, now: now()), at: id) }
-        presenter.onFocus = { [unowned self] id in admit(id) { withRevealSource(.focus) { apply(runtime.focus(id, now: now())) } } }
-        presenter.onBlur = { [unowned self] id in admit(id) { withRevealSource(.focus) { apply(runtime.blur(id, now: now())) } } }
+        presenter.onFocus = { [unowned self] id in admit(id) { apply(runtime.focus(id, now: now())) } }
+        presenter.onBlur = { [unowned self] id in admit(id) { apply(runtime.blur(id, now: now())) } }
         presenter.onFocusEvent = { [unowned self] id, kind, target, related, within in admit(id) {
-            withRevealSource(.focus) { apply(runtime.focusEvent(id, entering: kind == "focusin", target: target, related: related, within: within, now: now())) }
+            apply(runtime.focusEvent(id, entering: kind == "focusin", target: target, related: related, within: within, now: now()))
         } }
         presenter.onContextmenu = { [unowned self] id in applyInput(runtime.contextmenu(id, now: now()), at: id) }
         presenter.onSwiperight = { [unowned self] id in applyInput(runtime.swipe(id, .right, now: now()), at: id) }
@@ -818,10 +818,10 @@ public final class ExactSession {
         presenter.onPanRelease = { [unowned self] id, vx, vy in applyInput(runtime.panRelease(id, vx: vx, vy: vy, now: now()), at: id) }
         presenter.onPanSample = { [unowned self] first, x, y, t in runtime.panSample(first: first, x: x, y: y, t: t) }
         presenter.panVelocity = { [unowned self] t in runtime.panVelocity(at: t) }
-        presenter.onScroll = { [unowned self] id, metrics in noteScrollForReveal(active: true); admit(id) { applyUnlessEmpty(runtime.scroll(id, metrics: metrics, now: now()), scrolled: true) } }
-        presenter.onScrollend = { [unowned self] id in noteScrollForReveal(active: false); admit(id) { applyUnlessEmpty(runtime.scrollend(id, now: now())) } }
-        presenter.onScrollDrag = { [unowned self] id, end in noteScrollForReveal(active: end == nil); admit(id) { applyUnlessEmpty(end.map { runtime.scrolldragend(id, velocity: $0.velocity, target: $0.target, now: now()) } ?? runtime.scrolldragstart(id, now: now())) } }
-        presenter.onScrolled = { [unowned self] id, left, top in rasters?.cancelReveal(reason: "scroll"); admit(id) {
+        presenter.onScroll = { [unowned self] id, metrics in admit(id) { applyUnlessEmpty(runtime.scroll(id, metrics: metrics, now: now()), scrolled: true) } }
+        presenter.onScrollend = { [unowned self] id in admit(id) { applyUnlessEmpty(runtime.scrollend(id, now: now())) } }
+        presenter.onScrollDrag = { [unowned self] id, end in admit(id) { applyUnlessEmpty(end.map { runtime.scrolldragend(id, velocity: $0.velocity, target: $0.target, now: now()) } ?? runtime.scrolldragstart(id, now: now())) } }
+        presenter.onScrolled = { [unowned self] id, left, top in admit(id) {
             #if os(iOS) || os(tvOS)
             runtime.scrolled(id, left: left, top: top, observing: presenter.intersectionsMove(in: id))
             #else
@@ -833,9 +833,9 @@ public final class ExactSession {
         presenter.onListIndex = { [unowned self] id, key in runtime.listIndex(id, key: key) }
         presenter.onListText = { [unowned self] id, first, last in runtime.listText(id, first: first, last: last) }
         #endif
-        presenter.onDblclick = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.dblclick(id, now: now()), at: id) } }
+        presenter.onDblclick = { [unowned self] id in applyInput(runtime.dblclick(id, now: now()), at: id) }
         presenter.onPointer = { [unowned self] id, kind, sample in applyInput(runtime.pointer(id, kind, sample, now: now()), at: id) }
-        presenter.onSubmit = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.submit(id, now: now()), at: id) } }
+        presenter.onSubmit = { [unowned self] id in applyInput(runtime.submit(id, now: now()), at: id) }
         presenter.onLoad = { [unowned self] id in admit(id) { apply(runtime.load(id, now: now())) } }
         presenter.onMessage = { [unowned self] id, value in admit(id) { apply(runtime.message(id, value, now: now())) } }
         presenter.onClipboard = { [unowned self] id, kind, text in admit(id) {
@@ -1137,7 +1137,7 @@ public final class ExactSession {
     #endif
 
     /// Batches that reached `applyNow` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`), and the operations they carried.
-    private(set) var appliedBatches = 0, appliedOps = 0; package let revealState = SessionRevealState()
+    private(set) var appliedBatches = 0, appliedOps = 0
     var missingCapabilities: Set<String> = []
 
     /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
@@ -1160,7 +1160,7 @@ public final class ExactSession {
         defer { MediaLink.audioSession?.endPresentation() }
         #endif
         defer { app.replacements.changed() }
-        appliedBatches += 1; appliedOps += batch.ops.count; revealState.applyEpoch &+= 1
+        appliedBatches += 1; appliedOps += batch.ops.count
         // Land earlier owner slices first; ask what they leave owed after this batch (LLP 1034 T4).
         // At a reveal they came after it.
         if !applying, !landing, !presenter.revealsStage, ownerInFlight, hasPublished() {
@@ -1254,7 +1254,7 @@ public final class ExactSession {
             if inputHolds.count > 0 { for hold in inputHolds.allObjects { hold.cancelIfInputIneligible() } }
             heightInputHold?.cancelIfInputIneligible()
             transformInputHold?.cancelIfInputIneligible()
-            presenter.transformGeometry.changed(); applying = false; finishOutermostReveal()
+            presenter.transformGeometry.changed(); applying = false; rasters?.finishBatchReveal()
             let nested = pendingApplyCallbacks; pendingApplyCallbacks = []
             if state != .destroyed && viewsEpoch == startEpoch { landed?() } else { dropped?() }
             for cb in nested { if state != .destroyed && viewsEpoch == cb.epoch { cb.landed?() } else { cb.dropped?() } }

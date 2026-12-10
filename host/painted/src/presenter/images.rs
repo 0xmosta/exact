@@ -42,12 +42,6 @@ impl<D: DataSource> Presenter<D> {
         &mut self.images
     }
 
-    /// Clamp this frame's D6 reveal decode wait to `deadline` when nearer than
-    /// the 4 ms allowance (LLP 1145 D6). Cleared when the frame submits.
-    pub fn set_frame_deadline(&mut self, deadline: Option<std::time::Instant>) {
-        self.images.set_frame_deadline(deadline);
-    }
-
     /// A landed picture needs the next display tick, without waiting for a
     /// window-system redraw. Painting consumes this demand.
     pub fn pictures_need_paint(&self) -> bool {
@@ -234,8 +228,8 @@ impl<D: DataSource> Presenter<D> {
         any || loads || posters
     }
 
-    /// Read-only geometry walk + ready-pixel acceptance + bounded 4 ms
-    /// reveal wait before a non-geometry frame paints (LLP 1145 D6).
+    /// Before a non-geometry frame paints, the pictures it shows take the
+    /// results ready for them, found by a read-only geometry walk (LLP 1145 D6).
     pub(crate) fn reveal_before_frame_paint(
         &mut self,
         override_scroll: Option<&BTreeMap<ViewId, (f32, f32)>>,
@@ -243,21 +237,11 @@ impl<D: DataSource> Presenter<D> {
         shows: &[ViewId],
         roots: &[ViewId],
     ) -> Vec<crate::image::Report> {
-        if let Some(cause) = self.host.reveal_cause.take() {
-            self.images.begin_reveal(cause);
-        }
-        let scrolling =
-            self.reader_dragging() || self.has_active_scroll_end() || self.has_active_wheel_snap();
-        let stage_moving = self.stage_moving();
         let epoch = self.host.kernel().epoch();
         if !self.dirty
             && !self.images.has_parts()
-            && (scrolling || stage_moving || !self.images.reveal_eligible())
             && self.images.order.as_ref().is_some_and(|(e, _)| *e == epoch)
         {
-            if scrolling || stage_moving {
-                self.images.cancel_reveal();
-            }
             self.brush.set_part_ancestors(Default::default());
             let reports = self.images.accept_ready_without_walk(self.brush.scale);
             self.prune_unhandled_load_events();
@@ -282,23 +266,14 @@ impl<D: DataSource> Presenter<D> {
             };
             crate::paint::reveal_walk::walk(&self.brush, &scene)
         };
-        let keep_open = self.collection.pending();
-        let (reports, journal) = self.images.prepare_reveal_before_paint(
-            self.host.kernel(),
-            &walk,
-            self.brush.scale,
-            scrolling,
-            stage_moving,
-            keep_open,
-        );
+        let reports =
+            self.images
+                .prepare_reveal_before_paint(self.host.kernel(), &walk, self.brush.scale);
         (self.images).show_parts(self.host.kernel(), &walk, self.viewport, |id| {
             drawn_off_box(&self.host, &self.zooms, &self.brush, id)
         });
         let ancestors = self.images.part_ancestors(self.host.kernel());
         self.brush.set_part_ancestors(ancestors);
-        for note in journal {
-            self.host.log(note);
-        }
         self.prune_unhandled_load_events();
         reports
     }

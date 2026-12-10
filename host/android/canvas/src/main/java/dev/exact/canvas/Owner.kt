@@ -1010,7 +1010,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // after: asked for after the frame, a Note 9 frame that ended 2.8 ms before the vsync lost it.
         if (running && Native.animating()) { turnPosted = true; choreographer?.let { turns.post(it) } }
         val before = timerReports.publication
-        HostFacts.turned(t, arrival, period, deadline); produce(vsync = true)
+        HostFacts.turned(t, arrival, period); produce(vsync = true)
         if (!timing) return
         val published = if (timerReports.publication != before) timerReports.publication else 0L
         try {

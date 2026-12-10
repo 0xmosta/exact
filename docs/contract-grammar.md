@@ -2533,9 +2533,9 @@ the page's first one is preloaded at high priority. An image a `for` repeats is 
 `loading="lazy"` unless it sets `decoding="sync"`, the first screen's rows included: the
 browser fetches lazy rows at the page's first layout, not while it parses the document,
 and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
-to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts take
-`"auto"` as `"async"`, decode displayed pictures as they arrive, and may wait briefly
-(up to 4 ms) on a discrete-input reveal for small on-device `"sync"` still rasters.
+to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts decode
+displayed pictures as they arrive, whatever the word: a frame shows the pixels already
+decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6).
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box

@@ -450,7 +450,7 @@ extension Presenter {
                 // An outset scroller's top inset comes from D14's writer once its route lays out
                 // the bar's new safe area (LLP 1123 D13, D14): settle that pending layout now so
                 // `adjustedContentInset` reflects the collapsed bar before realigning.
-                if !self.applying, !self.navigation.revealTransitionOpen,
+                if !self.applying, !self.navigation.transitionOpen,
                    let route = ViewPresentation.controller(for: sv, layout: true) as? any RouteSurface,
                    route.safeAreaPending, route.viewIfLoaded?.window != nil,
                    !sequence(first: route as UIViewController, next: \.parent).contains(where: { $0.isBeingPresented }) {

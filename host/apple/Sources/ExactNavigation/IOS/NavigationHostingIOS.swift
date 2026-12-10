@@ -258,29 +258,11 @@ extension NavigationHost: NavigationHosting {
         #endif
     }
 
-    var compactSearchResultsContainer: UIView? {
-        #if os(iOS)
-        guard let search = pairedSearch, let results = search.results, results.exposed else { return nil }
-        if let split, results.parent === split.detail { return nil }
-        return results.viewIfLoaded?.superview
-        #else
-        nil
-        #endif
-    }
-
-    var revealTransitionOpen: Bool {
+    var transitionOpen: Bool {
         #if os(iOS)
         return splitSearchTransition || presenter.modalHost.inTransition || (split?.adapting == true)
         #else
         return presenter.modalHost.inTransition
-        #endif
-    }
-
-    var hasPendingSplitProjection: Bool {
-        #if os(iOS)
-        return split?.searchState.pending == true
-        #else
-        return false
         #endif
     }
 

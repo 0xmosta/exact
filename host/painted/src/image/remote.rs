@@ -524,8 +524,8 @@ impl Downloads {
     pub fn cached_bytes(&self) -> u64 {
         self.cache.lock().unwrap().bytes
     }
-    /// Whether `url`'s downloaded body is held in the cache.
-    pub(crate) fn holds(&self, url: &str) -> bool {
+    #[cfg(test)]
+    pub fn holds(&self, url: &str) -> bool {
         self.cache.lock().unwrap().entries.contains_key(url)
     }
     /// Forget `url`'s cached body if it is `body`, which no decode can use,

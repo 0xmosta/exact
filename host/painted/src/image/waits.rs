@@ -220,12 +220,12 @@ impl Images {
                 *decode = streamed;
                 return (asked, let_go_pref || let_go_streamed);
             }
-            let (asked, let_go_req) = self.request_before_parts(*demand, false);
+            let (asked, let_go_req) = self.request_before_parts(*demand);
             return (asked, let_go_pref || let_go_streamed || let_go_req);
         }
         #[cfg(not(windows))]
         let _ = decode;
-        self.request_before_parts(*demand, false)
+        self.request_before_parts(*demand)
     }
     /// On Windows, when a parked DCT baseline-JPEG view's streamed variant has
     /// landed in the cache (e.g. decoded by another view), attach to that
@@ -399,7 +399,6 @@ impl Images {
             "remoteCacheBytes":self.backend.downloads.as_ref().map_or(0, |d| d.cached_bytes()),
             "liveDiagnostics":self.loaded.len(),"deferred":self.deferred,
             "budgetWaits":waiting,"refusalReasons":reasons,
-            "refused":self.views.values().filter(|v| v.refusal.is_some()).count(),
-            "reveal":self.reveal.diagnostics()})
+            "refused":self.views.values().filter(|v| v.refusal.is_some()).count()})
     }
 }

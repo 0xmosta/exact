@@ -1233,12 +1233,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let now = self.now();
         let p = &mut self.p;
         let _frame = Section::begin(c"exact frame");
-        if !vsync {
-            p.set_frame_deadline(None);
-        }
         p.hold_collections(self.scroll_hold.holding_collections());
         let frame = self.frame_held(now, vsync);
-        self.p.set_frame_deadline(None);
         self.p.hold_collections(false);
         if std::mem::take(&mut self.responding) {
             self.p.slice_collections(self.feed, None, 0.0);

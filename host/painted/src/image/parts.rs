@@ -22,7 +22,7 @@
 //! or a canvas read is refused one. One waiting for the bytes of a part that
 //! was drawn waits for the next frame, which returns them, rather than
 //! asking smaller (`RevealState::parts_returning`).
-use super::workers::{Backend, Prepared};
+use super::workers::Prepared;
 use super::{crop, png_decode, sizing, Bitmap, Images, View};
 use exact_kernel::{ImageRendering, Kernel, NodeRef, ViewId};
 use exact_raster::RequestStatus::{self as Status, Decoding, Queued};
@@ -461,23 +461,20 @@ impl Images {
         }
     }
 
-    /// Asks for an ordinary picture, or a reveal's: a subscription a part
-    /// holds is either's first, and an ordinary queue place an ordinary
-    /// picture's (a reveal's places are its own). Whether parts let go for it.
+    /// Asks for an ordinary picture: a subscription or queue place a part
+    /// holds is the picture's first. Whether parts let go for it.
     pub(super) fn request_before_parts(
         &mut self,
         demand: Demand,
-        reveal: bool,
     ) -> (Result<RequestId, Refusal>, bool) {
-        let ask = |backend: &Backend| backend.request_with_reveal(demand, false, reveal, false);
-        let asked = ask(&self.backend);
+        let asked = self.backend.request(demand, false);
         let let_go = match asked {
             Err(Refusal::SubscriberLimit) => self.let_go_parts(true),
-            Err(Refusal::QueueFull) if !reveal => self.let_go_parts(false),
+            Err(Refusal::QueueFull) => self.let_go_parts(false),
             _ => false,
         };
         if let_go {
-            return (ask(&self.backend), true);
+            return (self.backend.request(demand, false), true);
         }
         (asked, false)
     }

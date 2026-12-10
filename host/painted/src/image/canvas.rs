@@ -240,13 +240,10 @@ impl Read {
         if matches!(prepared, Some(Prepared::Queued | Prepared::Reading)) {
             let want = Want {
                 alive: self.alive.clone(),
-                reveal: false,
                 demand: Box::new(move |backend, header| {
                     let budget = backend.session.budget();
                     demand(header, view, source, generation, budget).map(|d| (d, true))
                 }),
-                on_outcome: None,
-                slot: None,
             };
             if backend.want(self.source.as_ref().unwrap(), want) {
                 return Ok(None);

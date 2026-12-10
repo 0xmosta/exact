@@ -373,7 +373,7 @@ pub struct Images {
     /// Scratch buffers reused across `poll()` calls to rank sources and views without allocating.
     source_orders: std::collections::HashMap<u64, u64>,
     poll_order: Vec<(u64, ViewId)>,
-    /// D6 reveal coordinator (ready delivery staging, 4 ms frame wait, metrics).
+    /// Results taken from the core before a frame paints (LLP 1145 D6).
     pub(crate) reveal: reveal::RevealState,
     /// Per-assignment refusal journal (write-only from refusal points; never
     /// read by decode, cache, reveal, wait, or draw logic).

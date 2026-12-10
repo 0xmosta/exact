@@ -215,8 +215,6 @@ pub struct Host<D: DataSource> {
     pub(crate) values: value_watch::ValueWatch,
     /// The plan marks nodes `hatch` (`presenter/hatches.rs` says what follows).
     pub(crate) hatched: bool,
-    /// Discrete person input eligible to arm a D6 reveal wait on the next visible paint.
-    pub(crate) reveal_cause: Option<crate::image::reveal::RevealCause>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -477,7 +475,6 @@ impl<D: DataSource> Host<D> {
             media_mounts: Default::default(),
             values: Default::default(),
             hatched,
-            reveal_cause: None,
         };
         host.runner
             .set_canvas_limits(exact_runner::Limits::native(physical_memory(), false));
