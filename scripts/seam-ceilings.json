@@ -1329,7 +1329,7 @@
       ]
     },
     "appleAbiExports": {
-      "ceiling": 325,
+      "ceiling": 326,
       "sites": [
         "host/apple/activityarm/ActivityArm.swift: exact_activity_close",
         "host/apple/activityarm/ActivityArm.swift: exact_activity_open",
@@ -1602,6 +1602,7 @@
         "host/apple/src/raster_exports.rs: exact_raster_status",
         "host/apple/src/raster_exports.rs: exact_raster_take_ready",
         "host/apple/src/raster_exports.rs: exact_raster_wake_sequence",
+        "host/apple/src/spring_track.rs: exact_spring_offsets",
         "host/apple/src/svg_image.rs: exact_svg_image_free",
         "host/apple/src/svg_image.rs: exact_svg_image_header",
         "host/apple/src/svg_image.rs: exact_svg_image_scene",

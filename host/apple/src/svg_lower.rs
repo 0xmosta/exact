@@ -933,6 +933,18 @@ pub(crate) fn transition_specs(
             }
             continue;
         }
+        if let Some(text) = spring_spec(engine, key, p, &ends, size) {
+            made.insert(
+                slot,
+                PlayedSpec {
+                    ends,
+                    size,
+                    text: text.clone(),
+                },
+            );
+            out.push(text);
+            continue;
+        }
         let Some((t, _)) = engine.transition(key, p) else {
             continue;
         };
@@ -1022,6 +1034,64 @@ pub(crate) fn transition_specs(
         out.push(spec);
     }
     out
+}
+
+/// A spring transition's specs naming the spring instead of its samples:
+/// `sp` holds its stiffness, damping and mass, the axis's offset from the
+/// target at release, its velocity there, and the value the offsets are
+/// added to; `f` its keyframes on the engine's sample grid, the last its
+/// target. The presenter samples each distinct spring once
+/// (`exact_spring_offsets`), and a move's offsets go over the model, so the
+/// boxes a commit moves by one distance at one speed share one track. A turn,
+/// a colour, and a drag's return its confinement clamps keep their samples.
+fn spring_spec(
+    engine: &Engine,
+    key: u64,
+    p: Property,
+    ends: &exact_motion::TransitionEnds,
+    size: (f32, f32),
+) -> Option<String> {
+    let parts: &[(usize, &str)] = match p {
+        Property::Translate => &[
+            (0, "transform.translation.x"),
+            (1, "transform.translation.y"),
+        ],
+        Property::Scale => &[(0, "transform.scale.x"), (1, "transform.scale.y")],
+        Property::Opacity => &[(0, "opacity")],
+        _ => return None,
+    };
+    let spring = engine
+        .spring_descriptor(key, p)
+        .filter(|s| s.clamp.is_none())?;
+    let (width, height) = (f64::from(size.0), f64::from(size.1));
+    // Points along `axis`, a translate's percentage of the box included
+    let along = |v: Value, axis: usize| match (p, axis) {
+        (Property::Translate, 1) => v.y + v.w / 100.0 * height,
+        (Property::Translate, _) => v.x + v.z / 100.0 * width,
+        (_, 1) => v.y,
+        _ => v.x,
+    };
+    let additive = p == Property::Translate;
+    let duration = ends.end - ends.start;
+    let frames = crate::spring_track::samples(duration) + 1;
+    let c = spring.config;
+    let specs: Vec<String> = parts
+        .iter()
+        .map(|&(axis, path)| {
+            let base = if additive { 0.0 } else { along(spring.target, axis) };
+            format!(
+                "{{\"id\":\"transition#{path}\",\"k\":\"{path}\",\"s\":{},\"dl\":0,\"d\":{duration},\"n\":1,\"sp\":[{},{},{},{},{},{base}],\"f\":{frames},\"fill\":2,\"h\":null,\"add\":{}}}",
+                ends.start,
+                c.stiffness,
+                c.damping,
+                c.mass,
+                along(spring.from - spring.target, axis),
+                along(spring.velocity, axis),
+                u8::from(additive),
+            )
+        })
+        .collect();
+    Some(specs.join(","))
 }
 
 /// Whether a box's layer paints its background colour: no side has a

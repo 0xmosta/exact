@@ -231,6 +231,12 @@ void *exact_press_track(uint32_t property, const double *transition, size_t coun
 void exact_press_track_keyframes(const void *track, double *times, double *values, size_t count);
 void exact_press_track_free(void *track);
 
+/* A box's spring transition as the presenter samples it (LLP 1055.001 §3), independent of runtime: writes the
+ * offsets from its target of a spring with these parameters released `displacement` from it at `velocity`
+ * (units per second), `count` of them on the engine's sample grid from release, as a batch's `sp` spec names it. */
+void exact_spring_offsets(double stiffness, double damping, double mass, double displacement, double velocity,
+                          double *out, size_t count);
+
 /* LLP 1043.000 D5-D7. Same-thread TextShape lifetime, independent of runtime.
  * Non-null buffers must be aligned and valid for their stated counts. */
 typedef struct ExactFlowPair { float x, y; } ExactFlowPair;

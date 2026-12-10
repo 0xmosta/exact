@@ -66,12 +66,13 @@ final class LoweredTrack {
         (self.values, self.keyTimes, self.timing) = (NSArray(array: values), keyTimes, timing)
     }
 
-    /// What lowering reads: the key path, values, key times and curves.
+    /// What lowering reads: the key path, values, key times and curves, or
+    /// the spring and its keyframes.
     private struct Key: Hashable {
         let parts: [Any?]
         let hash: Int
         init(_ spec: [String: Any]) {
-            parts = [spec["k"], spec["v"], spec["t"], spec["c"]]
+            parts = [spec["k"], spec["v"], spec["t"], spec["c"], spec["sp"], spec["f"]]
             var h = Hasher()
             for part in parts { CssAnimations.digest(part, into: &h) }
             hash = h.finalize()
