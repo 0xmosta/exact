@@ -159,6 +159,10 @@ internal class Scrolling(private val view: ExactView) {
         }
     val timerActive: Boolean get() = mode != IDLE || zooming.active
     val dragging: Boolean get() = mode == DRAGGING
+    /** A touch just caught a fling, and nothing exact2 could answer for it changes how its drag moves or is let go:
+     * no scroller of it zooms, snaps, or sits in a sheet. */
+    val drags: Boolean get() = mode == DRAGGING && !policy.hasNestedSheet && chain.none { it.zoom } &&
+        active.none { it.snapPort[0] > 0f || it.snapPort[1] > 0f }
     private var chain: List<Link> = emptyList()
     private var policy = TouchPolicy.NONE
     /** A second finger may pair with the first on a transform (`transformDragFor`), [TouchPolicy.PINCHES]. exact2

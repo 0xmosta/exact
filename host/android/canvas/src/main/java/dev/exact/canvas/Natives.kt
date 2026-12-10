@@ -1205,11 +1205,11 @@ class Natives internal constructor(
         return e.view.takeIf { !e.disabled && it.isEnabled }
     }
 
+    /** Whether a hosted view that takes touches ([taker]) may be under ([x], [y]) of the reader. */
+    internal fun mayTake(x: Float, y: Float) = elements.values.any { taker(it.id, it.slot, it.generation, it.session)?.let { v -> mayBeAt(v, x, y) } == true }
+
     /** Drag axes declared by the module that owns [view], while it is mounted and enabled (LLP 1133.008 D8 item 6). */
-    internal fun dragAxes(view: View): Int {
-        val e = byView[view]?.takeIf { !it.parked && !it.disabled && view.isEnabled } ?: return 0
-        return e.module?.let(modules::get)?.dragAxes(view) ?: 0
-    }
+    internal fun dragAxes(view: View): Int = byView[view]?.takeIf { !it.parked && !it.disabled && view.isEnabled }?.module?.let(modules::get)?.dragAxes(view) ?: 0
 
     internal var retiring: ((View) -> Unit)? = null
 

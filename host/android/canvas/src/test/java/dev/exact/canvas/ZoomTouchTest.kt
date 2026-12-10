@@ -315,6 +315,30 @@ class ZoomTouchTest {
         assertEquals(listOf("start 1", "pinch 1", "end 1", "pinched 1"), Host.told)
     }
 
+    @Test fun aPinchThatCatchesAFlingWaitsForTheScrollerItZooms() {
+        val page = intArrayOf(2, 2, 0, 0, 0, 0, 90000f.toBits(), 0, 0, 400f.toBits(), 800f.toBits())
+        for (lifted in listOf(false, true)) {
+            setUp()
+            touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+            answer(reply(page))
+            for (k in 1..4) touch(MotionEvent.ACTION_MOVE, 200f to 400f - 40f * k)
+            touch(MotionEvent.ACTION_UP, 200f to 240f)
+            Host.told.clear()
+            // Caught over a scroller that zooms, which the fling's own touch was not.
+            touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 300f to 400f, index = 1)
+            val pinch = {
+                for (k in 1..6) touch(MotionEvent.ACTION_MOVE, 100f - 10f * k to 400f, 300f + 10f * k to 400f)
+                touch(MotionEvent.ACTION_POINTER_UP, 40f to 400f, 360f to 400f, index = 1)
+                touch(MotionEvent.ACTION_UP, 40f to 400f)
+            }
+            if (lifted) pinch()
+            answer(reply(zoomable, page))
+            if (!lifted) pinch()
+            assertEquals(listOf("pinch 1", "pinched 1"), Host.told.filter { "pinch" in it })
+        }
+    }
+
     @Test fun aPinchEndsANestedDragInsideOut() {
         // The zoomed scroller takes 20 of the vertical drag and hands the rest to the page around it.
         val zoomed = scroller(1, Scrolling.ZOOM_FLAG, 20f)
