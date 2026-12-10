@@ -1240,10 +1240,10 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         const up = (e, stale = false) => {
           if (e.type === "blur") {
             if (e.target !== window || contacts.size === 0) return;
-            const all = [...contacts.entries()]; contacts.clear(); detach();
+            const all = [...contacts.entries()], s = (e.exactStopped ??= {}); contacts.clear(); detach();
             for (const [id, c] of all) {
               releaseCapturedPointer(c.start, id); suppressPointerClick(id); flushOne(c);
-              if (wants("pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(65, record(c.last, true, -1), e);
+              if (wants("pointercancel") && ready() && el.isConnected && !(s[id] ??= {}).exactStopped) fire(65, record(c.last, true, -1), s[id]);
             }
             return;
           }

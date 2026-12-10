@@ -41,8 +41,9 @@ const page = `<!doctype html>
     el.exactHandlers = id === 'mover' ? ['pointermove'] : ['pointerdown', 'pointerup', 'pointercancel', 'press', ...(id === 'mic' || id === 'hoverbox' ? ['pointermove'] : [])];
     const on = (type, f) => el.addEventListener(type, f);
     let p;
-    const own = () => p ??= h.pointer(el, on, (k, r) => {
+    const own = () => p ??= h.pointer(el, on, (k, r, ev) => {
       window.log.push(id + (k === 29 ? ' down' : k === 30 ? ' up' : k === 65 ? ' cancel' : ' move')); window.records.push(r);
+      if (k === 65 && window.stopCancelOn === id + ':' + r.split(',')[6] && ev) ev.exactStopped = true;
       // A down handler that removes the branch around it (window.detach).
       if (k === 29 && window.detach === id) document.getElementById('outer').remove();
       if (k === 29 && window.disable === id) document.getElementById('outer').setAttribute('disabled', '');
@@ -241,6 +242,20 @@ check('down before the press, up wherever the button lifts, nothing when disable
     })()`);
     expect(await log()).toEqual(['hoverbox down', 'hoverbox down', 'hoverbox cancel', 'hoverbox cancel']);
     expect((await records()).map(r => +r[6])).toEqual([20, 21, 20, 21]);
+    // Window blur with two touches on one element: stopPropagation() on touch 1 stops only touch 1's bubbling,
+    // without dropping touch 2's pointercancel (#2778).
+    await evaluate(`(() => {
+      const kid = document.getElementById('tapkid'), rk = kid.getBoundingClientRect();
+      const fire = (type, id, x) => kid.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', pointerId: id, isPrimary: id === 30, button: 0, buttons: 1, clientX: rk.x + x, clientY: rk.y + 5 }));
+      window.log.length = 0; window.records.length = 0;
+      window.stopCancelOn = 'tapkid:30';
+      fire('pointerdown', 30, 4);
+      fire('pointerdown', 31, 12);
+      window.dispatchEvent(new Event('blur'));
+      window.stopCancelOn = null;
+    })()`);
+    expect(await log()).toEqual(['tapkid down', 'hoverbox down', 'tapkid down', 'hoverbox down', 'tapkid cancel', 'tapkid cancel', 'hoverbox cancel']);
+    expect((await records()).map(r => +r[6])).toEqual([30, 30, 31, 31, 30, 31, 31]);
   } finally {
     await suite.close();
     server.close();

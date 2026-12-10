@@ -290,6 +290,10 @@ engineTest.chromium('set positions on other roles, menu rows and sets in a virtu
         link href="/paste" role="menuitem" aria-posinset=2 aria-setsize=4 testId="paste"
           text "Paste"
         button "Bound" role=same testId="bound"
+        link role="button" testId="static-link-btn"
+          text "StaticLinkBtn"
+        link role=same testId="bound-link-btn"
+          text "BoundLinkBtn"
         link href=url role=linkRole testId="bound-link"
           text "MenuLink"
         button "BtnLink" href=url role=linkRole testId="bound-btn-link"
@@ -351,6 +355,8 @@ component Menu
         nativeRoles: {
           selA: at('sel-a', ['multiple', 'role']),
           selB: at('sel-b', ['multiple', 'role']),
+          staticLinkBtn: at('static-link-btn', ['role', 'data-exact-menuitem']),
+          boundLinkBtn: at('bound-link-btn', ['role', 'data-exact-menuitem']),
           menuLink: at('bound-link', ['href', 'role', 'data-exact-menuitem']),
           menuBtnLink: at('bound-btn-link', ['href', 'role', 'data-exact-menuitem']),
           plainLink: at('plain-link', ['href', 'role']),
@@ -377,6 +383,8 @@ component Menu
     expect(first.nativeRoles).toEqual({
       selA: ['', 'combobox'],
       selB: ['', 'combobox'],
+      staticLinkBtn: ['button', null],
+      boundLinkBtn: ['button', null],
       menuLink: ['/paste', 'menuitem', ''],
       menuBtnLink: ['/paste', 'menuitem', ''],
       plainLink: ['/paste', null],
@@ -387,6 +395,8 @@ component Menu
     expect((await read()).nativeRoles).toEqual({
       selA: [null, null],
       selB: [null, null],
+      staticLinkBtn: ['button', null],
+      boundLinkBtn: ['button', null],
       menuLink: [null, 'link', null],
       menuBtnLink: [null, 'link', null],
       plainLink: [null, 'link'],
@@ -398,6 +408,8 @@ component Menu
     expect((await read()).nativeRoles).toEqual({
       selA: ['', 'combobox'],
       selB: ['', 'combobox'],
+      staticLinkBtn: ['button', null],
+      boundLinkBtn: ['button', null],
       menuLink: ['/paste', 'menuitem', ''],
       menuBtnLink: ['/paste', 'menuitem', ''],
       plainLink: ['/paste', null],

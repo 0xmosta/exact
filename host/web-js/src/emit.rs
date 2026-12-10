@@ -902,7 +902,9 @@ impl Em<'_> {
         if element == "img" {
             self.symbols.image(self.image_piece(i, &parts));
         }
-        let (mut attrs, content, extra) = rows::attributes(element, &parts.props);
+        let keep_button_role =
+            element == "button" && exact_web::host::is_authored_link_node(plan, row);
+        let (mut attrs, content, extra) = rows::attributes(element, &parts.props, keep_button_role);
         attrs.retain(|(k, _)| k != "data-portal");
         if self.portals && matches!(node_type, NodeType::View | NodeType::SvgForeignObject) {
             attrs.push(("data-exact-view".into(), String::new()));

@@ -45,7 +45,7 @@ fn data_names_added_by_attribute_and_canvas_writers_are_reserved() {
     props.insert("poster".into(), "app:/poster.png".into());
     props.insert("autofocus".into(), "false".into());
     for tag in ["img", "video", "audio", "iframe", "input"] {
-        attrs.extend(super::attributes(tag, &props).0);
+        attrs.extend(super::attributes(tag, &props, false).0);
     }
     let names: std::collections::BTreeSet<_> = attrs
         .iter()
@@ -54,7 +54,7 @@ fn data_names_added_by_attribute_and_canvas_writers_are_reserved() {
         .collect();
     let mut picture = exact_kernel::SortedMap::default();
     picture.insert("src".into(), "swatch:red".into());
-    let picture_attrs = super::attributes("img", &picture).0;
+    let picture_attrs = super::attributes("img", &picture, false).0;
     assert!(picture_attrs.contains(&("decoding".into(), "async".into())));
     assert!(
         !picture_attrs.iter().any(|(name, _)| name == "src"),
@@ -131,7 +131,7 @@ fn a_literal_data_frame_is_shown_by_its_sandbox() {
         if let Some(s) = sandbox {
             props.insert("sandbox".to_string(), s.to_string());
         }
-        let (attrs, _, _) = super::attributes("iframe", &props);
+        let (attrs, _, _) = super::attributes("iframe", &props, false);
         attrs.into_iter().find(|(k, _)| k == "src").map(|a| a.1)
     };
     assert_eq!(attrs(Some("allow-scripts")).unwrap(), "data:text/html,hi");

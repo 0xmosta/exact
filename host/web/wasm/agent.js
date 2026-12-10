@@ -492,7 +492,7 @@ function agentReply(request) {
           pending: null
         };
         const overlap = keyboardInset();
-        const policy = document.querySelector("[interactiveWidget]")?.getAttribute("interactiveWidget") ?? "resizes-visual";
+        const policy = root.firstElementChild?.getAttribute("interactiveWidget") ?? "resizes-visual";
         sections.keyboard = {
           visible: overlap > 0,
           overlap: r2(overlap),

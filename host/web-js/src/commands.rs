@@ -99,6 +99,12 @@ pub(crate) fn role_fallback(
             return Some(",\"combobox\"");
         }
     }
+    if prop == PropId::AccessibilityRole
+        && parts.tag == "button"
+        && exact_web::host::is_authored_link_node(plan, node)
+    {
+        return Some(",\"button\"");
+    }
     None
 }
 

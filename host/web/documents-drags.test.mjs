@@ -1421,3 +1421,45 @@ test('a dragleave commit returning false marks the release record faulted and wi
     if (before[RELEASE] === undefined) delete globalThis[RELEASE];
   }
 });
+
+// #2790: when an inner `dragleave` unmounts two enclosing drop zones at once with no exit animation,
+// both `hear()` (crossing leave) and `finish()` (drop release) must retire one visit at a time so
+// `retireDrags` still finds the outer zone's owed leave.
+test('a dragleave handler unmounting two enclosing drop zones still delivers the outer zone\'s owed dragleave (#2790)', async () => {
+  for (const mode of ['dragleave', 'drop']) {
+    const { outer, inner, log, handlers, send, done } = await pageTracker(['dragenter', 'dragleave']);
+    try {
+      send('dragenter', inner, 10, 20);
+      expect(log).toEqual(['inner dragenter 5,15', 'outer dragenter 10,20']);
+      handlers.inner.dragleave = () => {
+        // Real unmounts (files.js `onEnd`, wasm/commit.js) call `retireDrags` just before detaching.
+        globalThis.exact.documents.retireDrags(inner);
+        globalThis.exact.documents.retireDrags(outer);
+        inner.isConnected = false;
+        outer.isConnected = false;
+      };
+      if (mode === 'dragleave') {
+        send('dragleave', inner, 10, 20, { relatedTarget: null });
+      } else {
+        const drop = send('drop', inner, 10, 20);
+        drop.exactLeave();
+      }
+      await Promise.resolve();
+      expect(log.slice(2), mode).toEqual(['inner dragleave 5,15', 'outer dragleave 10,20']);
+    } finally { done(); }
+  }
+});
+
+// #2790: `preventDefault()` in a wasm `dragleave` action must not throw on a captured record without a method.
+test('wasm commit preventDefault command tolerates captured drag records without preventDefault (#2790)', async () => {
+  const { glueDeclarations, wasmSource } = await import('./tests/glue-fixture.mjs');
+  const run = new Function('host', 'op', `
+    const focusCommands = new Set(), log = () => {}, root = {};
+    ${glueDeclarations(wasmSource, ['runCommand'])}
+    runCommand(op, new Map());
+  `);
+  const native = { called: 0, preventDefault() { this.called++; } };
+  expect(() => run({ keyEvent: { exactLine: '1,1' }, pointerEvent: null }, { op: 'command', name: 'preventDefault' })).not.toThrow();
+  run({ keyEvent: native, pointerEvent: null }, { op: 'command', name: 'preventDefault' });
+  expect(native.called).toBe(1);
+});

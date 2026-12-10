@@ -293,10 +293,13 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // The build's preloads are before its sheet; after it, `host.web.head`'s entries are the app's, left as written.
   const sheetAt = seen.indexOf('<style>', stop), early = sheetAt < 0 || sheetAt > root ? root : sheetAt;
   const viewportMeta = esc(/<meta name="viewport" content="([^"]*)"/.exec(shell)?.[1] ?? 'width=device-width, initial-scale=1', true);
-  // A page's `lang` and `dir` are the strings table the render resolved (LLP 1060 D4: `__start`'s `language`); with no
-  // table, the shell's `lang`, which the build wrote from the manifest's (LLP 1115.000 D4.6), and `ltr` (page.rs `lang_attr`).
-  const shellLang = /<html[^>]* lang="([^"]*)"/.exec(shell)?.[1] || 'en-US';
-  const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${shellLang}" dir="ltr">`;
+  // A page's `lang` and `dir` are the strings table the render resolved (LLP 1060 D4: `__start`'s `language`), or for
+  // a plan with no table, the plan's manifest language (LLP 1115.000 D4.6); a hand-built server bundle without one
+  // falls back to the shell's `lang` and `ltr` (page.rs `lang_attr`).
+  let planLang = '';
+  try { planLang = read('.gen/lang.txt').toString('utf8').trim(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const fallbackLang = planLang || /<html[^>]* lang="([^"]*)"/.exec(shell)?.[1] || 'en-US';
+  const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${esc(fallbackLang, true)}" dir="ltr">`;
   // A fixed `userInterfaceStyle` (the shell's `<meta name="color-scheme">`, look.mjs) is the system scheme a page renders in.
   const fixedScheme = /<meta name="color-scheme" content="(light|dark)">/.exec(seen)?.[1];
   // The shell's sheet as rules, as the build analyzed it: a page carries only those its document can match, after its

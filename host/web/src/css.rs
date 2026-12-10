@@ -147,6 +147,12 @@ pub(crate) fn css_text_in(
             out.push_str("--exact-base-translated:1;");
         }
         write_translate_axes(&mut out, style);
+    } else if is_patch
+        && (style.mask.has(StyleId::Translate) || style.written.has(StyleId::Translate))
+        && style.translate_z == 0.0
+        && translate_z_length(style).is_none()
+    {
+        out.push_str("--exact-translate-z:0px;");
     }
     for id in style.mask.union(style.written).iter() {
         if !style.mask.has(id) && clears::push(&mut out, style, id, press) {
@@ -458,13 +464,18 @@ pub(crate) fn css_text_in(
                 authored_translate_axis(&mut out, x, style.translate_percent.x);
                 out.push(' ');
                 authored_translate_axis(&mut out, y, style.translate_percent.y);
-                if let Some(z) = translate_z_length(style) {
-                    out.push(' ');
-                    authored_translate_axis(&mut out, z, 0.0);
+                let mut z = String::new();
+                if let Some(len) = translate_z_length(style) {
+                    authored_translate_axis(&mut z, len, 0.0);
                 } else if style.translate_z != 0.0 {
-                    out.push(' ');
-                    num_into(&mut out, style.translate_z);
-                    out.push_str("px");
+                    num_into(&mut z, style.translate_z);
+                    z.push_str("px");
+                }
+                if !z.is_empty() {
+                    push_text!(&mut out, " {}", z);
+                    if !shift {
+                        push_text!(&mut out, ";--exact-translate-z:{}", z);
+                    }
                 }
                 out.push(';');
             }

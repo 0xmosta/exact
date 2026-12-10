@@ -1340,8 +1340,13 @@ pub(crate) fn props_of_with_protocol(
     }
     // A role the element already has natively is left off (ARIA in HTML:
     // authors should not restate it). Its accessibility is the element's own.
+    // A `link` without `href` renders as `<button>`, so an authored `role="button"`
+    // overrides its tag's role and stays written (#2782).
     let implicit = super::roles::implicit_role_from_props(element(node), &out);
-    if implicit.is_some() && out.get("role").map(String::as_str) == implicit {
+    if implicit.is_some()
+        && out.get("role").map(String::as_str) == implicit
+        && !(implicit == Some("button") && node.props.str(PropId::SemanticTag) == Some("link"))
+    {
         out.remove("role");
     }
     out

@@ -291,14 +291,14 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     }
   });
 
-  engineTest[engine](`${engine}: an authored static map's surface fills its positioned ancestor`, async () => {
+  engineTest[engine](`${engine}: an authored static map keeps its surface inside its own box`, async () => {
     const browser = await suiteBrowser(engine);
     try {
       const page = await mapLayoutPage(browser, [['c2']], '.c2 { position: static; width: 200px; height: 70px; }');
       const [map] = await mapLayout(page.locator('exact-map'));
       expect(map.position).toBe('static');
       expect(map.host).toMatchObject({ width: 200, height: 70 });
-      expect(map.surface).toEqual(map.column);
+      expect(map.surface).toEqual(map.host);
     } finally {
       await browser.close();
     }

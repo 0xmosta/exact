@@ -42,7 +42,7 @@ pub mod document;
 mod element;
 #[path = "roles.rs"]
 mod roles;
-pub use roles::implicit_role;
+pub use roles::{implicit_role, is_authored_link_node};
 #[path = "template.rs"]
 pub mod template;
 use element::{css_style, host_css, in_button, props_for, svg_authored_id, svg_props, tag_for};

@@ -331,18 +331,24 @@ const PINNED_GEN_FILES = new Set([
 export function createVirtualGen(root, here, gen, useCache = true) {
   const realGen = realpathSync.native(gen);
   const files = new Map();
+  const dirMatches = new Map([[gen, true], [realGen, true]]);
   const readSrc = p => readHostText(p, useCache);
+
+  const isGenDir = dir => {
+    const cached = dirMatches.get(dir);
+    if (cached !== undefined) return cached;
+    let same = false;
+    try { same = realpathSync.native(dir) === realGen; } catch { /* non-existent or virtual */ }
+    dirMatches.set(dir, same);
+    return same;
+  };
 
   const nameOfId = id => {
     if (typeof id !== 'string') return null;
-    for (const base of [gen, realGen]) {
-      const prefix = base + sep;
-      if (id.startsWith(prefix)) {
-        const rest = id.slice(prefix.length);
-        if (!rest.includes(sep) && !rest.includes('/')) return rest;
-      }
-    }
-    return null;
+    const dir = dirname(id);
+    if (dir === id || !isGenDir(dir)) return null;
+    const rest = basename(id);
+    return rest && !rest.includes('/') && !rest.includes('\\') ? rest : null;
   };
 
   return {
@@ -416,10 +422,10 @@ export function createVirtualGen(root, here, gen, useCache = true) {
         name: 'exact-virtual-gen',
         resolveId(source, importer) {
           const abs = nameOfId(source);
-          if (abs !== null && files.has(abs)) return resolve(gen, abs);
+          if (abs !== null && files.has(abs)) return resolve(realGen, abs);
           if (importer && nameOfId(importer) !== null && source.startsWith('./') && !source.slice(2).includes('/')) {
             const name = source.slice(2);
-            if (files.has(name)) return resolve(gen, name);
+            if (files.has(name)) return resolve(realGen, name);
           }
           return null;
         },

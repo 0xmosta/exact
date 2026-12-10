@@ -949,12 +949,12 @@ function runCommand(op, openingOffsets) {
   } else if (focusCommands.has(op.name)) {
     runFocusCommands([op], { root, ready: host.inputReady, inertAncestor, log, aim: host.page?.aim });
   } else if (op.name === "preventDefault") {
-    host.keyEvent?.preventDefault();
+    host.keyEvent?.preventDefault?.();
     if (host.keyEvent?.type === "beforeunload") {
       host.keyEvent.returnValue = "";
     }
     if (!host.keyEvent && host.sending === host.pointerDepth && host.pointerEvent?.type === "pointerdown") {
-      host.pointerEvent.preventDefault();
+      host.pointerEvent.preventDefault?.();
     }
   } else if (op.name === "stopPropagation") {
     const e = host.keyEvent ?? (host.sending === host.pointerDepth ? host.pointerEvent : null);

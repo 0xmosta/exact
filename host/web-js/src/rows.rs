@@ -690,30 +690,19 @@ impl Em<'_> {
                 let map = (!literal_url).then(|| "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v".into());
                 one(&name, map)
             }
-            // Animate the authored transform bases under the press factors
-            StyleId::Translate if shift => {
-                let tp = self.uses.rt("translateParts");
-                let tv = self.uses.rt("translateValue");
-                ["x", "y", "z"]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, axis)| {
-                        (
-                            format!("--exact-translate-{axis}"),
-                            String::new(),
-                            Some(format!("v=>{tp}(v)?.[{i}]??'0px'")),
-                        )
-                    })
-                    .chain(one("translate", Some(format!("v=>{tv}(v)"))))
-                    .chain(one(
-                        "--exact-base-translated",
-                        Some(format!("v=>{tp}(v)?'1':null")),
-                    ))
-                    .collect()
-            }
+            // Animate the authored transform bases under press composition, and keep `z` live for translate springs.
             StyleId::Translate => {
-                let tv = self.uses.rt("translateValue");
-                one("translate", Some(format!("v=>{tv}(v)")))
+                let (tp, tv) = (self.uses.rt("translateParts"), self.uses.rt("translateValue"));
+                let mut w = one("translate", Some(format!("v=>{tv}(v)")));
+                if shift {
+                    w.extend(["x", "y", "z"].iter().enumerate().map(|(i, a)| {
+                        (format!("--exact-translate-{a}"), String::new(), Some(format!("v=>{tp}(v)?.[{i}]??'0px'")))
+                    }));
+                    w.push(("--exact-base-translated".into(), String::new(), Some(format!("v=>{tp}(v)?'1':null"))));
+                } else {
+                    w.push(("--exact-translate-z".into(), String::new(), Some(format!("v=>{{const p={tp}(v);return p?p[2]??'0px':v!=null&&/^\\s*none\\s*$/i.test(v)?'0px':null}}"))));
+                }
+                w
             }
             StyleId::Scale if press => {
                 let sa = self.uses.rt("scaleAxis");
@@ -1333,6 +1322,7 @@ impl Em<'_> {
 pub(super) fn attributes(
     element: &str,
     props: &exact_kernel::SortedMap<String, String>,
+    keep_button_role: bool,
 ) -> (Vec<(String, String)>, Option<String>, String) {
     let mut attrs = Vec::new();
     // Off the page's thread by default, and always before `src` (LLP 1145 D3, D6).
@@ -1439,7 +1429,7 @@ pub(super) fn attributes(
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     });
-    if implicit.is_some() {
+    if implicit.is_some() && !(keep_button_role && implicit == Some("button")) {
         attrs.retain(|(k, v)| !(k == "role" && Some(v.as_str()) == implicit));
     }
     (attrs, content, css)

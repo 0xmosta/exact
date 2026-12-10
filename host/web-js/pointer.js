@@ -76,11 +76,11 @@ export function pointer(e, kind, f) {
     const up = (ev, stale = false) => {
       if (ev.type === "blur") {
         if (ev.target !== window || s.contacts.size === 0) return;
-        const all = [...s.contacts.entries()]; s.contacts.clear(); detach();
+        const all = [...s.contacts.entries()], stop = (ev.$stopped ??= {}); s.contacts.clear(); detach();
         for (const [id, c] of all) {
           releaseCapturedPointer(c.start, id);
           suppressPointerClick(id); flushOne(c);
-          if (live() && !ev.$stopped) s.pointercancel?.(record(e, c.last, true, -1), ev);
+          if (live() && !(stop[id] ??= {}).$stopped) s.pointercancel?.(record(e, c.last, true, -1), stop[id]);
         }
         return;
       }

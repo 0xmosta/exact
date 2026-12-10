@@ -485,6 +485,7 @@ fn run_compile(all: Vec<String>, warnings_whole: bool) -> (u8, Output) {
             if let Some(meta) = &out_files.viewport {
                 let _ = std::fs::write(dir.join("viewport.txt"), meta);
             }
+            let _ = std::fs::write(dir.join("lang.txt"), plan.manifest_lang());
             let warned = web_warnings(std::mem::take(&mut warned));
             let (web, rest): (Vec<_>, Vec<_>) = warned
                 .iter()

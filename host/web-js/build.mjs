@@ -212,7 +212,7 @@ const unregistered = rust ? [] : unregisteredSurfaces(manifest, 'web').filter(na
 // changed (module.mjs `fresh`; `cargo run`'s own check costs ~0.4 s an edit),
 // or as the one another checkout of this machine built from these sources.
 // Where only Cargo could build it and Rust is missing, said as that, not as a failed check (LLP 1174 D5).
-const rustMissing = (error) => { if (!error.rustMissing) throw error; error.say(); exit(0); };
+const rustMissing = (error) => { if (!error.rustMissing) throw error; error.say(); exit(process.exitCode || 1); };
 let compiler;
 try { compiler = runtimeCtx.compiler ?? webCompiler(checkOnly ? { sayKept() {} } : undefined); } catch (error) { rustMissing(error); }
 let planCosts = ''; // the compiler's line of plan code by component, for the size warning at the end
@@ -325,6 +325,7 @@ if (rust && !planPath) {
   }
 }
 const plan = readFileSync(resolve(gen, 'app.js'), 'utf8'), contentFiles = {};
+const planLang = existsSync(resolve(gen, 'lang.txt')) ? readFileSync(resolve(gen, 'lang.txt'), 'utf8').trim() : '';
 let parsedPlanCache = null;
 const parsedPlan = () => (parsedPlanCache ??= parseSync('app.js', plan));
 const languages = plan.includes('strings([[') ? splitLanguages(plan, contentFiles, out, parsedPlan()) : null;
@@ -365,8 +366,9 @@ const { planRouteTable } = await import('../web/serve.mjs'), planRoutes = planRo
 const hasLists = !!(otherWriter || plan.includes('import"./list-items.js";') || plan.includes('./list.js')), hasTaskRegions = !!(otherWriter || plan.includes('ownedTasks'));
 const hasScrollCommands = !!(otherWriter || hasLists || /\bscroll(?:IntoView|By)\b/.test(plan)), hasFullscreen = !!(otherWriter || /\brequestFullscreen\b/.test(plan));
 const hasDocumentScroll = !!(otherWriter || plan.includes('./document-scroll.js')), hasMenuRoles = !!(otherWriter || hasLists || !existsSync(resolve(gen, 'input.flag')) || !readFileSync(resolve(gen, 'input.flag'), 'utf8').split('\n').includes('ROVING'));
+const hasDynamicRole = !!(otherWriter || /,"role",|,"(link|combobox)"\)/.test(plan));
 const flagFalse = (file, pairs) => { const off = pairs.filter(([, on]) => !on).map(([k]) => k); if (off.length) vgen.write(file, writeFalse(vgen.read(file), `host/web-js/${file}`, off)); };
-flagFalse('tree.js', [['GPU_PLACEMENT', hasGpuArtifacts], ['LINK_HREFS', planWriters.writes('a:href')], ['DOCUMENTS', documents], ['LISTS', hasLists], ['STATIC_STYLE', plan.includes('"style":')], ['SCROLL_DOCUMENT', hasDocumentScroll], ['MENU_ROLES', hasMenuRoles]]);
+flagFalse('tree.js', [['GPU_PLACEMENT', hasGpuArtifacts], ['LINK_HREFS', planWriters.writes('a:href')], ['DOCUMENTS', documents], ['LISTS', hasLists], ['STATIC_STYLE', plan.includes('"style":')], ['SCROLL_DOCUMENT', hasDocumentScroll], ['MENU_ROLES', hasMenuRoles], ['DYNAMIC_ROLE', hasDynamicRole]]);
 flagFalse('mount.js', [['DOCUMENTS', documents], ['LISTS', hasLists], ['TASK_REGIONS', hasTaskRegions]]);
 flagFalse('commands.js', [['MARKUP_EDITOR', !!(otherWriter || existsSync(resolve(gen, 'editor.flag')))]]);
 const hasAutofocus = !!(otherWriter || planWriters.writes('a:autofocus')), bootAutofocus = documents && hasAutofocus, earlyFocus = documents && (hasAutofocus || /\bonFocus(?:Within)?\b/.test(plan));
@@ -654,21 +656,21 @@ vgen.write('main.js', [
   ] : [`import { install as ts${production ? '' : ', watchState'} } from './ts-data.js';`, `ts(data, ${JSON.stringify(rustSources)}${pageModules ? ", () => import('./native.js')" : ''});`, "import { answering } from './ts-fetch.js';"])] : []),
   // File commands can run before the lazy Rust module has loaded.
   ...rustAdmissionImports, ...rustAdmission,
-  ...(ts && !production ? ['globalThis.exact = Object.assign(globalThis.exact ?? {}, { watchState });'] : []),
+  ...(ts && !production ? ['Object.assign(globalThis.exact ??= {}, { watchState });'] : []),
   // The schemes `openURL` may hand to the browser beyond its own (app.json `open_url`, navigation.js `declaredScheme`).
-  ...(manifest.open_url?.schemes?.length ? [`globalThis.exact = Object.assign(globalThis.exact ?? {}, { openSchemes: ${JSON.stringify(manifest.open_url.schemes)} });`] : []),
+  ...(manifest.open_url?.schemes?.length ? [`Object.assign(globalThis.exact ??= {}, { openSchemes: ${JSON.stringify(manifest.open_url.schemes)} });`] : []),
   // Before the first render, whose hatched nodes read them (hatches.js `ht`, `page`): the hatch words the web handles,
   // when app.json gives words their platforms (LLP 1075.003.000.001 §4.3, §5: a word it leaves out is shown and never
   // called), and whether the app has a page module at all (none: no module artifact is asked for).
-  ...(hasGpuArtifacts ? [`globalThis.exact = Object.assign(globalThis.exact ?? {}, { compat: { inputs: { gpuModules: ${JSON.stringify(Object.fromEntries(declaredGpu.map(m => [m.name, m.surfaces])))} } }, production: ${production} });`] : []),
-  `globalThis.exact = Object.assign(globalThis.exact ?? {}, { pageModule: ${pageModules}${manifest.hatches && !Array.isArray(manifest.hatches) ? `, hatchWords: ${JSON.stringify(hatchWords(manifest, 'web'))}` : ''} });`,
+  ...(hasGpuArtifacts ? [`Object.assign(globalThis.exact ??= {}, { compat: { inputs: { gpuModules: ${JSON.stringify(Object.fromEntries(declaredGpu.map(m => [m.name, m.surfaces])))} } }, production: ${production} });`] : []),
+  `Object.assign(globalThis.exact ??= {}, { pageModule: ${pageModules}${manifest.hatches && !Array.isArray(manifest.hatches) ? `, hatchWords: ${JSON.stringify(hatchWords(manifest, 'web'))}` : ''} });`,
   // Launch marks install before the app boots; marks.js loads the services after startup.
   ...(launchWeb.length ? ["import { install as launchMarks } from './marks.js';", `const marks = launchMarks(${JSON.stringify(launchWeb.map(m => ({ name: m.name, url: `./${contentFiles[`launch/${m.name}/service.js`]}`, config: { ...(manifest.moduleConfig?.[m.name] ?? {}), 'app.CFBundleIdentifier': manifest.app?.id, 'app.CFBundleName': manifest.app?.name, 'app.CFBundleShortVersionString': manifest.version, 'fact.development': !production } })))});`] : []),
   ...(languages ? [`import {languageTables} from './app.js'; import {prepareLanguages, renderedAnswers} from './language-assets.js'; const inLanguage = prepareLanguages(languageTables, ${args.includes('--inline') ? 'document.baseURI' : 'import.meta.url'});`] : []),
   "const finish = state => {",
   ...(launchWeb.length ? ["  marks.mounted();"] : []), ...(pageModules && !ts ? ["  if (typeof requestAnimationFrame === 'function') painted().then(() => import('./native.js')).then(m => m.pageModule({ changed() {}, agent: clock.agent, now: () => clock.now })).catch(e => journal.push(`t=${clock.now} native: ${e.message}`)); // with no app.ts to connect the page module (ts-data.js)"] : []),
   ...(devReload ? ["  finishDev(); globalThis.__exactDevFirstCommit?.();"] : []),
-  `  globalThis.exact = Object.assign(globalThis.exact ?? {}, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
+  `  Object.assign(globalThis.exact ??= {}, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
   // A development page counts its work and samples its frames (LLP 1079); the agent adapter, only when the agent drives it,
   // else its passive reads, which the dev loop's attach bridge loads once a person allows an agent (LLP 1012.000 D2).
   // The served plan's digest, which a development page's `perf` names (LLP 1079 D2).
@@ -942,8 +944,8 @@ vgen.write('main-server.js', [
   '  planResources = app()[2];',
   siteBase === '/' ? '  route = routeAt(location.pathname + location.search);' : '  route = routeAt(appLocation(location.pathname + location.search));',
   '  const [render, activate] = pages[route] ?? ["build", "inferred"];',
-  // `language`: the resolved table's `lang` and `dir`, which the page's head carries (render.mjs `headOf`).
-  '  return { activate: ["idle", "interaction", "never"].includes(activate) ? activate : "inferred", policy: render, notfound: !!pages[route]?.[2], readsViewport: activation.viewport, readsInput: activation.input, canSetStatus: canSetStatus(), language: resolvedLanguage(), wakeFullscreen: viewportMedia.some(([q]) => q === "fullscreen") };',
+  // `language`: the resolved table's `lang` and `dir`, else the plan's `manifest_lang()` and `ltr`, which the page's head carries (render.mjs `headOf`).
+  `  return { activate: ["idle", "interaction", "never"].includes(activate) ? activate : "inferred", policy: render, notfound: !!pages[route]?.[2], readsViewport: activation.viewport, readsInput: activation.input, canSetStatus: canSetStatus(), language: resolvedLanguage() ?? [${JSON.stringify(planLang || webManifest.lang)}, "ltr"], wakeFullscreen: viewportMedia.some(([q]) => q === "fullscreen") };`,
   '};',
   // A render waits for work in flight, as the render host settles (host/render/src/lib.rs `settle`, LLP 1048.000 D9):
   // requests and streams before their first message (`inflight`), a source not ready yet, an answer's I/O and timers
@@ -994,7 +996,7 @@ const how = opt('--render') ?? (renderAt && siteBase === '/' ? 'rust' : 'js');
 if (siteBase !== '/' && how === 'rust') throw new Error('host.web.base: the Rust renderer requires /; use --render js or --render none');
 // Inject only into the app's module graph (the capture, under gen), never the copied host runtime. Oxc resolves
 // lexical bindings, so an authored local `fetch` stays local.
-const generatedRoots = [...new Set([gen, realpathSync.native(gen)])];
+const generatedRoots = [...new Set([gen, realpathSync.native(gen), ...(workOut === out ? [resolve(rawOutput.path, '.gen')] : [])])];
 const inside = (path, root) => { const child = relative(root, path); return child === '' || !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep); };
 const ownGeneratedModule = id => typeof id === 'string' && isAbsolute(id) && generatedRoots.some(root => inside(id, root) && !inside(id, resolve(root, 'typescript')));
 // Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
@@ -1050,7 +1052,7 @@ const filteredContentNames = () => {
   return plugin.transform ? [{ name: plugin.name, transform: { filter: { code: names }, handler: plugin.transform } }] : [];
 };
 const scopedPlugins = () => [vgen.plugin(), ...(replay ? [replay.rolldown] : []),
-  { name: 'exact-mounts', resolveId: (source, importer) => mounted(source, importer), load: production ? productionManifestImports(appDir) : undefined },
+  { name: 'exact-mounts', resolveId: (source, importer) => ownGeneratedModule(importer) ? null : mounted(source, importer), load: production ? productionManifestImports(appDir) : undefined },
   // Under an `--out` inside the app, the nearest package.json to Exact's modules is the app's, whose `"sideEffects": false`
   // would drop each one a bundle imports only to run (ts-link.js). A hook's `true` has Rolldown read the module's own
   // statements whatever a package says; `treeshake.moduleSideEffects` would also hold one imported and unused (faults.js).
@@ -1303,7 +1305,7 @@ if (cspFile) writeFileSync(resolve(gen, 'csp.json'), cspFile);
 // title) can find a tag in an entry's text; every page composed over the shell keeps it (LLP 1048.000 D3).
 const headLinks = production ? (planPath ? stagedBake.links : ['<link rel="manifest" href="./manifest.json">']).map(l => l + '\n').join('') : '';
 writeFileSync(resolve(out, 'index.html'), `<!doctype html>
-<html lang="${attr(webManifest.lang)}">
+<html lang="${attr(planLang || webManifest.lang)}">
 <meta charset="utf-8">
 <base href="${siteBase}">
 ${agentMeta}${pageModules ? '<meta name="exact-native" content="./modules/index.js">\n' : ''}${schemeMeta}${stateMeta}<title>${attr(manifest.name)}</title>

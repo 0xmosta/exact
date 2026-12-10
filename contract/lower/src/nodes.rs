@@ -701,6 +701,15 @@ impl Lowerer<'_> {
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
         }
+        // Preserve `link` identity when an authored `role` overrides its fixed `"link"` role
+        // so `link role="button"` without `href` does not collapse to a native `<button>` in a menu (#2782).
+        if tag == "link" && expanded.iter().any(|a| a.name == "role") {
+            bindings.push(prop_row(
+                exact_kernel::PropId::SemanticTag,
+                self.fixed(false, "link"),
+                IMPLIED,
+            ));
+        }
         if cells {
             let rows = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(exact_kernel::PropId::ListRows, rows, IMPLIED));

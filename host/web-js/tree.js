@@ -9,7 +9,7 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks, TASK_REGIONS } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
-const LINK_HREFS = true, DOCUMENTS = true, LISTS = true, STATIC_STYLE = true, SCROLL_DOCUMENT = true, MENU_ROLES = true;
+const LINK_HREFS = true, DOCUMENTS = true, LISTS = true, STATIC_STYLE = true, SCROLL_DOCUMENT = true, MENU_ROLES = true, DYNAMIC_ROLE = true;
 const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
@@ -460,19 +460,14 @@ export function Po(e, names) {
 }
 // The role an element has natively, read from its live attributes (host/web/src/roles.rs `implicit_role`).
 const nativeRole = e => {
-  const tag = e.localName;
-  if (tag === 'button') return 'button';
-  if (tag === 'input') { const t = e.getAttribute('type')?.toLowerCase(); return t === 'checkbox' || t === 'radio' ? t : null; }
-  if (LINK_HREFS && htmlAnchor(e)) return e.hasAttribute('href') ? 'link' : null;
-  if (tag === 'progress') return 'progressbar';
-  if (tag === 'select') return e.hasAttribute('multiple') ? null : 'combobox';
-  return null;
+  const tag = e.localName, t = tag === 'input' && e.getAttribute('type')?.toLowerCase();
+  return tag === 'button' ? tag : t === 'checkbox' || t === 'radio' ? t : LINK_HREFS && htmlAnchor(e) ? (e.hasAttribute('href') ? 'link' : null) : tag === 'progress' ? 'progressbar' : tag === 'select' && !e.hasAttribute('multiple') ? 'combobox' : null;
 };
 // A bound `role`, kept as `$role`. One that restates the native role is none, as the Rust renderer's `props_of` has
 // it, and none leaves a role the menu projection gave. `P` writes it again when `href` or `multiple` changes the
 // native role.
-function writeRole(e, authored) {
-  const v = authored != null && authored === nativeRole(e) ? null : authored;
+function writeRole(e, authored, keep) {
+  const v = authored != null && authored !== keep && authored === nativeRole(e) ? null : authored;
   if (v == null) {
     if (e.hasAttribute('role') && !(MENU_ROLES && projectedRole(e))) e.removeAttribute('role');
   } else {
@@ -489,12 +484,12 @@ export function P(e, name, f, fallback) {
   if (TASK_REGIONS && PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (SCROLL_DOCUMENT && name === 'data-scrolldocument') Hooks.documentScroll.track(e);
-  const fx = effect(() => {
+  const tag = e.localName, fx = effect(() => {
     let v = f();
     if (fallback === 1 && v === '') v = null;
     const authored = v == null ? null : String(v);
     const raw = propURL(name, authored);
-    v = assetUrl(e.localName, name, raw, e);
+    v = assetUrl(tag, name, raw, e);
     if (name === 'tabindex') {
       e.exactAuthoredTabIndex = v;
       if (v == null && fallback != null) v = fallback;
@@ -504,7 +499,7 @@ export function P(e, name, f, fallback) {
       prevLabel = e.exactAuthoredLabelledBy;
       e.exactAuthoredLabelledBy = v;
     }
-    if (name === 'decoding' && e.localName === 'img') {
+    if (name === 'decoding' && tag === 'img') {
       v = v === 'sync' || v === 'auto' ? v : 'async';
       if (fallback === 'lazy') {
         if (v === 'sync') e.removeAttribute('loading');
@@ -516,7 +511,7 @@ export function P(e, name, f, fallback) {
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;
     // no material, cleared as the runner clears it (bridge.rs `prop_value`)
     if (name === 'backgroundMaterial' && v === 'none') v = null;
-    if (name === 'src' && e.localName === 'img' && e.$authoredSrc !== raw) {
+    if (name === 'src' && tag === 'img' && e.$authoredSrc !== raw) {
       e.$authoredSrc = raw;
       e.$srcGen = (e.$srcGen ?? 0) + 1;
     }
@@ -526,7 +521,7 @@ export function P(e, name, f, fallback) {
     if (LINK_HREFS && name === 'href' && htmlAnchor(e)) {
       if (Links) Links.prop(e, name, v, fallback, v == null ? null : authored);
       else writeLinkHref(e, v == null ? null : authored, v);
-      if ('$role' in e) writeRole(e, e.$role);
+      if (DYNAMIC_ROLE && '$role' in e) writeRole(e, e.$role);
       Hooks.virtualRowChanged?.(e, name);
       return;
     }
@@ -542,14 +537,14 @@ export function P(e, name, f, fallback) {
       if (n?.nodeType !== 3) t && e.prepend(t);
       else if (n.data !== t) n.data = t;
     } else if (name === 'value') {
-      if (e.localName === 'select') {
+      if (tag === 'select') {
         onMount(() => Selects.add(e), (e.$selectMountKey ??= {}));
         e.$value = v ?? '';
         e.$set = true;
       }
       // an input's bound value, which the browser shows without its line breaks: the agent's `state` masks a password's (agent.js `masked`)
       // a cleared option's value is its label again
-      if (v == null && e.localName === 'option') e.removeAttribute('value');
+      if (v == null && tag === 'option') e.removeAttribute('value');
       else writeValue(e, v ?? '');
       e.exactDecorations?.sync();
     } else if (name === 'scrollTop' || name === 'scrollLeft') {
@@ -561,26 +556,28 @@ export function P(e, name, f, fallback) {
           if (e['$' + name] === at) (Scrolls.get(e) ?? Scrolls.set(e, {}).get(e))[name] = at;
         }, (e['$scrollMountKey' + name] ??= {}));
     } else if (BOOL.test(name)) {
-      if (name === 'inert') e.authoredInert = v === 'true';
-      if (name === 'autofocus') autofocusProp(e, v === 'true');
-      else e.toggleAttribute(name, v === 'true');
+      const on = v === 'true';
+      if (name === 'inert') e.authoredInert = on;
+      if (name === 'autofocus') autofocusProp(e, on);
+      else e.toggleAttribute(name, on);
       // HTML focus fixup, now, for a control only (glue.js)
-      if (name === 'disabled' && v === 'true' && document.activeElement === e && e.matches(':disabled')) e.blur();
-      if (name === 'checked') e.checked = e.$checked = v === 'true';
-      if (name === 'muted') e.muted = v === 'true';
-      if (name === 'multiple' && e.localName === 'select' && ('$role' in e || fallback)) writeRole(e, '$role' in e ? e.$role : fallback);
-    } else if (name === 'role') {
-      writeRole(e, (e.$role = v));
-    } else if (v == null) {
-      if ((e.hasAttribute(name) || suppressedInvocation(e, name)) && !(name === 'aria-labelledby' && prevLabel == null && e.getAttribute('data-exact-dialog') === 'named')) {
-        e.removeAttribute(name);
-        if (name.startsWith('data-exact-')) Paint?.facts(e);
+      if (name === 'disabled' && on && document.activeElement === e && e.matches(':disabled')) e.blur();
+      if (name === 'checked') e.checked = e.$checked = on;
+      if (name === 'muted') e.muted = on;
+      if (DYNAMIC_ROLE && name === 'multiple' && tag === 'select' && ('$role' in e || fallback)) writeRole(e, '$role' in e ? e.$role : fallback);
+    } else if (DYNAMIC_ROLE && name === 'role') {
+      writeRole(e, (e.$role = v), fallback);
+    } else {
+      let wrote = false;
+      if (v == null) {
+        if ((e.hasAttribute(name) || suppressedInvocation(e, name)) && !(name === 'aria-labelledby' && prevLabel == null && e.getAttribute('data-exact-dialog') === 'named')) {
+          e.removeAttribute(name); wrote = true;
+        }
+      } else if (e.getAttribute(name) !== v) {
+        e.setAttribute(name, v); wrote = true;
       }
-      if (name === 'type' && e.localName === 'input' && '$role' in e) writeRole(e, e.$role);
-    } else if (e.getAttribute(name) !== v) {
-      e.setAttribute(name, v);
-      if (name.startsWith('data-exact-')) Paint?.facts(e);
-      if (name === 'type' && e.localName === 'input' && '$role' in e) writeRole(e, e.$role);
+      if (wrote && name.startsWith('data-exact-')) Paint?.facts(e);
+      if (DYNAMIC_ROLE && (v == null || wrote) && name === 'type' && tag === 'input' && '$role' in e) writeRole(e, e.$role);
     }
     if (LISTS && name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
     Hooks.virtualRowChanged?.(e, name);

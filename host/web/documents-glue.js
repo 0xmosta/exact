@@ -640,6 +640,15 @@ function retireDrags(el) {
 // An enter to an element an earlier handler made refuse goes nowhere and owes no leave.
 function hear(records) {
   let ranAny = false, threw = false, firstErr;
+  // Register pending leaves in `waiting` before running handlers so unmounting an enclosing
+  // drop zone during an inner `dragleave` lets `retireDrags` find and queue its owed leave (#2790).
+  for (const [kind, visit, e] of records) {
+    if (kind !== 'dragleave' || !visit.el || !e || visit.leaveAt) continue;
+    let drops = waiting.get(visit.el);
+    if (!drops) waiting.set(visit.el, drops = new Set());
+    drops.add(visit);
+    visit.leaveAt = e;
+  }
   for (const [kind, visit, e] of records) {
     const el = visit.el;
     if (!el) continue;
@@ -1037,9 +1046,9 @@ function ensureTracking() {
     last = null; over = new Map();
     let waits = false;
     const finish = (visits, leave) => {
-      const ends = visits.map(visit => close(visit, visit.leaveAt, leave));
       let threw = false, faulted = false, firstErr;
-      for (const end of ends) {
+      for (const visit of visits) {
+        const end = close(visit, visit.leaveAt, leave);
         try { if (end?.() === false) faulted = true; } catch (err) { faulted = true; if (!threw) { threw = true; firstErr = err; } }
       }
       if (faulted) dropRecord.faulted = true;

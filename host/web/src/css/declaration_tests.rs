@@ -834,7 +834,7 @@ fn non_viewport_translate_declarations_match_origin_main() {
                 (StyleId::Translate, t("10px 20px 30px")),
                 (StyleId::TranslateZ, t("10px 20px 30px")),
             ],
-            "translate:10px 20px 30px;",
+            "translate:10px 20px 30px;--exact-translate-z:30px;",
         ),
         (
             "z-only",
@@ -842,7 +842,7 @@ fn non_viewport_translate_declarations_match_origin_main() {
                 (StyleId::Translate, t("0 0 8px")),
                 (StyleId::TranslateZ, t("0 0 8px")),
             ],
-            "translate:0px 0px 8px;",
+            "translate:0px 0px 8px;--exact-translate-z:8px;",
         ),
         (
             "pct-px",
@@ -877,7 +877,7 @@ fn non_viewport_translate_declarations_match_origin_main() {
                 (StyleId::TranslatePercent, t("calc(10px + 25%) 4px 12px")),
                 (StyleId::TranslateZ, t("calc(10px + 25%) 4px 12px")),
             ],
-            "translate:calc(10px + 25%) 4px 12px;",
+            "translate:calc(10px + 25%) 4px 12px;--exact-translate-z:12px;",
         ),
         (
             "press-alone",

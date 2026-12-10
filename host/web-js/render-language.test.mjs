@@ -67,6 +67,72 @@ for (const [name, manifest, files, lang, dir, text] of CASES) test(`a JavaScript
   });
 }, 60000);
 
+// A no-table `--plan` follows the plan's `manifest_lang()` on `<html>`, matching `exactPage().lang`
+// even when the app manifest or shell HTML declares a different language (#2794).
+test('a JavaScript render of a no-table --plan follows the plan manifest_lang over a differing shell', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..');
+  const compiler = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'), 'debug', process.platform === 'win32' ? 'contract.exe' : 'contract');
+  const work = mkdtempSync(resolve(root, 'target/render-plan-lang-test-'));
+  try {
+    const source = `shape Page
+  lang: string
+  dir: string
+
+routes nav
+  home "/" render=build
+
+component App
+  resource page = exactPage() as shape Page
+  view
+    main
+      text \`\${page.lang}|\${page.dir}\` testId="hello"
+`;
+    for (const [label, planManifestLang, hostLang, shellLang, wantLang] of [
+      ['default-en plan against pt-BR shell', undefined, 'pt-BR', 'pt-BR', 'en'],
+      ['pt-BR plan against en shell', 'pt-BR', 'en', 'en', 'pt-BR'],
+    ]) {
+      const srcDir = resolve(work, label.replace(/\W+/g, '-') + '-src');
+      const hostDir = resolve(work, label.replace(/\W+/g, '-') + '-host');
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(hostDir, { recursive: true });
+      writeFileSync(resolve(srcDir, 'app.json'), JSON.stringify({
+        name: 'Plan Lang', app: { id: 'test.plan-lang', name: 'Plan Lang' }, host: { web: {} },
+        ...(planManifestLang ? { lang: planManifestLang } : {}),
+      }));
+      writeFileSync(resolve(srcDir, 'app.contract'), source);
+      const planOut = resolve(srcDir, 'app.plan');
+      const compiled = Bun.spawnSync([compiler, 'build', resolve(srcDir, 'app.contract'), '-o', planOut], { cwd: root });
+      expect(compiled.exitCode, compiled.stderr.toString()).toBe(0);
+
+      writeFileSync(resolve(hostDir, 'app.json'), JSON.stringify({
+        name: 'Plan Lang', lang: hostLang, app: { id: 'test.plan-lang', name: 'Plan Lang' }, host: { web: {} },
+      }));
+      const dist = resolve(hostDir, 'dist');
+      const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'plan-lang', '--plan', planOut, '--out', dist, '--render', 'js'], {
+        cwd: root, env: { ...process.env, EXACT_APP_DIR: hostDir }, stdout: 'pipe', stderr: 'pipe',
+      });
+      const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+      expect({ label, status, error: status ? stdout + stderr : '' }).toEqual({ label, status: 0, error: '' });
+
+      const built = readFileSync(resolve(dist, 'index.html'), 'utf8');
+      expect([opening(built), said(built)], label).toEqual([`<html lang="${wantLang}" dir="ltr">`, `${wantLang}|ltr`]);
+
+      // Even if shell.html carries a different `<html lang>` attribute, streamed and buffered SSR follow the plan.
+      const shellPath = resolve(dist, 'shell.html');
+      const differingShell = readFileSync(shellPath, 'utf8').replace(/<html[^>]*>/, `<html lang="${shellLang}">`);
+      writeFileSync(shellPath, differingShell);
+      const page = pageServer(dist, undefined, () => {});
+      const streamed = await page('/', h => ({ 'sec-fetch-dest': 'document' })[h]);
+      expect(streamed.body).toBeInstanceOf(ReadableStream);
+      const flushed = await new Response(streamed.body).text();
+      expect([opening(flushed), said(flushed)], `${label} streamed`).toEqual([`<html lang="${wantLang}" dir="ltr">`, `${wantLang}|ltr`]);
+      const whole = await page('/?whole', () => undefined);
+      expect([opening(whole.body), said(whole.body)], `${label} buffered`).toEqual([`<html lang="${wantLang}" dir="ltr">`, `${wantLang}|ltr`]);
+    }
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}, 60000);
+
 test('a request page with strings is kept unless its source draws a random number', async () => {
   const api = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('shared answer', {
     headers: { 'cache-control': 'public, max-age=60' },

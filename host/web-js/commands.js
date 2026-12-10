@@ -16,7 +16,7 @@ export const observeError = say => Hosts.observeError ?? (message => say(`observ
 export const observeFeedback = say => Hosts.observeFeedback ?? (id => say(`observeFeedback ${id}`));
 // Commands run before the handler returns; beforeunload also needs Safari's returnValue.
 export const preventDefault = () => () => {
-  KeyEvent?.preventDefault();
+  KeyEvent?.preventDefault?.();
   if (KeyEvent?.type === 'beforeunload') KeyEvent.returnValue = '';
   if (!KeyEvent && Propagating?.type === 'pointerdown') Propagating.preventDefault();
 };

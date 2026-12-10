@@ -706,6 +706,10 @@ fn virtualized_focusable_none_roles_swipe_buttons_and_dynamic_menu_roles() {
           input type="radio" role="none" disabled=off aria-label=item testId=`rg-${item}`
       column role="menu" aria-label="Edit"
         button "Copy" role=r testId="dyn-btn"
+        link role="button" testId="menu-link-btn"
+          text "StaticLinkBtn"
+        link role=r testId="dyn-link-btn"
+          text "DynLinkBtn"
       select multiple=many role="combobox" testId="dyn-sel"
         option value="a"
           text "A"
@@ -803,12 +807,45 @@ fn virtualized_focusable_none_roles_swipe_buttons_and_dynamic_menu_roles() {
         "{btn_init}"
     );
 
+    // `link role="button"` with no `href` inside a menu keeps `role="button"` instead of projecting `menuitem` (#2782).
+    let static_link_btn = tag_of(&doc, "menu-link-btn");
+    assert!(
+        static_link_btn.starts_with("button ")
+            && static_link_btn.contains("role=\"button\"")
+            && !static_link_btn.contains("data-exact-menuitem"),
+        "{static_link_btn}"
+    );
+    let dyn_link_btn_id = {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id("dyn-link-btn")[0])
+            .unwrap()
+            .id
+    };
+    let dyn_link_create = create
+        .split("{\"op\":\"create\"")
+        .find(|s| s.starts_with(&format!(",\"id\":{dyn_link_btn_id},")))
+        .expect(&create);
+    assert!(
+        dyn_link_create.contains("\"role\":\"button\""),
+        "{dyn_link_create}"
+    );
+    let dyn_link_init = tag_of(&doc, "dyn-link-btn");
+    assert!(
+        dyn_link_init.contains("role=\"button\"") && !dyn_link_init.contains("data-exact-menuitem"),
+        "{dyn_link_init}"
+    );
+
     let tab_batch = press(&mut host, "to-tab");
     assert!(tab_batch.contains("\"role\":\"tab\""), "{tab_batch}");
     let btn_tab = tag_of(&host.document().unwrap().root, "dyn-btn");
     assert!(
         btn_tab.contains("role=\"tab\"") && !btn_tab.contains("data-exact-menuitem"),
         "{btn_tab}"
+    );
+    let link_tab = tag_of(&host.document().unwrap().root, "dyn-link-btn");
+    assert!(
+        link_tab.contains("role=\"tab\"") && !link_tab.contains("data-exact-menuitem"),
+        "{link_tab}"
     );
 
     let mi_batch = press(&mut host, "to-menuitem");
@@ -821,10 +858,16 @@ fn virtualized_focusable_none_roles_swipe_buttons_and_dynamic_menu_roles() {
 
     let back_batch = press(&mut host, "to-button");
     assert!(back_batch.contains("\"clear\":[\"role\"]"), "{back_batch}");
+    assert!(back_batch.contains("\"role\":\"button\""), "{back_batch}");
     let btn_back = tag_of(&host.document().unwrap().root, "dyn-btn");
     assert!(
         btn_back.contains("role=\"menuitem\"") && btn_back.contains("data-exact-menuitem"),
         "{btn_back}"
+    );
+    let link_back = tag_of(&host.document().unwrap().root, "dyn-link-btn");
+    assert!(
+        link_back.contains("role=\"button\"") && !link_back.contains("data-exact-menuitem"),
+        "{link_back}"
     );
 
     // `select multiple=false role="combobox"` omits its native role; `multiple=true` keeps it; refused `href` keeps `role="link"`.

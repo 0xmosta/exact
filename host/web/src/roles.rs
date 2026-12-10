@@ -96,15 +96,39 @@ fn implicit_role_of(node: &NodeFacts<'_>, tag: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether `node` was lowered from Contract's `link` tag with an authored `role`
+/// (`SemanticTag == "link"`), so a `<button>` without `href` keeps `role="button"` (#2782).
+pub fn is_authored_link_node(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::Opcode;
+    use exact_runner::vm::instructions;
+    node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+        if b.kind != exact_plan::BindingKind::Prop || b.id != PropId::SemanticTag as u16 {
+            return false;
+        }
+        let (code, _) = plan.read_code(plan.code(b.expr));
+        let mut it = instructions(code);
+        matches!(
+            (it.next(), it.next(), it.next()),
+            (Some(Ok(a)), Some(Ok(r)), None)
+                if a.op == Opcode::Str
+                    && r.op == Opcode::Return
+                    && plan.str(exact_plan::StrId(a.args[0] as u32)) == "link"
+        )
+    })
+}
+
 /// Whether the web makes the element `tag` a `menuitem`: a native item of
 /// the menu it is in whose role is its own (lists.js `writeMenuItemRole`).
 /// The served page carries it, so a position written on the item means
 /// what it says before menu-rows.js loads.
 pub(super) fn menu_item(node: &NodeFacts<'_>, tag: &str, in_menu: bool) -> bool {
     let written = node.props.str(PropId::AccessibilityRole);
+    let keeps_button = tag == "button"
+        && node.props.str(PropId::SemanticTag) == Some("link")
+        && written == Some("button");
     in_menu
         && native_menu_item(node, tag)
-        && (written.is_none() || written == implicit_role_of(node, tag))
+        && (written.is_none() || (written == implicit_role_of(node, tag) && !keeps_button))
 }
 
 fn row_focusable(

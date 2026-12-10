@@ -23,7 +23,7 @@ const TILE = 256;
 const MIN_ZOOM = 1;
 const REST_MS = 250;
 const STYLE = `
-:where(exact-map) { position: relative; }
+:where(exact-map) { position: relative; contain: layout; }
 .exact-map { position: absolute; inset: 0; overflow: hidden; isolation: isolate; background: #dfe6ea; touch-action: none; user-select: none; cursor: grab; outline-offset: -2px; color-scheme: inherit; }
 .exact-map.dragging { cursor: grabbing; }
 .exact-map .tile { position: absolute; width: ${TILE}px; height: ${TILE}px; transform-origin: 0 0; pointer-events: none; }
