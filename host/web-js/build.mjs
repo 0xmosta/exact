@@ -31,7 +31,7 @@ import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
 import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
-import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
+import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, runtimeManualChunks, splitLanguages } from './content-names.mjs';
 import { targetsWeb } from '../../scripts/app-cli.mjs';
 import { bakeRustPlan, buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, stageBakePlans, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, mountResolver, prepareWebSources, resolveTypeScriptMounts, stageTypeScript, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { developmentStore, developmentStoreName } from '../../scripts/agent-launch.mjs';
@@ -1219,19 +1219,6 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
     plugins: [...scopedPlugins(), ...filteredContentNames(), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
-  // In a development reload build, put the TypeScript data module and every
-  // helper it imports in one chunk the page really loads. Its emitted bytes,
-  // rather than watcher filenames or source mtimes, are the logic revision.
-  const fromData = (id, getModuleInfo, seen = new Set()) => {
-    if (id === pageAppTs) return true;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return (getModuleInfo(id)?.importers ?? []).some(parent => fromData(parent, getModuleInfo, seen));
-  };
-  // The entry leads with V8's explicit compile hint (LLP 1071 §7, generated code at scale): Chrome compiles every
-  // function in it eagerly, and a module it fetches (not `--inline`'s) as it streams in, on a background thread, not
-  // each on the main thread at its first call, as a large app's mount calls most of them (the Bluesky clone's release
-  // page: runtime up at 1.7–1.9 s, 0.5 s with it; ~23 MB more heap). Other browsers read a comment.
   const built = await b.write({ dir: out, format: 'esm', minify: true,
     ...(sizes ? { sourcemap: 'hidden', sourcemapExcludeSources: true, plugins: [{ name: 'exact-launch-sizes', generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk') {
@@ -1239,11 +1226,10 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
         delete bundle[chunk.sourcemapFileName];
       }
     } }] } : {}), comments: false, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js',
-    // The seam's chunk too (LLP 1047.003 D6): a page loads it to answer at once.
-    postBanner: (chunk) => chunk.isEntry || chunk.moduleIds.includes(resolve(gen, 'ts-data.js')) ? '//# allFunctionsCalledOnLoad' : undefined,
-    // An `--inline` build is one bundle: its page holds the entry, so a chunk that imported the entry's file would run
-    // the app a second time. A development reload's logic revision is then the whole entry's bytes.
-    ...(args.includes('--inline') ? { codeSplitting: false } : devReload && ts ? { manualChunks: (id, { getModuleInfo }) => fromData(id, getModuleInfo) ? 'dev-data' : undefined } : {}) });
+    // The seam's chunk and split runtime chunk too (LLP 1047.003 D6, LLP 1213 D1): a page loads them at once.
+    postBanner: (chunk) => chunk.isEntry || chunk.name === 'runtime' || chunk.moduleIds.includes(resolve(gen, 'ts-data.js')) ? '//# allFunctionsCalledOnLoad' : undefined,
+    // An `--inline` build is one bundle; non-inline builds split the stable runtime into its own chunk (LLP 1213 D1).
+    ...runtimeManualChunks({ inline: args.includes('--inline'), devReload, ts, pageAppTs, planLength: plan.length, ownGeneratedModule, gen }) });
   if (devReload && ts) for (const chunk of built.output.filter(file => file.type === 'chunk' && Object.keys(file.modules).includes(pageAppTs))) {
     devLogic.push(['typescript', createHash('sha256').update(readFileSync(resolve(out, chunk.fileName))).digest('hex')]);
   }
@@ -1252,13 +1238,14 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   preloadModules.push(...reachableChunks([entry.fileName], name => chunks.get(name)?.imports));
   // The shell, which cannot paint before the seam answers, preloads it too, marked so a page made from the shell does not (LLP 1047.003 D6,
   // page.rs `ASKS`), and symbols.js alike, fetched for a source that names a symbol and run when one does (`symbolsFirst`). The store's key is in a chunk of its own, which a file grant's head names.
-  [seamChunk, storeKeyChunk, symbolsChunk] = ['ts-data.js', 'storage-environment.js', 'symbols.js'].map(f => built.output.find(file => file.type === 'chunk' && !file.isEntry && file.moduleIds.includes(resolve(gen, f)))?.fileName ?? null);
+  [seamChunk, storeKeyChunk, symbolsChunk] = ['ts-data.js', 'storage-environment.js', 'symbols.js'].map(f => built.output.find(file => file.type === 'chunk' && !preloadModules.includes(file.fileName) && file.moduleIds.includes(resolve(gen, f)))?.fileName ?? null);
   // The entry under the name it had, and each chunk, which had no other, under its own.
   for (const name of chunks.keys()) contentFiles[name === entry.fileName ? 'app.js' : name] = name;
-  // The entry's bytes by source module, as Rolldown rendered them before minification (shares, not a ledger), for
-  // `scripts/metrics.mjs --web-bytes` (LLP 1047.002 D5): what of the runtime an app's plan reached.
+  // The entry's (and split runtime's) bytes by source module, as Rolldown rendered them before minification (shares,
+  // not a ledger), for `scripts/metrics.mjs --web-bytes` (LLP 1047.002 D5): what of the runtime an app's plan reached.
   const moduleName = (id) => { const name = relative(gen, id); return name.startsWith('..') ? basename(id) : name; };
-  writeFileSync(resolve(gen, 'modules.json'), JSON.stringify(Object.fromEntries(Object.entries(entry.modules).map(([id, m]) => [moduleName(id), m.renderedLength]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]))));
+  const eagerModules = preloadModules.flatMap(f => Object.entries(chunks.get(f)?.modules ?? {}));
+  writeFileSync(resolve(gen, 'modules.json'), JSON.stringify(Object.fromEntries(eagerModules.map(([id, m]) => [moduleName(id), m.renderedLength]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]))));
   // Compress each tree-shaken module in the launch closure alone for attribution (LLP 1172.011 E1). These shares do
   // not add up to a chunk: its minifier and compressor also share names and strings across modules.
   if (production) {

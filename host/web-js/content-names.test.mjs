@@ -397,3 +397,35 @@ test('deferredChunks prepares empty-moduleIds build facades and preserves byte i
     expect(authoredCycle.bundleDeferred).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('runtime chunk split preserves runtime hash across a one-word copy edit and emits modulepreload', () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  mkdirSync(resolve(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(resolve(root, 'target/web-js-runtime-split-'));
+  try {
+    const app = resolve(dir, 'starter');
+    const created = spawnSync(process.execPath, ['scripts/exact.mjs', 'new', app, '--bundle-id', 'com.example.split'], { cwd: root, encoding: 'utf8' });
+    expect(created.status, created.stdout + created.stderr).toBe(0);
+    const build = (name, extra = []) => {
+      const out = resolve(dir, name);
+      const r = spawnSync(process.execPath, ['host/web-js/build.mjs', 'starter', '--out', out, '--production', '--render', 'none', ...extra], {
+        cwd: root, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8',
+      });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      const files = JSON.parse(readFileSync(resolve(out, 'routes.json'), 'utf8')).files;
+      return { out, files, runtime: Object.values(files).find(f => f.startsWith('runtime-') && f.endsWith('.js')) };
+    };
+    const first = build('first');
+    expect(first.runtime).toMatch(/^runtime-[A-Za-z0-9_-]{8}\.js$/);
+    const html = readFileSync(resolve(first.out, 'index.html'), 'utf8');
+    expect(html).toContain(`<link rel="modulepreload" href="./${first.runtime}">`);
+    const contractPath = resolve(app, 'app.contract');
+    writeFileSync(contractPath, readFileSync(contractPath, 'utf8').replace('"Like"', '"Love"'));
+    const second = build('second');
+    expect(second.files['app.js']).not.toBe(first.files['app.js']);
+    expect(second.runtime).toBe(first.runtime);
+    const inline = build('inline', ['--inline']);
+    expect(inline.runtime).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120_000);

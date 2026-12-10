@@ -286,14 +286,15 @@ if (process.argv.includes('--stress-url')) {
 // irreducible feature deltas since bf2bf720b6 (nested-commit settling, page-scroll ResizeObserver deferral, reload
 // launch entry-to-visit map, `:target` fragment sync, `data-exact-visit` scroll restore, dynamic native roles,
 // `sameViewportFacts`, app-scoped release secrets, SVG 2 symbol `viewBox`, and batched `syncUndisplayed`).
-// Gated `SCROLL_LOCK` in navigation/scroll.js on plans with dialogs, sheets, lists, languages, presence/shared
-// transitions, or authored `inert`: cuts 1,136–1,365 B brotli-11 from starter, realworld, and caltrain entries.
+// LLP 1213 D1: split stable runtime into its own content-hashed `runtime-<hash>.js` chunk (with modulepreload)
+// for plans >= 2 KiB, cutting repeat-visit transfer after a copy edit by 90.3%–96.5% (entry drops 85%–96%;
+// eager rises ~1.05%–1.76% from brotli cross-file window and ES export boundary; `hello` stays unsplit).
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10304, eager: 10304 },
-  starter: { target: 45 * 1024, entry: 72907, eager: 87441 },
-  realworld: { target: 45 * 1024, entry: 95725, eager: 118105 },
-  'video-player': { target: 17 * 1024, entry: 39031, eager: 47032 },
-  caltrain: { target: 25 * 1024, entry: 91956, eager: 134123 },
+  starter: { target: 45 * 1024, entry: 3125, eager: 88361 },
+  realworld: { target: 45 * 1024, entry: 11533, eager: 119369 },
+  'video-player': { target: 17 * 1024, entry: 4888, eager: 47858 },
+  caltrain: { target: 25 * 1024, entry: 10858, eager: 135583 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

@@ -494,3 +494,46 @@ export function deferredChunks(entry, chunks, own, moduleInfo) {
     : Object.keys(chunks);
   return kept.filter(name => !eager.has(name)).sort();
 }
+
+const PLAN_OWN_FILES = new Set(['main.js', 'app.js', 'app.server.js', 'names.js', 'paint.js']);
+
+/** Split the stable JS runtime into its own content-hashed chunk (LLP 1213 D1) when the plan is large enough to
+ * amortize the chunk boundary, keeping `--inline` single-file and tiny single-chunk apps (e.g. `hello`) unsplit.
+ * Dynamic-import-only modules stay in their own lazy chunks by checking static reachability from `main.js`. */
+export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLength, ownGeneratedModule, gen }) {
+  if (inline) return { codeSplitting: false };
+  const fromData = (id, getModuleInfo, seen = new Set()) => {
+    if (id === pageAppTs) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return (getModuleInfo(id)?.importers ?? []).some(parent => fromData(parent, getModuleInfo, seen));
+  };
+  const splitRuntime = planLength >= 2048;
+  if (!splitRuntime && !(devReload && ts)) return {};
+  const mainId = resolve(gen, 'main.js');
+  let staticSet = null;
+  const eagerFromMain = (getModuleInfo) => {
+    if (staticSet) return staticSet;
+    staticSet = new Set();
+    const queue = [mainId];
+    while (queue.length) {
+      const cur = queue.pop();
+      if (staticSet.has(cur)) continue;
+      staticSet.add(cur);
+      for (const next of getModuleInfo(cur)?.importedIds ?? []) if (!staticSet.has(next)) queue.push(next);
+    }
+    return staticSet;
+  };
+  return {
+    manualChunks(id, { getModuleInfo }) {
+      if (devReload && ts && fromData(id, getModuleInfo)) return 'dev-data';
+      if (!splitRuntime) return undefined;
+      if (ts && fromData(id, getModuleInfo)) return undefined;
+      if (!ownGeneratedModule(id)) return undefined;
+      const base = id.slice(id.lastIndexOf(sep) + 1);
+      if (PLAN_OWN_FILES.has(base)) return undefined;
+      if (!eagerFromMain(getModuleInfo).has(id)) return undefined;
+      return 'runtime';
+    },
+  };
+}
