@@ -576,6 +576,8 @@ export function mde(e) {
           replaceRowNode(cur, n);
           replaced(cur, n);
           cur = n;
+          n.$exactTree = true;
+          if (from.$exactHatch) n.$exactHatch = true;
           e._exactEditor = n;
           Ids.set(n, id);
           Views.set(id, n);

@@ -258,17 +258,18 @@ let tsStage = resolve(realpathSync.native(gen), 'typescript'), pageAppTs = resol
 // App generation may create files imported by app.ts: an authored web crate's build script runs first.
 try { if (ts) prepareWebSources(appDir, manifest, app); }
 catch (e) { console.error(e.message); exit(1); }
-// The Rust module the page runs, built once: the one this build was given (module.mjs `givenModule`), or else the
-// app's own, which a check, shipping none, builds as a dev one.
-let rustModule; const builtModule = () => rustModule ??= givenModule(dataPath, planPath && (production ? resolve(gen, 'entry-plans') : dirname(planPath)), production, !planPath && gen)
+// Stage a production bake's `rust/` directory into `out/rust` once so every read inspects the copy the page ships.
+const bakeRust = !checkOnly && production && planPath && existsSync(resolve(gen, 'entry-plans', 'rust')), shippedWasm = resolve(out, 'rust/wasm/app.module.wasm');
+if (bakeRust) copyBytes(resolve(gen, 'entry-plans', 'rust'), resolve(out, 'rust'));
+let rustModule; const builtModule = () => rustModule ??= (bakeRust && existsSync(shippedWasm) ? shippedWasm : null)
+  ?? givenModule(dataPath, planPath && (production ? resolve(gen, 'entry-plans') : dirname(planPath)), production, gen)
   ?? buildModule(app, resolve(gen, 'rust-module'), existsSync(resolve(gen, 'canvas2d.flag')), appDir, { dev: devReload || checkOnly });
-// Beside app.ts, the sources the module carries (its crate's RUST_SOURCES, logic/abi/src/sources.rs) are Rust's and
-// every other is app.ts's, as `exact_data::Mixed` routes them natively (LLP 1153.003 D2); app.ts is checked against
-// declarations without them. Read from the module, they need no host bake, so no JavaScript engine.
-let rustSources = null;
+// Beside app.ts, RUST_SOURCES (logic/abi/src/sources.rs) are Rust's and the rest are app.ts's (LLP 1153.003 D2);
+// read from the module copy directly without a host bake.
+let rustSources = null, rustSourcesSha = null;
 if (mixed) {
   resolveApp(appDir).rust(); // the workspace an app's own module crate may join, written and its lock checked
-  try { rustSources = await moduleSources(builtModule(), readManifest(appDir, app)); } catch (error) { console.error(`${app}: ${error.message}`); exit(1); }
+  try { const srcWasm = builtModule(); rustSourcesSha = moduleHostImports(srcWasm).sha256; rustSources = await moduleSources(srcWasm, readManifest(appDir, app)); } catch (error) { console.error(`${app}: ${error.message}`); exit(1); }
   if (!rustSources) { console.error(`${app}: its Rust module beside app.ts does not say which sources it answers: add \`exact_logic_abi::export_sources!(<data crate>::RUST_SOURCES);\` to the crate rust.module.package names`); exit(1); }
   const r = spawnSync(compiler.cmd, [...compiler.pre, 'declarations', input.endsWith('.plan') ? input : resolve(gen, 'app.plan'), '-o', gen, '--app', appDir, ...entryArgs, '--rust-sources', JSON.stringify(rustSources), ...(appTypes ? ['--app-types'] : [])], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: compiler.env });
   if (r.status !== 0) exit(r.status ?? 1);
@@ -540,13 +541,11 @@ if (ts) {
 const tsGrantSet = normalizeGrants(ts ? 'app.ts' : 'TypeScript', grants, 'typescript');
 let moduleStorage = false, rustGrants = '', rustHost = { loader: 'rust-data.js', clock: false }, rustGrantSet = normalizeGrants('Rust module', '', 'rust');
 if (rustLinked) {
-  mkdirSync(resolve(out, 'rust/wasm'), { recursive: true });
-  const built = builtModule();
-  copyBytes(built, resolve(out, 'rust/wasm/app.module.wasm'));
-  // What the copy the page loads imports of the host, which the entry links the answers to.
-  rustHost = moduleHostImports(resolve(out, 'rust/wasm/app.module.wasm'));
+  if (builtModule() !== shippedWasm) { mkdirSync(resolve(out, 'rust/wasm'), { recursive: true }); copyBytes(builtModule(), shippedWasm); }
+  rustHost = moduleHostImports(shippedWasm);
+  if (rustSourcesSha && rustHost.sha256 !== rustSourcesSha) throw new Error(`${app}: the Rust module changed after its source list was read: build again`);
   if (devReload) devLogic.push(['rust', rustHost.sha256]);
-  rustGrants = await moduleGrants(resolve(out, 'rust/wasm/app.module.wasm'), { production });
+  rustGrants = await moduleGrants(shippedWasm, { production });
   rustGrantSet = normalizeGrants(ts ? 'Rust module' : 'app', rustGrants, 'rust');
   moduleStorage = rustGrantSet.entries.some(([, , grant]) => ['fs-read', 'fs-write', 'sqlite-open'].includes(grant?.[0]));
 }
@@ -1315,9 +1314,9 @@ ${webAudioSession(manifest, contentFiles['audio-session.js'])}${args.includes('-
 if (production && planPath) {
   const bake = dirname(planPath);
   for (const f of ['manifest.json', 'robots.txt', 'sitemap.xml', '.well-known', '.exact']) if (existsSync(resolve(bake, f))) copyBytes(resolve(bake, f), resolve(out, f));
-  for (const f of ['exact.json', 'assets.json', 'module', 'rust']) if (existsSync(resolve(gen, 'entry-plans', f))) copyBytes(resolve(gen, 'entry-plans', f), resolve(out, f));
+  for (const f of ['exact.json', 'assets.json', 'module']) if (existsSync(resolve(gen, 'entry-plans', f))) copyBytes(resolve(gen, 'entry-plans', f), resolve(out, f));
   // The page links what the module read above imports, so a bake whose module changed since is refused.
-  if (rustLinked && moduleHostImports(resolve(out, 'rust/wasm/app.module.wasm')).sha256 !== rustHost.sha256) throw new Error(`${app}: the bake's Rust module changed while this build read it: build again`);
+  if (rustLinked && moduleHostImports(shippedWasm).sha256 !== rustHost.sha256) throw new Error(`${app}: the bake's Rust module changed while this build read it: build again`);
   if (existsSync(resolve(out, 'manifest.json'))) writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(JSON.parse(readFileSync(resolve(out, 'manifest.json'), 'utf8')), assets, siteBase), null, 2) + '\n');
 }
 // The web's auth callback page's client metadata (the page itself is written last, below).

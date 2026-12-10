@@ -63,6 +63,13 @@ component Guard
       box role="button" press=toggle testId="pressed"
       box role="doc-noteref link" testId="noteref"
       box testId="mutable"
+      box testId="svg-editable"
+        text "hello "
+        svg width=40 height=24 viewBox="0 0 40 24"
+          rect width=40 height=24 fill="#cccccc" testId="editable-svg-rect"
+        box testId="svg-noneditable"
+          svg width=40 height=24 viewBox="0 0 40 24"
+            rect width=40 height=24 fill="#999999" testId="noneditable-svg-rect"
       input aria-label="Text" testId="text"
       textarea aria-label="Area" testId="area"
       input type="file" aria-label="File" testId="file"
@@ -665,6 +672,10 @@ describe('page guard', () => {
         });
         expectNativeDrop(await dragAt(shadowPoint, { items: [], files: [pngPath], dragOperationsMask: 1 }), 'foreign-shadow');
         expect(await page.evaluate(() => [...window.__foreignShadowInput.files].map(f => f.name))).toEqual(['untagged.png']);
+        // Running inspector `tree` assigns a view ID to the foreign span without making the drop guard claim it.
+        await page.evaluate(() => (globalThis.exact?.agentSettled ?? globalThis.exact?.agent)?.({ op: 'tree' }));
+        expectNativeDrop(await dragAt(shadowPoint, { items: [], files: [samplePath], dragOperationsMask: 1 }), 'foreign-shadow-after-tree');
+        expect(await page.evaluate(() => [...window.__foreignShadowInput.files].map(f => f.name))).toEqual(['sample.txt']);
         // Mixed `Files` + `text/html` inserts into both foreign and Exact `contenteditable` targets, while empty `text/html` cancels at drop.
         await page.evaluate(() => {
           const foreign = document.createElement('span');
@@ -686,6 +697,15 @@ describe('page guard', () => {
           foreign: document.getElementById('foreign-editable').innerHTML,
           exact: probeDrops.at('mutable').innerHTML,
         }))).toEqual({ foreign: '<b>dropped</b>', exact: '<b>dropped</b>' });
+        // Exact inline SVG inside `contenteditable` resolves editability from its nearest HTML ancestor while respecting `contenteditable="false"`.
+        await page.evaluate(() => {
+          probeDrops.at('svg-editable').contentEditable = 'true';
+          probeDrops.at('svg-noneditable').contentEditable = 'false';
+        });
+        const svgPlain = { items: [{ mimeType: 'text/plain', data: 'svg-drop' }], files: [pngPath], dragOperationsMask: 1 };
+        expectNativeDrop(await dragAt(await centerOf('[data-testid="editable-svg-rect"]'), svgPlain), 'editable-svg');
+        expect(await page.evaluate(() => probeDrops.at('svg-editable').textContent)).toContain('svg-drop');
+        expectGuardedDragOver(await dragAt(await centerOf('[data-testid="noneditable-svg-rect"]'), svgPlain), 'noneditable-svg');
         // A file drag advertising empty `text/plain` cancels at drop without opening a tab; a non-empty caption still inserts.
         const emptyPlain = { items: [{ mimeType: 'text/plain', data: '' }], files: [pngPath], dragOperationsMask: 1 };
         expectGuardedDrop(await dragAt(await centerOf('[data-testid="text"]'), emptyPlain), 'text empty plain');
@@ -815,6 +835,131 @@ engineTest.chromium('wasm batches with multiple hold ops keep declaration parent
       moverB: [true, 'none'],
       moverD: [true, 'none'],
       parents: [true, true, true],
+    });
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);
+
+engineTest.chromium('inline SVG editability respects plaintext-only foreignObject and shadow boundaries, and wasm markdown replacement keeps exactPortalParent', async () => {
+  const syncSource = glueDeclarations(wasmSource, ['syncMarkup']);
+  const dragSource = readFileSync(resolve(root, 'host/web/drag-input.js'), 'utf8');
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+    const path = new URL(req.url).pathname;
+    if (path === '/drag-input.js') return new Response(dragSource, { headers: { 'Content-Type': 'text/javascript' } });
+    return new Response(`<!doctype html><div id="exact-root"></div><script type="module">
+      import { guardFileDrops } from '/drag-input.js';
+      const root = document.getElementById('exact-root');
+      const views = new Map(), retiredViews = new Set(), markupPending = new WeakSet(), composing = new WeakSet();
+      const host = { hatchWords: ['drop-receiver'] };
+      const moduleReady = Promise.resolve();
+      const loadDecorations = () => {};
+      let runReplace;
+      const install = (textarea, opts) => {
+        const editor = document.createElement('div');
+        editor.className = 'exact-markdown-editor';
+        editor.exactMarkup = {
+          sync() {
+            const native = document.createElement('textarea');
+            opts.replace(native);
+            editor.replaceWith(native);
+          },
+        };
+        textarea.replaceWith(editor);
+        opts.replace(editor);
+        runReplace = () => editor.exactMarkup.sync();
+      };
+      const loadAfterPaint = () => Promise.resolve(install);
+      const attach = (el, id, handlers) => { el.dataset.view = String(id); el.exactHandlers = handlers; };
+      const declare = (el, parent) => { el.exactPortalParent = parent; };
+      const send = () => {}, writeIn = () => 0, now = () => 0;
+      ${syncSource}
+      const isDropView = el => views.get(Number(el.dataset?.view)) === el || retiredViews.has(el) || !!el.exactNative;
+      guardFileDrops(root, isDropView, () => true, node => node.exactPortalParent, () => host.hatchWords);
+      const makeView = (id, tag, attrs = {}) => {
+        const el = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        attach(el, id, []);
+        views.set(id, el);
+        return el;
+      };
+      const hatch = makeView(1, 'div', { 'data-hatch': 'drop-receiver' });
+      const plain = makeView(2, 'div');
+      const dest = makeView(3, 'div');
+      const mdHatch = makeView(4, 'textarea', { markup: 'markdown' });
+      const mdPlain = makeView(5, 'textarea', { markup: 'markdown' });
+      declare(mdHatch, hatch);
+      declare(mdPlain, plain);
+      dest.append(mdHatch, mdPlain);
+      root.append(hatch, plain, dest);
+
+      const sendDrop = (target, extras = {}) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['hi'], 'a.txt', { type: 'text/plain' }));
+        for (const [mime, text] of Object.entries(extras)) dt.setData(mime, text);
+        Object.defineProperty(dt, 'effectAllowed', { value: 'all' });
+        Object.defineProperty(dt, 'dropEffect', { writable: true, value: 'move' });
+        const ev = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, composed: true });
+        target.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+
+      const beforeHatch = sendDrop(views.get(4));
+      const beforePlain = sendDrop(views.get(5));
+      syncMarkup(mdHatch);
+      await new Promise(r => setTimeout(r, 0));
+      const afterFirstHatch = [sendDrop(views.get(4)), views.get(4).localName, views.get(4).exactPortalParent === hatch];
+      runReplace();
+      const afterSecondHatch = [sendDrop(views.get(4)), views.get(4).localName, views.get(4).exactPortalParent === hatch];
+      syncMarkup(mdPlain);
+      await new Promise(r => setTimeout(r, 0));
+      const afterFirstPlain = [sendDrop(views.get(5)), views.get(5).exactPortalParent === plain];
+      runReplace();
+      const afterSecondPlain = [sendDrop(views.get(5)), views.get(5).exactPortalParent === plain];
+
+      // Plaintext-only inline SVG + Shadow DOM boundary inside contenteditable (with Exact views so editingKind runs).
+      const ns = 'http://www.w3.org/2000/svg';
+      const pt = makeView(6, 'div', { contenteditable: 'plaintext-only' });
+      const svg = document.createElementNS(ns, 'svg');
+      const rect = document.createElementNS(ns, 'rect');
+      attach(rect, 7, []); views.set(7, rect);
+      svg.append(rect); pt.append(svg);
+      const rich = makeView(8, 'div', { contenteditable: 'true' });
+      const shadowHost = makeView(9, 'div');
+      const sr = shadowHost.attachShadow({ mode: 'open' });
+      const shadowSvg = document.createElementNS(ns, 'svg');
+      const shadowRect = document.createElementNS(ns, 'rect');
+      attach(shadowRect, 10, []); views.set(10, shadowRect);
+      shadowSvg.append(shadowRect); sr.append(shadowSvg); rich.append(shadowHost);
+      root.append(pt, rich);
+      const plainHtmlOnly = sendDrop(rect, { 'text/html': '<b>x</b>' });
+      const plainText = sendDrop(rect, { 'text/plain': 'x' });
+      const shadowBlocked = sendDrop(shadowRect, { 'text/plain': 'x' });
+      window.__result = {
+        beforeHatch, beforePlain, afterFirstHatch, afterSecondHatch, afterFirstPlain, afterSecondPlain,
+        plainHtmlOnly, plainText, shadowBlocked,
+      };
+    </script>`, { headers: { 'Content-Type': 'text/html' } });
+  } });
+  const browser = await suiteBrowser('chromium');
+  try {
+    const page = await browser.newPage();
+    const pageErrors = [];
+    page.on('pageerror', e => pageErrors.push(String(e)));
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => window.__result != null || window.__err != null, null, { timeout: 5000 });
+    expect(pageErrors).toEqual([]);
+    expect(await page.evaluate(() => window.__result)).toEqual({
+      beforeHatch: false,
+      beforePlain: true,
+      afterFirstHatch: [false, 'div', true],
+      afterSecondHatch: [false, 'textarea', true],
+      afterFirstPlain: [true, true],
+      afterSecondPlain: [true, true],
+      plainHtmlOnly: true,
+      plainText: false,
+      shadowBlocked: true,
     });
   } finally {
     await browser.close();

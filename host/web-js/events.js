@@ -30,7 +30,7 @@ import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publi
 import { clock, advanceBeforeInput, advancing, FIRE_LIMIT, useAdvanceFocus } from './clock.js';
 import { Mutations } from './resources.js';
 import { start, adoptDropTarget, adoptId, adopting, Portals } from './mount.js';
-import { Ids, Hooks, releaseHeld } from './tree.js';
+import { Hooks, releaseHeld } from './tree.js';
 import { input, Sh } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
 // `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
@@ -764,7 +764,7 @@ export const onFileDrop = (e, kind, f, l) => {
   const root = e.ownerDocument?.getElementById?.('exact-root');
   if (root && !globalThis.__exactRender) {
     const live = () => (e._exactEditor ?? e).isConnected && !(e._exactEditor ?? e).closest('[data-exiting]');
-    onEnd(guardFileDrops(root, node => Boolean(node.$exactTree || node.exactMarkup || node.exactNative || Ids.has(node)), live,
+    onEnd(guardFileDrops(root, node => Boolean(node.$exactTree || node.exactMarkup || node.exactNative), live,
       node => node.$portal?.anchor.parentNode, () => globalThis.exact?.hatchWords, adoptDropTarget));
   }
   return OnHooks.drop?.(e, clearEvent(f));

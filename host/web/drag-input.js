@@ -18,6 +18,7 @@ function initDropGuard() {
     return d && Function.prototype.call.bind(d.get ?? d.value);
   };
   const elProto = typeof Element === 'function' ? Element.prototype : null;
+  const htmlElProto = typeof HTMLElement === 'function' ? HTMLElement.prototype : null;
   const nodeProto = typeof Node === 'function' ? Node.prototype : null;
   const docProto = typeof Document === 'function' ? Document.prototype : null;
   const ownTag = own(elProto, 'localName');
@@ -25,6 +26,8 @@ function initDropGuard() {
   const ownGet = own(elProto, 'getAttribute');
   const ownMatches = own(elProto, 'matches');
   const ownClosest = own(elProto, 'closest');
+  const ownEditable = own(htmlElProto, 'isContentEditable');
+  const ownEditableMode = own(htmlElProto, 'contentEditable');
   const ownParentEl = own(nodeProto, 'parentElement');
   const ownParentNode = own(nodeProto, 'parentNode');
   const ownRootNode = own(nodeProto, 'getRootNode');
@@ -45,11 +48,17 @@ function initDropGuard() {
   const bodyOf = doc => (ownBody && doc instanceof Document ? ownBody(doc) : doc?.body);
   const windowOf = doc => (ownWindow && doc instanceof Document ? ownWindow(doc) : doc?.defaultView);
 
+  const isHtmlEl = el => typeof HTMLElement === 'function' && el instanceof HTMLElement;
+  const editableOf = el => (ownEditable && isHtmlEl(el) ? ownEditable(el) : el.isContentEditable);
+  const editableModeOf = el => (ownEditableMode && isHtmlEl(el) ? ownEditableMode(el) : el.contentEditable);
+
   function editingKind(el) {
-    if (!el?.isContentEditable) return null;
+    // Non-HTML elements such as inline SVG lack `isContentEditable`; resolve from the nearest HTML ancestor within the same tree.
     let host = el;
-    while (host && host.contentEditable === 'inherit') host = parentElOf(host);
-    return host?.contentEditable === 'plaintext-only' ? 'plain' : 'rich';
+    while (host && !isHtmlEl(host) && typeof host.isContentEditable !== 'boolean') host = parentElOf(host);
+    if (!host || !editableOf(host)) return null;
+    while (host && (editableModeOf(host) === 'inherit' || editableModeOf(host) === undefined)) host = parentElOf(host);
+    return host && editableModeOf(host) === 'plaintext-only' ? 'plain' : 'rich';
   }
 
   function takesNativeDrop(el, path, dt, isDrop) {

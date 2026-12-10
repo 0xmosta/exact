@@ -732,8 +732,8 @@ export const moduleGrants = async (path, options = {}) => (await moduleInfo(path
  * module it ships is the one it baked through, whatever replaces the given one meanwhile (expo/exact#3608). */
 export function givenModule(data, bake, production, stage) {
   const at = dir => dir && existsSync(resolve(dir, 'rust/wasm/app.module.wasm')) ? resolve(dir, 'rust/wasm/app.module.wasm') : null;
-  const given = (production && at(bake)) || at(data ?? bake), copy = given && stage && resolve(stage, 'given.module.wasm');
-  return copy ? (cpSync(given, copy), copy) : given;
+  const given = (production && at(bake)) || at(data ?? bake), copy = given && stage && !within(stage, given) && resolve(stage, 'given.module.wasm');
+  return copy ? (copyBytes(given, copy), copy) : given;
 }
 
 /** What a logic module imports of the host, which decides what its page links: `loader`, the module that installs

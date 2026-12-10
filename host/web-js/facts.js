@@ -192,11 +192,17 @@ export function page(readers, manifestLang = "en") {
   // `presented` (LLP 1069.000 D2 r7): true from the first animation frame after the first commit, at which the
   // browser presents its picture; under the agent from the first commit (the reporter's).
   let asked = false;
-  if (!facts.agent && typeof requestAnimationFrame === "function") rt.After?.push(() => {
-    if (asked) return;
-    asked = true;
-    requestAnimationFrame(() => { if (facts.presentedNow()) pageChanged(); });
-  });
+  if (!facts.agent && !facts.fields().presented && typeof requestAnimationFrame === "function" && rt.After) {
+    if (rt.Hosts) rt.Hosts.presenting = true;
+    rt.After.push(() => {
+      if (asked) return;
+      asked = true;
+      requestAnimationFrame(() => {
+        try { if (facts.presentedNow()) pageChanged(); }
+        finally { if (rt.Hosts) { rt.Hosts.presenting = false; rt.Hosts.onPresented?.(); } }
+      });
+    });
+  }
 }
 
 // Page fields' readers, and with `freezes` the freeze edge, which physical output and a sequence need even if the

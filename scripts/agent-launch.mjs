@@ -520,11 +520,15 @@ export const webkitHome = home =>
   process.platform === 'darwin' ? { env: { ...process.env, CFFIXED_USER_HOME: home } } : {};
 
 const sharedCdpBrowsers = new Map();
-/** Close every shared browser, Playwright's and the CDP ones. */
-const closeSharedBrowsers = () => Promise.all([
+/** Close every shared browser, waiting for all closes before reporting any failure. */
+export async function closeSharedBrowsers(closers = [
   ...[...sharedBrowsers.values()].map(launching => launching.then(browser => browser.close(), () => {})),
   ...[...sharedCdpBrowsers.values()].map(shared => shared.close()),
-]);
+]) {
+  const failed = (await Promise.allSettled(closers)).filter(r => r.status === 'rejected').map(r => r.reason);
+  if (failed.length === 1) throw failed[0];
+  if (failed.length > 1) throw new AggregateError(failed, 'failed to close shared browsers');
+}
 // Bun's test runner exits without `beforeExit` or `exit`, so a test file's
 // shared browsers close in an `afterAll`. It is registered here, as the file
 // loads, so it runs when the file ends: registered inside `cdpBrowser`, it ran
@@ -535,7 +539,7 @@ const closeSharedBrowsers = () => Promise.all([
 // and nothing is registered.
 try {
   const { afterAll } = await import('bun:test');
-  afterAll(closeSharedBrowsers, 15000);
+  afterAll(() => closeSharedBrowsers(), 15000);
 } catch {}
 process.on('beforeExit', async () => {
   try { await closeSharedBrowsers(); }

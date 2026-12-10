@@ -395,6 +395,7 @@ export function syncMarkup(el, ariaDisabledAuthored = false) {
         if (from && "exactPortalParent" in from) {
           declare(node, from.exactPortalParent);
         }
+        if (from?.$exactHatch) node.$exactHatch = true;
       },
       // (the old node's first entry lets go: the new one is observed)
       select(node, payload) {
