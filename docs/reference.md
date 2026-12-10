@@ -1659,9 +1659,10 @@ App Group `group.<id>.watchkitapp`; the build names any that is missing.
 An app whose `app.json` declares a `watch` entry (`{"source", "component"}`:
 its own Contract file and root component, LLP 1126.002 D4) runs that entry live
 on the watch. Changing the watch source or one of its Contract imports rebuilds
-the watch plan. The bake refuses what the watch does not draw. An app with none
-opens its complications' placeholders. Add a complication through the watch
-face's editor.
+the watch plan. The bake refuses what the watch does not draw; `contract build`
+of the watch source refuses the same and limits its platform warnings to
+watchOS. An app without a watch entry opens its complications' placeholders.
+Add a complication through the watch face's editor.
 The watch extension keeps the accessory families (`accessoryCircular`,
 `accessoryRectangular`, `accessoryInline`, `accessoryCorner`); iOS drops
 `accessoryCorner`. An optional `watchFamilies` on an entry overrides its watchOS
