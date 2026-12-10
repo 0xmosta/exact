@@ -514,13 +514,19 @@ fn member_decl(
         format!("{owner_extension}.{owner_name}").into(),
     );
     sub.insert("member".into(), member.into());
-    for field in ["origin", "foreground", "handles", "grants"] {
+    for field in ["origin", "foreground", "handles"] {
         if !spec[field].is_null() {
             sub.insert(field.into(), spec[field].clone());
         }
     }
+    if !spec["grants"].is_null() {
+        if !valid_grants(&spec["grants"]) {
+            return Err(format!("member `{member}`'s {GRANTS_ERR}"));
+        }
+        sub.insert("nameGrants".into(), spec["grants"].clone());
+    }
     origin::checked(member, sub.get("origin"), &Map::new(), false)?;
-    if !interface["grants"].is_null() && !sub.contains_key("grants") {
+    if !interface["grants"].is_null() {
         sub.insert("grants".into(), interface["grants"].clone());
     }
     Ok(ModuleDecl {
@@ -900,11 +906,7 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
             // tool's result may read (LLP 1133.026 D7, D19 item 6).
             "person" => check(value.is_boolean(), "`person` is true or false")?,
             "when" => check(value.is_object(), "`when` is an object of argument values")?,
-            "grants" => check(
-                value.is_array()
-                    || (value.as_object()).is_some_and(|by| by.values().all(argument_grant)),
-                "`grants` is a list of lines, or a line per argument: a line, a list of them, or {\"line\", \"matches\": \"target\"} with the code it `refuse`s and what an `omitted` argument stands for (\"page\")",
-            )?,
+            "grants" => check(valid_grants(value), GRANTS_ERR)?,
             "withhold" => check(
                 (value.as_array()).is_some_and(|paths| paths.iter().all(Value::is_string)),
                 "`withhold` is a list of the answer's field paths",
@@ -1093,6 +1095,12 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
 /// for (`"omitted": "page"`: the page's host on the web; none elsewhere). A
 /// path through a list (`methodData[].data.merchantIdentifier`) matches each
 /// element whose fields are `when`'s (LLP 1133.034 D13).
+const GRANTS_ERR: &str = "`grants` is a list of lines, or a line per argument: a line, a list of them, or {\"line\", \"matches\": \"target\"} with the code it `refuse`s and what an `omitted` argument stands for (\"page\")";
+
+fn valid_grants(value: &Value) -> bool {
+    value.is_array() || (value.as_object()).is_some_and(|by| by.values().all(argument_grant))
+}
+
 fn argument_grant(spec: &Value) -> bool {
     match spec {
         Value::String(_) => true,

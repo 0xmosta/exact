@@ -92,8 +92,10 @@ impl<D: DataSource> Runner<D> {
             .map(|h| (h.token, h.hold))
             .collect();
         for (token, hold) in held {
-            self.retire_hold(hold);
             self.release(token, json!({ "error": "AbortError", "message": message }));
+            if !self.has_hold_waiter(hold) {
+                self.retire_hold(hold);
+            }
         }
     }
 
@@ -324,9 +326,20 @@ impl<D: DataSource> Runner<D> {
         // A name whose grants are per argument asks permission only for an
         // argument it was given: `getUserMedia(audio=false)` asks for no
         // device, and its implementation refuses it at once (LLP 1133.009
-        // D3).
+        // D3). Object value-grant specs (`ceremony.rs`) are checked in
+        // `admit_gate` before permission prompts and do not suppress them.
         let asks = match &self.substitute(row)["nameGrants"] {
-            Json::Object(by_argument) => (by_argument.keys()).any(|a| given(args, a)),
+            Json::Object(by_argument) => {
+                let per_argument = by_argument.values().any(|spec| !spec.is_object());
+                !per_argument
+                    || by_argument.iter().any(|(a, spec)| {
+                        if spec.is_object() {
+                            self.value_grant_active(args, a, spec)
+                        } else {
+                            given(args, a)
+                        }
+                    })
+            }
             _ => true,
         };
         let gate = self.admit_gate(row, args, cause);

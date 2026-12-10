@@ -1422,7 +1422,7 @@ impl<D: DataSource> Runner<D> {
             .collect();
         for (token, hold) in gone {
             self.extensions.held.retain(|h| h.token != token);
-            if !self.extensions.held.iter().any(|h| h.hold == hold) {
+            if !self.has_hold_waiter(hold) {
                 self.retire_hold(hold);
             }
         }

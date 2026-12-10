@@ -99,6 +99,19 @@ pub(in crate::runner) struct Declared {
     app_icon: Option<String>,
 }
 
+impl Declared {
+    pub(super) fn has_hold(&self, hold: u64) -> bool {
+        self.held.iter().any(|h| h.hold == hold)
+    }
+
+    pub(super) fn held_for<'a>(&'a self, permission: &'a str) -> impl Iterator<Item = u64> + 'a {
+        self.held
+            .iter()
+            .filter(move |h| h.permission == permission)
+            .map(|h| h.hold)
+    }
+}
+
 /// One entry of a keyed list.
 #[derive(Clone)]
 struct Listed {
@@ -681,8 +694,33 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
+    /// Apply a permission ticket's tap choice (`allow`, `deny`, or a declared
+    /// choice such as `limited`). Returns `false` when the tap dismissed the
+    /// prompt instead of settling the permission.
+    pub(super) fn apply_permission_choice(
+        &mut self,
+        row: &ModulesRow,
+        name: &str,
+        choice: &str,
+    ) -> bool {
+        let chosen = self.permission_named(row, name)["choices"][choice].is_object();
+        // The access the request asked (`asks`, LLP 1133.018 D13 item 3).
+        let asked = self.asked_line(row);
+        match choice {
+            "allow" => self.set_permission_asked(name, "granted", "allow", asked.as_deref()),
+            "deny" => self.set_permission(name, "denied"),
+            // A grant of less than all (`limited`, LLP 1133.019 D11 item 3).
+            choice if chosen => {
+                self.set_permission_asked(name, "granted", choice, asked.as_deref())
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The agent answered `hold`: an effect held on it is done or refused.
-    /// False when the hold is no effect's.
+    /// False when the hold is no effect's (or when a dismissed shared hold
+    /// still has non-effect waiters to fail).
     pub(super) fn effect_answered(&mut self, hold: u64, answer: &HoldAnswer) -> bool {
         let Some(h) = self
             .extensions
@@ -695,26 +733,21 @@ impl<D: DataSource> Runner<D> {
         };
         let row = self.module_row(&h.source);
         let name = h.permission.clone();
-        match answer {
-            HoldAnswer::Choice(c) if c == "allow" => self.set_permission(&name, "granted"),
-            HoldAnswer::Choice(c) if c == "deny" => self.set_permission(&name, "denied"),
-            _ => {
-                let at = self
-                    .extensions
-                    .declared
-                    .held
-                    .iter()
-                    .position(|h| h.hold == hold);
-                let h = self
-                    .extensions
-                    .declared
-                    .held
-                    .remove(at.expect("found above"));
-                let code = self.permission_named(&row, &h.permission)["denied"].clone();
-                self.finish_effect(h, json!({ "error": code }));
+        if let HoldAnswer::Choice(c) = answer {
+            if self.apply_permission_choice(&row, &name, c) {
+                return true;
             }
         }
-        true
+        let (mine, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.extensions.declared.held)
+            .into_iter()
+            .partition(|h| h.hold == hold);
+        self.extensions.declared.held = keep;
+        for h in mine {
+            let row = self.module_row(&h.source);
+            let code = self.permission_named(&row, &h.permission)["denied"].clone();
+            self.finish_effect(h, json!({ "error": code }));
+        }
+        !self.extensions.held.iter().any(|h| h.hold == hold)
     }
 
     /// Permission `name` became `state`: its held effects are done
