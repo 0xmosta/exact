@@ -50,6 +50,8 @@ struct FingerReach {
     var invocation: PressPath?
     /// A native control in the reached node took the touch (`controlTakesTouch`).
     var consumed = false
+    /// The finger landed in UIKit's views of a controller the reached node hosts (`NodeView.landing(_:)`).
+    var inHostedController = false
     var presentationsOpen: Bool { path?.presentationsOpen ?? true }
 
     /// A touch's contact begins in `touchesBegan`, after `PointerRecognizer`
@@ -296,9 +298,8 @@ extension Agent {
 
     /// What a finger at `p` (a window point) on `hit` reaches, taken now.
     func fingerReach(_ hit: UIView, at p: CGPoint) -> FingerReach {
-        var n: UIView? = hit
-        while let cur = n, !(cur is NodeView) { n = cur.superview }
-        guard let node = n as? NodeView else { return FingerReach() }
+        let landing = NodeView.landing(hit)
+        guard let node = landing.node else { return FingerReach() }
         let local = node.local(p)
         let element = node.kind == "svg" && !node.inert ? presenter.svg?.target(node.id, at: local) : nil
         let run = element == nil && !node.disabled && !node.inert ? node.inlineActivationTarget(at: local) : nil
@@ -308,6 +309,7 @@ extension Agent {
         reach.layoutHit = LayoutHits.touched(hit, at: p)
         reach.lifetime = PressPath(from: node, presenter: presenter, trackOpenings: false)
         reach.consumed = node.controlTakesTouch(at: p)
+        reach.inHostedController = landing.inHostedController
         // An inline run or link takes the touch first: no press crosses then.
         if run == nil, href == nil, let action {
             reach.path = PressPath(from: node, to: action, presenter: presenter)
@@ -370,8 +372,9 @@ extension Agent {
            let row = presenter.groupedLists?.selectRadioRow(from: node, pressing: reach.action?.live(in: presenter)) {
             return ["pressed": Int(row), "delivery": "host-activation", "native": "grouped-list"]
         }
-        var f: UIView? = node
-        var took = false
+        // As `touchesEnded`: a finger that presses nothing in UIKit's views of a controller the node hosts leaves the focus
+        var took = reach.action == nil && reach.inHostedController
+        var f: UIView? = took ? nil : node
         var handoff: PressHandoff?
         defer { handoff?.dispatched() }
         while let cur = f {

@@ -985,11 +985,15 @@ extension NodeView {
         let inside = ownsPress && (heldTouch.map(pressLands) ?? false)
         // The press's target settles the focus, its hit resolved, from the
         // node the touch landed in; a touch that presses nothing settles it
-        // where it landed (`focusForPress`).
-        let touched = Self.innermost(heldTouch?.view ?? self) ?? self, touchedRef = NodeRef(wrappedValue: touched), touchedID = touched.id
+        // where it landed (`focusForPress`), unless it landed in UIKit's views
+        // of a controller the node hosts (the floating search bar, a bar, a
+        // column's container), whose touches UIKit forwards up the responder
+        // chain and which leave the focus where it is.
+        let landing = Self.landing(heldTouch?.view ?? self)
+        let touched = landing.node ?? self, touchedRef = NodeRef(wrappedValue: touched), touchedID = touched.id
         var handoff: PressHandoff?
         defer { handoff?.dispatched() }
-        if ownsPress || (touched === self && !pressesAnAncestor && !contact.routesToCanvas) {
+        if ownsPress || (touched === self && !pressesAnAncestor && !contact.routesToCanvas && !landing.inHostedController) {
             handoff = touched.focusForPress(target: ownsPress ? self : nil)
             handoff?.point = heldTouch?.location(in: nil)
         }
@@ -1254,10 +1258,20 @@ extension NodeView {
         return false
     }
     /// The node a touch landed in: its view, or that view's nearest node
-    package static func innermost(_ view: UIView) -> NodeView? {
-        var at: UIView? = view
-        while let candidate = at { if let node = candidate as? NodeView { return node }; at = candidate.superview }
-        return nil
+    package static func innermost(_ view: UIView) -> NodeView? { landing(view).node }
+    /// The node a touch on `view` landed in, and whether it landed in UIKit's views of a controller that node hosts
+    /// rather than in Exact's: a controller's root view comes before the node. Any hosted controller counts, an app's or
+    /// a package's screen and a native view's safe-area controller (LLP 1123 D15) included, but a route's own view, the
+    /// mount its controller shows (`RouteController`), is Exact's ground beside a route that does not fill its block.
+    package static func landing(_ view: UIView) -> (node: NodeView?, inHostedController: Bool) {
+        let routeGround = view is PresentationMount && view.next is UIViewController
+        var at: UIView? = view, hosted = false
+        while let candidate = at {
+            if let node = candidate as? NodeView { return (node, hosted && !routeGround) }
+            hosted = hosted || candidate.next is UIViewController
+            at = candidate.superview
+        }
+        return (nil, hosted && !routeGround)
     }
 }
 #endif

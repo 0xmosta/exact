@@ -1084,6 +1084,80 @@ extension SearchLevelsIOSTests {
         // `castCardShadows()`, a fourth whole invalidation
         XCTAssertLessThanOrEqual(layout.testWholeInvalidations - before, 3, "the query invalidates the results' layout whole at most three times")
     }
+    /// A touch on UIKit's floating search bar just above its field, which UIKit forwards up the responder chain to the
+    /// node that hosts the split, leaves the search field editing, as a hand-built search screen leaves it; so does the
+    /// agent's tap there.
+    func testATouchOnTheFloatingSearchBarKeepsTheSearchEditing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let (fixture, window, field, results) = try editingDetailResults()
+        let fieldFrame = field.convert(field.bounds, to: window), resultsFrame = results.convert(results.bounds, to: window)
+        let point = CGPoint(x: resultsFrame.midX, y: fieldFrame.minY - 5)
+        let bar = try XCTUnwrap(window.hitTest(point, with: nil))
+        XCTAssertTrue(field.isDescendant(of: bar) && !(bar is NodeView), "5 points above the field the touch lands on UIKit's bar that holds it")
+        let node = try XCTUnwrap(NodeView.innermost(bar))
+        let touch = ViewTouch(bar, at: bar.convert(point, from: window))
+        node.touchesBegan([touch], with: nil)
+        node.touchesEnded([touch], with: nil)
+        fixture.settle("the touch lifts")
+        XCTAssertTrue(field.isFirstResponder, "the search field keeps the keys. \(fixture.searchFacts)")
+        let local = node.convert(point, from: window)
+        XCTAssertNil(fixture.agent.tap(["id": Int(node.id), "at": [Double(local.x), Double(local.y)]])["error"])
+        fixture.settle("the agent's tap lifts")
+        XCTAssertTrue(field.isFirstResponder, "the search field keeps the keys after the agent's tap. \(fixture.searchFacts)")
+        XCTAssertTrue(fixture.search.controller.isActive, "the search stays open. \(fixture.searchFacts)")
+    }
+    /// A tap on a route's own ground beside its content, a route set in from its block, ends the editing, by a finger and
+    /// by the agent alike: the route's controller view is Exact's ground, where a hand-built screen's background tap
+    /// ends the editing (LLP 1115.000 D9.4), not UIKit's.
+    func testATapOnARoutesOwnGroundBesideItEndsTheEditing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents the stack in a window scene") }
+        let fixture = try boot()
+        let window = try XCTUnwrap(self.window)
+        XCTAssertTrue(fixture.session.navigate("/margin-route"))
+        XCTAssertTrue(fixture.session.navigate("/book/a"))
+        fixture.settle("the book route is in place")
+        let route = try fixture.node("book-a")
+        let mount = try XCTUnwrap(route.superview as? PresentationMount, "the route sits in its controller's view")
+        XCTAssertTrue(mount.next is UIViewController)
+        let field = try XCTUnwrap(try fixture.node("route-field").field)
+        let point = mount.convert(CGPoint(x: 20, y: mount.bounds.midY), to: window)
+        XCTAssertTrue(window.hitTest(point, with: nil) === mount, "beside the route the touch lands on its controller's view")
+        // UIKit forwards the finger's touch up the responder chain to the node that holds the stack
+        let node = try XCTUnwrap(NodeView.innermost(mount))
+        XCTAssertTrue(field.becomeFirstResponder())
+        fixture.settle("the field edits")
+        let touch = ViewTouch(mount, at: mount.convert(point, from: window))
+        node.touchesBegan([touch], with: nil)
+        node.touchesEnded([touch], with: nil)
+        fixture.settle("the finger lifts")
+        XCTAssertFalse(field.isFirstResponder, "a finger's tap beside the route ends the editing")
+        XCTAssertTrue(field.becomeFirstResponder())
+        fixture.settle("the field edits again")
+        let local = node.convert(point, from: window)
+        XCTAssertNil(fixture.agent.tap(["id": Int(node.id), "at": [Double(local.x), Double(local.y)]])["error"])
+        fixture.settle("the agent's tap lifts")
+        XCTAssertFalse(field.isFirstResponder, "the agent's tap beside the route ends the editing")
+    }
+
+    /// Detail-placed search results open on "Fuji" (after `path`, a fixture mode, when given), the keys up: the
+    /// fixture, its window, the search field and the results' view.
+    private func editingDetailResults(_ path: String? = nil) throws -> (Fixture, UIWindow, UISearchTextField, UIView) {
+        let fixture = try boot(regular: true, detailSearch: true)
+        if let path { try fixture.navigate(path) }
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        return (fixture, try XCTUnwrap(window), fixture.search.controller.searchBar.searchTextField, try XCTUnwrap(fixture.search.results?.viewIfLoaded))
+    }
+}
+
+/// A finger's touch at a fixed point of a view, as UIKit hands it to the view and forwards it up the responder chain
+private final class ViewTouch: UITouch {
+    let target: UIView, point: CGPoint
+    init(_ target: UIView, at point: CGPoint) { self.target = target; self.point = point; super.init() }
+    override var view: UIView? { target }
+    override func location(in view: UIView?) -> CGPoint { target.convert(point, to: view) }
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.

@@ -775,12 +775,18 @@ package class ScrollView: UIScrollView, SafeIndicators {
         // An inert button can still retain focus, for example between the
         // two taps of a double-tap recognizer. Its unhandled touch is not
         // blank ground. Check before forwarding to enclosing scroll views.
-        var target = touches.first?.view
+        // Nor is a touch UIKit forwards from its views of a controller in this
+        // scroller's content (an authored scroller that holds the navigation,
+        // LLP 1115 D1): a controller's root view below the scroller, as
+        // `NodeView.landing(_:)` finds one below a node.
+        var target = touches.first?.view, inContent = true, hosted = false
         while let view = target {
             if let node = view as? NodeView {
                 if node.presenter?.contextRetainsFocus(node) == true { return }
                 break
             }
+            if view === self { inContent = false }
+            hosted = hosted || inContent && view.next is UIViewController
             target = view.superview
         }
         super.touchesEnded(touches, with: event)
@@ -800,6 +806,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
                 presenter.textSelection.clear()
             }
             #endif
+            if hosted { return }
             if let presenter { presenter.endEditing(); return }
             endEditing(true)
         }
