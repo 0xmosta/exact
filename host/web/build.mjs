@@ -58,7 +58,7 @@ import { hostingNotes } from './hosting-rule.mjs';
 import { foreignBeside } from './generations.mjs';
 import { writeLinkFiles } from './association.mjs';
 import { cargoInputPaths, compilerPaths, rustBindingInputs } from '../../scripts/cargo-dep-info.mjs';
-import { captureWebProducts, contractReadReceipt, recordLinkedSources, requireWebOutput, resolveOutputParent, WEB_OUTPUT_MARK, webBuildPath, webOutputRefusal, webPathArgument } from '../../scripts/web-build.mjs';
+import { captureWebProducts, containsPath, contractReadReceipt, firstSegmentUnder, recordLinkedSources, requireWebOutput, resolveOutputParent, WEB_OUTPUT_MARK, webBuildPath, webOutputRefusal, webPathArgument } from '../../scripts/web-build.mjs';
 
 const SDK_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const metadataCache = new Map();
@@ -474,8 +474,8 @@ function outPath({ arg, path: at }, targetApp) {
   const target = existsSync(path) ? realpathSync.native(path) : path;
   const refuse = (why) => { console.error(`web-build: --out ${arg}: ${why}`); process.exit(2); };
   const appDir = realpathSync(targetApp.dir), checkout = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
-  for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (within(target, dir)) refuse(`it is or holds ${what} (${dir}), which the build would replace`);
-  const first = within(appDir, target) ? relative(appDir, target).split(sep)[0] : null;
+  for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (containsPath(target, dir)) refuse(`it is or holds ${what} (${dir}), which the build would replace`);
+  const first = firstSegmentUnder(appDir, target);
   if (first !== null && !['dist', 'target'].includes(first)) refuse('inside the app, the build goes in dist (or under dist/ or target/), which no source scan of the app reads');
   requireWebOutput({ arg, path });
   // And what a build there keeps beside it, which it would replace or reap: absent, or a build's own (generations.mjs).

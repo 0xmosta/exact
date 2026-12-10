@@ -1,7 +1,8 @@
+import { dlopen, FFIType, ptr, read } from 'bun:ffi';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { closeSync, constants, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { constants as os, tmpdir } from 'node:os';
+import nodePath, { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { takeLock } from '../host/web/build-lock.mjs';
 import { within } from './paths.mjs';
 
@@ -32,7 +33,48 @@ function lstatOptional(path) {
   catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
 }
 
+function statOptional(path) {
+  try { return statSync(path, { bigint: true }); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
+}
+
 const hasNodeId = info => Boolean(info && info.ino);
+const sameNode = (a, b) => hasNodeId(a) && hasNodeId(b) && a.dev === b.dev && a.ino === b.ino;
+const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const DOT = Buffer.from('.'), DOTDOT = Buffer.from('..'), NUL = Buffer.from([0]);
+const MAX_STRING_PATH = process.platform === 'darwin' ? 900 : 3800;
+
+function decodeUtf8Exact(buf) {
+  try { return UTF8_STRICT.decode(buf); } catch { return null; }
+}
+
+/** If `descendant` is `ancestor` or under it by directory identity (`dev`/`ino`), return the first component beneath
+ * `ancestor` (or `''` when equal); otherwise `null`. Case-sensitive Windows directories (`App` vs `APP`) stay distinct
+ * while case-insensitive volumes match. Falls back to `within` when the filesystem reports no inode. */
+export function firstSegmentUnder(ancestor, descendant, pathMod = nodePath) {
+  const ancInfo = statOptional(ancestor);
+  if (!ancInfo) return null;
+  if (!hasNodeId(ancInfo)) {
+    return within(ancestor, descendant, pathMod) ? pathMod.relative(ancestor, descendant).split(pathMod.sep)[0] : null;
+  }
+  let cur = descendant, lastPart = '';
+  for (;;) {
+    const info = statOptional(cur);
+    if (info) {
+      if (!hasNodeId(info)) {
+        return within(ancestor, descendant, pathMod) ? pathMod.relative(ancestor, descendant).split(pathMod.sep)[0] : null;
+      }
+      if (sameNode(info, ancInfo)) return lastPart;
+    }
+    const parent = pathMod.dirname(cur);
+    if (parent === cur) return null;
+    lastPart = pathMod.basename(cur);
+    cur = parent;
+  }
+}
+
+/** Whether `ancestor` is `descendant` or holds it, comparing ancestor directory identities. */
+export const containsPath = (ancestor, descendant, pathMod = nodePath) => firstSegmentUnder(ancestor, descendant, pathMod) !== null;
 
 function splitComponents(tail, slash) {
   const parts = tail.split(slash).filter(Boolean);
@@ -42,6 +84,178 @@ function splitComponents(tail, slash) {
     collapsed.push(parts[i]);
   }
   return collapsed;
+}
+
+function splitBufferComponents(buf) {
+  const parts = [];
+  let start = 0;
+  for (let i = 0; i <= buf.length; i++) {
+    if (i < buf.length && buf[i] !== 0x2f) continue;
+    if (i > start) parts.push(buf.subarray(start, i));
+    start = i + 1;
+  }
+  const collapsed = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].equals(DOT) && i < parts.length - 1) continue;
+    collapsed.push(parts[i]);
+  }
+  return collapsed;
+}
+
+function openDirHandle(path, expectedInfo = null) {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
+  let fd;
+  try { fd = openSync(path, flags); }
+  catch (error) {
+    if (error.code === 'EACCES' && (process.platform === 'darwin' || process.platform === 'linux')) {
+      const searchFlags = (process.platform === 'darwin' ? 0x40000000 : 0x200000) | constants.O_NOFOLLOW | constants.O_DIRECTORY;
+      try { fd = openSync(path, searchFlags); } catch { return null; }
+    } else if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ELOOP') {
+      return null;
+    } else {
+      throw error;
+    }
+  }
+  try {
+    const info = fstatSync(fd, { bigint: true });
+    if (!info.isDirectory() || (expectedInfo && hasNodeId(expectedInfo) && !sameNode(info, expectedInfo))) {
+      closeSync(fd);
+      return null;
+    }
+    return { fd, info };
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+let dirAtApi;
+function posixDirAt() {
+  if (dirAtApi !== undefined) return dirAtApi;
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return (dirAtApi = null);
+  const errnoSym = process.platform === 'darwin' ? '__error' : '__errno_location';
+  const { symbols } = dlopen(process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6', {
+    openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+    readlinkat: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i64 },
+    [errnoSym]: { args: [], returns: FFIType.ptr },
+  });
+  const errno = () => read.i32(symbols[errnoSym](), 0);
+  const O_DIR_NOFOLLOW = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
+  const O_SEARCH_NOFOLLOW = (process.platform === 'darwin' ? 0x40000000 : 0x200000) | constants.O_NOFOLLOW | constants.O_DIRECTORY;
+  const openAtDir = (dirFd, nameBuf) => {
+    if (nameBuf.includes(0)) return { kind: 'error', reason: 'invalid path byte' };
+    const cName = Buffer.concat([nameBuf, NUL]);
+    let fd = symbols.openat(dirFd, ptr(cName), O_DIR_NOFOLLOW);
+    let err = fd < 0 ? errno() : 0;
+    if (fd < 0 && err === os.errno.EACCES) {
+      fd = symbols.openat(dirFd, ptr(cName), O_SEARCH_NOFOLLOW);
+      err = fd < 0 ? errno() : 0;
+    }
+    if (fd >= 0) {
+      try { return { kind: 'dir', fd, info: fstatSync(fd, { bigint: true }) }; }
+      catch (error) { closeSync(fd); throw error; }
+    }
+    return { kind: 'err', err };
+  };
+  const readLinkAt = (dirFd, nameBuf) => {
+    if (nameBuf.includes(0)) return { kind: 'error', reason: 'invalid path byte' };
+    const cName = Buffer.concat([nameBuf, NUL]);
+    for (let size = 4096; size <= 65536; size *= 2) {
+      const out = Buffer.allocUnsafe(size);
+      const len = Number(symbols.readlinkat(dirFd, ptr(cName), ptr(out), size));
+      if (len < 0) return { kind: 'err', err: errno() };
+      if (len < size) return { kind: 'symlink', target: Buffer.from(out.subarray(0, len)) };
+    }
+    return { kind: 'error', reason: 'symbolic link target too long' };
+  };
+  const stepAt = (dirFd, nameBuf) => {
+    const link = readLinkAt(dirFd, nameBuf);
+    if (link.kind === 'symlink' || link.kind === 'error') return link;
+    if (link.err === os.errno.ENOENT || link.err === os.errno.ENOTDIR) return { kind: 'missing' };
+    if (link.err !== os.errno.EINVAL) return { kind: 'error', reason: `cannot inspect path (errno ${link.err})` };
+    const opened = openAtDir(dirFd, nameBuf);
+    if (opened.kind === 'dir' || opened.kind === 'error') return opened;
+    if (opened.err === os.errno.ENOTDIR) return { kind: 'other' };
+    if (opened.err === os.errno.ENOENT || opened.err === os.errno.ELOOP) return { kind: 'changed' };
+    return { kind: 'error', reason: `cannot inspect path (errno ${opened.err})` };
+  };
+  return (dirAtApi = { openAtDir, stepAt });
+}
+
+// Directory-relative raw-byte continuation of `checkInputPath` for non-UTF-8 link targets and deep chains past PATH_MAX.
+function checkInputPathAt(startDir, startInfo, pending, state, outInfo, { optional = false } = {}) {
+  const api = posixDirAt();
+  if (!api) return 'cannot inspect path';
+  const opened = openDirHandle(startDir, startInfo);
+  if (!opened) return 'changed during check';
+  let dirFd = opened.fd;
+  let isDir = true;
+  let { atOutput, depthInOut, touchedInsideOut, symlinkInsideOut, hops, stepBudget, steps } = state;
+  const isOut = info => sameNode(info, outInfo);
+  if (!startInfo) atOutput = isOut(opened.info);
+  const onMissing = () => (symlinkInsideOut || (!optional && (atOutput || depthInOut > 0 || touchedInsideOut)) ? 'inside' : null);
+  try {
+    for (; pending.length && steps < stepBudget; steps++) {
+      const part = pending.pop();
+      if (part.equals(DOT)) {
+        if (!isDir) return onMissing();
+        continue;
+      }
+      if (part.equals(DOTDOT)) {
+        if (!isDir) return onMissing();
+        const parent = api.openAtDir(dirFd, DOTDOT);
+        if (parent.kind === 'error') return parent.reason;
+        if (parent.kind !== 'dir') return 'changed during check';
+        closeSync(dirFd);
+        dirFd = parent.fd;
+        if (depthInOut > 0) depthInOut--;
+        atOutput = isOut(parent.info);
+        continue;
+      }
+      if (!isDir) return onMissing();
+      const hit = api.stepAt(dirFd, part);
+      if (hit.kind === 'error') return hit.reason;
+      if (hit.kind === 'changed') return 'changed during check';
+      if (hit.kind === 'missing') return onMissing();
+      if (atOutput) touchedInsideOut = true;
+      if (hit.kind === 'symlink') {
+        if (atOutput || depthInOut > 0) symlinkInsideOut = true;
+        if (++hops > MAX_SYMLINK_HOPS) return 'too many symbolic links';
+        const raw = hit.target;
+        if (raw.length && raw[0] === 0x2f) {
+          const rootOpened = openDirHandle('/');
+          if (!rootOpened) return 'changed during check';
+          closeSync(dirFd);
+          dirFd = rootOpened.fd;
+          isDir = true;
+          depthInOut = 0;
+          atOutput = isOut(rootOpened.info);
+        }
+        const added = splitBufferComponents(raw);
+        for (let i = added.length - 1; i >= 0; i--) pending.push(added[i]);
+        stepBudget += added.length;
+      } else if (hit.kind === 'dir') {
+        const enteredOut = atOutput;
+        closeSync(dirFd);
+        dirFd = hit.fd;
+        isDir = true;
+        atOutput = isOut(hit.info);
+        if (atOutput) depthInOut = 0;
+        else if (enteredOut) depthInOut = 1;
+        else if (depthInOut > 0) depthInOut++;
+      } else {
+        const enteredOut = atOutput;
+        isDir = false;
+        atOutput = false;
+        if (enteredOut) depthInOut = 1;
+        else if (depthInOut > 0) depthInOut++;
+      }
+    }
+    if (pending.length) return 'path exceeds traversal limit';
+    return atOutput || touchedInsideOut ? 'inside' : null;
+  } finally {
+    closeSync(dirFd);
+  }
 }
 
 // Whether opening `inputPath` reaches `out` itself or any existing entry inside it (which cleanup deletes).
@@ -65,6 +279,13 @@ function checkInputPath(inputPath, outReal, outInfo, { optional = false } = {}) 
   // Bounded by MAX_SYMLINK_HOPS expansions of finite OS paths and symlink targets.
   let stepBudget = pending.length;
   const onMissing = () => (symlinkInsideOut || (!optional && (atOutput || depthInOut > 0 || touchedInsideOut)) ? 'inside' : null);
+  const toPosixAt = (startDir, startInfo, extraBufs, steps, nextDepth = depthInOut) => {
+    const bufs = pending.map(p => Buffer.from(p, 'utf8'));
+    for (let i = extraBufs.length - 1; i >= 0; i--) bufs.push(extraBufs[i]);
+    return checkInputPathAt(startDir, startInfo, bufs, {
+      atOutput, depthInOut: nextDepth, touchedInsideOut, symlinkInsideOut, hops, stepBudget, steps,
+    }, outInfo, { optional });
+  };
   for (let steps = 0; pending.length && steps < stepBudget; steps++) {
     const part = pending.pop();
     if (part === '.') {
@@ -82,19 +303,48 @@ function checkInputPath(inputPath, outReal, outInfo, { optional = false } = {}) 
     }
     if (!currentInfo.isDirectory()) return onMissing();
     const next = join(current, part);
-    const info = lstatOptional(next);
+    if (sep === '/' && Buffer.byteLength(next) >= MAX_STRING_PATH) {
+      return toPosixAt(current, currentInfo, [Buffer.from(part, 'utf8')], steps);
+    }
+    let info;
+    try { info = lstatOptional(next); }
+    catch (error) {
+      if (error.code === 'ENAMETOOLONG') {
+        if (sep === '/') return toPosixAt(current, currentInfo, [Buffer.from(part, 'utf8')], steps);
+        return 'path too long';
+      }
+      throw error;
+    }
     if (!info) return onMissing();
     if (atOutput) touchedInsideOut = true;
     if (info.isSymbolicLink()) {
       if (atOutput || depthInOut > 0) symlinkInsideOut = true;
       if (++hops > MAX_SYMLINK_HOPS) return 'too many symbolic links';
-      let link;
-      try { link = readlinkSync(next); }
+      let rawLink;
+      try { rawLink = sep === '/' ? readlinkSync(next, 'buffer') : readlinkSync(next); }
       catch (error) {
         if (error.code === 'ENOENT' || error.code === 'EINVAL' || error.code === 'ENOTDIR') return 'changed during check';
+        if (error.code === 'ENAMETOOLONG') {
+          if (sep === '/') {
+            hops--;
+            return toPosixAt(current, currentInfo, [Buffer.from(part, 'utf8')], steps);
+          }
+          return 'path too long';
+        }
         throw error;
       }
-      const parsed = parse(link);
+      if (typeof rawLink !== 'string') {
+        const decoded = decodeUtf8Exact(rawLink);
+        if (decoded === null) {
+          if (sep !== '/') return 'non-UTF-8 link target';
+          const isAbs = rawLink.length > 0 && rawLink[0] === 0x2f;
+          const added = splitBufferComponents(rawLink);
+          stepBudget += added.length;
+          return toPosixAt(isAbs ? '/' : current, isAbs ? null : currentInfo, added, steps + 1, isAbs ? 0 : depthInOut);
+        }
+        rawLink = decoded;
+      }
+      const parsed = parse(rawLink);
       if (parsed.root) {
         current = resolve(current, parsed.root);
         currentInfo = lstatOptional(current);
@@ -102,7 +352,7 @@ function checkInputPath(inputPath, outReal, outInfo, { optional = false } = {}) 
         depthInOut = 0;
         atOutput = isOut(current, currentInfo);
       }
-      const added = splitComponents(link.slice(parsed.root.length), slash);
+      const added = splitComponents(rawLink.slice(parsed.root.length), slash);
       for (let i = added.length - 1; i >= 0; i--) pending.push(added[i]);
       stepBudget += added.length;
     } else {
@@ -119,9 +369,9 @@ function checkInputPath(inputPath, outReal, outInfo, { optional = false } = {}) 
   return atOutput || touchedInsideOut ? 'inside' : null;
 }
 
-export function webOutputRefusal({ arg, path }, inputs = {}, { requireExisting = false } = {}) {
+function checkWebOutput({ arg, path }, inputs = {}, { requireExisting = false } = {}) {
   const shown = `--out ${arg}`;
-  if (dirname(path) === path) return `${shown} cannot be a filesystem root`;
+  if (dirname(path) === path) return { refusal: `${shown} cannot be a filesystem root`, info: null };
   const stat = () => {
     try { return lstatSync(path, { bigint: true, throwIfNoEntry: false }); }
     catch (error) { if (error.code === 'ENOTDIR') return 'not-dir'; throw error; }
@@ -129,10 +379,10 @@ export function webOutputRefusal({ arg, path }, inputs = {}, { requireExisting =
   // Publication may move the inspected tree to .previous between filesystem calls.
   for (let attempt = 0; attempt < 4; attempt++) {
     const before = stat();
-    if (!before) return requireExisting ? MISSING : null;
-    if (before === 'not-dir') return `${shown} is not a directory`;
-    if (before.isSymbolicLink()) return `${shown} is a symbolic link; name the directory itself`;
-    if (!before.isDirectory()) return `${shown} is not a directory`;
+    if (!before) return { refusal: requireExisting ? MISSING : null, info: null };
+    if (before === 'not-dir') return { refusal: `${shown} is not a directory`, info: null };
+    if (before.isSymbolicLink()) return { refusal: `${shown} is a symbolic link; name the directory itself`, info: null };
+    if (!before.isDirectory()) return { refusal: `${shown} is not a directory`, info: null };
     let refusal, missing;
     try { refusal = inspectWebOutput(shown, path, before, inputs); }
     catch (error) {
@@ -142,10 +392,14 @@ export function webOutputRefusal({ arg, path }, inputs = {}, { requireExisting =
     const after = stat();
     if (after && after !== 'not-dir' && after.dev === before.dev && after.ino === before.ino && after.ctimeNs === before.ctimeNs) {
       if (missing) throw missing;
-      return refusal;
+      return { refusal, info: after };
     }
   }
-  return `${shown} changed during the output check; retry the build`;
+  return { refusal: `${shown} changed during the output check; retry the build`, info: null };
+}
+
+export function webOutputRefusal(output, inputs = {}, options = {}) {
+  return checkWebOutput(output, inputs, options).refusal;
 }
 
 function inspectWebOutput(shown, path, outInfo, inputs) {
@@ -201,25 +455,66 @@ export function requireWebInputs(inputs = {}) {
   }
 }
 
-function clearOwnedWebOutput(out) {
-  let entries;
-  try { entries = readdirSync(out); }
-  catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  if (entries.length) {
-    // Keep the ownership mark on disk until every other entry is gone so a hard kill leaves neither a foreign tree nor a stray sibling.
-    const mark = resolve(out, WEB_OUTPUT_MARK);
-    const markInfo = lstatOptional(mark);
-    if (!markInfo?.isFile()) {
-      if (markInfo) rmSync(mark, { recursive: true, force: true });
-      try { writeFileSync(mark, '', { flag: 'wx' }); }
-      catch (error) { if (error.code === 'ENOENT' || error.code === 'EEXIST') return; throw error; }
+function clearOwnedWebOutput(out, expectedInfo) {
+  const opened = process.platform === 'win32'
+    ? (() => {
+        const info = lstatOptional(out);
+        return info && !info.isSymbolicLink() && info.isDirectory() && (!hasNodeId(expectedInfo) || sameNode(info, expectedInfo))
+          ? { fd: null, info } : null;
+      })()
+    : openDirHandle(out, expectedInfo);
+  if (!opened) return false;
+  const { fd, info: dirInfo } = opened;
+  const stillSameDir = () => {
+    const info = lstatOptional(out);
+    return Boolean(info && !info.isSymbolicLink() && info.isDirectory() && (!hasNodeId(dirInfo) || sameNode(info, dirInfo)));
+  };
+  // On Linux, `/proc/self/fd/<fd>` addresses the checked directory inode directly, even if `out` is replaced.
+  const procDir = fd !== null && process.platform === 'linux' && existsSync(`/proc/self/fd/${fd}`) ? `/proc/self/fd/${fd}` : null;
+  const dirPath = procDir ?? out;
+  const bound = () => Boolean(procDir) || stillSameDir();
+  try {
+    let entries;
+    try { entries = readdirSync(dirPath); }
+    catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false; throw error; }
+    if (entries.length) {
+      // Keep the ownership mark on disk until every other entry is gone so a hard kill leaves neither a foreign tree nor a stray sibling.
+      const mark = resolve(dirPath, WEB_OUTPUT_MARK);
+      if (!bound()) return false;
+      const markInfo = lstatOptional(mark);
+      if (!markInfo?.isFile()) {
+        if (markInfo) {
+          if (!bound()) return false;
+          rmSync(mark, { recursive: true, force: true });
+        }
+        if (!bound()) return false;
+        let markFd;
+        try { markFd = openSync(mark, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)); }
+        catch (error) {
+          if (error.code === 'ENOENT' || error.code === 'EEXIST' || error.code === 'ENOTDIR' || error.code === 'ELOOP') return false;
+          throw error;
+        }
+        closeSync(markFd);
+      }
+      for (const name of entries) {
+        if (name === WEB_OUTPUT_MARK) continue;
+        if (!bound()) return false;
+        rmSync(resolve(dirPath, name), { recursive: true, force: true });
+      }
+      if (!bound()) return false;
+      rmSync(mark, { force: true });
     }
-    for (const name of entries) {
-      if (name === WEB_OUTPUT_MARK) continue;
-      rmSync(resolve(out, name), { recursive: true, force: true });
+    // Compare `out`'s identity before removing the root entry; `rmdirSync` never follows a symlink or removes a non-empty directory.
+    if (!stillSameDir()) return false;
+    try { rmdirSync(out); }
+    catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ENOTEMPTY' || error.code === 'EEXIST') return false;
+      throw error;
     }
+    return true;
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
-  rmSync(out, { recursive: true, force: true });
 }
 
 function hasPublishedSite(dir) {
@@ -237,13 +532,13 @@ export function prepareWebOutput(output, inputs, { checkOnly = false } = {}) {
     try { mkdirSync(out); }
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      const refusal = webOutputRefusal(output, inputs, { requireExisting: true });
+      const { refusal, info } = checkWebOutput(output, inputs, { requireExisting: true });
       if (refusal === MISSING) continue;
       if (refusal) { console.error(refusal); process.exit(2); }
       requireWebInputs(inputs);
       // Preserve an existing published site during `--check` by running compiler/typecheck products in a private scratch dir.
       if (checkOnly && hasPublishedSite(out)) return realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-web-js-check-')));
-      clearOwnedWebOutput(out);
+      clearOwnedWebOutput(out, info);
       continue;
     }
     writeFileSync(resolve(out, WEB_OUTPUT_MARK), '', { flag: 'wx' });

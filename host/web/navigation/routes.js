@@ -35,12 +35,22 @@ let pressedLink = null, heldLink = null, reportedLinkPop = false, duplicateIds =
 // none, such as a keystroke's, reads nothing.
 function inspectTestIds(root, log) {
   let inspection = duplicateIds.get(root);
-  if (!inspection) duplicateIds.set(root, inspection = { left: 32, reported: new Set(), at: null });
+  if (!inspection) duplicateIds.set(root, inspection = { left: 32, reported: new Set(), at: null, routesAt: null, multi: false });
   if (!NAV_ROOTS || inspection.left === 0) return;
-  const at = treeWatch(root).generation("navigationKey", "navigationBack", "data-testid", "data-exiting");
+  const watch = treeWatch(root);
+  const routesAt = watch.generation("navigationKey", "navigationBack", "data-exiting");
+  if (inspection.routesAt !== routesAt) {
+    inspection.routesAt = routesAt;
+    let liveRoutes = 0;
+    for (const el of watch.carrying("navigationKey")) {
+      if (!hasAttr(el, "navigationBack") && live(el) && ++liveRoutes >= 2) break;
+    }
+    inspection.multi = liveRoutes >= 2;
+  }
+  if (!inspection.multi) return;
+  const at = routesAt + watch.generation("data-testid");
   if (inspection.at === at) return;
   inspection.at = at;
-  if (root.querySelectorAll('[navigationKey]:not([navigationBack])').length < 2) return;
   inspection.left--;
   const seen = new Map();
   for (const el of root.querySelectorAll('[data-testid]')) {

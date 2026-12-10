@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { captureWebProducts, cargoContractReads, changedContractReads, contractReadReceipt, loopWebDist, privateNativeBuild, privateWebBuild, siteSourceMap } from './web-build.mjs';
+import { captureWebProducts, cargoContractReads, changedContractReads, containsPath, contractReadReceipt, firstSegmentUnder, loopWebDist, privateNativeBuild, privateWebBuild, siteSourceMap, WEB_OUTPUT_MARK, webOutputRefusal } from './web-build.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { buildFirst, failureSummary, nativeBuild, planOverride } from './agent-build.mjs';
 import { oneScheme, webBuildFailure } from './app-cli.mjs';
@@ -886,4 +886,209 @@ test('the launch size report counts UTF-8 spans and leaves unmapped code unassig
     const report = entrySizeReport({ code: '// banner\né😀!END\nunmapped', fileName: 'app.js', map }, realpathSync(out));
     expect(report.split('\n').slice(2)).toEqual(['  22 B  (unmapped)', '  6 B  app.js', '  1 B  rt.js']);
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === 'win32')('web output cleanup refuses a symlink swapped in after the ownership check without touching its target', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-web-swap-')));
+  const modulePath = resolve(import.meta.dir, 'web-build.mjs');
+  try {
+    for (const when of ['before-open', 'mid-cleanup']) {
+      const dist = resolve(dir, `dist-${when}`), foreign = resolve(dir, `foreign-${when}`), moved = resolve(dir, `moved-${when}`);
+      mkdirSync(dist);
+      writeFileSync(resolve(dist, WEB_OUTPUT_MARK), '');
+      writeFileSync(resolve(dist, 'a.txt'), 'a');
+      writeFileSync(resolve(dist, 'b.txt'), 'b');
+      mkdirSync(foreign);
+      writeFileSync(resolve(foreign, 'keep.txt'), 'precious');
+      const probe = spawnSync(process.execPath, ['-e', `
+        import { mock } from 'bun:test';
+        import * as fs from 'node:fs';
+        const { openSync, renameSync, rmSync, symlinkSync } = fs;
+        const [dist, foreign, moved, when, mod] = process.argv.slice(1);
+        let swapped = false;
+        const swap = () => {
+          if (swapped) return;
+          swapped = true;
+          renameSync(dist, moved);
+          symlinkSync(foreign, dist);
+        };
+        mock.module('node:fs', () => ({ ...fs,
+          openSync(p, flags, mode) {
+            if (when === 'before-open' && p === dist) swap();
+            return openSync(p, flags, mode);
+          },
+          rmSync(p, options) {
+            if (when === 'mid-cleanup' && p.startsWith(dist + '/') && !p.endsWith('/.exact-web-output')) swap();
+            return rmSync(p, options);
+          },
+        }));
+        const { prepareWebOutput } = await import(mod);
+        prepareWebOutput({ arg: 'dist', path: dist });
+      `, dist, foreign, moved, when, modulePath], { encoding: 'utf8', timeout: 5000 });
+      expect(probe.status, `${when}: ${probe.stderr}`).toBe(2);
+      expect(probe.stderr, when).toContain('--out dist is a symbolic link; name the directory itself');
+      expect(readFileSync(resolve(foreign, 'keep.txt'), 'utf8')).toBe('precious');
+      expect(existsSync(resolve(foreign, WEB_OUTPUT_MARK))).toBe(false);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === 'win32')('web output check walks 18 chained links past 4,096 bytes and preserves raw non-UTF-8 link targets', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-web-deep-')));
+  try {
+    const dist = resolve(dir, 'dist');
+    mkdirSync(dist);
+    writeFileSync(resolve(dist, WEB_OUTPUT_MARK), '');
+    writeFileSync(resolve(dist, 'app.plan'), 'plan');
+
+    // 1. 18 short relative symlinks into 240-byte directories (> 4,320 bytes canonical path):
+    // external chain is allowed without ENAMETOOLONG; chain ending inside dist is refused.
+    const seg = 's'.repeat(240);
+    const makeChain = (name, leafTarget) => {
+      const leafDir = resolve(dir, `${name}-leaf`);
+      mkdirSync(leafDir);
+      if (leafTarget) symlinkSync(leafTarget, resolve(leafDir, 'app.plan'));
+      else writeFileSync(resolve(leafDir, 'app.plan'), 'outside-plan');
+      let inner = leafDir;
+      for (let i = 18; i >= 1; i--) {
+        const outer = resolve(dir, `${name}-wrap-${i}`);
+        mkdirSync(outer);
+        renameSync(inner, resolve(outer, seg));
+        symlinkSync(i === 18 ? `${seg}/app.plan` : `${seg}/l${i + 1}`, resolve(outer, `l${i}`));
+        inner = outer;
+      }
+      const rootDir = resolve(dir, name);
+      renameSync(inner, rootDir);
+      return resolve(rootDir, 'l1');
+    };
+    const outsideChain = makeChain('ext', null);
+    const insideChain = makeChain('in', resolve(dist, 'app.plan'));
+    expect(webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'ext/l1', path: outsideChain } })).toBeNull();
+    expect(webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'in/l1', path: insideChain } })).toBe('--plan in/l1 is inside --out dist');
+
+    // 2. Non-UTF-8 (0xff) link target: kept as raw bytes, never decoded to U+FFFD.
+    // On Linux where a raw 0xff directory symlink can exist, pointing it at dist is refused as inside;
+    // on macOS APFS where 0xff entries cannot exist, a decoy U+FFFD symlink to dist is NOT conflated with 0xff,
+    // and an unreadable non-UTF-8 lookup fails closed when containment cannot be shown.
+    symlinkSync(dist, resolve(dir, '\ufffd'));
+    const rawTarget = Buffer.concat([Buffer.from([0xff]), Buffer.from('/app.plan')]);
+    const badLink = resolve(dir, 'bad-utf8.plan');
+    symlinkSync(rawTarget, badLink);
+    let createdRawAlias = false;
+    try {
+      symlinkSync(dist, Buffer.concat([Buffer.from(dir + '/'), Buffer.from([0xff])]));
+      createdRawAlias = true;
+    } catch { /* macOS APFS rejects non-UTF-8 directory entries with EILSEQ */ }
+    const refusal = webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'bad-utf8.plan', path: badLink } });
+    if (createdRawAlias) {
+      expect(refusal).toBe('--plan bad-utf8.plan is inside --out dist');
+    } else {
+      // Raw 0xff lookup misses (ENOENT on APFS) instead of following the decoy U+FFFD symlink into dist.
+      expect(refusal).toBeNull();
+      // Simulate an OS alias named 0xff pointing to dist (as Linux allows) and an EILSEQ readlinkat error (fail closed).
+      const failClosed = spawnSync(process.execPath, ['-e', `
+        import { mock } from 'bun:test';
+        import * as ffi from 'bun:ffi';
+        import { constants as os } from 'node:os';
+        import { symlinkSync } from 'node:fs';
+        import { resolve } from 'node:path';
+        import assert from 'node:assert/strict';
+        const [dir, dist, link, mod] = process.argv.slice(1);
+        const origDlopen = ffi.dlopen;
+        let fakeErrno = null;
+        mock.module('bun:ffi', () => ({ ...ffi,
+          dlopen(lib, defs) {
+            const opened = origDlopen(lib, defs);
+            if (!opened.symbols.readlinkat) return opened;
+            const origReadlinkat = opened.symbols.readlinkat;
+            const errnoName = process.platform === 'darwin' ? '__error' : '__errno_location';
+            const origErrno = opened.symbols[errnoName];
+            const fakeErrnoBuf = new Int32Array(1);
+            return { ...opened, symbols: { ...opened.symbols,
+              [errnoName]() {
+                if (fakeErrno !== null) {
+                  fakeErrnoBuf[0] = fakeErrno;
+                  return ffi.ptr(fakeErrnoBuf);
+                }
+                return origErrno();
+              },
+              readlinkat(dirfd, namePtr, outPtr, size) {
+                fakeErrno = null;
+                const bytes = new Uint8Array(ffi.toArrayBuffer(namePtr, 0, 2));
+                if (bytes[0] === 0xff && bytes[1] === 0) {
+                  const target = Buffer.from('dist');
+                  new Uint8Array(ffi.toArrayBuffer(outPtr, 0, target.length)).set(target);
+                  return BigInt(target.length);
+                }
+                if (bytes[0] === 0xfe && bytes[1] === 0) {
+                  fakeErrno = os.errno.EILSEQ ?? os.errno.EACCES;
+                  return -1n;
+                }
+                return origReadlinkat(dirfd, namePtr, outPtr, size);
+              },
+            } };
+          },
+        }));
+        const { webOutputRefusal } = await import(mod);
+        assert.equal(
+          webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'bad-utf8.plan', path: link } }),
+          '--plan bad-utf8.plan is inside --out dist',
+        );
+        const errLink = resolve(dir, 'err-utf8.plan');
+        symlinkSync(Buffer.concat([Buffer.from([0xfe]), Buffer.from('/app.plan')]), errLink);
+        const errRefusal = webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'err-utf8.plan', path: errLink } });
+        assert.ok(errRefusal && errRefusal.includes('could not be checked against --out dist'), String(errRefusal));
+      `, dir, dist, badLink, resolve(import.meta.dir, 'web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      expect(failClosed.status, failClosed.stderr).toBe(0);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('containsPath and firstSegmentUnder compare ancestor identities in case-sensitive and case-insensitive Windows directories', () => {
+  const modulePath = resolve(import.meta.dir, 'web-build.mjs');
+  const probe = spawnSync(process.execPath, ['-e', `
+    import { mock } from 'bun:test';
+    import * as fs from 'node:fs';
+    import path from 'node:path';
+    import assert from 'node:assert/strict';
+    const win = path.win32;
+    const node = (ino) => ({ dev: 1n, ino, isDirectory: () => true });
+    let appIno = 100n, upperIno = 200n, upperExists = true;
+    const lookup = p => {
+      if (p === 'C:\\\\') return node(1n);
+      if (p === 'C:\\\\work') return node(10n);
+      if (p === 'C:\\\\work\\\\App') return node(appIno);
+      if (p === 'C:\\\\work\\\\APP') return upperExists ? node(upperIno) : null;
+      return null;
+    };
+    mock.module('node:fs', () => ({ ...fs,
+      statSync(p) {
+        const e = lookup(p);
+        if (!e) { const err = new Error('ENOENT'); err.code = 'ENOENT'; throw err; }
+        return e;
+      },
+    }));
+    const { containsPath, firstSegmentUnder } = await import(process.argv[1]);
+    // 1. Case-sensitive Windows directory: C:\\work\\App and C:\\work\\APP are distinct existing directories.
+    assert.equal(containsPath('C:\\\\work\\\\APP', 'C:\\\\work\\\\App', win), false);
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP', win), null);
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP\\\\site', win), null);
+    assert.equal(containsPath('C:\\\\work', 'C:\\\\work\\\\App', win), true);
+    // 2. Case-sensitive Windows directory where C:\\work\\APP does not yet exist.
+    upperExists = false;
+    assert.equal(containsPath('C:\\\\work\\\\APP', 'C:\\\\work\\\\App', win), false);
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP', win), null);
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP\\\\site', win), null);
+    // 3. Case-insensitive NTFS: App and APP share an inode.
+    upperExists = true; upperIno = appIno;
+    assert.equal(containsPath('C:\\\\work\\\\APP', 'C:\\\\work\\\\App', win), true);
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP', win), '');
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP\\\\site', win), 'site');
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP\\\\dist\\\\v1', win), 'dist');
+    // 4. Identity-less volume (ino === 0n) falls back conservatively to within().
+    appIno = 0n; upperIno = 0n;
+    assert.equal(containsPath('C:\\\\work\\\\APP', 'C:\\\\work\\\\App', win), true);
+    assert.equal(firstSegmentUnder('C:\\\\work\\\\App', 'C:\\\\work\\\\APP\\\\site', win), 'site');
+  `, modulePath], { encoding: 'utf8', timeout: 5000 });
+  expect(probe.status, probe.stderr).toBe(0);
 });

@@ -627,13 +627,12 @@ function nextRandom() {
   if (overlaying.on) throw inOverlay('Math.random()');
   answering.moduleEntropy = true;
   globalThis.__exactAmbientEntropy?.();
-  const stream = answering.page ? answering.random : answering.randomInit;
-  if (stream) {
-    if (!stream.said) {
-      stream.said = true;
-      answering.page?.journal.push(`crypto: the driver seeds this launch's randomness (seed ${stream.seed}), so each launch at that seed draws the same bytes; --seed <n> draws others (LLP 1069.005 D2b)`);
+  if (!globalThis.__exactProduction) {
+    const stream = answering.page ? answering.random : answering.randomInit;
+    if (stream) {
+      noteSeed(stream);
+      return randomFloat(stream(7));
     }
-    return randomFloat(stream(7));
   }
   const b = new Uint8Array(7);
   globalThis.crypto.getRandomValues(b);
@@ -702,7 +701,7 @@ const formatUuid = b => {
 };
 let pageProcessId;
 function currentProcessId() {
-  if (answering.processStream) return answering.processId ??= formatUuid(answering.processStream(16));
+  if (!globalThis.__exactProduction && answering.processStream) return answering.processId ??= formatUuid(answering.processStream(16));
   if (!pageProcessId) {
     pageProcessId = globalThis.__exactProcessId ??= (typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()
@@ -755,13 +754,16 @@ const guarded = {
     getRandomValues: a => {
       answerOnly('crypto.getRandomValues()');
       // The browser's call checks the view and its quota, as it always does.
-      const filled = globalThis.crypto.getRandomValues(a), bytes = seeded(filled.byteLength);
-      if (bytes) new Uint8Array(filled.buffer, filled.byteOffset, filled.byteLength).set(bytes);
+      const filled = globalThis.crypto.getRandomValues(a);
+      if (!globalThis.__exactProduction) {
+        const bytes = seeded(filled.byteLength);
+        if (bytes) new Uint8Array(filled.buffer, filled.byteOffset, filled.byteLength).set(bytes);
+      }
       return filled;
     },
     randomUUID: () => {
       answerOnly('crypto.randomUUID()');
-      const b = seeded(16);
+      const b = !globalThis.__exactProduction ? seeded(16) : null;
       if (!b) return globalThis.crypto.randomUUID();
       // The v4 bits and text of js/src/crypto.js `formatUuid`: one seed draws one id on every host.
       return formatUuid(b);
@@ -775,16 +777,18 @@ function answerOnly(api) {
     throw new Error(`${api} is unavailable ${answering.page ? 'outside an answer' : 'during module initialization'}; call it inside an answer`);
   return call;
 }
+function noteSeed(stream) {
+  if (stream.said) return;
+  stream.said = true;
+  answering.page?.journal.push(`crypto: the driver seeds this launch's randomness (seed ${stream.seed}), so each launch at that seed draws the same bytes; --seed <n> draws others (LLP 1069.005 D2b)`);
+}
 // Under the driver, the launch seed's stream (LLP 1069.005 D2b), which the page's entry sets before the first
 // answer (`answering.entropy`); null outside it. The journal says so once, at the first draw of any bytes, as a
 // native module does (js/src/door.rs, op 11).
 function seeded(n) {
   const stream = answering.entropy;
   if (!stream) return null;
-  if (n > 0 && !stream.said) {
-    stream.said = true;
-    answering.page?.journal.push(`crypto: the driver seeds this launch's randomness (seed ${stream.seed}), so each launch at that seed draws the same bytes; --seed <n> draws others (LLP 1069.005 D2b)`);
-  }
+  if (n > 0) noteSeed(stream);
   return stream(n);
 }
 export const { Date, Math, Intl, setTimeout, setInterval, requestAnimationFrame, requestIdleCallback, clearTimeout, clearInterval,

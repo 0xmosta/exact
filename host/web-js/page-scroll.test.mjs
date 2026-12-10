@@ -503,6 +503,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`shrinking a fle
 const DISCARDED = `routes nav
   home "/" render=build activate=idle
   other "/other" render=client
+  bound "/bound" render=client
   third "/third" render=client
 
 component Discarded
@@ -520,6 +521,10 @@ component Discarded
         else if e.name == "other"
           column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-other"
             scroll flex=1 min-height=0
+              column height=1500
+        else if e.name == "bound"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId="route-bound"
+            scroll scrollTop=200 flex=1 min-height=0 testId="scroller-bound"
               column height=1500
         else
           column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId=\`route-\${e.name}\`
@@ -593,8 +598,12 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a page built in
   await discardedPages(engine, async (shown, served) => {
     // Adopted, the served page keeps its mark, which nothing writes
     expect((await shown('/', 'route-home'))[1]).toEqual(['grid', undefined, '', 'grid', 'adopted the document']);
-    // Another route's page: one whose route scrolls the page with its own scroller, and one that says `scroll document` too
+    // Another route's page: one whose route scrolls the page with its own scroller, one with a bound inner scrollTop,
+    // and one that says `scroll document` too.
     expect((await shown('/other', 'route-other'))[1]).toEqual(['block', 'route', 'route', 'block', 'rendering fresh']);
+    const [boundPage, boundState] = await shown('/bound', 'route-bound');
+    expect(boundState).toEqual(['block', null, null, 'block', 'rendering fresh']);
+    expect(await boundPage.evaluate(() => Math.round(document.querySelector('[data-testid="scroller-bound"]').scrollTop))).toBe(200);
     const [third, authored] = await shown('/third', 'route-third');
     expect(authored).toEqual(['grid', undefined, '', 'grid', 'rendering fresh']);
     // The stored state gives the home page a route with no scroller, holding another element than the one served:
@@ -683,6 +692,83 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`the last waitin
   });
 }, 180000);
 
+// GitHub #2652: adopting a `scroll document=false` view while a served row still holds the page's `scroll document`
+// must keep `<html>`'s served mark intact until the last waiting row adopts, avoiding a grid -> block -> grid flash.
+const LATE_TRACKED = `routes nav
+  home "/" render=build activate=idle
+
+component LateTracked
+  state plain = 0 persist
+  action flatten
+    plain = plain + 1
+  view
+    column position="absolute" inset=0 display="flex" flex-direction="column"
+      for part in [1, 2] key=part
+        column flex=(part == 2 ? 1 : 0) min-height=(part == 2 ? 0 : 80) display="flex" flex-direction="column" testId=\`part-\${part}\`
+          if part == 1
+            button \`Plain \${plain}\` press=flatten testId="flatten"
+            scroll document=false height=40 testId="other-scroller"
+              column height=120
+          else
+            scroll document=(plain == 0) flex=1 min-height=0 testId="scroller"
+              column height=1500
+`;
+
+chromeTest('adopting a scroll document=false view while a served row waits keeps the served mark intact', async () => {
+  await renderedPages(LATE_TRACKED, async (_, html, dist) => {
+    expect(html('')).toMatch(/<html[^>]* data-scrolldocument/);
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser('chromium');
+    try {
+      const context = await browser.newContext({ viewport: { width: 390, height: 600 } });
+      await context.addInitScript(() => {
+        const now = performance.now.bind(performance);
+        let ahead = 0;
+        globalThis.late = true;
+        globalThis.marks = [];
+        performance.now = () => now() + (globalThis.late ? (ahead += 20) : ahead);
+        for (const name of ['setAttribute', 'removeAttribute', 'toggleAttribute']) {
+          const own = Element.prototype[name];
+          Element.prototype[name] = function (attribute, value) {
+            if (attribute === 'data-scrolldocument' && this === document.documentElement) globalThis.marks.push(name === 'setAttribute' ? value : name === 'toggleAttribute' && (value ?? !this.hasAttribute(attribute)) ? '' : null);
+            return own.apply(this, arguments);
+          };
+        }
+      });
+      const open = async () => {
+        const page = await context.newPage();
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => globalThis.exact?.journal?.some((line) => line.includes('adopted the document')), null, { timeout: 10000 });
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return page;
+      };
+      const state = (page) => page.evaluate(() => [
+        document.documentElement.getAttribute('data-scrolldocument'),
+        getComputedStyle(document.getElementById('exact-root')).display,
+        globalThis.marks.slice(),
+      ]);
+      // Row 1 adopted `scroll document=false` while row 2's served `scroll document` still waits: mark stays intact.
+      const keep = await open();
+      expect(await state(keep)).toEqual(['', 'grid', []]);
+      await keep.evaluate(() => { globalThis.late = false; });
+      await keep.waitForFunction(() => globalThis.exact.inflight.n === 0, null, { timeout: 5000 });
+      await keep.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await state(keep)).toEqual(['', 'grid', []]);
+      // Once persisted state flips row 2 to document=false, waiting keeps the served mark and adoption removes it.
+      await keep.click('[data-testid="flatten"]');
+      await keep.waitForFunction(() => document.querySelector('[data-testid="flatten"]').textContent === 'Plain 1', null, { timeout: 5000 });
+      const drop = await open();
+      expect(await state(drop)).toEqual(['', 'grid', []]);
+      await drop.evaluate(() => { globalThis.late = false; });
+      await drop.waitForFunction(() => !document.documentElement.hasAttribute('data-scrolldocument'), null, { timeout: 5000 });
+      expect(await state(drop)).toEqual([null, 'block', [null]]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);
+
 // GitHub #2652. Where the author scrolls the document, the scroller the route's bar follows is the author's, as on the
 // other hosts (host/painted `content_scroller`), though the shell lays it out `overflow: visible`. A projection
 // looks for no scroller inside it: a strip there that scrolls sideways is not the route's, and a commit reads the
@@ -738,6 +824,95 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a bar follows t
         return [document.querySelector('[data-testid="bump"]').textContent, read];
       });
       expect(read).toEqual(['Bump 1', []]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);
+
+// GitHub #2652: a transparent bar skips a hidden `scroll document` (marked `data-exact-offpage`) ahead of the route's
+// visible scroller, and refreshes `data-exact-offpage` when a covered route with a visible `scroll document` returns so
+// projection does not mistake an inner scroller for the route's scroller.
+const HIDDEN_DOC = `routes nav
+  home "/"
+    detail "/detail"
+
+component HiddenDoc
+  state hideDoc = true
+  action toggle
+    hideDoc = not hideDoc
+  action openDetail
+    nav = push(nav, path("detail"))
+  action pop
+    nav = back(nav)
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` navigationBar="transparent" position="absolute" inset=0 display="flex" flex-direction="column" testId="route-home"
+            header
+              text "Home" role="heading" aria-level=1
+            scroll document visibility=(hideDoc ? "hidden" : "visible") height=40 flex-shrink=0 min-height=0 testId="doc-scroller"
+              button "Toggle Doc" press=toggle testId="toggle-doc"
+              button "Open Detail" press=openDetail testId="open-detail"
+              column height=1500
+            scroll flex=1 min-height=0 testId="inner-scroller"
+              button "Toggle" press=toggle testId="toggle"
+              column height=1500
+        else
+          column navigationKey=\`\${e.id}\` navigationBar="transparent" position="absolute" inset=0 display="flex" flex-direction="column" testId="route-detail"
+            header
+              text "Detail" role="heading" aria-level=1
+            scroll flex=1 min-height=0 testId="detail-scroller"
+              button "Back" margin-top=80 press=pop testId="back"
+              column height=1500
+`;
+
+chromeTest('a transparent bar skips an offpage scroll document ahead of a visible scroller and follows a returning route scroller', async () => {
+  await renderedPages(HIDDEN_DOC, async (_, __, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname, file = resolve(dist, path.slice(1));
+      return new Response(Bun.file(/\.\w+$/.test(path) && existsSync(file) ? file : resolve(dist, 'index.html')));
+    } });
+    const browser = await suiteBrowser('chromium');
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      const clear = (route, mark) => page.waitForFunction(([r, m]) => document.querySelector(`[data-testid="${r}"] > header`)?.getAttribute('data-exact-clear') === m, [route, mark], { timeout: 5000 }).catch(() => {});
+      const state = () => page.evaluate(() => ({
+        docAttr: document.documentElement.getAttribute('data-scrolldocument'),
+        offpage: document.querySelector('[data-testid="doc-scroller"]')?.hasAttribute('data-exact-offpage') ?? null,
+        pageScroller: document.querySelector('[data-exact-page-scroller]')?.getAttribute('data-testid') ?? null,
+        clear: document.querySelector('[data-testid="route-home"] > header')?.getAttribute('data-exact-clear') ?? null,
+      }));
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+      await clear('route-home', '');
+      expect(await state()).toEqual({ docAttr: null, offpage: true, pageScroller: null, clear: '' });
+      // Scrolling the visible inner scroller to 300 px updates the transparent bar, skipping the hidden `scroll document`.
+      await page.evaluate(() => { document.querySelector('[data-testid="inner-scroller"]').scrollTop = 300; });
+      await clear('route-home', 'scrolled');
+      expect(await state()).toEqual({ docAttr: null, offpage: true, pageScroller: null, clear: 'scrolled' });
+      await page.evaluate(() => { document.querySelector('[data-testid="inner-scroller"]').scrollTop = 0; });
+      await clear('route-home', '');
+      // Showing the `scroll document` switches the bar to the document scroller.
+      await page.click('[data-testid="toggle"]');
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-scrolldocument') === '', null, { timeout: 5000 });
+      await page.evaluate(() => scrollTo(0, 300));
+      await clear('route-home', 'scrolled');
+      expect(await state()).toEqual({ docAttr: '', offpage: false, pageScroller: null, clear: 'scrolled' });
+      await page.evaluate(() => scrollTo(0, 0));
+      await clear('route-home', '');
+      // Covering `home` marks `doc-scroller` offpage; popping back refreshes the mark before projection runs so `home`
+      // does not offer `inner-scroller` and its transparent bar keeps following the document.
+      await page.click('[data-testid="open-detail"]');
+      await page.waitForFunction(() => document.querySelector('[data-testid="doc-scroller"]')?.hasAttribute('data-exact-offpage') === true, null, { timeout: 5000 });
+      await page.click('[data-testid="back"]');
+      await page.waitForFunction(() => !document.querySelector('[data-testid="route-detail"]'), null, { timeout: 5000 });
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await state()).toEqual({ docAttr: '', offpage: false, pageScroller: null, clear: '' });
+      await page.evaluate(() => scrollTo(0, 300));
+      await clear('route-home', 'scrolled');
+      expect(await state()).toEqual({ docAttr: '', offpage: false, pageScroller: null, clear: 'scrolled' });
     } finally { await browser.close(); server.stop(true); }
   });
 }, 120000);

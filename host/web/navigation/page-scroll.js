@@ -58,15 +58,15 @@ export function projected() {
   }
 }
 
-/** Whether `el` is an authored `scroll document`. */
-const authored = (el) => el.getAttribute("data-scrolldocument") === "true";
+/** Whether `el` is an authored `scroll document`, and whether it is off the page. */
+const authored = (el) => el.getAttribute("data-scrolldocument") === "true", offpage = (el) => el.hasAttribute("data-exact-offpage");
 
 /** The scroller a route's bar follows: the one `navigationScroll` names, else the shallowest under the route that
  * scrolls up and down, eight levels at most, outside its popovers and dialogs, which show in the top layer. The page's
  * scroller and an authored `scroll document` are still the route's, though the document scrolls them and the shell
  * lays them out `overflow: visible`; the walk ends at one, so no box inside it is read. */
 export function routeScroller(route) {
-  const scrolls = (el) => el.hasAttribute(PAGE) || authored(el) || /^(auto|scroll)$/.test(getComputedStyle(el).overflowY), named = route.getAttribute("data-navigationscroll");
+  const scrolls = (el) => !offpage(el) && (el.hasAttribute(PAGE) || authored(el) || /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)), named = route.getAttribute("data-navigationscroll");
   if (named) {
     // Among the document's elements with the id (watch.js), not by a query over the route, which reads every row it
     // holds. A route out of the document is queried.
@@ -79,7 +79,7 @@ export function routeScroller(route) {
     if (hit) {
       return hit;
     }
-    level = level.flatMap((el) => getComputedStyle(el).display === "none" ? [] : [...el.children].filter((child) => !child.hasAttribute("popover") && child.localName !== "dialog"));
+    level = level.flatMap((el) => offpage(el) || getComputedStyle(el).display === "none" ? [] : [...el.children].filter((child) => !child.hasAttribute("popover") && child.localName !== "dialog"));
   }
   return null;
 }
@@ -88,7 +88,7 @@ export function routeScroller(route) {
  * route's own is the page's, or an authored `scroll document` on the page. */
 export function contentScroller(route) {
   const scroller = routeScroller(route);
-  return scroller && (scroller.hasAttribute(PAGE) || authored(scroller) && !scroller.hasAttribute("data-exact-offpage")) ? document.scrollingElement : scroller;
+  return scroller && (scroller.hasAttribute(PAGE) || authored(scroller)) ? document.scrollingElement : scroller;
 }
 
 /** `nav`'s selected stack shows `route` alone in the window from `start` pixels in from the window's inline start (a
@@ -106,15 +106,14 @@ export function offerPage(nav, route, start = 0, clear = false, written = NaN) {
     addEventListener("scroll", (event) => event.target.nodeType === 1 && !event.target.hasAttribute(PAGE) && places.set(event.target, [event.target.scrollLeft, event.target.scrollTop]), { capture: true, passive: true });
     addEventListener("resize", () => { noScroller = new WeakMap(); fit(); }, { passive: true });
   }
+  marker(1);
   const was = offers.get(nav);
   // The keys cover the root's bar where it stands in the window, under the route (tab-bar.js), so no route shows alone;
   // one that does fill the window is offered by the first projection after the keys go
-  const root = route && !barUnderKeys(nav) ? document.getElementById("exact-root") : null;
-  const gen = root ? treeWatch(root).generation() : null;
   let scroller = null;
   if (route && !barUnderKeys(nav)) {
-    if (gen !== null && noScroller.get(route) === gen) scroller = null;
-    else {
+    const root = document.getElementById("exact-root"), gen = root ? treeWatch(root).generation() : null;
+    if (gen === null || noScroller.get(route) !== gen) {
       scroller = routeScroller(route);
       if (!scroller && gen !== null) noScroller.set(route, gen);
     }

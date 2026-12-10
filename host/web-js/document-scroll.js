@@ -2,7 +2,7 @@
 import { NAV_ROOTS, viewParent, visitOf, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
 import { Fit } from './document.js';
 import { Hooks } from './tree.js';
-import { onMount, onEnd } from './rt.js';
+import { onMount, onEnd, Scrolls } from './rt.js';
 import { rowsWait } from './mount.js';
 
 /** The elements that may be the page's scroller: `<html data-scrolldocument>`
@@ -221,17 +221,19 @@ const dispatchDocScroll = (prop, ending) => ev => {
 // Leaves a scroller whose own offsets the app writes or follows an inner one: as the page's, they would be the
 // window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
 const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
-export function markDocument() {
+export function markDocument(sync) {
   if (Launched === undefined) { const root = navigationRoot(); Launched = root ? visitKey(root) : Top; }
   // `<html>` is served marked where the page rendered ahead scrolls the document. Once no row of that page waits to
   // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
   // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so
   // it is built under the root's `display` it keeps: under the served mark the shell lays the root out as a grid, and
   // a later change of `display` builds every box again. A row that waited is adopted outside a commit, so the mount
-  // runs the marks once the last is (mount.js `lazyDone`).
-  if (!Marked && !rowsWait()) Marked = !!document.documentElement?.hasAttribute?.("data-scrolldocument");
-  const offer = pageOffer(ownsScroll);
-  if (!Docs.size && !Marked && !Page && !offer) return;
+  // runs the marks once the last is (mount.js `settleSlice`).
+  const html = document.documentElement, waiting = rowsWait();
+  const wait = !Marked && waiting && html?.getAttribute?.("data-scrolldocument") === "";
+  if (!sync && !Marked && !waiting) Marked = !!html?.hasAttribute?.("data-scrolldocument");
+  const offer = sync || wait ? null : pageOffer(ownsScroll);
+  if (!Docs.size && (sync || !Marked && !Page && !offer)) return;
   const live = [];
   for (const e of Docs) {
     if (!e.isConnected) {
@@ -240,6 +242,8 @@ export function markDocument() {
     } else if (e.getAttribute("data-scrolldocument") === "true") (hidden(e) ? e.setAttribute("data-exact-offpage", "") : live.push(e));
     else e.removeAttribute("data-exact-offpage");
   }
+  if (sync) { for (const e of live) e.removeAttribute("data-exact-offpage"); return; }
+  if (!live.length && wait) return;
   const offered = live.length ? null : offer?.scroller ?? null, page = live.length === 1 ? live[0] : offered;
   // Whether the realm scrolls a window, asked without reading how far: that read brings layout up to date.
   const scrolls = typeof globalThis.scrollTo === "function" && "scrollY" in globalThis;
@@ -267,11 +271,12 @@ export function markDocument() {
   for (const e of live) {
     e.removeAttribute("data-exact-offpage");
     e.$bootScroll = e.$bootScrollEnd = false;
+    if (!e.$jump) Scrolls.delete(e);
   }
   const was = Marked;
   Marked = live.length > 0 || !!offered;
   const mode = !Marked ? null : offered ? "route" : "";
-  if (document.documentElement?.getAttribute?.("data-scrolldocument") !== mode) mode === null ? document.documentElement?.removeAttribute?.("data-scrolldocument") : document.documentElement?.setAttribute?.("data-scrolldocument", mode);
+  if (html?.getAttribute?.("data-scrolldocument") !== mode) mode === null ? html?.removeAttribute?.("data-scrolldocument") : html?.setAttribute?.("data-scrolldocument", mode);
   if (Marked !== was) Fit?.();
   const path = [];
   for (let a = page?.parentElement; a && a.id !== "exact-root"; a = a.parentElement) path.push(a);

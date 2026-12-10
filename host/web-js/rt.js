@@ -1019,7 +1019,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       } else {
         clock.epoch++;
         if (STORE_WRITES) Store.persist();
-        for (const r of Resources) retainedAnswer(r, say);
+        if (!globalThis.__exactProduction) for (const r of Resources) retainedAnswer(r, say);
         while (sent < out.length) out[sent++]();
         if (Open.size) closeLetGo(inflight, say);
         for (const f of LetGo) f();
@@ -1146,8 +1146,8 @@ export function settled(inCommit) {
   // First, before any read here: what a list kept through its update goes (list.js `hold`)
   Hooks.treeInPlace?.();
   Portals?.place();
-  drain();
   Hooks.documentScroll?.mark();
+  drain();
   Paint?.flush();
   Present?.();
   for (const f of After) f();
