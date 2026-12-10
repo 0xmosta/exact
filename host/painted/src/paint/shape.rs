@@ -55,6 +55,32 @@ impl Shape {
         self.rounded().then(|| Rc::new(hit_outline(self)))
     }
 
+    /// Union outline for scrollbar coverage: `None` when any shape fills
+    /// `outer_rect` with square corners, otherwise the concatenated clockwise
+    /// outlines tested under the nonzero winding rule.
+    pub(super) fn cover_outline(
+        primary: Shape,
+        extra: Option<Shape>,
+        outer_rect: Rect4,
+    ) -> Option<Rc<exact_kernel::svg::Path>> {
+        let extra = extra.filter(|b| *b != primary);
+        let shapes = [Some(primary), extra];
+        if shapes
+            .into_iter()
+            .flatten()
+            .any(|s| s.rect == outer_rect && !s.rounded())
+        {
+            return None;
+        }
+        let mut segs = Vec::new();
+        for shape in shapes.into_iter().flatten() {
+            if shape.rect.2 > 0.0 && shape.rect.3 > 0.0 {
+                segs.extend(hit_outline(&shape).0);
+            }
+        }
+        (!segs.is_empty()).then(|| Rc::new(exact_kernel::svg::Path(segs)))
+    }
+
     /// The same box inset on every side (radii shrink with it).
     pub fn inset(&self, by: f32) -> Shape {
         Shape::elliptical(

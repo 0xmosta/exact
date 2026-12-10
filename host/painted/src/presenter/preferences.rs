@@ -165,6 +165,7 @@ impl<D: DataSource> Presenter<D> {
         if page.hidden != was_hidden {
             if page.hidden {
                 self.brush.trim(true);
+                self.images.trim_app_files(true);
             } else {
                 self.repaint();
             }

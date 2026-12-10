@@ -37,41 +37,6 @@ fn conditions<'a>(
     })
 }
 
-/// A rename proves the same values on both sides. Include any modes an earlier
-/// edit removed whose conditions a later edit still has to unset. Only the
-/// proof uses these declarations. The final design checks without them.
-pub(super) fn rename_modes(
-    before: &Design,
-    after: &Design,
-    params: &params::Params,
-    removed: &[crate::Axis],
-) -> Option<Vec<crate::Axis>> {
-    if removed.is_empty() {
-        return None;
-    }
-    let used: HashSet<_> = conditions(before, params)
-        .chain(conditions(after, params))
-        .flat_map(|(_, _, w)| w.conds.iter().map(|(a, v)| (a.as_str(), v.as_str())))
-        .collect();
-    let mut axes = before.axes.clone();
-    for old in removed.iter().rev() {
-        let mut used_values = old
-            .values
-            .iter()
-            .filter(|v| used.contains(&(old.name.value.as_str(), v.as_str())));
-        if let Some(current) = axes.iter_mut().find(|a| a.name.value == old.name.value) {
-            for v in used_values {
-                if !current.values.contains(v) {
-                    current.values.push(v.clone());
-                }
-            }
-        } else if used_values.next().is_some() {
-            axes.push(old.clone());
-        }
-    }
-    (axes != before.axes).then_some(axes)
-}
-
 pub(super) fn check_removals(
     src: &str,
     design: &Design,

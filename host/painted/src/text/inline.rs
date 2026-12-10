@@ -688,25 +688,25 @@ mod tests {
         let style = StyleProps::default().with_rows(|rows| {
             rows.white_space = WhiteSpace::Pre;
         });
-        for sep in [
-            "\n", "\r\n", "\r", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2029}",
-        ] {
-            let text = format!("a{sep}{sep}b");
+        // Only `\n` splits hard lines (#436); `\r` stays at the end of its
+        // preceding hard line (with zero advance) and non-LF separators do not
+        // split hard lines at all.
+        let build = |engine: &mut TextEngine, text: &str| {
             let mut spec = crate::paint::text_spec(&style, "");
-            // Separate runs also exercise CRLF split between runs.
             spec.runs = text
                 .chars()
                 .map(|c| Run::from_style(&c.to_string(), TextStyle::from_style(&style)))
                 .collect();
             let p = engine.paragraph(&spec, Some(300.));
-            let ownership = Ownership::new(&p);
-            let blank = 1 + sep.len();
-            let last = blank + sep.len();
-            assert_eq!(
-                ownership.hard,
-                [0..1, blank..blank, last..last + 1],
-                "{sep:?}"
-            );
+            Ownership::new(&p)
+        };
+        assert_eq!(build(&mut engine, "a\n\nb").hard, [0..1, 2..2, 3..4]);
+        assert_eq!(build(&mut engine, "a\r\n\r\nb").hard, [0..2, 3..4, 5..6]);
+        for sep in [
+            "\r", "\u{c}", "\u{b}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}",
+        ] {
+            let text = format!("a{sep}{sep}b");
+            assert_eq!(build(&mut engine, &text).hard, [0..text.len()], "{sep:?}");
         }
     }
 

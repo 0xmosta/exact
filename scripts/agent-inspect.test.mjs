@@ -1391,3 +1391,17 @@ test('a perf block that removes its own target still runs all following perf exp
     expect(failures[1]).toContain('read that view, which was partial (600 walked), so sites are left out');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('layoutBox refuses null or infinite boxes via readBox while keeping finite and layoutOnly rects', async () => {
+  const { layoutBox } = await import('./agent-inspect.mjs');
+  const finite = { id: 1, x: 10, y: 20, w: 30, h: 40 };
+  const layout = { nodes: [finite, { id: 2, x: null, y: 0, w: 10, h: 10 }, { id: 3, x: Infinity, y: 0, w: 10, h: 10 }, { id: 4, x: NaN, y: 0, w: 10, h: 10 }] };
+  expect(await layoutBox({ host: 'web' }, 1, layout)).toBe(finite);
+  await expect(layoutBox({ host: 'web' }, 2, layout)).rejects.toThrow(`#2: ${NO_FINITE_RECT}`);
+  await expect(layoutBox({ host: 'web' }, 3, layout)).rejects.toThrow(`#3: ${NO_FINITE_RECT}`);
+  // Synthetic NaN stays available for `dragTap`'s `expected finite dx, dy` refusal check.
+  expect((await layoutBox({ host: 'web' }, 4, layout)).x).toBeNaN();
+  const ios = { host: 'ios', layout: async (id) => ({ node: { native: { layoutOnly: true }, space: { viewport: id === 5 ? { x: 1, y: 2, w: 3, h: 4 } : { x: null, y: 2, w: 3, h: 4 } } } }) };
+  expect(await layoutBox(ios, 5, layout)).toEqual({ x: 1, y: 2, w: 3, h: 4 });
+  await expect(layoutBox(ios, 6, layout)).rejects.toThrow(`#6: ${NO_FINITE_RECT}`);
+});

@@ -16,6 +16,7 @@ impl<D: DataSource> Presenter<D> {
     /// A carrier's memory-pressure notification releases idle painter targets.
     pub fn memory_warning(&mut self) {
         self.brush.trim(self.host.runner().page().hidden);
+        self.images.trim_app_files(true);
     }
 
     /// A desktop window's activation preserves the focused allocation for
@@ -26,7 +27,9 @@ impl<D: DataSource> Presenter<D> {
         }
         if !active {
             self.dirty |= self.host.cancel_presses();
-            self.brush.trim(self.host.runner().page().hidden);
+            let hidden = self.host.runner().page().hidden;
+            self.brush.trim(hidden);
+            self.images.trim_app_files(hidden);
             self.window_focus = self
                 .focus
                 .and_then(|id| self.host.kernel().node(id).map(|n| n.key));

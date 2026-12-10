@@ -23,79 +23,8 @@ use exact_ink::counters::{self, Counter};
 use exact_kernel::id::{IdMap, IdSet};
 use exact_kernel::{NodeKey, PositionType};
 
-/// Node changes awaiting row invalidation, and the last unpainted commit's time.
-#[derive(Default)]
-pub struct Dirty {
-    hard: Vec<NodeKey>,
-    destroyed: bool,
-    moved: Vec<NodeKey>,
-    /// Nodes a commit bound to another item (LLP 1078).
-    renewed: Vec<NodeKey>,
-    /// When the latest commit landed, ms (where a numeric roll starts).
-    committed: Option<f64>,
-    /// A list a transition moves (a `d`, a `filter`, a clip) presented a
-    /// new value: a retained region's picture of it is stale.
-    moving: bool,
-}
-
-impl Dirty {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn restore_commit(&mut self, at: Option<f64>) {
-        self.committed = self.committed.into_iter().chain(at).reduce(f64::max);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pending_nodes(&self) -> usize {
-        self.hard.len() + self.moved.len() + self.renewed.len()
-    }
-
-    /// Take node changes while keeping the commit time for the next paint's numeric roll.
-    pub(crate) fn take_changes(&mut self) -> Self {
-        let changes = std::mem::take(self);
-        self.committed = changes.committed;
-        changes
-    }
-
-    /// The changed nodes when the damage is known and none has lost its ancestry.
-    pub(crate) fn known_nodes(&self) -> Option<impl Iterator<Item = NodeKey> + '_> {
-        let nodes = self.hard.iter().chain(&self.moved).chain(&self.renewed);
-        (!self.destroyed && nodes.clone().next().is_some()).then(|| nodes.copied())
-    }
-
-    /// A commit's nodes, and when it landed (ms).
-    pub fn commit(&mut self, r: &exact_kernel::CommitReceipt, at: f64) {
-        self.committed = Some(at);
-        self.hard.extend(&r.touched);
-        self.hard.extend(&r.created);
-        self.hard.extend(&r.destroyed);
-        self.destroyed |= !r.destroyed.is_empty();
-        self.renewed.extend(&r.renewed);
-    }
-
-    /// A layout's moved frames; paragraphs whose exclusions changed, boxes
-    /// the kernel restyled in place, and nodes it published anew beside a
-    /// frame that stayed, as changed.
-    pub fn layout(&mut self, r: &exact_kernel::LayoutReceipt) {
-        let moved: IdSet<NodeKey> = r.changed.iter().copied().collect();
-        self.moved.extend(&r.changed);
-        self.hard.extend(&r.flow_changed);
-        self.hard.extend(&r.restyled);
-        self.hard
-            .extend(r.updated.iter().filter(|key| !moved.contains(*key)));
-    }
-
-    /// A node whose presentation changed.
-    pub fn node(&mut self, key: NodeKey) {
-        self.hard.push(key);
-    }
-
-    /// A node whose list value a transition moves presented a new one
-    /// (LLP 1003.003 D7): its row, and a retained region's picture, redraw.
-    pub fn moving(&mut self, key: NodeKey) {
-        self.hard.push(key);
-        self.moving = true;
-    }
-}
+mod dirty;
+pub use dirty::Dirty;
 
 struct RowFrame {
     node: NodeKey,
@@ -294,6 +223,11 @@ impl Rows {
         self.pins
             .iter()
             .filter_map(|(&id, pin)| (pin.strong_count() > 0).then_some(id))
+    }
+
+    /// Whether a row is currently being recorded.
+    pub(super) fn recording(&self) -> bool {
+        self.recording.is_some()
     }
 
     /// Whether the last walk kept rows.
@@ -498,6 +432,44 @@ impl Painter {
                             open.push(child);
                         }
                     }
+                }
+            }
+        }
+        if !dirty.inherited.is_empty() {
+            let inherited: IdSet<NodeKey> = dirty.inherited.into_iter().collect();
+            let mut ancestor_dirty: IdMap<NodeKey, bool> = IdMap::default();
+            let mut chain = Vec::new();
+            for (&row_key, row) in &mut self.rows.kept {
+                if row.stale {
+                    continue;
+                }
+                let mut at = kernel
+                    .node_by_key(row_key)
+                    .and_then(|n| n.parent)
+                    .and_then(|p| kernel.node(p))
+                    .map(|p| p.key);
+                let hit = loop {
+                    let Some(k) = at else {
+                        break false;
+                    };
+                    if let Some(&cached) = ancestor_dirty.get(&k) {
+                        break cached;
+                    }
+                    if inherited.contains(&k) {
+                        break true;
+                    }
+                    chain.push(k);
+                    at = kernel
+                        .node_by_key(k)
+                        .and_then(|n| n.parent)
+                        .and_then(|p| kernel.node(p))
+                        .map(|p| p.key);
+                };
+                for k in chain.drain(..) {
+                    ancestor_dirty.insert(k, hit);
+                }
+                if hit {
+                    row.stale = true;
                 }
             }
         }
@@ -1000,14 +972,24 @@ impl Painter {
         if self.rows.recording.is_none() {
             return;
         }
-        let (x, y, w, h) = super::text_shadow::line_bounds(text);
-        let lines = (x + at.0, y + at.1, w, h);
-        if intersect(lines, content) == lines {
+        let (lx, ly, lw, lh) = super::text_shadow::line_bounds(text);
+        let lines = (lx + at.0, ly + at.1, lw, lh);
+        let (area, margin) = match text.paint_bounds(self.scale) {
+            Some((ix, iy, iw, ih)) => {
+                let area = if iw > 0.0 && ih > 0.0 {
+                    union(Some(lines), (ix + at.0, iy + at.1, iw, ih))
+                } else {
+                    lines
+                };
+                (area, 0.0)
+            }
+            None => (lines, MARGIN),
+        };
+        if intersect(area, content) == area {
             return;
         }
-        let (x, y, w, h) = bbox(ts, lines);
-        // Give the lines the same room for glyph overhang as the layout box.
-        self.row_reach((x - MARGIN, y - MARGIN, w + 2. * MARGIN, h + 2. * MARGIN));
+        let (x, y, w, h) = bbox(ts, area);
+        self.row_reach((x - margin, y - margin, w + 2. * margin, h + 2. * margin));
     }
 
     /// Whether a kept row draws what it would record now; `pictures`: its

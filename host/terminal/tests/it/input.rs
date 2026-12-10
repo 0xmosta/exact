@@ -672,7 +672,7 @@ fn a_driven_key_is_the_chord_it_names() {
     assert!(ok, "{err}");
     assert!(
         out.contains(
-            "heard [C ArrowUp;C Enter;CS Enter;C x;A b;S Tab;M s; Space;S N;SM O;AS b;CS x; /;]"
+            "heard [C ArrowUp;C Enter;CS Enter;C x;A b;S Tab;M s; Space;S N;SM o;AS b;CS x; /;]"
         ),
         "{out}"
     );

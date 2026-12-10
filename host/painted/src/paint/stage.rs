@@ -961,7 +961,7 @@ impl Painter {
                     pointer_hit: true,
                     visible: true,
                     masked: false,
-                    has_hit_slop: false,
+                    hit_slop: None,
                     is_svg: false,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),

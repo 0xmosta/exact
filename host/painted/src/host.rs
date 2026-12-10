@@ -862,9 +862,7 @@ impl<D: DataSource> Host<D> {
     /// time, and every node with press feedback now.
     pub(crate) fn take_row_dirty(&mut self) -> crate::paint::rows::Dirty {
         let mut dirty = std::mem::take(&mut self.row_dirty);
-        for key in self.presses.keys() {
-            dirty.node(*key);
-        }
+        self.add_press_dirty(&mut dirty);
         dirty
     }
 

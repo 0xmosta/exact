@@ -1488,8 +1488,7 @@ export async function lookPicture(s, path, target, view = {}) {
 /** A presented box, including a layout-only node read from its logical layout. */
 export async function layoutBox(s, id, layout) {
   const box = layout.nodes.find(n => n.id === id);
-  if (box) return box;
-  if (!['ios', 'host-ios'].includes(s.host)) return undefined;
-  const node = (await s.layout(id)).node;
-  return node?.native?.layoutOnly === true ? node.space?.viewport : undefined;
+  const raw = box ?? (['ios', 'host-ios'].includes(s.host) ? await s.layout(id).then(({ node }) => (node?.native?.layoutOnly === true ? node.space?.viewport : undefined)) : undefined);
+  if (!raw) return undefined;
+  return readBox(raw) ?? (boxCoords(raw)?.some(v => typeof v === 'number' && Number.isNaN(v)) ? raw : readBox(raw, id));
 }

@@ -348,7 +348,7 @@ pub fn resolve(path: &str) -> Option<PathBuf> {
 }
 
 /// Snapshot of a regular `app:/` file's identity and modification metadata for
-/// invalidating decoded image caches on overwrite or removal (#2960).
+/// invalidating decoded image caches on overwrite or removal (#2960, #1315).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AppFileStamp {
     #[cfg(unix)]
@@ -360,6 +360,10 @@ pub(crate) struct AppFileStamp {
     mtime_sec: i64,
     #[cfg(unix)]
     mtime_nsec: i64,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
     #[cfg(not(unix))]
     modified: Option<std::time::SystemTime>,
 }
@@ -372,6 +376,8 @@ impl AppFileStamp {
         size: u64,
         mtime_sec: i64,
         mtime_nsec: i64,
+        ctime_sec: i64,
+        ctime_nsec: i64,
     ) -> Self {
         Self {
             dev,
@@ -379,6 +385,8 @@ impl AppFileStamp {
             size,
             mtime_sec,
             mtime_nsec,
+            ctime_sec,
+            ctime_nsec,
         }
     }
 }

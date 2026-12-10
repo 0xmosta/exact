@@ -344,6 +344,9 @@ impl Backend {
             let Some(source) = state.sources.get(&id).and_then(Weak::upgrade) else {
                 state.sources.remove(&id);
                 state.remove_name(generation, name, id);
+                if is_app_file {
+                    stale_id = Some(id);
+                }
                 return None;
             };
             if source.app_stamp != app_stamp {
@@ -452,6 +455,15 @@ impl Backend {
         drop(deferred_drops);
         if let Some(id) = stale_id {
             self.session.forget_source(id, generation);
+            if is_app_file {
+                super::published::forget_if_stale(
+                    &self.published,
+                    &self.session,
+                    generation,
+                    name,
+                    app_stamp,
+                );
+            }
         }
         // Header work is outside the decode gate; announce it after insertion.
         if queued {
@@ -482,6 +494,80 @@ impl Backend {
         if let Some(id) = removed_id {
             self.session.forget_source(id, generation);
         }
+        if name.starts_with("app:/") {
+            // `publish_image` offers pixels for the newly written file and then notifies
+            // `picture_changed` -> `forget_source`; keep a publication whose stamp still
+            // matches the file on disk, and drop stale or vanished ones immediately.
+            super::published::forget_if_stale(
+                &self.published,
+                &self.session,
+                generation,
+                name,
+                crate::picker::stamp(name),
+            );
+        }
+    }
+
+    /// Evict cold `app:/` sources and published captures whose files changed or
+    /// vanished, and drop untaken publications when `drop_unheld` is set at a host rest.
+    pub(crate) fn trim_app_files(&self, generation: u64, drop_unheld: bool) {
+        let mut stale_ids = Vec::new();
+        let mut candidates = Vec::new();
+        let mut deferred_drops = Vec::new();
+        {
+            let mut state = self.state.lock().unwrap();
+            let app_entries: Vec<_> = state
+                .by_name
+                .get(&generation)
+                .into_iter()
+                .flat_map(|names| {
+                    names
+                        .iter()
+                        .filter(|(name, _)| name.starts_with("app:/"))
+                        .map(|(name, &id)| (name.clone(), id))
+                })
+                .collect();
+            for (name, id) in app_entries {
+                if let Some(source) = state.sources.get(&id).and_then(Weak::upgrade) {
+                    candidates.push((name, id, source.app_stamp));
+                    deferred_drops.push(source);
+                } else {
+                    state.sources.remove(&id);
+                    state.remove_name(generation, &name, id);
+                    stale_ids.push(id);
+                }
+            }
+        }
+        drop(deferred_drops);
+        let changed: Vec<_> = candidates
+            .into_iter()
+            .filter(|(name, _, stamp)| crate::picker::stamp(name) != *stamp)
+            .collect();
+        if !changed.is_empty() {
+            let mut evicted = Vec::new();
+            let mut state = self.state.lock().unwrap();
+            for (name, id, _) in changed {
+                let current = state
+                    .by_name
+                    .get(&generation)
+                    .and_then(|names| names.get(&name))
+                    .copied();
+                if current == Some(id) {
+                    if let Some(source) = state.sources.remove(&id).and_then(|w| w.upgrade()) {
+                        source.evicted.store(true, Ordering::Release);
+                        evicted.push(source);
+                    }
+                    state.remove_name(generation, &name, id);
+                    stale_ids.push(id);
+                }
+            }
+            drop(state);
+            drop(evicted);
+        }
+        for id in stale_ids {
+            self.session.forget_source(id, generation);
+        }
+        super::published::prune(&self.published, &self.session, generation, drop_unheld);
     }
 
     fn pending_owners(&self) -> Vec<Arc<SourceOwner>> {
@@ -593,7 +679,9 @@ impl Backend {
         let area = |p: exact_raster::PixelSize| u64::from(p.width) * u64::from(p.height);
         let published = source
             .as_ref()
-            .and_then(|s| super::published::current(&self.published, s.generation, &s.name))
+            .and_then(|s| {
+                super::published::current(&self.published, &self.session, s.generation, &s.name)
+            })
             .filter(|p| canvas || area(p.key.pixels) <= area(demand.key.pixels) * 5 / 2);
         drop(source);
         let mut requests = self.requests.lock().unwrap();
@@ -783,7 +871,7 @@ impl Backend {
     /// The cached pixels a package published for `name`, while its file is
     /// the one written ([`super::published::current`]).
     pub(super) fn published(&self, generation: u64, name: &str) -> Option<exact_raster::Demand> {
-        super::published::current(&self.published, generation, name)
+        super::published::current(&self.published, &self.session, generation, name)
     }
     pub(super) fn keep_failed_source(
         &self,

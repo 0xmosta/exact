@@ -401,12 +401,30 @@ fn fragment_point(b: &PaintedBox, x: f32, y: f32) -> Option<(f32, f32)> {
     Some((x - tx, y - ty))
 }
 
+/// Resolve `node`'s painted hit slop once at paint time, `None` when zero.
+pub(super) fn node_hit_slop(kernel: &Kernel, node: &NodeRef<'_>) -> Option<Box<[f32; 4]>> {
+    if !node.style.may_have_hit_slop() {
+        return None;
+    }
+    let slop = node.style.hit_slop(&kernel.env_of(node.id));
+    (slop[0] + slop[1] + slop[2] + slop[3] > 0.0).then(|| Box::new(slop))
+}
+
 /// Whether a point outside a painted box is in its hit slop
 /// (`StyleProps::hit_slop`, Charlie, 2026-11-10): the box's own rectangle
 /// grown in its own space, under the clips it was painted with. A box placed
 /// by a perspective takes none.
 pub(crate) fn slop_hits(kernel: &Kernel, b: &PaintedBox, x: f32, y: f32) -> bool {
     slopped(kernel, b).is_some_and(|b| b.contains(x, y))
+}
+
+/// Whether a point is in `b`'s acknowledged-frame painted hit slop without
+/// reading the live kernel.
+pub(crate) fn painted_slop_hits(b: &PaintedBox, x: f32, y: f32) -> bool {
+    let Some(&slop) = b.hit_slop.as_deref() else {
+        return false;
+    };
+    slopped_by(b, slop).is_some_and(|b| b.contains(x, y))
 }
 
 /// Where `b`'s hit slop takes hits, before its clips; none without slop.
@@ -440,7 +458,11 @@ fn slopped(kernel: &Kernel, b: &PaintedBox) -> Option<PaintedBox> {
     if !node.style.may_have_hit_slop() {
         return None;
     }
-    let [t, r, bottom, l] = node.style.hit_slop(&kernel.env_of(node.id));
+    let slop = node.style.hit_slop(&kernel.env_of(node.id));
+    slopped_by(b, slop)
+}
+
+fn slopped_by(b: &PaintedBox, [t, r, bottom, l]: [f32; 4]) -> Option<PaintedBox> {
     if t + r + bottom + l <= 0.0 {
         return None;
     }

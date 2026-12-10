@@ -597,7 +597,7 @@ impl<D: DataSource> Host<D> {
             if down {
                 self.presses
                     .insert(key, Feedback::landed(Phase::Down(None)));
-                self.row_dirty.node(key);
+                self.mark_press_dirty(key);
                 self.invalidate_svg_hit();
             } else {
                 self.cancel_press(key);
@@ -706,14 +706,33 @@ impl<D: DataSource> Host<D> {
         } else {
             self.presses.insert(key, feedback);
         }
-        self.row_dirty.node(key);
+        self.mark_press_dirty(key);
         self.invalidate_svg_hit();
+    }
+
+    fn mark_press_dirty(&mut self, key: NodeKey) {
+        if press_inherits_color(self.runner.kernel(), key) {
+            self.row_dirty.inherited(key);
+        } else {
+            self.row_dirty.node(key);
+        }
+    }
+
+    pub(crate) fn add_press_dirty(&self, dirty: &mut crate::paint::rows::Dirty) {
+        let kernel = self.runner.kernel();
+        for &key in self.presses.keys() {
+            if press_inherits_color(kernel, key) {
+                dirty.inherited(key);
+            } else {
+                dirty.node(key);
+            }
+        }
     }
 
     /// End `key`'s press at once (item 5).
     pub(crate) fn cancel_press(&mut self, key: NodeKey) {
         if self.presses.remove(&key).is_some() {
-            self.row_dirty.node(key);
+            self.mark_press_dirty(key);
             self.invalidate_svg_hit();
         }
     }
@@ -726,6 +745,7 @@ impl<D: DataSource> Host<D> {
         let held = (self.looks_shown.held)
             .filter(|h| h.state == HoldState::Active)
             .map(|h| h.key);
+        let kernel = self.runner.kernel();
         let mut changed = false;
         self.presses.retain(|key, p| {
             let keep = Some(*key) == held;
@@ -735,7 +755,11 @@ impl<D: DataSource> Host<D> {
                 }
                 *p = Feedback::landed(Phase::Down(None));
             }
-            self.row_dirty.node(*key);
+            if press_inherits_color(kernel, *key) {
+                self.row_dirty.inherited(*key);
+            } else {
+                self.row_dirty.node(*key);
+            }
             changed = true;
             keep
         });
@@ -751,8 +775,13 @@ impl<D: DataSource> Host<D> {
         if !self.presses.is_empty() {
             self.invalidate_svg_hit();
         }
+        let kernel = self.runner.kernel();
         self.presses.retain(|key, p| {
-            self.row_dirty.node(*key);
+            if press_inherits_color(kernel, *key) {
+                self.row_dirty.inherited(*key);
+            } else {
+                self.row_dirty.node(*key);
+            }
             if matches!(p.phase, Phase::Down(_)) {
                 *p = Feedback::landed(Phase::Down(None));
                 true
@@ -878,7 +907,11 @@ impl<D: DataSource> Host<D> {
                     _ => true,
                 };
             if !keep {
-                self.row_dirty.node(key);
+                if press_inherits_color(kernel, key) {
+                    self.row_dirty.inherited(key);
+                } else {
+                    self.row_dirty.node(key);
+                }
                 paint = true;
             }
             keep
@@ -888,6 +921,12 @@ impl<D: DataSource> Host<D> {
         }
         paint
     }
+}
+
+fn press_inherits_color(kernel: &Kernel, key: NodeKey) -> bool {
+    kernel
+        .node_by_key(key)
+        .is_some_and(|n| n.style.mask.has(exact_kernel::StyleId::PressColor))
 }
 
 fn press_enabled(kernel: &Kernel, key: NodeKey) -> bool {

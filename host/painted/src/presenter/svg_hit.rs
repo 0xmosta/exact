@@ -159,8 +159,9 @@ impl<D: DataSource> Presenter<D> {
         window_drag: bool,
     ) -> Option<Hit> {
         let kernel = self.host.kernel();
-        let check_alerts = mode != PaintHit::PublishedAll && self.alert_inert();
-        let check_flights = self.host.has_flights();
+        let cover = mode == PaintHit::ScrollbarCover;
+        let check_alerts = !cover && mode != PaintHit::PublishedAll && self.alert_inert();
+        let check_flights = !cover && self.host.has_flights();
         let has_inline_text = !self.brush.inline_text.is_empty();
         let mut hit_at_s = None;
         for b in boxes.iter().rev() {
@@ -169,8 +170,9 @@ impl<D: DataSource> Presenter<D> {
             {
                 continue;
             }
+            let live_node = !cover || self.display.allows(kernel, b.id);
             let sampled;
-            let b = if b.has_played_hit() {
+            let b = if live_node && b.has_played_hit() {
                 let at_s = *hit_at_s.get_or_insert_with(|| self.svg_hit_time_s());
                 let Some(resolved) = b.resolve_played_hit(|id| self.host.hit_presented(id, at_s))
                 else {
@@ -182,12 +184,17 @@ impl<D: DataSource> Presenter<D> {
                 b
             };
             let own = (b.contains(x, y)
-                && crate::paint::hits(kernel, b, x, y)
-                && (mode != PaintHit::ScrollbarCover || b.for_hit().inside_rounded_border(x, y)))
-                || ((b.has_hit_slop || mode == PaintHit::Current)
-                    && crate::paint::slop_hits(kernel, b, x, y));
+                && (!live_node || crate::paint::hits(kernel, b, x, y))
+                && (!cover || b.for_hit().inside_rounded_border(x, y)))
+                || if cover {
+                    crate::paint::painted_slop_hits(b, x, y)
+                } else {
+                    (b.hit_slop.is_some() || mode == PaintHit::Current)
+                        && crate::paint::slop_hits(kernel, b, x, y)
+                };
             let mut retained_live = None;
-            let inline_outer = !own
+            let inline_outer = live_node
+                && !own
                 && has_inline_text
                 && !b.projected()
                 && b.text_origin.is_some()
@@ -199,16 +206,23 @@ impl<D: DataSource> Presenter<D> {
                     let slop_read = inline.slop_read(kernel, live, retained);
                     inline.slop_may_hit_for(kernel, b, x, y, slop_read)
                 });
-            let svg_overflow = b.is_svg
+            let svg_overflow = live_node
+                && b.is_svg
                 && !own
                 && !inline_outer
                 && b.within_clips(x, y)
                 && kernel.node(b.id).is_some_and(|n| svg_overflows(&n));
             // Both walk to the root, so they run only for boxes under the point.
             if (!own && !inline_outer && !svg_overflow)
-                || self.host.route_visibility(b.id).1
-                || !self.display.allows(kernel, b.id)
+                || (!cover
+                    && (self.host.route_visibility(b.id).1 || !self.display.allows(kernel, b.id)))
             {
+                continue;
+            }
+            if cover && !live_node {
+                if own && b.pointer_hit {
+                    return Some((b.id, None));
+                }
                 continue;
             }
             let (retained, live) = retained_live.unwrap_or_else(|| {

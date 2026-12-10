@@ -442,7 +442,7 @@ impl<D: DataSource> Host<D> {
                     } else if let Some(entry) = self.presented.get_mut(&view) {
                         entry.visibility = None;
                     }
-                    self.row_dirty.node(key);
+                    self.row_dirty.inherited(key);
                     self.flow_damage.repaint();
                     self.visibility_generation = self.visibility_generation.wrapping_add(1);
                     presented_changed = true;

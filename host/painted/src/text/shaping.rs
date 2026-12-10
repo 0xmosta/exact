@@ -10,8 +10,7 @@ use super::clone_edges::{run_edges, Edges, HardCloneSpan};
 use super::lines::{self, LayoutGlyph, LayoutLine, Lines, Room};
 use super::*;
 use parley::{
-    Alignment, AlignmentOptions, BaseDirection, IndentOptions, LineBreakContext, RangedBuilder,
-    StyleProperty,
+    Alignment, AlignmentOptions, BaseDirection, IndentOptions, RangedBuilder, StyleProperty,
 };
 use std::ops::Range;
 use std::sync::Mutex;
@@ -59,14 +58,6 @@ pub(super) struct RawFontMetrics {
     pub(super) strikeout_offset: f32,
     pub(super) stroke_size: f32,
 }
-
-/// Chrome's line-break choices for ordinary paragraphs (LLP 1085.000 G6):
-/// the table and rules the text-flow walker uses, so the two paths break
-/// alike (`exact_textflow::chrome_break`).
-fn chrome(cx: LineBreakContext) -> Option<bool> {
-    exact_textflow::chrome_break(cx.before_before, cx.before, cx.after)
-}
-static CHROME: &parley::LineBreakOverrideFn = &(chrome as fn(LineBreakContext) -> Option<bool>);
 
 /// One run's style over `range` of the text being built.
 /// Callers must not set non-empty `FontVariations` or `FontFeatures` via
@@ -478,8 +469,12 @@ impl ShapedSource {
             } else {
                 BaseDirection::Ltr
             });
-            builder.set_line_break_override(Some(CHROME));
+            let preserves = spec.white_space.model().preserves();
+            builder.set_line_break_override(Some(hard_lines::chrome_break_override(preserves)));
             let mut layout = builder.build(&text);
+            if preserves {
+                layout.zero_preserved_controls();
+            }
             let Edges {
                 rooms,
                 box_leads,
@@ -880,9 +875,7 @@ impl ShapedSource {
             let ends = breaks.iter().map(|&at| opportunities[at]);
             Some(ends.chain(opportunities.last().copied()).collect())
         };
-        // The lines to balance end at the hard line's first U+2028.
-        let before = hard.text.split('\u{2028}').next().unwrap_or("");
-        let tab = before.contains('\t');
+        let tab = hard.text.contains('\t');
         let cloned = !hard.clone_spans.is_empty();
         let balanced = if overflows || !(2..=exact_textflow::BALANCE_MAX_LINES).contains(&count) {
             None

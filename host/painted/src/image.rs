@@ -891,6 +891,11 @@ impl Images {
         self.sync_loaded();
     }
 
+    /// Release stale `app:/` decodes and published captures at a host rest.
+    pub(crate) fn trim_app_files(&mut self, drop_unheld: bool) {
+        self.backend.trim_app_files(self.generation, drop_unheld);
+    }
+
     fn remove(&mut self, id: ViewId) {
         self.let_go_part(id);
         if let Some(view) = self.views.remove(&id) {

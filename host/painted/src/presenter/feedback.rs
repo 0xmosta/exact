@@ -199,7 +199,16 @@ impl<D: DataSource> Presenter<D> {
             self.host.look_motion(id);
             if let Some(node) = self.host.kernel().node(id) {
                 let key = node.key;
-                self.host.row_dirty.node(key);
+                let inherits = node.looks().iter().any(|(_, l)| {
+                    l.mask
+                        .union(l.written)
+                        .intersects(exact_kernel::StyleMask::INHERITED)
+                });
+                if inherits {
+                    self.host.row_dirty.inherited(key);
+                } else {
+                    self.host.row_dirty.node(key);
+                }
                 self.dirty = true;
             }
         }
