@@ -235,7 +235,8 @@ impl<D: DataSource> Presenter<D> {
         if !modal {
             return (PopoverKind::of(&n).is_some()
                 && (!self.neutral_alerts()
-                    || n.props.str(PropId::AccessibilityRole) != Some("menu")))
+                    || n.props.str(PropId::AccessibilityRole) != Some("menu")
+                    || self.anchor_popover(id)))
             .then_some(Kind::Popover);
         }
         if n.props.str(PropId::SemanticTag) != Some("dialog")

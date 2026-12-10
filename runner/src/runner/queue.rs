@@ -837,6 +837,18 @@ impl<D: DataSource> Runner<D> {
         // A request the app aborted before it was handed out is never sent:
         // the next pump answers it aborted.
         requests.retain(|r| !self.module_aborts.contains(&r.ticket));
+        // A stream whose ticket was already let go before handoff has no live
+        // owner left (checked across `pending`, background, tool, module work,
+        // and mapper turns); drop it so the host never opens an unused socket.
+        requests.retain(|r| {
+            if !r.request.stream || self.owns_ticket(r.ticket) {
+                return true;
+            }
+            if r.request.upload_progress {
+                self.uploads.unmark(r.ticket);
+            }
+            false
+        });
         // Only a live mutation's own native call may carry `mutation_ticket` (`append_request`).
         self.clear_unowned_mutation_tickets(&mut requests);
         let mut requests = self.hold_data_timers(requests);

@@ -537,6 +537,15 @@ impl<D: DataSource> Presenter<D> {
             .flatten()
     }
 
+    /// Whether `id` is a popover placed by a literal block `anchor()` inset
+    /// (with no `position-area`), which opens through `alert_present` even when
+    /// its children are menu-shaped button rows (LLP 1021 D2, #3150).
+    pub(in crate::presenter) fn anchor_popover(&self, id: ViewId) -> bool {
+        let k = self.host.kernel();
+        k.node(id)
+            .is_some_and(|n| exact_kernel::position_try::anchor::card_form(n.style, &k.env_of(id)))
+    }
+
     /// Whether authored insets place an in-page popover at its CSS `viewport_origin`.
     pub(in crate::presenter) fn popover_authored_inset(
         &self,

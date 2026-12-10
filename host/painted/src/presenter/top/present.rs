@@ -85,11 +85,13 @@ impl<D: DataSource> Presenter<D> {
         }
         let painted = self.painted_surface(pop.map(|(id, ..)| id), modal);
         let plain_dialog = modal && self.plain_dialog(pop.map(|(id, ..)| id));
+        let anchored = popover && pop.is_some_and(|(id, ..)| self.anchor_popover(id));
         // A status item's menu is only ever its own window.
         if plan.is_none()
             && mode != SurfaceOpen::Status
             && (self.top.overlay.enabled
-                || ((painted || plain_dialog || in_hint || manual) && self.has_windows()))
+                || ((painted || plain_dialog || in_hint || manual || anchored)
+                    && self.has_windows()))
         {
             return self.present_overlay(
                 target,

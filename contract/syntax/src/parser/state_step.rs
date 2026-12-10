@@ -2,6 +2,73 @@
 use super::*;
 
 impl Parser {
+    /// A `state` reply record's path (`state.badge`, `state.extensions.in`,
+    /// `state.failed["fetch(\"a.b\")"]`): a record name, then `.field` (any
+    /// identifier, reserved words included), `.index`, or `["key"]` segments.
+    pub(super) fn state_record_path(&mut self) -> R<String> {
+        let mut out = match self.peek_kind().clone() {
+            TokenKind::Ident(w) => {
+                self.next();
+                w
+            }
+            other => {
+                return self.err(
+                    "syntax-expected-name",
+                    format!("expected a name, found {}", describe(&other)),
+                );
+            }
+        };
+        loop {
+            if self.eat_punct(".") {
+                out.push('.');
+                match self.peek_kind().clone() {
+                    TokenKind::Number(n)
+                        if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n) =>
+                    {
+                        self.next();
+                        out.push_str(&format!("{}", n as u64));
+                    }
+                    TokenKind::Ident(w) => {
+                        self.next();
+                        out.push_str(&w);
+                    }
+                    other => {
+                        return self.err(
+                            "syntax-expected-name",
+                            format!(
+                                "expected a field or a list index after `.`, found {}",
+                                describe(&other)
+                            ),
+                        );
+                    }
+                }
+            } else if self.eat_punct("[") {
+                let key = match self.peek_kind().clone() {
+                    TokenKind::Str(s) => {
+                        self.next();
+                        s
+                    }
+                    other => {
+                        return self.err(
+                            "syntax-expected-name",
+                            format!(
+                                "expected a quoted key inside `[...]`, found {}",
+                                describe(&other)
+                            ),
+                        );
+                    }
+                };
+                self.expect_punct("]")?;
+                out.push('[');
+                out.push_str(&steps::json_string(&key));
+                out.push(']');
+            } else {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     /// A state's name, then fields and list indexes at any depth, joined by
     /// `.` (`gateway.state`, `rows.0`: feed F10, drums R7).
     pub(super) fn state_path(&mut self) -> R<String> {
@@ -95,7 +162,11 @@ impl Parser {
 
     pub(super) fn expect_state(&mut self, span: Span) -> R<Step> {
         let dotted = self.eat_punct(".");
-        let path = self.state_path()?;
+        let path = if dotted {
+            self.state_record_path()?
+        } else {
+            self.state_path()?
+        };
         let name = if dotted { format!(".{path}") } else { path };
         let (comparison, value) = self.state_comparison("expect state", span)?;
         if let (true, StateOperand::State(other)) = (dotted, &value) {

@@ -37,6 +37,18 @@ struct Table {
     unanchored: Vec<Unanchored>,
 }
 
+struct BlankSurface;
+impl top::SurfacePainter for BlankSurface {
+    fn record(
+        &mut self,
+        _size: (f32, f32),
+        _scale: f32,
+        _paint: &mut dyn FnMut(&mut dyn crate::paint::Backend),
+    ) -> Vec<u32> {
+        Vec::new()
+    }
+}
+
 fn boot(source: &str, size: (f32, f32), overlays: bool) -> Presenter<()> {
     let (mut p, error) = Presenter::boot_with_fixture_fonts(
         &crate::test_plan(source),
@@ -252,9 +264,9 @@ component App
     assert!(close(rem_got, [14., 280., 372., 33.6], 0.05), "{rem_got:?}");
 }
 
-/// Outside the form a card opens as before: at a pointer point, as a menu,
-/// and on a presenter that serves no overlays (Android's); an inline-run
-/// source is in the form and anchors to its fragment bounds.
+/// Outside the form a card opens as before: at a pointer point, as a menu when
+/// `position-area` governs it, and on a presenter with neither overlays nor
+/// windows; an inline-run source is in the form and anchors to its fragment bounds.
 #[test]
 fn outside_the_form_a_card_opens_as_before() {
     let source = format!(
@@ -273,7 +285,7 @@ component App
         text "Slowing" id="s-inline" testId="s-inline"
       column id="card" testId="card" popover="manual" padding=0 border-width=0 left=14 right=14 width=372 top="anchor(bottom)" height=80 position-try-fallbacks="flip-block"
         text "Card"
-      column id="menu" testId="menu" popover="auto" left=14 top="anchor(bottom)"
+      column id="menu" testId="menu" popover="auto" position-area="bottom span-right"
         button "Copy" press=closeMenu
 "#
     );
@@ -1119,17 +1131,6 @@ component App
     // Part B: Android-shaped windowed shell (`serve_windows()`, no `serve_overlays()`)
     // driven through the tapped word's press action (`showPopover` -> `present` ->
     // `present_overlay` -> `alert_present`, LLP 1035.001 D11).
-    struct BlankSurface;
-    impl top::SurfacePainter for BlankSurface {
-        fn record(
-            &mut self,
-            _size: (f32, f32),
-            _scale: f32,
-            _paint: &mut dyn FnMut(&mut dyn crate::paint::Backend),
-        ) -> Vec<u32> {
-            Vec::new()
-        }
-    }
     let windowed_source = r##"
 component App
   state picked = ""

@@ -399,4 +399,24 @@ test('clock until state.<record> reads top-level reply records without shadowing
   await expect(attachedClock(att, 'until state.onlySlot == 42 within 100')).rejects.toThrow(
     'clock until state.onlySlot: no record named "onlySlot" in the state reply',
   );
+  // Bracketed non-identifier keys (including spaces, dots, quotes, and `==`) and reserved segments work in `until state.<record>`.
+  const rich = () => ({
+    carrier: { host: 'linux' }, now: 5,
+    async op(req) {
+      if (req.op === 'clock') return { clock: 5 };
+      return {
+        clock: 5,
+        failed: { 'fetch("a == b")': 'offline' },
+        extensions: { 'item-2': { bound: true } },
+        meta: { in: 7 },
+        slots: {}, derives: {}, resources: {},
+      };
+    },
+  });
+  expect(await untilClock(rich(), 'until state.failed["fetch(\\"a == b\\")"] == "offline" within 100')).toMatchObject({ until: 'met', value: 'offline' });
+  expect(await untilClock(rich(), 'until state.extensions["item-2"].bound == true within 100')).toMatchObject({ until: 'met', value: true });
+  expect(await untilClock(rich(), 'until state.meta.in == 7 within 100')).toMatchObject({ until: 'met', value: 7 });
+  await expect(untilClock(rich(), 'until state.failed["fetch(\\"a == b\\")"] == "ok" within 60')).rejects.toThrow(
+    'state.failed["fetch(\\"a == b\\")"] was "offline"',
+  );
 });

@@ -445,7 +445,11 @@ impl Parser {
         }
         self.next();
         let dotted = self.eat_punct(".");
-        let path = self.state_path()?;
+        let path = if dotted {
+            self.state_record_path()?
+        } else {
+            self.state_path()?
+        };
         let subject = if dotted {
             format!("state.{path}")
         } else {

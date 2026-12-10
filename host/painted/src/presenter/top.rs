@@ -468,12 +468,12 @@ impl<D: DataSource> Presenter<D> {
         let pressed = |id: ViewId| runner.handlers_of(id).contains(&EventKind::Press);
         let kernel = self.host.kernel();
         let plan = shape::alert(kernel, pop, &pressed, modal).or_else(|| {
-            // An author-painted popover without a menu/listbox role opens as
-            // the author's card in the page even when its children are buttons
-            // (LLP 1035.001 D11, expo/exact#3179).
-            if mode != SurfaceOpen::Status
+            // Painted non-menu popovers (#3179) and literal `anchor()` popovers
+            // (#3150) open through `alert_present` rather than as shell menus.
+            if (mode != SurfaceOpen::Status
                 && self.painted_surface(Some(pop), false)
-                && !self.menu_role(Some(pop))
+                && !self.menu_role(Some(pop)))
+                || (mode == SurfaceOpen::Popover && self.anchor_popover(pop))
             {
                 return None;
             }

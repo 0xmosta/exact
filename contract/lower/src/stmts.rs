@@ -183,13 +183,6 @@ impl Lowerer<'_> {
                 asm.command(name, flat.len() as u16);
             }
             Stmt::Command { name, args, span } => {
-                // Said beside the rest, not in their place: a design's own
-                // refusal (an axis declared twice) comes first.
-                if name == "setMode" {
-                    if let Err(e) = crate::theme::set_mode_args(args, *span) {
-                        self.push(e);
-                    }
-                }
                 if name == "requestPictureInPicture" && args.len() > 1 {
                     self.picture_ids
                         .get_or_init(|| PictureIds::in_view(&self.root.view))
@@ -218,9 +211,17 @@ impl Lowerer<'_> {
                 }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
-                let args = expr::command_args(name, args);
-                for arg in &args {
-                    expr::compile_or_none(self, asm, *arg, scope, locals)?;
+                let cmd_args = expr::command_args(name, args);
+                let mut arg_types = Vec::with_capacity(cmd_args.len());
+                for arg in &cmd_args {
+                    arg_types.push(expr::compile_or_none(self, asm, *arg, scope, locals)?);
+                }
+                // Said beside the rest, not in their place: a design's own
+                // refusal (an axis declared twice) comes first.
+                if name == "setMode" {
+                    if let Err(e) = crate::theme::set_mode_args(args, &arg_types, *span) {
+                        self.push(e);
+                    }
                 }
                 // An absent iframe must drop, never enter the canvas's pending queue.
                 if iframe {
@@ -233,7 +234,7 @@ impl Lowerer<'_> {
                     )?;
                 }
                 let name = self.b.str(name);
-                asm.command(name, args.len() as u16 + u16::from(iframe));
+                asm.command(name, cmd_args.len() as u16 + u16::from(iframe));
             }
             Stmt::If {
                 cond,

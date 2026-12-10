@@ -2,6 +2,7 @@
 // until state` (rules/DEFERRED.md, "Agent API", 2026-10-26), over the session's own ops (scripts/agent.mjs), so one
 // implementation serves every host.
 import { MalformedOperation } from './agent-keys.mjs';
+import { formatStateField, parseStatePathPrefix } from './agent-test-state.mjs';
 
 // `clock held [<target>…] [<n>s|<n>ms]`: real time passes, the clock frozen, until each held request in flight now
 // (state.pending's `held`, or those named) has had one reply, a server's own timeout answer included, then `clock
@@ -59,19 +60,25 @@ const UNTIL = 'clock until state <path> == <literal> within <ms> or clock until 
  *  (a state's name or top-level reply record, then fields and list indexes), whether it is dotted, the literal as
  *  written and as JSON, and the bound. */
 function untilSpec(spec) {
-  // The path as an authored test writes it too: a space before a dot (`rows.0 .body`, `grid.0 .1`) is dropped.
-  const m = /^until\s+state(?:(\s*\.)|\s+)(\S+(?:\s+\.\S+)*)\s*==\s*(\S.*?)\s+within\s+(\d+)$/s.exec(spec.trim());
-  if (!m) throw new MalformedOperation(`${UNTIL}, not \`clock ${spec.trim()}\``);
-  const dotted = Boolean(m[1]), path = m[2].replace(/\s+/g, ''), literal = m[3], bound = Number(m[4]);
-  if (dotted && !/^[A-Za-z_$][\w$]*(?:\.(?:[A-Za-z_$][\w$]*|\d+))*$/.test(path)) {
-    throw new MalformedOperation(`${UNTIL}, not \`clock ${spec.trim()}\``);
-  }
+  const trimmed = spec.trim();
+  const head = /^until\s+state(?:(\s*\.)|\s+)/.exec(trimmed);
+  if (!head) throw new MalformedOperation(`${UNTIL}, not \`clock ${trimmed}\``);
+  const dotted = Boolean(head[1]);
+  const parsed = parseStatePathPrefix(trimmed.slice(head[0].length), {
+    allowDotSpaces: true,
+    strictRoot: dotted,
+    allowBrackets: dotted,
+  });
+  if (!parsed) throw new MalformedOperation(`${UNTIL}, not \`clock ${trimmed}\``);
+  const tail = /^\s*==\s*(\S.*?)\s+within\s+(\d+)$/s.exec(trimmed.slice(head[0].length + parsed.end));
+  if (!tail) throw new MalformedOperation(`${UNTIL}, not \`clock ${trimmed}\``);
+  const path = parsed.raw, literal = tail[1], bound = Number(tail[2]);
   let want;
   try { want = JSON.parse(literal); } catch { /* refused below */ }
   const scalar = (v) => v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
   if (want === undefined || !(scalar(want) || (Array.isArray(want) && want.every(scalar)))) throw new MalformedOperation(`${UNTIL}: ${literal} is not one`);
   if (bound < 1 || bound > 3_600_000) throw new MalformedOperation(`${UNTIL}: a bound is 1 ms up to an hour, not ${bound}`);
-  const [name, ...fields] = path.split('.');
+  const { root: name, fields } = parsed;
   const subject = dotted ? `state.${path}` : `state ${path}`, label = dotted ? `state.${path}` : path;
   return { path, dotted, subject, label, literal, want, bound, name, fields };
 }
@@ -93,7 +100,7 @@ function stateAt(record, name, fields, describe, dotted = false) {
   }
   for (const field of fields) {
     if (!has(got, field)) return { missing: `${at} has no field "${field}" (it is ${describe(got)})` };
-    got = got[field]; at += `.${field}`;
+    got = got[field]; at += formatStateField(field);
   }
   return { value: got };
 }

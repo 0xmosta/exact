@@ -987,8 +987,8 @@ pub(super) fn check_command(
             span,
         );
     }
-    // @ref LLP 1121 D5 — an axis and its value; lowering checks literal
-    // ones against the design's axes.
+    // @ref LLP 1121 D5 — an axis and its value; lowering checks literal and
+    // enum ones against the design's axes.
     if name == "setMode" {
         let [axis, value] = args else {
             return err("type-set-mode", "`setMode(axis, value)` takes an axis of the app's design and one of its values: `setMode(\"dark-style\", \"dim\")`", span);

@@ -1282,8 +1282,8 @@ const TOPICS = {
   font: 'Recipe: app.json, assets and modules', image: 'Recipe: app.json, assets and modules',
   deploy: 'Recipe: porting an app, a release build, splitting the work',
   accessibility: 'Native views: accessibility', strings: 'Recipe: app.json, assets and modules',
-  list: 'Recipe: list rows: search, swipe, filter and long-press', swipe: 'Recipe: list rows: search, swipe, filter and long-press', midi: 'MIDI: `exactMIDI`, `sendMIDI`, `midimessage`',
-  'sign-in provider': 'Sign-in providers (`@exact/oauth`)', transition: 'Recipe: motion', storage: 'Recipe: files, SQLite and grants', 'text overflow': 'Porting a React Native app',
+  list: 'Recipe: list rows: search, swipe, filter and long-press', swipe: 'Recipe: list rows: search, swipe, filter and long-press', menu: 'Recipe: list rows: search, swipe, filter and long-press', midi: 'MIDI: `exactMIDI`, `sendMIDI`, `midimessage`',
+  'sign-in provider': 'Sign-in providers (`@exact/oauth`)', transition: 'Recipe: motion', 'exit animation': 'Recipe: motion', storage: 'Recipe: files, SQLite and grants', 'text overflow': 'Porting a React Native app',
 };
 
 const STOP = new Set(['a', 'an', 'and', 'by', 'for', 'in', 'it', 'its', 'of', 'on', 'or', 'the', 'to', 'you']);
@@ -1351,9 +1351,8 @@ export function docs(words, say = console.log) {
   units.sort((a, b) => b.score - a.score);
   const at = (f, line) => `${f.shown}:${line + 1}`;
   const [{ f, h, titled }] = units;
-  // The paragraph or list item (outside a fence: from the blank line before it) where a word is first mentioned; none
-  // when only the heading holds them.
-  let from = titled ? -1 : f.lines.findIndex((line, i) => i > h.from && i < h.own && res.some(re => mentions(line, f.kinds[i], re)));
+  // The paragraph or list item (outside a fence: from the blank line before it) where every word, the phrase, or any word is first mentioned; none when only the heading holds them.
+  let from = titled ? -1 : [(l, k) => res.every(re => mentions(l, k, re)), together && ((l, k) => mentions(l, k, together)), (l, k) => res.some(re => mentions(l, k, re))].reduce((a, p) => (a < 0 && p ? f.lines.findIndex((l, i) => i > h.from && i < h.own && p(l, f.kinds[i])) : a), -1);
   const whole = from < 0;
   let end = Math.min(h.to, h.from + SECTION_LINES), where = '';
   if (whole) from = h.from;

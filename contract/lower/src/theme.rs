@@ -713,35 +713,53 @@ pub(crate) fn mode_pins(a: &Attr) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// `setMode(axis, value)`'s literal arguments name an axis of the design
-/// and one of its values (LLP 1121 D5): an axis literal by itself, a value
-/// with its axis; a computed one is the runner's.
-pub(crate) fn set_mode_args(args: &[Expr], span: Span) -> Result<(), LowerError> {
+/// `setMode(axis, value)`'s literal and enum arguments name an axis of the
+/// design and its values (LLP 1121 D5): an axis by itself, a value with its
+/// axis; a plain string is the runner's.
+pub(crate) fn set_mode_args(
+    args: &[Expr],
+    types: &[contract_types::Ty],
+    span: Span,
+) -> Result<(), LowerError> {
     let [axis, value] = args else {
         return Ok(());
     };
-    let Expr::Str(axis, _) = axis else {
-        return Ok(());
+    let axis_candidates: Vec<&str> = match (axis, types.first()) {
+        (Expr::Str(a, _), _) => vec![a.as_str()],
+        (_, Some(contract_types::Ty::Enum(e))) => e.values.iter().map(String::as_str).collect(),
+        _ => return Ok(()),
     };
-    let value = match value {
-        Expr::Str(v, _) => Some(v.as_str()),
-        _ => None,
+    let value_candidates: Vec<&str> = match (value, types.get(1)) {
+        (Expr::Str(v, _), _) => vec![v.as_str()],
+        (_, Some(contract_types::Ty::Enum(e))) => e.values.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
     };
     let refused = AXES.with(|axes| {
         let axes = axes.borrow();
-        let Some((_, values)) = axes.iter().find(|(name, _)| name == axis) else {
-            let known: Vec<&str> = axes.iter().map(|(n, _)| n.as_str()).collect();
-            return Some(match known.is_empty() {
-                true => format!("this app's design declares no axes, so `{axis}` is none"),
-                false => format!(
-                    "`{axis}` is no axis of this app's design ({})",
-                    known.join(", ")
-                ),
-            });
-        };
-        value
-            .filter(|v| !values.iter().any(|x| x == v))
-            .map(|v| format!("`{v}` is no value of `{axis}` ({})", values.join(" | ")))
+        for axis in &axis_candidates {
+            if !axes.iter().any(|(name, _)| name == axis) {
+                let known: Vec<&str> = axes.iter().map(|(n, _)| n.as_str()).collect();
+                return Some(match known.is_empty() {
+                    true => format!("this app's design declares no axes, so `{axis}` is none"),
+                    false => format!(
+                        "`{axis}` is no axis of this app's design ({})",
+                        known.join(", ")
+                    ),
+                });
+            }
+        }
+        if let [axis] = axis_candidates.as_slice() {
+            let (_, values) = axes.iter().find(|(name, _)| name == axis).unwrap();
+            for v in &value_candidates {
+                if !values.iter().any(|x| x == v) {
+                    return Some(format!(
+                        "`{v}` is no value of `{axis}` ({})",
+                        values.join(" | ")
+                    ));
+                }
+            }
+        }
+        None
     });
     match refused {
         Some(message) => Err(LowerError {

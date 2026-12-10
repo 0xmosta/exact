@@ -400,6 +400,20 @@ impl<'a> Layout<'a> {
                 {
                     self.attached.insert(next.span);
                 }
+                // Bracketed keys in `state.<record>["..."]` keep `[` against the prior segment.
+                if matches!(
+                    step,
+                    crate::Step::ExpectState { .. } | crate::Step::Clock { .. }
+                ) && t.span.line == next.span.line
+                    && t.span.end_col == next.span.col
+                    && matches!(
+                        t.kind,
+                        TokenKind::Ident(_) | TokenKind::Number(_) | TokenKind::Punct("]")
+                    )
+                    && next.kind == TokenKind::Punct("[")
+                {
+                    self.attached.insert(next.span);
+                }
                 // The MIDI parser joins touching tokens into one hex byte (`3c`).
                 if matches!(
                     step,

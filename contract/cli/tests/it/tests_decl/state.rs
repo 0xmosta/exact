@@ -63,3 +63,40 @@ fn dotted_state_records_parse_format_and_refuse_state_operands() {
     assert!(!out.status.success(), "{err}");
     assert!(err.contains("expect state.<record>") && !err.contains("no test program"));
 }
+
+#[test]
+fn dotted_state_records_address_bracketed_and_reserved_keys() {
+    let source = r#"test "non-ident keys"
+  expect state.failed["fetch(\"a.b\")"] == "offline"
+  expect state.extensions["item-2"].bound == true
+  expect state.meta.in == 1
+  expect state.meta.true == false
+  expect state.meta[""] == 0
+  clock until state.failed["fetch(\"a == b\")"] == "offline" within 100
+"#;
+    let tests = contract::tests(source).unwrap();
+    let j: Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let s = &j[0]["steps"];
+    assert_eq!(s[0]["name"], r#".failed["fetch(\"a.b\")"]"#);
+    assert_eq!(s[1]["name"], r#".extensions["item-2"].bound"#);
+    assert_eq!(s[2]["name"], ".meta.in");
+    assert_eq!(s[3]["name"], ".meta.true");
+    assert_eq!(s[4]["name"], r#".meta[""]"#);
+    assert_eq!(
+        s[5]["arg"],
+        r#"until state.failed["fetch(\"a == b\")"] == "offline" within 100"#
+    );
+    assert_eq!(contract_syntax::fmt::format(source).unwrap(), source);
+    for bad in [
+        "expect state.failed[] == 1",
+        "expect state.failed[0] == 1",
+        "expect state.failed[foo] == 1",
+        "expect state.failed[\"a\" == 1",
+        "expect state foo[\"a\"] == 1",
+    ] {
+        assert!(
+            contract::tests(&format!("test \"b\"\n  {bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
+}

@@ -138,6 +138,7 @@ impl Uploads {
     /// Forget the marks under `ticket`: its upload never reached the
     /// network, so asking it again sends nothing twice.
     pub(super) fn unmark(&mut self, ticket: u64) {
+        self.let_go.retain(|&t| t != ticket);
         if self.marks.iter().any(|m| m.end == UploadEnd::Sent(ticket)) {
             Rc::make_mut(&mut self.marks).retain(|m| m.end != UploadEnd::Sent(ticket));
         }

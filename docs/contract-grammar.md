@@ -1972,7 +1972,10 @@ reads a list's item count; a missing field fails
 naming the fields there. A leading dot (`expect state.badge == 3`,
 `expect state.notifications.0.title == "Ready"`) reads a record of the `state`
 reply itself instead of the app's own state, with the same comparisons against a
-literal (never `state <path>` on the right); `clock until state.badge == 3
+literal (never `state <path>` on the right); keys that are not identifiers (such
+as `failed` entries keyed by call arguments or keys with punctuation or digits
+after a hyphen) use bracketed strings (`expect state.failed["fetch(\"a\")"] ==
+"offline"`), and reserved words are accepted after `.`. `clock until state.badge == 3
 within 100` waits on such a record too (`==` only, against a string, a number,
 `true`, `false`, `null` or a list of them). For `expect state`, the expected
 value uses the expression grammar's literals:
