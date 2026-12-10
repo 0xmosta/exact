@@ -222,8 +222,14 @@ export function webSourceRoots(app, js, render = 'rust') {
     ...workspaces.flatMap(({ metadata }) => [metadata.target_directory, metadata.build_directory]), resolve(SDK_ROOT, 'target')].filter(Boolean).map(path => resolve(path)))];
   const sourceBases = [app.dir, ...workspaces.map(({ metadata }) => metadata.workspace_root)];
   const under = (dir, path) => path === dir || path.startsWith(dir + sep);
+  const proveSnapshot = path => {
+    const match = /^(.*?[/\\]artifacts[/\\]prove[/\\]run-[^/\\]+)(?:[/\\]|$)/.exec(path);
+    return Boolean(match && !under(match[1], app.dir));
+  };
   const generated = path => targets.some(target => under(target, path) && !sourceBases.some(base => base.length > target.length && under(base, path)))
-    || path.startsWith(resolve(app.dir, '.shells') + sep);
+    || path.startsWith(resolve(app.dir, '.shells') + sep)
+    || under(resolve(app.dir, 'artifacts'), path)
+    || proveSnapshot(path);
   // A call reads each path once: without `watch`, with it, or with it alone, which covers both.
   const added = [new Set(), new Set()];
   const add = (path, watch = false) => {

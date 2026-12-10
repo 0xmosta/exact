@@ -9,13 +9,33 @@ use exact_kernel::{NodeFacts, StyleId, ViewId};
 use exact_plan::Plan;
 use exact_runner::DocTree;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
+
+thread_local! {
+    /// Scoped filtered SVG reference index reused across one `KernelSource` document write
+    /// without growing unboundedly; cleared when `KernelSource` drops.
+    static KERNEL_SOURCE_AMONG: RefCell<Option<(usize, exact_kernel::svg::refs::IdIndex<u32>)>> =
+        const { RefCell::new(None) };
+}
 
 /// A kernel's tree; `bare`: the live wasm host's resolved text-style fills.
 pub(crate) struct KernelSource<'k> {
     pub(crate) kernel: &'k exact_kernel::Kernel,
     pub(crate) row_themed: &'k dyn Fn(ViewId, StyleId) -> bool,
     pub(crate) bare: bool,
+}
+
+impl Drop for KernelSource<'_> {
+    fn drop(&mut self) {
+        let key = self as *const Self as usize;
+        KERNEL_SOURCE_AMONG.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = None;
+            }
+        });
+    }
 }
 
 impl Source for KernelSource<'_> {
@@ -42,7 +62,18 @@ impl Source for KernelSource<'_> {
         id: &str,
         keep: &dyn Fn(ViewId) -> bool,
     ) -> Option<ViewId> {
-        self.kernel.resolve_id_among(from, id, keep)
+        let key = self as *const Self as usize;
+        KERNEL_SOURCE_AMONG.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let index = match &mut *slot {
+                Some((k, idx)) if *k == key => idx,
+                other => {
+                    *other = Some((key, exact_kernel::svg::refs::IdIndex::default()));
+                    &other.as_ref().expect("just inserted").1
+                }
+            };
+            self.kernel.resolve_id_among_in(index, from, id, keep)
+        })
     }
     fn with_style_rows<'s>(
         &self,
@@ -79,7 +110,7 @@ impl Source for DocTree {
         id: &str,
         keep: &dyn Fn(ViewId) -> bool,
     ) -> Option<ViewId> {
-        self.resolve_id_among(from, id, keep)
+        self.resolve_id_among_cached(from, id, keep)
     }
     fn row_themed(&self, id: ViewId, style: StyleId) -> bool {
         DocTree::row_themed(self, id, style)
@@ -532,5 +563,83 @@ mod tests {
         table.mark(5, &mut other);
         assert_eq!(text(&other), "data-site=5");
         assert!(NodeTables::parse(br#"{"media":{}}"#).is_none());
+    }
+
+    #[test]
+    fn kernel_source_resolve_among_reuses_filtered_index_and_clears_on_drop() {
+        use exact_kernel::{Kernel, NodeType, Op, PropId, PropValue};
+        use std::cell::Cell;
+
+        let mut k = Kernel::with_monospace();
+        let n = 64u32;
+        let mut ops = Vec::with_capacity(n as usize * 5 + 8);
+        ops.push(Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        });
+        let mut children = Vec::with_capacity(n as usize + 1);
+        for i in 0..n {
+            let chart = 10 + i * 3;
+            let def = 11 + i * 3;
+            let use_node = 12 + i * 3;
+            ops.push(Op::CreateView {
+                id: chart,
+                node_type: NodeType::View,
+            });
+            ops.push(Op::CreateView {
+                id: def,
+                node_type: NodeType::View,
+            });
+            ops.push(Op::CreateView {
+                id: use_node,
+                node_type: NodeType::View,
+            });
+            ops.push(Op::SetProp {
+                id: def,
+                prop: PropId::Id,
+                value: PropValue::Str("shade".into()),
+            });
+            ops.push(Op::SetChildren {
+                id: chart,
+                children: vec![def, use_node],
+            });
+            children.push(chart);
+        }
+        let literal = 9000u32;
+        ops.push(Op::CreateView {
+            id: literal,
+            node_type: NodeType::View,
+        });
+        ops.push(Op::SetProp {
+            id: literal,
+            prop: PropId::Id,
+            value: PropValue::Str("shade".into()),
+        });
+        children.push(literal);
+        ops.push(Op::SetChildren { id: 1, children });
+        ops.push(Op::AttachRoot { id: 1 });
+        k.apply(0, 1, &ops).unwrap();
+
+        let themed = |_: ViewId, _: StyleId| false;
+        let calls = Cell::new(0usize);
+        {
+            let src = KernelSource {
+                kernel: &k,
+                row_themed: &themed,
+                bare: false,
+            };
+            for i in 0..n {
+                let from = 12 + i * 3;
+                assert_eq!(
+                    src.resolve_among(from, "shade", &|v| {
+                        calls.set(calls.get() + 1);
+                        v == literal
+                    }),
+                    Some(literal)
+                );
+            }
+        }
+        assert_eq!(calls.get(), (n + 1) as usize);
+        KERNEL_SOURCE_AMONG.with(|slot| assert!(slot.borrow().is_none()));
     }
 }

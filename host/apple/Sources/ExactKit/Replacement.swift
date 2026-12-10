@@ -91,8 +91,20 @@ extension NodeView {
             if textArea.markedTextRange == nil { finishCompositionIfEnded(text: textArea.text ?? "") }
         } else if let field = selectionField {
             field.unmarkText()
-            if field.markedTextRange == nil { finishCompositionIfEnded(text: field.text ?? "") }
-            fieldChanged() // UIKit sends no editing change for a commit that changes no text
+            if field === self.field {
+                if field.markedTextRange == nil { finishCompositionIfEnded(text: field.text ?? "") }
+                fieldChanged() // UIKit sends no editing change for a commit that changes no text
+            } else {
+                let text = field.text ?? ""
+                if !disabled { typedText(text) }
+                if field.markedTextRange == nil {
+                    finishCompositionIfEnded(text: text)
+                    #if os(iOS)
+                    headerSearch?.flushHeldValue()
+                    #endif
+                }
+                applyFieldDirection()
+            }
         }
         #endif
     }

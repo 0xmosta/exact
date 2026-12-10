@@ -45,8 +45,8 @@ package protocol BarSearch: AnyObject {
     func resign()
     /// A batch wrote the field's `value`, including the text it already had, which its own `input` action can assign.
     func valueWritten()
-    /// A script's replacement drops the value the bar owed, with or without a native undo step.
-    func dropHeldValue()
+    /// A script's replacement (`setRangeText`) supersedes any value the bar owed or text a close kept.
+    func scriptReplacedValue(_ replacement: String)
     /// Flushes a value held while the bar's search field composed, once marked text has cleared.
     func flushHeldValue()
 }

@@ -142,6 +142,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     private var closeDismissed = false
     /// Counts the query's changes, the person's edits and the app's writes: a close empties only the query it began with.
     private var queryRevision = 0
+    /// `queryRevision` when an ordinary search close began; a later write or script replacement supersedes its clear.
+    private var ordinaryCloseRevision = 0
+    /// Text written by a script (`setRangeText`) while a close is in flight, restored if UIKit empties the bar.
+    private var scriptText: String?
     /// The bar has yet to take `value`: text was marked, or a close was in flight, when the app wrote it.
     private var valueOwed = false
     /// Watches the main run loop for a composition's end while `value` is owed over marked text.
@@ -241,7 +245,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// writes the text already shown. A close defers writes until it ends or a reopen supersedes it.
     func setValue(_ query: String, from source: ValueSource = .projection) {
         let wrote = source == .write || value.map { $0.utf16.elementsEqual(query.utf16) } != true
-        if wrote { queryRevision += 1 }
+        if wrote {
+            queryRevision += 1
+            scriptText = nil
+        }
         value = query
         if dismissing {
             if wrote { valueOwed = true }
@@ -303,7 +310,13 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// the bar showed before it, a draft included. `nil` leaves the bar as it is.
     private func restoreBarText(_ text: String?) {
         if valueOwed {
+            scriptText = nil
             flushOwedValue()
+        } else if let script = scriptText {
+            scriptText = nil
+            if !(controller.searchBar.text ?? "").utf16.elementsEqual(script.utf16) {
+                writeBarText(script)
+            }
         } else if let text, !(controller.searchBar.text ?? "").utf16.elementsEqual(text.utf16) {
             writeBarText(text)
         }
@@ -323,10 +336,21 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
 
     /// Clears the hold when the bar takes the value, the field changes, or a script replaces the text.
-    package func dropHeldValue() {
+    private func dropHeldValue() {
         valueOwed = false
         if let compositionObserver { CFRunLoopObserverInvalidate(compositionObserver) }
         compositionObserver = nil
+    }
+
+    /// A script replaced the search field's text (`setRangeText`): advance `queryRevision`, drop any owed bound value,
+    /// and clear pre-close text without changing `value` (the last bound prop) so `sync()` does not overwrite the
+    /// replacement and an in-flight close restores the script's text if UIKit empties the bar.
+    package func scriptReplacedValue(_ replacement: String) {
+        queryRevision += 1
+        dropHeldValue()
+        closingText = nil
+        if textThroughMove != nil { textThroughMove = replacement }
+        scriptText = dismissing ? replacement : nil
     }
 
     /// Shows an owed `value` once no close is in flight and nothing is marked; while text is still marked, the
@@ -395,7 +419,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         }
         // Settling ahead of an incoming user edit drops any dismissal-deferred app value so `flushOwedValue()` cannot
         // overwrite the person's edit; a write performed inside `cancelKeepsText()` itself still applies
-        if !restoreBar { dropHeldValue() }
+        if !restoreBar {
+            dropHeldValue()
+            scriptText = nil
+        }
         // An integrated X and an automatic dismissal use the same callback. A move of the owner
         // disqualifies that unattributed dismissal even if the fold or cover has since reversed.
         let userClose = close.cause == .agent || close.cause == .cancelButton
@@ -740,12 +767,15 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         // close, a route going and a sheet moving keep the text.
         let persons = !closingItself && editingCompletion == nil && host?.changing == false && host?.presenter.modalHost.inTransition == false
         #if os(iOS)
-        let revision = queryRevision
+        ordinaryCloseRevision = queryRevision
         #endif
         acceptingDismissal = persons && !cancelKeepsText()
         #if os(iOS)
-        // The emptying is later than a value the app wrote over marked text before the close began
-        if acceptingDismissal, queryRevision == revision { dropHeldValue() }
+        // A value write or script replacement inside `cancel` supersedes the close's default emptying.
+        if acceptingDismissal {
+            if queryRevision == ordinaryCloseRevision { dropHeldValue() }
+            else { acceptingDismissal = false }
+        }
         #endif
         // The keyboard leaves as the search begins to close, as SwiftUI's `searchable` takes it: closed by its close
         // button, UIKit's integrated bar keeps its field the first responder until the field's view goes at the
@@ -768,7 +798,12 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         closingItself = false
         let kept = closingText
         closingText = nil
-        if accepts {
+        #if os(iOS)
+        let stillUnchanged = queryRevision == ordinaryCloseRevision
+        #else
+        let stillUnchanged = true
+        #endif
+        if accepts, stillUnchanged {
             let text = search.searchBar.text ?? ""
             searchBar(search.searchBar, textDidChange: text)
             if let field, let presenter = host?.presenter, presenter.views[field.id] === field {
@@ -808,8 +843,11 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             // person's edits
             guard pairedClose == nil, host?.split?.searchState.ownerMoving != true else { return }
             queryRevision += 1
+            scriptText = nil
             if textThroughMove != nil { textThroughMove = text }
             if controller.isActive || open { host?.searchInteracted(self, editing: true) }
+        } else if !dismissing {
+            scriptText = nil
         }
         #endif
         #if os(iOS)
@@ -925,16 +963,21 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             // before `change`, which leaves the dismissal's end nothing new to tell. A paired close commits its text
             // here, and its emptying once the app's `cancel` has answered (`settlePairedClose`).
             #if os(iOS)
-            // A value the app wrote since the close began is the field's text
-            let kept = valueOwed ? self.value : closingText
+            // A value the app wrote or a script replaced since the close began is the field's text
+            let kept = valueOwed ? self.value : (scriptText ?? closingText)
             let movingValue = host?.split?.searchState.ownerMoving == true ? textThroughMove : nil
             #else
             let kept = closingText
             let movingValue: String? = nil
             #endif
-            let closingValue = acceptingDismissal ? "" : kept
+            #if os(iOS)
+            let stillUnchanged = queryRevision == ordinaryCloseRevision
+            #else
+            let stillUnchanged = true
+            #endif
+            let closingValue = acceptingDismissal && stillUnchanged ? "" : kept
             let value = completion?.value ?? (dismissing ? closingValue : movingValue ?? bar.text) ?? ""
-            if completion == nil, dismissing, acceptingDismissal { searchBar(bar, textDidChange: value) }
+            if completion == nil, dismissing, acceptingDismissal, stillUnchanged { searchBar(bar, textDidChange: value) }
             presenter.fieldSelections.endCompositionBeforeBlur(field, value: value)
             #if os(iOS)
             if !dismissing { flushOwedValue() }

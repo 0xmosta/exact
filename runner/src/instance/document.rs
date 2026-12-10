@@ -53,6 +53,8 @@ pub struct DocTree {
     /// The nodes each `id` prop names, in tree order.
     ids: std::collections::HashMap<String, Vec<ViewId>>,
     references: exact_kernel::svg::refs::IdIndex<ViewId>,
+    /// Filtered SVG reference index shared across one document write (`resolve_id_among_cached`).
+    filtered_references: exact_kernel::svg::refs::IdIndex<ViewId>,
     /// Its styles' wide colours, kept from the table's sweep.
     kept: exact_kernel::style::wide::Keep,
 }
@@ -89,6 +91,7 @@ impl DocTree {
     /// Every node, mutably, for the props the runner adds after the fold.
     pub(crate) fn nodes_mut(&mut self) -> &mut [DocNode] {
         self.references.clear();
+        self.filtered_references.clear();
         &mut self.nodes
     }
 
@@ -229,18 +232,23 @@ impl DocTree {
         )
     }
 
-    /// [`Self::resolve_id`] among the nodes `keep` admits (`Kernel::resolve_id_among`).
-    pub fn resolve_id_among(
+    /// [`Self::resolve_id`] among the nodes `keep` admits, reusing `index` across lookups with one
+    /// consistent filter (`Kernel::resolve_id_among_in`).
+    pub fn resolve_id_among_in(
         &self,
+        index: &exact_kernel::svg::refs::IdIndex<ViewId>,
         from: ViewId,
         id: &str,
-        keep: &dyn Fn(ViewId) -> bool,
+        keep: impl Fn(ViewId) -> bool,
     ) -> Option<ViewId> {
-        let named = self.ids.get(id).into_iter().flatten().copied();
-        exact_kernel::svg::refs::IdIndex::default().resolve(
+        let named = self.ids.get(id)?;
+        if named.is_empty() {
+            return None;
+        }
+        index.resolve_cached_empty(
             id,
             self.node(from).map(|n| n.id),
-            || named.filter(|node| keep(*node)),
+            || named.iter().copied().filter(|node| keep(*node)),
             |node| self.node(node).and_then(|n| n.parent),
             |node| {
                 self.node(node)
@@ -248,6 +256,27 @@ impl DocTree {
                     .flat_map(|n| n.children.iter().copied())
             },
         )
+    }
+
+    /// [`Self::resolve_id_among_in`] using this document's own filtered index across one document
+    /// write whose filter does not vary by reference.
+    pub fn resolve_id_among_cached(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: impl Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.resolve_id_among_in(&self.filtered_references, from, id, keep)
+    }
+
+    /// [`Self::resolve_id`] among the nodes `keep` admits (`Kernel::resolve_id_among`).
+    pub fn resolve_id_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.resolve_id_among_in(&exact_kernel::svg::refs::IdIndex::default(), from, id, keep)
     }
 }
 
@@ -705,4 +734,88 @@ pub(in crate::instance) enum ListChild<'a> {
     /// A mounted row: its wrapper, the wrapper's style and props, and the
     /// row's roots.
     Row(ViewId, StyleProps, exact_kernel::PropList, &'a [Child]),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn doc_tree_filtered_references_reuse_one_index_linearly() {
+        let n = 128u32;
+        let mut doc = DocTree::default();
+        let style = Rc::new(StyleProps::default());
+        let mut push_node =
+            |id: ViewId, parent: Option<ViewId>, children: Vec<ViewId>, elem_id: Option<&str>| {
+                let idx = doc.nodes.len() as u32;
+                doc.index.insert(id, idx);
+                let mut props = PropList::default();
+                if let Some(name) = elem_id {
+                    props.set(
+                        exact_kernel::PropId::Id,
+                        exact_kernel::PropValue::Str(name.into()),
+                    );
+                    doc.ids.entry(name.into()).or_default().push(id);
+                }
+                doc.nodes.push(DocNode {
+                    id,
+                    node_type: NodeType::View,
+                    parent,
+                    children,
+                    style: Rc::clone(&style),
+                    props,
+                    has_looks: false,
+                    themed: exact_kernel::StyleMask::EMPTY,
+                    is_root: parent.is_none(),
+                    site: None,
+                });
+            };
+        let mut root_children = Vec::with_capacity(n as usize + 1);
+        for i in 0..n {
+            root_children.push(10 + i * 3);
+        }
+        let literal = 9000u32;
+        root_children.push(literal);
+        push_node(1, None, root_children, None);
+        doc.roots.push(1);
+        for i in 0..n {
+            let chart = 10 + i * 3;
+            let def = 11 + i * 3;
+            let use_node = 12 + i * 3;
+            push_node(chart, Some(1), vec![def, use_node], None);
+            push_node(def, Some(chart), vec![], Some("shade"));
+            push_node(use_node, Some(chart), vec![], None);
+        }
+        push_node(literal, Some(1), vec![], Some("shade"));
+
+        // Cached resolution across N references scans the N+1 candidates once, not N*(N+1).
+        let calls = Cell::new(0usize);
+        for i in 0..n {
+            let from = 12 + i * 3;
+            assert_eq!(
+                doc.resolve_id_among_cached(from, "shade", |v| {
+                    calls.set(calls.get() + 1);
+                    v == literal
+                }),
+                Some(literal)
+            );
+        }
+        assert_eq!(calls.get(), (n + 1) as usize);
+
+        // `nodes_mut()` clears the filtered cache too, and all-excluded candidates cache empty in O(N).
+        let _ = doc.nodes_mut();
+        let empty_calls = Cell::new(0usize);
+        for i in 0..n {
+            let from = 12 + i * 3;
+            assert_eq!(
+                doc.resolve_id_among_cached(from, "shade", |_| {
+                    empty_calls.set(empty_calls.get() + 1);
+                    false
+                }),
+                None
+            );
+        }
+        assert_eq!(empty_calls.get(), (n + 1) as usize);
+    }
 }

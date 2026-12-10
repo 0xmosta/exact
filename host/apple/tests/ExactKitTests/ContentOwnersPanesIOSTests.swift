@@ -254,6 +254,72 @@ extension ContentOwnersIOSTests {
         }
     }
 
+    /// In a row holding a column ending in a button beside an arrangement, the sibling button stays above the route's
+    /// bottom safe-area band while the arrangement's panes still reach the route's foot and clear their own bottom band.
+    func testAnArrangementBesideASiblingInARowLeavesTheSiblingAboveTheBottomBar() throws {
+        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their safe area in a window") }
+        let session = try fixture("owner-panes-row", scene.coordinateSpace.bounds.size, plan: "EXACT_OWNER_PANES_PLAN")
+        let p = session.presenter
+        XCTAssertTrue(session.navigate("/row"))
+        until("row route is active") {
+            guard let active = p.navigationHost.activeRoute,
+                  let panes = p.views.values.first(where: { $0.props["testId"] == "row-panes" }) else { return false }
+            return panes.isDescendant(of: active.view) && !p.navigationHost.holdsAgentTargets
+        }
+        let routeController = try XCTUnwrap(p.navigationHost.activeRoute)
+        routeController.additionalSafeAreaInsets.bottom = 49
+        let route = try XCTUnwrap(routeController.view)
+        let box = try node(session, "row-panes")
+        let button = try node(session, "rail-bottom")
+        let panes: [OwnerPane] = try ["first", "second"].map { name in
+            let pane = try node(session, "row-pane-\(name)")
+            return (pane, try XCTUnwrap(pane.scrollView), try node(session, "row-\(name)-top"))
+        }
+        let controller = UIArrangementViewController()
+        controller.updateArrangement(.split, animated: false)
+        XCTAssertTrue(p.arrangements.set(box.id, controller: controller))
+        let entry = try XCTUnwrap(p.arrangements.entries[box.id])
+        func summary() -> String {
+            let band = route.safeAreaInsets.bottom
+            let arranged = controller.view.convert(controller.view.bounds, to: route)
+            let buttonRect = button.convert(button.bounds, to: route)
+            let ports = panes.map { $0.node.scrollPortInsets($0.scroll).bottom }
+            return "band=\(band) route=\(route.bounds) boxReach=\(box.reach) arranged=\(arranged) button=\(buttonRect) ports=\(ports)"
+        }
+        until("row arrangement lays out beside its sibling button") {
+            self.window?.layoutIfNeeded()
+            controller.view.layoutIfNeeded()
+            let band = route.safeAreaInsets.bottom
+            let shown = zip(panes, entry.holders).filter { !entry.isHidden($0.1) && !$0.1.view.bounds.isEmpty }
+            let arranged = controller.view.convert(controller.view.bounds, to: route)
+            let buttonBottom = button.convert(button.bounds, to: route).maxY
+            return band >= 49 && !shown.isEmpty
+                && buttonBottom <= route.bounds.maxY - band + 1
+                && self.sameEdge(arranged.maxY, route.bounds.maxY)
+                && shown.allSatisfy { pane, holder in
+                    let allocation = holder.view.convert(holder.view.bounds, to: route)
+                    let expectedBottom = self.sameEdge(allocation.maxY, route.bounds.maxY) ? band : 0
+                    return p.owners.told[pane.node.id]?.block == .size(holder.view.bounds.size)
+                        && self.sameEdge(pane.node.scrollPortInsets(pane.scroll).bottom, expectedBottom)
+                }
+        }
+        let info = summary()
+        let band = route.safeAreaInsets.bottom
+        let buttonBottom = button.convert(button.bounds, to: route).maxY
+        XCTAssertLessThanOrEqual(buttonBottom, route.bounds.maxY - band + 1,
+                                 "sibling button in the row must stay above the bottom bar (\(info))")
+        let arranged = controller.view.convert(controller.view.bounds, to: route)
+        XCTAssertEqual(arranged.maxY, route.bounds.maxY, accuracy: 1, "arrangement reaches the route's bottom edge (\(info))")
+        XCTAssertGreaterThan(arranged.minX, button.convert(button.bounds, to: route).maxX - 1, "arrangement sits beside the rail (\(info))")
+        let bottomPanes = zip(panes, entry.holders).filter { !entry.isHidden($0.1) && !$0.1.view.bounds.isEmpty && sameEdge($0.1.view.convert($0.1.view.bounds, to: route).maxY, route.bounds.maxY) }
+        XCTAssertFalse(bottomPanes.isEmpty, "at least one arranged pane reaches the route's bottom edge (\(info))")
+        for (pane, _) in bottomPanes {
+            XCTAssertEqual(pane.node.scrollPortInsets(pane.scroll).bottom, band, accuracy: 1, "bottom pane clears its own bottom band (\(info))")
+        }
+        routeController.additionalSafeAreaInsets.bottom = 0
+    }
+
     /// Both side-by-side scrollers reach their route's top and bottom and inset their own content
     /// by the band's depth (LLP 1123 D13, D14).
     func testSideBySideScrollersReachTheirRouteEdges() throws {

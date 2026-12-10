@@ -527,7 +527,7 @@ extension NodeView {
     func replaceFieldValue(_ value: String) {
         pendingValue = nil
         #if os(iOS)
-        headerSearch?.dropHeldValue()
+        headerSearch?.scriptReplacedValue(value)
         #endif
         guard !fieldText.utf16.elementsEqual(value.utf16) else { return }
         toldText = nil
@@ -626,7 +626,7 @@ extension NodeView {
                                       editor: editor, manager: manager, fields: fields)
         }
         pendingValue = nil
-        headerSearch?.dropHeldValue()
+        headerSearch?.scriptReplacedValue(value)
         toldText = value
         fields.replacing.insert(id)
         manager.disableUndoRegistration()

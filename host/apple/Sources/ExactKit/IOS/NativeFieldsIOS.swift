@@ -127,7 +127,13 @@ extension NodeView {
         #endif
         f.tintColor = fieldTint
         if emojiPickerChanged, f.isFirstResponder { f.reloadInputViews() }
-        if let value { writeValue(value, into: f) }
+        if let value {
+            #if os(iOS)
+            if headerSearch != nil { f.text = value } else { writeValue(value, into: f) }
+            #else
+            writeValue(value, into: f)
+            #endif
+        }
         applyPlaceholder(f); applyFieldName(f)
         // The web's `type` and `inputmode`, as UIKit spells them.
         let type = props["type"] ?? "text"
