@@ -918,7 +918,7 @@ test('a plan-only edit runs its bake on the existing build; any other edit, or a
     // What a build must still make: new grants, a Rust data crate, a build that links only what its plan used.
     for (const [setup, why] of [
       [() => { baked = { ...module, grants: 'net.fetch https://api.example' }; }, 'app.ts changed its grants, which only a build admits'],
-      [() => build({ dataCrate: 'plan-log-data' }, 70), 'the app has a Rust data crate, whose plan only a build bakes'],
+      [() => build({ dataCrate: 'plan-log-data' }, 70), 'the build did not link its plan from a bake this check can run again'],
       [() => build({ linked: ['router', 'io'] }, 70), 'the build links only what its plan used (--link plan)'],
     ]) {
       build({}, 70); baked = { ...module }; setup(); reset();

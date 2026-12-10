@@ -98,15 +98,16 @@ export async function tryFastSimulatorRun({
   let stagedOverride = null;
   if (planOnly) {
     if (agentBuild.buildRefusal(app, receipt)) return { handled: false, reason: 'build cannot take a plan override' };
-    // Always bake & check moduleRefusal when TypeScript changed (or standalone) so changed grants/surfaces trigger a rebuild.
-    const needsBake = !liveUrl || state.changed.some((p) => /\.tsx?$/.test(p));
+    // Always bake & check moduleRefusal when TypeScript changed (or standalone) so changed grants/surfaces trigger a rebuild,
+    // and for a Rust data crate, whose bake checks that the Contract still generates the Rust the crate compiled.
+    const needsBake = !liveUrl || state.changed.some((p) => /\.tsx?$/.test(p)) || Boolean(receipt.build?.compat?.inputs?.dataCrate);
     if (needsBake) {
       const override = await agentBuild.makeOverride('ios', app, state, {
         log: resolve(app.dir, '.exact/ios-plan-bake.log'),
       });
       if (override.refusal) return { handled: false, reason: override.refusal };
       if (override.failed) throw new Error(override.failed);
-      if (!liveUrl) stagedOverride = override.made;
+      if (!liveUrl) stagedOverride = resolve(agentBuild.overrideDir('ios', app), 'app.plan');
     }
   }
 

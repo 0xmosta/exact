@@ -180,13 +180,15 @@ export function compiledBakeDir(dir, root) {
 /** Where an Apple build for `target` keeps the bake it links. */
 export const linkedBakeDir = (env, platform, target) => resolve(env.EXACT_BAKE_OUTPUT, `${platform}-${target}.baked`);
 
-/** What the bake in `dir` read (its watched paths, those absent and its package directories' entries), or null
+/** What the bake in `dir` read (its watched paths, those absent and its package directories' entries), and the
+ * digest of the Rust baker that made it (`baker`, a build script's executable `take_linked` registered), or null
  * without a readable record. The build that links the bake keeps a copy: the next bake rewrites `inputs.json`
- * before its own build has replaced this one. */
+ * and the registration before its own build has replaced this one. */
 export function linkedInputs(dir) {
   try {
     const {paths, digest, missing = [], watchedDirectories = []} = JSON.parse(readFileSync(resolve(dir, 'inputs.json'), 'utf8'));
-    return [paths, missing, watchedDirectories].every(Array.isArray) ? {paths, missing, watchedDirectories, ...(digest === null ? {unstable:resolve(dir, 'inputs.json')} : {})} : null;
+    let baker = null; try { baker = JSON.parse(readFileSync(resolve(dir, 'rust-baker.json'), 'utf8')).sha256 ?? null; } catch { /* no Rust baker */ }
+    return [paths, missing, watchedDirectories].every(Array.isArray) ? {paths, missing, watchedDirectories, ...(digest === null ? {unstable:resolve(dir, 'inputs.json')} : {}), ...(baker ? {baker} : {})} : null;
   } catch { return null; }
 }
 

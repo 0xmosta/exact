@@ -1027,6 +1027,29 @@ function writeBindingOutput(path, text) {
   finally { rmSync(temp, { force: true }); }
 }
 
+/** `contract <command> <source>` for a binding record: the checkout's compiler when built, else Cargo's run of it. */
+function contractRun(command, source, env, compiler = CONTRACT) {
+  const built = freshCompiler(compiler);
+  return spawnSync(built ? compiler : 'cargo', built ? [command, source]
+    : ['run', '-q', '-p', 'contract', '--bin', 'contract', '--', command, source], {
+    cwd: ROOT, env: { ...env, CARGO_TARGET_DIR: resolve(ROOT, 'target'), EXACT_ROOT: ROOT },
+    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+}
+const generate = (record, env, compiler) => contractRun(record.kind === 'modules' ? 'module-rust' : 'rust', record.source, env, compiler);
+
+/** What the build script whose Cargo output is `output` would generate into `file` (its `shapes.rs` or
+ * `modules.rs`) from the Contract as it is now, writing nothing: `{ text }`, `{ error }` with what the compiler
+ * said, `{ stale: true }` when the checkout's compiler would first have to be built, or null when that output
+ * declares no such generated file. */
+export function generatedBinding(output, file, env = process.env, compiler = CONTRACT) {
+  const kind = basename(file, '.rs'), record = bindingRecords(readFileSync(output, 'utf8')).find(r => r.kind === kind);
+  if (!record) return null;
+  if (!freshCompiler(compiler)) return { stale: true };
+  const result = generate(record, env, compiler);
+  return result.status === 0 ? { text: result.stdout } : { error: (result.stderr || result.error?.message || `contract exited ${result.status}`).trim() };
+}
+
 /** Refresh a data crate's generated Rust before checking Cargo's inputs.
  * The build script declares this projection in its stdout; unrelated watches
  * still belong to Cargo. Unchanged bindings retain their bytes and mtime. */
@@ -1036,12 +1059,7 @@ export function refreshRustBindings(output, env = process.env, packages = null) 
   for (const record of records) {
     if (packages && !packages.has(resolve(record.package))) continue;
     const path = resolve(output, '../../out', `${record.kind}.rs`);
-    const built = freshCompiler(CONTRACT);
-    const run = command => spawnSync(built ? CONTRACT : 'cargo', built ? [command, record.source]
-      : ['run', '-q', '-p', 'contract', '--bin', 'contract', '--', command, record.source], {
-      cwd: ROOT, env: { ...env, CARGO_TARGET_DIR: resolve(ROOT, 'target'), EXACT_ROOT: ROOT },
-      encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-    });
+    const run = command => contractRun(command, record.source, env);
     // This graph can change while the generated Rust stays identical. Cargo's
     // stdout then stays unchanged, so the watcher reads the refreshed sidecar.
     if (record.inputs) {
@@ -1052,7 +1070,7 @@ export function refreshRustBindings(output, env = process.env, packages = null) 
         writeBindingOutput(record.inputs, JSON.stringify(paths));
       }
     }
-    const result = run(record.kind === 'modules' ? 'module-rust' : 'rust');
+    const result = generate(record, env);
     if (result.status !== 0) {
       // A previous configuration can name a removed or invalid entry. A missing
       // watched output makes Cargo run the generator selected by this build;
