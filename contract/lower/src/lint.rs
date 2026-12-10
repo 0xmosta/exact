@@ -115,23 +115,22 @@ pub(crate) fn action_targets(
     }
     let checking = contract_checking::Checking::new(checked);
     let view = checking.expanded();
-    let mut wanted = std::collections::HashSet::new();
-    for node in view.walk() {
-        let Some((_, _, attrs)) = node.element() else {
-            continue;
-        };
-        if let Some(actions) = attrs.iter().find(|a| a.name == "aria-actions") {
-            if let Expr::Str(names, _) = &actions.value {
-                wanted.extend(names.split_ascii_whitespace());
-            }
-        }
-    }
-    if wanted.is_empty() {
+    // Skip the branch walk when no element carries a non-blank literal `aria-actions`,
+    // without splitting or hashing every name before the diagnostic cap can stop.
+    let has_actions = view.walk().any(|node| {
+        node.element().is_some_and(|(_, _, attrs)| {
+            attrs.iter().any(|a| {
+                a.name == "aria-actions"
+                    && matches!(&a.value, Expr::Str(names, _) if !names.trim_ascii().is_empty())
+            })
+        })
+    });
+    if !has_actions {
         return;
     }
     let mut refs = Vec::new();
-    let mut targets: std::collections::BTreeMap<&str, ActionTargets<contract_checking::Site>> =
-        std::collections::BTreeMap::new();
+    let mut targets: std::collections::HashMap<&str, ActionTargets<contract_checking::Site>> =
+        std::collections::HashMap::new();
     let branches =
         view.structure()
             .walk_regions_with((Vec::new(), false), |node, (arms, inline)| {
@@ -154,17 +153,17 @@ pub(crate) fn action_targets(
         let attr = |name: &str| attrs.iter().find(|a| a.name == name);
         let id = attr("id").map(|a| &a.value);
         if let Some(Expr::Str(id, _)) = id {
-            if wanted.contains(id.as_str()) {
-                let presses = attr("press").is_some()
-                    || (matches!(tag, "link" | "button") || inline && crate::prose::phrasing(tag))
-                        && attr("href")
-                            .is_some_and(|a| !matches!(&a.value, Expr::Str(s, _) if s.is_empty()));
-                targets.entry(id.as_str()).or_default().push(&arms, presses);
-            }
+            let presses = attr("press").is_some()
+                || (matches!(tag, "link" | "button") || inline && crate::prose::phrasing(tag))
+                    && attr("href")
+                        .is_some_and(|a| !matches!(&a.value, Expr::Str(s, _) if s.is_empty()));
+            targets.entry(id.as_str()).or_default().push(&arms, presses);
         }
         if let Some(actions) = attr("aria-actions") {
             if let Expr::Str(names, _) = &actions.value {
-                refs.push((names, id, actions.span, arms));
+                if !names.trim_ascii().is_empty() {
+                    refs.push((names, id, actions.span, arms));
+                }
             }
         }
     }

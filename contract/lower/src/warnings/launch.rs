@@ -15,8 +15,8 @@
 //! is named.
 
 use crate::LowerError;
-use contract_syntax::{BinOp, Component, Expr, FnDecl, ResourceDecl, Stmt, UnOp};
-use std::collections::BTreeSet;
+use contract_syntax::{BinOp, Component, Expr, File, FnDecl, ResourceDecl, Span, Stmt, UnOp};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The fields of `exactTime()` that differ at every launch.
 const OF_LAUNCH: &[&str] = &["epochAtZero", "seed"];
@@ -172,17 +172,38 @@ impl<'a> Names<'a> {
     }
 }
 
-pub(super) fn launch_identity(root: &Component, fns: &[FnDecl], out: &mut Vec<LowerError>) {
-    let names = Names::of(root, fns);
+pub(super) fn launch_identity(root: &Component, file: &File, out: &mut Vec<LowerError>) {
+    let names = Names::of(root, &file.fns);
+    // Match each expanded resource back to its authored declaration so the
+    // repair names the authored arguments (not a caller's substituted prop)
+    // and repeated component uses collapse to one warning.
+    let authored_decls: BTreeMap<Span, &ResourceDecl> = file
+        .components
+        .iter()
+        .flat_map(|c| &c.resources)
+        .filter(|r| r.span != Span::default())
+        .map(|r| (r.span, r))
+        .collect();
+    let mut emitted = BTreeSet::new();
     // A `transient` resource keeps no answer to show (LLP 1156.005 D4).
     for r in root.resources.iter().filter(|r| !r.transient) {
         let identity = &r.args[..r.identity.unwrap_or(r.args.len())];
+        let matched = authored_decls
+            .get(&r.span)
+            .copied()
+            .filter(|decl| decl.args.len() == r.args.len() && decl.identity == r.identity);
+        let decl = matched.unwrap_or(r);
+        let decl_identity = &decl.args[..decl.identity.unwrap_or(decl.args.len())];
         for (k, arg) in identity.iter().enumerate() {
             if names.of_launch(arg, &[], 4) {
+                let span = arg.span();
+                if matched.is_some() && !emitted.insert((span, decl.span, k)) {
+                    continue;
+                }
                 out.push(LowerError {
                     id: "lower-resource-launch-identity",
-                    message: message(r, identity, k),
-                    span: arg.span(),
+                    message: message(decl, decl_identity, k),
+                    span,
                 });
             }
         }

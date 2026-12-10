@@ -394,7 +394,7 @@ pub(crate) fn with_text_styles(
     transform::owners(checked, &mut out);
     transform_drag::check(&checked_view, &checked.file.styles, &drag_rows, &mut out);
     // @ref LLP 1027.005 D6 — an identifying argument of the launch's own.
-    launch::launch_identity(root, &checked.file.fns, &mut out);
+    launch::launch_identity(root, checked.file, &mut out);
     width::width_padding(&checked_view, &checked.file.styles, &mut out);
     scroll_bound::scroll_grows(&checked_view, &checked.file.styles, &mut out);
     container::flex_on_block(&checked_view, &checked.file.styles, &mut out);

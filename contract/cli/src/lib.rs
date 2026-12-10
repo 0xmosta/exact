@@ -1067,7 +1067,7 @@ fn compile_loaded(
         )
     })?;
     if !surface.is_empty() {
-        return Err(surface);
+        return Err(CompileError::distinct(surface, MAX_DIAGNOSTICS));
     }
     let placed = package_views::placed(&plan);
     for v in views.iter().filter(|v| placed.contains(&v.tag)) {
