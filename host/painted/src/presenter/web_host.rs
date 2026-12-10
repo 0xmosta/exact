@@ -147,6 +147,7 @@ impl<D: DataSource> Presenter<D> {
             hovered: None,
             seen: None,
         }));
+        self.brush.media.draws_frames = true;
         self.serve_web_frames();
     }
 

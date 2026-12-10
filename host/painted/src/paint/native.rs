@@ -77,8 +77,9 @@ pub(crate) struct Media {
     pub(crate) commands: std::collections::BTreeMap<exact_kernel::NodeKey, Commands>,
     /// A partitioned iframe's commands (LLP 1020.002 D3), for its reader to run.
     pub(crate) frames: std::collections::BTreeMap<exact_kernel::NodeKey, FrameCommands>,
-    /// Each frame's picture, where the presenter drives the web engine and
-    /// draws its frames itself (`presenter/web_host.rs`).
+    /// Whether the presenter drives the web engine and draws its frames
+    /// itself (`presenter/web_host.rs`), and each frame's picture there.
+    pub(crate) draws_frames: bool,
     pub(crate) web_pixels: std::collections::BTreeMap<ViewId, WebPicture>,
     /// The nodes asked since the last paint: their rows paint again.
     pub(crate) asked: Vec<exact_kernel::NodeKey>,
@@ -100,6 +101,7 @@ impl Default for Media {
             timed: Default::default(),
             commands: Default::default(),
             frames: Default::default(),
+            draws_frames: false,
             web_pixels: Default::default(),
             asked: Vec::new(),
             framed: Default::default(),
@@ -565,12 +567,16 @@ impl Painter {
         if empty && node.node_type != NodeType::NativeView {
             return;
         }
-        // A frame whose picture the presenter took is drawn here, in its
-        // content box under its clips and radius, as a 2D canvas's is.
+        // A frame the presenter draws gets and changes its picture after its
+        // row is recorded, so no row that holds one is kept. Its picture is
+        // drawn here, in its content box under its clips and radius, as a 2D
+        // canvas's is.
+        if node.node_type == NodeType::WebView && self.media.draws_frames {
+            self.row_refuse();
+        }
         let picture = (self.media.web_pixels.get(&node.id))
             .filter(|p| p.key == node.key && p.session == self.native_session);
         if let Some(paint) = picture.map(|p| p.paint.clone()) {
-            self.row_refuse();
             let clips = std::slice::from_ref(edge);
             self.backend
                 .canvas_frame(&paint.pixels, paint.update, edge.rect, clips, ts);

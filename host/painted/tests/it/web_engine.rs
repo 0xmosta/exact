@@ -970,3 +970,57 @@ fn a_one_shot_picture_waits_for_its_frames() {
     );
     assert!(soon(&mut p), "no engine");
 }
+
+/// A frame in a scroller's row is drawn under each painter, and so is its
+/// next picture: the GPU painters keep a row's recording, made here before
+/// the frame had a picture.
+#[test]
+fn a_frame_in_a_row_is_drawn_under_each_painter() {
+    let plan = contract::compile(
+        r##"component App
+  state items = [1, 2]
+  view
+    column height=200 overflow-y="auto"
+      for i in items key=i
+        box width=200 height=50 border-radius=20 overflow="hidden"
+          iframe src=`https://example.com/${i}` width=200 height=50
+"##,
+    )
+    .unwrap();
+    for choice in [PainterChoice::Cpu, PainterChoice::Gpu, PainterChoice::Ink] {
+        let Ok((mut p, _)) = Presenter::<()>::boot_with(
+            &plan.encode(),
+            (),
+            (300., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            choice,
+        ) else {
+            assert_ne!(choice, PainterChoice::Cpu);
+            continue;
+        };
+        let fake = Fake::default();
+        let engine = fake.clone();
+        p.serve_web_engine(
+            Box::new(move || Ok(Box::new(engine) as Box<dyn Engine>)),
+            std::path::PathBuf::new(),
+            true,
+            false,
+        );
+        p.frame();
+        p.web_turn(true);
+        p.frame();
+        p.web_turn(true);
+        let rgb = |p: &mut Presenter<()>, (x, y)| {
+            let c = p.frame().pixel(x, y).unwrap().demultiply();
+            (c.red(), c.green(), c.blue())
+        };
+        fake.draw(1, (200, 50), [255, 0, 0, 255], [0, 0, 200, 50]);
+        p.web_turn(true);
+        assert_eq!(rgb(&mut p, (100, 25)), (255, 0, 0), "{choice:?}: drawn");
+        assert_ne!(rgb(&mut p, (1, 1)), (255, 0, 0), "{choice:?}: rounded");
+        fake.draw(1, (200, 50), [0, 0, 255, 255], [0, 0, 200, 50]);
+        p.web_turn(true);
+        assert_eq!(rgb(&mut p, (100, 25)), (0, 0, 255), "{choice:?}: redrawn");
+    }
+}
