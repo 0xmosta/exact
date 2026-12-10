@@ -8803,6 +8803,29 @@ source hands them out: a replaced module (after a Rust edit in development, or a
 update) and the web refuse them, and there a source chains host requests instead
 ([recipe](recipes/web-rust-data.md)).
 
+In an app whose data is all Rust (`exact new --rust`), the source can instead run on a thread
+of its own: `"rust": { "placement": "worker" }` in app.json
+([placement](#bake-and-deliver-a-typescript-module)). Its `answer`, `parse` and a continuation
+like the one above then all run on that thread, and the journal names none of them as holding
+the UI thread. The input that asked commits without waiting for them; each answer lands later,
+in a commit of its own, and until then the view shows the previous answer. Store writes and
+reads work as they do on the runner's thread. The source must be `Send`: one that holds an `Rc`
+fails to compile, with `` `Rc<()>` cannot be sent between threads safely ``, required by a bound
+in `Placed::<D>::new`. It cannot open a [two-way socket](#a-two-way-socket): the request fails
+with `Request::socket is unavailable in a worker-placed source; place it on main`. An app that
+names a Rust update module (`rust.module`) must also turn Rust updates off (`"mode": "off"`): a
+build that would carry them refuses the placement in the host's build script, here a Linux
+development build:
+
+```
+rust.placement worker with Rust updates (rust mode native): an update module runs inline, so its placement would be lost. Set rust.placement to main, or turn Rust updates off
+```
+
+Use a continuation for a few slow calls in a source whose other calls are quick: the quick
+calls still answer in the commit of the input that asked, and the source need not be `Send`.
+Use worker placement when most of a source's calls are slow, or its slow work cannot be split
+off into a closure.
+
 ### GPU device requirements
 
 A package declares `gpu.limits.required` and `gpu.limits.optional` as objects of
