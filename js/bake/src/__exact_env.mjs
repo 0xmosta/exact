@@ -500,39 +500,97 @@ const READ = 'import.meta.env is read only in a top-level const of an app-local 
  * `launchModule`), else `value`, the build's. Each reading file imports it as `local` on a line of its own after its last, so no
  * line moves. */
 const launchRead = (local, name, value) => `(${local}[${JSON.stringify(name)}] ?? ${JSON.stringify(value)})`;
-// Follow the grant's bindings through app-local imports without evaluating module code (LLP 1153.002 D3).
-const constsRead = (modules, name, resolveImport) => {
-  const seen = new Map(), exportsSeen = new Set();
-  const exported = (file, name) => {
-    const module = modules.get(file);
-    if (!module || exportsSeen.has(file + ':' + name)) return;
-    exportsSeen.add(file + ':' + name);
-    for (const s of module.body) {
-      if (s.exportKind === 'type') continue;
-      if (s.type === 'ExportDefaultDeclaration' && name === 'default') walk(file, s.declaration);
-      if (s.type === 'ExportNamedDeclaration') {
-        if (s.declaration?.declarations?.some(d => d.id.name === name)) binding(file, name);
-        for (const x of s.specifiers ?? []) if (x.exportKind !== 'type' && (x.exported.name ?? x.exported.value) === name) {
-          if (s.source) exported(resolveImport(file, s.source.value), x.local.name ?? x.local.value);
-          else binding(file, x.local.name ?? x.local.value);
-        }
+const named = node => node?.name ?? node?.value;
+const bound = (pattern, names = []) => {
+  if (pattern?.type === 'Identifier') names.push(pattern.name);
+  else if (pattern?.type === 'ObjectPattern') for (const p of pattern.properties) bound(p.type === 'RestElement' ? p.argument : p.value, names);
+  else if (pattern?.type === 'ArrayPattern') for (const p of pattern.elements) bound(p, names);
+  else if (pattern?.type === 'AssignmentPattern') bound(pattern.left, names);
+  else if (pattern?.type === 'RestElement') bound(pattern.argument, names);
+  return names;
+};
+// Index a module's value declarations, imports, explicit exports and star re-exports for ECMA-262 ResolveExport.
+const moduleExports = body => {
+  const vars = new Map(), imports = new Map(), exported = new Map(), stars = [];
+  for (const statement of body) {
+    const s = ['ExportNamedDeclaration', 'ExportDefaultDeclaration'].includes(statement.type) ? statement.declaration ?? statement : statement;
+    if (s.type === 'VariableDeclaration' && statement.exportKind !== 'type') for (const d of s.declarations) {
+      if (d.id.type !== 'Identifier') {
+        if (statement.type === 'ExportNamedDeclaration') for (const name of bound(d.id)) exported.set(name, { local: name });
+        continue;
       }
-      if (s.type === 'ExportAllDeclaration') exported(resolveImport(file, s.source.value), s.exported ? '*' : name);
+      vars.set(d.id.name, d.init);
+      if (statement.type === 'ExportNamedDeclaration') exported.set(d.id.name, { local: d.id.name });
     }
+    if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') for (const x of statement.specifiers) {
+      if (x.importKind !== 'type') imports.set(x.local.name, { source: statement.source.value, imported: x.type === 'ImportDefaultSpecifier' ? 'default' : named(x.imported), namespace: x.type === 'ImportNamespaceSpecifier' });
+    }
+    if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type') {
+      if (s.id?.name) exported.set(s.id.name, { local: s.id.name });
+      for (const x of statement.specifiers ?? []) if (x.exportKind !== 'type') exported.set(named(x.exported), statement.source
+        ? { source: statement.source.value, imported: named(x.local) } : { local: named(x.local) });
+    }
+    if (statement.type === 'ExportDefaultDeclaration') exported.set('default', { node: s });
+    if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
+      if (statement.exported) exported.set(named(statement.exported), { namespace: true });
+      else stars.push(statement.source.value);
+    }
+  }
+  return { vars, imports, exported, stars };
+};
+// Follow the grant's bindings through app-local imports without evaluating module code (LLP 1153.002 D3),
+// resolving exports by ECMA-262 ResolveExport as `__exact_facts.mjs` `resolveExport` does.
+const constsRead = (modules, resolveImport) => {
+  const seen = new Map(), cache = new Map(), ambiguous = Symbol();
+  const info = file => {
+    if (!file || !modules.has(file)) return null;
+    if (!cache.has(file)) cache.set(file, moduleExports(modules.get(file).body));
+    return cache.get(file);
+  };
+  const resolveLocal = (file, local, resolveSet) => {
+    const m = info(file);
+    if (!m) return undefined;
+    const imp = m.imports.get(local);
+    if (!imp) return { file, local };
+    if (imp.namespace) return undefined;
+    return resolveExport(resolveImport(file, imp.source), imp.imported, resolveSet);
+  };
+  const resolveExport = (file, name, resolveSet = new Set()) => {
+    const m = info(file);
+    if (!m) return undefined;
+    const id = `${file}\0${name}`;
+    if (resolveSet.has(id)) return undefined;
+    resolveSet.add(id);
+    const entry = m.exported.get(name);
+    if (entry?.namespace) return undefined;
+    if (entry && 'local' in entry) return resolveLocal(file, entry.local, resolveSet);
+    if (entry && 'source' in entry) return resolveExport(resolveImport(file, entry.source), entry.imported, resolveSet);
+    if (entry?.node) return { file, node: entry.node };
+    if (name === 'default') return undefined;
+    let found;
+    for (const source of m.stars) {
+      const next = resolveExport(resolveImport(file, source), name, resolveSet);
+      if (next === ambiguous) return ambiguous;
+      if (!next) continue;
+      if (found && (found.file !== next.file || (found.local ? found.local !== next.local : found.node !== next.node))) return ambiguous;
+      found = next;
+    }
+    return found;
+  };
+  const exported = (file, name) => {
+    const target = resolveExport(file, name);
+    if (!target || target === ambiguous) return;
+    if (target.local) binding(target.file, target.local);
+    else walk(target.file, target.node);
   };
   const binding = (file, name) => {
-    const module = modules.get(file);
-    if (!module || seen.get(file)?.has(name)) return;
+    const m = info(file);
+    if (!m || seen.get(file)?.has(name)) return;
     if (!seen.has(file)) seen.set(file, new Set());
     seen.get(file).add(name);
-    for (const s of module.body) {
-      const declaration = s.type === 'ExportNamedDeclaration' ? s.declaration : s;
-      if (declaration?.type === 'VariableDeclaration') for (const d of declaration.declarations) if (d.id.name === name) walk(file, d.init);
-      if (s.type === 'ImportDeclaration' && s.importKind !== 'type') for (const x of s.specifiers) {
-        if (x.local.name !== name || x.importKind === 'type') continue;
-        exported(resolveImport(file, s.source.value), x.type === 'ImportDefaultSpecifier' ? 'default' : x.imported?.name ?? x.imported?.value ?? '*');
-      }
-    }
+    if (m.vars.has(name)) walk(file, m.vars.get(name));
+    const imp = m.imports.get(name);
+    if (imp && !imp.namespace) exported(resolveImport(file, imp.source), imp.imported);
   };
   const walk = (file, node) => {
     if (!node || typeof node !== 'object') return;
@@ -540,25 +598,17 @@ const constsRead = (modules, name, resolveImport) => {
     if (node.type === 'Identifier') { binding(file, node.name); return; }
     // A namespace import reads the selected export, rather than unrelated exports in that file.
     if (node.type === 'MemberExpression' && bare(node.object)?.type === 'Identifier' && key(node) !== null) {
-      const imported = modules.get(file).body.find(s => s.type === 'ImportDeclaration' && s.specifiers.some(x => x.type === 'ImportNamespaceSpecifier' && x.local.name === bare(node.object).name));
-      if (imported) { exported(resolveImport(file, imported.source.value), key(node)); return; }
+      const imp = info(file)?.imports.get(bare(node.object).name);
+      if (imp?.namespace) { exported(resolveImport(file, imp.source), key(node)); return; }
     }
     for (const k in node) if (k !== 'parent' && !(k === 'property' && node.type === 'MemberExpression' && !node.computed) && !(k === 'key' && node.type === 'Property' && !node.computed)) walk(file, node[k]);
   };
-  binding('app.ts', name);
-  const init = modules.get('app.ts')?.body.flatMap(s => (s.type === 'ExportNamedDeclaration' ? s.declaration : s)?.declarations ?? []).find(d => d.id.name === name)?.init;
+  const target = resolveExport('app.ts', 'grants');
+  if (!target || target === ambiguous) return null;
+  if (target.local) binding(target.file, target.local);
+  else walk(target.file, target.node);
+  const init = target.local ? info(target.file)?.vars.get(target.local) : target.node;
   return { seen, init };
-};
-
-// The local name of the binding app.ts exports as `grants`, as `staticFacts` reads it.
-const grantsBinding = body => {
-  for (const statement of body) {
-    if (statement.type !== 'ExportNamedDeclaration' || statement.source) continue;
-    if (statement.declaration?.declarations?.some(d => d.id.name === 'grants')) return 'grants';
-    const named = (statement.specifiers ?? []).find(x => (x.exported.name ?? x.exported.value) === 'grants');
-    if (named) return named.local.name ?? named.local.value;
-  }
-  return null;
 };
 
 /** Rewrite top-level setting consts in app.ts's transitive app-local imports and return app.ts's code
@@ -599,7 +649,7 @@ export function inlineSettings(code, app, parse, env = process.env, { launches =
   }
   // Grants are the build's (LLP 1153.002 D3): over a marked name's const they would hold the build's value, which a
   // launch replaces. Keyed grants select by `const origin`.
-  const grants = grantsBinding(parsed.get('app.ts')?.body ?? []), dependencies = grants ? constsRead(parsed, grants, resolveImport) : null;
+  const dependencies = constsRead(parsed, resolveImport);
   for (const read of reads) {
     if (!launch.has(read.name) || !dependencies || !(dependencies.seen.get(read.file)?.has(read.id) || read.file === 'app.ts' && read.id === 'origin' && bare(dependencies.init)?.type === 'ObjectExpression')) continue;
     refusals.push(`${read.file}:${read.at}: grants read ${read.id}, and import.meta.env.${read.name} is one a launch may give ("launch": true in app.json), while grants are fixed at build: grant what a launch may name (net.fetch https:, net.fetch http:, or each origin it may give) without ${read.id}`);

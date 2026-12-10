@@ -352,12 +352,14 @@ impl Bar {
 const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN | fact::HEAD;
 
 /// Whether any node under `node` has one of `facts`, leaving out what
-/// `walk` leaves out: a button wrapping a popover's heading is an item, not
-/// the title's tap.
+/// `walk` leaves out and stopping at a `tablist` or `search`, which `walk`
+/// never enters: a heading inside a popover or a tablist is not the bar's.
 fn holds<T: Tree>(tree: &T, node: T::Node, facts: u32) -> bool {
     tree.children(node).into_iter().any(|child| {
         let own = tree.facts(child);
-        own & UNSHOWN == 0 && (own & facts != 0 || holds(tree, child, facts))
+        own & UNSHOWN == 0
+            && (own & facts != 0
+                || (own & (fact::SEARCH | fact::TABLIST) == 0 && holds(tree, child, facts)))
     })
 }
 
