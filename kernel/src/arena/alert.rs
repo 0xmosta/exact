@@ -515,6 +515,14 @@ impl NodeArena {
         }
     }
 
+    pub(crate) fn is_mac_menu_popover(&self, slot: u32) -> bool {
+        self.menu_popover(slot)
+    }
+
+    pub(crate) fn is_mac_menu_section_in_popover(&self, slot: u32) -> bool {
+        self.menu_section(slot) && self.parent(slot).is_some_and(|p| self.menu_popover(p))
+    }
+
     fn menu_popover(&self, slot: u32) -> bool {
         let props = self.props(slot);
         props.str(PropId::Popover).is_some() && props.str(PropId::AccessibilityRole) == Some("menu")
