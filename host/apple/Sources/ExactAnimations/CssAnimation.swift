@@ -25,6 +25,9 @@ package struct CssAnimation {
     /// Each key holds to the next (`kCAAnimationDiscrete`): a `steps()` a
     /// path plays as whole paths (LLP 1003.003 D7).
     let discrete: Bool
+    /// Added over the layer's model (`isAdditive`): a transition's move is its
+    /// offset from the target, over what else places the box (LLP 1055.001 §3).
+    let additive: Bool
     /// The local time an authored pause holds it at, in seconds.
     let held: Double?
 
@@ -40,6 +43,7 @@ package struct CssAnimation {
         track = LoweredTrack.shared(spec)
         duration = num(spec["d"]); repeatCount = num(spec["n"]); fill = Int(num(spec["fill"]))
         start = num(spec["s"]); delay = num(spec["dl"]); discrete = num(spec["m"]) == 1
+        additive = num(spec["add"]) == 1
         held = (spec["h"] as? NSNumber)?.doubleValue
     }
 

@@ -775,7 +775,24 @@ fn playable(
         Property::Opacity => {
             !in_glass_group(kernel, &n) && !in_header(kernel, &n) && !has_glass(kernel, &n)
         }
-        Property::Translate | Property::Scale | Property::Rotate => {
+        // A move is added over a model that keeps whatever else places the
+        // box (`transition_specs`), and a handler or control under it
+        // hit-tests the model, as under UIKit's own animations. Sampled: a
+        // `transform` list, a box standing in space (the layer's own matrix,
+        // LLP 1077 D8), a backdrop region AppKit takes from the model, and a
+        // zoomable scroll container's child, whose own transform carries the
+        // zoom the offset would miss (LLP 1055.001 §3)
+        Property::Translate => {
+            let s = n.style;
+            s.transform.0.is_empty()
+                && !engine.is_active(key, Property::Transform)
+                && engine.presented_transform(key).is_none()
+                && !exact_kernel::motion::rotation_needs_sampling(s)
+                && s.translate_z == 0.0
+                && !(cfg!(target_os = "macos") && !s.backdrop_filter.is_none())
+                && !zoomed(kernel, &n)
+        }
+        Property::Scale | Property::Rotate => {
             box_eligible(kernel, engine, &n, &[p], interactive)
                 && (p != Property::Rotate
                     || engine
@@ -946,8 +963,20 @@ pub(crate) fn transition_specs(
                 *v = exact_motion::rotation::presented(*v);
             }
         }
+        // A move is its offset from the target: Core Animation adds it to the
+        // translation of the model's whole matrix, the origin and the host's
+        // placement included, and leaves the other terms (`isAdditive`;
+        // measured rotated and scaled, iOS 27.1)
+        let additive = p == Property::Translate;
+        if additive {
+            for v in &mut track.values {
+                *v = *v - t.to;
+            }
+        }
         let from = if p == Property::Rotate {
             exact_motion::rotation::presented(t.from)
+        } else if additive {
+            t.from - t.to
         } else {
             t.from
         };
@@ -978,7 +1007,7 @@ pub(crate) fn transition_specs(
         let specs: Vec<String> = parts.iter().map(|(axis, path)| {
             let (times, values, curves) = track_json(&track, p, scale, *axis, Some((size.0 as f64, size.1 as f64)));
             format!(
-                "{{\"id\":\"transition#{path}\",\"k\":\"{path}\",\"s\":{},\"dl\":0,\"d\":{duration},\"n\":1,\"t\":[{times}],\"v\":[{values}],\"c\":[{curves}],\"fill\":2,\"h\":null}}", t.start,
+                "{{\"id\":\"transition#{path}\",\"k\":\"{path}\",\"s\":{},\"dl\":0,\"d\":{duration},\"n\":1,\"t\":[{times}],\"v\":[{values}],\"c\":[{curves}],\"fill\":2,\"h\":null,\"add\":{}}}", t.start, u8::from(additive),
             )
         }).collect();
         let spec = specs.join(",");
@@ -1211,6 +1240,15 @@ fn under_box_filter(kernel: &Kernel, engine: &Engine, n: &exact_kernel::NodeRef<
 /// Whether a box is inside a canvas, which may draw its children into its
 /// own picture (LLP 1014 D3) and draws them again only when they change: a
 /// layer's own animation would not reach that picture.
+/// Whether `n` is the child a zoomable scroll container scales
+/// (LLP 1057.001.000 D1)
+fn zoomed(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
+    n.parent.and_then(|id| kernel.node(id)).is_some_and(|p| {
+        p.style.mask.has(exact_kernel::StyleId::MinZoom)
+            || p.style.mask.has(exact_kernel::StyleId::MaxZoom)
+    })
+}
+
 fn in_canvas(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
     let mut up = n.parent;
     while let Some(a) = up.and_then(|id| kernel.node(id)) {

@@ -913,6 +913,10 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
       box id="more" popover="auto"
         text "Menu"
       box testId="corner" width=40 height=40 transform-origin="0% 0%" rotate=(on ? 180 : 0) transition="rotate 1s linear"
+      box testId="anchored" width=40 height=40 transform-origin="0% 100%" -exact-layout-transition="300ms ease-in-out" translate=(on ? "-40px 0px" : "0px 0px") transition="translate 1s linear"
+        box swipe=go swipe-follow="right" width=20 height=20
+      scroll width=100 height=100 overflow="auto" -exact-max-zoom=4
+        box testId="zoomed" width=200 height=200 translate=(on ? "-40px 0px" : "0px 0px") transition="translate 1s linear"
 "##;
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, _) = Host::boot(
@@ -929,8 +933,17 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
     let key = |host: &Host<NoData>, name| {
         exact_kernel::motion::motion_node(host.runner.kernel().find_by_test_id(name)[0])
     };
+    // A move plays wherever its box is: a handler on it or under it, an
+    // off-centre origin and a layout transition keep nothing sampled
     for (name, property, path) in [
         ("move", Property::Translate, "transform.translation.x"),
+        ("hit", Property::Translate, "transform.translation.x"),
+        (
+            "invoker-parent",
+            Property::Translate,
+            "transform.translation.x",
+        ),
+        ("anchored", Property::Translate, "transform.translation.x"),
         ("turn", Property::Rotate, "transform.rotation.z"),
         ("grow", Property::Scale, "transform.scale.x"),
     ] {
@@ -945,10 +958,11 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
         }
     }
     if svg::render_server() {
-        assert_eq!(
-            spec(&batch, id(&host, "move"))["v"],
-            serde_json::json!([0, 50])
-        );
+        // Its offset from the target, added over the model
+        let moved = spec(&batch, id(&host, "move"));
+        assert_eq!(moved["v"], serde_json::json!([-50, 0]));
+        assert_eq!(moved["add"], 1);
+        assert_eq!(spec(&batch, id(&host, "grow"))["add"], 0);
         let ops: serde_json::Value = serde_json::from_str(&batch).unwrap();
         let grow = id(&host, "grow");
         let tracks = ops["ops"]
@@ -970,16 +984,18 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
         let radians = spec(&batch, id(&host, "turn"))["v"][1].as_f64().unwrap();
         assert!((radians - std::f64::consts::PI).abs() < 1e-5);
     }
-    for (name, property) in [
-        ("hit", Property::Translate),
-        ("invoker-parent", Property::Translate),
-        ("corner", Property::Rotate),
-    ] {
-        assert!(
-            !host.engine.is_played(key(&host, name), property),
-            "{name} must sample"
-        );
-    }
+    assert!(
+        !host
+            .engine
+            .is_played(key(&host, "corner"), Property::Rotate),
+        "a turn about a corner samples"
+    );
+    assert!(
+        !host
+            .engine
+            .is_played(key(&host, "zoomed"), Property::Translate),
+        "a zoomed child's own transform carries the zoom an added move would miss"
+    );
     host.start_on_frame(false, 300.0);
     host.tick_at(300.0, 300.0);
     assert!(!host
@@ -993,7 +1009,7 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
 }
 
 #[test]
-fn sticky_translation_transitions_stay_sampled_for_host_placement() {
+fn a_sticky_boxs_translation_plays_over_its_placement() {
     let plan = contract::compile(include_str!("../tests/fixtures/sticky-transition.contract"))
         .unwrap()
         .encode();
@@ -1014,12 +1030,14 @@ fn sticky_translation_transitions_stay_sampled_for_host_placement() {
     let batch = host.tick_at(612.0, 616.0);
     let node = host.runner.kernel().node(id(&host, "pinned")).unwrap();
     let key = exact_kernel::motion::motion_node(node.key);
-    assert!(!host.engine.is_played(key, Property::Translate), "{batch}");
-    assert_eq!(host.engine.value(key, Property::Translate).unwrap().x, 50.0);
-    assert!(
-        motion(&batch),
-        "the host needs a sample while placement can change"
+    // The model holds the target with the sticky offset the presenter adds,
+    // and the move is added over it
+    assert!(host.engine.is_played(key, Property::Translate), "{batch}");
+    assert_eq!(
+        host.engine.value(key, Property::Translate).unwrap().x,
+        100.0
     );
+    assert!(!motion(&batch), "nothing samples it: {batch}");
 }
 
 #[test]
