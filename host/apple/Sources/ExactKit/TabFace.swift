@@ -27,6 +27,10 @@ package struct TabFace: Equatable {
     /// A child image's bundled raster (`app:/…` or a bundle-relative name)
     /// where the tab has no symbol: drawn as the item's template glyph.
     package let raster: String?
+    /// The picture the item draws while the tab is selected, where its raster
+    /// says `selected-image`: UIKit cross-fades to it as the person selects,
+    /// drags or hovers the tab. Nil draws `raster` in both states.
+    package let selectedRaster: String?
     /// Whether `raster` is drawn in its own colours (the image says
     /// `-exact-symbol-rendering="multicolor"`), not the bar's tint.
     package let rasterOriginal: Bool
@@ -41,7 +45,7 @@ package struct TabFace: Equatable {
     /// Whether the tab spring-loads: it declares `springload="true"` and is neither disabled nor inert (LLP 1094.002 D5).
     package let springload: Bool
     package init(_ tab: NodeView) {
-        var icon: String?, raster: String?, original = false
+        var icon: String?, raster: String?, selectedRaster: String?, original = false
         var symbol: String?, label = tab.props["accessibilityLabel"] ?? "", drawn: String?, spoken: String? = tab.authoredLabel
         var badges: [(drawn: String, spoken: String?)] = []
         if tab.isNativeButton, let face = tab.face {
@@ -63,6 +67,7 @@ package struct TabFace: Equatable {
             else if child.kind == "image", let source = child.props["imageSource"], Self.isLocalRaster(source) {
                 raster = source
                 original = child.style["symbol_rendering"]?.string == "multicolor"
+                selectedRaster = child.props["selectedImage"].flatMap { Self.isLocalRaster($0) ? $0 : nil }
             }
             else if child.isParagraph, !child.drawnContent.isEmpty {
                 label = child.drawnContent; drawn = child.drawnContent
@@ -75,6 +80,7 @@ package struct TabFace: Equatable {
         self.spokenBadge = badges.count == 1 ? badges[0].spoken : nil
         self.icon = icon
         self.raster = symbol == nil ? raster : nil
+        self.selectedRaster = symbol == nil ? selectedRaster : nil
         self.rasterOriginal = symbol == nil && original
         base = symbol.map(Self.base)
         title = label

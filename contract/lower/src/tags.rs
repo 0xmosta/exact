@@ -714,6 +714,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocomplete" => AttrTarget::Prop(p("autocomplete")),
         // An image's accessible name by HTML's spelling (feed F1).
         "alt" => AttrTarget::Prop(p("accessibilityLabel")),
+        // The picture a tab bar draws for an `image` in a tab's face while its tab is selected.
+        "selected-image" => AttrTarget::Prop(p("selectedImage")),
         "autocapitalize" => AttrTarget::Prop(p("autocapitalize")),
         "autocorrect" => AttrTarget::Prop(p("autocorrect")),
         "spellcheck" => AttrTarget::Prop(p("spellcheck")),

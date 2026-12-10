@@ -697,7 +697,7 @@ extension NavigationHost {
         let traits = tabController.flatMap { $0.tabBar.window == nil ? nil : $0.tabBar.traitCollection }
             ?? presenter.session?.view?.traitCollection ?? UITraitCollection.current
         let points = FaceSymbol.tabBarPoints(traits)
-        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.rasterOriginal)|\(face.title)|\(face.barTitle)|\(face.spokenTitle)|\(face.spokenBadge ?? "")|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
+        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.selectedRaster ?? "")|\(face.rasterOriginal)|\(face.title)|\(face.barTitle)|\(face.spokenTitle)|\(face.spokenBadge ?? "")|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
         var changedItems: [UITabBarItem] = []
         for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
             changedItems.append(nav.tabBarItem)
@@ -728,12 +728,20 @@ extension NavigationHost {
         }
         for (index, (nav, face)) in zip(navs, faces).enumerated() where !tabItems.indices.contains(index) || tabItems[index] != signature[index] {
             let item: UITabBarItem = nav.tabBarItem
-            // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size, one image for both states;
-            // a bundled raster the same way, as a hand-built bar takes a custom image.
+            // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size; a bundled raster
+            // the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
                 ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) }
             // UIKit's own tab bar draws the `.fill` variant selected or not.
             let glyph = face.base.flatMap(TabFace.filled) ?? image
+            // A raster may name the picture its tab draws while selected, which UIKit
+            // cross-fades to as the person selects, drags or hovers; without one, the glyph.
+            // A base picture that did not load leaves no selected one either: an item with
+            // nothing to cross-fade from draws its name instead.
+            let selected = glyph.flatMap { fallback in
+                face.selectedRaster.flatMap { raster($0) }
+                    .flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) } ?? fallback
+            }
             // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
             // and the controller (so More's bar shows a plain tab's title when More pushes it). An image-only
             // tab named by `aria-label` draws no title, which centres its glyph, and the item speaks the name;
@@ -743,7 +751,7 @@ extension NavigationHost {
             item.title = barTitle.isEmpty ? nil : barTitle
             item.accessibilityLabel = face.accessibilityLabel
             item.image = glyph
-            item.selectedImage = glyph
+            item.selectedImage = selected
             item.accessibilityIdentifier = ids[index]
             item.isEnabled = !face.disabled
             #if os(iOS)

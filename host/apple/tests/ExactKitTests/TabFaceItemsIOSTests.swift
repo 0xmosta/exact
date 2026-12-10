@@ -6,8 +6,9 @@ import XCTest
 
 /// What a root tab's bar item takes from its authored tab: a text tab's title,
 /// an image-only tab named by `aria-label` (no title drawn, the name spoken),
-/// a text-only tab named by `aria-label` (the name drawn), and a bundled raster
-/// that keeps its own colours under `multicolor`.
+/// a text-only tab named by `aria-label` (the name drawn), a bundled raster
+/// that keeps its own colours under `multicolor`, and the separate picture a
+/// raster names with `selected-image` for its selected state.
 final class TabFaceItemsIOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
@@ -34,15 +35,24 @@ final class TabFaceItemsIOSTests: XCTestCase {
     }
 
     private func fixture(withRaster: Bool = true) throws -> ExactSession {
+        try fixture(plan: "EXACT_TAB_FACES_PLAN",
+                    rasters: withRaster ? [("assets/tab-icon.png", .red)] : [])
+    }
+
+    private func fixture(plan variable: String, rasters: [(String, UIColor)]) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
-        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env["EXACT_TAB_FACES_PLAN"],
-                                                                          "build.mjs --test --ios compiles EXACT_TAB_FACES_PLAN")))
-        // The raster the third tab draws, at a root the session's resolver reads. The root is
-        // recorded first so `tearDown` removes it even if writing the image throws.
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[variable],
+                                                                          "build.mjs --test --ios compiles \(variable)")))
+        // The rasters the tabs draw, at a root the session's resolver reads. The root is
+        // recorded first so `tearDown` removes it even if writing an image throws.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("assets"), withIntermediateDirectories: true)
         assets = root
-        if withRaster { try XCTUnwrap(png()).write(to: root.appendingPathComponent("assets/tab-icon.png")) }
+        for (name, color) in rasters {
+            let file = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try XCTUnwrap(png(color)).write(to: file)
+        }
         ExactApp.shared.assetRoot = root
         let session = ExactApp.shared.makeSession(label: "tab-face-items")
         sessions.append(session)
@@ -65,21 +75,19 @@ final class TabFaceItemsIOSTests: XCTestCase {
         return session
     }
 
-    private func png() -> Data? {
+    private func png(_ color: UIColor) -> Data? {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2), format: format).image { context in
-            UIColor.red.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 1, height: 2))
-            UIColor.blue.setFill()
-            context.fill(CGRect(x: 1, y: 0, width: 1, height: 2))
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
         }
         return image.pngData()
     }
 
     private func items(_ session: ExactSession) throws -> [UITabBarItem] {
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
-        return try (0..<5).map { try XCTUnwrap(tabs.tabControllers?[$0].tabBarItem) }
+        return try XCTUnwrap(tabs.tabControllers).map { try XCTUnwrap($0.tabBarItem) }
     }
 
     func testTitlesFollowWhatEachTabShows() throws {
@@ -102,6 +110,55 @@ final class TabFaceItemsIOSTests: XCTestCase {
         let items = try items(session)
         XCTAssertEqual(items[2].image?.renderingMode, .alwaysOriginal, "the raster keeps its own colours")
         XCTAssertNotEqual(items[1].image?.renderingMode, .alwaysOriginal, "a symbol still takes the bar's tint")
+    }
+
+    /// A raster that names `selected-image` gives the item two pictures: the outline
+    /// unselected and the filled one while the tab is selected, so UIKit's bar can
+    /// cross-fade between them as a person selects, drags or hovers.
+    func testASelectedRasterIsTheItemsSelectedPicture() throws {
+        let session = try fixture(plan: "EXACT_TAB_SELECTED_IMAGES_PLAN", rasters: [
+            ("assets/tab-outline.png", .red),
+            ("assets/tab-outline-selected.png", .blue),
+            ("assets/tab-tinted.png", .green),
+            ("assets/tab-tinted-selected.png", .yellow),
+        ])
+        let items = try items(session)
+        XCTAssertEqual(items.count, 3)
+        XCTAssertTrue(items[0].image !== items[0].selectedImage, "the outline draws unselected and the filled picture selected")
+        XCTAssertNotEqual(items[0].image?.pngData(), items[0].selectedImage?.pngData())
+        XCTAssertEqual(items[0].image?.renderingMode, .alwaysOriginal, "a multicolor raster keeps its colours in both states")
+        XCTAssertEqual(items[0].selectedImage?.renderingMode, .alwaysOriginal)
+        XCTAssertTrue(items[1].image !== items[1].selectedImage)
+        XCTAssertEqual(items[1].image?.renderingMode, .alwaysTemplate, "a default raster takes the bar's tint in both states")
+        XCTAssertEqual(items[1].selectedImage?.renderingMode, .alwaysTemplate)
+
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController?.tabs)
+        XCTAssertEqual(tabs.count, 3, "a phone with a search tab builds the bar from UITabs")
+        if #available(iOS 26.1, *) {
+            XCTAssertTrue(tabs[0].image !== tabs[0].selectedImage, "the UITab carries both states too")
+            XCTAssertTrue(tabs[1].image !== tabs[1].selectedImage)
+        }
+    }
+
+    /// A base raster that does not load leaves no selected picture either: the item has
+    /// nothing to cross-fade from, so it falls back to its name rather than drawing the
+    /// selected half alone.
+    func testASelectedRasterWithoutItsBaseDoesNotBecomeTheSelectedPicture() throws {
+        let session = try fixture(plan: "EXACT_TAB_SELECTED_IMAGES_PLAN", rasters: [
+            ("assets/tab-outline-selected.png", .blue),
+            ("assets/tab-tinted-selected.png", .yellow),
+        ])
+        let items = try items(session)
+        XCTAssertNil(items[0].image)
+        XCTAssertNil(items[0].selectedImage, "no base picture, so no selected one")
+        XCTAssertEqual(items[0].title, "Outline", "the name stands in for the pair that did not load")
+        guard #available(iOS 18.0, *) else { return }
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController?.tabs)
+        XCTAssertNil(tabs[0].image)
+        if #available(iOS 26.1, *) {
+            XCTAssertNil(tabs[0].selectedImage)
+        }
     }
 
     /// iOS 18's `UITab` path (a phone with a search tab): the built tabs carry the same

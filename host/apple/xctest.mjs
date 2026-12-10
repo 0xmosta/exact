@@ -278,6 +278,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['accent-bars', 'ACCENT_BARS'],
     ['accent-tabs', 'ACCENT_TABS'],
     ['tab-faces', 'TAB_FACES'],
+    ['tab-selected-images', 'TAB_SELECTED_IMAGES'],
     ['search-tabs', 'SEARCH_TABS'],
     ['beside-routes', 'BESIDE_ROUTES'],
     ['bar-insets', 'BAR_INSETS'],

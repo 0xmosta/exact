@@ -1212,6 +1212,20 @@ impl<'a> Lowerer<'a> {
                 a.span,
             );
         }
+        if a.name == "selected-image" {
+            if tag != "image" {
+                return err(
+                    "lower-attr-tag",
+                    format!("`selected-image` belongs to `image`, not `{tag}`: it is the picture a tab bar draws for that image while its tab is selected"),
+                    a.span,
+                );
+            }
+            // A tab's selected picture is a bundled raster the platform decodes
+            // as an image, so a symbol, an SVG or a remote URL names none.
+            if let Some(error) = bundled::selected_image_refusal(&a.name, &a.value) {
+                return Err(error);
+            }
+        }
         if a.name == "decoding" && tag != "image" {
             return err(
                 "lower-attr-tag",

@@ -785,7 +785,8 @@ extension NavigationHost {
         // An image-only tab speaks the name `aria-label` gives it; its bar item draws no title.
         if tab.accessibilityLabel != accessibilityLabel { tab.accessibilityLabel = accessibilityLabel }
         tab.image = item.image ?? platform?.image
-        if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = item.image == nil ? platform?.selectedImage : item.selectedImage }
+        // A face's own selected picture wins; a search tab nobody customized keeps UIKit's.
+        if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = item.selectedImage ?? (item.image == nil ? platform?.selectedImage : nil) }
         if tab.badgeValue != item.badgeValue { tab.badgeValue = item.badgeValue }
         if #available(iOS 18.4, tvOS 18.4, *), tab.isEnabled != item.isEnabled { tab.isEnabled = item.isEnabled }
         #if os(iOS)

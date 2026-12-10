@@ -6209,7 +6209,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   is its bar item, a filled box holding a text is the item's badge (the tab stays the
   platform's tab; the web draws the box as a badge on the symbol), and the
   tablist's `accent-color` (inherited, as in CSS) tints the selected item; a tab whose
-  symbol has a `.fill` form shows that form, selected or not; the unselected
+  symbol has a `.fill` form shows that form, selected or not; a bundled raster
+  (`image "assets/…"`) may name `selected-image="assets/…"`, the picture the bar draws
+  while its tab is selected, so UIKit's Liquid Glass selection cross-fades between an
+  outline and a filled form instead of tinting one picture (UIKit's `UITab.selectedImage`
+  is iOS and tvOS 26.1 and later, so on iOS 18–26.0 a bar built from `UITab`s — an
+  iPad's, or an iPhone's with a search tab — draws only the unselected raster); the unselected
   colour, the label's font and the badge's colour and size are UIKit's, and nothing
   authored reaches them. `tap tab-…` works on every host. An app's `bun exact.mjs agent ios` and `test ios` drive what a
   person sees (`--chrome platform`; `--chrome agent` paints the authored tablist and
