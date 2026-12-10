@@ -79,7 +79,9 @@ export async function streams(origin, app, channel, { deploying = false, platfor
         const base = `${streamPath(stream)}: ${problem}; run deploy`;
         if (!bakeTool || admission?.authenticated) refuse(base);
         let verdict;
-        try { verdict = verifyRetiredHead(bakeTool, found.bytes, await readCohortReceiptBlob(origin, found, app, stream), app, stream); }
+        const exactInputs = exact.find((c) => c?.id === compatibilityId)?.inputs
+          ?? (build?.trust === 'production' && build.compat.id === compatibilityId ? build.compat.inputs : null);
+        try { verdict = verifyRetiredHead(bakeTool, found.bytes, await readCohortReceiptBlob(origin, found, app, stream), app, stream, exactInputs); }
         catch (error) { verdict = { retired: false, problem: error?.message || String(error) }; }
         if (verdict.retired) {
           if (!platforms.length || !verdict.platform || platforms.includes(verdict.platform)) out.push({ stream, platform: verdict.platform, superseded: ['keys'] });

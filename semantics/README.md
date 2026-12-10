@@ -1255,8 +1255,6 @@ What it does not carry:
 
 - An answer in flight: every owned answer here is synchronous, so the
   runner's later render of an immediate answer is this render's next pass.
-- An owned request with a source-backed placeholder row (`x#n#else`):
-  the semantics does not use that row's answer as the idle value.
 
 ## A child's sends (LLP 1035.005.004 D6)
 

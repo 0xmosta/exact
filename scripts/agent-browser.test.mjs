@@ -863,23 +863,76 @@ branded(
     const dir = mkdtempSync(resolve(tmpdir(), 'exact-branded-close-'));
     const temporary = spawnSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).stdout.trim();
     const clones = resolve(temporary, '../X', process.env.CHROME.includes('Canary') ? 'com.google.Chrome.canary.code_sign_clone' : 'com.google.Chrome.code_sign_clone');
-    const names = () => existsSync(clones) ? readdirSync(clones) : [];
-    const before = new Set(names()), added = () => names().filter(name => !before.has(name));
-    const source = `import { test } from 'bun:test';
-import { cdpBrowser } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))};
-test('browser', async () => { const b = await cdpBrowser(); await b.page(); await b.close(); if (process.env.BROWSER_FAIL) throw new Error('fixture failure'); });`;
-    const suite = resolve(dir, 'branded.test.mjs');
-    writeFileSync(suite, source);
+    const helper = resolve(dir, 'observe.mjs'), suite = resolve(dir, 'branded.test.mjs');
+    writeFileSync(helper, `import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { cdpBrowser, pollUntil } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))};
+const clones = ${JSON.stringify(clones)}, chrome = process.env.CHROME + ' ';
+const names = () => existsSync(clones) ? readdirSync(clones) : [];
+const chromes = () => spawnSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).stdout.split('\\n')
+  .map(l => /^\\s*(\\d+)\\s+(\\d+)\\s+(.*)$/.exec(l)).filter(m => m && m[3].startsWith(chrome))
+  .map(m => ({ pid: +m[1], ppid: +m[2] }));
+export async function run(recordPath) {
+  const before = new Set(names()), chromesBefore = new Set(chromes().map(r => r.pid));
+  const b = await cdpBrowser();
+  await b.page();
+  const sample = () => {
+    const all = chromes(), own = all.find(r => r.ppid === process.pid)?.pid ?? null;
+    const otherNewChromes = all.map(r => r.pid).filter(pid => !chromesBefore.has(pid) && pid !== own);
+    const candidates = names().filter(n => !before.has(n));
+    return { candidates, otherNewChromes };
+  };
+  const observed = await pollUntil(sample, s => s.candidates.length > s.otherNewChromes.length, { bound: 2000, interval: 25 });
+  writeFileSync(recordPath, JSON.stringify(observed));
+  await b.close();
+}
+`);
+    writeFileSync(suite, `import { test } from 'bun:test';
+import { run } from ${JSON.stringify(helper)};
+test('browser', async () => { await run(process.env.BRANDED_RECORD); if (process.env.BROWSER_FAIL) throw new Error('fixture failure'); });
+`);
+    const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let rival = null;
     try {
       for (const mode of ['script', 'test', 'failure']) {
-        const args = mode === 'script' ? ['-e', `import { cdpBrowser } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))}; const b = await cdpBrowser(); await b.page(); await b.close();`] : ['test', suite];
-        const run = spawnSync(process.execPath, args, { env: { ...process.env, BROWSER_FAIL: mode === 'failure' ? '1' : '' }, encoding: 'utf8', timeout: 20000 });
+        // Launch another branded Chrome mid-test and keep it open so concurrent drives' copies are exercised.
+        if (mode === 'test') {
+          rival = Bun.spawn([process.execPath, '-e', `import { cdpBrowser } from ${JSON.stringify(resolve(import.meta.dir, 'agent-launch.mjs'))};
+const b = await cdpBrowser(); await b.page(); console.log('READY');
+await Bun.stdin.text(); await b.close();`], { env: process.env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' });
+          const reader = rival.stdout.getReader();
+          let out = '';
+          while (!out.includes('READY')) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            out += new TextDecoder().decode(value);
+          }
+          reader.releaseLock();
+        }
+        const record = resolve(dir, `${mode}.json`);
+        const args = mode === 'script' ? ['-e', `import { run } from ${JSON.stringify(helper)}; await run(${JSON.stringify(record)});`] : ['test', suite];
+        const run = spawnSync(process.execPath, args, { env: { ...process.env, BRANDED_RECORD: record, BROWSER_FAIL: mode === 'failure' ? '1' : '' }, encoding: 'utf8', timeout: 20000 });
         expect(run.error).toBeUndefined();
         expect(run.status).toBe(mode === 'failure' ? 1 : 0);
-        // Chrome's orphaned cleanup helper polls its parent once a second.
-        expect(await pollUntil(added, value => value.length === 0, { bound: 5000, interval: 100 })).toEqual([]);
+        const { candidates, otherNewChromes } = JSON.parse(readFileSync(record, 'utf8'));
+        expect(candidates.length).toBeGreaterThan(0);
+        // Chrome's orphaned cleanup helper polls its parent once a second. Check only the copies this browser made.
+        const state = () => {
+          const remaining = candidates.filter(name => existsSync(resolve(clones, name)));
+          const otherAlive = otherNewChromes.filter(alive).length;
+          return { remaining, otherAlive, removed: candidates.length - remaining.length };
+        };
+        const settled = await pollUntil(state, s => s.removed >= 1 && s.remaining.length <= s.otherAlive, { bound: 5000, interval: 100 });
+        expect(settled.removed).toBeGreaterThanOrEqual(1);
+        expect(settled.remaining.length).toBeLessThanOrEqual(settled.otherAlive);
       }
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+    } finally {
+      if (rival) {
+        try { rival.stdin.end(); } catch {}
+        await rival.exited.catch(() => {});
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 60000,
 );
 

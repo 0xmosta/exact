@@ -620,11 +620,22 @@ impl<D: DataSource> Runner<D> {
         source: &str,
         args: &[Value],
     ) -> Result<super::Answer, DataError> {
+        let send_ty = target
+            .mutation()
+            .map(|m| self.mutation_row(m).ty)
+            .or_else(|| {
+                self.plan
+                    .sources
+                    .iter()
+                    .find(|s| self.plan.str(s.name) == source)
+                    .map(|s| s.ty)
+            });
         if let Some(answer) = (!self.is_listed_source(source))
             .then(|| {
+                let ty = send_ty?;
                 self.seams
                     .source_answer
-                    .and_then(|f| f(&mut self.data, source, args))
+                    .and_then(|f| f(&mut self.data, source, args, ty))
             })
             .flatten()
         {

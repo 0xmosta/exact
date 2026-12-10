@@ -299,7 +299,7 @@ function ask(source, args, name, mutation, forced, owner = mutation, send) {
   if (['startActivity', 'updateActivity', 'endActivity'].includes(source))
     throw new Refusal(`${source} is not linked into this artifact`);
   if (!globalThis.__exactProduction) {
-    const answered = takeSourceAnswer(source);
+    const answered = takeSourceAnswer(source, name);
     if (answered !== null) return { v: answered.value, sourceFault: true };
     if (!data.reserved?.[source]) {
       const fault = takeSourceFault(source);

@@ -62,7 +62,7 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
                 "answer source {source}: the app has no source `{source}`"
             ));
         };
-        if let Err(e) = crate::entry::decode_source_answer(runner.plan(), row.ty, answer) {
+        if let Err(e) = check_source_answer(runner.plan(), row, answer) {
             return error(&format!("answer source {source}: {e}"));
         }
         let page_bytes = page_fault_bytes(&value["faults"]);
@@ -155,6 +155,32 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
         );
     }
     format!("{{\"faults\":{}}}", runner.faults_json())
+}
+
+fn check_source_answer(
+    plan: &exact_plan::Plan,
+    row: &exact_plan::SourcesRow,
+    answer: &serde_json::Value,
+) -> Result<(), String> {
+    let source = plan.str(row.name);
+    if let Some(module) = plan.module_named(source) {
+        if let Ok(sub) = serde_json::from_str::<serde_json::Value>(plan.str(module.substitute)) {
+            if let Some(readers) = crate::runner::source_answer_readers(plan, module, &sub) {
+                let mut saw_reader = false;
+                for (name, answer_ty) in readers {
+                    saw_reader = true;
+                    crate::entry::decode_source_answer(plan, answer_ty, answer).map_err(|why| {
+                        let name = name.split('#').next().unwrap();
+                        format!("{why}, as `{name}` reads it")
+                    })?;
+                }
+                if saw_reader {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    crate::entry::decode_source_answer(plan, row.ty, answer).map(|_| ())
 }
 
 fn page_fault_bytes(faults: &serde_json::Value) -> usize {
@@ -265,5 +291,69 @@ fn source_name(request: &str, faults: &str, key: &str, verb: &str) -> Result<Str
         Some(_) if given("times") => Err(format!("{verb} does not take a count")),
         Some(_) if given("method") => Err(format!("{verb} does not take a method")),
         Some(source) => Ok(source),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_source_answer;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::TypeKind;
+    use serde_json::json;
+
+    #[test]
+    fn answer_source_checks_each_answers_widget_reader_shape() {
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        let string = b.primitive(TypeKind::String);
+        let opt_str = b.option(string);
+        let progress_item = b.record("ProgressItem", &[("book", opt_str), ("shelf", opt_str)]);
+        let library_item = b.record("LibraryItem", &[("book", opt_str)]);
+        let progress_list = b.list(progress_item);
+        let library_list = b.list(library_item);
+        let placed_progress = b.record(
+            "PlacedProgress",
+            &[("readAt", num), ("placements", progress_list)],
+        );
+        let placed_library = b.record(
+            "PlacedLibrary",
+            &[("placements", library_list), ("readAt", num)],
+        );
+        let src = b.source("placedWidgets", &[string], placed_progress);
+        b.module(
+            src,
+            ("widgets", "@exact/widgets"),
+            "placedWidgets",
+            false,
+            false,
+            "never",
+            "",
+            r#"{"answersWidget":"kind"}"#,
+        );
+        b.resource(
+            "placedProgress",
+            "placedWidgets",
+            &[],
+            placed_progress,
+            None,
+        );
+        b.resource("placedLibrary", "placedWidgets", &[], placed_library, None);
+        let plan = b.plan().clone();
+        let row = &plan.sources[src.0 as usize];
+
+        let bad = check_source_answer(
+            &plan,
+            row,
+            &json!({"readAt": 5, "placements": [{"book": "seed-2", "shelf": "reading"}]}),
+        )
+        .unwrap_err();
+        assert!(bad.contains("placedLibrary"), "got: {bad}");
+
+        check_source_answer(
+            &plan,
+            row,
+            &json!({"readAt": 5, "placements": [{"book": "seed-2"}]}),
+        )
+        .unwrap();
     }
 }

@@ -686,7 +686,7 @@ impl<D: DataSource> Presenter<D> {
         } else {
             None
         };
-        if self.host.runner().now_ms() > now {
+        if wait_error.is_some() || self.host.runner().now_ms() > now {
             return (wait_error, false);
         }
         let waits = self.host.runner().waits();

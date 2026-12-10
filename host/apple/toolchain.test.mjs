@@ -566,7 +566,7 @@ for (const [prior, fault, name] of [
     func testHosted() { throw missing("accessibility", "UIKit") }
   }`);
   const setting = resolve(root, 'setting'), eventsFile = resolve(root, 'events'), booted = resolve(root, 'booted');
-  const temp = simulatorTempDirectory(), record = resolve(temp, `exact-held-accessibility-${options.udid}.json`);
+  const temp = simulatorTempDirectory(), record = resolve(homedir(), '.cache/exact/simulator-accessibility', `${options.udid}.json`);
   const lockPath = kind => resolve(temp, `exact-${kind}-accessibility-${options.udid}.lock`);
   const expectUnlocked = () => {
     for (const kind of ['held', 'hosted']) expect(lockHeld(lockPath(kind), { exclusive: true })).toBe(false);
@@ -657,7 +657,7 @@ for (const [prior, fault, name] of [
     expect(reported.message).toBe(`simulator ${options.udid}'s ApplicationAccessibilityEnabled could not be restored (${restoreFailure}); while it is on, every app launched there loads UIKit's accessibility runtime. `
       + `The next hosted iOS test run or \`verify ios\` on the simulator puts it back`);
     expect(reported.cause.message).toBe(fault === 'restore' ? `simulator accessibility could not be restored: ${restoreFailure}\n` : restoreFailure);
-    expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ before: prior });
+    expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ appOnly: true, ...(prior != null ? { ApplicationAccessibilityEnabled: prior } : {}) });
     expectUnlocked();
   } else {
     expect(reported).toBeUndefined();
@@ -692,6 +692,72 @@ test('a touch session removes its accessibility record before releasing the disp
     cloak.mockRestore();
     unmark();
     rmSync(record, { force: true });
+  }
+}));
+
+test('accessibility hold and touch session share one record across handoffs and killed holds', () => iosRunsFixture(async ({ options: { udid } }) => {
+  const { foundAccessibility, holdAccessibilityRuntime, restoreAccessibility } = await import('./touches.mjs');
+  const temp = simulatorTempDirectory();
+  const record = resolve(homedir(), '.cache/exact/simulator-accessibility', `${udid}.json`);
+  const touchLock = resolve(temp, `exact-touches-${udid}.lock`);
+  const key = 'ApplicationAccessibilityEnabled';
+  let state = { AutomationEnabled: '0' };
+  const run = async (_, args) => {
+    if (args[0] === 'read') {
+      const lines = Object.entries(state).map(([k, v]) => `    ${k} = ${v};`).join('\n');
+      return { status: 0, out: lines ? `{\n${lines}\n}` : '{}', err: '' };
+    }
+    const k = args[2];
+    if (args[0] === 'write') state[k] = args.at(-1) === 'true' ? '1' : '0';
+    else if (args[0] === 'delete') delete state[k];
+    return { status: 0, out: '', err: '' };
+  };
+  const endTouch = async (found) => {
+    expect(await restoreAccessibility(udid, found, run)).toBeNull();
+    rmSync(record, { force: true });
+    rmSync(touchLock, { force: true });
+  };
+  try {
+    // 1. Hold ends under a live touch session -> touch restores and retires the shared record ->
+    //    a later hold after the setting is turned on sees '1' and leaves it on.
+    const h1 = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    expect(state[key]).toBe('1');
+    writeFileSync(touchLock, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+    const found1 = await foundAccessibility(udid, record, () => ({ ...state }));
+    expect(found1).toEqual({ AutomationEnabled: '0' });
+    await h1.release();
+    expect(state[key]).toBe('1');
+    await endTouch(found1);
+    expect(state[key]).toBeUndefined();
+    expect(existsSync(record)).toBe(false);
+    state[key] = '1';
+    const h2 = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    await h2.release();
+    expect(state[key]).toBe('1');
+
+    // 2. A touch session starting after a killed hold inherits the killed hold's baseline rather than '1'.
+    state = { AutomationEnabled: '1' };
+    mkdirSync(resolve(record, '..'), { recursive: true });
+    writeFileSync(record, JSON.stringify({ appOnly: true, [key]: '0' }));
+    state[key] = '1';
+    writeFileSync(touchLock, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+    const found2 = await foundAccessibility(udid, record, () => ({ ...state }));
+    expect(found2).toEqual({ AutomationEnabled: '1', [key]: '0' });
+
+    // 3. A hold starting under that live touch session reads the session's unified baseline,
+    //    and once the touch ends while the hold is live, the hold still restores '0'.
+    const h3 = await holdAccessibilityRuntime(udid, { enabled: true, run });
+    expect(await restoreAccessibility(udid, found2, run)).toBeNull();
+    expect(state[key]).toBe('1');
+    // Touch ended while hold stays live: downgrade shared record to appOnly for the surviving hold.
+    writeFileSync(record, JSON.stringify({ appOnly: true, [key]: found2[key] }));
+    rmSync(touchLock, { force: true });
+    await h3.release();
+    expect(state[key]).toBe('0');
+    expect(existsSync(record)).toBe(false);
+  } finally {
+    for (const p of [record, touchLock, ...['held', 'hosted'].map(kind => resolve(temp, `exact-${kind}-accessibility-${udid}.lock`))])
+      rmSync(p, { force: true });
   }
 }));
 

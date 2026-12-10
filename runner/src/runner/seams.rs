@@ -29,8 +29,10 @@ use exact_plan::{ModulesRow, Value};
 use serde_json::{json, Value as Json};
 use std::any::Any;
 
-/// A verification host's typed answer for a source it supplies.
-type SourceAnswer<D> = fn(&mut D, &str, &[Value]) -> Option<Result<Value, super::DataError>>;
+/// A verification host's typed answer for a source it supplies, decoded for the
+/// calling reader's type (`TypesId`, LLP 1126.005 D4).
+type SourceAnswer<D> =
+    fn(&mut D, &str, &[Value], exact_plan::TypesId) -> Option<Result<Value, super::DataError>>;
 /// Verification hooks for calls the runner leaves unanswered: `(web_query, record)`.
 type UnansweredSource<D> = (
     fn(&mut D, Option<(&str, &str)>) -> Result<Option<String>, String>,

@@ -1458,3 +1458,35 @@ fn apply_yield_limits_allow_exact_bound_and_refuse_one_over() {
         Some("clock advance exceeded 4096 apply yields")
     );
 }
+
+#[test]
+fn admit_idle_timer_preserves_wait_refusal_and_stops_before_idle() {
+    let source = "component App\n  state count = 0\n  state bad = 0\n  action boom\n    bad = 1 / 0\n  action onIdle\n    count = count + 1\n  task first mount\n    after(10, boom, wait=scrollend, max=100)\n  task second mount\n    after(10, onIdle, wait=idle, max=100)\n  view\n    text `${count}`\n";
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        NoData,
+        (400., 400.),
+        1.,
+        PathBuf::from("."),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none());
+    let wall = Rc::new(Cell::new(0.0));
+    let read = wall.clone();
+    p.set_live_clock(Some(Rc::new(move || read.get())));
+    // Hold both `scrollend` and `idle` while scrolling, then stop scrolling and admit idle.
+    p.timer_observation(true, false, false);
+    wall.set(10.0);
+    assert!(p.advance(10.0).is_none());
+    p.timer_observation(false, false, false);
+    let err = p.admit_idle_timer(10.0);
+    assert!(
+        err.as_deref().is_some_and(|e| e.contains("NonFinite")),
+        "{err:?}"
+    );
+    assert_eq!(
+        p.host().runner().slot("count"),
+        Some(&exact_plan::Value::Number(0.0))
+    );
+}

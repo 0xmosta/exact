@@ -55,9 +55,9 @@ theorem SettledOK.addResource {p : Program} {st : Settled} {r : ResourceDecl} {v
     obtain ⟨rfl, rfl⟩ := hx
     exact ⟨r, hr, rfl, hv⟩
 
-theorem SettledOK.addIdle {p : Program} {st : Settled} {r : ResourceDecl} {v : Value} {a}
+theorem SettledOK.addIdle {p : Program} {st : Settled} {r : ResourceDecl} {v : Value} {a ph}
     (h : SettledOK p st) (hr : r ∈ p.resources) (hv : conforms p v r.ty = true) :
-    SettledOK p { st with resources := st.resources ++ [(r.name, v)], idle := a } :=
+    SettledOK p { st with resources := st.resources ++ [(r.name, v)], idle := a, placeholders := ph } :=
   h.addResource (a := st.args) hr hv
 
 /-- A resource's `when` holds, does not, or fails only legitimately. -/
@@ -192,8 +192,10 @@ theorem settle_pass_good {p : Program} {o : Oracle} {slots now prev force lateRe
         rw [he] at this
         exact this
       · split
-        · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, GoodW, Legit]
-        · next hc => exact hs.addIdle hr (by simpa using hc)
+        · exact hs
+        · split
+          · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, GoodW, Legit]
+          · next hc => exact hs.addIdle hr (by simpa using hc)
       split
       · next args hargs =>
         split

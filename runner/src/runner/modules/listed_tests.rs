@@ -404,7 +404,12 @@ fn report_ticket_and_source_answer_cannot_bypass_listed_admission() {
             self.timer_req.take().map(|req| (99, req))
         }
     }
-    fn hook(data: &mut HookApp, source: &str, _: &[Value]) -> Option<Result<Value, DataError>> {
+    fn hook(
+        data: &mut HookApp,
+        source: &str,
+        _: &[Value],
+        _: exact_plan::TypesId,
+    ) -> Option<Result<Value, DataError>> {
         (source == "get").then(|| {
             *data.hook_calls.lock().unwrap() += 1;
             Ok(Value::str("hook"))

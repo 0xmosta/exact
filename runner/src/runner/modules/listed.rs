@@ -646,7 +646,7 @@ impl<D: DataSource> Runner<D> {
         if let Some(answer) = self
             .seams
             .source_answer
-            .and_then(|f| f(&mut self.data, source, args))
+            .and_then(|f| f(&mut self.data, source, args, ty))
         {
             if let Target::Resource(i) = target {
                 let res = self.plan.str(self.resource_row(i).name).to_owned();

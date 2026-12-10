@@ -656,19 +656,42 @@ pub fn emit_with_answers(
         types(plan.resources.iter().map(|r| r.ty).collect())
     );
     // Each source's parameter and result types, by field name, for a
-    // TypeScript module (records are objects there).
+    // TypeScript module (records are objects there). An `answersWidget` module
+    // source (LLP 1126.005 D4) carries a third element mapping each reader's
+    // resource name to its single-request answer type.
     let source_types: Vec<String> = plan
         .sources
         .iter()
         .map(|r| {
+            let source_name = plan.str(r.name);
             let params: Vec<String> = r
                 .params
                 .iter()
                 .map(|p| type_json(plan, plan.source_params[p.0 as usize].ty))
                 .collect();
+            let readers = plan
+                .module_named(source_name)
+                .and_then(|m| {
+                    serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                        .ok()
+                        .and_then(|sub| exact_runner::runner::source_answer_readers(plan, m, &sub))
+                })
+                .map(|iter| {
+                    iter.map(|(name, answer_ty)| {
+                        format!(
+                            "[{}]:{}",
+                            serde_json::to_string(name).unwrap(),
+                            type_descriptors::surface_type_json(plan, answer_ty),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                })
+                .filter(|entries| !entries.is_empty())
+                .map(|entries| format!(",{{{}}}", entries.join(",")))
+                .unwrap_or_default();
             format!(
-                "{}:[[{}],{}]",
-                serde_json::to_string(plan.str(r.name)).unwrap(),
+                "{}:[[{}],{}{readers}]",
+                serde_json::to_string(source_name).unwrap(),
                 params.join(","),
                 type_json(plan, r.ty)
             )

@@ -131,11 +131,12 @@ impl<D: DataSource> Runner<D> {
         let source = self.plan.str(row.source).to_string();
         let resource = self.plan.str(row.name).to_string();
         check_arguments(&resource, args)?;
+        let ty = row.ty;
         if let Some(answer) = (!self.is_listed_source(&source))
             .then(|| {
                 self.seams
                     .source_answer
-                    .and_then(|f| f(&mut self.data, &source, args))
+                    .and_then(|f| f(&mut self.data, &source, args, ty))
             })
             .flatten()
         {

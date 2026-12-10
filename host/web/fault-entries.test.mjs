@@ -7,7 +7,7 @@ import { fixture as wasmAgentFixture } from './glue-fixture.mjs';
 import { stageRuntime } from './tests/stand-ins.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const { faultOp, faultSpecOf, parseFaults } = faultHelpers;
+const { faultOp, faultSpecOf, parseFaults, takeSourceAnswer } = faultHelpers;
 afterEach(() => { delete globalThis.__exactFaults; });
 
 // Wire replies from the runner's source_fault_operation_replies_match_the_wire_snapshots.
@@ -634,6 +634,38 @@ test('answerSource refuses undefined value before arming, and jsFaultRequest pre
     expect(() => faultSpec('/feed\t0\t0\t0\t1\t{"sourceHold":true}\t0')).toThrow(/^fault entry kind `sourceHold` is unavailable$/);
     expect(() => faultSpec('/feed\t0\t0\t0\t1\t{"holdSource":true}\t0', 'ios')).toThrow('hold source does not take a count');
     expect(() => parseFaults('/feed\t0\t0\t0\t1\t{"holdSource":true}\t0', { allowHoldSource: true })).toThrow('hold source does not take a count');
+  } finally {
+    if (prevTypes === undefined) delete globalThis.__exactSourceTypes;
+    else globalThis.__exactSourceTypes = prevTypes;
+  }
+});
+
+test('answerSource checks and decodes each answersWidget reader by its own shape', () => {
+  const prevTypes = globalThis.__exactSourceTypes;
+  try {
+    const progressShape = { readAt: 'n', placements: ['[', { book: ['?', 's'], shelf: ['?', 's'] }] };
+    const libraryShape = { placements: ['[', { book: ['?', 's'] }], readAt: 'n' };
+    globalThis.__exactSourceTypes = {
+      placedWidgets: [['s'], progressShape, { placedProgress: progressShape, placedLibrary: libraryShape }],
+    };
+    const bad = faultOp({
+      answerSource: 'placedWidgets',
+      value: { readAt: 5, placements: [{ book: 'seed-2', shelf: 'reading' }] },
+    });
+    expect(bad.malformed).toBe(true);
+    expect(bad.error).toContain('placedLibrary');
+
+    const ok = faultOp({
+      answerSource: 'placedWidgets',
+      value: { readAt: 5, placements: [{ book: 'seed-2' }] },
+    });
+    expect(ok.error).toBeUndefined();
+    expect(takeSourceAnswer('placedWidgets', 'placedProgress')).toEqual({
+      value: [5, [['seed-2', null]]],
+    });
+    expect(takeSourceAnswer('placedWidgets', 'placedLibrary')).toEqual({
+      value: [[['seed-2']], 5],
+    });
   } finally {
     if (prevTypes === undefined) delete globalThis.__exactSourceTypes;
     else globalThis.__exactSourceTypes = prevTypes;

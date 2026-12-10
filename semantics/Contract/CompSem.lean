@@ -543,7 +543,17 @@ def csettleOwned (fuel : Nat) (cx : RCx) (C : CComponent) (f : Frame) (id : Inst
           | .none => pure true
           | .some g => do pure ((← ceval fuel ce f [] g) matches .bool true)
         if !isOpen then
-          let v := (lookup r.name s).getD (placeholderValue rp r)
+          let v ← match lookup r.name s with
+            | .some v => pure v
+            | .none =>
+              match C.placeholderResources.find? (·.name == r.name ++ "#else") with
+              | .some pr => do
+                let pargs ← evalList fuel { prog := rp, slots := [], now := cx.env.root.now } false [] pr.args
+                let pv ← cx.oracle.ask pr.source pargs pr.name
+                if !conforms rp pv pr.ty then
+                  throw (.refused s!"resource `{pr.name}` of the wrong shape")
+                pure pv
+              | .none => pure (placeholderValue rp r cx.env.root.resources)
           if (lookup r.name s).isNone || (lookup (ownedArgs r.name) s).isSome then changed := true
           s := (putSlot s r.name v).filter (·.1 != ownedArgs r.name)
         else

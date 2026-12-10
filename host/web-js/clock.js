@@ -249,9 +249,10 @@ function advanceDue(to, wall, stop, timers) {
         next.gen === gen && next.due === due
           ? beatAfter(at, next.ms, Math.max(clock.now, wall ? to : clock.now))
           : clock.now + next.ms;
+    if (ok !== true && typeof ok !== 'string') ok = journal.at(-1);
     drainAdvanceFocus?.();
     if (FireRefusal) return FireRefusal;
-    if (ok !== true) return journal.at(-1);
+    if (ok !== true) return ok;
     if (!head && !then && next.change) return true;
     if (stop?.()) {
       stopped = true;

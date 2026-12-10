@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { appCrateName, ensurePackageGpu, findLinuxBin, gpuModules, gpuVersionMatches, gpuView, gpuWorkspaceInputs, joinMetadata, joinsGpu, lockBlocks, mergeLockBlocks, outsideExact2, packageGpuLock, packageGpuManifest, SDK_CRATES, settlePackageGpu, settlePackageGpuLock, unregisteredSurfaces } from './app-shells.mjs';
 import { fresh } from '../host/web-js/module.mjs';
 import { withoutExtensions } from '../host/apple/extensions.mjs';
-import { bakeTarget, carriesWebView, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, patchLines } from './app.mjs';
+import { bakeTarget, carriesWebView, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, patchLines, resolveApp } from './app.mjs';
 import { ANDROID_TARGET, androidBinary, androidBuild } from './agent-android.mjs';
 import { bakedPlans, linuxPlanBinary, webChanges, webNeeds } from './agent-launch.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
@@ -128,6 +128,17 @@ test('the Linux build refuses an app with no host, builds only the host it names
     assert.deepEqual([elsewhere.status, elsewhere.stdout, elsewhere.stderr.endsWith(`the Linux build did not make ${host}\n`)], [1, '', true]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
+
+test('material-specimens has no Linux host because its drawer lives under src/bin', () => {
+  const specimens = resolveApp('material-specimens');
+  assert.equal(findLinuxBin(specimens), null);
+  const refused = spawnSync(process.execPath, ['scripts/build-linux.mjs', 'material-specimens'], {
+    cwd: resolve(import.meta.dir, '..'), encoding: 'utf8',
+  });
+  assert.deepEqual([refused.status, refused.stdout, refused.stderr], [
+    1, '', 'material-specimens has no Linux host: material-specimens-linux builds no binary from src/main.rs (it builds material-specimens)\n',
+  ]);
+});
 
 test('the Linux iframe module is Cargo\'s exact_web library for the host\'s target and profile', () => {
   const app = (hasGpu) => ({ hasGpu, manifest: { gpu: { modules: {} } } });

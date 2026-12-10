@@ -715,14 +715,16 @@ export function takeSourceFault(source) {
 }
 
 /** Consume a live `answer source` fixture, decoding against `globalThis.__exactSourceTypes` when available. */
-export function takeSourceAnswer(source) {
+export function takeSourceAnswer(source, reader) {
   if (!AGENT_ADMITTED) return null;
   const entry = state().entries.find(f => f.family === 'source' && f.hasAnswer && live(f) && f.prefix === source);
   if (!entry) return null;
   entry.hits += 1;
   if (entry.left !== null) entry.left -= 1;
   say(`source answered (driver fixture): ${source}`);
-  const schema = globalThis.__exactSourceTypes?.[source]?.[1];
+  const typeEntry = globalThis.__exactSourceTypes?.[source];
+  const readers = typeEntry?.[2];
+  const schema = reader !== undefined && readers && Object.hasOwn(readers, reader) ? readers[reader] : typeEntry?.[1];
   const value = schema !== undefined ? decodeSourceValue(entry.answer, schema) : structuredClone(entry.answer);
   return { value };
 }
@@ -960,7 +962,16 @@ export function faultOp(req, options) {
     const types = globalThis.__exactSourceTypes;
     if (types) {
       if (!Object.hasOwn(types, req.answerSource)) return { error: `answer source ${req.answerSource}: the app has no source \`${req.answerSource}\`` };
-      try { decodeSourceValue(req.value, types[req.answerSource][1]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}` }; }
+      const typeEntry = types[req.answerSource];
+      const readers = typeEntry[2];
+      const names = readers ? Object.keys(readers) : [];
+      if (names.length) {
+        for (const name of names) {
+          try { decodeSourceValue(req.value, readers[name]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}, as \`${name.split('#')[0]}\` reads it` }; }
+        }
+      } else {
+        try { decodeSourceValue(req.value, typeEntry[1]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}` }; }
+      }
     }
     const same = f => f.family === 'source' && f.prefix === req.answerSource;
     const next = entries.filter(f => !same(f));

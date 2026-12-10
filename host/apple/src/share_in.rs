@@ -96,6 +96,9 @@ impl<D: DataSource> Host<D> {
         // or a prior held step fails, commit its receipts and keep the inbox untouched
         // so Swift applies the batch and retries without deleting or duplicating the share.
         let pre = self.runner.advance_timed(self.now_ms);
+        if let Some(err) = pre.error {
+            return (self.commit(&pre.receipts, Some(format!("{err:?}"))), None);
+        }
         if pre.needs_apply || pre.stopped_on_request {
             return (
                 self.commit(
@@ -104,9 +107,6 @@ impl<D: DataSource> Host<D> {
                 ),
                 None,
             );
-        }
-        if let Some(err) = pre.error {
-            return (self.commit(&pre.receipts, Some(format!("{err:?}"))), None);
         }
         let mut receipts = pre.receipts;
         if inbox.is_some() {

@@ -366,3 +366,53 @@ test('drive schedules past-due waited timers after reschedule races and hidden w
     }
   }
 });
+
+test('advance returns the queued-send refusal line even when recommit logs a later line', async () => {
+  const { sig, data, journal, say, effect, end } = await import('./rt.js');
+  const { mut, M } = await import('./resources.js');
+  const { queues } = await import('./schedule.js');
+  const prevAnswer = data.answer;
+  clock.agent = true;
+  clock.now = 0;
+  clock.timers.length = 0;
+  Mutations.length = 0;
+  const savedJournal = journal.splice(0, journal.length);
+  let resolveFirst;
+  try {
+    data.answer = (source, args) => {
+      if (source === 'sendOp') {
+        if (args[0] === 1) return { promise: new Promise(r => { resolveFirst = r; }) };
+        throw new Refusal('bad queued arg');
+      }
+      return { v: null };
+    };
+    const m = mut('save', sig(null), [], null, 1, false);
+    queues([[]]);
+    // Log a later journal line when the refused queued send's recommit turns pending off.
+    const stop = effect(() => {
+      if (!m.pend()) say('after recommit settled');
+    });
+    try {
+      commit(() => {
+        M(m, 'sendOp', [1]);
+        M(m, 'sendOp', [2]);
+      });
+      // Resolve first send so the queued second send becomes due (`m.next = clock.now`).
+      resolveFirst('ok');
+      await Promise.resolve();
+      await Promise.resolve();
+      const result = advance(0, false);
+      expect(typeof result).toBe('string');
+      expect(result).toContain('save queued send refused: bad queued arg');
+      expect(journal.at(-1)).toContain('after recommit settled');
+    } finally {
+      end(stop);
+    }
+  } finally {
+    data.answer = prevAnswer;
+    Mutations.length = 0;
+    clock.timers.length = 0;
+    clock.agent = false;
+    journal.splice(0, journal.length, ...savedJournal);
+  }
+});
