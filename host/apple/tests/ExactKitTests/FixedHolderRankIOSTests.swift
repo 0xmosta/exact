@@ -444,5 +444,38 @@ final class FixedHolderRankIOSTests: XCTestCase {
         p.reset()
         XCTAssertTrue(vpOrphan.superview == nil && vp.subviews.isEmpty)
     }
+
+    func testViewportHolderMountsLazilyAndUnmountsWhenEmpty() throws {
+        let p = Presenter(), frame = CGRect(x: 0, y: 0, width: 400, height: 400)
+        presenter = p
+        let w = makeWindow(frame, scene: nil, root: nil)
+        let mount = UIView(frame: frame)
+        w.addSubview(mount)
+        p.viewport.frame = frame
+        p.documentMount.frame = frame
+        mount.addSubview(p.viewport)
+        mount.addSubview(p.documentMount)
+
+        // Ordinary screen without viewport-fixed nodes never mounts viewportHolder.
+        add([b(1), b(2, at: [0, 0, 100, 100])], [(1, [2])], roots: [1])
+        XCTAssertNil(p.fixedOverlay.viewportHolder.superview, "viewportHolder stays unmounted without fixed nodes")
+
+        // First viewport-fixed node mounts viewportHolder above documentMount and receives hits.
+        add([b(3, 4, "viewport:1", at: [20, 20, 80, 80])], [(1, [2, 3])])
+        let vp = p.fixedOverlay.viewportHolder
+        XCTAssertTrue(vp.superview === mount, "viewportHolder mounts when a viewport-fixed node appears")
+        XCTAssertEqual(mount.subviews.firstIndex(of: vp), (mount.subviews.firstIndex(of: p.documentMount) ?? -1) + 1)
+        XCTAssertTrue(try hit(50, 50)?.isDescendant(of: v(3)) == true)
+
+        // Clearing fixedHost restores the node and unmounts the empty viewportHolder.
+        apply([setHost(3, nil)])
+        XCTAssertNil(vp.superview, "viewportHolder unmounts once its last fixed node restores")
+
+        // Re-mounting and destroying also unmounts cleanly.
+        apply([setHost(3, "viewport:1")])
+        XCTAssertTrue(vp.superview === mount)
+        apply([op("destroy", 3)])
+        XCTAssertNil(vp.superview, "viewportHolder unmounts once its last fixed node is destroyed")
+    }
 }
 #endif

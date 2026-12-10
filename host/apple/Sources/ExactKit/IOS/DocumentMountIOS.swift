@@ -64,6 +64,12 @@ extension Presenter {
         if mount.transform != viewport.transform { mount.transform = viewport.transform }
         if mount.bounds != viewport.bounds { mount.bounds = viewport.bounds }
         if mount.center != viewport.center { mount.center = viewport.center }
+        if fixedOverlay.viewportHolder.superview != nil {
+            placeViewportFixedHolder()
+        }
+    }
+
+    func placeViewportFixedHolder() {
         let fixed = fixedOverlay.viewportHolder, m = pageMargins
         let fixedBounds = CGRect(origin: CGPoint(x: -m.left, y: -m.top), size: viewport.bounds.size)
         if fixed.transform != viewport.transform { fixed.transform = viewport.transform }

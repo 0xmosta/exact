@@ -49,6 +49,7 @@ package final class FixedOverlay {
     private var mountedIn: [UInt32: FixedHolder] = [:]
     private var pending: Set<UInt32> = []
     private var seq: UInt64 = 0
+    private var viewportHolderMountedByOverlay = false
     private weak var presenter: Presenter?
     var rankCount = 0
 
@@ -112,7 +113,13 @@ package final class FixedOverlay {
 
     /// Mounts, moves, reorders, or restores any fixed view whose `fixedHost` or rank changed.
     func sync(in presenter: Presenter) {
-        guard !pending.isEmpty else { return }
+        if pending.isEmpty {
+            if viewportHolderMountedByOverlay, viewportHolder.subviews.isEmpty, viewportHolder.entries.isEmpty {
+                viewportHolder.removeFromSuperview()
+                viewportHolderMountedByOverlay = false
+            }
+            return
+        }
         self.presenter = presenter
         let ids = Array(pending)
         pending.removeAll(keepingCapacity: true)
@@ -152,6 +159,9 @@ package final class FixedOverlay {
             PaintOrder.changed(holder)
         }
         for holder in dirtyHolders.values { reorder(holder, in: presenter) }
+        if dirtyHolders[ObjectIdentifier(viewportHolder)] != nil || viewportHolderMountedByOverlay {
+            syncViewportHolderMount(in: presenter)
+        }
         if regridFlying { presenter.flightHost.regridSlots() }
     }
 
@@ -193,6 +203,7 @@ package final class FixedOverlay {
         detach.forEach { $0.removeFromSuperview() }
         affected.values.forEach { PaintOrder.changed($0) }
         PaintOrder.end()
+        if affected[ObjectIdentifier(viewportHolder)] != nil { syncViewportHolderMount(in: presenter) }
     }
 
     private func dropHolders(for owner: NodeView) {
@@ -223,6 +234,10 @@ package final class FixedOverlay {
         mountedIn.removeAll()
         viewportHolder.subviews.forEach { $0.removeFromSuperview() }
         viewportHolder.entries.removeAll()
+        if viewportHolderMountedByOverlay {
+            viewportHolder.removeFromSuperview()
+            viewportHolderMountedByOverlay = false
+        }
         for holder in blockHolders.values { holder.removeFromSuperview() }
         for holder in cbHolders.values { holder.removeFromSuperview() }
         blockHolders.removeAll()
@@ -233,6 +248,7 @@ package final class FixedOverlay {
     private func resolve(_ spec: String, in presenter: Presenter) -> (FixedHolder, UInt32)? {
         let parts = spec.split(separator: ":")
         if parts.count == 2, parts[0] == "viewport", let parent = UInt32(parts[1]) {
+            mountViewportHolderIfNeeded(in: presenter)
             return (viewportHolder, parent)
         }
         if parts.count == 3, parts[0] == "block", let id = UInt32(parts[1]), let parent = UInt32(parts[2]), let owner = presenter.views[id] {
@@ -304,6 +320,28 @@ package final class FixedOverlay {
         }
         holder.clearWhenEmpty = true
         PaintOrder.changed(holder)
+    }
+
+    private func mountViewportHolderIfNeeded(in presenter: Presenter) {
+        guard viewportHolder.superview == nil, let host = presenter.viewport.superview else { return }
+        if presenter.documentMount.superview === host {
+            host.insertSubview(viewportHolder, aboveSubview: presenter.documentMount)
+        } else {
+            host.insertSubview(viewportHolder, aboveSubview: presenter.viewport)
+        }
+        viewportHolderMountedByOverlay = true
+        presenter.placeViewportFixedHolder()
+    }
+
+    private func syncViewportHolderMount(in presenter: Presenter?) {
+        if viewportHolder.subviews.isEmpty && viewportHolder.entries.isEmpty {
+            if viewportHolderMountedByOverlay {
+                viewportHolder.removeFromSuperview()
+                viewportHolderMountedByOverlay = false
+            }
+        } else if let presenter {
+            mountViewportHolderIfNeeded(in: presenter)
+        }
     }
 
     private func rank(_ holder: FixedHolder) {
