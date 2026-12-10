@@ -885,8 +885,10 @@ extension NodeView {
     }
     /// Along one axis of `sv`: the content's length on the pixel grid from this box's place (`raw`), the box's length
     /// (`box`), how far content the layout flowed from the end lies before the start (`shift`, as `contentShift`), and
-    /// whether the content fits the box as layout placed it, where the kernel gives the axis no range (`scroll_max`,
-    /// `kernel/src/scroll_extent.rs`).
+    /// whether the content fits the box as layout placed it, within half a point, as the kernel's cross-axis check
+    /// counts an overflow of half a point or less as none (`cross_axis_x_eligible`). Content that fits an axis a person
+    /// does not scroll has no shift: it rests with its start edge where layout put it, as the kernel has it, whatever
+    /// pixel the grid draws its overflow on.
     package func contentFit(_ sv: UIScrollView, vertical: Bool) -> (raw: CGFloat, box: CGFloat, shift: CGFloat, fits: Bool) {
         let s = presenter?.gridScale ?? 1, o = contentGridOrigin, outset = scrollOutset
         let box = vertical ? max(0, sv.bounds.height - outset.top - outset.bottom) : max(0, sv.bounds.width - outset.left - outset.right)
@@ -894,7 +896,11 @@ extension NodeView {
         let shift = origin < 0 ? max(0, -PixelGrid.length(origin, from: o, vertical: vertical, scale: s)) : 0
         let size = zoomExtent ?? content, laid = grid?.layout.size ?? laidOutBox.size
         let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s)
-        return (raw, box, shift, (vertical ? size.height - laid.height : size.width - laid.width) <= 0.5 && shift == 0)
+        // Measure content that flows from the end by how far its origin lies before the start, a length the batch carries
+        // as one value, since its length less the box's subtracts two values rounded apart
+        let overflow = origin < 0 ? -origin : vertical ? size.height - laid.height : size.width - laid.width
+        let fits = overflow <= 0.5
+        return (raw, box, fits && !(vertical ? sv.allowsVerticalScroll : sv.allowsHorizontalScroll) ? 0 : shift, fits)
     }
 }
 extension UIColor {
