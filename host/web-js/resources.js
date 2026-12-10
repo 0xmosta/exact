@@ -42,6 +42,7 @@ import {
 import { clock, armedAt, drive, timerExecution, useMutations, Origin, Invocation } from './clock.js';
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
 import { Sh } from './pieces.js';
+const STORE_WRITES = true;
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
 const CALL_ID = Symbol.for('exact.call-id');
@@ -1058,9 +1059,11 @@ export function res(
     r.gone = true;
     r.landing = null;
   });
-  Store.onWrite = notifyStoreWrite;
-  Store.onPeer = notifyPeerStore;
-  Store.isStale = storeStale;
+  if (STORE_WRITES) {
+    Store.onWrite = notifyStoreWrite;
+    Store.onPeer = notifyPeerStore;
+    Store.isStale = storeStale;
+  }
   Resources.push(r);
   m.p = () => (m(), pend());
   m.c = () => (m(), cur());

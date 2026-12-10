@@ -366,25 +366,36 @@ const hasLists = !!(otherWriter || plan.includes('import"./list-items.js";') || 
 const hasScrollCommands = !!(otherWriter || hasLists || /\bscroll(?:IntoView|By)\b/.test(plan)), hasFullscreen = !!(otherWriter || /\brequestFullscreen\b/.test(plan));
 const hasDocumentScroll = !!(otherWriter || plan.includes('./document-scroll.js')), hasMenuRoles = !!(otherWriter || hasLists || !existsSync(resolve(gen, 'input.flag')) || !readFileSync(resolve(gen, 'input.flag'), 'utf8').split('\n').includes('ROVING'));
 const flagFalse = (file, pairs) => { const off = pairs.filter(([, on]) => !on).map(([k]) => k); if (off.length) vgen.write(file, writeFalse(vgen.read(file), `host/web-js/${file}`, off)); };
-flagFalse('rt.js', [['LISTS', hasLists], ['SCROLL_COMMANDS', hasScrollCommands], ['FULLSCREEN_COMMAND', hasFullscreen]]);
 flagFalse('tree.js', [['GPU_PLACEMENT', hasGpuArtifacts], ['LINK_HREFS', planWriters.writes('a:href')], ['DOCUMENTS', documents], ['LISTS', hasLists], ['STATIC_STYLE', plan.includes('"style":')], ['SCROLL_DOCUMENT', hasDocumentScroll], ['MENU_ROLES', hasMenuRoles]]);
 flagFalse('mount.js', [['DOCUMENTS', documents], ['LISTS', hasLists], ['TASK_REGIONS', hasTaskRegions]]);
 flagFalse('commands.js', [['MARKUP_EDITOR', !!(otherWriter || existsSync(resolve(gen, 'editor.flag')))]]);
 const hasAutofocus = !!(otherWriter || planWriters.writes('a:autofocus')), bootAutofocus = documents && hasAutofocus, earlyFocus = documents && (hasAutofocus || /\bonFocus(?:Within)?\b/.test(plan));
 flagFalse('focus.js', [['AUTOFOCUS', hasAutofocus], ['BOOT_AUTOFOCUS', bootAutofocus], ['EARLY_FOCUS', earlyFocus]]);
-// The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
-// and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
-{ const lower = hostSrc(resolve(here, 'lower.js')); vgen.write('lower.js', withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : vgen.read(f) })))); }
 // Canvas 2D surfaces (a loaded chunk: this runtime's engine over the web host's own replayer) are drawn by the Rust
 // data module, or by a TypeScript source's `draw` in the page (ts-draw.js, in the same chunk).
 const canvas2d = existsSync(resolve(gen, 'canvas2d.flag'));
-vgen.stageCopy(resolve(here, 'canvas2d.js'), 'canvas2d.js');
-// An image's pictures in the browser's floating window, loaded on first use (commands.js, LLP 1042 §9).
-vgen.stageCopy(resolve(here, 'picture-in-picture.js'), 'picture-in-picture.js');
 // `exactTime`: the runner's reserved source (runner/src/time.rs), answered before the app's, as the web host tells the
 // wasm runner (navigation.js). The whole map: its type strings hold braces, so a source sorted before it (`advance`, a
 // nested shape) once hid `exactTime` and its app could not boot.
 const sources = JSON.parse(plan.match(/export const sources=(\{.*?\});export const wait=/)?.[1] ?? '{}');
+// A source a data module answers: not runner-owned, nor a native module's.
+const asks = Object.keys(sources).some(name => !runnerOwnedSource(name) && !moduleFlag.sources.includes(name));
+// A Rust data module is called only for a source the plan asks or a canvas it draws (rust-data.js `install`), so a
+// production page whose plan does neither does not link it, nor the grant parser it would bring (LLP 1047.002 D3).
+// A development page links it (LLP 1047 D7).
+const rustLinked = rust && (!production || asks || canvas2d);
+const hasStoreWrites = !production || ts || rustLinked || !!otherWriter;
+const hasToolProvenance = !production || !!otherWriter || plan.includes('./calls.js') || plan.includes('./modules.js');
+const hasProvenance = hasToolProvenance || ts || rustLinked || plan.includes('./fetches.js');
+flagFalse('rt.js', [['LISTS', hasLists], ['SCROLL_COMMANDS', hasScrollCommands], ['FULLSCREEN_COMMAND', hasFullscreen], ['STORE_WRITES', hasStoreWrites]]);
+flagFalse('resources.js', [['STORE_WRITES', hasStoreWrites]]);
+flagFalse('clock.js', [['PROVENANCE', hasProvenance], ['TOOL_PROVENANCE', hasToolProvenance]]);
+// The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
+// and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
+{ const lower = hostSrc(resolve(here, 'lower.js')); vgen.write('lower.js', withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : vgen.read(f) })))); }
+vgen.stageCopy(resolve(here, 'canvas2d.js'), 'canvas2d.js');
+// An image's pictures in the browser's floating window, loaded on first use (commands.js, LLP 1042 §9).
+vgen.stageCopy(resolve(here, 'picture-in-picture.js'), 'picture-in-picture.js');
 const time = Object.hasOwn(sources, 'exactTime');
 // Done once ahead of the first render (mount.js `ahead`): the first `Intl` read, the safe-area probe. `symbolsFirst`: the plan binds an image's source, and `exact.ready` is its first render's wait for symbols.js (image-source.js `first`).
 // `pictures`: the plan links an image module. Such a plan's first render takes `ahead`'s task whatever work that has: started in the task that swaps a served page's sheet for the plan's, it would hold the restyle the swap asks for.
@@ -393,12 +404,6 @@ if (Object.keys(moduleFlag.extensions).length) {
   const entries = webPackageEntries(appDir, moduleFlag.extensions, production, m => console.warn(`${app}: ${m}`));
   for (const [extension, code] of entries) vgen.write(`ext-${extension}.js`, code);
 }
-// A source a data module answers: not runner-owned, nor a native module's.
-const asks = Object.keys(sources).some(name => !runnerOwnedSource(name) && !moduleFlag.sources.includes(name));
-// A Rust data module is called only for a source the plan asks or a canvas it draws (rust-data.js `install`), so a
-// production page whose plan does neither does not link it, nor the grant parser it would bring (LLP 1047.002 D3).
-// A development page links it (LLP 1047 D7).
-const rustLinked = rust && (!production || asks || canvas2d);
 // A file input, `saveFile` or `share` (files.js), registered before any press.
 const files = existsSync(resolve(gen, 'files.flag'));
 // A declared sound or a sound command (sounds.js, LLP 1096 D5): the flag is the plan's table.

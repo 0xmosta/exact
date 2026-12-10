@@ -778,7 +778,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     undo = [],
     saved = Resources.map(r => r.save()),
     held = Mut?.save(),
-    store = Store.save(),
+    store = STORE_WRITES ? Store.save() : null,
     queued = Sched?.save(),
     writes = Ov.save();
   const cause = Origin.cause();
@@ -836,16 +836,18 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         settle();
         if (Writes.error) throw Writes.error;
         // A store write re-asks only resources whose read secrets changed, until quiet.
-        for (let k = 0; Store.dirty && k < 4; k++) {
-          const changed = Store.changed;
-          Store.changed = new Set();
+        if (STORE_WRITES) {
+          for (let k = 0; Store.dirty && k < 4; k++) {
+            const changed = Store.changed;
+            Store.changed = new Set();
+            Store.dirty = false;
+            for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
+            settle();
+            if (Writes.error) throw Writes.error;
+          }
           Store.dirty = false;
-          for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
-          settle();
-          if (Writes.error) throw Writes.error;
+          Store.changed.clear();
         }
-        Store.dirty = false;
-        Store.changed.clear();
         // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
         step = 'arming its tasks and sequences';
         Tabs.prepare?.();
@@ -876,7 +878,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       if (held) Mut.restore(held);
       Sched?.restore(queued);
       Ov.restore(writes);
-      Store.restore(store);
+      if (STORE_WRITES) Store.restore(store);
       // what would have gone says so (ts-stream.js, ts-data.js)
       for (const go of Out) go.refused?.(e?.message ?? e);
       Out = [];
@@ -1016,7 +1018,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         Sched?.scan(false);
       } else {
         clock.epoch++;
-        Store.persist();
+        if (STORE_WRITES) Store.persist();
         for (const r of Resources) retainedAnswer(r, say);
         while (sent < out.length) out[sent++]();
         if (Open.size) closeLetGo(inflight, say);
@@ -1247,6 +1249,7 @@ export function namedActions(table) {
   let i = 0;
   return (fn, types, skip, labels) => act(fn, types, skip, labels, names[i++]);
 }
+const STORE_WRITES = true;
 const LISTS = true, SCROLL_COMMANDS = true, FULLSCREEN_COMMAND = true;
 /** The host commands, by name; a loaded piece adds its own (list.js `scrollIntoView`). */
 export const Hosts = {
@@ -1371,7 +1374,7 @@ const RELEASE_STATE = null;
 const RELEASE_SECRET = null;
 export const statePrefix = () => RELEASE_STATE ?? Kept("state");
 export const secretPrefix = () => RELEASE_SECRET ?? Kept("secret");
-export const Store = {
+export const Store = STORE_WRITES ? {
   map: new Map(),
   writes: [],
   pending: new Map(),
@@ -1430,7 +1433,7 @@ export const Store = {
     Rev++;
     this.onPeer?.(k);
   },
-};
+} : { map: new Map(), writes: [], rev: 0, get: () => undefined, persist() {}, load() {} };
 // A release build's DEVELOPMENT_STORE is null: it inspects nothing, and its bundle drops the inspection's code.
 export const Inspections = DEVELOPMENT_STORE
   ? resourceInspection(true, () => clock.now)

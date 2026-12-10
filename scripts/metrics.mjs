@@ -289,12 +289,18 @@ if (process.argv.includes('--stress-url')) {
 // LLP 1213 D1: split stable runtime into its own content-hashed `runtime-<hash>.js` chunk (with modulepreload)
 // for plans >= 2 KiB, cutting repeat-visit transfer after a copy edit by 90.3%–96.5% (entry drops 85%–96%;
 // eager rises ~1.05%–1.76% from brotli cross-file window and ES export boundary; `hello` stays unsplit).
+// Gate `Origin` provenance and `Store` write/peer paths on plans that can reach them:
+// `PROVENANCE` / `TOOL_PROVENANCE` (clock.js) drop unused cause/tool/wake helpers, and
+// `STORE_WRITES` (rt.js, resources.js) drops late store-write commit logic when no data module is linked.
+// `hello` drops 1,218 B (-11.8%), `video-player` eager drops 1,598 B (-3.3%), `starter` eager drops 433 B,
+// `realworld` eager drops 399 B, and `caltrain` entry/eager drop 30 / 380 B; `starter` and `realworld`
+// entry chunks move by +17 and +32 B from runtime chunk filename hash churn alone (LLP 1047.002 D5.1).
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10304, eager: 10304 },
-  starter: { target: 45 * 1024, entry: 3125, eager: 88361 },
-  realworld: { target: 45 * 1024, entry: 11533, eager: 119369 },
-  'video-player': { target: 17 * 1024, entry: 4888, eager: 47858 },
-  caltrain: { target: 25 * 1024, entry: 10858, eager: 135583 },
+  hello: { target: 14 * 1024, entry: 9086, eager: 9086 },
+  starter: { target: 45 * 1024, entry: 3142, eager: 87928 },
+  realworld: { target: 45 * 1024, entry: 11565, eager: 118970 },
+  'video-player': { target: 17 * 1024, entry: 4888, eager: 46260 },
+  caltrain: { target: 25 * 1024, entry: 10828, eager: 135203 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

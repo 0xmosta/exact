@@ -396,6 +396,7 @@ export const x_performanceNow = () => {
 // Provenance on the JS target (LLP 1133.002 D12, LLP 1133.023 D7a, LLP 1133.035 D16; runner/src/runner/provenance.rs):
 // a single immutable cause value carrying folded origin, invocation/owner, full cause bitset, D4a call flag,
 // background-action flag, data-code flag and user-input flag, restored by one helper (`Origin.as`).
+const PROVENANCE = true, TOOL_PROVENANCE = true;
 const ORIGIN_RANK = { device: 0, wake: 1, tool: 2, action: 3, app: 4 };
 const ORIGIN_BIT = { device: 1, wake: 2, tool: 4, action: 8, app: 16 };
 const mkCause = (origin, id = 0, call = false, extra = null) =>
@@ -423,27 +424,74 @@ const showsWindow = (name, args) =>
     ? !args?.length || args[0] == null
     : name === 'panel' || name === 'relaunch' || name === 'openDevTools';
 const hiddenShowReason = c => (Origin.has(c, 'tool') ? 'tool call' : c.backgroundAction ? 'background action' : null);
-export const Origin = {
+const MINIMAL_ORIGIN = {
+  current: null,
+  input: false,
+  now: () => 'app',
+  person: (input = false) => (input ? PERSON_INPUT : PERSON),
+  boot: () => PERSON,
+  device: () => DEVICE,
+  none: () => NO_CAUSE,
+  from: x => (x && typeof x === 'object' ? x : PERSON),
+  has: () => false,
+  only: (c, word) => word === 'app',
+  unowned: c => c,
+  ownedBy: c => c,
+  withoutInvocation: c => c,
+  noInput: c => c,
+  withInput: c => c,
+  inputStarted: c => !!c?.input,
+  persons: () => true,
+  join: (a, b) => a ?? b,
+  pageShown: () => globalThis.document?.visibilityState !== 'hidden',
+  cause: () => PERSON,
+  as: (cause, f) => f(),
+  shownCause: () => PERSON,
+  asShown: (shown, f) => f(),
+  asNone: f => f(),
+  run: (origin, f) => f(),
+};
+export const Origin = PROVENANCE ? {
   least: (a, b) => ((ORIGIN_RANK[b] ?? 0) < (ORIGIN_RANK[a] ?? 0) ? b : a),
   current: null,
   input: false,
-  dispatchingHidden: false,
-  toolCauses: new Set(),
+  ...(TOOL_PROVENANCE ? {
+    dispatchingHidden: false,
+    toolCauses: new Set(),
+    wakeCause: id => mkCause('wake', id, false),
+    backgroundAction: id => mkCause('action', id, false, { backgroundAction: true }),
+    callCause: (id, press = false, foreground = true) =>
+      mkCause(press ? 'action' : 'tool', id, true, press && !foreground ? { backgroundAction: true } : null),
+    modelTool: () => MODEL_TOOL,
+    withoutInvocation: c => (c.id || c.owner ? Object.freeze({ ...c, id: 0, owner: 0 }) : c),
+    inputStarted: c => !!c?.input && Origin.only(c, 'app'),
+    refused(name, from, args) {
+      const c = Origin.from(from);
+      if ((!Origin.pageShown() || Origin.dispatchingHidden) && showsWindow(name, args)) {
+        const reason = hiddenShowReason(c);
+        if (reason) {
+          if (c.call) Origin.callSkipped?.(name, c);
+          say(`${name}: refused: hidden page (${reason})`);
+          return true;
+        }
+      }
+      if (c.call && Origin.callRefuses?.(name, c)) return true;
+      if ((Origin.has(c, 'wake') || Origin.has(c, 'action')) && Origin.wakeRefuses?.(name, c, args)) return true;
+      return false;
+    },
+  } : {}),
   now: defaultNow,
   person: (input = false) => (input ? PERSON_INPUT : PERSON),
   boot: () => PERSON,
   device: () => DEVICE,
   none: () => NO_CAUSE,
-  wakeCause: id => mkCause('wake', id, false),
-  backgroundAction: id => mkCause('action', id, false, { backgroundAction: true }),
-  callCause: (id, press = false, foreground = true) =>
-    mkCause(press ? 'action' : 'tool', id, true, press && !foreground ? { backgroundAction: true } : null),
-  modelTool: () => MODEL_TOOL,
   ofOrigin(origin, id = 0, input = false) {
     if (origin === 'app') return id ? mkCause('app', id, false, { input }) : input ? PERSON_INPUT : PERSON;
-    if (origin === 'action') return mkCause('action', id, false, { backgroundAction: true });
-    if (origin === 'tool') return mkCause('tool', id, true);
-    if (origin === 'wake') return mkCause('wake', id, false);
+    if (TOOL_PROVENANCE) {
+      if (origin === 'action') return mkCause('action', id, false, { backgroundAction: true });
+      if (origin === 'tool') return mkCause('tool', id, true);
+      if (origin === 'wake') return mkCause('wake', id, false);
+    }
     return mkCause('device', id, false);
   },
   from: x => (x && typeof x === 'object' && 'causes' in x ? x : Origin.ofOrigin(x ?? 'device')),
@@ -451,17 +499,15 @@ export const Origin = {
   only: (c, word) => c?.causes === (ORIGIN_BIT[word] ?? 0),
   unowned: c => (c.owner ? Object.freeze({ ...c, owner: 0 }) : c),
   ownedBy: (c, owner) => (c.owner === owner ? c : Object.freeze({ ...c, owner })),
-  withoutInvocation: c => (c.id || c.owner ? Object.freeze({ ...c, id: 0, owner: 0 }) : c),
   noInput: c => (c.input ? Object.freeze({ ...c, input: false }) : c),
   withInput: (c, on) =>
     on && Origin.only(c, 'app') ? (c.input ? c : Object.freeze({ ...c, input: true })) : Origin.noInput(c),
-  inputStarted: c => !!c?.input && Origin.only(c, 'app'),
-  persons: c => c.origin === 'app' || (c.origin === 'action' && isLive(c.id)),
+  persons: c => c.origin === 'app' || (TOOL_PROVENANCE && c.origin === 'action' && isLive(c.id)),
   join(a, b) {
     if (!a) return b;
     if (!b) return a;
     if (a === b) return a;
-    const grants = c => c.origin === 'app' || c.origin === 'action';
+    const grants = c => c.origin === 'app' || (TOOL_PROVENANCE && c.origin === 'action');
     const ra = ORIGIN_RANK[a.origin] ?? 0, rb = ORIGIN_RANK[b.origin] ?? 0;
     const pa = !grants(a) || Origin.persons(a), pb = !grants(b) || Origin.persons(b);
     const least = rb < ra || (rb === ra && !pb && pa) ? b : a;
@@ -528,30 +574,16 @@ export const Origin = {
       const list = m.parallel ? m.tickets : m.ticket ? [m.ticket] : [];
       for (const t of list) if (t?.cause && (!t.held || t.held())) fold(t.cause);
     }
-    for (const entry of Origin.toolCauses) if (entry.cause) fold(entry.cause);
+    if (TOOL_PROVENANCE) for (const entry of Origin.toolCauses) if (entry.cause) fold(entry.cause);
     const base = folded ?? NO_CAUSE;
     return Object.freeze({ ...base, owner: 0, data: true, none: false });
   },
-  refused(name, from, args) {
-    const c = Origin.from(from);
-    if ((!Origin.pageShown() || Origin.dispatchingHidden) && showsWindow(name, args)) {
-      const reason = hiddenShowReason(c);
-      if (reason) {
-        if (c.call) Origin.callSkipped?.(name, c);
-        say(`${name}: refused: hidden page (${reason})`);
-        return true;
-      }
-    }
-    if (c.call && Origin.callRefuses?.(name, c)) return true;
-    if ((Origin.has(c, 'wake') || Origin.has(c, 'action')) && Origin.wakeRefuses?.(name, c, args)) return true;
-    return false;
-  },
-};
+} : MINIMAL_ORIGIN;
 /** A call's id follows its requests, replies, queued sends and `then`s (LLP 1133.023 D7); a person's commit has 0.
  * `letGo` is calls.js's once the app has tools: until then every commit is a person's. `pending` is what a
  * call waits for besides its requests, each with the call's `id`: a supersession a replacing commit has not published,
  * and a tree update of its own that a view transition defers (shared.js). */
-export const Invocation = {
+export const Invocation = TOOL_PROVENANCE ? {
   id: 0,
   pending: new Set(),
   run(id, f) {
@@ -571,6 +603,6 @@ export const Invocation = {
     }
   },
   letGo() {},
-};
+} : { id: 0, pending: new Set(), run: (id, f) => f(), letGo() {} };
 // Put on the link here, once both exist: rt.js imports clock.js before resources.js.
 Object.assign(Link, { Origin, Invocation });
