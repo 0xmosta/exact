@@ -544,7 +544,7 @@ fn unpainted_popover_refused_and_painted_menu_stays_native() {
     assert_eq!(
         count_journal(
             &p,
-            "popover \"bare\" refused: this host presents an alert-shaped alertdialog (text, one cancel, at most three buttons) and a menu popover (button rows); this host presents an authored dialog or popover only when its author painted its surface (a background colour or image, LLP 1035.001 D11); a chooser, a plain dialog and an unpainted popover that is no menu are not built (LLP 1115.001 D10)"
+            "popover \"bare\" refused: this host presents an alert-shaped alertdialog (text, one cancel, at most three buttons), an authored dialog and a menu popover (button rows); this host presents an authored popover only when its author painted its surface (a background colour or image, LLP 1035.001 D11); a chooser and an unpainted popover that is no menu are not built (LLP 1115.001 D10)"
         ),
         1,
         "journal: {:?}",

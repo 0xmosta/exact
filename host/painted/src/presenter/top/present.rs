@@ -84,10 +84,12 @@ impl<D: DataSource> Presenter<D> {
             plan = pop.and_then(|(id, ..)| self.surface_plan(id, mode));
         }
         let painted = self.painted_surface(pop.map(|(id, ..)| id), modal);
+        let plain_dialog = modal && self.plain_dialog(pop.map(|(id, ..)| id));
         // A status item's menu is only ever its own window.
         if plan.is_none()
             && mode != SurfaceOpen::Status
-            && (self.top.overlay.enabled || ((painted || in_hint || manual) && self.has_windows()))
+            && (self.top.overlay.enabled
+                || ((painted || plain_dialog || in_hint || manual) && self.has_windows()))
         {
             return self.present_overlay(
                 target,
@@ -104,7 +106,7 @@ impl<D: DataSource> Presenter<D> {
             (None, _) => Some("no live node has that id"),
             (Some((_, _, parent)), _) if !shows(parent) => Some("it is on a route that does not show"),
             (_, Some(Plan::Menu { .. })) if modal => Some("it is a menu, which its invoker opens"),
-            (_, None) => Some("this host presents an alert-shaped alertdialog (text, one cancel, at most three buttons) and a menu popover (button rows); this host presents an authored dialog or popover only when its author painted its surface (a background colour or image, LLP 1035.001 D11); a chooser, a plain dialog and an unpainted popover that is no menu are not built (LLP 1115.001 D10)"),
+            (_, None) => Some("this host presents an alert-shaped alertdialog (text, one cancel, at most three buttons), an authored dialog and a menu popover (button rows); this host presents an authored popover only when its author painted its surface (a background colour or image, LLP 1035.001 D11); a chooser and an unpainted popover that is no menu are not built (LLP 1115.001 D10)"),
             _ => None,
         };
         let (Some((id, key, _)), Some(_), None) = (pop, plan, refusal) else {

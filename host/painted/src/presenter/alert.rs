@@ -175,6 +175,14 @@ impl<D: DataSource> Presenter<D> {
                     && (s.has(BackgroundColor) || s.has(BackgroundImage))
             })
     }
+    /// Authored modal `<dialog>` without `role="alertdialog"`.
+    pub(super) fn plain_dialog(&self, id: Option<ViewId>) -> bool {
+        id.and_then(|id| self.host.kernel().node(id))
+            .is_some_and(|n| {
+                n.props.str(PropId::SemanticTag) == Some("dialog")
+                    && n.props.str(PropId::AccessibilityRole) != Some("alertdialog")
+            })
+    }
     /// Menu-roled popovers may mount rows on their opening `toggle` (#1877).
     pub(super) fn menu_role(&self, id: Option<ViewId>) -> bool {
         id.and_then(|id| self.host.kernel().node(id))

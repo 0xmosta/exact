@@ -241,12 +241,33 @@ fn a_copy_is_found_again_only_while_it_is_the_file_the_drag_made() {
         .unwrap(),
         copy
     );
+    // Drop the caller's handle before removing the copy so only `Copies`
+    // itself pins the original inode against file-system inode reuse.
+    let original = rfs::fstat(&opened).unwrap();
+    drop(opened);
+    let held_flags = rfs::fcntl_getfl(&copies.files[0].held).unwrap();
+    assert!(
+        held_flags.contains(OFlags::PATH),
+        "held descriptor must be path-only"
+    );
+
     std::fs::remove_file(&copy).unwrap();
+    assert_eq!(
+        rfs::fstat(&copies.files[0].held).unwrap().st_nlink,
+        0,
+        "held descriptor keeps the unlinked copy's inode allocated"
+    );
     std::fs::write(base.path().join("elsewhere.txt"), "elsewhere").unwrap();
     std::os::unix::fs::symlink(base.path().join("elsewhere.txt"), &copy).unwrap();
     assert!(copies.open(0).is_err(), "a link in the copy's place");
     std::fs::remove_file(&copy).unwrap();
     std::fs::write(&copy, "Fuji").unwrap();
+    let replacement = rfs::stat(&copy).unwrap();
+    assert_ne!(
+        (replacement.st_dev, replacement.st_ino),
+        (original.st_dev, original.st_ino),
+        "pinned inode cannot be reused by a replacement file while `Copies` lives"
+    );
     assert!(copies.open(0).is_err(), "another file in the copy's place");
 }
 

@@ -1129,13 +1129,18 @@ impl Painter {
 /// A node's effective overflow per axis — the kernel's own rule: a
 /// `ScrollView`/`List` scrolls on y unless its row says otherwise, and an
 /// unset axis beside a non-visible one is scrollable (CSS Overflow §3). A
-/// neutral top-layer box and alert part read their structural defaults too.
+/// neutral top-layer box, an alert part, and a Material plain dialog read
+/// their structural defaults too.
 pub fn effective_overflow(node: &NodeRef<'_>) -> (Overflow, Overflow) {
     let resolved;
-    let s = if look::neutral()
+    let s = if (look::neutral()
         && (node.props.get(PropId::AlertPart).is_some()
             || node.props.str(PropId::SemanticTag) == Some("dialog")
-            || node.props.str(PropId::Popover).is_some())
+            || node.props.str(PropId::Popover).is_some()))
+        || (look::material()
+            && node.props.str(PropId::SemanticTag) == Some("dialog")
+            && node.props.str(PropId::AccessibilityRole) != Some("alertdialog")
+            && node.props.str(PropId::Popover).is_none())
     {
         resolved = node.computed_style(StyleMask::EMPTY);
         &resolved

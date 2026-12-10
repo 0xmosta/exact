@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 
@@ -75,7 +76,27 @@ android {
     // Gradle's default 512 MB worker holds.
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.maxHeapSize = "1g" }
+        unitTests.all {
+            it.maxHeapSize = "1g"
+            // Files outside this module read by unit tests: invalidate Gradle's cache when any changes.
+            it.inputs.files(
+                "../../painted/src/presenter/requests.rs",
+                "../../painted/tests/fonts/Inter-Regular.ttf",
+                "../../../plan/src/drag_html/cases.json",
+                "../../../scripts/fixtures/space.web.png",
+                "../../../scripts/fixtures/picker/every-tag.jpg",
+                "../../../scripts/fixtures/picker/oriented-gps.jpg",
+                "../../../apps/canvas-gallery/assets/ExposureSansOriginal03-Regular.ttf",
+                "../../../apps/motion-gallery/assets/spin.gif",
+                "../../../host/apple/tests/ExactKitTests/ColorFixtures/p3-orient6.jpg",
+                "../../../host/apple/tests/ExactKitTests/ColorFixtures/p3-16bit-ramp.png",
+                "../../../packages/camera/fixture/clip.mp4",
+                "../../../packages/clipboard/exact.json",
+                "../../../packages/clipboard/test/html-vectors.json",
+                "../../../packages/clipboard/test/ipv6-hosts.json",
+                "../../../vendor/ibex/crates/ibex2/src/transport/testdata/distrusted/trusted-leaf.der",
+            ).withPropertyName("externalTestInputs").withPathSensitivity(PathSensitivity.RELATIVE)
+        }
     }
 }
 

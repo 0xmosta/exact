@@ -140,17 +140,19 @@ impl DocTree {
                 && n.props.str(PropId::SemanticTag) == Some("dialog")
                 && n.props.str(PropId::AccessibilityRole) == Some("alertdialog")
         };
-        // The neutral surface's starts (`alert_context` 13, 15 and 17): a
-        // plain dialog, and a popover that is no menu on the default surface.
+        // Surface starts (`alert_context` 13, 15, 17, 23): a plain dialog
+        // (neutral or Material), and a neutral non-menu default-surface popover.
         let surface = |n: &DocNode| {
             let role = n.props.str(PropId::AccessibilityRole);
-            neutral
-                && if n.props.str(PropId::Popover).is_some() {
-                    role != Some("menu") && n.props.bool(PropId::DefaultSurface) == Some(true)
-                } else {
-                    n.props.str(PropId::SemanticTag) == Some("dialog")
-                        && role != Some("alertdialog")
-                }
+            if n.props.str(PropId::Popover).is_some() {
+                neutral
+                    && role != Some("menu")
+                    && n.props.bool(PropId::DefaultSurface) == Some(true)
+            } else {
+                matches!(column(), Column::Neutral | Column::Material)
+                    && n.props.str(PropId::SemanticTag) == Some("dialog")
+                    && role != Some("alertdialog")
+            }
         };
         let button = |n: &DocNode| {
             n.node_type == NodeType::Pressable && n.props.str(PropId::Href).is_none()

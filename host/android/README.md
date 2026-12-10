@@ -1029,10 +1029,12 @@ tree, so it is written twice; it belongs in shared Rust.
   the invoker's end where that does not fit, and opens upward where there is no room below (Compose's
   `DropdownMenuPositionProvider`); an authored `position-area` and its fallbacks place it through the shared
   region solver (`area::origin`), and a context menu opens where the finger is.
-- *A dialog whose author painted its surface* (its own `background-color` or `background-image`, of any rows, a field
-  included) is no window of the platform's but the author's box in HTML's top layer (LLP 1035.001 D11, as on iOS):
-  the subtree laid out by the kernel and painted in the page's own stream over a scrim, as on the Linux desktop and
-  Windows (`alert.rs`, LLP 1115.004 D10.7). The page under it is inert, Back is its close request, `closedby="any"`
+- *An authored modal `dialog`* (a plain `dialog` without `role="alertdialog"`, or any `dialog` whose author painted its
+  own `background-color` or `background-image`, of any rows, a field included) is presented in HTML's top layer
+  (LLP 1035.001 D11): the subtree laid out by the kernel and painted in the page's own stream over a scrim, as on the
+  Linux desktop and Windows (`alert.rs`, LLP 1115.004 D10.7). When a plain `dialog` writes no surface styles, it takes
+  Material's modal dialog surface (`surfaceContainerHigh`, 28 dp corners, 24 dp padding, `overflow: auto`), with
+  authored styles winning over those defaults. The page under it is inert, Back is its close request, `closedby="any"`
   closes it on a tap outside its box, a field in it is the reader's `EditText` like any other (it rides above the
   keyboard), and the focus returns to its invoker when it closes.
 - *A `hint` or `manual` popover* (including a computed `popover` word outside HTML's four keywords) is painted as an in-page overlay (`alert.rs`, LLP 1021 D2) rather than a `PopupWindow` or `Dialog`, except a `<select>` shown in either state while no other window is up, whose options open in the `PopupWindow`. One window is up at a time: a menu, a select list or an alert opened while a `manual` select's list is up hides that list, which stays open and comes back when the other closes. Hardware Escape (`Surfaces.ESCAPE`) and system Back dismiss a newer `hint` before an open shell menu or select list. A shell menu or select list's `PopupWindow` is focusable and touch-modal, a window above the activity canvas the hint is painted in: a hint that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page. It dismisses a menu or a select's own list. At the list of a `<select>` shown in the `manual` state it does nothing, so the page beside that list, which Linux and Windows leave live, takes no touch and its fields no text (`Fields.covered`) until an option is chosen or `hidePopover` closes it; Back goes to the page. Making the page beside it live (`PopupWindow.setTouchModal`, a popup that leaves the focus to the page) is left to an Android lane.
@@ -1044,8 +1046,8 @@ tree, so it is written twice; it belongs in shared Rust.
   stacks the popover in the page's top layer (a descendant of a painted modal dialog stays interactive, while a sibling
   outside it remains inert under HTML modal inertness); a `role="menu"` or `role="listbox"` popover's `toggle` handler runs first, so rows that handler mounts make it a native menu, which
   opens.
-- Anything else (a chooser with no text, a sheet, a `dialog` its author lays out on the platform's surface, an unpainted
-  `auto` popover that is no menu) is refused in the journal, and nothing opens.
+- Anything else (a chooser with no text, a sheet, an unpainted `auto` popover that is no menu) is refused in the
+  journal, and nothing opens.
 
 **How a window is painted: a second stream, in a second view.** A surface is no part of the page's stream. exact2
 measures and paints it through a recorder of its own, and the words go to the reader inside the statement of the surface (request kind 7, above), where the window's view (`Pane`) replays them with a `Player` of its own. The stream is whole each time: it defines every face it draws with, shares no row, group, layer or picture with the page, and a reader made again needs nothing the last one was sent. The kernel does not lay a surface out: its size is Material's, computed from the window exact2 was told (`Native.window`) and the person's font scale, and exact2 tells the reader the size the window is to be.

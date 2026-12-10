@@ -398,6 +398,7 @@ impl NodeArena {
                     || self.has_prop(PropId::AccessibilityRole)
             }
             Column::Mac => self.has_prop(PropId::Popover),
+            Column::Material => self.has_prop(PropId::SemanticTag),
             _ => false,
         }
     }
@@ -414,6 +415,9 @@ impl NodeArena {
                 self.alert_start(slot),
             ),
             Column::Mac if self.has_prop(PropId::Popover) => {
+                (None, None, None, self.alert_start(slot))
+            }
+            Column::Material if self.has_prop(PropId::SemanticTag) => {
                 (None, None, None, self.alert_start(slot))
             }
             _ => (None, None, None, None),
