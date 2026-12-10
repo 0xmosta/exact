@@ -136,8 +136,14 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does.
         // Margin sync waits for layout too so transient safe-area spikes during search dismissal settle first.
         // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
-        if writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
+        if writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0, !rewriteOwed { scheduleRewrite() }
         else if safeAreaInsets.left > 0 || safeAreaInsets.right > 0 || appliedMargins != nil { setNeedsLayout() }
+    }
+    func scheduleRewrite() {
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        guard writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0 else { return }
+        rewriteOwed = true
+        setNeedsLayout()
     }
     /// An inset UIKit moves outside a layout of the list reaches the arrangement, as a plain scroller's does
     /// (`ScrollView.adjustedContentInsetDidChange`).

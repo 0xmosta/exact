@@ -178,6 +178,19 @@ package struct ScrollInsetsIOS: Equatable {
             SmoothScrollRetarget.rewriteSettled(on: scroll)
         }
         }
+        // Measure again each time UIKit places the owner anew in a transition its controller is in: as the animation
+        // begins (at once if it has), as a finger lets the transition go, and as it ends. UIKit gives the controller's
+        // view its band at rest while the transition moves the view, and a write meanwhile reads the device's band where
+        // the view stands: a route a pop uncovers enters 140 points left of where it rests, short of the closed iPhone
+        // Duo's side strip, and a reader can scroll it before the pop ends. A later write in the same transition queues
+        // nothing more, since each rewrite runs `rewrite`, which holds the last write's inputs.
+        if let own = scroll as? any SafeIndicators, let transition = ViewPresentation.controller(for: owner, layout: true)?.transitionCoordinator,
+           remeasured.object(forKey: scroll) !== transition as AnyObject {
+            remeasured.setObject(transition as AnyObject, forKey: scroll)
+            let remeasure: (any UIViewControllerTransitionCoordinatorContext) -> Void = { [weak own] _ in own?.scheduleRewrite() }
+            transition.animate(alongsideTransition: remeasure, completion: remeasure)
+            transition.notifyWhenInteractionChanges(remeasure)
+        }
         return true
     }
 
@@ -340,6 +353,8 @@ package struct ScrollInsetsIOS: Equatable {
 
     /// How many writes are under way, which the claim's report leaves out (`claimed`).
     nonisolated(unsafe) static var writing = 0
+    /// The transition in which `write` has queued each scroll view's rewrites, both held weakly.
+    nonisolated(unsafe) private static let remeasured = NSMapTable<UIScrollView, AnyObject>.weakToWeakObjects()
     #if EXACT_INSPECT
     /// The writes to a property D14's writer holds that another setter made (`UIScrollView.writerHolds`), each its
     /// property's name, which a development build keeps for tests and logs to the session's log.

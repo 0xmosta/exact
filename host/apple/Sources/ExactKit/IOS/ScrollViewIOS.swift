@@ -70,6 +70,8 @@ package protocol SafeIndicators: UIScrollView {
     func clearPendingRewrite()
     /// Whether a layout-pass D14 rewrite is queued (`safeAreaInsetsDidChange` fired and layout has not rewritten yet).
     var hasPendingRewrite: Bool { get }
+    /// Queues `rewrite` for the scroll view's next layout pass.
+    func scheduleRewrite()
     /// Depth of active terms reach settlement suppressing nested stale `rewrite?()` calls before `writeTermsInsets`.
     var rewriteSuppressionDepth: Int { get set }
 }
@@ -310,7 +312,6 @@ package class ScrollView: UIScrollView, SafeIndicators {
         // settled the adjustment that follows the band, not while UIKit is still handing the band down
         scheduleRewrite()
     }
-    /// Marks a claimed scroll view to rewrite on its next layout pass (safe-area change or window re-entry).
     package func scheduleRewrite() {
         // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
         guard writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0 else { return }
