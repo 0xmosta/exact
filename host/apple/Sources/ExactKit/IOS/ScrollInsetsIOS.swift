@@ -70,7 +70,9 @@ package struct ScrollInsetsIOS: Equatable {
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
             let before = scroll.adjustedContentInset, free = scroll.activeScrollAxes(under: before)
-            let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
+            let reversedX = ((scroll as? ScrollView)?.contentShift.x ?? 0) > 0 && scroll.bounds.width > 0 && scroll.contentSize.width > 0
+            let top = beforeOffset.y + before.top
+            let left = reversedX ? beforeOffset.x - max(-before.left, scroll.contentSize.width + before.right - scroll.bounds.width) : beforeOffset.x + before.left
             // A list that keeps its end and is there keeps it; the rest keep CSS `scrollTop` and `scrollLeft`
             let atEnd = (scroll as? ScrollView).flatMap { !free.y && $0.restsAtEnd ? $0 : nil }
             // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets and
@@ -154,7 +156,8 @@ package struct ScrollInsetsIOS: Equatable {
             let now = scroll.adjustedContentInset
             let insetsMoved = behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil
             let keep = (x: free.x, y: free.y || (!insetsMoved && scroll.holdsVerticalOffset(for: scrollNode)))
-            let desired = CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top)
+            let desiredX = reversedX ? max(-now.left, scroll.contentSize.width + now.right - scroll.bounds.width) + left : left - now.left
+            let desired = CGPoint(x: desiredX, y: atEnd?.heldEnd(under: now) ?? top - now.top)
             let target = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: keep, clamped: true)
             if insetsMoved || !PixelGrid.same(scroll.contentOffset, target, in: scroll) {
                 // Close the port mark at the unclamped offset before writing `contentOffset` so clamping does not shift `batchStart`
@@ -200,7 +203,9 @@ package struct ScrollInsetsIOS: Equatable {
             defer { if let collectionNode, let mark { collectionNode.presenter?.collections.portMoved(collectionNode.id, since: mark) } }
             let beforeOffset = scroll.contentOffset
             let before = scroll.adjustedContentInset, free = scroll.activeScrollAxes(under: before)
-            let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
+            let reversedX = ((scroll as? ScrollView)?.contentShift.x ?? 0) > 0 && scroll.bounds.width > 0 && scroll.contentSize.width > 0
+            let top = beforeOffset.y + before.top
+            let left = reversedX ? beforeOffset.x - max(-before.left, scroll.contentSize.width + before.right - scroll.bounds.width) : beforeOffset.x + before.left
             scroll.contentInset = base.content
             scroll.verticalScrollIndicatorInsets = base.verticalIndicator
             scroll.horizontalScrollIndicatorInsets = base.horizontalIndicator
@@ -212,7 +217,8 @@ package struct ScrollInsetsIOS: Equatable {
                 if let node = collectionNode { view.refitCrossAxisWidth(for: node) }
             } else { (scroll as? BandConsumer)?.allow(left: 0, right: 0) }
             let now = scroll.adjustedContentInset
-            let desired = CGPoint(x: left - now.left, y: top - now.top)
+            let desiredX = reversedX ? max(-now.left, scroll.contentSize.width + now.right - scroll.bounds.width) + left : left - now.left
+            let desired = CGPoint(x: desiredX, y: top - now.top)
             let unclamped = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: false)
             let target = offsetForAxes(desired, in: scroll, keeping: beforeOffset, free: free, clamped: true)
             if let collectionNode, let m = mark { mark = nil; collectionNode.presenter?.collections.portMoved(collectionNode.id, since: m, at: unclamped) }

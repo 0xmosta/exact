@@ -154,7 +154,7 @@ package final class NativeButtonIOS: UIButton {
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
-        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
+        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true || Presenter.touchHitStale($0) }) { return }
         super.touchesBegan(touches, with: event)
     }
     /// Lift point and click/device while UIKit sends `.primaryActionTriggered`; none for VoiceOver.
@@ -162,7 +162,7 @@ package final class NativeButtonIOS: UIButton {
     private(set) var liftedInput: PressInput?
     func takeLifted() -> (point: CGPoint?, input: PressInput?) { defer { lifted = nil; liftedInput = nil }; return (lifted, liftedInput) }
     package override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
+        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true || Presenter.touchHitStale($0) }) { return }
         #if os(iOS)
         if let presenter = owner?.presenter, presenter.textSelection.hasActiveSelection,
            let t = touches.first, bounds.contains(t.location(in: self)) {

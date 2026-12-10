@@ -744,6 +744,95 @@ final class ScrollInsetsCrossAxisIOSTests: XCTestCase {
         XCTAssertEqual(reachingFitSV.contentSize.width, openW, accuracy: 0.5)
         XCTAssertEqual(rangeX(reachingFitSV), 0, accuracy: 0.5, "fitting reaching strip has zero sideways range")
     }
+
+    /// A right-to-left strip inside a left-to-right cross-axis page (taking a left side band from UIKit)
+    /// and a right-to-left strip under a right side band both stay at their start when a fold changes the
+    /// band before Exact's batch updates layout.
+    func testRtlStripKeepsItsStartWhenFoldChangesLeftOrRightUiKitSideBand() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "cross-axis fold test requires a window") }
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        let p = Presenter()
+        presenter = p
+        root.view.addSubview(p.viewport)
+        let stripStyle: [String: Any] = ["overflow_x": "scroll", "overflow_y": "hidden", "direction": "rtl"]
+        var created: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "overflow_x": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 6, "kind": "view", "style": stripStyle],
+            ["op": "create", "id": 7, "kind": "view", "style": ["direction": "rtl"]],
+            ["op": "create", "id": 8, "kind": "view", "style": ["direction": "rtl"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 2, "ids": [6]],
+            ["op": "children", "id": 6, "ids": [7, 8]],
+            ["op": "roots", "ids": [1]],
+        ]
+        func terms(_ reach: UIEdgeInsets, page: Bool) -> [String: Any] {
+            [
+                "reach": [Double(page ? reach.top : 0), Double(reach.right), Double(page ? reach.bottom : 0), Double(reach.left)],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()], "keyboard": [0, 0, 0, 0],
+                "bandReaches": [page, true, page, true], "container": [true, true, true, true], "crossAxisX": page,
+            ]
+        }
+        var safe = UIEdgeInsets.zero
+        func layout(width: CGFloat, left: CGFloat, right: CGFloat) {
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 844)
+            window.layoutIfNeeded()
+            let own = window.safeAreaInsets
+            root.additionalSafeAreaInsets = UIEdgeInsets(
+                top: max(0, 96 - own.top), left: max(0, left - own.left),
+                bottom: max(0, 34 - own.bottom), right: max(0, right - own.right)
+            )
+            root.view.layoutIfNeeded()
+            p.viewport.frame = root.view.bounds
+            safe = root.view.safeAreaInsets
+            let w = width - safe.left - safe.right, start = w - 28 - 240
+            var batch = created
+            created = []
+            batch += [
+                ["op": "frame", "id": 1, "x": Double(safe.left), "y": Double(safe.top), "w": Double(w), "h": Double(844 - safe.top - safe.bottom)],
+                ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": Double(w), "h": 1200.0],
+                ["op": "frame", "id": 6, "x": 0.0, "y": 40.0, "w": Double(w), "h": 220.0],
+                ["op": "frame", "id": 7, "x": Double(start), "y": 0.0, "w": 240.0, "h": 220.0],
+                ["op": "frame", "id": 8, "x": Double(w - 1100 + 28), "y": 0.0, "w": 240.0, "h": 220.0],
+                ["op": "content", "id": 1, "w": Double(w), "h": 1200.0],
+                ["op": "content", "id": 6, "x": Double(w - 1100), "y": 0.0, "w": 1100.0, "h": 220.0],
+                ["op": "scrollTerms", "id": 1, "scrollTerms": terms(safe, page: true)],
+                ["op": "scrollTerms", "id": 6, "scrollTerms": terms(safe, page: false)],
+            ]
+            p.apply(wireBatch(batch))
+            root.view.layoutIfNeeded()
+        }
+        func box(_ id: UInt32) throws -> CGRect { let v = try XCTUnwrap(p.views[id]); return v.convert(v.bounds, to: window) }
+        func checkStart(_ when: String) throws {
+            let stripNode = try XCTUnwrap(p.views[6]), strip = try XCTUnwrap(stripNode.scroll)
+            let end = window.bounds.width - safe.right
+            XCTAssertEqual(strip.contentOffset.x + stripNode.scrollLeftInset(strip), 0, accuracy: 0.5, "\(when): CSS scrollLeft is 0")
+            XCTAssertEqual(try box(7).maxX, end - 28, accuracy: 0.5, "\(when): first card stays at start")
+        }
+
+        // Left band via cross-axis LTR page: 320 -> 0 -> 320
+        layout(width: 928, left: 320, right: 0)
+        XCTAssertTrue(try XCTUnwrap(p.views[1]?.scroll).crossAxisX, "LTR page uses cross-axis mode")
+        XCTAssertEqual(try XCTUnwrap(p.views[6]?.scroll).safeAreaInsets.left, safe.left, accuracy: 0.5, "RTL strip receives left band via UIKit safe area")
+        try checkStart("open left 320")
+        layout(width: 390, left: 0, right: 0)
+        try checkStart("folded left 0")
+        layout(width: 928, left: 320, right: 0)
+        try checkStart("reopened left 320")
+
+        // Right band (like Duo): 320 -> 84 -> 320
+        layout(width: 951, left: 0, right: 320)
+        XCTAssertEqual(try XCTUnwrap(p.views[6]?.scroll).safeAreaInsets.right, safe.right, accuracy: 0.5, "RTL strip receives right band via UIKit safe area")
+        try checkStart("open right 320")
+        layout(width: 951, left: 0, right: 84)
+        try checkStart("folded right 84")
+        layout(width: 951, left: 0, right: 320)
+        try checkStart("reopened right 320")
+    }
 }
 
 private final class SingleCellCollectionDataSource: NSObject, UICollectionViewDataSource {

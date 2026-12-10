@@ -609,6 +609,66 @@ final class RevealKeyboardIOSTests: XCTestCase {
         XCTAssertLessThanOrEqual(field.convert(field.bounds, to: window).maxY, 460)
     }
 
+    /// #3514: when a vertical scroll's focused field has trailing chrome overflowing the scrollport
+    /// while its editing area already fits horizontally, bottom-keyboard avoidance reveals vertically
+    /// without shifting `contentOffset.x`; a field whose editing area sits off-port still shifts x.
+    func testBottomKeyboardAvoidanceKeepsHorizontalOffsetWhenFieldEditingAreaFits() throws {
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.addSubview(p.viewport)
+        p.viewport.frame = window.bounds
+        window.isHidden = false
+        defer { window.isHidden = true; p.reset() }
+
+        // Border box of field 3 is x=16..398 (8pt trailing chrome past 390pt scrollport), creating
+        // horizontal range (contentSize.width = 398), while editing area is x=28..386 (fits in 0..390).
+        // Field 4 sits off-port horizontally (x=420..620) as the positive control.
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "scroll", "style": ["overflow_x": "auto", "overflow_y": "auto"]],
+            ["op": "create", "id": 3, "kind": "input", "props": ["type": "text", "value": "hello"]],
+            ["op": "create", "id": 4, "kind": "input", "props": ["type": "text", "value": "far"]],
+            ["op": "children", "id": 2, "ids": [3, 4]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 390.0, "h": 600.0],
+            ["op": "content", "id": 2, "w": 398.0, "h": 900.0],
+            ["op": "frame", "id": 3, "x": 16.0, "y": 500.0, "w": 382.0, "h": 44.0],
+            ["op": "fieldContent", "id": 3, "rect": [12.0, 6.0, 358.0, 32.0]],
+            ["op": "frame", "id": 4, "x": 420.0, "y": 500.0, "w": 200.0, "h": 44.0],
+            ["op": "fieldContent", "id": 4, "rect": [12.0, 6.0, 176.0, 32.0]],
+        ]))
+        window.layoutIfNeeded()
+        let scroll = try XCTUnwrap(p.views[2]?.scroll)
+        let node3 = try XCTUnwrap(p.views[3]), node4 = try XCTUnwrap(p.views[4])
+        let field3 = try XCTUnwrap(node3.field)
+        XCTAssertLessThanOrEqual(field3.convert(field3.editingRect(forBounds: field3.bounds), to: scroll).maxX, 390,
+                                 "field editing area fits inside 390pt scrollport while border box reaches 398")
+        XCTAssertGreaterThan(scroll.contentSize.width, scroll.bounds.width, "trailing chrome creates horizontal scroll range")
+
+        // Simulate bottom keyboard inset covering y = 360..600 (240pt bottom inset).
+        scroll.contentInset.bottom = 240
+        scroll.contentOffset = .zero
+        p.reveal(node3)
+        XCTAssertGreaterThan(scroll.contentOffset.y, 100, "field revealed vertically above keyboard")
+        XCTAssertEqual(scroll.contentOffset.x, 0, accuracy: 0.5, "contentOffset.x stays 0 when editing area already fits")
+
+        // Also check the writer-held path (`showWriterHeld`).
+        scroll.writtenWhole = true
+        scroll.contentOffset = .zero
+        p.reveal(node3)
+        XCTAssertGreaterThan(scroll.contentOffset.y, 100, "writer-held path reveals field vertically")
+        XCTAssertEqual(scroll.contentOffset.x, 0, accuracy: 0.5, "writer-held path keeps contentOffset.x at 0")
+        scroll.writtenWhole = false
+
+        // Positive control: when the editing area itself lies past the scrollport, reveal scrolls x.
+        p.apply(wireBatch([["op": "content", "id": 2, "w": 640.0, "h": 900.0]]))
+        scroll.contentOffset = .zero
+        p.reveal(node4)
+        XCTAssertGreaterThan(scroll.contentOffset.x, 100, "off-port editing area still reveals horizontally")
+    }
+
 }
 private final class KeyboardGuideSampler: NSObject {
     let inspect: () -> Void

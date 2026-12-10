@@ -142,6 +142,8 @@ extension UIView {
 /// wheel (the agent's) applies the web's chaining rule itself
 /// (`AgentIOS.swift`).
 package class ScrollView: UIScrollView, SafeIndicators {
+    package override init(frame: CGRect) { super.init(frame: frame); addGestureRecognizer(TouchStampRecognizer()) }
+    required init?(coder: NSCoder) { fatalError() }
     var scrollingNode: NodeView? { parentNode ?? (self as? Viewport)?.documentNode }
     /// Where a node's scroller holds the node's children (`holdChildren`); nil on a viewport, whose document is one view.
     package private(set) var content: ScrollContent?
@@ -392,9 +394,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
             }
             guard old != newValue else { return }
             if !NodeView.probingScroll {
-                if old.origin.y != newValue.origin.y, settled.size != .zero,
-                   scrollsItself || (adjustedContentInset == settled.inset && newValue.size == settled.size) {
-                    restedAtStart = adjustedContentInset.top > 0 && newValue.origin.y <= 0.5 - adjustedContentInset.top
+                if settled.size != .zero, scrollsItself || (adjustedContentInset == settled.inset && newValue.size == settled.size) {
+                    if old.origin.y != newValue.origin.y { restedAtStart = adjustedContentInset.top > 0 && newValue.origin.y <= 0.5 - adjustedContentInset.top }
+                    if old.origin.x != newValue.origin.x { settledReversedX = reversedXAnchor(newValue.origin.x, adjustedContentInset, newValue.width) }
                 }
             }
             guard Presenter.animationMayBeOpen, let node = scrollingNode, let presenter = node.presenter else { return super.bounds = newValue }
@@ -409,6 +411,10 @@ package class ScrollView: UIScrollView, SafeIndicators {
     private var settled = (inset: UIEdgeInsets.zero, size: CGSize.zero)
     /// Whether the port rested at its vertical start under `settled` (`adjustedContentInset.top > 0`)
     private var restedAtStart = false
+    private var settledReversedX: (offset: CGFloat, right: CGFloat)?
+    private func reversedXAnchor(_ x: CGFloat, _ inset: UIEdgeInsets, _ width: CGFloat) -> (offset: CGFloat, right: CGFloat)? {
+        contentShift.x > 0 && width > 0 && contentSize.width > 0 ? (x, max(-inset.left, contentSize.width + inset.right - width)) : nil
+    }
 
     /// The offset at which the held content's end rests under `inset`, or nil where no end is held: the end of the
     /// content it rested at the end of, clamped to the content's height, so the port follows no growth of its content
@@ -421,7 +427,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package func forgetEnd() {
         endContent = nil
         settled = (.zero, .zero)
-        restedAtStart = false
+        restedAtStart = false; settledReversedX = nil
     }
 
     /// Resets D14, padding-mask, queued-rewrite, and non-D14 inset state before parking in `NodePool` (`recycleScroll`).
@@ -453,6 +459,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         if settled.size == .zero { settled = (adjustedContentInset, bounds.size) }
         guard settledNow || scrollsItself || (adjustedContentInset == settled.inset && bounds.size == settled.size) else { return }
         restedAtStart = adjustedContentInset.top > 0 && contentOffset.y <= 0.5 - adjustedContentInset.top
+        settledReversedX = reversedXAnchor(contentOffset.x, adjustedContentInset, bounds.width)
         guard endKeepingNode != nil else { return endContent = nil }
         endContent = !bounds.isEmpty && contentSize.height > 0 && contentOffset.y >= end(under: adjustedContentInset) - 1 ? contentSize.height : nil
     }
@@ -465,7 +472,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         let now = (inset: adjustedContentInset, size: bounds.size)
         guard now.inset != settled.inset || now.size != settled.size else { return }
         let was = settled.inset
-        let wasAtStart = restedAtStart
+        let wasAtStart = restedAtStart, wasReversedX = settledReversedX
         let atEnd = restsAtEnd
         // A held end rises to grown content the port already rests at the end of under the geometry last kept: a follow
         // that moved it there while the geometry was changing judged nothing. It only raises an end already held, so a
@@ -497,7 +504,14 @@ package class ScrollView: UIScrollView, SafeIndicators {
                 if !PixelGrid.same(contentOffset, target, in: self) { ScrollView.writingOffset { contentOffset = target } }
             }
         }
+        if let anchor = wasReversedX, contentShift.x > 0, was.left != now.inset.left || was.right != now.inset.right,
+           !scrollsItself, parentNode?.scrollUnderWay(self) != true {
+            let nowRight = max(-now.inset.left, contentSize.width + now.inset.right - now.size.width)
+            let target = PixelGrid.offset(CGPoint(x: nowRight + (anchor.offset - anchor.right), y: contentOffset.y), in: self)
+            if !PixelGrid.same(contentOffset, target, in: self) { ScrollView.writingOffset { contentOffset = target } }
+        }
         restedAtStart = now.inset.top > 0 && contentOffset.y <= 0.5 - now.inset.top
+        settledReversedX = reversedXAnchor(contentOffset.x, now.inset, now.size.width)
     }
 
     /// A list that opens at its end (`scroll-start: end`) or follows it, at
@@ -551,6 +565,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package func kept(under inset: UIEdgeInsets) {
         settled = (inset, bounds.size)
         restedAtStart = inset.top > 0 && contentOffset.y <= 0.5 - inset.top
+        settledReversedX = reversedXAnchor(contentOffset.x, inset, bounds.width)
     }
     package override var accessibilityElements: [Any]? {
         get {

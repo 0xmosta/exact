@@ -204,7 +204,9 @@ extension Presenter {
         let r = Self.aired(field, in: visible, air: cell ? 0 : 8, scale: sv.traitCollection.displayScale)
         var o = sv.contentOffset
         if r.maxY > visible.maxY { o.y += r.maxY - visible.maxY } else if r.minY < visible.minY { o.y -= visible.minY - r.minY }
-        if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
+        if !editingFitsHorizontally(node, rect: rect, in: sv, visible: visible, scale: sv.traitCollection.displayScale) {
+            if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
+        }
         // A field at the end of the content, under a bar pinned over it, has no
         // offset that shows it above the bar: the scroller takes room below
         // its content for as long as the keyboard is up (`PinnedRoom`), and
@@ -287,7 +289,7 @@ extension Presenter {
         if visible.height > 0 {
             if r.maxY > visible.maxY { o.y += r.maxY - visible.maxY } else if r.minY < visible.minY { o.y -= visible.minY - r.minY }
         }
-        if visible.width > 0 {
+        if visible.width > 0, !editingFitsHorizontally(node, rect: rect, in: sv, visible: visible, scale: scale) {
             if r.maxX > visible.maxX { o.x += r.maxX - visible.maxX } else if r.minX < visible.minX { o.x -= visible.minX - r.minX }
         }
 
@@ -375,6 +377,34 @@ extension Presenter {
               cell.frame.height <= height + 0.5
         else { return (own, false) }
         return (own.union(cell.frame), true)
+    }
+
+    /// Whether `node`'s editing area (excluding trailing field chrome/padding) already fits inside
+    /// `visible` horizontally, so bottom-keyboard avoidance keeps `contentOffset.x` unchanged (#3514).
+    private func editingFitsHorizontally(_ node: NodeView, rect: CGRect?, in sv: UIScrollView, visible: CGRect, scale: CGFloat) -> Bool {
+        guard rect == nil, visible.width > 0 else { return false }
+        let slack = 0.5 / max(1, scale)
+        let box: CGRect
+        if let field = node.field {
+            box = field.bounds.width > 0
+                ? field.convert(field.editingRect(forBounds: field.bounds), to: sv)
+                : node.convert(node.kernelContentBox ?? node.contentBox(), to: sv)
+        } else if let textArea = node.textArea {
+            box = textArea.bounds.width > 0
+                ? textArea.convert(textArea.bounds.inset(by: textArea.textContainerInset), to: sv)
+                : node.convert(node.kernelContentBox ?? node.contentBox(), to: sv)
+            if let end = textArea.selectedTextRange?.end {
+                let caret = textArea.caretRect(for: end)
+                if !caret.isNull, !caret.isInfinite {
+                    let caretInSV = textArea.convert(caret, to: sv)
+                    if caretInSV.minX < visible.minX - slack || caretInSV.maxX > visible.maxX + slack { return false }
+                }
+            }
+        } else {
+            return false
+        }
+        guard box.width > 0 else { return false }
+        return box.minX >= visible.minX - slack && box.maxX <= visible.maxX + slack
     }
 
     /// `target` as it is where `visible` shows it whole, to half a device

@@ -777,11 +777,17 @@ extension NodeView {
         return o
     }
     /// Where CSS's `scrollLeft` 0 is in UIKit's offsets: past the scroller's left inset when UIKit
-    /// insets it, or past native content room, as `scrollTopInset` is for `scrollTop`.
+    /// insets it, or past native content room, as `scrollTopInset` is for `scrollTop`. On a reversed
+    /// horizontal axis (`contentShift.x > 0`), measure from the range's right end so UIKit inset
+    /// changes before layout still read the strip's distance from its start.
     package func scrollLeftInset(_ sv: UIScrollView) -> CGFloat {
-        let base = sv.writerHolds || sv.contentInsetAdjustmentBehavior != .never
-            ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0)
-        return base - ((sv as? ScrollView)?.contentShift.x ?? 0)
+        let adjusted = sv.writerHolds || sv.contentInsetAdjustmentBehavior != .never
+        let left = adjusted ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0)
+        let shift = (sv as? ScrollView)?.contentShift.x ?? 0
+        guard shift > 0 else { return left }
+        guard sv.bounds.width > 0, sv.contentSize.width > 0 else { return left - shift }
+        let right = adjusted ? sv.adjustedContentInset.right : (extras?.nativeScrollContentInsets.right ?? 0)
+        return -max(-left, sv.contentSize.width + right - sv.bounds.width)
     }
     var edgeInteraction: AnyObject? { get { extras?.edgeInteraction } set { if newValue != nil || extras != nil { more.edgeInteraction = newValue } } }
     /// The view holding its bars on its scrollport, over its scroll view (`ScrollportBars`, LLP 1123 D12).
@@ -865,7 +871,7 @@ extension NodeView {
         let fit = contentFit(sv, vertical: false)
         if fit.fits, (sv as? ScrollView)?.crossAxisX == true { return sv.bounds.width }
         if fit.fits, !sv.allowsHorizontalScroll { return min(max(fit.raw, fit.box), sv.portBetweenInsets.width) }
-        return max(fit.raw, scrollFloorWidth(sv) + fit.shift)
+        return max(fit.raw, scrollFloorWidth(sv))
     }
     /// Vertical `contentSize.height` for `sv`: the kernel's extent, never less than the box or, down an axis it scrolls,
     /// the port UIKit's insets leave (`scrollFloor`).

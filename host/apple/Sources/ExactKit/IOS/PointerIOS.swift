@@ -51,6 +51,23 @@ extension Presenter {
     /// shared between sessions.
     package var cancelledPressTouches: NSHashTable<UITouch> { Self.cancelledPressTouches }
     private static let cancelledPressTouches = NSHashTable<UITouch>.weakObjects()
+    /// Touch-down node identity (`id`, `incarnation`), recorded independent of
+    /// pointer handlers so a scroll view's delayed content touch cannot arm or
+    /// press a pooled replacement row when the hit row changes before delivery.
+    private static let touchDownHits = NSMapTable<UITouch, TouchDownHit>.weakToStrongObjects()
+    package static func noteTouchDown(_ touch: UITouch) {
+        guard touchDownHits.object(forKey: touch) == nil, let raw = touch.view else { return }
+        #if os(iOS)
+        let source = (raw as? any SharedSelectionSurface).flatMap { $0.paragraph(under: touch) } ?? raw
+        #else
+        let source = raw
+        #endif
+        guard let hit = NodeView.innermost(source), hit.incarnation != 0 else { return }
+        touchDownHits.setObject(TouchDownHit(hit), forKey: touch)
+    }
+    package static func touchHitStale(_ touch: UITouch) -> Bool {
+        touchDownHits.object(forKey: touch)?.isStale == true
+    }
     /// A window point from the viewport's top-left, the page scroll applied:
     /// DOM's `clientX`/`clientY`, `frame()`'s space (LLP 1094 D11). tvOS's
     /// samples (the agent's pan, a long press) read it too.
@@ -207,6 +224,7 @@ final class PointerRecognizer: UIGestureRecognizer {
             return (ObjectIdentifier(t), HeldNode(hitNode))
         }) : [:]
         for t in touches {
+            Presenter.noteTouchDown(t)
             let key = ObjectIdentifier(t)
             if contacts[key] != nil { continue }
             let source = Self.source(t)
@@ -368,6 +386,7 @@ final class PointerRecognizer: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
         for t in touches {
+            Presenter.noteTouchDown(t)
             let key = ObjectIdentifier(t)
             if let contact = contacts[key] {
                 guard let node = contact.node, Self.live(node), !node.isHiddenOrHiddenAncestor,
@@ -424,6 +443,7 @@ final class PointerRecognizer: UIGestureRecognizer {
     private func lift(_ touches: Set<UITouch>, with event: UIEvent, kind: PointerKind) {
         let hub = hubPresenter.flatMap(PointerHub.existing)
         for t in touches {
+            Presenter.noteTouchDown(t)
             let key = ObjectIdentifier(t)
             if let contact = contacts.removeValue(forKey: key) {
                 let contactHub = contact.presenter.flatMap(PointerHub.existing) ?? hub
@@ -530,6 +550,10 @@ final class PointerRecognizer: UIGestureRecognizer {
         Self.dispatch(nodes, in: presenter) { n in
             guard !n.isHiddenOrHiddenAncestor else { return }
             n.presenter?.pointer(n.id, kind, Self.sample(held, contact: contact, lifted: true, button: kind == .cancel ? -1 : Self.domButton(contact.buttons), modifiers: modifiers, at: n))
+        }
+        if Presenter.touchHitStale(held), let presenter, !presenter.cancelledPressTouches.contains(held) {
+            presenter.cancelledPressTouches.add(held)
+            DispatchQueue.main.async { [weak presenter] in presenter?.cancelledPressTouches.remove(held) }
         }
     }
     func releaseEarlyPresses(cancellingHolds: Bool = false) {
@@ -707,6 +731,33 @@ extension Presenter {
 #if os(iOS) || os(tvOS)
 import UIKit
 
+private final class TouchDownHit {
+    weak var node: NodeView?
+    let id: UInt32
+    let incarnation: UInt64
+    init(_ node: NodeView) { self.node = node; id = node.id; incarnation = node.incarnation }
+    var isStale: Bool {
+        guard let node, let presenter = node.presenter else { return true }
+        return node.id != id || node.incarnation != incarnation || presenter.views[id] !== node
+    }
+}
+
+/// Passive scroll-view touch observer that stamps each touch's hit incarnation at
+/// touch-down before `UIScrollView` delays delivery to content views.
+final class TouchStampRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+        delegate = self
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { Presenter.noteTouchDown(t) }
+    }
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 /// The responder hop taken on down, not a gesture recognizer. Weak view and
 /// touch references leave UIKit's original hit and contact lifetime intact.
 package final class PressContact {
@@ -871,7 +922,7 @@ extension NodeView {
         HeldState.input(at: self) // (ExactWindow's too: a contact on a held node lets its hold go, HeldState.swift)
         presenter?.supersedePress()
         guard let livePresenter = presenter, livePresenter.views[id] === self,
-              !touches.contains(where: { livePresenter.cancelledPressTouches.contains($0) }) else { cancelPressContact(); return }
+              !touches.contains(where: { livePresenter.cancelledPressTouches.contains($0) || Presenter.touchHitStale($0) }) else { cancelPressContact(); return }
         guard let touch = touches.first else { return }
         cancelPressContact()
         let contact = PressContact(touch, incarnation: incarnation)
@@ -934,6 +985,7 @@ extension NodeView {
                let view = t.view, !presenter.textSelection.owns(view),
                !presenter.contextRetainsFocus(self),
                !presenter.cancelledPressTouches.contains(t),
+               !Presenter.touchHitStale(t),
                !isCancelledPressTouch(t) {
                 let selectedTarget = presenter.textSelection.hasSelection(in: self)
                     || presenter.textSelection.hasSelection(in: view)
