@@ -169,12 +169,10 @@ check('the root bar along the bottom follows its edges and leaves the window its
     expect(await evaluate(`{ const bar = document.getElementById('bar'), grow = document.getElementById('grow'); bar.style.height = '85px'; bar.style.boxSizing = 'border-box';
       frames().then(() => { grow.style.height = '64px'; document.getElementById('nav').className = 'committed'; select(2); const off = bottoms(['bar', 'panels']); grow.style.height = '0px'; return frames().then(() => [off, bottoms(['bar', 'panels'])]); })
         .then(seen => { bar.style.height = bar.style.boxSizing = ''; return seen; }) }`)).toEqual([['0px 0px', '34px'], ['7px 27px', '0px']]);
-    // A window resize is delivered to the host's root, so the bar is placed in the frame that lays the new height out:
-    // the resize's own frame callback reads the bar unplaced, and the next frame's reads it before a placement that
-    // waited would run
-    await evaluate(`document.getElementById('grow').style.height = 'max(0px, 100vh - 800px)'; window.resized = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { const before = bottoms(['bar', 'panels']); requestAnimationFrame(() => done([before, bottoms(['bar', 'panels'])])); }), { once: true })); 0`);
+    // A window resize reprojects with the new viewport height, placing the bar in the resize's own frame
+    await evaluate(`document.getElementById('grow').style.height = 'max(0px, 100vh - 800px)'; window.resized = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { const first = bottoms(['bar', 'panels']); requestAnimationFrame(() => done([first, bottoms(['bar', 'panels'])])); }), { once: true })); 0`);
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 864, deviceScaleFactor: 1, mobile: false });
-    expect(await evaluate(`resized`)).toEqual([['7px 27px', '0px'], ['0px 0px', '34px']]);
+    expect(await evaluate(`resized`)).toEqual([['0px 0px', '34px'], ['0px 0px', '34px']]);
     await size(390);
     expect(await evaluate(`document.getElementById('grow').style.height = '0px'; bottoms(['bar', 'panels'])`)).toEqual(['7px 27px', '0px']);
     // A dialog in the top layer from within the panel reads the window's inset

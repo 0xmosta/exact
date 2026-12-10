@@ -31,6 +31,7 @@ export function showRefusal(entry, platform = globalThis) {
   const page = doc.createElement("div");
   page.setAttribute("role", "status");
   page.dataset.gpuRefusal = "";
+  page[Symbol.for("exact.hostHelper")] = true;
   Object.assign(page.style, { position: "absolute", inset: "0", zIndex: "2147483647", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "12px", padding: "24px", boxSizing: "border-box", textAlign: "center", font: "16px/1.4 system-ui, sans-serif", overflow: "auto" });
   // The app's own colours where it set them (the text's inherited; the nearest painted background), else the platform's.
   let painted = host;

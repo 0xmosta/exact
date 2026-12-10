@@ -4,7 +4,8 @@
 import { test, expect, mock } from "bun:test";
 
 mock.module("./rt.js", () => ({ After: [], Before: [], Hosts: {}, PropHooks: {}, clock: { agent: false }, onEnd: () => {}, onMount: f => f() }));
-mock.module("./navigation.js", () => import("../web/navigation.js"));
+const nav = await import("../web/navigation.js");
+mock.module("./navigation.js", () => nav);
 globalThis.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
 const { endFollow } = await import("./follow.js");
 const { scrollFollowers } = await import("../web/navigation.js");

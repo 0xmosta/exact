@@ -244,6 +244,84 @@ fn module_replacement_while_pending() {
 }
 
 #[test]
+fn module_replacement_waits_for_unsent_send_before_activation() {
+    #[derive(Default)]
+    struct Deferred {
+        ready: bool,
+        fail_activate: bool,
+        saves: usize,
+    }
+    impl DataSource for Deferred {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            assert_eq!(name, "save");
+            self.saves += 1;
+            Ok(Value::Bool(true))
+        }
+        fn ready(&self) -> bool {
+            self.ready
+        }
+        fn activate(&mut self) -> Result<(), DataError> {
+            if self.fail_activate {
+                Err(DataError::Unavailable("activation failed".into()))
+            } else {
+                self.ready = true;
+                Ok(())
+            }
+        }
+        fn replacement(&self, _: &[u8], _: &str, _: Vec<u8>) -> Result<Self, DataError> {
+            Ok(Self::default())
+        }
+    }
+    crate::link::link_for_tests();
+    let plan = contract::compile(
+        "component App\n  mutation saved as shape bool\n  action go\n    send saved = save()\n  view\n    button \"Save\" press=go testId=\"save\"\n",
+    )
+    .unwrap()
+    .encode();
+
+    for fail_activate in [false, true] {
+        let mut bridge = Bridge::<Deferred>::new();
+        bridge.boot(
+            &plan,
+            Deferred {
+                fail_activate,
+                ..Deferred::default()
+            },
+            390.,
+            844.,
+            "/",
+        );
+        let kernel = bridge.host.as_ref().unwrap().runner().kernel();
+        let view = kernel
+            .node_by_key(kernel.find_by_test_id("save")[0])
+            .unwrap()
+            .id;
+        bridge.dispatch(view, 0, 0, 10.);
+        // Waiting send is unsent (no ticket yet), so `requests_pending` is 0 while `holds_replacement` is 1.
+        assert_eq!(bridge.requests_pending(), 0);
+        assert_eq!(bridge.holds_replacement(), 1);
+        let mut swap = plan.clone();
+        swap.extend_from_slice(b"module");
+        bridge.input_write(&swap);
+        let refused = bridge.boot_module([plan.len(), 0, 6], Deferred::default(), false);
+        assert!(output(&bridge, refused)["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("in-flight requests"));
+
+        // Activating either runs the waiting send and settles it, or marks activation failed so a swap can recover.
+        bridge.data_ready();
+        assert_eq!(bridge.holds_replacement(), 0);
+        if !fail_activate {
+            assert_eq!(bridge.host.as_ref().unwrap().runner().data_ref().saves, 1);
+        }
+        bridge.input_write(&swap);
+        let swapped = bridge.boot_module([plan.len(), 0, 6], Deferred::default(), false);
+        assert_eq!(output(&bridge, swapped)["error"], json!(null));
+    }
+}
+
+#[test]
 fn refusal_before_boot_has_no_wake() {
     let mut bridge = Bridge::<Data>::new();
     let len = bridge.refuse("not booted");

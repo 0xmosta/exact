@@ -32,7 +32,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
-import { within } from '../../scripts/paths.mjs';
+import { within, writeStream } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { sourceDateEpoch, sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
@@ -419,8 +419,26 @@ globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringi
   } finally { rmSync(gen, { recursive: true, force: true }); }
 }
 
+class Exit extends Error { constructor(code = 0) { super(); this.code = code; } }
+const outLine = (text) => writeStream(process.stdout, `${text}\n`);
+const errLine = (text) => writeStream(process.stderr, `${text}\n`);
+const fail = async (text, code = 2) => { await errLine(text); throw new Exit(code); };
+
 async function main() {
-guardFlags('web-build', process.argv.slice(2));
+const guardOut = [], guardErr = [];
+try {
+  guardFlags('web-build', process.argv.slice(2), {
+    say: (t) => guardOut.push(`${t}\n`),
+    fail: (t) => guardErr.push(`${t}\n`),
+    exit: (code) => { throw new Exit(code); },
+  });
+} catch (error) {
+  if (error instanceof Exit) {
+    await writeStream(process.stdout, guardOut.join(''));
+    await writeStream(process.stderr, guardErr.join(''));
+  }
+  throw error;
+}
 sourceDateEpoch(process.env);
 const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 // `--bake` (internal, delivery's): the web crate's bake without its wasm —
@@ -447,13 +465,13 @@ if (!explicitOut && outOption && !checkOnly) requireWebOutput(outOption);
 const selector = process.argv.slice(2).find((a) => !a.startsWith('-'));
 // Resolve without taking the app output lock or refreshing dependencies so an unowned destination fails first.
 const inspected = resolveApp(selector, { useOutput: false });
-const outRoot = explicitOut && outPath(explicitOut, inspected);
+const outRoot = explicitOut && await outPath(explicitOut, inspected);
 const dist = outRoot ?? (outOption ? resolveOutputParent(outOption.path) : webDist(inspected));
 const output = { arg: outOption?.arg ?? dist, path: dist };
 if (!explicitOut && !checkOnly) {
   if (!outOption || dist !== outOption.path) requireWebOutput(output);
   const foreign = foreignBeside(dist);
-  if (foreign) { console.error(foreign); process.exit(2); }
+  if (foreign) await fail(foreign, 2);
 }
 const app = resolveApp(selector);
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
@@ -469,18 +487,18 @@ const checkOutput = () => {
 const publish = stage => replaceBuild(stage, dist, checkOutput);
 /** Resolve ancestor links in an explicit site destination and return its physical path.
  * Within the app, `dist` and `target` stay out of source scans. */
-function outPath({ arg, path: at }, targetApp) {
+async function outPath({ arg, path: at }, targetApp) {
   const path = resolveOutputParent(at);
   const target = existsSync(path) ? realpathSync.native(path) : path;
-  const refuse = (why) => { console.error(`web-build: --out ${arg}: ${why}`); process.exit(2); };
+  const refuse = (why) => fail(`web-build: --out ${arg}: ${why}`, 2);
   const appDir = realpathSync(targetApp.dir), checkout = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
-  for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (containsPath(target, dir)) refuse(`it is or holds ${what} (${dir}), which the build would replace`);
+  for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (containsPath(target, dir)) await refuse(`it is or holds ${what} (${dir}), which the build would replace`);
   const first = firstSegmentUnder(appDir, target);
-  if (first !== null && !['dist', 'target'].includes(first)) refuse('inside the app, the build goes in dist (or under dist/ or target/), which no source scan of the app reads');
+  if (first !== null && !['dist', 'target'].includes(first)) await refuse('inside the app, the build goes in dist (or under dist/ or target/), which no source scan of the app reads');
   requireWebOutput({ arg, path });
   // And what a build there keeps beside it, which it would replace or reap: absent, or a build's own (generations.mjs).
   const foreign = foreignBeside(path);
-  if (foreign) refuse(foreign);
+  if (foreign) await refuse(foreign);
   return path;
 }
 // After resolveApp, which names `bun install` when the packages are missing.
@@ -490,9 +508,9 @@ const { minifySync } = await import('rolldown/experimental');
 // build, and what it refuses is an error; `--wasm` is internal (below).
 const game = app.manifest.game !== undefined;
 const jsTarget = target !== '--wasm' && !game && !bakeOnly;
-if (sizes && (!jsTarget || checkOnly)) { console.error('web-build: --sizes needs a JS target build'); process.exit(2); }
+if (sizes && (!jsTarget || checkOnly)) await fail('web-build: --sizes needs a JS target build', 2);
 let inputRoots;
-try { inputRoots = webSourceRoots(app, jsTarget, render[1] ?? 'rust'); } catch (error) { if (!error.rustMissing) throw error; error.say(); process.exit(); }
+try { inputRoots = webSourceRoots(app, jsTarget, render[1] ?? 'rust'); } catch (error) { if (!error.rustMissing) throw error; const lines = []; error.say(undefined, undefined, line => lines.push(`${line}\n`)); await writeStream(process.stderr, lines.join('')); throw new Exit(process.exitCode || 1); }
 if (checkOnly) {
   if (!jsTarget) {
     webToolchainEnv(developmentBuildEnv());
@@ -508,10 +526,10 @@ if (checkOnly) {
     } finally { rmSync(stage, { recursive: true, force: true }); }
     if (process.exitCode) return;
   }
-  console.log(`${app.name}: web build prerequisites ready`);
+  await outLine(`${app.name}: web build prerequisites ready`);
   return;
 }
-if (outDir && (target === '--wasm' || game || bakeOnly)) { console.error('web-build: --out writes the JS target, an app\'s web build; a game\'s wasm build is target/web-dist'); process.exit(2); }
+if (outDir && (target === '--wasm' || game || bakeOnly)) await fail('web-build: --out writes the JS target, an app\'s web build; a game\'s wasm build is target/web-dist', 2);
 if (target !== '--wasm' && !game && !bakeOnly) {
   // An app outside apps/ reaches it through EXACT_APP_DIR, as here. It builds in a stage of its own beside the
   // output, which replaces the output only when complete (`replaceBuild`), so builds run at once never mix, and the
@@ -529,7 +547,7 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // What it says names the output, not the stage.
   const said = (text) => (text ?? '').replaceAll(stage, dist);
   js.stderr = said(js.stderr);
-  process.stdout.write(said(js.stdout));
+  await writeStream(process.stdout, said(js.stdout));
   // The compiler's warnings, as `contract build` says them, its file from here: the count names them (LLP 1116.004 D7).
   const compiler = compilerWarnings(js.stderr);
   if (js.status === 0 && !js.error) {
@@ -539,8 +557,11 @@ if (target !== '--wasm' && !game && !bakeOnly) {
     // the build rewrote them, are one line (LLP 1116.001 D4.5).
     // The colours that stay one in dark mode in one line (`oneScheme`), unless a drive reads these lines
     // (`EXACT_WARNINGS_WHOLE`), which lists each in its file and says the one line itself.
-    for (const line of process.env.EXACT_WARNINGS_WHOLE ? compiler : oneScheme(compiler)) console.error(line);
-    for (const line of (js.stderr ?? '').split('\n')) if (/^(warning|app\.contract\.d\.ts|links): /.test(line)) console.error(line);
+    const stderrLines = [
+      ...(process.env.EXACT_WARNINGS_WHOLE ? compiler : oneScheme(compiler)),
+      ...(js.stderr ?? '').split('\n').filter(line => /^(warning|app\.contract\.d\.ts|links): /.test(line)),
+    ];
+    if (stderrLines.length) await writeStream(process.stderr, `${stderrLines.join('\n')}\n`);
     // The JS target writes the origin's link files itself (host/web-js/build.mjs, LLP 1038 D8); the filter above passes
     // its `links:` lines.
     // The receipt first, since what it records may come from the build's intermediates. `release`: a site to host
@@ -568,18 +589,21 @@ if (target !== '--wasm' && !game && !bakeOnly) {
     }
     publish(stage);
     stage = null;
-    if (outDir) console.log(hostingNotes(dist, existsSync(resolve(app.dir, 'exact.mjs')) ? 'bun exact.mjs serve' : 'bun host/web/serve.mjs').join('\n'));
+    if (outDir) await outLine(hostingNotes(dist, existsSync(resolve(app.dir, 'exact.mjs')) ? 'bun exact.mjs serve' : 'bun host/web/serve.mjs').join('\n'));
     // A release is `--out`'s alone: without it the JS target builds for development, whatever EXACT_UPDATE_TRUST says.
     if (json) reportBuilt({ path: dist, target: 'web', trust: outDir ? 'production' : 'development' });
-    process.exit(0);
+    throw new Exit(0);
   }
   // Its warnings as a success says them: the colours in one line unless a drive reads each (`EXACT_WARNINGS_WHOLE`).
   const failure = webBuildFailure(js.stderr);
-  for (const line of process.env.EXACT_WARNINGS_WHOLE ? failure : oneScheme(failure)) console.error(line);
-  if (js.error) console.error(js.error.message);
   const exit = js.signal ? `signal ${js.signal}` : js.status != null ? `exit ${js.status}` : 'no exit status';
-  console.error(`${app.name}: the web build (the JS target) failed (${exit}); the wasm target is internal (--wasm)`);
-  process.exit(1);
+  const errLines = [
+    ...(process.env.EXACT_WARNINGS_WHOLE ? failure : oneScheme(failure)),
+    ...(js.error ? [js.error.message] : []),
+    `${app.name}: the web build (the JS target) failed (${exit}); the wasm target is internal (--wasm)`,
+  ];
+  await writeStream(process.stderr, `${errLines.join('\n')}\n`);
+  throw new Exit(1);
 }
 const crate = app.crate('web');
 const kib = (n) => `${(n / 1024).toFixed(0)} KiB`;
@@ -590,7 +614,7 @@ const previous = `${dist}.previous`;
 // serve.mjs/dev.mjs also fall back to it during the live rename window.
 if (lstatSync(previous, { throwIfNoEntry: false })) {
   const foreign = foreignBeside(dist);
-  if (foreign) { console.error(foreign); process.exit(2); }
+  if (foreign) await fail(foreign, 2);
   if (!existsSync(dist)) renameSync(previous, dist);
   else rmSync(previous, { recursive: true, force: true });
 }
@@ -664,7 +688,7 @@ if (!bakeOnly) {
 const named = resolve(stage, 'app.named.wasm');
 const opt = optimizeWasm(built, unsplit ? out : named, ['-Oz', '--one-caller-inline-max-function-size', '20', '--always-inline-max-function-size', '6', '--converge', '--low-memory-unused', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext', '--enable-mutable-globals', keepNames || !unsplit ? '-g' : '--strip-debug', '--strip-producers'], resolve(app.target, 'web-opt', crate));
 if (opt.error?.code === 'ENOENT') { copyFileSync(built, out); optNote = `wasm-opt not on PATH (binaryen: brew install binaryen, or ${BINARYEN_DOWNLOAD}): shipped unoptimized`; }
-else if (opt.status !== 0) process.exit(opt.status ?? 1);
+else if (opt.status !== 0) throw new Exit(opt.status ?? 1);
 else if (unsplit) optNote = `wasm-opt -Oz${opt.cached ? ' (cached)' : ''}; unsplit: ${unsplit}`;
 else {
   let split;
@@ -829,7 +853,7 @@ writeFileSync(resolve(stage, 'exact.json'), sealed.bytes);
 // copies of these — the origin's carrier, at its real strength.
 const manifestNotes = [];
 const webManifest = webAppManifest(app.manifest, app.displayName, manifestNotes, app.dir);
-for (const note of manifestNotes) console.log(note);
+if (manifestNotes.length) await writeStream(process.stdout, `${manifestNotes.join('\n')}\n`);
 writeFileSync(resolve(stage, 'manifest.json'), JSON.stringify(webManifest, null, 2) + '\n');
 const [sourceRevision, sourceChanges] = await sourceProvenance(app.dir);
 const buildEpoch = sourceDateEpoch(buildEnv);
@@ -949,7 +973,8 @@ if (buildLocations.length && renderAt) {
 // manifest's link claims and the bake's credentials; static origin files the platforms fetch, never a dev-server
 // claim. Every other origin a claim names is printed with its files.
 const authReach = bakedReceipt.reach?.auth ?? {};
-for (const line of writeLinkFiles(stage, app, { passkeys: authReach.passkeys ?? [], callbacks: authReach.callbacks ?? [] })) console.error(line);
+const linkLines = writeLinkFiles(stage, app, { passkeys: authReach.passkeys ?? [], callbacks: authReach.callbacks ?? [] });
+if (linkLines.length) await writeStream(process.stderr, `${linkLines.join('\n')}\n`);
 
 // The web's auth callback page and the two client-metadata documents
 // (LLP 1069.006 D4; after review, item 3: one client id per
@@ -1019,12 +1044,17 @@ writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({
 // In place in one step where the system has one (serve.mjs `replaceBuild`).
 publishWarmGame(app, stage, dist, warmInputs, buildReceipt, {...buildEnv, EXACT_GAME_PROOF_PROFILE:proofProfile}, publish);
 stage = null;
-if (bakeOnly && json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
-if (bakeOnly) { console.log(`${relative(process.cwd(), dist) || "."}: the bake (no wasm): app.plan ${kib(planBytes.length)}, ${sealed.report}, index.html; documents: ${documentNote}${authNote}; modules: ${moduleNote}`); process.exit(0); }
+if (bakeOnly) {
+  await outLine(`${relative(process.cwd(), dist) || "."}: the bake (no wasm): app.plan ${kib(planBytes.length)}, ${sealed.report}, index.html; documents: ${documentNote}${authNote}; modules: ${moduleNote}`);
+  if (json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
+  throw new Exit(0);
+}
 const textFlowWasm = readFileSync(resolve(dist, 'textflow.wasm'));
 const markdownEditor = readFileSync(resolve(dist, 'markup-editor.wasm'));
-console.log(`${relative(process.cwd(), dist) || "."}: app.wasm ${kib(wasm.length)} (${kib(gzipSync(wasm, { level: 9 }).length)} gzip; ${optNote}), index.html, glue.js, app.plan ${kib(planBytes.length)}, ${sealed.report}; documents: ${documentNote}${authNote}; GPU: ${gpuNote}; modules: ${moduleNote}; markup-editor.wasm ${kib(markdownEditor.length)} (${kib(gzipSync(markdownEditor, { level: 9 }).length)} gzip), on demand; textflow.wasm ${kib(textFlowWasm.length)} (${kib(gzipSync(textFlowWasm, { level: 9 }).length)} gzip), on demand`);
+await outLine(`${relative(process.cwd(), dist) || "."}: app.wasm ${kib(wasm.length)} (${kib(gzipSync(wasm, { level: 9 }).length)} gzip; ${optNote}), index.html, glue.js, app.plan ${kib(planBytes.length)}, ${sealed.report}; documents: ${documentNote}${authNote}; GPU: ${gpuNote}; modules: ${moduleNote}; markup-editor.wasm ${kib(markdownEditor.length)} (${kib(gzipSync(markdownEditor, { level: 9 }).length)} gzip), on demand; textflow.wasm ${kib(textFlowWasm.length)} (${kib(gzipSync(textFlowWasm, { level: 9 }).length)} gzip), on demand`);
 if (json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { await main(); } catch (e) { if (e instanceof Exit) process.exitCode = e.code; else throw e; }
+}

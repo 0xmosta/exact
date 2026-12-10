@@ -5,7 +5,8 @@ import { test, expect, mock } from "bun:test";
 import { createDocument } from "./dom.js";
 
 // The build copies navigation.js in from host/web and writes names.js.
-mock.module("./navigation.js", () => import("../web/navigation.js"));
+const nav = await import("../web/navigation.js");
+mock.module("./navigation.js", () => nav);
 mock.module("./names.js", () => ({ sourceTypes: {} }));
 globalThis.document = createDocument();
 globalThis.location ??= { pathname: "/", search: "", href: "http://boot.invalid/", origin: "" };

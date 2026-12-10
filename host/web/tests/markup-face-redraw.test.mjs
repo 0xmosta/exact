@@ -268,7 +268,7 @@ const cases = [
     await redraw(p, ada2);
     await key(p, 'Backspace');
   }, ada],
-  ['A5.3 caret on the editor and a label change on line two', 'a\n@ada hi', { chromium: 'xa\n@ada hi', firefox: 'x\na\n@ada hi', webkit: 'xa\n@ada hi' }, async p => {
+  ['A5.3 caret on the editor and a label change on line two', 'a\n@ada hi', 'xa\n@ada hi', async p => {
     await p.evaluate(() => getSelection().collapse(field, 0));
     await settle(p);
     await redraw(p, ada2);
@@ -471,7 +471,7 @@ const cases = [
     await replaceText(p);
   }, ada],
   ['a blurred styled line rebuild keeps the start caret on Shift+Tab', 'before **hi @ada there** after',
-    { chromium: 'xbefore **hi @ada there** after', firefox: 'x\nbefore **hi @ada there** after', webkit: 'xbefore **hi @ada there** after' }, async p => {
+    'xbefore **hi @ada there** after', async p => {
     await select(p, 0);
     await p.locator('#other').focus();
     await settle(p);
@@ -575,6 +575,19 @@ const cases = [
     await settle(p);
     await replaceText(p);
   }],
+  ['setRangeText syncs a DOM caret move before selectionchange fires', 'abc', 'abcX', async p => {
+    await select(p, 0);
+    await p.evaluate(() => {
+      const text = field.firstChild.firstChild;
+      getSelection().collapse(text, 3);
+      field.setRangeText('X');
+    });
+  }],
+  ['typing after collapse(field, 0) inserts into the first line without an extra newline', '@ada hi', 'x@ada hi', async p => {
+    await p.evaluate(() => getSelection().collapse(field, 0));
+    await settle(p);
+    await key(p, 'x');
+  }],
 ];
 
 async function blurAtEnd(page) {
@@ -640,10 +653,7 @@ for (const engine of engines) {
           const nextLine = source.indexOf('\n') + 1;
           expect((await state(page)).slice(1, 3)).toEqual([nextLine, nextLine]);
           const [edited] = await act(page, action);
-          // At this editor boundary Firefox types a separate line even before the face arrives.
-          const expected = engine === 'firefox' && action === 'type'
-            ? '**see @ada first**\nx\nplain @ada next'
-            : action === 'type' ? inNextLine : '**see @ada first**\nXplain @ada next';
+          const expected = action === 'type' ? inNextLine : '**see @ada first**\nXplain @ada next';
           expect(edited).toBe(expected);
         }
       }
@@ -979,7 +989,7 @@ for (const engine of engines) {
         await settle(page);
         expect(await page.evaluate(() => [getSelection().rangeCount, field.selectionStart, field.selectionEnd])).toEqual([expectedCount, 0, 0]);
         await key(page, 'x');
-        await expectSource(page, 'x\nhi @abcdef there');
+        await expectSource(page, 'xhi @abcdef there');
       }
 
       // R12-F4: when one line rebuilds and detaches an endpoint while another line patches, patchEcho does not discard the resulting selectionchange.

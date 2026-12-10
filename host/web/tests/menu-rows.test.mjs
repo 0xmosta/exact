@@ -67,7 +67,7 @@ async function inChrome(test) {
   const server = createServer((req, res) => {
     if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); return; }
     if (req.url === '/props.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(applyPropsSource); return; }
-    const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js', 'input-glue.js', 'shortcut-keys.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js'].find(name => req.url === '/' + name);
+    const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js', 'input-glue.js', 'shortcut-keys.js', 'dom-intrinsics.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js'].find(name => req.url === '/' + name);
     if (!file) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(readFileSync(resolve(WEB, file)));
   });

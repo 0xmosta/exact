@@ -36,10 +36,13 @@ function harness(specs, initialLocal = [], initialSession = []) {
   const localStorage = makeArea(local), sessionStorage = makeArea(session);
   let tab = null;
 
-  function boot(checkpoint = null, nextSpecs = specs) {
-    const After = [], listeners = [];
+  function boot(checkpoint = null, nextSpecs = specs, opts = {}) {
+    const After = [], listeners = { storage: [], pageshow: [] }, deferred = [];
     let persistCommit = null, frozen = false, activeWrites = null;
-    const fakeGlobal = { localStorage, sessionStorage, addEventListener: (t, fn) => { if (t === "storage") listeners.push(fn); } };
+    const fakeGlobal = {
+      localStorage, sessionStorage,
+      addEventListener: (t, fn) => { listeners[t]?.push(fn); },
+    };
     const W = (s, v) => { if (activeWrites) activeWrites.push([s.n, s.n.v]); s.n.v = v; };
     const runCommit = fn => {
       const prev = activeWrites, list = [];
@@ -48,8 +51,12 @@ function harness(specs, initialLocal = [], initialSession = []) {
       persistCommit?.(list);
       for (const f of After) f();
     };
-    const deferForReplacement = () => frozen;
-    const recommit = fn => (frozen ? undefined : runCommit(fn));
+    const deferForReplacement = fn => {
+      if (!frozen) return false;
+      deferred.push(fn);
+      return true;
+    };
+    const recommit = fn => (deferForReplacement(() => runCommit(fn)) ? undefined : runCommit(fn));
     const mod = factory(
       After, () => PREFIX, W, recommit, () => {}, { asNone: fn => fn() },
       f => { persistCommit = f; }, fakeGlobal, localStorage, sessionStorage, () => activeWrites, deferForReplacement,
@@ -57,6 +64,7 @@ function harness(specs, initialLocal = [], initialSession = []) {
     const slots = {};
     for (const sp of nextSpecs) {
       const fromStore = mod.stored(sp.slot, sp.initial, sp.t, !!sp.window);
+      opts.afterStored?.(sp);
       const entry = checkpoint && Object.hasOwn(checkpoint, sp.slot) ? checkpoint[sp.slot] : undefined;
       const hasMeta = entry !== null && typeof entry === "object" && Object.hasOwn(entry, "$carried");
       const n = { v: entry !== undefined ? (hasMeta ? entry.$carried : entry) : fromStore };
@@ -72,13 +80,16 @@ function harness(specs, initialLocal = [], initialSession = []) {
       forget: slot => mod.forget(slot),
       commit: runCommit,
       freeze: () => { frozen = true; },
-      peer(key, newValue, area = "localStorage") {
+      thaw: () => { frozen = false; while (deferred.length) deferred.shift()(); },
+      pagehide: () => { deferred.length = 0; frozen = false; },
+      pageshow: (persisted = true) => { for (const f of listeners.pageshow) f({ persisted }); },
+      peer(key, newValue, area = "localStorage", current = newValue) {
         const map = area === "sessionStorage" ? session : local;
         if (key == null) map.clear();
-        else if (newValue == null) map.delete(key);
-        else map.set(key, String(newValue));
+        else if (current == null) map.delete(key);
+        else map.set(key, String(current));
         const storageArea = area === "sessionStorage" ? sessionStorage : localStorage;
-        for (const f of listeners) f({ key, newValue, storageArea });
+        for (const f of listeners.storage) f({ key, newValue, storageArea });
       },
       checkpoint() {
         const cp = {};
@@ -98,6 +109,8 @@ function harness(specs, initialLocal = [], initialSession = []) {
     boot,
     setFailRemove: v => { failRemove = v; },
     setFailWrite: v => { failWrite = v; },
+    removeLocal: key => local.delete(key),
+    setLocal: (key, val) => local.set(key, val),
     local: () => [...local.entries()].sort(),
     session: () => [...session.entries()].sort(),
   };
@@ -195,4 +208,60 @@ test("an oversized write to a resting slot preserves a pending removal across de
   back.boot(bcp, [{ ...theme, initial: "system" }]);
   expect(back.local()).toEqual([]);
   expect(back.tab.slots.theme.n.v).toBe("system");
+});
+
+test("boundary peer removals at boot, after failed write checkpoint, and during frozen POST stay aligned", () => {
+  // 1. Key removed between `stored()` and `keep()` at boot resets the slot to its initial value and stays absent.
+  const bootRemoved = harness([theme], [[THEME_KEY, '"dark"']]);
+  bootRemoved.boot(null, [theme], { afterStored: () => bootRemoved.removeLocal(THEME_KEY) });
+  expect(bootRemoved.tab.slots.theme.n.v).toBe("default");
+  expect(bootRemoved.local()).toEqual([]);
+  // Moving away from initial writes cleanly once a real choice happens.
+  bootRemoved.tab.commit(() => bootRemoved.tab.write("theme", "light"));
+  expect(bootRemoved.local()).toEqual([[THEME_KEY, '"light"']]);
+
+  // 2. Write fails on a stored key, checkpoint is captured, peer removes the key: replacement restores initial and leaves key absent.
+  const failThenRemove = harness([theme], [[THEME_KEY, '"old"']]);
+  failThenRemove.setFailWrite(true);
+  failThenRemove.tab.commit(() => failThenRemove.tab.write("theme", "dark"));
+  const cp = failThenRemove.tab.checkpoint();
+  failThenRemove.removeLocal(THEME_KEY);
+  failThenRemove.setFailWrite(false);
+  failThenRemove.boot(cp, [theme]);
+  expect(failThenRemove.tab.slots.theme.n.v).toBe("default");
+  expect(failThenRemove.local()).toEqual([]);
+
+  // 3. Peer removal during a frozen dev checkpoint POST followed by thaw resets without storing the initializer.
+  const frozenRemove = harness([theme], [[THEME_KEY, '"dark"']]);
+  frozenRemove.tab.freeze();
+  frozenRemove.tab.peer(THEME_KEY, null);
+  expect(frozenRemove.tab.slots.theme.n.v).toBe("dark");
+  frozenRemove.tab.thaw();
+  expect(frozenRemove.tab.slots.theme.n.v).toBe("default");
+  expect(frozenRemove.local()).toEqual([]);
+});
+
+test("concurrent peer events reread getItem and bfcache pageshow reconciles missed or dropped peer updates", () => {
+  // Concurrent two-tab writes: stale StorageEvent.newValue does not overwrite the store's newer value.
+  const h = harness([theme], [[THEME_KEY, '"dark"']]);
+  h.tab.commit(() => h.tab.write("theme", "tab-b"));
+  h.tab.peer(THEME_KEY, '"tab-a"', "localStorage", '"tab-b"');
+  expect(h.tab.slots.theme.n.v).toBe("tab-b");
+  expect(h.local()).toEqual([[THEME_KEY, '"tab-b"']]);
+
+  // Peer change while hidden in bfcache (no storage event) reconciles on persisted pageshow.
+  h.tab.pagehide();
+  h.setLocal(THEME_KEY, '"from-peer"');
+  h.tab.pageshow(true);
+  expect(h.tab.slots.theme.n.v).toBe("from-peer");
+  expect(h.local()).toEqual([[THEME_KEY, '"from-peer"']]);
+
+  // Peer removal while frozen then pagehide drops deferred callbacks: persisted pageshow still reconciles it.
+  h.tab.freeze();
+  h.tab.peer(THEME_KEY, null);
+  expect(h.tab.slots.theme.n.v).toBe("from-peer");
+  h.tab.pagehide();
+  h.tab.pageshow(true);
+  expect(h.tab.slots.theme.n.v).toBe("default");
+  expect(h.local()).toEqual([]);
 });

@@ -3,7 +3,8 @@ import { test, expect, mock } from "bun:test";
 import { runtimeSource } from '../web/tests/stand-ins.mjs';
 
 // The build copies navigation.js and prompt-glue.js in from host/web and writes names.js.
-mock.module("./navigation.js", () => import("../web/navigation.js"));
+const nav = await import("../web/navigation.js");
+mock.module("./navigation.js", () => nav);
 mock.module("./prompt-glue.js", () => ({}));
 mock.module("./alert-message.js", () => ({}));
 mock.module("./menu-rows.js", () => ({}));

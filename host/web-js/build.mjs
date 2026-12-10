@@ -28,7 +28,7 @@ import { transformSync, parseSync, Visitor } from 'rolldown/utils';
 import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
-import { namesStream } from './stream-names.mjs';
+import { namesFetchOptions } from './stream-names.mjs';
 import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, emitBakedMarkdown, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, runtimeManualChunks, splitLanguages } from './content-names.mjs';
@@ -40,13 +40,17 @@ import { createBuildCache, createVirtualGen, readHostText } from './build-cache.
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { assetNames, packageStaticTrees } from '../web/serve.mjs';
 import { servedAssetNames } from './dev-gallery.mjs';
+import { writeStream } from '../../scripts/paths.mjs';
 import { prepareWebOutput, requireWebInputs, requireWebOutput, resolveOutputParent, siteSourceMap, webBuildPath, webPathArgument } from '../../scripts/web-build.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 let importNonce = 0;
 export class BuildExit extends Error { constructor(code = 0) { super(); this.code = code; } }
 export async function runBuild(args = process.argv.slice(2), runtimeCtx = {}) {
 let scratchOut = null;
-const cleanScratch = () => { if (scratchOut) { rmSync(scratchOut, { recursive: true, force: true }); scratchOut = null; } }, exit = (code = 0) => { cleanScratch(); if (runtimeCtx.inProcess) throw new BuildExit(code); process.exit(code); };
+const cleanScratch = () => { if (scratchOut) { rmSync(scratchOut, { recursive: true, force: true }); scratchOut = null; } }, exit = (code = 0) => { cleanScratch(); throw new BuildExit(code); };
+const flushOut = (stream, text) => !text?.length ? Promise.resolve() : runtimeCtx.inProcess ? (stream.write(text), Promise.resolve()) : writeStream(stream, text);
+const outLine = (text) => flushOut(process.stdout, `${text}\n`), errLine = (text) => flushOut(process.stderr, `${text}\n`);
+const fail = async (text, code = 1) => { await errLine(text); exit(code); };
 invalidatePackageOriginCache();
 const buildCache = runtimeCtx.cache ?? createBuildCache(root, process.env);
 const cachedHost = (name, opts) => buildCache.bundleHostModule(name, opts, () => bundleHostModule(root, name, opts));
@@ -56,7 +60,7 @@ if (given) process.env.EXACT_APP_DIR = given;
 const app = given ? basename(given) : args[0];
 const buildEpoch = sourceDateEpoch(process.env);
 const opt = (name) => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
-if (!app) { console.error('usage: bun host/web-js/build.mjs <app> [--plan <app.plan> | --contract <file> | --frame <file>] [--out <dir>] [--inline] [--render rust|js|none] [--check [--native]]'); exit(2); }
+if (!app) await fail('usage: bun host/web-js/build.mjs <app> [--plan <app.plan> | --contract <file> | --frame <file>] [--out <dir>] [--inline] [--render rust|js|none] [--check [--native]]', 2);
 const callerCwd = process.cwd();
 const appDir = process.env.EXACT_APP_DIR ? resolve(process.env.EXACT_APP_DIR) : resolve(root, 'apps', app);
 const pathOption = (flag, base = callerCwd) => webPathArgument(args, base, flag);
@@ -68,7 +72,7 @@ const defaultOut = frame ? resolve('/tmp/exact-web-js-frames', createHash('sha25
 const rawOutput = pathOption('--out') ?? webBuildPath(callerCwd, defaultOut), output = { arg: rawOutput.arg, path: resolveOutputParent(rawOutput.path) }, out = output.path;
 requireWebOutput(output, inputFlags);
 // Before anything reads a package: the dev loop runs this build directly, not through resolveApp (#115).
-try { installedFileDependencies(appDir); } catch (error) { console.error(`error: ${error.message}`); exit(1); }
+try { installedFileDependencies(appDir); } catch (error) { await fail(`error: ${error.message}`, 1); }
 const manifest = readManifest(appDir, app);
 const servedFrame = frame && args.includes('--serve-frame');
 const siteBase = servedFrame ? frameURL(basename(frame, '.contract')) + '/' : manifest.host?.web?.base ?? "/";
@@ -90,20 +94,18 @@ if (process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH !== '0') {
 const production = args.includes('--production');
 // What this build is, for exactDelivery(): the version the build names, and whether it is a production one (`--production`).
 const version = { version: process.env.EXACT_VERSION ?? '', buildNumber: process.env.EXACT_BUILD_NUMBER ?? '', production };
-if (frame && (production || planPath || contractPath || dataPath)) {
-  console.error('--frame takes one app-owned Contract file for a development build'); exit(2);
-}
+if (frame && (production || planPath || contractPath || dataPath)) await fail('--frame takes one app-owned Contract file for a development build', 2);
 const sizes = args.includes('--sizes');
 // `--dev` (host/web-js/dev.mjs) links the typed state checkpoint hooks.
 const devReload = args.includes('--dev') || !!servedFrame;
-if (production && devReload) { console.error('--production and --dev are mutually exclusive'); exit(2); }
-if (production && (process.env.EXACT_UPDATE_TRUST ?? 'production') !== 'production') { console.error(`--production builds under EXACT_UPDATE_TRUST=production, not ${process.env.EXACT_UPDATE_TRUST}`); exit(2); }
+if (production && devReload) await fail('--production and --dev are mutually exclusive', 2);
+if (production && (process.env.EXACT_UPDATE_TRUST ?? 'production') !== 'production') await fail(`--production builds under EXACT_UPDATE_TRUST=production, not ${process.env.EXACT_UPDATE_TRUST}`, 2);
 if (production) process.env.EXACT_UPDATE_TRUST = 'production';
 // `--check` (`exact.mjs contract build app.contract`): this target's compile of the plan and app.ts's type check, saying nothing else.
 const checkOnly = args.includes('--check');
 // `--native`, with `--check`: the check of a plan the web does not build (a widget's, a terminal's), the one an app the
 // web does not ship gets.
-if (args.includes('--native') && !checkOnly) { console.error('--native requires --check'); exit(2); }
+if (args.includes('--native') && !checkOnly) await fail('--native requires --check', 2);
 // The wrapper's --check compiles the plan to select artifacts, without building them or checking TypeScript.
 const prerequisitesOnly = args.includes('--prerequisites');
 const revision = production ? null : runtimeCtx.provenance ? Promise.resolve(runtimeCtx.provenance) : sourceProvenance(appDir);
@@ -116,16 +118,16 @@ const manifestNotes = [];
 // The selected variant's name and icons (LLP 1030.008 D9); its development store is its own.
 const selected = manifest.variants ? readManifest(appDir, app) : manifest, resolvedAppId = opt('--resolved-app-id') ?? selected.app.id, runtimeAppId = production ? selected.app.id : resolvedAppId;
 const webManifest = webAppManifest(selected, selected.app?.name ?? selected.name, manifestNotes, appDir);
-for (const note of manifestNotes) console.log(note);
+if (manifestNotes.length) await flushOut(process.stdout, `${manifestNotes.join('\n')}\n`);
 // Rust data: the app's own module (`rust.module`), or a module generated
 // from the source app.json's `rust.data` names (host/web-js/module.mjs).
 const rustData = rustDataOf(manifest);
 const rust = !!manifest.rust?.module || !!rustData;
 const undeclared = !rust && undeclaredRustData(app, appDir, manifest);
-if (undeclared) { console.error(undeclared); exit(1); }
+if (undeclared) await fail(undeclared, 1);
 // A Rust worker is native only (LLP 1027.002 §7): on the web the Rust source runs inline, and the build says so.
 if (rust && (process.env.EXACT_RUST_PLACEMENT ?? manifest.rust?.platforms?.web?.placement ?? manifest.rust?.placement) === 'worker') {
-  console.warn(`warning: ${appDir}: rust.placement worker runs inline on web: a Rust worker is native only (LLP 1027.002 §7)`);
+  await errLine(`warning: ${appDir}: rust.placement worker runs inline on web: a Rust worker is native only (LLP 1027.002 §7)`);
 }
 // A TypeScript source (`app.ts`) runs in the page, bundled with it; beside a
 // Rust one (LLP 1027.002), the Rust module answers what it owns and the
@@ -133,7 +135,7 @@ if (rust && (process.env.EXACT_RUST_PLACEMENT ?? manifest.rust?.platforms?.web?.
 // over another app's sources (`--data`) asks the Rust module only.
 const ts = existsSync(resolve(appDir, 'app.ts')) && !(rust && dataPath); if (!ts && !existsSync(resolve(appDir, 'app.ts'))) rmSync(resolve(appDir, '.exact/typescript-inputs.json'), { force: true });
 const fixture = frameFixture(appDir, frame);
-if (fixture && !ts) { console.error(`error: ${fixture} supplies TypeScript answers and needs the app's app.ts`); exit(1); }
+if (fixture && !ts) await fail(`error: ${fixture} supplies TypeScript answers and needs the app's app.ts`, 1);
 const appTypes = ts && (frame || (contractPath && !planPath && !dataPath && input !== resolve(appDir, 'app.contract')));
 const mixed = rust && ts;
 // The manifest's `typescript.sources` mounts (js/bake/src/lib.rs `mounts`):
@@ -143,11 +145,11 @@ const mixed = rust && ts;
 // Resolve relative mounts from app.json's directory and name that base when a mount is missing.
 let tsMounts;
 try { tsMounts = resolveTypeScriptMounts(appDir, manifest); }
-catch (e) { console.error(`error: ${e.message}`); exit(1); }
+catch (e) { await fail(`error: ${e.message}`, 1); }
 // A checkout without the Snapback client has no driver for an app to mount.
 const snapbackDriver = existsSync(resolve(root, 'snapback4/ts')) ? realpathSync.native(resolve(root, 'snapback4/ts')) : null;
 if (tsMounts.some(([, dir]) => dir === snapbackDriver) && !existsSync(resolve(appDir, 'assets/snapback4.wasm'))) {
-  console.error(`warning: the app mounts Snapback's driver, and assets/snapback4.wasm, the device it loads by default, is missing (the page will fail with HTTP 404 for /assets/snapback4.wasm). From the app's directory: node ${resolve(root, 'snapback4/web/build.mjs')} assets/snapback4.wasm`);
+  await errLine(`warning: the app mounts Snapback's driver, and assets/snapback4.wasm, the device it loads by default, is missing (the page will fail with HTTP 404 for /assets/snapback4.wasm). From the app's directory: node ${resolve(root, 'snapback4/web/build.mjs')} assets/snapback4.wasm`);
 }
 const within = (path, dir) => path === dir || path.startsWith(dir + sep);
 // A classic host script the build copies as it is (`audio-session.js`, `auth-callback.js`), gated in a release as the
@@ -204,7 +206,7 @@ if (hasGpuArtifacts && !checkOnly && !prerequisitesOnly) {
       if (typeof glue.gpu_surfaces !== 'function') throw new Error(`${target.crate('gpu')}: its module exports no gpu_surfaces (exact_gpu::module!)`);
       gpuSurfaces = JSON.parse(glue.gpu_surfaces());
     }
-  } catch (error) { console.error(`${app}: ${error.message}`); exit(1); }
+  } catch (error) { await fail(`${app}: ${error.message}`, 1); }
 }
 gpuSurfaces = [...gpuSurfaces ?? [], ...declaredGpu.flatMap(m => m.surfaces)];
 // A Rust module says whether it draws only when it loads. With none, an omitted package surface needs either the
@@ -214,9 +216,9 @@ const unregistered = rust ? [] : unregisteredSurfaces(manifest, 'web').filter(na
 // changed (module.mjs `fresh`; `cargo run`'s own check costs ~0.4 s an edit),
 // or as the one another checkout of this machine built from these sources.
 // Where only Cargo could build it and Rust is missing, said as that, not as a failed check (LLP 1174 D5).
-const rustMissing = (error) => { if (!error.rustMissing) throw error; error.say(); exit(process.exitCode || 1); };
+const rustMissing = async (error) => { if (!error.rustMissing) throw error; const lines = []; error.say(undefined, undefined, line => lines.push(`${line}\n`)); await flushOut(process.stderr, lines.join('')); exit(process.exitCode || 1); };
 let compiler;
-try { compiler = runtimeCtx.compiler ?? webCompiler(checkOnly ? { sayKept() {} } : undefined); } catch (error) { rustMissing(error); }
+try { compiler = runtimeCtx.compiler ?? webCompiler(checkOnly ? { sayKept() {} } : undefined); } catch (error) { await rustMissing(error); }
 let planCosts = ''; // the compiler's line of plan code by component, for the size warning at the end
 const webTarget = !args.includes('--native') && targetsWeb(selected, appDir);
 const entryArgs = planPath ? ['--entries', resolve(gen, 'entry-plans')] : [];
@@ -225,8 +227,8 @@ async function compilePlan(undrawn, source = input, answers = null, writeTypes =
   const planKey = !sizes ? buildCache.planKey({ compiler, manifest, source, appDir, frame: frame && source === input ? frame : null, writeTypes, production, devReload, checkOnly, webTarget, gpuSurfaces, undrawn, answers }) : null;
   const hit = buildCache.restorePlan(planKey, gen);
   if (hit) {
-    if (!checkOnly) { process.stdout.write(hit.stdout); planCosts = /^ *own plan code by component[^\n]*/m.exec(hit.stdout)?.[0].trim() ?? planCosts; }
-    if (hit.stderr && !checkOnly) process.stderr.write(hit.stderr);
+    if (!checkOnly) { await flushOut(process.stdout, hit.stdout); planCosts = /^ *own plan code by component[^\n]*/m.exec(hit.stdout)?.[0].trim() ?? planCosts; }
+    if (hit.stderr && !checkOnly) await flushOut(process.stderr, hit.stderr);
     return;
   }
   const compileArgs = [checkOnly && !webTarget ? 'declarations' : 'js', source, '-o', gen, '--app', appDir, ...entryArgs, ...(frame && source === input ? ['--frame', frame] : []), ...(answers ? ['--answers', answers] : []), ...(writeTypes ? ['--app-types'] : []), ...(production ? [] : ['--sites']), ...(devReload ? ['--dev-reload'] : []), ...(sizes ? ['--sizes'] : [])];
@@ -235,14 +237,14 @@ async function compilePlan(undrawn, source = input, answers = null, writeTypes =
   if (!result) {
     result = spawnSync(compiler.cmd, [...compiler.pre, ...compileArgs], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...compiler.env, EXACT_JS_GPU_SURFACES: gpuStr, EXACT_JS_UNREGISTERED_SURFACES: undrawnStr } });
   }
-  if (!checkOnly) { process.stdout.write(result.stdout ?? ''); planCosts = /^ *own plan code by component[^\n]*/m.exec(result.stdout ?? '')?.[0].trim() ?? planCosts; }
-  if (result.stderr && (!checkOnly || result.status !== 0)) process.stderr.write(result.stderr);
+  if (!checkOnly) { await flushOut(process.stdout, result.stdout ?? ''); planCosts = /^ *own plan code by component[^\n]*/m.exec(result.stdout ?? '')?.[0].trim() ?? planCosts; }
+  if (result.stderr && (!checkOnly || result.status !== 0)) await flushOut(process.stderr, result.stderr);
   if (result.status !== 0) exit(result.status ?? 1);
   compiler.done();
   buildCache.savePlan(planKey, { gen, appDir, manifest, stdout: result.stdout ?? '', stderr: result.stderr ?? '' });
 }
 let stagedBake = null;
-if (planPath) try { stagedBake = stageBakePlans(planPath, gen, { production, origin: manifest.app?.origin }); } catch (error) { console.error(error.message); exit(1); }
+if (planPath) try { stagedBake = stageBakePlans(planPath, gen, { production, origin: manifest.app?.origin }); } catch (error) { await fail(error.message, 1); }
 await compilePlan(ts ? [] : unregistered);
 // The compiler's output is the app's own code (`app.js`, `names.js`), as are the copies made of it, but for a host
 // file it writes (`paint.js`); every other file the build puts in `.gen` is the host's
@@ -259,7 +261,7 @@ if (!checkOnly || prerequisitesOnly || mixed) {
 let tsStage = resolve(realpathSync.native(gen), 'typescript'), pageAppTs = resolve(tsStage, fixture ? '__exact_frame.ts' : 'app.ts');
 // App generation may create files imported by app.ts: an authored web crate's build script runs first.
 try { if (ts) prepareWebSources(appDir, manifest, app); }
-catch (e) { console.error(e.message); exit(1); }
+catch (e) { await fail(e.message, 1); }
 // Stage a production bake's `rust/` directory into `out/rust` once so every read inspects the copy the page ships.
 const bakeRust = !checkOnly && production && planPath && existsSync(resolve(gen, 'entry-plans', 'rust')), shippedWasm = resolve(out, 'rust/wasm/app.module.wasm');
 if (bakeRust) copyBytes(resolve(gen, 'entry-plans', 'rust'), resolve(out, 'rust'));
@@ -271,8 +273,8 @@ let rustModule; const builtModule = () => rustModule ??= (bakeRust && existsSync
 let rustSources = null, rustSourcesSha = null;
 if (mixed) {
   resolveApp(appDir).rust(); // the workspace an app's own module crate may join, written and its lock checked
-  try { const srcWasm = builtModule(); rustSourcesSha = moduleHostImports(srcWasm).sha256; rustSources = await moduleSources(srcWasm, readManifest(appDir, app)); } catch (error) { console.error(`${app}: ${error.message}`); exit(1); }
-  if (!rustSources) { console.error(`${app}: its Rust module beside app.ts does not say which sources it answers: add \`exact_logic_abi::export_sources!(<data crate>::RUST_SOURCES);\` to the crate rust.module.package names`); exit(1); }
+  try { const srcWasm = builtModule(); rustSourcesSha = moduleHostImports(srcWasm).sha256; rustSources = await moduleSources(srcWasm, readManifest(appDir, app)); } catch (error) { await fail(`${app}: ${error.message}`, 1); }
+  if (!rustSources) await fail(`${app}: its Rust module beside app.ts does not say which sources it answers: add \`exact_logic_abi::export_sources!(<data crate>::RUST_SOURCES);\` to the crate rust.module.package names`, 1);
   const r = spawnSync(compiler.cmd, [...compiler.pre, 'declarations', input.endsWith('.plan') ? input : resolve(gen, 'app.plan'), '-o', gen, '--app', appDir, ...entryArgs, '--rust-sources', JSON.stringify(rustSources), ...(appTypes ? ['--app-types'] : [])], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: compiler.env });
   if (r.status !== 0) exit(r.status ?? 1);
 }
@@ -288,22 +290,22 @@ if (mixed) {
 // another app's sources) it is captured but not checked: against the
 // fixture's declarations every source that app answers is unknown.
 // The check's errors, then its warnings: what `contract build` and a drive's summary read, warnings after refusals.
-const sayWarnings = (warnings) => { for (const warning of warnings ?? []) console.warn(warning); };
-const captured = ts ? await typecheck(!dataPath).catch((error) => {
-  console.error(error.code === 'backend-selection' ? `error [backend-selection]: ${error.message}`
+const sayWarnings = (warnings) => warnings?.length ? flushOut(process.stderr, `${warnings.join('\n')}\n`) : Promise.resolve();
+const captured = ts ? await typecheck(!dataPath).catch(async (error) => {
+  await errLine(error.code === 'backend-selection' ? `error [backend-selection]: ${error.message}`
     : `error: ${app}: ${error.message ?? error}`);
-  sayWarnings(error.warnings);
+  await sayWarnings(error.warnings);
   exit(1);
 }) : null;
 if (captured?.stageDir) { tsStage = captured.stageDir; pageAppTs = resolve(tsStage, fixture ? '__exact_frame.ts' : 'app.ts'); }
 if (checkOnly) {
   const typeError = await captured?.typed;
-  if (typeError) console.error(`${String(typeError.message ?? typeError).trimEnd()}\nerror: ${app}: app.ts failed the type check every host's build runs`);
-  sayWarnings(captured?.warnings);
+  if (typeError) await errLine(`${String(typeError.message ?? typeError).trimEnd()}\nerror: ${app}: app.ts failed the type check every host's build runs`);
+  await sayWarnings(captured?.warnings);
   exit(typeError ? 1 : 0);
 }
 // Each setting the app-local modules read, as inlined, and its source (`configure`; LLP 1153 D4).
-if (ts) for (const line of settingLines(JSON.parse(readFileSync(resolve(tsStage, '__exact_env.json'), 'utf8')))) console.log(line);
+if (ts) { const lines = settingLines(JSON.parse(readFileSync(resolve(tsStage, '__exact_env.json'), 'utf8'))); if (lines.length) await flushOut(process.stdout, `${lines.join('\n')}\n`); }
 // The Contract supplies the types needed to resolve app.ts's exports. Emit from that same plan once those exports
 // are known, so re-exports without `draw` leave omitted package surfaces undrawn without recompiling the Contract.
 if (ts && unregistered.length && !captured.facts.exported.includes('draw')) {
@@ -434,7 +436,7 @@ async function typecheck(checking) {
     const before = existsSync(beside) ? readFileSync(beside, 'utf8') : null;
     if (before !== declarations) {
       writeFileSync(beside, declarations);
-      console.error(`app.contract.d.ts: ${before === null ? 'written' : 'regenerated, since a source\'s signature changed'} (the types app.ts imports)`);
+      await errLine(`app.contract.d.ts: ${before === null ? 'written' : 'regenerated, since a source\'s signature changed'} (the types app.ts imports)`);
     }
   }
   const stage = resolve(gen, 'typescript'), output = realpathSync.native(out);
@@ -455,7 +457,7 @@ async function typecheck(checking) {
   const { rolldown } = await import('rolldown');
   const metadata = await configure(real, false, parseSync, true, rolldown, basename(pageAppTs), production);
   const backendWarning=JSON.parse(readFileSync(resolve(real,'__exact_backend.json'),'utf8')).warning;
-  if (backendWarning) console.warn(`warning: ${backendWarning}`);
+  if (backendWarning) await errLine(`warning: ${backendWarning}`);
   let devTrees = [], devShallow = [];
   if (devReload) {
     const read = JSON.parse(readFileSync(resolve(real, '__exact_declarations.json'), 'utf8')).packages;
@@ -473,9 +475,9 @@ async function typecheck(checking) {
   // bundle from the capture is refused, as the native bake refuses it.
   // Both run, and every diagnostic is reported, as the resident compiler joins them.
   const why = [];
-  // Whether a module can ask for a stream (LLP 1047.003 D5); the page's and the server's bundles load no other module.
-  let streams = false;
-  const streamNames = { name: 'stream-names', transform(code, id) { streams ||= namesStream(code, id); return null; } };
+  // Whether a module can ask for streams, held fetches, or file-body downloads (LLP 1047.003 D5).
+  let streams = false, held = false, bodyTo = false;
+  const streamNames = { name: 'stream-names', transform(code, id) { const o = namesFetchOptions(code, id); streams ||= o.streams; held ||= o.held; bodyTo ||= o.bodyTo; return null; } };
   const typed = checking ? check(real, resolve(libraries, 'tsc'), libraries).then(() => null, error => error) : Promise.resolve(null);
   await typed;
   let failed;
@@ -504,7 +506,7 @@ async function typecheck(checking) {
     sources.shallow = [...(sources.shallow ?? []), ...pkgShallow];
     writeFileSync(listed, JSON.stringify(sources));
   }
-  const facts = { grants: effectiveGrants(real, parseSync), appId, exported, streams };
+  const facts = { grants: effectiveGrants(real, parseSync), appId, exported, streams, held, bodyTo };
   if ((await typed) === null) buildCache.saveTypecheck(tsCacheKey, { tsStage: real, appDir, facts, warnings, backendWarning, devTrees, devShallow });
   return { facts, typed, warnings };
 }
@@ -513,20 +515,22 @@ const tsDraws = canvas2d && captured?.facts.exported.includes('draw');
 // registers and app.ts does not draw would stay blank.
 if (canvas2d && !rust && !tsDraws && gpuSurfaces) {
   const names = readFileSync(resolve(gen, 'canvas2d.flag'), 'utf8').split('\n').filter(Boolean);
-  console.error(`${app}: nothing draws the canvas surface${names.length === 1 ? '' : 's'} ${names.join(', ')}: ${hasOwnGpu ? `the GPU module registers ${gpuSurfaces.join(', ') || 'no surface'}` : 'the app has no GPU module'}, and ${ts ? 'app.ts exports no `draw`' : 'it has no data source to draw on Canvas 2D'}`);
-  exit(1);
+  await fail(`${app}: nothing draws the canvas surface${names.length === 1 ? '' : 's'} ${names.join(', ')}: ${hasOwnGpu ? `the GPU module registers ${gpuSurfaces.join(', ') || 'no surface'}` : 'the app has no GPU module'}, and ${ts ? 'app.ts exports no `draw`' : 'it has no data source to draw on Canvas 2D'}`, 1);
 }
 if (tsDraws) vgen.write('ts-draw.js', hostSrc(resolve(here, 'ts-draw.js')).replace('__APP_TS__', pageAppTs).replace('__RECORDER__', resolve(root, 'canvas/recorder.js')));
 if (tsDraws) vgen.write('path2d.js', 'export const browserPath2D = globalThis.Path2D;\n');
 vgen.write('draw.js', tsDraws ? "export { drawer } from './ts-draw.js';\n" : 'export const drawer = null;\n');
-const normalizeGrants = (label, spec, stem) => {
-  const set = buildCache.normalizeGrants(compiler, spec, () => {
-    const file = resolve(gen, `${stem}.grants`);
-    writeFileSync(file, spec);
-    const result = spawnSync(compiler.cmd, [...compiler.pre, 'normalize-grants', file], { cwd: root, encoding: 'utf8', env: compiler.env });
-    if (result.status !== 0) { console.error(result.stderr); exit(result.status ?? 1); }
-    return JSON.parse(result.stdout);
-  });
+const normalizeGrants = async (label, spec, stem) => {
+  let set;
+  try {
+    set = buildCache.normalizeGrants(compiler, spec, () => {
+      const file = resolve(gen, `${stem}.grants`);
+      writeFileSync(file, spec);
+      const result = spawnSync(compiler.cmd, [...compiler.pre, 'normalize-grants', file], { cwd: root, encoding: 'utf8', env: compiler.env });
+      if (result.status !== 0) throw { failed: result };
+      return JSON.parse(result.stdout);
+    });
+  } catch (e) { if (e?.failed) await fail(e.failed.stderr, e.failed.status ?? 1); throw e; }
   if (set.error) throw new Error(`grant-parse: ${label}: ${set.error}`);
   return set;
 };
@@ -545,17 +549,17 @@ if (ts) {
     ...tsModule.exported.includes('draw') !== tsModule.exported.includes('surfaces') ? ['app.ts exports `draw` and `surfaces` together, or neither (LLP 1056 D1)'] : [],
     ...!namesApp(tsModule.appId, resolved) ? [`app.ts's appId is ${JSON.stringify(tsModule.appId)}, but app.json's "app": { "id" } is ${JSON.stringify(resolved.variant?.base ?? resolved.app.id)} (its top-level "id" is the web manifest's, another field)${resolved.variant ? ` and its variant ${resolved.variant.name}'s is ${JSON.stringify(resolved.app.id)}: export either id` : ': export that id'}, or none`] : [],
   ];
-  if (problems.length) { console.error(problems.map(p => `error: ${p}`).join('\n')); exit(1); }
+  if (problems.length) await fail(problems.map(p => `error: ${p}`).join('\n'), 1);
 }
-const tsGrantSet = normalizeGrants(ts ? 'app.ts' : 'TypeScript', grants, 'typescript');
-let moduleStorage = false, rustGrants = '', rustHost = { loader: 'rust-data.js', clock: false }, rustGrantSet = normalizeGrants('Rust module', '', 'rust');
+const tsGrantSet = await normalizeGrants(ts ? 'app.ts' : 'TypeScript', grants, 'typescript');
+let moduleStorage = false, rustGrants = '', rustHost = { loader: 'rust-data.js', clock: false }, rustGrantSet = await normalizeGrants('Rust module', '', 'rust');
 if (rustLinked) {
   if (builtModule() !== shippedWasm) { mkdirSync(resolve(out, 'rust/wasm'), { recursive: true }); copyBytes(builtModule(), shippedWasm); }
   rustHost = moduleHostImports(shippedWasm);
   if (rustSourcesSha && rustHost.sha256 !== rustSourcesSha) throw new Error(`${app}: the Rust module changed after its source list was read: build again`);
   if (devReload) devLogic.push(['rust', rustHost.sha256]);
   rustGrants = await moduleGrants(shippedWasm, { production });
-  rustGrantSet = normalizeGrants(ts ? 'Rust module' : 'app', rustGrants, 'rust');
+  rustGrantSet = await normalizeGrants(ts ? 'Rust module' : 'app', rustGrants, 'rust');
   moduleStorage = rustGrantSet.entries.some(([, , grant]) => ['fs-read', 'fs-write', 'sqlite-open'].includes(grant?.[0]));
 }
 // The granted secrets: a launch whose store holds one passes over a store reader's build-time answer (store-reader.js).
@@ -779,8 +783,8 @@ const declared = plan.includes('from"./fetches.js"');
 const admitsNothing = production && !tsGrantSet.error && tsGrantSet.entries.length === 0 && !rustLinked && !Object.keys(moduleFlag.extensions).length && !pageModules && !declared;
 const fetchSelfGranted = [tsGrantSet, rustGrantSet].some(set => set.entries?.some(([, , grant]) => grant?.[0] === 'fetch-self'));
 const netGranted = [tsGrantSet, rustGrantSet].some(set => (set.entries ?? []).some(([, , grant]) => /^(fetch|websocket)(-|$)/.test(grant?.[0] ?? '')));
-const streams = !!captured?.facts.streams;
-const fetchRefused = production && ts && !netGranted && !streams;
+const streams = !!captured?.facts.streams, held = !!captured?.facts.held, bodyTo = !!captured?.facts.bodyTo;
+const fetchRefused = production && ts && !netGranted && !streams && !held && !bodyTo;
 const emptyGrantAdmission = () => {
   const answers = {
     bundledAsset: bundledAsset.toString(), trimGrant: trimGrant.toString(), grantWords: grantWords.toString(), knownFolderPath: knownFolderPath.toString(), timeoutRefusal: timeoutRefusal.toString(), keepaliveRefusal: keepaliveRefusal.toString(),
@@ -874,7 +878,7 @@ vgen.write('admission.js', localImports(stubbed));
 if (fetchRefused) vgen.write('ts-fetch-refused.js', [
   '// Generated: `fetch` for sources with no network grant (LLP 1047.002 D3): the app\'s own assets, else the refusal by name.',
   "import { fetchWith } from './admission.js'; import { ordinary, owned, fetchReply, STREAM_REFUSAL, useFetch } from './ts-fetch.js'; import { tsGrantSet } from './admission-data.js';",
-  `export const fetch = (input, init) => init?.exactStream !== undefined ? owned(Promise.reject(new TypeError(STREAM_REFUSAL))) : init?.exactStreamOpen !== undefined && init.exactStreamOpen !== false ? owned(Promise.reject(new TypeError(init.exactStreamOpen === true ? "exactStreamOpen reports an HTTP stream's response head on open: give exactStream too" : "exactStreamOpen is true or false"))) : fetchReply(ordinary(() => fetchWith(tsGrantSet, input, init))); useFetch(fetch);`, ''].join('\n'));
+  `const optErr = i => i?.exactStream !== undefined ? STREAM_REFUSAL : i?.exactStreamOpen !== undefined && i.exactStreamOpen !== false ? (i.exactStreamOpen === true ? "exactStreamOpen reports an HTTP stream's response head on open: give exactStream too" : "exactStreamOpen is true or false") : i?.exactHeld !== undefined && i.exactHeld !== false ? (i.exactHeld === true ? "fetch() with exactHeld: no module app.ts reaches spells exactHeld; write exactHeld by name where the options are made" : "exactHeld is true or false") : i?.exactBodyTo !== undefined ? "fetch() with exactBodyTo: no module app.ts reaches spells exactBodyTo; write exactBodyTo by name where the options are made" : null; export const fetch = (input, init) => { const e = optErr(init); return e ? owned(Promise.reject(new TypeError(e))) : fetchReply(ordinary(() => fetchWith(tsGrantSet, input, init))); }; useFetch(fetch);`, ''].join('\n'));
 const tsFetch = hostSrc(resolve(here, 'ts-fetch.js'));
 if (!tsFetch.includes(refusalLine)) throw new Error(`host/web-js/ts-fetch.js: build.mjs replaces a line it no longer has: ${refusalLine}`);
 vgen.write('ts-fetch.js', streams ? tsFetch : tsFetch.replace(refusalLine, `export const STREAM_REFUSAL = ${JSON.stringify(STREAM_REFUSAL)};`));
@@ -1172,9 +1176,9 @@ const exactModule = id => generatedRoots.some(root => inside(id, root) && id !==
 // loop serves beside it, read in every build. A page with an `otherWriter` keeps every rule, and the build says so.
 const shipped = [];
 const baseRules = base && (base.endsWith('}') || base.endsWith(';')) ? buildCache.analyzeBaseCss(base, () => analyze(base)) : null;
-let rules = baseRules ? [...baseRules, ...analyze(css)] : analyze(base + css), sheet = base + css, unused = new Set();
+let rules = baseRules ? [...baseRules, ...analyze(css)] : analyze(base + css), sheet = base + css, unused = new Set(), sheetNote = null;
 function cutSheet(chunks) {
-  if (otherWriter) console.log(`style.css keeps every rule (${(Buffer.byteLength(sheet) / 1024).toFixed(1)} KB): ${otherWriter} may write any element inside #exact-root (LLP 1047.003 D1)`);
+  if (otherWriter) sheetNote = `style.css keeps every rule (${(Buffer.byteLength(sheet) / 1024).toFixed(1)} KB): ${otherWriter} may write any element inside #exact-root (LLP 1047.003 D1)`;
   else {
     const modules = [...new Set([...shipped, ...chunks].flatMap(chunk => Object.keys(chunk.modules)))].filter(exactModule);
     const copied = [...storageLazy ?? [], ...gpuLazy ?? []].map(([name, { bytes }]) => [name, bytes]).concat(leafFiles, audioSession)
@@ -1228,10 +1232,11 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
     plugins: [...scopedPlugins(), ...filteredContentNames(), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
+  let sizeReport = null;
   const built = await b.write({ dir: out, format: 'esm', minify: true,
     ...(sizes ? { sourcemap: 'hidden', sourcemapExcludeSources: true, plugins: [{ name: 'exact-launch-sizes', generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk') {
-        if (chunk.isEntry) console.log(entrySizeReport(chunk, out));
+        if (chunk.isEntry) sizeReport = entrySizeReport(chunk, out);
         delete bundle[chunk.sourcemapFileName];
       }
     } }] } : {}), comments: false, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js',
@@ -1239,6 +1244,8 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     postBanner: (chunk) => chunk.isEntry || chunk.name === 'runtime' || chunk.moduleIds.includes(resolve(gen, 'ts-data.js')) ? '//# allFunctionsCalledOnLoad' : undefined,
     // An `--inline` build is one bundle; non-inline builds split the stable runtime into its own chunk (LLP 1213 D1).
     ...runtimeManualChunks({ inline: args.includes('--inline'), devReload, ts, pageAppTs, planLength: plan.length, ownGeneratedModule, gen }) });
+  if (sheetNote) await outLine(sheetNote);
+  if (sizeReport) await outLine(sizeReport);
   if (devReload && ts) for (const chunk of built.output.filter(file => file.type === 'chunk' && Object.keys(file.modules).includes(pageAppTs))) {
     devLogic.push(['typescript', createHash('sha256').update(readFileSync(resolve(out, chunk.fileName))).digest('hex')]);
   }
@@ -1343,7 +1350,8 @@ if (!(production && planPath)) {
   const { writeLinkFiles } = await import('../web/association.mjs');
   const grants = [tsGrantSet, rustGrantSet].flatMap((set) => (set.entries ?? []).map(([, source]) => source));
   const callbacks = grants.filter((l) => l.startsWith('auth.callback ')).map((l) => trimGrant(l.slice(14)));
-  for (const line of writeLinkFiles(out, { manifest, id: manifest.app.id, origin: manifest.app.origin ?? null }, { callbacks, webManifest })) console.error(line);
+  const linkLines = writeLinkFiles(out, { manifest, id: manifest.app.id, origin: manifest.app.origin ?? null }, { callbacks, webManifest });
+  if (linkLines.length) await flushOut(process.stderr, `${linkLines.join('\n')}\n`);
 }
 // The app's GPU module (LLP 1009 D2), built here as the wasm target's build
 // makes it, with the web host's glue: a loaded capability.
@@ -1394,8 +1402,8 @@ if (!production || !planPath) {
 // The type check, which ran while the page bundled: its diagnostics are the
 // native bake's (host/web/build.mjs keeps them in its summary).
 const typeError = await captured?.typed;
-if (typeError) console.error(`${typeError.message ?? typeError}\nerror: ${app}: app.ts failed the type check every host's build runs`);
-sayWarnings(captured?.warnings);
+if (typeError) await errLine(`${typeError.message ?? typeError}\nerror: ${app}: app.ts failed the type check every host's build runs`);
+await sayWarnings(captured?.warnings);
 if (typeError) exit(1);
 // Pages at build (LLP 1048.000): `--render rust` (the default where the app
 // has one) runs the app's native render entry (`<app>-render`, exact_render)
@@ -1424,14 +1432,14 @@ if (markdownReaders) {
   const { boundedMarkdown, markdownAt, renderer } = await import('./render.mjs');
   const { kept: prepared, bytes, left } = boundedMarkdown(await renderer(out, { closed: true }).markdown(), 256 * 1024);
   emitBakedMarkdown({ out, app, prepared, bytes, inline: args.includes('--inline'), contentFiles, markdownAt });
-  if (left) console.log(`${app}: ${left} Markdown sources past 256 KB are left to the parser`);
+  if (left) await outLine(`${app}: ${left} Markdown sources past 256 KB are left to the parser`);
 }
-if (pages.length && !opt('--render') && how === 'js') console.log(renderAt
+if (pages.length && !opt('--render') && how === 'js') await outLine(renderAt
   ? `${app}: ${renderBin} renders only a site at /, so its pages under ${siteBase} render under Bun (--render js)`
   : `${app}: no ${renderBin} entry, so its pages render under Bun (--render js)`);
 if (pages.length && how === 'rust') {
   const bin = renderBin;
-  if (!renderAt) { console.error(`--render rust: ${app} has no ${bin} entry; use --render js`); exit(1); }
+  if (!renderAt) await fail(`--render rust: ${app} has no ${bin} entry; use --render js`, 1);
   const plan = resolve(out, 'app.plan');
   // The render entry runs here as a build tool, in the app's own workspace and target (an authored app outside the
   // repository has its own, LLP 1153 D1.4): the development profile, which the Linux host an agent drives shares.
@@ -1439,7 +1447,7 @@ if (pages.length && how === 'rust') {
   const r = spawnSync('cargo', ['run', ...injectedProfiles(renderApp), '--profile', 'host-dev', '-q', '-p', `${app}-${renderAt}`, '--bin', bin, '--', '--plan', plan, '--name', manifest.name, ...(manifest.app?.origin ? ['--origin', manifest.app.origin] : []), '--shell', resolve(out, 'index.html'), '--build'],
     { cwd: renderApp.workspace, encoding: 'utf8', maxBuffer: 256 << 20, env: cargoEnvironment({ ...process.env, TZ: 'UTC', CARGO_TARGET_DIR: renderApp.target, EXACT_UPDATE_TRUST: 'development', EXACT_WEB_RENDER_TOOL: '1' }) });
   let docs;
-  try { docs = renderEntryPages(bin, r); } catch (e) { console.error(e.message); exit(1); }
+  try { docs = renderEntryPages(bin, r); } catch (e) { await fail(e.message, 1); }
   const files = buildPageFiles(out, docs, routes);
   for (const [i, doc] of docs.entries()) {
     const file = files[i];
@@ -1447,7 +1455,7 @@ if (pages.length && how === 'rust') {
     writeFileSync(resolve(out, file), doc.page);
   }
   writeCrawlerFiles(out, docs, manifest.app?.origin, routes);
-  console.log(`${out}: ${pages.length} pages rendered by ${bin}`);
+  await outLine(`${out}: ${pages.length} pages rendered by ${bin}`);
 } else if (pages.length && how === 'js') {
   const r = spawnSync('bun', [resolve(here, 'render.mjs'), out, '--build'], { cwd: root, stdio: 'inherit', env: { ...process.env, TZ: 'UTC' } });
   if (r.status !== 0) exit(1);
@@ -1461,7 +1469,7 @@ const lost = !unused.size || how === 'none' ? [] : readdirSync(out, { recursive:
   const path = resolve(entry.parentPath, entry.name), cut = [...pageTokens(rootOf(readFileSync(path, 'utf8')))].filter(t => unused.has(t));
   return cut.length ? [`error: ${relative(out, path)} has ${cut.join(', ')}, which the sheet's rules were left out for (host/web-js/writers.mjs)`] : [];
 });
-if (lost.length) { for (const line of lost) console.error(line); exit(1); }
+if (lost.length) await fail(lost.join('\n'), 1);
 // The web's auth callback page (host/web/build.mjs does the same for the wasm target), after every other file, so a
 // moved one is checked against the whole tree: it may neither replace a file or directory nor lie under a file.
 if (auth) {
@@ -1481,7 +1489,10 @@ if (auth) {
   writeFileSync(resolve(out, `${authCallback.slice(1)}.js`), (code => releaseAuthReturn ? code.replace('const RELEASE_AUTH_RETURN = null;', () => `const RELEASE_AUTH_RETURN = ${JSON.stringify(releaseAuthReturn)};`) : code)(hostCopy('host/web/auth-callback.js')));
 }
 const builtBytes = statSync(resolve(out, contentFiles['app.js'])).size;
-console.log(`${out}: ${contentFiles['app.js']} ${builtBytes} B, built`);
-const large = sizeWarning(contentFiles['app.js'], builtBytes, planCosts); if (large) console.error(large);
+await outLine(`${out}: ${contentFiles['app.js']} ${builtBytes} B, built`);
+const large = sizeWarning(contentFiles['app.js'], builtBytes, planCosts); if (large) await errLine(large);
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runBuild(process.argv.slice(2));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { await runBuild(process.argv.slice(2)); }
+  catch (e) { if (e instanceof BuildExit) process.exitCode = e.code; else throw e; }
+}

@@ -164,6 +164,7 @@ function commitFonts(faces) {
 }
 function activateData() {
   const batch = JSON.parse(readOut(host.wasm.exact_data_ready()));
+  replacements.changed();
   if (batch.error) {
     throw new Error(batch.error);
   }
@@ -301,7 +302,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   // asks again for what it has not settled (LLP 1029.000.002 D9, LLP 1007 §6).
   let left = [], timed = false, letGo = false;
   const requests = module && (() => {
-    if (letGo || !replacementWaiting().length && !host.wasm.exact_requests_pending()) return null;
+    if (letGo || !replacementWaiting().length && !(host.wasm.exact_holds_replacement?.() ?? host.wasm.exact_requests_pending())) return null;
     if (module.letGo && !timed) {
       timed = true;
       setTimeout(() => { letGo = true; replacements.changed(); }, REPLACE_SETTLE_MS);

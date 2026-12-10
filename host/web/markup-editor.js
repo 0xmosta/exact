@@ -998,6 +998,11 @@ function installMarkupEditor(textarea, host) {
         }
       }
     }
+    if (kind === KINDS.insertText) {
+      // A DOM caret directly on the host sits outside `.md-line`; Firefox inserts native text beside the line block.
+      const s = document.getSelection();
+      if (s?.rangeCount && (s.anchorNode === el || s.focusNode === el)) kind = KINDS.insertReplacementText;
+    }
     const bits = wasm.mde_before_input(h, kind, put(data), a, b, now());
     if (!(bits & HANDLED)) { rememberNativeSelection(); return; } // native typing, read back on input
     e.preventDefault();
@@ -1164,7 +1169,7 @@ function installMarkupEditor(textarea, host) {
     if (destroyed) return;
     if (composing) throw new DOMException('text is being composed', 'InvalidStateError');
     text = String(text);
-    let [a, b] = sel();
+    let a, b;
     if (range.length) {
       if (range.length < 2) throw new TypeError('setRangeText takes a start and an end');
       [a, b] = [Number(range[0]) >>> 0, Number(range[1]) >>> 0];
@@ -1172,6 +1177,9 @@ function installMarkupEditor(textarea, host) {
     }
     const mode = ['preserve', 'select', 'start', 'end'].indexOf(range[2] === undefined ? 'preserve' : String(range[2]));
     if (mode < 0) throw new TypeError(`setRangeText: ${range[2]} is not a selectionMode`);
+    const points = domPoints();
+    if (points && !samePoints(points, lastDom)) selectionChanged(true);
+    if (!range.length) [a, b] = sel();
     direction = 'none';
     after(wasm.mde_replace(h, a, b, put(text), mode, now()) | SOURCE, { inputType: 'insertReplacementText', data: text }, false);
   };

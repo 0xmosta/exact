@@ -3,7 +3,8 @@ import { test, expect, mock } from 'bun:test';
 // A tempo edit committed at a hit's time: the old tempo and the new one round that time to either side of the edit, and
 // the hit still plays once (LLP 1125 D3; the runner's `a_tempo_edit_on_a_hit_plays_it_once`). Whether a row rounds
 // across the edit depends on when its sequence arms, so this file's clock starts at 0 and its rows run in order.
-mock.module('./navigation.js', () => import('../web/navigation.js'));
+const nav = await import('../web/navigation.js');
+mock.module('./navigation.js', () => nav);
 mock.module('./prompt-glue.js', () => ({}));
 mock.module('./alert-message.js', () => ({}));
 mock.module('./menu-rows.js', () => ({}));

@@ -710,6 +710,7 @@ export function createTextFlow({ views, request, advance, present, admitTimers =
       let span = s.pool[i];
       if (!span) {
         span = document.createElement('span'); span.dataset.flowFragment = '';
+        span[Symbol.for('exact.hostHelper')] = true;
         span.style.cssText = 'position:absolute;left:0;top:0;white-space:pre;width:max-content;';
         s.pool[i] = span;
       }

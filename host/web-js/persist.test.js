@@ -9,7 +9,8 @@ import { engineTests } from "../../scripts/coverage.mjs";
 import { spawnOwned, stopAll } from "../../scripts/test-children.mjs";
 import { developmentStatePrefix } from "./glue.mjs";
 
-mock.module("./navigation.js", () => import("../web/navigation.js"));
+const nav = await import("../web/navigation.js");
+mock.module("./navigation.js", () => nav);
 mock.module("./prompt-glue.js", () => ({}));
 mock.module("./alert-message.js", () => ({}));
 mock.module("./menu-rows.js", () => ({}));

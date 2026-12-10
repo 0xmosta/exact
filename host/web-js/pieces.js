@@ -559,6 +559,10 @@ export function mde(e) {
       e._exactEditor = null;
       obs?.disconnect();
       obs = null;
+      if (cur && cur !== e) {
+        cur.exactRetired = true;
+        globalThis.exact?.documents?.retireDrags?.(cur);
+      }
       cur?.exactMarkup?.destroy();
     });
     inflight.n++;
@@ -573,6 +577,11 @@ export function mde(e) {
         live: n => !dead && n.isConnected,
         replace(n) {
           const from = cur;
+          if (from !== e) {
+            from.exactDrop = null;
+            delete from.exactDrags;
+            delete from.exactEarlyDrags;
+          }
           replaceRowNode(cur, n);
           replaced(cur, n);
           cur = n;
@@ -582,6 +591,14 @@ export function mde(e) {
           Ids.set(n, id);
           Views.set(id, n);
           e.$markup = n.exactMarkup;
+          const dropPoint = ev => {
+            const r = n.getBoundingClientRect(), cs = getComputedStyle(n);
+            const sx = n.offsetWidth ? r.width / n.offsetWidth : 1, sy = n.offsetHeight ? r.height / n.offsetHeight : 1;
+            return [
+              (ev.clientX - r.left) / (sx || 1) - (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.paddingLeft) || 0),
+              (ev.clientY - r.top) / (sy || 1) - (parseFloat(cs.borderTopWidth) || 0) - (parseFloat(cs.paddingTop) || 0),
+            ];
+          };
           Object.defineProperties(e, {
             value: {
               configurable: true,
@@ -590,12 +607,35 @@ export function mde(e) {
                 n.value = v;
               },
             },
+            isConnected: { configurable: true, get: () => !dead && Boolean(cur?.isConnected) },
+            closest: { configurable: true, value: s => (dead ? null : cur?.closest?.(s) ?? null) },
+            getBoundingClientRect: { configurable: true, value: () => cur.getBoundingClientRect() },
+            offsetWidth: { configurable: true, get: () => cur.offsetWidth },
+            offsetHeight: { configurable: true, get: () => cur.offsetHeight },
             ...Object.fromEntries(
               ['selectionStart', 'selectionEnd', 'selectionDirection'].map(k => [
                 k,
                 { configurable: true, get: () => n[k] },
               ]),
             ),
+          });
+          if (e.exactDrop) {
+            const base = e.exactDrop;
+            n.exactDrop = {
+              allowed: () => !dead && n.isConnected && !inertAncestor(n) && base.allowed(),
+              capture: dropPoint,
+            };
+            globalThis.exact?.documents?.registerDrop?.(n);
+          }
+          const wrapDrags = b => b && {
+            kinds: b.kinds,
+            allowed: () => !dead && n.isConnected && !inertAncestor(n) && b.allowed(),
+            capture: dropPoint,
+            retainLeave: b.retainLeave,
+          };
+          Object.defineProperties(n, {
+            exactDrags: { configurable: true, get: () => wrapDrags(e.exactDrags) },
+            exactEarlyDrags: { configurable: true, get: () => wrapDrags(e.exactEarlyDrags) },
           });
           for (const t of [
             'input',
@@ -635,6 +675,29 @@ export function mde(e) {
               // `compositionSession` arms before the editor reconciles its committing input.
               t === 'keydown' || t === 'compositionend',
             );
+          // Forward drag events preserving live `dataTransfer`, `exactDropAt` owner remapping,
+          // and drop-settlement hooks so `drop=handler` on a Markdown textarea runs after replacement.
+          for (const t of ['dragenter', 'dragover', 'drop'])
+            n.addEventListener(t, ev => {
+              const forwarded = new DragEvent(t, {
+                bubbles: false, cancelable: ev.cancelable, composed: ev.composed,
+                clientX: ev.clientX, clientY: ev.clientY,
+                shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, altKey: ev.altKey, metaKey: ev.metaKey,
+              });
+              Object.defineProperty(forwarded, 'dataTransfer', { value: ev.dataTransfer });
+              if (ev.exactDropAt) forwarded.exactDropAt = ev.exactDropAt.el === n ? { ...ev.exactDropAt, el: e } : ev.exactDropAt;
+              for (const k of ['exactDropMeta', 'exactProbe', 'exactRelease', 'exactLeave', 'exactWaits', 'exactLands']) {
+                if (k in ev) forwarded[k] = ev[k];
+              }
+              Object.defineProperty(forwarded, 'exactDelivered', {
+                get: () => ev.exactDelivered,
+                set: v => { ev.exactDelivered = v; },
+              });
+              if (ev.defaultPrevented) forwarded.preventDefault();
+              const ok = e.dispatchEvent(forwarded);
+              if (forwarded.exactTaken) { ev.exactTaken = true; ev.stopPropagation(); }
+              if (!ok || forwarded.defaultPrevented) ev.preventDefault();
+            });
           // Forward clipboard events with the original trusted ClipboardEvent so
           // live clipboardData items/files survive and stopPropagation/preventDefault
           // act on the real event (LLP 1156.008.000 D5.1).
@@ -651,6 +714,9 @@ export function mde(e) {
               v == null ? n.removeAttribute(m.attributeName) : n.setAttribute(m.attributeName, v);
             }
             n.exactMarkup?.sync(ms.some(m => m.attributeName === 'aria-disabled'));
+            if (ms.some(m => m.attributeName === 'data-dropaccept' || m.attributeName === 'data-dropreject' || m.attributeName === 'data-springload')) {
+              globalThis.exact?.documents?.refreshDrag?.(n);
+            }
           });
           obs.observe(e, { attributes: true });
           // After its own listeners, as an element's are before its portal's.

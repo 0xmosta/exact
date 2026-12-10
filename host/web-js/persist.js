@@ -117,6 +117,7 @@ export function keep(s, slot, t, windowScoped = false) {
   } catch {
     if (bootRead === undefined) { absent = true; unread = true; }
   }
+  if (carried === undefined && bootRead != null && saved === null) s.n.v = Initial.get(slot);
   let rest, restSize = 0;
   if (absent && carried !== 1) {
     const carriedSize = typeof carried === 'string' ? overLimit(carried) : LIMIT + 1;
@@ -131,6 +132,11 @@ export function keep(s, slot, t, windowScoped = false) {
     usePersistCommit(onCommitted);
     After.push(retryPeers);
     globalThis.addEventListener?.('storage', peer);
+    globalThis.addEventListener?.('pageshow', e => {
+      if (!e.persisted) return;
+      for (const k of Kept) (PeerEvents.get(k.area) ?? PeerEvents.set(k.area, new Set()).get(k.area)).add(undefined);
+      retryPeers();
+    });
   }
   if (!globalThis.__exactProduction) {
     k.s.n.devPersist = rest !== undefined

@@ -118,7 +118,10 @@ function dev() {
   if (Dev !== undefined) return Dev;
   const el = typeof document === 'object' && document.querySelector('script[type="application/vnd.exact.dev-checkpoint"]');
   if (!el) return Dev = null;
-  Dev = JSON.parse(el.textContent);
+  const parsed = JSON.parse(el.textContent);
+  const expectedApp = el.dataset?.app || parsed.app;
+  if (expectedApp && data.appId && expectedApp !== data.appId) return Dev = null;
+  Dev = parsed;
   clock.now = Number.isFinite(Dev.time) ? Dev.time : 0;
   clock.generation = (Dev.generation ?? 0) + 1;
   if (!Number.isSafeInteger(clock.generation)) throw new Error("session generation exhausted");

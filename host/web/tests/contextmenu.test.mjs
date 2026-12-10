@@ -677,7 +677,7 @@ check('wasm input-glue mouse delivers contextmenu, dblclick and wheel on a disab
   const browser = await suiteBrowser();
   const server = createServer((req, res) => {
     const name = req.url.slice(1);
-    const allowed = ['input-glue.js', 'navigation.js', 'shortcut-keys.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js', 'grant-admission.js'];
+    const allowed = ['input-glue.js', 'navigation.js', 'shortcut-keys.js', 'dom-intrinsics.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js', 'grant-admission.js'];
     if (req.url === '/') {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<!doctype html><div id="exact-root"><div id="box" disabled style="width:80px;height:40px"></div><button id="btn" disabled>Off</button></div>');
