@@ -1075,9 +1075,11 @@ public final class ExactSession {
         if presentation == .appKitEvent, !canSkipAppKitPresentation(batch) { return applyNow(batch, landed: landed, dropped: dropped) }
         // Its transactions are reported once (LLP 1079 D3): account for them, at no presentation cost.
         sampler?.batch(batch.seq, ms: 0); logSkipped(batch)
-        if presentation == .unlessEmpty { relayStore(batch) }
         defer { if presentation == .appKitEvent { app.replacements.changed() } }
-        followRunner(batch)
+        if !batch.refused {
+            if presentation == .unlessEmpty { relayStore(batch) }
+            followRunner(batch)
+        }
         // Fixed roots can emit no operations while their viewport changes.
         if resized {
             presenter.fitDocument()

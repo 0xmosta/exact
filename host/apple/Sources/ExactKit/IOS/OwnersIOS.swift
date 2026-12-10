@@ -262,6 +262,8 @@ package final class OwnerBlocks {
     /// What the runtime had been told before the last take that found something to tell, put back where the runtime
     /// refuses the call carrying that take's records (`callRefused`).
     private var beforeTake: Told?
+    private var takenNativeTargets: [(name: String, previous: Data)] = []
+    private var clearedPlaceholderRestyled: [UInt32] = []
     var hasBeforeTake: Bool { beforeTake != nil }
     var resetting = false
     /// The reveal of the field being edited waits for the next telling (`revealOnceTold`).
@@ -506,8 +508,11 @@ package final class OwnerBlocks {
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
         #if os(iOS)
-        let registrations = ExactNativeTarget.changed(in: session)
+        let changedTargets = ExactNativeTarget.changedWithRollback(in: session)
+        takenNativeTargets = changedTargets.rollback
+        let registrations = changedTargets.records
         #else
+        takenNativeTargets = []
         let registrations: [Data] = []
         #endif
         guard !updates.isEmpty || changed || !registrations.isEmpty else { return Data() }
@@ -1073,7 +1078,16 @@ package final class OwnerBlocks {
         #else
         records = take(shown: withShown)
         #endif
-        beforeTake = records.isEmpty ? nil : before
+        if records.isEmpty {
+            beforeTake = nil
+            takenNativeTargets = []
+            if !clearedPlaceholderRestyled.isEmpty {
+                presenter.navigation.restorePlaceholderRestyled(clearedPlaceholderRestyled)
+                clearedPlaceholderRestyled = []
+            }
+        } else {
+            beforeTake = before
+        }
         return records
     }
 
@@ -1083,6 +1097,16 @@ package final class OwnerBlocks {
     /// refused again.
     package func callRefused() {
         lastTakenResizedOwners = []
+        if !clearedPlaceholderRestyled.isEmpty {
+            presenter.navigation.restorePlaceholderRestyled(clearedPlaceholderRestyled)
+            clearedPlaceholderRestyled = []
+        }
+        #if os(iOS)
+        if !takenNativeTargets.isEmpty {
+            if let session = presenter.session { ExactNativeTarget.restore(takenNativeTargets, in: session) }
+            takenNativeTargets = []
+        }
+        #endif
         guard let before = beforeTake else { return }
         beforeTake = nil
         toldState = before
@@ -1097,6 +1121,8 @@ package final class OwnerBlocks {
     /// Confirm the last `takeChanges()` call succeeded (not refused), dropping saved rollback state.
     package func callCommitted() {
         beforeTake = nil
+        takenNativeTargets = []
+        clearedPlaceholderRestyled = []
         #if os(iOS)
         presenter.modals.commitFittedPublications()
         presenter.modals.commitClearedFitUnsettled()
@@ -1151,7 +1177,7 @@ package final class OwnerBlocks {
         let fitAdopts = collected.fitAdopts
         let placeholderShows = collected.placeholderShows
         toldPlaceholders = collected.shownPlaceholders
-        presenter.navigation.clearPlaceholderRestyled()
+        clearedPlaceholderRestyled = presenter.navigation.clearPlaceholderRestyled()
         #if os(iOS) || os(tvOS)
         var sampled = collected.sampled
         // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
@@ -1292,6 +1318,8 @@ package final class OwnerBlocks {
         toldInPlace = []
         toldPlaceholders = []
         beforeTake = nil
+        takenNativeTargets = []
+        clearedPlaceholderRestyled = []
         blockRects = [:]
         for (id, held) in ownerWriteControllers {
             if let controller = held.value {

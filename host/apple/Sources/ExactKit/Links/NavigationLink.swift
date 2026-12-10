@@ -441,8 +441,11 @@ package protocol NavigationHosting: AnyObject {
     var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { get }
     /// The authored parent of a mounted split placeholder, so events and presses bubble to its route.
     func splitPlaceholderParent(of view: UIView) -> NodeView?
-    /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records.
-    func clearPlaceholderRestyled()
+    /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records,
+    /// returning the placeholder root ids whose flags were cleared so a refused call can restore them.
+    func clearPlaceholderRestyled() -> [UInt32]
+    /// Restores restyle flags cleared by `clearPlaceholderRestyled()` when the carrying call was refused.
+    func restorePlaceholderRestyled(_ ids: [UInt32])
     /// Registers the scroller on a paired search's results' top edge from the kernel's solve on their controller, as
     /// each route's (`Presenter.reachPageEdges`).
     func registerSearchResultsEdge()
@@ -880,7 +883,8 @@ package final class NoNavigation: NavigationHosting {
     package func searchResultsParent(of view: UIView) -> NodeView? { nil }
     package var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { [] }
     package func splitPlaceholderParent(of view: UIView) -> NodeView? { nil }
-    package func clearPlaceholderRestyled() {}
+    package func clearPlaceholderRestyled() -> [UInt32] { [] }
+    package func restorePlaceholderRestyled(_ ids: [UInt32]) {}
     package func registerSearchResultsEdge() {}
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
     package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }

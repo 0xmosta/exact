@@ -929,6 +929,9 @@ public final class ExactView: UIView {
         }
         // The window's size, the insets, the regions and the viewport in one
         // batch: after a boot under a tab bar all four change at once.
+        let saved = (needsGeometryReport: needsGeometryReport, lastScreen: lastScreen, lastInsets: lastInsets,
+                     presenterInsets: presenter.insets, lastRegions: lastRegions, presenterRegions: presenter.regions,
+                     lastSize: lastSize, lastFold: lastFold, lastAspectFit: lastAspectFit)
         let reportAll = needsGeometryReport
         needsGeometryReport = false
         var change = Runtime.ViewChange()
@@ -970,17 +973,34 @@ public final class ExactView: UIView {
             change.aspectFit = .some(fit)
         }
         change.blocks = presenter.owners.takeChanges()
-        // The runtime took none of the blocks a refused change carried
-        if session.view(change, fold: keyed) { presenter.owners.callRefused() }
-        else { presenter.owners.callCommitted() }
+        // Roll back cached view geometry and owner state before `applyUnlessEmpty` runs if the runtime refuses the change.
+        var viewTaken: Bool?
+        let viewRefused = session.view(change, fold: keyed) { taken in
+            viewTaken = taken
+            if taken {
+                presenter.owners.callCommitted()
+            } else {
+                needsGeometryReport = saved.needsGeometryReport
+                lastScreen = saved.lastScreen
+                lastInsets = saved.lastInsets
+                presenter.insets = saved.presenterInsets
+                lastRegions = saved.lastRegions
+                presenter.regions = saved.presenterRegions
+                lastSize = saved.lastSize
+                lastFold = saved.lastFold
+                lastAspectFit = saved.lastAspectFit
+                presenter.owners.callRefused()
+            }
+        }
+        if viewTaken == nil { presenter.owners.callCommitted() }
         // Scale reports also lay out the native container, so size goes first.
         fitDisplay()
-        if change.insets != nil || resized { session.natives.scopesChanged() }
-        if reportAll || segments != lastFold {
+        if !viewRefused, change.insets != nil || resized { session.natives.scopesChanged() }
+        if !viewRefused, reportAll || segments != lastFold {
             lastFold = segments
             session.segments(segments)
         }
-        if keyboard.changed || resized {
+        if keyboard.changed || (!viewRefused && resized) {
             presenter.menus.rehostPopovers()
             #if os(iOS)
             presenter.dialogs.refreshFittedSheets()

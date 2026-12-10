@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { faultRequest, open } from '../../scripts/agent.mjs';
+import { faultGrants } from '../../scripts/agent-origins.mjs';
 import { webCompiler } from './module.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
@@ -174,7 +175,11 @@ export function answer(name: string, args: any[]): any {
       }
       expect(waits[2].error).toContain(nextURL);
       expect((await browser.logs()).lines.filter(l => l.includes('fetch failed (driver fault)')).length).toBeGreaterThanOrEqual(3);
-      await browser.op(faultRequest('pass', ['fetch', nextURL]));
+      const granted = faultGrants({ host: 'web', url: server.url.href, webDist: resolve(dir, 'dist') });
+      expect(granted).toEqual([origin]);
+      const faultWarnings = [];
+      await browser.op(faultRequest('pass', ['fetch', nextURL], granted, msg => faultWarnings.push(msg)));
+      expect(faultWarnings).toEqual([]);
       await browser.clock('data');
       const done = await stateUntil(s => s.resources.view === 'loaded 2' && held.length === 1, 'the second event');
       expect(done.resources.live).toBe('2');

@@ -130,7 +130,9 @@ extension Presenter {
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)
-        for id in ids { views[id]?.fitScroll() }
+        ScrollEnd.whileClamping {
+            for id in ids { views[id]?.fitScroll() }
+        }
     }
 }
 #endif

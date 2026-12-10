@@ -155,7 +155,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             let hasHighlight = (style["accent_color"]?.tintAlpha ?? 1) < 1
             if hasHighlight { tintFlags |= 0b100000 }
             if hadHighlight != hasHighlight { presenter?.highlightAccentCount += hasHighlight ? 1 : -1 }
-            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
+            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1; syncScrollEndLayoutBoxes() }
             if isRegionBar || style["safe_area_bar"] != nil { syncRegionBar() }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"

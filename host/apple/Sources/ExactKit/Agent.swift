@@ -600,9 +600,14 @@ public final class Agent {
     /// waits for) names the remedy, as the web carrier's refusal does: the
     /// agent's clock does not wait for the platform's own timing (LLP
     /// 1086.000.000 D2; the first diaries' R2 retried until it found it).
+    /// Whether any visible scroller has an in-flight element animation or owed/pending `scrollend` completion.
+    func scrollEndInFlight() -> Bool {
+        presenter.views.values.contains { $0.hasLayoutBox && $0.scrollEnd?.pendingCompletion == true }
+    }
+
     func settling(_ r: [String: Any]) -> [String: Any] {
         // A refusal that already names it (a confirmation's) is left as it is.
-        guard let error = r["error"] as? String, !error.contains("clock settle"), nativeInFlight() else { return r }
+        guard let error = r["error"] as? String, !error.contains("clock settle"), nativeInFlight() || scrollEndInFlight() else { return r }
         var out = r
         out["error"] = "\(error); native work is still in flight (a transition, the keyboard or a scroll): `clock settle` first, then try again"
         return out
@@ -1250,13 +1255,13 @@ public final class Agent {
                 // resize before its animation exists. Require an idle native turn
                 // after work finishes, including work created by that completion.
                 let nativeDeadline = Date(timeIntervalSinceNow: 2)
-                var wasBusy = nativeInFlight()
+                var wasBusy = nativeInFlight() || scrollEndInFlight()
                 while true {
                     #if !(os(iOS) || os(tvOS))
                     if !wasBusy { break }
                     #endif
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-                    let busy = nativeInFlight()
+                    let busy = nativeInFlight() || scrollEndInFlight()
                     if !wasBusy && !busy { break }
                     if Date() >= nativeDeadline { return reply(landed, false, reason: "transition") }
                     wasBusy = busy

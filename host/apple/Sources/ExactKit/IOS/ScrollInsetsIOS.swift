@@ -662,7 +662,7 @@ extension NodeView {
 
     @discardableResult
     private func writeTermsInsets(_ sv: UIScrollView, sizeBefore: CGSize, oldReach: UIEdgeInsets, consumedBefore: [CGFloat]?) -> Bool {
-        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
+        if presenter?.scrollFitOwed.remove(id) != nil { ScrollEnd.whileClamping { fitScroll() } }
         if let view = sv as? ScrollView, presenter?.collections.owns(id) == true { view.refitContentSize(for: self) }
         func notifyGroupedIfNeeded() {
             guard groupedOwner else { return }

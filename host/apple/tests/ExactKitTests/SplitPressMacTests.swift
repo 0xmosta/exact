@@ -143,11 +143,9 @@ extension SplitMacTests {
         XCTAssertEqual(feed.table.selectedRow, index("row-big"))
 
         try pressRow("row-link")
-        // QUEUE.md, "Mac split: a link row after another row's press leaves the first row marked"
         let link = try node("row-link")
-        XCTExpectFailure("the big row stays marked") {
-            XCTAssertEqual(split.summary["row"] as? Int, Int(link.id), "the link's row is the detail's")
-        }
+        XCTAssertEqual(split.summary["row"] as? Int, Int(link.id), "the link's row is the detail's")
+        XCTAssertEqual(feed.table.selectedRow, index("row-link"), "and the table's selected row")
 
         session.presenter.press(try node("show-early").id)
         XCTAssertEqual(split.summary["row"] as? Int, Int(try node("early-z").id))

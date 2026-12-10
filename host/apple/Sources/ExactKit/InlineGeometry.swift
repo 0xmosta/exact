@@ -68,7 +68,7 @@ extension Presenter {
         guard let node = views[id], !node.cssVisibilityHidden, node.hasLayoutBox else { return nil }
         if node.textArea != nil { return textareaScrollMetrics(id) }
         guard node.establishesScrollport, node.window != nil, !Self.hasHiddenAncestor(node) else { return nil }
-        if scrollFitOwed.contains(id) { node.fitScroll() }
+        if scrollFitOwed.contains(id) { ScrollEnd.whileClamping { node.fitScroll() } }
         return node.scrollMetricsValues()
     }
 

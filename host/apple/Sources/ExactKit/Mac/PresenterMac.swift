@@ -1294,7 +1294,7 @@ package final class Presenter {
             if node.pendingScrollTop != nil || node.pendingScrollLeft != nil { collections.userIntent(node.id) }
             node.settleZoom() // the zoom, then the batch's offsets in its extent (LLP 1057.001.000 D2)
             node.applyPendingScroll()
-            node.resnap()
+            ScrollEnd.whileScrolling { node.resnap() }
         }
         pendingScrolls.removeAll()
         segments.sync()

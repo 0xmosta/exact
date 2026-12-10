@@ -1261,3 +1261,31 @@ test('scopeAppTarget locks and validates CARGO_TARGET_DIR, Apple target scoping 
     rmSync(parent, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('faultGrants and faultRequest resolve grants for an app outside the repo without warning', async () => {
+  const { resolveApp, webDist } = await import('./app.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'exact-outside-grants-'));
+  const prevAppDir = process.env.EXACT_APP_DIR;
+  const prevWebDist = process.env.EXACT_WEB_DIST;
+  try {
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Outside', app: { id: 'test.outside', name: 'Outside' }, host: { web: {} }, rust: false }));
+    writeFileSync(join(dir, 'app.contract'), 'component Outside\n  view\n    text "ok"\n');
+    delete process.env.EXACT_WEB_DIST;
+    process.env.EXACT_APP_DIR = dir;
+    const app = resolveApp();
+    const dist = webDist(app);
+    mkdirSync(join(dist, '.gen'), { recursive: true });
+    writeFileSync(join(dist, '.gen/admission-data.js'),
+      'export const tsGrantSet = { entries: [[1, "net.fetch http://127.0.0.1:41234", ["fetch", "http", "127.0.0.1", 41234], null]] };');
+    const origins = faultGrants({ host: 'web', webDist: dist });
+    expect(origins).toEqual(['http://127.0.0.1:41234']);
+    const warnings = [];
+    expect(faultRequest('pass', ['fetch', 'http://127.0.0.1:41234/changes?since=1'], origins, msg => warnings.push(msg)))
+      .toEqual({ op: 'prefer', faults: { pass: 'http://127.0.0.1:41234/changes?since=1' } });
+    expect(warnings).toEqual([]);
+  } finally {
+    if (prevAppDir === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = prevAppDir;
+    if (prevWebDist === undefined) delete process.env.EXACT_WEB_DIST; else process.env.EXACT_WEB_DIST = prevWebDist;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

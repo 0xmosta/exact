@@ -92,7 +92,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         didSet {
             textStyleEpoch &+= 1; cachedTextHeadroom = nil
             noteStyleCounts(from: oldValue)
-            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
+            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1; syncScrollEndLayoutBoxes() }
         }
     }
     /// `hasLayoutBox`'s cache (LayoutBox.swift).

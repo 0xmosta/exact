@@ -40,7 +40,7 @@ extension Agent {
     /// including a reveal in the page viewport (LLP 1070.000 §11).
     func nativeInFlight() -> Bool {
         !presenter.collections.animating.isEmpty || presenter.pageElementAnimation != nil
-            || presenter.views.values.contains(where: { $0.scrollEnd?.elementAnimation != nil })
+            || scrollEndInFlight()
             || session.activationInFlight || presenter.launchAutofocusPending
     }
 

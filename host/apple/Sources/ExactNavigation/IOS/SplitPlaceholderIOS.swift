@@ -179,8 +179,21 @@ extension NavigationHost {
         }
     }
 
-    func clearPlaceholderRestyled() {
-        for columns in allSplits { columns.empty.restyled = false }
+    func clearPlaceholderRestyled() -> [UInt32] {
+        var cleared: [UInt32] = []
+        for columns in allSplits where columns.empty.restyled {
+            columns.empty.restyled = false
+            if let id = columns.empty.root?.id { cleared.append(id) }
+        }
+        return cleared
+    }
+
+    func restorePlaceholderRestyled(_ ids: [UInt32]) {
+        guard !ids.isEmpty else { return }
+        let set = Set(ids)
+        for columns in allSplits where columns.empty.root.map({ set.contains($0.id) }) == true {
+            columns.empty.restyled = true
+        }
     }
 
     func placeholderRouteKey(containing view: UIView) -> String? {

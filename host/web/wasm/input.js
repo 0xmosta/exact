@@ -792,11 +792,13 @@ export function attach(el, id, handlers) {
         if (e.target === el) send(host.wasm.exact_dispatch(id, 27, 0, now()));
       });
     } else if (kind === "scrollend") {
-      const sendEnd = () => send(host.wasm.exact_dispatch(id, 51, 0, now()));
+      const sendEnd = () => {
+        if (el.isConnected && views.get(id) === el && !retiredViews.has(el) && host.inputReady) {
+          send(host.wasm.exact_dispatch(id, 51, 0, now()));
+        }
+      };
       on(kind, () => { if (!pageScroller(el)) sendEnd(); });
-      (el.exactDocScrollEnd ??= new Set()).add(() => {
-        if (views.get(id) === el && !retiredViews.has(el) && host.inputReady) sendEnd();
-      });
+      (el.exactDocScrollEnd ??= new Set()).add(sendEnd);
     } else if (kind === "focus" || kind === "blur") {
       on(kind, (e) => {
         if (e.target !== el) return;

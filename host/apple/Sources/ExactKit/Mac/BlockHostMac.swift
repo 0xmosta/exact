@@ -392,7 +392,7 @@ package final class BlockHost {
             }
             let prevPending = self.pending
             let prevSession = self.toldSession
-            let reports = self.reports(session)
+            let (reports, targetRollback) = self.reports(session)
             let hasBlocks = !blocks.isEmpty || !placements.isEmpty || !shows.isEmpty || !shown.isEmpty
             guard hasBlocks || !reports.isEmpty else { return }
             let batch = reports.isEmpty && shown.isEmpty
@@ -401,6 +401,7 @@ package final class BlockHost {
             if batch.refused || batch.held || batch.busy {
                 for (id, update) in prevPending where self.pending[id] == nil { self.pending[id] = update }
                 self.toldSession = prevSession
+                ExactNativeTarget.restore(targetRollback, in: session)
                 if batch.busy {
                     self.retryLater(blocks, placements: placements, shows: shows, shown: shown, session: session, epoch: epoch)
                     return
@@ -430,15 +431,15 @@ package final class BlockHost {
 
     /// The owners' updates taken since the last telling and the session's update where it changed, framed to go with the
     /// blocks in one call, which the kernel lays out once (LLP 1123 D2).
-    private func reports(_ session: ExactSession) -> Data {
-        guard samplesOwners, let presenter else { return Data() }
+    private func reports(_ session: ExactSession) -> (Data, [(name: String, previous: Data)]) {
+        guard samplesOwners, let presenter else { return (Data(), []) }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
         let wire = session.view.map { presenter.sessionUpdate(of: $0) }
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
-        let registrations = ExactNativeTarget.changed(in: session)
-        guard !updates.isEmpty || changed || !registrations.isEmpty else { return Data() }
-        return Runtime.reportRecords(updates: updates, registrations: registrations, session: changed ? wire?.encode() : nil)
+        let targets = ExactNativeTarget.changedWithRollback(in: session)
+        guard !updates.isEmpty || changed || !targets.records.isEmpty else { return (Data(), []) }
+        return (Runtime.reportRecords(updates: updates, registrations: targets.records, session: changed ? wire?.encode() : nil), targets.rollback)
     }
 }
 #endif

@@ -303,9 +303,9 @@ if (process.argv.includes('--stress-url')) {
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 9054, eager: 9054 },
   starter: { target: 45 * 1024, entry: 3142, eager: 88140 },
-  realworld: { target: 45 * 1024, entry: 11584, eager: 119082 },
+  realworld: { target: 45 * 1024, entry: 11591, eager: 119007 },
   'video-player': { target: 17 * 1024, entry: 4868, eager: 45591 },
-  caltrain: { target: 25 * 1024, entry: 10837, eager: 135320 },
+  caltrain: { target: 25 * 1024, entry: 10819, eager: 135180 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
