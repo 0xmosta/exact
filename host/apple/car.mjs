@@ -17,13 +17,72 @@ function colorRendition(record) {
   return Buffer.concat([header, tvl, body]);
 }
 
+/** Compress a bitmap buffer into an Apple LZFSE stream using LZVN (`bvxn`) blocks
+ *  (falling back to uncompressed `bvx-` blocks when a chunk does not shrink). */
+function encodeLzvnBlock(src) {
+  const n = src.length, out = [], head = new Int32Array(1 << 15).fill(-1);
+  let i = 0, litStart = 0;
+  const emitLiterals = (start, end) => {
+    for (let p = start; p < end;) {
+      const rem = end - p;
+      if (rem >= 16) {
+        const chunk = Math.min(rem, 271);
+        out.push(0xe0, chunk - 16);
+        for (let k = 0; k < chunk; k++) out.push(src[p + k]);
+        p += chunk;
+      } else {
+        out.push(0xe0 | rem);
+        for (let k = 0; k < rem; k++) out.push(src[p + k]);
+        p += rem;
+      }
+    }
+  };
+  while (i + 3 <= n) {
+    const h = ((src[i] | (src[i + 1] << 8) | (src[i + 2] << 16)) * 2654435761) >>> 17;
+    const prev = head[h];
+    head[h] = i;
+    const d = prev >= 0 ? i - prev : 0;
+    if (d > 0 && d <= 65535 && src[prev] === src[i] && src[prev + 1] === src[i + 1] && src[prev + 2] === src[i + 2]) {
+      let m = 3;
+      const maxM = Math.min(n - i, 4096);
+      while (m < maxM && src[prev + m] === src[i + m]) m++;
+      emitLiterals(litStart, i);
+      const firstM = Math.min(m, 10);
+      // L = 0 lrg_d opcode: byte0 in {0x07, 0x0f, ..., 0x3f}, 16-bit LE distance.
+      out.push(((firstM - 3) << 3) | 0x07, d & 0xff, (d >> 8) & 0xff);
+      for (let remM = m - firstM; remM > 0;) {
+        if (remM >= 16) { const chunk = Math.min(remM, 271); out.push(0xf0, chunk - 16); remM -= chunk; }
+        else { out.push(0xf0 | remM); remM = 0; }
+      }
+      i += m; litStart = i;
+    } else i++;
+  }
+  emitLiterals(litStart, n);
+  out.push(0x06, 0, 0, 0, 0, 0, 0, 0);
+  const payload = Buffer.from(out);
+  if (payload.length + 12 >= n + 8) return Buffer.concat([Buffer.from('bvx-'), le(n), src]);
+  return Buffer.concat([Buffer.from('bvxn'), le(n, payload.length), payload]);
+}
+
+function encodeLzfse(src) {
+  const chunks = [];
+  for (let off = 0; off < src.length; off += 65536) {
+    chunks.push(encodeLzvnBlock(src.subarray(off, Math.min(off + 65536, src.length))));
+  }
+  chunks.push(Buffer.from('bvx$'));
+  return Buffer.concat(chunks);
+}
+
 function imageRendition(record) {
   const { width, height, pixels, stride } = record;
   // CoreUI reads MLEC opacity (flags bit 1) and premultiplied GA8 alpha only on compressed encodings;
-  // wrap tinted bitmaps in a single LZFSE uncompressed block (`bvx-` + length + pixels + `bvx$`).
+  // compress tinted bitmaps with LZFSE (`bvxn` LZVN blocks, falling back to `bvx-` when incompressible).
   const body = record.opaque == null
     ? Buffer.concat([Buffer.from('MLEC'), le(0, 0, pixels.length), pixels])
-    : Buffer.concat([Buffer.from('MLEC'), le(record.opaque ? 2 : 0, 4, pixels.length + 12), Buffer.from('bvx-'), le(pixels.length), pixels, Buffer.from('bvx$')]);
+    : (() => {
+        const compressed = encodeLzfse(pixels);
+        return Buffer.concat([Buffer.from('MLEC'), le(record.opaque ? 2 : 0, 4, compressed.length), compressed]);
+      })();
   const tvl = le(1001, 20, 1, 0, 0, width, height, 1003, 28, 1, 0, 0, 0, 0, width, height, 1004, 8, 0, 0x3f800000, 1006, 4, 1, 1007, 4, stride);
   const header = Buffer.concat([le(0x43545349, 1, record.kind === 'icon' ? 0 : 16, width, height, (record.scale ?? 1) * 100, record.format ?? 0x41524742, record.space ?? 1, 0), u16(12, 0), fixed(record.filename, 128), le(tvl.length, 1, 0, body.length)]);
   return Buffer.concat([header, tvl, body]);
