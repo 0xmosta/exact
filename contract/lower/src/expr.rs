@@ -236,32 +236,24 @@ struct FnStats {
 
 /// Shared `Plan.fns` lowering state (LLP 1005 §§1, 2, 4; expo/exact#1110).
 ///
-/// Each Contract `fn` is compiled once into `Plan.fns` on its first non-probe
-/// call, callee-first, so uncalled `fn`s leave nothing in the plan and
-/// repeated calls emit only `Opcode::CallFn`.
+/// Each Contract `fn` is compiled once into `Plan.fns` on its first call,
+/// callee-first, so uncalled `fn`s leave nothing in the plan and repeated
+/// calls emit only `Opcode::CallFn`.
 #[derive(Default)]
 pub(crate) struct FnLowering<'a> {
     emitted: BTreeMap<&'a str, LoweredFn>,
     stats: Vec<FnStats>,
-    pub(crate) probe: bool,
     pub(crate) in_fn_body: bool,
 }
 
-/// Compile `e` into a throwaway assembler solely to infer its [`Ty`], without
-/// emitting any `Plan.fns` rows that would be unreached by plan roots.
-pub(crate) fn probe_type(
-    l: &mut Lowerer<'_>,
-    e: &Expr,
-    scope: &Scope,
-    locals: u16,
-) -> Result<Ty, LowerError> {
-    let prev = l.fn_lowering.probe;
-    l.fn_lowering.probe = true;
-    let mut asm = Asm::new();
-    let mut scratch = locals;
-    let ty = compile(l, &mut asm, e, scope, &mut scratch);
-    l.fn_lowering.probe = prev;
-    ty
+/// Infer `e`'s [`Ty`] in `scope` without emitting bytecode or mutating
+/// lowering state (no `Plan.fns`, `Plan.derives`, string, or type rows).
+pub(crate) fn probe_type(l: &Lowerer<'_>, e: &Expr, scope: &Scope) -> Result<Ty, LowerError> {
+    contract_types::infer(e, scope, &l.types.shapes).map_err(|e| LowerError {
+        id: e.id,
+        message: e.message,
+        span: e.span,
+    })
 }
 
 /// Highest `LoadLocal` index referenced directly inside `bytes`.
@@ -819,14 +811,8 @@ fn call(
         }
         if let Some((f, _)) = l.fns.get(name).copied() {
             // A `fn` (LLP 1005 §§1, 4; LLP 1017 P5): compiled once into
-            // `Plan.fns` on first real call and invoked via `CallFn(id, base)`
-            // over its bound argument locals, then those locals are dropped.
-            if l.fn_lowering.probe {
-                for a in args {
-                    compile(l, asm, a, scope, locals)?;
-                }
-                return Ok(l.types.shapes.fns[name].1.clone());
-            }
+            // `Plan.fns` on first call and invoked via `CallFn(id, base)` over
+            // its bound argument locals, then those locals are dropped.
             let base = *locals;
             for a in args {
                 compile(l, asm, a, scope, locals)?;

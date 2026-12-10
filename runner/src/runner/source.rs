@@ -1146,10 +1146,11 @@ data_source! {
     }
 
     /// After a commit that let requests go, the ones still in flight: replaced
-    /// by newer arguments (LLP 1016 D5), equal-argument `refresh`, immediate
-    /// answer, slot assignment, poison, or a refused commit's rollback. A
-    /// source drops every parked call not listed (matched by [`InFlight::call`]
-    /// or continuation token); one with effects may keep it in
+    /// by newer arguments (LLP 1016 D5), equal-argument `refresh`, a newer send
+    /// of a plain mutation (neither `queue` nor `parallel`), immediate answer,
+    /// slot assignment, poison, or a refused commit's rollback. A source drops
+    /// every parked call not listed (matched by [`InFlight::call`] or
+    /// continuation token); one with effects may keep it in
     /// [`DataSource::keep_sent`]. Untargeted `answer` calls are never pruned.
     /// Forwarders translate continuation tokens back to their child's. `store`
     /// is read-only context; replies and writes are never committed here.

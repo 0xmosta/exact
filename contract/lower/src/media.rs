@@ -261,7 +261,7 @@ impl Lowerer<'_> {
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), LowerError> {
-        let ty = expr::probe_type(self, &a.value, scope, locals)?;
+        let ty = expr::probe_type(self, &a.value, scope)?;
         if ty != Ty::Record("MediaMetadata".into()) {
             return err(
                 "lower-attr-type",

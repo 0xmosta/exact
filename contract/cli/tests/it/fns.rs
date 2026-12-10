@@ -450,3 +450,237 @@ component App
     let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
     assert_eq!(decoded, plan);
 }
+
+#[test]
+fn child_derive_calling_fn_keeps_call_fn_beside_checked_state_part_and_other_probes() {
+    let text_of = |r: &Runner<Source>, id: &str| {
+        let key = r.kernel().find_by_test_id(id)[0];
+        r.kernel()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .iter()
+            .find_map(|(p, v)| match v {
+                PropValue::Str(s) if p.name() == "text" => Some(s.to_string()),
+                _ => None,
+            })
+    };
+    let prop_of = |r: &Runner<Source>, id: &str, name: &str| {
+        let key = r.kernel().find_by_test_id(id)[0];
+        r.kernel()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .iter()
+            .find_map(|(p, v)| match v {
+                PropValue::Str(s) if p.name() == name => Some(s.to_string()),
+                _ => None,
+            })
+    };
+    let derive_has_call_fn = |plan: &exact_plan::Plan, prefix: &str| {
+        let mut matched = 0usize;
+        for row in &plan.derives {
+            let name = plan.str(row.name);
+            if name == prefix || name.starts_with(&format!("{prefix}#")) {
+                matched += 1;
+                let has_call = exact_runner::vm::instructions(plan.shared(row.body))
+                    .map(|ins| ins.unwrap().op)
+                    .any(|op| op == exact_plan::Opcode::CallFn);
+                assert!(
+                    has_call,
+                    "derive `{name}` must emit Opcode::CallFn, not leave arguments on stack"
+                );
+            }
+        }
+        assert!(matched > 0, "expected at least one `{prefix}` derive row");
+    };
+
+    // Exact issue #4056 repro: same-type last argument in child component beside `:checked`.
+    let same_type = r##"routes nav
+  home "/"
+
+fn joined(a: string[], b: string[]): string[] = a.concat(b)
+
+style Check
+  width=24 height=24 background-color="#eeeeee"
+  :checked
+    background-color="#222222"
+
+component CheckedCallfn
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      column padding=16 gap=12
+        Checked()
+        Plain()
+
+component Checked
+  state items: string[] = ["a", "b", "c"]
+  state more: string[] = ["x"]
+  derive rows = joined(items, more)
+  view
+    row gap=8
+      button role="checkbox" aria-checked=(rows.length > 0) class=Check testId="checked-box"
+      text rows.join(",") testId="checked-rows"
+
+component Plain
+  state items: string[] = ["a", "b", "c"]
+  state more: string[] = ["x"]
+  derive rows = joined(items, more)
+  view
+    row gap=8
+      button role="checkbox" aria-checked=(rows.length > 0) width=24 height=24 background-color="#eeeeee" testId="plain-box"
+      text rows.join(",") testId="plain-rows"
+"##;
+    let plan = contract::compile(same_type).unwrap();
+    assert_eq!(plan.fn_count(), 1);
+    derive_has_call_fn(&plan, "rows");
+    let baked = contract::bake(plan, boxed(NoData)).unwrap();
+    let r = Runner::boot(
+        baked,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(text_of(&r, "plain-rows").as_deref(), Some("a,b,c,x"));
+    assert_eq!(text_of(&r, "checked-rows").as_deref(), Some("a,b,c,x"));
+    let checked_bg = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("checked-box")[0])
+        .unwrap()
+        .style
+        .background_color;
+    assert_eq!(
+        checked_bg,
+        Some(exact_kernel::Color::parse_hex("#222222").unwrap().into())
+    );
+
+    // Mismatched last-argument type (`bool` vs `string[]`), transitive derive,
+    // 1-arg and 3-arg fns, plus `aria-selected` and `aria-pressed` under `:checked`.
+    let mismatched_and_transitive = r##"fn ordered(xs: string[], desc: bool): string[] = desc ? sortBy(xs, x => x, "desc") : sortBy(xs, x => x)
+fn tail(xs: string[]): string[] = xs.slice(1)
+fn join3(a: string[], b: string[], c: string[]): string[] = a.concat(b).concat(c)
+
+style Check
+  width=24 height=24 background-color="#eeeeee"
+  :checked
+    background-color="#222222"
+
+component App
+  view
+    column
+      CheckedGrid()
+
+component CheckedGrid
+  state items: string[] = ["b", "c", "a"]
+  state mid: string[] = ["x"]
+  state end: string[] = ["y"]
+  state desc = false
+  derive rows = ordered(items, desc)
+  derive any = rows.length > 0
+  derive rest = tail(items)
+  derive triple = join3(items, mid, end)
+  action flip
+    desc = !desc
+  view
+    column
+      button role="checkbox" aria-checked=any class=Check press=flip testId="toggle"
+      text rows.join(",") testId="ordered-rows"
+      button role="option" aria-selected=(rest.length > 0) class=Check testId="sel-box"
+      text rest.join(",") testId="tail-rows"
+      button aria-pressed=(triple.length > 0) class=Check testId="press-box"
+      text triple.join(",") testId="triple-rows"
+"##;
+    let plan = contract::compile(mismatched_and_transitive).unwrap();
+    assert_eq!(plan.fn_count(), 3);
+    derive_has_call_fn(&plan, "rows");
+    derive_has_call_fn(&plan, "rest");
+    derive_has_call_fn(&plan, "triple");
+    let baked = contract::bake(plan, boxed(NoData)).unwrap();
+    let mut r = Runner::boot(
+        baked,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(text_of(&r, "ordered-rows").as_deref(), Some("a,b,c"));
+    assert_eq!(text_of(&r, "tail-rows").as_deref(), Some("c,a"));
+    assert_eq!(text_of(&r, "triple-rows").as_deref(), Some("b,c,a,x,y"));
+    let toggle = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("toggle")[0])
+        .unwrap()
+        .id;
+    r.dispatch(toggle, exact_runner::Event::Press).unwrap();
+    assert_eq!(text_of(&r, "ordered-rows").as_deref(), Some("c,b,a"));
+
+    // Sibling probe sites in child components: grouped action `aria-selected` and `media` `metadata=`.
+    let sibling_probes = r##"fn optSel(flag: bool): option<bool> = flag ? some(true) : none
+fn makeMeta(t: string, a: string): MediaMetadata = MediaMetadata(title=t, artist=a, album="", artwork="")
+
+component App
+  view
+    column
+      GroupedChild()
+      MediaChild()
+
+component GroupedChild
+  state on = true
+  derive sel = optSel(on)
+  action toggle
+    on = !on
+  view
+    list appearance="auto" flex=1
+      section
+        button press=toggle aria-selected=sel testId="grouped-btn"
+          text "Row"
+
+component MediaChild
+  state title = "Episode 1"
+  state artist = "Host"
+  derive meta = makeMeta(title, artist)
+  view
+    audio "assets/ep.mp3" metadata=meta testId="player"
+"##;
+    let plan = contract::compile(sibling_probes).unwrap();
+    assert_eq!(plan.fn_count(), 2);
+    derive_has_call_fn(&plan, "sel");
+    derive_has_call_fn(&plan, "meta");
+    let baked = contract::bake(plan, boxed(NoData)).unwrap();
+    let mut r = Runner::boot(
+        baked,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let selected_prop = |r: &Runner<Source>| {
+        let key = r.kernel().find_by_test_id("grouped-btn")[0];
+        r.kernel()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .iter()
+            .find_map(|(p, v)| (p.name() == "accessibilitySelected").then_some(v.clone()))
+    };
+    assert_eq!(selected_prop(&r), Some(PropValue::Bool(true)));
+    let grouped_btn = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("grouped-btn")[0])
+        .unwrap()
+        .id;
+    r.dispatch(grouped_btn, exact_runner::Event::Press).unwrap();
+    assert_eq!(selected_prop(&r), None);
+    assert_eq!(
+        prop_of(&r, "player", "mediaTitle").as_deref(),
+        Some("Episode 1")
+    );
+    assert_eq!(
+        prop_of(&r, "player", "mediaArtist").as_deref(),
+        Some("Host")
+    );
+}

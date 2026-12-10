@@ -262,7 +262,7 @@ impl Lowerer<'_> {
         let folded = |e: &Expr| constant(e, false);
         let refused = crate::logical_sides::refuse(attrs, &styles, &folded, &self.errors);
         self.errors.extend(refused);
-        let acting = grouped::actions::resolve(self, raw_attrs, attrs, &mut sheet, scope, locals);
+        let acting = grouped::actions::resolve(self, raw_attrs, attrs, &mut sheet, scope);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }
@@ -683,7 +683,6 @@ impl Lowerer<'_> {
             class_len,
             &class_spans,
             scope,
-            locals,
         )?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
         let mut bindings: Vec<BindingsRow> = Vec::new();

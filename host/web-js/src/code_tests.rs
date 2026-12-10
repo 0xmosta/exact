@@ -690,3 +690,140 @@ component Repro
         js8.len()
     );
 }
+
+#[test]
+fn issue_4056_child_derive_call_fn_beside_checked_part_emits_call_in_web_js() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let rt_path = root.join("host/web-js/rt.js");
+    let budget_path = root.join("host/web-js/budget.js");
+
+    let emit_rows_derive = |src: &str, name: &str| -> (String, String, Uses) {
+        let plan = contract::compile(src).unwrap();
+        assert_eq!(plan.fn_count(), 1);
+        let emitted = crate::emit::emit(&plan, false, false).unwrap().js;
+        assert_eq!(emitted.matches("const $fn_0=").count(), 1, "{emitted}");
+        let rows_derive = plan
+            .derives
+            .iter()
+            .find(|d| plan.str(d.name).starts_with("rows#"))
+            .expect("child `rows` derive row");
+        let mut uses = Uses::default();
+        let scope = Scope::default();
+        let derive_js =
+            function(&plan, plan.shared(rows_derive.body), &scope, 0, &mut uses).unwrap();
+        assert!(
+            derive_js.contains("$fn_0("),
+            "child derive must call $fn_0, got: {derive_js}"
+        );
+        let fns_js = crate::fns::declarations(&uses).replace("$fn_0", name);
+        (derive_js.replace("$fn_0", name), fns_js, uses)
+    };
+
+    let same_type = r##"fn joined(a: string[], b: string[]): string[] = a.concat(b)
+style Check
+  width=24 height=24 background-color="#eeeeee"
+  :checked
+    background-color="#222222"
+component App
+  view
+    Checked()
+component Checked
+  state items: string[] = ["a", "b", "c"]
+  state more: string[] = ["x"]
+  derive rows = joined(items, more)
+  view
+    row
+      button role="checkbox" aria-checked=(rows.length > 0) class=Check
+      text rows.join(",")
+"##;
+    let mismatched = r##"fn ordered(xs: string[], desc: bool): string[] = desc ? sortBy(xs, x => x, "desc") : sortBy(xs, x => x)
+style Check
+  width=24 height=24 background-color="#eeeeee"
+  :checked
+    background-color="#222222"
+component App
+  view
+    Checked()
+component Checked
+  state items: string[] = ["c", "a", "b"]
+  state desc = false
+  derive rows = ordered(items, desc)
+  view
+    row
+      button role="checkbox" aria-checked=(rows.length > 0) class=Check
+      text rows.join(",")
+"##;
+
+    let (joined_js, joined_fn, joined_uses) = emit_rows_derive(same_type, "$fn_joined");
+    let (ordered_js, ordered_fn, ordered_uses) = emit_rows_derive(mismatched, "$fn_ordered");
+
+    let mut rt_imports: std::collections::BTreeSet<String> = joined_uses.names;
+    rt_imports.extend(ordered_uses.names);
+    let mut budget_imports: std::collections::BTreeSet<String> = joined_uses.budget;
+    budget_imports.extend(ordered_uses.budget);
+
+    let mut module_src = String::new();
+    if !rt_imports.is_empty() {
+        module_src.push_str(&format!(
+            "import {{{}}} from {};\n",
+            rt_imports.into_iter().collect::<Vec<_>>().join(","),
+            serde_json::to_string(rt_path.to_str().unwrap()).unwrap()
+        ));
+    }
+    if !budget_imports.is_empty() {
+        module_src.push_str(&format!(
+            "import {{{}}} from {};\n",
+            budget_imports.into_iter().collect::<Vec<_>>().join(","),
+            serde_json::to_string(budget_path.to_str().unwrap()).unwrap()
+        ));
+    }
+    module_src.push_str(&joined_fn);
+    module_src.push_str(&ordered_fn);
+    module_src.push_str(&format!(
+        "let items, second;\n\
+         const s_0 = () => items;\n\
+         const s_1 = () => second;\n\
+         items = ['a', 'b', 'c']; second = ['x'];\n\
+         const joined = ({joined_js})().join(',');\n\
+         items = ['c', 'a', 'b']; second = false;\n\
+         const asc = ({ordered_js})().join(',');\n\
+         second = true;\n\
+         const desc = ({ordered_js})().join(',');\n\
+         console.log(JSON.stringify({{ joined, asc, desc }}));\n"
+    ));
+
+    let module_file =
+        std::env::temp_dir().join(format!("exact-issue4056-bun-{}.mjs", std::process::id()));
+    std::fs::write(&module_file, &module_src).unwrap();
+    let runner_script = format!(
+        "import {{mock}} from 'bun:test';\n\
+         mock.module('./host/web-js/navigation.js', () => import('./host/web/navigation.js'));\n\
+         mock.module('./host/web-js/names.js', () => ({{sourceTypes: {{}}}}));\n\
+         await import({});\n",
+        serde_json::to_string(module_file.to_str().unwrap()).unwrap()
+    );
+    let out = bun_command()
+        .args(["-e", &runner_script])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&module_file);
+    assert!(
+        out.status.success(),
+        "bun failed: {}\nmodule:\n{module_src}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let actual: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("valid JSON from bun");
+    assert_eq!(
+        actual,
+        serde_json::json!({
+            "joined": "a,b,c,x",
+            "asc": "a,b,c",
+            "desc": "c,b,a",
+        })
+    );
+}

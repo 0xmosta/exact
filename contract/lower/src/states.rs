@@ -709,7 +709,6 @@ impl<'a> Lowerer<'a> {
         class_len: usize,
         class_spans: &std::collections::BTreeSet<Span>,
         scope: &Scope,
-        locals: u16,
     ) -> Result<Option<Folded>, LowerError> {
         // Each part's row, and whether its class wrote it (by span, so
         // earlier rewrites that shift `class_len` keep attribution intact).
@@ -826,7 +825,7 @@ impl<'a> Lowerer<'a> {
                         Expr::Bool(false, *sp)
                     }
                     ("aria-checked" | "aria-selected" | "aria-pressed", _) => {
-                        match expr::probe_type(self, &v, scope, locals)? {
+                        match expr::probe_type(self, &v, scope)? {
                             Ty::Bool => v,
                             Ty::Option(inner) if matches!(*inner, Ty::Bool | Ty::Unknown) => {
                                 let sp = v.span();
