@@ -9,9 +9,12 @@ final class MaterialTableIOSTests: XCTestCase {
     }
 
     /// Named materials reach their styles; `backdrop-filter` alone draws
-    /// `.light` (Charlie, 2026-09-27; LLP 1053.000 §3).
+    /// `.light`, or `.dark` in the dark appearance (Charlie, 2026-09-27;
+    /// LLP 1053.000 §3).
     func testNamedMaterialsAndABareBlurDrawTheirStyles() {
-        XCTAssertEqual(Backdrop.material, .light)
+        XCTAssertEqual(Backdrop.style(UITraitCollection(userInterfaceStyle: .light)), .light)
+        XCTAssertEqual(Backdrop.style(UITraitCollection(userInterfaceStyle: .unspecified)), .light)
+        XCTAssertEqual(Backdrop.style(UITraitCollection(userInterfaceStyle: .dark)), .dark)
         // UIKit's plain blurs, with no material's wash, are names too (#122).
         for (name, style) in [("thin", UIBlurEffect.Style.systemThinMaterial), ("chrome-dark", .systemChromeMaterialDark), ("prominent", .prominent),
                               ("dark", .dark), ("light", .light), ("extra-light", .extraLight), ("regular", .regular)] {
@@ -56,6 +59,24 @@ final class MaterialTableIOSTests: XCTestCase {
             ["op": "props", "id": 5, "set": ["accessibilityRole": "menu"]],
         ]))
         for view in views { XCTAssertNil(view.materialView, "node \(view.id) asks for none") }
+    }
+
+    /// A box's blur draws its appearance's style and follows a change of
+    /// appearance, as a `::backdrop`'s does
+    func testABoxBlurFollowsTheAppearance() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let node = NodeView(id: 1, kind: "view", presenter: Presenter())
+        window.addSubview(node)
+        node.applyStyle(["backdrop_filter": [["blur": 12.0]]])
+        let blur = try XCTUnwrap(node.materialView as? BackdropEffectView)
+        XCTAssertEqual(blur.style, .dark, "in the dark appearance")
+        window.overrideUserInterfaceStyle = .light
+        window.updateTraitsIfNeeded()
+        XCTAssertEqual(blur.style, .light, "after a change to the light one")
+        XCTAssertNotNil(blur.effect)
     }
 
     func testSaturationKeepsTheDeclaredMaterialApproximation() {

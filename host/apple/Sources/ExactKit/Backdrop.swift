@@ -19,9 +19,10 @@
 //
 // iOS has no public arbitrary-radius backdrop blur (`backgroundFilters` is
 // macOS-only and `CABackdropLayer` is private), so a blur maps to the
-// blur style nearest it by measured pixels (`.light`, Charlie 2026-09-27), drawn as the node's
-// material view under its children: a declared deviation with its measured
-// bound (LLP 1053.000 §3). `backgroundMaterial` stays the host-policy
+// blur style nearest it by measured pixels (`.light`, Charlie 2026-09-27),
+// or `.dark` in the dark appearance, drawn as the node's material view
+// under its children: a declared deviation with its measured bound
+// (LLP 1053.000 §3). `backgroundMaterial` stays the host-policy
 // spelling and wins on a node that has both, on every host.
 import CExact
 import CoreGraphics
@@ -282,6 +283,20 @@ extension NodeView {
 /// The system material approximation, remembering its authored functions.
 final class BackdropEffectView: UIVisualEffectView {
     var operations: [BackdropOperation] = []
+    /// The style it draws, its appearance's (`Backdrop.style`)
+    private(set) var style: UIBlurEffect.Style = .light
+    private var appearance: (any UITraitChangeRegistration)?
+
+    /// The blur for its appearance, which it draws again while it shows one
+    /// as the appearance changes, as a `::backdrop`'s does
+    func blur() -> UIBlurEffect {
+        style = Backdrop.style(traitCollection)
+        appearance = appearance ?? registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: BackdropEffectView, _: UITraitCollection) in
+            guard view.effect != nil, Backdrop.style(view.traitCollection) != view.style else { return }
+            view.effect = view.blur()
+        }
+        return UIBlurEffect(style: style)
+    }
 }
 
 extension NodeView {
@@ -323,30 +338,31 @@ extension NodeView {
     }
 
     /// Its `::backdrop`'s `backdrop-filter` (LLP 1035.001 D11): the system's
-    /// blur a box's draws (`Backdrop.material`), or its dark blur in the dark
-    /// appearance, as the filter covers the window. Nil where none is written
-    /// or where every function is the identity (`blur(0)`, `saturate(1)`).
+    /// blur a box's draws (`Backdrop.style`). Nil where none is written or
+    /// where every function is the identity (`blur(0)`, `saturate(1)`).
     package var backdropPartBlur: UIBlurEffect.Style? {
         guard backdropPartOperations.contains(where: { $0 != .blur(0) && $0 != .saturate(1) }) else { return nil }
-        return traitCollection.userInterfaceStyle == .dark ? .dark : Backdrop.material
+        return Backdrop.style(traitCollection)
     }
 
     /// The backdrop blur's effect, nil when this is not a backdrop.
     func backdropEffect() -> UIVisualEffect? {
         guard let view = materialView as? BackdropEffectView else { return nil }
         view.operations = backdropOperations
-        return UIBlurEffect(style: Backdrop.material)
+        return view.blur()
     }
 }
 
 enum Backdrop {
-    /// The style for a blur of σ points. The system styles blur with their
-    /// own Gaussian (σ ≈ 19–33 pt on the iOS simulator, whatever σ was
-    /// asked) and tint, so none is nearer another σ. Measured against
-    /// Chrome over the parity page, `.light` is nearest in every case, the
-    /// tinted glass included (LLP 1053.000 §3; Charlie, 2026-09-27: "yes
-    /// switch to regular or light"). It does not follow the appearance.
-    static var material: UIBlurEffect.Style { .light }
+    /// The style for a blur of any σ in `traits`' appearance. The system
+    /// styles blur with their own Gaussian (σ ≈ 19–33 pt on the iOS
+    /// simulator, whatever σ was asked) and tint, so none is nearer another
+    /// σ. Measured against Chrome over the parity page, `.light` is nearest
+    /// in every case, the tinted glass included (LLP 1053.000 §3; Charlie,
+    /// 2026-09-27: "yes switch to regular or light"). The dark appearance
+    /// takes `.dark`, whose tint darkens what it blurs as `.light`'s
+    /// lightens it.
+    static func style(_ traits: UITraitCollection) -> UIBlurEffect.Style { traits.userInterfaceStyle == .dark ? .dark : .light }
 }
 #else
 import CoreImage

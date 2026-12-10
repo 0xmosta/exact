@@ -4269,7 +4269,7 @@
       "codec": "backdrop-filter",
       "hosts": [
         { "host": "macos", "fidelity": "best-effort", "why": "it samples only the parent's subtree; make the glass a sibling of what it covers (LLP 1053.000 §3)" },
-        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, whatever radius or saturation is asked, and does not follow the appearance (LLP 1053.000)" }
+        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, or its dark blur in the dark appearance, whatever radius or saturation is asked (LLP 1053.000)" }
       ],
       "cold": true
     },
