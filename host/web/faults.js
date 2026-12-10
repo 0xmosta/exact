@@ -342,14 +342,14 @@ export function parseFaults(spec, options) {
       if (encodedPrefix !== null) { prefix = encodedPrefix; payload = ''; }
     }
     if (!prefix) throw new Error('fail fetch: each line names a non-empty prefix');
-    const n = count(times);
-    if (n === 0) throw new Error('fail fetch: `times` is a positive integer');
     let obj = null, jsonError = null;
     if (payload) {
       try { obj = JSON.parse(payload); } catch (e) { jsonError = e; }
     }
-    // Check payload kind before method validation so unknown entry kinds on CRLF-terminated rows name the kind.
+    // Check payload kind before count and method validation so unknown entry kinds name the kind.
     const family = obj !== null ? faultPayloadKind(obj, options) : 'fetch';
+    const n = count(times);
+    if (n === 0 && family !== 'holdSource') throw new Error('fail fetch: `times` is a positive integer');
     const normMethod = fixtureMethod(method);
     if (extra.length || normMethod !== undefined && !payload) throw new Error('answer fetch: invalid method in launch fixture');
     if (jsonError) throw jsonError;
@@ -956,7 +956,7 @@ export function faultOp(req, options) {
   const fits = next => tableFits(options?.excludeSource ? next.filter(f => f.family !== 'source') : next, options);
   if (req.answerSource !== undefined) {
     if (typeof req.answerSource !== 'string' || !req.answerSource || /[\t\r\n]/.test(req.answerSource)) return { malformed: true, error: 'answer source needs a source name without tabs or newlines' };
-    if (!Object.hasOwn(req, 'value')) return { malformed: true, error: 'answer source needs a JSON value' };
+    if (!Object.hasOwn(req, 'value') || req.value === undefined) return { malformed: true, error: 'answer source needs a JSON value' };
     const types = globalThis.__exactSourceTypes;
     if (types) {
       if (!Object.hasOwn(types, req.answerSource)) return { error: `answer source ${req.answerSource}: the app has no source \`${req.answerSource}\`` };

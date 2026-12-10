@@ -363,8 +363,25 @@ impl Faults {
             if prefix.is_empty() {
                 return Err("fail fetch: each line names a non-empty prefix".into());
             }
+            // Check entry kind before count validation so unknown or refused entry kinds name the kind.
+            let payload_parsed = payload_field.map(crate::json::parse_value);
+            let mut is_hold_source = false;
+            if let Some(Ok(v)) = &payload_parsed {
+                if let Some(object) = v.as_object() {
+                    if let Some(key) = object
+                        .keys()
+                        .find(|key| !PAYLOAD_KEYS.contains(&key.as_str()))
+                    {
+                        return Err(format!("fault entry kind `{key}` is unavailable"));
+                    }
+                    is_hold_source = object.contains_key("holdSource");
+                    if is_hold_source {
+                        admits(FaultFamily::HoldSource)?;
+                    }
+                }
+            }
             let times = count(times_field)?;
-            if times == Some(0) {
+            if times == Some(0) && !is_hold_source {
                 return Err("fail fetch: `times` is a positive integer".into());
             }
             let left = match left_field {
@@ -373,15 +390,7 @@ impl Faults {
             };
             let hits = count(hits_field)?.unwrap_or(0);
             let armed = armed_field != Some("0");
-            let payload = payload_field.map(crate::json::parse_value).transpose()?;
-            if let Some(object) = payload.as_ref().and_then(serde_json::Value::as_object) {
-                if let Some(key) = object
-                    .keys()
-                    .find(|key| !PAYLOAD_KEYS.contains(&key.as_str()))
-                {
-                    return Err(format!("fault entry kind `{key}` is unavailable"));
-                }
-            }
+            let payload = payload_parsed.transpose()?;
             let (family, response, after_ms, stream, message, source_value) = match payload {
                 None => (FaultFamily::Fetch, None, 0, None, None, None),
                 Some(v) if v.get("holdSource").is_some() => {

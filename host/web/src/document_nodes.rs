@@ -4,8 +4,87 @@
 //! class and marks, so adopting it writes neither (LLP 1048.000 D6).
 
 use super::NodeTables;
+use crate::document::Source;
+use exact_kernel::{NodeFacts, StyleId, ViewId};
 use exact_plan::Plan;
+use exact_runner::DocTree;
+use std::borrow::Cow;
 use std::collections::HashMap;
+
+/// A kernel's tree; `bare`: the live wasm host's resolved text-style fills.
+pub(crate) struct KernelSource<'k> {
+    pub(crate) kernel: &'k exact_kernel::Kernel,
+    pub(crate) row_themed: &'k dyn Fn(ViewId, StyleId) -> bool,
+    pub(crate) bare: bool,
+}
+
+impl Source for KernelSource<'_> {
+    fn js_styles(&self) -> bool {
+        !self.bare
+    }
+    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
+        self.kernel.node(id).map(|n| n.facts())
+    }
+    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
+        Cow::Owned(
+            self.kernel
+                .node(id)
+                .map(|n| n.children())
+                .unwrap_or_default(),
+        )
+    }
+    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
+        self.kernel.resolve_id(from, id)
+    }
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.kernel.resolve_id_among(from, id, keep)
+    }
+    fn with_style_rows<'s>(
+        &self,
+        id: ViewId,
+        style: Cow<'s, exact_kernel::StyleProps>,
+    ) -> Cow<'s, exact_kernel::StyleProps> {
+        match self.kernel.node(id) {
+            Some(node) if self.bare => crate::host::element::with_style_rows(
+                crate::host::element::animation_style(self.kernel, &node, style),
+                self.kernel,
+                &node,
+            ),
+            _ => style,
+        }
+    }
+    fn row_themed(&self, id: ViewId, style: StyleId) -> bool {
+        (self.row_themed)(id, style)
+    }
+}
+
+impl Source for DocTree {
+    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
+        DocTree::facts(self, id)
+    }
+    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
+        Cow::Borrowed(self.node(id).map_or(&[][..], |n| n.children.as_slice()))
+    }
+    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
+        self.resolve_id(from, id)
+    }
+    fn resolve_among(
+        &self,
+        from: ViewId,
+        id: &str,
+        keep: &dyn Fn(ViewId) -> bool,
+    ) -> Option<ViewId> {
+        self.resolve_id_among(from, id, keep)
+    }
+    fn row_themed(&self, id: ViewId, style: StyleId) -> bool {
+        DocTree::row_themed(self, id, style)
+    }
+}
 
 /// One plan node's element as the runtime builds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30,6 +109,32 @@ pub struct NodeMarks {
     /// Literal SVG reference targets resolved in the template tree: `(row, authored_id, target_view)`,
     /// where `row == 0` is SVG `href` and `row == style_id as u16 + 1` is a CSS URL row.
     pub refs: Vec<(u16, String, u32)>,
+}
+
+/// What a document writes for style row `id` when its literal value is `text` (without reading a
+/// theme): `unset` for an unsetting keyword, or the renderer's serialized paint for any colour
+/// value `ColorValue::parse_light_dark` or `Color::parse` accepts (`-exact-platform-color()`
+/// included). Used by `host/web-js/src/node_table.rs` to detect paint collisions against literals.
+pub fn held_as(id: exact_kernel::StyleId, text: &str) -> Option<String> {
+    use exact_kernel::{Color, ColorValue, StyleCodec, StyleValue};
+    let text = text.trim();
+    let is = |word: &str| text.eq_ignore_ascii_case(word);
+    if (is("inherit") || is("currentcolor")) && StyleValue::text_unsets(text, id) {
+        return Some("unset".into());
+    }
+    let codec = id.codec();
+    if !matches!(
+        codec,
+        StyleCodec::ColorValue | StyleCodec::KeywordColor | StyleCodec::Paint
+    ) {
+        return None;
+    }
+    let colour =
+        ColorValue::parse_light_dark(text).or_else(|| Color::parse(text).map(ColorValue::Fixed))?;
+    Some(match codec {
+        StyleCodec::Paint => exact_kernel::svg::Paint::Color(colour).css(),
+        _ => crate::css::colour(colour),
+    })
 }
 
 /// What a document writes for style row `id` while its binding gives it `text`, where the JavaScript runtime
@@ -308,6 +413,7 @@ impl NodeTables {
         node: &exact_kernel::NodeFacts<'_>,
         attrs: &mut Vec<(String, Option<String>)>,
         style: &mut String,
+        row_themed: &dyn Fn(exact_kernel::StyleId) -> bool,
     ) {
         use exact_kernel::StyleId;
         // On the JS target, `data-exact-hidden` comes from the static template (`marks.attrs`)
@@ -338,6 +444,9 @@ impl NodeTables {
             let Some(id) = StyleId::from_bit(u32::from(*row)) else {
                 continue;
             };
+            if row_themed(id) {
+                continue;
+            }
             let Some(held) = kept_as(id, text) else {
                 continue;
             };

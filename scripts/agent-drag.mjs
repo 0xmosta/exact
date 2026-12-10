@@ -680,10 +680,11 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
     // (LLP 1094.000 D18), before the target judges the new one, as what those leaves did counts. The probe then runs
     // only in the document that heard them, which the release's token marks
     const holdToken = releaseToken ?? `hold-${Date.now()}-${++dropReleaseSeq}`, docToken = JSON.stringify(holdToken);
-    let inherited = false;
+    let inherited = false, priorFaulted = false;
     if (dragged && JSON.stringify([dragged.data.items, dragged.data.files]) !== JSON.stringify([items, files])) {
-      await evaluate(`globalThis[Symbol.for("exact.dropDocId")] = ${docToken}`).catch((e) => { throw Object.assign(e, { dragged: null }); });
+      await evaluate(`globalThis[Symbol.for("exact.dropDocId")] = ${docToken}; ${kind === 'drop' ? 'globalThis[Symbol.for("exact.lastDropOutcome")] = { faulted: false };' : ''}`).catch((e) => { throw Object.assign(e, { dragged: null }); });
       await away(dragged.data, holdToken);
+      if (kind === 'drop') priorFaulted = await evaluate('(() => { const k = Symbol.for("exact.lastDropOutcome"); const f = Boolean(globalThis[k]?.faulted); globalThis[k] = null; return f; })()').catch(() => false);
       dragged = null;
       inherited = true;
     }
@@ -722,7 +723,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
         throw Object.assign(new Error(`view ${id} drop outcome could not be verified: missing release probe result`), { dragged: null });
       };
       let armFailed = false, armError;
-      const armed = await evaluate(`(() => { const k = Symbol.for("exact.lastDropOutcome"), c = Symbol.for("exact.dropProbeCleanup"), r = Symbol.for("exact.dropReleaseId"), d = Symbol.for("exact.dropDocId"), sk = ${JSON.stringify(storeKey)}; if (globalThis[d] !== ${JSON.stringify(releaseToken)}) return false; globalThis[c]?.drop?.(); globalThis[c]?.hide?.(); globalThis.exact?.documents?.releasing?.(true); globalThis[r] = ${JSON.stringify(releaseToken)}; globalThis[k] = { dropped: false, claimed: false, tracked: false, pending: null }; try { globalThis.sessionStorage?.setItem?.(sk, "armed"); } catch {} let stopDrop = null, stopHide = null; if (typeof globalThis.document?.addEventListener === "function") { const onDrop = (ev) => { if (ev.exactProbe) return; const o = globalThis[k]; if (!o || o.tracked) return; const tracked = Boolean(globalThis.document?.[Symbol.for("exact.fullDropTracked")] || globalThis.document?.[Symbol.for("exact.preGlueDropGuard")] || globalThis.document?.[Symbol.for("exact.preInputDropGuard")]); const dt = ev.dataTransfer, hasData = Boolean((dt?.types?.length ?? 0) > 0 || (dt?.items?.length ?? 0) > 0 || (dt?.files?.length ?? 0) > 0); o.dropped = true; if (!tracked && hasData) o.claimed = true; }; globalThis.document.addEventListener("drop", onDrop, true); stopDrop = () => globalThis.document?.removeEventListener?.("drop", onDrop, true); } if (typeof globalThis.addEventListener === "function") { const onHide = () => { if (globalThis[r] !== ${JSON.stringify(releaseToken)}) return; try { globalThis.sessionStorage?.setItem?.(sk, globalThis[k]?.claimed ? "claimed" : "unclaimed"); } catch {} }; globalThis.addEventListener("pagehide", onHide, true); stopHide = () => globalThis.removeEventListener?.("pagehide", onHide, true); } globalThis[c] = { drop: () => { const f = stopDrop; stopDrop = null; f?.(); }, hide: () => { const f = stopHide; stopHide = null; f?.(); } }; return true; })()`).catch((e) => { armFailed = true; armError = e; return null; });
+      const armed = await evaluate(`(() => { const k = Symbol.for("exact.lastDropOutcome"), c = Symbol.for("exact.dropProbeCleanup"), r = Symbol.for("exact.dropReleaseId"), d = Symbol.for("exact.dropDocId"), sk = ${JSON.stringify(storeKey)}; if (globalThis[d] !== ${JSON.stringify(releaseToken)}) return false; globalThis[c]?.drop?.(); globalThis[c]?.hide?.(); globalThis.exact?.documents?.releasing?.(true); globalThis[r] = ${JSON.stringify(releaseToken)}; globalThis[k] = { dropped: false, claimed: false, tracked: false, pending: null${priorFaulted ? ', faulted: true' : ''} }; try { globalThis.sessionStorage?.setItem?.(sk, "armed"); } catch {} let stopDrop = null, stopHide = null; if (typeof globalThis.document?.addEventListener === "function") { const onDrop = (ev) => { if (ev.exactProbe) return; const o = globalThis[k]; if (!o || o.tracked) return; const tracked = Boolean(globalThis.document?.[Symbol.for("exact.fullDropTracked")] || globalThis.document?.[Symbol.for("exact.preGlueDropGuard")] || globalThis.document?.[Symbol.for("exact.preInputDropGuard")]); const dt = ev.dataTransfer, hasData = Boolean((dt?.types?.length ?? 0) > 0 || (dt?.items?.length ?? 0) > 0 || (dt?.files?.length ?? 0) > 0); o.dropped = true; if (!tracked && hasData) o.claimed = true; }; globalThis.document.addEventListener("drop", onDrop, true); stopDrop = () => globalThis.document?.removeEventListener?.("drop", onDrop, true); } if (typeof globalThis.addEventListener === "function") { const onHide = () => { if (globalThis[r] !== ${JSON.stringify(releaseToken)}) return; try { globalThis.sessionStorage?.setItem?.(sk, globalThis[k]?.claimed ? "claimed" : "unclaimed"); } catch {} }; globalThis.addEventListener("pagehide", onHide, true); stopHide = () => globalThis.removeEventListener?.("pagehide", onHide, true); } globalThis[c] = { drop: () => { const f = stopDrop; stopDrop = null; f?.(); }, hide: () => { const f = stopHide; stopHide = null; f?.(); } }; return true; })()`).catch((e) => { armFailed = true; armError = e; return null; });
       if (armFailed) {
         if (isPageContextGone(armError)) {
           throw Object.assign(new Error(`view ${id} took no drop: the page navigated before drop`), { dragged: null });
@@ -758,7 +759,7 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
       // End the hold whatever came of the release, keeping pagehide + sessionStorage armed until pending delivery
       // settles so only confirmed delivery reports success while unclaimed or unreadable navigations reject.
       let endFailed = false, endError;
-      const outcome = await evaluate(`(async () => { ${disarmSetup} try { if (threw) throw err; if (o?.pending) await Promise.resolve(o.pending).catch(() => {}); return o?.claimed ? "claimed" : o?.dropped ? (o?.refused && !o?.faulted ? "refused-dropped" : "unclaimed-dropped") : o?.hoverVerdict === "forbidden" ? "refused-nodrop" : "unclaimed-nodrop"; } finally { ${disarmFinalize} } })()`).catch((e) => { endFailed = true; endError = e; return null; });
+      const outcome = await evaluate(`(async () => { ${disarmSetup} try { if (threw) throw err; if (o?.pending) await Promise.resolve(o.pending).catch(() => {}); return o?.claimed ? "claimed" : o?.dropped ? (o?.refused && !o?.faulted ? "refused-dropped" : "unclaimed-dropped") : (o?.hoverVerdict === "forbidden" && !o?.faulted ? "refused-nodrop" : "unclaimed-nodrop"); } finally { ${disarmFinalize} } })()`).catch((e) => { endFailed = true; endError = e; return null; });
       if (refused) throw refused;
       if (endFailed) {
         if (!isPageContextGone(endError)) {
@@ -780,8 +781,15 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
         // `dropReject` refuses a drag from outside the page there (LLP 1094.002 D2, D3), with no crossing or leave of the
         // release faulted, or, with no `drop`, a forbidden last `dragover`. A release no node took is not
         if (['refused-dropped', 'refused-nodrop', 'unclaimed-dropped', 'unclaimed-nodrop'].includes(outcome)) {
+          let leaveFaulted = false;
+          if (outcome.endsWith('-nodrop')) {
+            await evaluate('globalThis[Symbol.for("exact.lastDropOutcome")] = { faulted: false }').catch(() => {});
+          }
           const cleanup = outcome.endsWith('-nodrop') ? await away(data, releaseToken).then((left) => (left ? null : GONE), (e) => e) : null;
-          const refused = outcome.startsWith('refused');
+          if (outcome.endsWith('-nodrop')) {
+            leaveFaulted = await evaluate('(() => { const k = Symbol.for("exact.lastDropOutcome"); const f = Boolean(globalThis[k]?.faulted); globalThis[k] = null; return f; })()').catch(() => false);
+          }
+          const refused = outcome.startsWith('refused') && !leaveFaulted;
           throw untaken(refused ? 'the page refused it at release' : `nothing at ${where} takes this drag`, refused, cleanup);
         }
         if (outcome !== 'claimed') {

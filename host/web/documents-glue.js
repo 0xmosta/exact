@@ -559,6 +559,12 @@ function entryHandle(entry, name = entry.name, directory = entry.isDirectory) {
 // binding (`capture`) before any handler of that step runs, and is the record the element hears. A release sends no
 // waiting `dragover`.
 const LAST_DROP_OUTCOME = Symbol.for('exact.lastDropOutcome');
+const DROP_RELEASE_ID = Symbol.for('exact.dropReleaseId');
+const noteDragFault = () => { const o = globalThis[LAST_DROP_OUTCOME]; if (o) o.faulted = true; };
+const setDropOutcome = (next) => {
+  if (globalThis[DROP_RELEASE_ID] && globalThis[LAST_DROP_OUTCOME]?.faulted) next.faulted = true;
+  return (globalThis[LAST_DROP_OUTCOME] = next);
+};
 let over = new Map(), last = null, at = null, tracking = false, frame = 0, offer = null, seen = 0, quiet = false, holding = false;
 const heard = new WeakMap(), hovering = new Set(), dropZones = new Set(); // hovering: WeakRef to `dragover` nodes; dropZones: WeakRef to `drop` nodes
 // Standing bound `dropAccept` refusals journaled once per node + message.
@@ -609,8 +615,8 @@ function close(visit, e, leave, retiring = false) {
   const fire = leave && binding?.kinds.get('dragleave');
   const connected = retiring && el.isConnected;
   return () => {
-    if (fire && (connected || el.isConnected)) fire(e);
-    else binding?.retainLeave?.(false);
+    if (fire && (connected || el.isConnected)) return fire(e);
+    binding?.retainLeave?.(false);
   };
 }
 function retireVisit(visit, e, leave) {
@@ -640,12 +646,12 @@ function hear(records) {
     try {
       if (kind === 'dragleave') {
         const end = close(visit, e, true);
-        if (end) { end(); ranAny = true; }
+        if (end) { if (end() === false) noteDragFault(); ranAny = true; }
       } else if (canEnter(el)) {
         const binding = dragBinding(el);
         visit.entered = true;
         binding.retainLeave?.(true);
-        binding.kinds.get(kind)?.(e);
+        if (binding.kinds.get(kind)?.(e) === false) noteDragFault();
         ranAny = true;
       } else if (over.get(el) === visit) over.delete(el);
     } catch (err) {
@@ -801,7 +807,7 @@ function look() {
   for (const [el, e, record] of records) {
     if (!over.has(el) || held.has(el) || !canEnter(el) || heard.get(el) === record) continue;
     heard.set(el, record);
-    dragBinding(el)?.kinds.get('dragover')?.(e);
+    if (dragBinding(el)?.kinds.get('dragover')?.(e) === false) noteDragFault();
   }
   owe();
 }
@@ -877,7 +883,7 @@ function ensureTracking() {
         const evalResult = evaluateAt(ev.target, currentOffer, retired, logDropRefusal);
         if (evalResult.verdict === 'forbidden') {
           applyHoverVerdict(ev, evalResult);
-          if (!ev.exactProbe) globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: false, claimed: false, tracked: true, pending: null };
+          if (!ev.exactProbe) setDropOutcome({ hoverVerdict: 'forbidden', dropped: false, claimed: false, tracked: true, pending: null });
         }
       }
       return;
@@ -897,7 +903,7 @@ function ensureTracking() {
       if (retarget(ev.target, evalResult)) finalResult = evaluateAt(ev.target, currentOffer, retired, logDropRefusal);
     }
     applyHoverVerdict(ev, finalResult);
-    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: finalResult.verdict, dropped: false, claimed: false, tracked: true, pending: null };
+    setDropOutcome({ hoverVerdict: finalResult.verdict, dropped: false, claimed: false, tracked: true, pending: null });
     owe();
   }, true);
   document.addEventListener('dragleave', (ev) => {
@@ -915,7 +921,7 @@ function ensureTracking() {
   document.addEventListener('drop', (ev) => {
     if (ev.exactProbe) return;
     // A drop seen here is recorded as one before anything returns early, so the last hover's verdict never stands for it (LLP 1094.002 D6)
-    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null };
+    setDropOutcome({ hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null });
     let rawLift = trustedDropLift(ev);
     let dropOffer = offerFromTransfer(ev.dataTransfer, rawLift, true);
     let verifiedLift = dropOffer.localProvenance ? rawLift : null;
@@ -924,13 +930,13 @@ function ensureTracking() {
       if (hasTransferData(ev.dataTransfer)) {
         const evalResult = evaluateAt(ev.target, dropOffer, retired, logDropRefusal);
         if (evalResult.verdict === 'forbidden') {
-          const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null };
+          const dropRecord = setDropOutcome({ hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null });
           if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
           if (verifiedLift) { verifiedLift.refusedOnDrop = true; endLift(verifiedLift); verifiedLift = null; }
           ev.preventDefault?.();
           ev.stopPropagation?.();
           endHover();
-          dropRecord.refused = true;
+          if (!dropRecord.faulted) dropRecord.refused = true;
         }
       }
       dropOffer = null;
@@ -987,8 +993,8 @@ function ensureTracking() {
     const nativeFieldKeeps = !taker && evalResult.verdict === 'cancel'
       && ((Boolean(editableFieldAt(ev.target)) && offerHasText)
         || (Boolean(nativeFileInput) && offerFileCount > 0 && (Boolean(nativeFileInput.multiple) || offerFileCount === 1)));
-    // `refused` and `faulted` (a crossing or leave of this release threw, which no driver counts as a refusal) come later
-    const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: evalResult.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
+    // `refused` and `faulted` (a crossing or leave of this release threw or failed to commit, which no driver counts as a refusal) come later
+    const dropRecord = setDropOutcome({ hoverVerdict: evalResult.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null });
     const records = [], deferredLeaves = [];
     for (const rec of rawRecords) {
       const el = rec[1]?.el;
@@ -1032,10 +1038,11 @@ function ensureTracking() {
     let waits = false;
     const finish = (visits, leave) => {
       const ends = visits.map(visit => close(visit, visit.leaveAt, leave));
-      let threw = false, firstErr;
+      let threw = false, faulted = false, firstErr;
       for (const end of ends) {
-        try { end?.(); } catch (err) { if (!threw) { threw = true; firstErr = err; } }
+        try { if (end?.() === false) faulted = true; } catch (err) { faulted = true; if (!threw) { threw = true; firstErr = err; } }
       }
+      if (faulted) dropRecord.faulted = true;
       return threw ? { firstErr } : null;
     };
     // The newer drag may have moved off an element since its enter was held.
@@ -1073,8 +1080,8 @@ function ensureTracking() {
     if (refused) {
       retireLift();
       try { settle(true); } catch (err) { if (!hearThrew) { hearThrew = true; hearErr = err; } }
-      // The release's record says the page refused it only once its leaves went out (LLP 1094.002 D6)
-      if (!hearThrew && evalResult.verdict === 'forbidden') dropRecord.refused = true;
+      // The release's record says the page refused it only once its leaves went out without faulting (LLP 1094.002 D6)
+      if (!hearThrew && !dropRecord.faulted && evalResult.verdict === 'forbidden') dropRecord.refused = true;
     } else {
       // The node that takes the drop marks it as the event reaches it, after this capturing listener
       setTimeout(() => {

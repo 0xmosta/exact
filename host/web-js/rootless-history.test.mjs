@@ -8,11 +8,13 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
 import { serveBuildTree } from '../web/serve.mjs';
 import { webCompiler } from './module.mjs';
 import { sitePages } from './render.mjs';
 import { renderedPages } from './rendered-pages.mjs';
 mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
+const engineTest = await engineTests(['chromium', 'webkit']);
 
 const SOURCE = `routes nav
   home "/"
@@ -108,7 +110,7 @@ async function page(at, engine = 'chromium') {
 }
 
 // Chromium lists the entries (the Navigation API); both engines show where Back and Forward land.
-for (const engine of ['chromium', 'webkit']) test(`a link to an address visited before is a new entry, and Back and Forward follow each (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a link to an address visited before is a new entry, and Back and Forward follow each (${engine})`, async () => {
   const { p, errors, until, refusals, close } = await page('/list', engine);
   const entries = async () => engine === 'chromium' ? p.evaluate(() => [navigation.currentEntry.index, navigation.entries().length]) : null;
   const listed = (index, length) => engine === 'chromium' ? [index, length] : null;
@@ -138,7 +140,7 @@ for (const engine of ['chromium', 'webkit']) test(`a link to an address visited 
   } finally { await close(); }
 }, 60_000);
 
-for (const engine of ['chromium', 'webkit']) test(`a link to the address the page opened at is a new entry (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a link to the address the page opened at is a new entry (${engine})`, async () => {
   // The route is flat, so the launch's stack is its visit alone, and Back from it would leave the app.
   const { p, errors, until, refusals, close } = await page('/about', engine);
   try {
@@ -157,7 +159,7 @@ for (const engine of ['chromium', 'webkit']) test(`a link to the address the pag
 }, 60_000);
 
 // A link to a fragment of the page shown is a second entry of its visit.
-for (const engine of ['chromium', 'webkit']) test(`a traversal to either of two entries of one visit lands on that entry (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a traversal to either of two entries of one visit lands on that entry (${engine})`, async () => {
   const { p, errors, until, lands, refusals, close } = await page('/list', engine);
   try {
     await until('list q=', '/list');
@@ -184,7 +186,7 @@ for (const engine of ['chromium', 'webkit']) test(`a traversal to either of two 
   } finally { await close(); }
 }, 60_000);
 
-for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose visit has since moved to another address shows the entry's address (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a traversal to an entry whose visit has since moved to another address shows the entry's address (${engine})`, async () => {
   const { p, errors, until, lands, refusals, close } = await page('/list?q=a', engine);
   try {
     await until('list q=a', '/list?q=a');
@@ -205,7 +207,7 @@ for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose
   } finally { await close(); }
 }, 60_000);
 
-for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose visit moved lands on it though the page shown is at its address (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a traversal to an entry whose visit moved lands on it though the page shown is at its address (${engine})`, async () => {
   const { p, errors, until, lands, refusals, close } = await page('/list?q=a', engine);
   try {
     await until('list q=a', '/list?q=a');
@@ -227,7 +229,7 @@ for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose
 }, 60_000);
 
 // A browser's load of another page shows no open popover (menu-rows.js).
-for (const engine of ['chromium', 'webkit']) test(`a move to another page closes an open auto popover and a menu, and a manual popover stays (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a move to another page closes an open auto popover and a menu, and a manual popover stays (${engine})`, async () => {
   const { p, errors, until, close } = await page('/list', engine);
   const open = id => p.evaluate(id => document.querySelector(`[data-testid=${id}]`).matches(':popover-open'), id);
   const closed = id => p.waitForFunction(id => !document.querySelector(`[data-testid=${id}]`).matches(':popover-open'), id, { timeout: 10_000 });
@@ -263,7 +265,7 @@ for (const engine of ['chromium', 'webkit']) test(`a move to another page closes
 
 // A page rendered ahead opens its drawer with no runtime, which the press in the drawer starts. That press is replayed
 // before the router has written an entry, so the drawer's page is the one the browser was served.
-for (const engine of ['chromium', 'webkit']) test(`a press replayed at activation that moves to another page closes the drawer it was in (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press replayed at activation that moves to another page closes the drawer it was in (${engine})`, async () => {
   await renderedPages(`routes nav
   home "/" render=build activate=interaction
   list "/list" render=build activate=interaction
@@ -296,7 +298,7 @@ component App
 
 // The router's entry holds its canonical form of the path the browser was served, which escapes more than the browser
 // does (`|`), so the drawer's page is compared in that form.
-for (const engine of ['chromium', 'webkit']) test(`a drawer open before the runtime loads stays open at a path the router escapes (${engine})`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a drawer open before the runtime loads stays open at a path the router escapes (${engine})`, async () => {
   await renderedPages(`routes nav
   home "/" render=build activate=interaction
   bar "/a|b" render=build activate=interaction
@@ -404,3 +406,64 @@ test('Back to an entry at the address shown, whose visit is gone, is followed', 
     expect([await entry(), errors, await refusals()]).toEqual([1, [], []]);
   } finally { await close(); }
 }, 60_000);
+
+// A page with no navigation root and tabs: open `/b`, select tab A, follow a link to `/b` (and also push `/b` on A
+// while B holds its own `/b` visit), then jump back with `history.go(-2)` to the initial `/b` entry.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a jump back across tabs in a rootless page lands on the entry's visit (${engine})`, async () => {
+  await renderedPages(`routes nav
+  tab a "/"
+  tab b "/b"
+
+component App
+  action pickA
+    nav = select(nav, "a")
+  action pushB
+    nav = push(nav, "/b")
+  view
+    column
+      text \`\${nav.tab}:\${top(nav).name}\` testId="title"
+      button "Tab A" press=pickA testId="pick-a"
+      button "Push B" press=pushB testId="push-b"
+      link href="/b" testId="to-b"
+        text "B"
+`, async (_, __, dist) => {
+    const pages = sitePages(dist), rendered = createServer((req, res) => serveBuildTree(dist, req, res, { pages }));
+    await new Promise(ok => rendered.listen(0, '127.0.0.1', ok));
+    const context = await (await suiteBrowser(engine)).newContext();
+    try {
+      for (const action of ['to-b', 'push-b']) {
+        const p = await context.newPage(), errors = [];
+        p.on('pageerror', e => errors.push(e.message));
+        const until = (title, path, index) => p.waitForFunction(([title, path, index]) =>
+          document.querySelector('[data-testid=title]')?.textContent === title
+          && location.pathname === path && history.state?.exact === index, [title, path, index], { timeout: 10_000 });
+        await p.goto(`http://127.0.0.1:${rendered.address().port}/b`);
+        await until('b:b', '/b', 0);
+        await p.click('[data-testid=pick-a]');
+        await until('a:a', '/', 1);
+        await p.click(`[data-testid=${action}]`);
+        await until(action === 'to-b' ? 'b:b' : 'a:b', '/b', 2);
+        await p.evaluate(() => history.go(-2));
+        await until('b:b', '/b', 0);
+        expect(await p.evaluate(listed => [
+          document.querySelector('[data-testid=title]')?.textContent,
+          location.pathname,
+          history.state?.exact,
+          listed ? navigation.currentEntry.index : null,
+          globalThis.exact.journal.filter(line => line.includes('history:')),
+        ], engine === 'chromium')).toEqual(['b:b', '/b', 0, engine === 'chromium' ? 0 : null, []]);
+        await p.evaluate(() => history.go(2));
+        await until(action === 'to-b' ? 'b:b' : 'a:b', '/b', 2);
+        expect(await p.evaluate(listed => [
+          document.querySelector('[data-testid=title]')?.textContent,
+          location.pathname,
+          history.state?.exact,
+          listed ? navigation.currentEntry.index : null,
+          globalThis.exact.journal.filter(line => line.includes('history:')),
+        ], engine === 'chromium')).toEqual([action === 'to-b' ? 'b:b' : 'a:b', '/b', 2, engine === 'chromium' ? 2 : null, []]);
+        expect(errors).toEqual([]);
+        await p.close();
+      }
+    } finally { await context.close(); rendered.closeAllConnections(); await new Promise(ok => rendered.close(ok)); }
+  });
+}, 120_000);

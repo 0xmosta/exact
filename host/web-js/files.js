@@ -342,7 +342,10 @@ OnHooks.drag = (e, kind, f) => {
   // Register on `exactEarlyDrags` synchronously so startup drags run `dragenter`/`dragleave` before glue loads.
   const allow = allowed(e);
   const offsets = ev => record(e, ev).slice(0, 2);
-  const fire = ev => f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY, ev.exactTypes ?? [], []]);
+  const fire = ev => {
+    const r = f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY, ev.exactTypes ?? [], []]);
+    return r === false || typeof r === 'number' ? false : r;
+  };
   if (x().documents?.hearDrags) x().documents.hearDrags(e, kind, allow, fire, offsets);
   else {
     (e.exactEarlyDrags ??= { kinds: new Map(), allowed: allow, capture: offsets }).kinds.set(kind, fire);

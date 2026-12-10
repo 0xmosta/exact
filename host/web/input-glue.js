@@ -1308,7 +1308,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         const live = () => el.isConnected && !retiredViews.has(el);
         if (/^(dragenter|dragover-heard|drop)$/.test(kind)) {
           if (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false") return;
-          dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log });
+          return dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log });
           return;
         }
         // A field keeps the browser's own double-click, and a text field its edit menu (navigation.js `editMenu`); a control's input has no edit menu, so its node's `contextmenu` runs.

@@ -40,6 +40,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageAim, pagePoint, pageOutside } from './agent-aim.mjs';
 import { fileDrag, driverFiles, pageContact } from './agent-drag.mjs';
+import { faultOperationError } from '../host/web/agent-parameters.js';
 import {
   MalformedOperation,
   cdpKey,
@@ -211,10 +212,9 @@ export const webFrame = (evaluate, ms = 250) =>
   const timer = setTimeout(() => finish(false), ${ms});
   const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => finish(true)); });
 })`);
-// Serialize req.faults as a JS expression so own keys (including __proto__ and undefined-valued
+// Serialize a fault value as a JS expression so own keys (including __proto__ and undefined-valued
 // keys) and non-JSON numbers (NaN, Infinity) reach the page intact for host validation.
 function jsFaultValue(value, depth = 0) {
-  if (depth > 64) throw new Error('agent fault request exceeds nesting bound');
   if (value === undefined) return 'void 0';
   if (typeof value === 'number') {
     if (Number.isNaN(value)) return 'NaN';
@@ -223,12 +223,23 @@ function jsFaultValue(value, depth = 0) {
     return Object.is(value, -0) ? '-0' : String(value);
   }
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
+  if (depth >= 64) throw new Error('agent fault request exceeds nesting bound');
   if (Array.isArray(value)) return `[${Array.from(value, item => jsFaultValue(item, depth + 1)).join(',')}]`;
   if (typeof value === 'object') {
     const entries = Object.entries(value).map(([k, v]) => `[${JSON.stringify(k)},${jsFaultValue(v, depth + 1)}]`);
     return `Object.fromEntries([${entries.join(',')}])`;
   }
   throw new TypeError(`unsupported agent fault value: ${typeof value}`);
+}
+
+/** Serialize `req.faults` without counting the enclosing object against a value's 64-level nesting limit,
+ * and preserving unknown operation keys before walking deep values so host validation names them first. */
+export function jsFaultRequest(faults, canDropStream = false) {
+  if (faultOperationError(faults, canDropStream)) {
+    return `Object.fromEntries(${JSON.stringify(Object.keys(faults).map(k => [k, null]))})`;
+  }
+  const entries = Object.entries(faults).map(([k, v]) => `[${JSON.stringify(k)},${jsFaultValue(v, 0)}]`);
+  return `Object.fromEntries([${entries.join(',')}])`;
 }
 
 async function openWebUnlocked({
@@ -777,7 +788,7 @@ export async function attachWebTarget({
       const hasFaults = req.faults && typeof req.faults === 'object' && !Array.isArray(req.faults);
       // JSON.parse keeps own __proto__ keys; jsFaultValue also keeps undefined-valued keys and non-JSON numbers.
       const expr = hasFaults
-        ? `{...JSON.parse(${JSON.stringify(JSON.stringify({ ...req, faults: null }))}),faults:${jsFaultValue(req.faults)}}`
+        ? `{...JSON.parse(${JSON.stringify(JSON.stringify({ ...req, faults: null }))}),faults:${jsFaultRequest(req.faults, !js)}}`
         : `JSON.parse(${JSON.stringify(JSON.stringify(req))})`;
       let reply;
       try {

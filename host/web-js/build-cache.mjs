@@ -638,7 +638,7 @@ export function createBuildCache(root, env = process.env) {
         } else {
           resolvedStage = realpathSync.native(cachedStage);
           mkdirSync(tsStage, { recursive: true });
-          for (const metaFile of ['__exact_env.json', '__exact_inputs.json', '__exact_packages.json']) {
+          for (const metaFile of ['__exact_env.json', '__exact_inputs.json', '__exact_packages.json', '__exact_backend.json']) {
             const src = resolve(resolvedStage, metaFile);
             if (existsSync(src)) writeFileSync(resolve(tsStage, metaFile), readFileSync(src));
           }

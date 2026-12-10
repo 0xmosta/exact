@@ -26,9 +26,10 @@ export function faultSpec(spec, host = 'web') {
       if (encodedPrefix !== null) { prefix = encodedPrefix; fields[4] = ''; }
     }
     if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
+    let kind = 'fetch';
     if (fields[4]) {
       const o = JSON.parse(fields[4]);
-      const kind = faultPayloadKind(o, options);
+      kind = faultPayloadKind(o, options);
       if (kind === 'hold') {
         if (fields[6] !== undefined && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(fields[6])) throw new Error('hold fetch: method must be an HTTP token');
       } else if (kind === 'holdSource') {
@@ -41,7 +42,7 @@ export function faultSpec(spec, host = 'web') {
       }
     }
     if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
-    if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
+    if (kind !== 'holdSource' && counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
   }
   const out = lines.join('\n'); if (lines.some(l => l.split('\t')[5]) && new TextEncoder().encode(out).length > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB'); parseFaults(out, options); return out;
 }

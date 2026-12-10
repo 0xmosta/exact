@@ -751,6 +751,12 @@ const FULL_DROP_TRACKED = Symbol.for('exact.fullDropTracked');
 const EARLY_STATE = Symbol.for('exact.earlyDragState');
 const RETIRE_EARLY = Symbol.for('exact.retireEarlyDrag');
 const LAST_DROP_OUTCOME = Symbol.for('exact.lastDropOutcome');
+const DROP_RELEASE_ID = Symbol.for('exact.dropReleaseId');
+const noteEarlyDragFault = () => { const o = globalThis[LAST_DROP_OUTCOME]; if (o) o.faulted = true; };
+const setEarlyDropOutcome = (next) => {
+  if (globalThis[DROP_RELEASE_ID] && globalThis[LAST_DROP_OUTCOME]?.faulted) next.faulted = true;
+  return (globalThis[LAST_DROP_OUTCOME] = next);
+};
 
 const earlyStateOf = (doc) => (doc[EARLY_STATE] ??= { over: new Map(), waiting: new Map(), held: new Set(), heard: new Map(), hovering: new Set(), frame: 0, at: null, seen: 0, last: null, resume: null, owe: null });
 const earlyDragBinding = (el) => el?.exactDrags ?? el?.exactEarlyDrags ?? null;
@@ -796,8 +802,8 @@ function earlyCloseVisit(state, visit, e, leave, retiring = false) {
   const fire = leave && b?.kinds.get('dragleave');
   const connected = retiring && el.isConnected !== false;
   return () => {
-    if (fire && (connected || el.isConnected !== false)) fire(e);
-    else b?.retainLeave?.(false);
+    if (fire && (connected || el.isConnected !== false)) return fire(e);
+    b?.retainLeave?.(false);
   };
 }
 const earlyHasDropAccept = (el) => (el.hasAttribute ? el.hasAttribute('data-dropaccept') === true : el.getAttribute?.('data-dropaccept') != null);
@@ -837,12 +843,12 @@ function earlyHear(state, records) {
     try {
       if (kind === 'dragleave') {
         const end = earlyCloseVisit(state, visit, e, true);
-        if (end) { end(); ranAny = true; }
+        if (end) { if (end() === false) noteEarlyDragFault(); ranAny = true; }
       } else if (earlyCanEnter(el)) {
         const b = earlyDragBinding(el);
         visit.entered = true;
         b?.retainLeave?.(true);
-        b?.kinds.get('dragenter')?.(e);
+        if (b?.kinds.get('dragenter')?.(e) === false) noteEarlyDragFault();
         ranAny = true;
       } else if (state.over.get(el) === visit) {
         state.over.delete(el);
@@ -871,7 +877,7 @@ function earlyClearOver(state, point, leave = true) {
   }
   let threw = false, firstErr;
   for (const end of ends) {
-    try { end?.(); } catch (err) { if (!threw) { threw = true; firstErr = err; } }
+    try { if (end?.() === false) noteEarlyDragFault(); } catch (err) { if (!threw) { threw = true; firstErr = err; } }
   }
   if (threw) throw firstErr;
 }
@@ -925,7 +931,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     for (const [el, e, record] of records) {
       if (!state.over.has(el) || state.held.has(el) || !earlyCanEnter(el) || state.heard.get(el) === record) continue;
       state.heard.set(el, record);
-      earlyDragBinding(el)?.kinds.get('dragover')?.(e);
+      if (earlyDragBinding(el)?.kinds.get('dragover')?.(e) === false) noteEarlyDragFault();
     }
     earlyOwe();
   };
@@ -979,7 +985,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
         const res = evaluateAt(ev.target, offer, null, logRefusal);
         if (res.verdict === 'forbidden') {
           applyHoverVerdict(ev, res);
-          if (ev.type === 'dragover' && !ev.exactProbe) globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: false, claimed: false, tracked: true, pending: null };
+          if (ev.type === 'dragover' && !ev.exactProbe) setEarlyDropOutcome({ hoverVerdict: 'forbidden', dropped: false, claimed: false, tracked: true, pending: null });
         }
       }
       return;
@@ -996,7 +1002,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     const enteredAny = earlySyncOver(state, ev.target, res, offer.types, point);
     const finalRes = enteredAny ? evaluateAt(ev.target, offer, null, logRefusal) : res;
     applyHoverVerdict(ev, finalRes);
-    if (ev.type === 'dragover') globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: finalRes.verdict, dropped: false, claimed: false, tracked: true, pending: null };
+    if (ev.type === 'dragover') setEarlyDropOutcome({ hoverVerdict: finalRes.verdict, dropped: false, claimed: false, tracked: true, pending: null });
     earlyOwe();
   };
   doc.addEventListener('dragenter', onHover, { capture: true, signal });
@@ -1010,7 +1016,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
   doc.addEventListener('drop', (ev) => {
     if (ev.exactProbe) return;
     // A drop seen here is recorded as one before anything returns early, so the last hover's verdict never stands for it (LLP 1094.002 D6)
-    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null };
+    setEarlyDropOutcome({ hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null });
     const point = earlyPointOf(ev);
     let rawLift = ev.isTrusted !== false ? captureLiftForDrop() : null;
     let dropOffer = offerFromTransfer(ev.dataTransfer, rawLift, true);
@@ -1020,13 +1026,13 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
       if (hasTransferData(ev.dataTransfer)) {
         const res = evaluateAt(ev.target, dropOffer, null, logRefusal);
         if (res.verdict === 'forbidden') {
-          const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null };
+          const dropRecord = setEarlyDropOutcome({ hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null });
           if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
           if (verifiedLift) { verifiedLift.refusedOnDrop = true; endLift(verifiedLift); verifiedLift = null; }
           ev.preventDefault?.();
           ev.stopPropagation?.();
           earlyClearOver(state, point, true);
-          dropRecord.refused = true;
+          if (!dropRecord.faulted) dropRecord.refused = true;
         }
       }
       dropOffer = null;
@@ -1071,8 +1077,8 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     const nativeFieldKeeps = !taker && res.verdict === 'cancel'
       && ((Boolean(editableFieldAt(ev.target)) && offerHasText)
         || (Boolean(nativeFileInput) && offerFileCount > 0 && (Boolean(nativeFileInput.multiple) || offerFileCount === 1)));
-    // `refused` and `faulted` (a crossing or leave of this release threw, which no driver counts as a refusal) come later
-    const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
+    // `refused` and `faulted` (a crossing or leave of this release threw or failed to commit, which no driver counts as a refusal) come later
+    const dropRecord = setEarlyDropOutcome({ hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null });
     const records = [], deferredLeaves = [];
     for (const rec of rawRecords) {
       const el = rec[1]?.el;
@@ -1120,10 +1126,11 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     let waits = false;
     const finish = (visits, leave) => {
       const ends = visits.map((visit) => earlyCloseVisit(state, visit, visit.leaveAt, leave));
-      let threw = false, firstErr;
+      let threw = false, faulted = false, firstErr;
       for (const end of ends) {
-        try { end?.(); } catch (err) { if (!threw) { threw = true; firstErr = err; } }
+        try { if (end?.() === false) faulted = true; } catch (err) { faulted = true; if (!threw) { threw = true; firstErr = err; } }
       }
+      if (faulted) dropRecord.faulted = true;
       return threw ? { firstErr } : null;
     };
     const settle = (leave) => {
@@ -1158,8 +1165,8 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     if (refused) {
       meta.retireLift();
       try { settle(true); } catch (err) { if (!hearThrew) { hearThrew = true; hearErr = err; } }
-      // The release's record says the page refused it only once its leaves went out (LLP 1094.002 D6)
-      if (!hearThrew && res.verdict === 'forbidden') dropRecord.refused = true;
+      // The release's record says the page refused it only once its leaves went out without faulting (LLP 1094.002 D6)
+      if (!hearThrew && !dropRecord.faulted && res.verdict === 'forbidden') dropRecord.refused = true;
     } else {
       setTimeout(() => {
         meta.retireLift();
@@ -1194,8 +1201,8 @@ export function stopPreGlueDropGuard(doc = globalThis.document) {
  * their step ran (`exactLine`, `exactTypes`), and `drop` (38) goes only to the target the single owner chose at
  * release (`exactDropAt`) with the 5-element JSON array `[files, text, url, types, items]`. */
 export function dragEvent(kind, el, e, { fire, line, live, track, glue, say }) {
-  if (kind === 'dragenter') fire(55, `${e.exactLine ?? line(el, e)}\n${JSON.stringify(e.exactTypes ?? [])}`);
-  else if (kind === 'dragover-heard') fire(71, `${e.exactLine ?? line(el, e)}\n${e.exactAnswer}\n${JSON.stringify(e.exactTypes ?? [])}`);
+  if (kind === 'dragenter') return fire(55, `${e.exactLine ?? line(el, e)}\n${JSON.stringify(e.exactTypes ?? [])}`);
+  else if (kind === 'dragover-heard') return fire(71, `${e.exactLine ?? line(el, e)}\n${e.exactAnswer}\n${JSON.stringify(e.exactTypes ?? [])}`);
   else if (kind !== 'drop') return false;
   else if (e.exactDropAt ? e.exactDropAt.el === el : takes(el, e)) {
     e.preventDefault(); e.stopPropagation(); e.exactTaken = true;

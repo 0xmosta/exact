@@ -352,8 +352,10 @@ test('a JS development render refuses unknown launch entries directly and over H
     writeFileSync(resolve(dist, 'app.version.json'), '{"production":false}');
     writeFileSync(resolve(dist, 'routes.json'), JSON.stringify({ routes: [{ pattern: '/', render: 'request' }] }));
     const spec = '/feed\t-\t-\t0\t1\t{"<b>sourceHold</b>":true}';
+    const zeroTimesUnknown = '/feed\t0\t0\t0\t1\t{"sourceHold":true}\t0';
     const crlfUnknown = '/feed\t-\t-\t0\t1\t{"sourceHold":true}\t0\tGET\r\n';
     const crlfKnown = '/feed\t-\t-\t0\t1\t{"status":200,"headers":{},"body":"ok"}\t0\tGET\r\n';
+    expect(() => parseFaults(zeroTimesUnknown)).toThrow(/^fault entry kind `sourceHold` is unavailable$/);
     expect(() => parseFaults(crlfUnknown)).toThrow(/^fault entry kind `sourceHold` is unavailable$/);
     expect(() => parseFaults(crlfKnown)).toThrow('answer fetch: method must be an HTTP token');
     await expect(renderer(dist).begin('/', undefined, spec).then(page => {
@@ -376,6 +378,7 @@ test('a JS development render refuses unknown launch entries directly and over H
     await new Promise(ok => server.listen(0, '127.0.0.1', ok));
     for (const [body, expectedStatus, expectedType, expectedText] of [
       [spec, 400, 'text/plain; charset=utf-8', 'fault entry kind `<b>sourceHold</b>` is unavailable on the web\n'],
+      [zeroTimesUnknown, 400, 'text/plain; charset=utf-8', 'fault entry kind `sourceHold` is unavailable on the web\n'],
       [crlfUnknown, 400, 'text/plain; charset=utf-8', 'fault entry kind `sourceHold` is unavailable on the web\n'],
       [crlfKnown, 400, 'text/html; charset=utf-8', 'Invalid fetch fixtures.\n'],
     ]) {
@@ -595,4 +598,44 @@ test('wasm mid-drive arming bounds the combined 64 KiB table across runner and p
     faults: { answer: 'https://api.test/c', response: { status: 200, headers: {}, body: 'ok' } },
   });
   expect(fitPage.error).toBeUndefined();
+});
+
+test('answerSource refuses undefined value before arming, and jsFaultRequest preserves 64-level values and deep unknown keys', async () => {
+  const { jsFaultRequest } = await import('../../scripts/agent-web.mjs');
+  const { faultSpec } = await import('../../scripts/agent-launch-facts.mjs');
+  const prevTypes = globalThis.__exactSourceTypes;
+  try {
+    globalThis.__exactSourceTypes = { feedWindow: ['?', 's'] };
+    const before = faultOp({ fail: '/original' });
+    expect(faultOp({ answerSource: 'feedWindow', value: undefined })).toEqual({
+      malformed: true,
+      error: 'answer source needs a JSON value',
+    });
+    expect(faultOp({})).toEqual(before);
+    // Serializing `{ answerSource, value: undefined }` through the Chrome carrier preserves `undefined` and is refused.
+    const wireUndefined = new Function(`return ${jsFaultRequest({ answerSource: 'feedWindow', value: undefined })}`)();
+    expect(faultOp(wireUndefined)).toEqual({ malformed: true, error: 'answer source needs a JSON value' });
+    expect(faultOp({})).toEqual(before);
+
+    const nest = (n, leaf = 0) => { let v = leaf; for (let i = 0; i < n; i++) v = [v]; return v; };
+    const at64 = new Function(`return ${jsFaultRequest({ answerSource: 'feedWindow', value: nest(64) })}`)();
+    expect(at64.value).toEqual(nest(64));
+    const empty64 = new Function(`return ${jsFaultRequest({ answerSource: 'feedWindow', value: nest(63, []) })}`)();
+    expect(empty64.value).toEqual(nest(63, []));
+    expect(() => jsFaultRequest({ answerSource: 'feedWindow', value: nest(65) })).toThrow('agent fault request exceeds nesting bound');
+    // Unknown keys are reported before the nesting bound check even when paired with deep values.
+    const deepUnknown = new Function(`return ${jsFaultRequest({ pass: '/feed', holdSource: nest(100) })}`)();
+    expect(faultOp(deepUnknown)).toEqual({ error: 'fault operation `holdSource` is unavailable on the web' });
+    const deepDropOnJs = new Function(`return ${jsFaultRequest({ dropStream: nest(100) }, false)}`)();
+    expect(faultOp(deepDropOnJs)).toEqual({ error: 'fault operation `dropStream` is unavailable on the web' });
+    const deepWithBogus = new Function(`return ${jsFaultRequest({ answerSource: 'feedWindow', value: nest(100), bogus: 1 })}`)();
+    expect(faultOp(deepWithBogus)).toEqual({ error: 'fault operation `bogus` is unavailable on the web' });
+    // Launch validation checks entry kind before `times = 0`.
+    expect(() => faultSpec('/feed\t0\t0\t0\t1\t{"sourceHold":true}\t0')).toThrow(/^fault entry kind `sourceHold` is unavailable$/);
+    expect(() => faultSpec('/feed\t0\t0\t0\t1\t{"holdSource":true}\t0', 'ios')).toThrow('hold source does not take a count');
+    expect(() => parseFaults('/feed\t0\t0\t0\t1\t{"holdSource":true}\t0', { allowHoldSource: true })).toThrow('hold source does not take a count');
+  } finally {
+    if (prevTypes === undefined) delete globalThis.__exactSourceTypes;
+    else globalThis.__exactSourceTypes = prevTypes;
+  }
 });

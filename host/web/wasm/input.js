@@ -629,6 +629,7 @@ export function attach(el, id, handlers) {
             if (n === 10 && b.prevented === true) e.preventDefault();
           });
           if (n === 10 && (queued || batch.prevented !== false)) e.preventDefault();
+          return batch.error == null;
         } finally {
           host.keyEvent = outer;
         }
@@ -637,11 +638,11 @@ export function attach(el, id, handlers) {
       const disabled = () => el.matches(":disabled") || (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false");
       const dragLine = (e) => host.inputHandlers?.dragLine(el, e) ?? globalThis.exact?.documents?.dragLine?.(el, e);
       const go = (k, e) => {
-        if (host.inputHandlers) return host.inputHandlers.mouse(el, k, e, (n, line) => { if (live()) fire(n, line, e); });
+        if (host.inputHandlers) return host.inputHandlers.mouse(el, k, e, (n, line) => live() ? fire(n, line, e) : true);
         if ((k === "drop" || k === "dragenter" || k === "dragover-heard") && host.inputReady && !disabled() && !inertAncestor(el)) {
           if (globalThis.exact?.documents?.dragEvent) {
-            globalThis.exact.documents.dragEvent(k, el, e, {
-              fire: (n, line) => { if (live()) fire(n, line, e); },
+            return globalThis.exact.documents.dragEvent(k, el, e, {
+              fire: (n, line) => live() ? fire(n, line, e) : true,
               line: (_el, ev) => dragLine(ev),
               live,
               track,
@@ -669,12 +670,12 @@ export function attach(el, id, handlers) {
         const allowed = () => live() && host.inputReady && !disabled() && !inertAncestor(el);
         // An exit animation keeps the element after the runner has removed its view.
         const retain = (entering) => { if (current()) host.wasm.exact_drag_visit(id, Number(entering)); };
-        const leave = (e) => { if (current()) fire(56, `${e.exactLine ?? line(e)}\n${JSON.stringify(e.exactTypes ?? [])}`, e); };
+        const leave = (e) => current() ? fire(56, `${e.exactLine ?? line(e)}\n${JSON.stringify(e.exactTypes ?? [])}`, e) : true;
         // LLP 1094.000 D18: dragover comes from the tracker at a display frame.
         const hover = (e) => {
           if (host.inputHandlers || globalThis.exact?.documents?.dragEvent) return go(kind === "dragover" ? "dragover-heard" : kind, e);
           if (allowed()) {
-            fire(kind === "dragover" ? 71 : 55, kind === "dragover"
+            return fire(kind === "dragover" ? 71 : 55, kind === "dragover"
               ? `${e.exactLine ?? line(e)}\n${e.exactAnswer}\n${JSON.stringify(e.exactTypes ?? [])}`
               : `${e.exactLine ?? line(e)}\n${JSON.stringify(e.exactTypes ?? [])}`, e);
           }

@@ -32,7 +32,8 @@ use crate::document_keys::{attribute, escape};
 
 #[path = "document_assets.rs"]
 mod assets;
-pub use assets::nodes::{kept_as, plan_digest, unnamed_digest, NodeMarks};
+use assets::nodes::KernelSource;
+pub use assets::nodes::{held_as, kept_as, plan_digest, unnamed_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
@@ -238,73 +239,9 @@ pub trait Source {
     ) -> Cow<'s, exact_kernel::StyleProps> {
         style
     }
-}
-
-/// A kernel's tree; `bare`: the live wasm host's resolved text-style fills.
-struct KernelSource<'k> {
-    kernel: &'k exact_kernel::Kernel,
-    bare: bool,
-}
-
-impl Source for KernelSource<'_> {
-    fn js_styles(&self) -> bool {
-        !self.bare
-    }
-    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
-        self.kernel.node(id).map(|n| n.facts())
-    }
-    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
-        Cow::Owned(
-            self.kernel
-                .node(id)
-                .map(|n| n.children())
-                .unwrap_or_default(),
-        )
-    }
-    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
-        self.kernel.resolve_id(from, id)
-    }
-    fn resolve_among(
-        &self,
-        from: ViewId,
-        id: &str,
-        keep: &dyn Fn(ViewId) -> bool,
-    ) -> Option<ViewId> {
-        self.kernel.resolve_id_among(from, id, keep)
-    }
-    fn with_style_rows<'s>(
-        &self,
-        id: ViewId,
-        style: Cow<'s, exact_kernel::StyleProps>,
-    ) -> Cow<'s, exact_kernel::StyleProps> {
-        match self.kernel.node(id) {
-            Some(node) if self.bare => super::element::with_style_rows(
-                super::element::animation_style(self.kernel, &node, style),
-                self.kernel,
-                &node,
-            ),
-            _ => style,
-        }
-    }
-}
-
-impl Source for DocTree {
-    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
-        DocTree::facts(self, id)
-    }
-    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
-        Cow::Borrowed(self.node(id).map_or(&[][..], |n| n.children.as_slice()))
-    }
-    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
-        self.resolve_id(from, id)
-    }
-    fn resolve_among(
-        &self,
-        from: ViewId,
-        id: &str,
-        keep: &dyn Fn(ViewId) -> bool,
-    ) -> Option<ViewId> {
-        self.resolve_id_among(from, id, keep)
+    /// Whether `id`'s `style` row read a theme token when it was set.
+    fn row_themed(&self, _id: ViewId, _style: exact_kernel::StyleId) -> bool {
+        false
     }
 }
 
@@ -461,8 +398,10 @@ fn walk<D: DataSource>(
     origin: Option<&str>,
 ) -> Result<(Document, Option<Computed>), DocumentError> {
     let _roles = runner.bind_roles(); // Its own (LLP 1121 stage 5).
+    let row_themed = |id: ViewId, style: exact_kernel::StyleId| runner.row_themed(id, style);
     let src = KernelSource {
         kernel: runner.kernel(),
+        row_themed: &row_themed,
         bare,
     };
     let roots = runner.roots();
@@ -1115,7 +1054,9 @@ impl<S: Source> Walk<'_, '_, S> {
             attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
-            tables.write(site.0, &node, &mut attrs, &mut style);
+            tables.write(site.0, &node, &mut attrs, &mut style, &|s| {
+                self.src.row_themed(id, s)
+            });
         }
         // The runtime places a `portal` element by its key, with no `data-portal`.
         let portal = self.portal_key(id);

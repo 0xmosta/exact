@@ -1384,3 +1384,40 @@ test('loaded tracker leaves defaultPrevented false on Copy->Cancel dragenter and
     Object.assign(globalThis, before);
   }
 });
+
+test('a dragleave commit returning false marks the release record faulted and withholds refused', async () => {
+  const OUTCOME = Symbol.for('exact.lastDropOutcome');
+  const RELEASE = Symbol.for('exact.dropReleaseId');
+  const listeners = {};
+  const before = {
+    document: globalThis.document, exact: globalThis.exact,
+    requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    [OUTCOME]: globalThis[OUTCOME], [RELEASE]: globalThis[RELEASE],
+  };
+  const zone = {
+    localName: 'div', isConnected: true, parentNode: null, closest: () => null,
+    getAttribute: (k) => (k === 'data-dropaccept' ? 'x-exact/landmark' : k === 'data-dropreject' ? 'held\n' : null),
+    hasAttribute: (k) => k === 'data-dropaccept' || k === 'data-dropreject',
+    contains: (el) => el === zone,
+    exactDrop: { allowed: () => true, capture: () => '1,1' },
+  };
+  globalThis.document = { addEventListener: (type, listener) => { listeners[type] = listener; }, elementFromPoint: () => zone };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.exact = {};
+  try {
+    await import(`./documents-glue.js?faulted=${Date.now()}${Math.random()}`);
+    globalThis.exact.documents.registerDrop(zone);
+    globalThis.exact.documents.hearDrags(zone, 'dragleave', () => true, () => false, () => '1,1');
+    const dt = { types: ['x-exact/landmark'], items: [{ kind: 'string', type: 'x-exact/landmark' }], effectAllowed: 'copy', dropEffect: 'copy', getData: () => 'held' };
+    globalThis[RELEASE] = 'tok-1';
+    listeners.dragenter({ isTrusted: true, target: zone, clientX: 1, clientY: 1, preventDefault() {}, dataTransfer: dt });
+    listeners.drop({ isTrusted: true, target: zone, clientX: 1, clientY: 1, preventDefault() {}, stopPropagation() {}, dataTransfer: dt });
+    expect(globalThis[OUTCOME].faulted).toBe(true);
+    expect(globalThis[OUTCOME].refused).toBeUndefined();
+  } finally {
+    Object.assign(globalThis, before);
+    if (before[OUTCOME] === undefined) delete globalThis[OUTCOME];
+    if (before[RELEASE] === undefined) delete globalThis[RELEASE];
+  }
+});

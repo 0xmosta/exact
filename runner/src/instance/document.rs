@@ -35,6 +35,8 @@ pub struct DocNode {
     pub props: PropList,
     /// Whether its plan site has host-known state looks (LLP 1121 D8).
     pub has_looks: bool,
+    /// Style rows whose current value read a theme token when parsed.
+    pub themed: exact_kernel::StyleMask,
     /// Whether it is a root.
     pub is_root: bool,
     /// The plan node it realizes; `None` for a virtualized list's spacer or
@@ -93,6 +95,11 @@ impl DocTree {
     /// The node `id`.
     pub fn node(&self, id: ViewId) -> Option<&DocNode> {
         self.index.get(&id).map(|i| &self.nodes[*i as usize])
+    }
+
+    /// Whether `id`'s `style` row read a theme token when folded.
+    pub fn row_themed(&self, id: ViewId, style: StyleId) -> bool {
+        self.node(id).is_some_and(|n| n.themed.has(style))
     }
 
     /// The facts a projection reads of node `id`.
@@ -297,7 +304,7 @@ struct Build<'p> {
     doc: DocTree,
     /// Each plan node's rows when every style binding it has reads nothing:
     /// one allocation for all its instances.
-    shared: Vec<Option<Rc<StyleProps>>>,
+    shared: Vec<Option<(Rc<StyleProps>, exact_kernel::StyleMask)>>,
 }
 
 impl Build<'_> {
@@ -357,7 +364,7 @@ impl Build<'_> {
                 exact_kernel::MAX_DEPTH
             )));
         }
-        let (style, props) = self.fold(n)?;
+        let (style, props, themed) = self.fold(n)?;
         let list = match n.list() {
             Some(list) => Some(
                 list.document_children(self.plan)
@@ -389,6 +396,7 @@ impl Build<'_> {
                 .looks
                 .binary_search_by_key(&n.node.0, |look| look.node.0)
                 .is_ok(),
+            themed,
             is_root: parent.is_none(),
             site: Some(n.node),
         });
@@ -466,6 +474,7 @@ impl Build<'_> {
                 style: Rc::new(style),
                 props,
                 has_looks: false,
+                themed: exact_kernel::StyleMask::EMPTY,
                 is_root: false,
                 site: None,
             });
@@ -490,7 +499,10 @@ impl Build<'_> {
 
     /// The node's rows and props, as the kernel holds them after the ops its
     /// bindings' values made (`NodeInst::emit_bindings`).
-    fn fold(&mut self, n: &NodeInst) -> Result<(Rc<StyleProps>, PropList), DocTreeError> {
+    fn fold(
+        &mut self,
+        n: &NodeInst,
+    ) -> Result<(Rc<StyleProps>, PropList, exact_kernel::StyleMask), DocTreeError> {
         let plan = self.plan;
         let row = plan.node(n.node);
         let deps = &self.sites.data.deps;
@@ -502,12 +514,15 @@ impl Build<'_> {
             .flatten();
         let mut props = PropList::new();
         let mut patch = StyleProps::default();
+        let mut themed = exact_kernel::StyleMask::EMPTY;
+        let themed_plan = !plan.theme.is_empty();
         for (i, b) in row.bindings.iter().enumerate() {
             let binding = plan.binding(b);
             let Some(value) = n.emitted(plan, self.sites, i) else {
                 if n.is_trapped(b) && binding.kind == BindingKind::Style && shared.is_none() {
                     if let Some(style) = StyleId::from_bit(binding.id as u32) {
                         patch.clear(exact_kernel::StyleMask::of(style));
+                        themed.clear(style);
                         if binding.written {
                             patch.written.set(style);
                         } else {
@@ -558,6 +573,7 @@ impl Build<'_> {
                 BindingKind::Style if bridge::unsets(binding.id, value) => {
                     if let Some(style) = StyleId::from_bit(binding.id as u32) {
                         patch.clear(exact_kernel::StyleMask::of(style));
+                        themed.clear(style);
                         if binding.written {
                             patch.written.set(style);
                         } else {
@@ -569,6 +585,9 @@ impl Build<'_> {
                     let (family_value, family_id) =
                         bridge::family_binding(plan, Some(&*self.fonts), &binding, value);
                     let styled = if let Some(id) = family_id {
+                        if let Some(style) = StyleId::from_bit(binding.id as u32) {
+                            themed.clear(style);
+                        }
                         bridge::set_runtime_font_style(
                             &mut patch,
                             &binding,
@@ -576,7 +595,22 @@ impl Build<'_> {
                             plan.stacks.len() + self.fonts.borrow().names().len(),
                         )
                     } else {
-                        bridge::set_binding_style(&mut patch, &binding, family_value, plan)
+                        if themed_plan {
+                            exact_kernel::style::theme::take_named();
+                        }
+                        let styled =
+                            bridge::set_binding_style(&mut patch, &binding, family_value, plan);
+                        if themed_plan {
+                            let tokens = exact_kernel::style::theme::take_named();
+                            if let Some(style) = StyleId::from_bit(binding.id as u32) {
+                                if styled.is_ok() && tokens != 0 {
+                                    themed.set(style);
+                                } else {
+                                    themed.clear(style);
+                                }
+                            }
+                        }
+                        styled
                     };
                     if let Ok(style) = styled {
                         if !binding.written {
@@ -620,8 +654,8 @@ impl Build<'_> {
                 }
             }
         }
-        if let Some(style) = shared {
-            return Ok((style, props));
+        if let Some((style, themed)) = shared {
+            return Ok((style, props, themed));
         }
         if !self.defer_media {
             super::media::fold_into_doc(
@@ -631,6 +665,7 @@ impl Build<'_> {
                 self.sites,
                 &self.fonts,
                 &mut patch,
+                &mut themed,
             );
         }
         if !patch.relative.is_empty() {
@@ -651,9 +686,9 @@ impl Build<'_> {
             .map_err(|e| DocTreeError::Refused(format!("view {}: {e:?}", n.view)))?;
         let style = Rc::new(patch);
         if constant {
-            self.shared[n.node.0 as usize] = Some(Rc::clone(&style));
+            self.shared[n.node.0 as usize] = Some((Rc::clone(&style), themed));
         }
-        Ok((style, props))
+        Ok((style, props, themed))
     }
 }
 

@@ -909,18 +909,20 @@ export function boundSettings(executable, sha = null, ordinary = null) {
   return null;
 }
 
-/** A web build's settings and module/checker inputs: from the JS capture, or the paired native build. */
+/** A web build's settings, module/checker inputs, and resolved backend origin: from the JS capture, or the paired native build. */
 export function builtSettings(out) {
-  let record = {}, sourceInputs;
+  let record = {}, sourceInputs, backendOrigin = null;
   try { sourceInputs = JSON.parse(readFileSync(resolve(out,'.gen/typescript/__exact_inputs.json'),'utf8')); } catch { /* native receipt below */ }
+  try { backendOrigin = JSON.parse(readFileSync(resolve(out,'.gen/typescript/__exact_backend.json'),'utf8')).origin ?? null; } catch { /* native receipt below */ }
   try { record = JSON.parse(readFileSync(resolve(out, '.gen/typescript/__exact_env.json'), 'utf8')); } catch {
     try {
       const receipt = JSON.parse(readFileSync(resolve(out, 'app.module.json'), 'utf8'));
       record = receipt.env ?? {};
+      backendOrigin ??= receipt.backendOrigin ?? null;
       sourceInputs = JSON.parse(readFileSync(resolve(out,'app.sources.json'),'utf8'));
     } catch { /* no data module */ }
   }
-  return { ...(Object.keys(record).length ? { env: redactSettings(record) } : {}), ...(sourceInputs ? {sourceInputs} : {}) };
+  return { ...(Object.keys(record).length ? { env: redactSettings(record) } : {}), ...(sourceInputs ? {sourceInputs} : {}), backendOrigin };
 }
 
 /** What the agent's `logs` and the build say of each setting a build inlined: `import.meta.env.NAME (source)`,

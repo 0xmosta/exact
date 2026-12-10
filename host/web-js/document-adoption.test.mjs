@@ -359,6 +359,8 @@ theme
   brand = "#c8102e"
   mix = "color-mix(in srgb, red, blue)"
   same = "#0000ff"
+  Same = "#ff0000"
+  plat = "-exact-platform-color(ios systemBlueColor, #0000ff)"
 
 component App
   state hot = false
@@ -382,6 +384,13 @@ component App
       text "x" color=(on ? tint : "blue") font-style=(on ? blank : "inherit") testId="mixed"
       text "x" color=(match choice { case some(n) => "blue", case none => "red" }) testId="matched"
       text "x" color=(on ? "same" : "blue") testId="themed"
+      text "x" color=(hot ? "same" : "blue") testId="same-off"
+      text "x" color=(hot ? "Same" : "blue") testId="case-token"
+      text "x" color=(on ? "plat" : "blue") testId="plat-on"
+      text "x" color=(hot ? "plat" : "blue") testId="plat-off"
+      text "x" fill=(on ? "plat" : "blue") testId="plat-fill-on"
+      text "x" fill=(hot ? "plat" : "blue") testId="plat-fill-off"
+      text "x" fill=(on ? "-exact-platform-color(ios systemBlueColor, #0000ff)" : "blue") testId="plat-direct"
       select appearance="none" height=tall value="a" aria-label="Pick" testId="pick"
         option "A" value="a"
 ${KEPT_ROWS.map(([row, other, text], at) => `      text "x" ${row}=(hot ? ${other} : "${text}") testId="r${at}"`).join('\n')}

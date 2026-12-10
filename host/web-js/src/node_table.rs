@@ -61,40 +61,50 @@ impl Table {
     /// the row only where the code gives no other clear, which the kernel holds the same way and the runtime
     /// writes as `unset`.
     pub(crate) fn texts(&mut self, plan: &Plan, node: u32, row: u16, code: &[u8]) {
-        use exact_kernel::{StyleId, StyleValue};
+        use exact_kernel::{
+            style::{roles, theme},
+            StyleId, StyleValue,
+        };
         let Some(id) = StyleId::from_bit(u32::from(row)) else {
             return;
         };
         let Some(mut given) = given(plan, code) else {
             return;
         };
-        // A theme's name, or a role it overrides, is its entry, which the runtime's colour map writes and the
-        // kernel holds as it holds the entry's text, in each tuple of the app's axes.
-        let entries = |text: &str| -> Vec<&str> {
-            let is = |name| !text.is_empty() && plan.str(name).eq_ignore_ascii_case(text);
-            let mut texts = Vec::new();
-            for row in plan.theme.iter().filter(|row| is(row.name) || is(row.role)) {
-                let (start, len) = (row.slices.start as usize, row.slices.len as usize);
-                let slices = plan.theme_slices[start..start + len].iter();
-                texts.extend(std::iter::once(row.value).chain(slices.map(|slice| slice.value)));
-            }
-            texts
-                .into_iter()
-                .map(|text| plan.str(text).trim())
-                .collect()
+        // A theme's name (case-sensitive) or a colour role it overrides (case-insensitive, excluding
+        // tint roles) is written by the runtime's colour map, not as its literal text. At render
+        // time `NodeTables::write` skips rows that read a theme token, so non-themed literals beside
+        // a theme name keep their written form without colliding when the non-themed arm runs.
+        let is_theme = |text: &str| {
+            !text.is_empty()
+                && plan.theme.iter().any(|row| {
+                    let role = plan.str(row.role);
+                    let tint = !role.is_empty() && roles::role(role).is_some_and(roles::tint);
+                    !tint
+                        && (plan.str(row.name) == text
+                            || (!role.is_empty()
+                                && theme::Kind::of(row.kind) == Some(theme::Kind::Color)
+                                && role.eq_ignore_ascii_case(text)))
+                })
         };
+        given.retain(|text| !is_theme(text));
         let held = |text: &str| exact_web::document::kept_as(id, text);
-        let themed: BTreeSet<String> = (given.iter())
-            .flat_map(|text| entries(text))
-            .map(|entry| held(entry).unwrap_or_else(|| entry.into()))
+        // Any non-themed literal that the runtime rewrites or keeps in another form (such as a raw
+        // `rgba(...)` or `-exact-platform-color(…, #0000ff)`): do not substitute a colliding colour
+        // keyword onto it.
+        let direct_held: BTreeSet<String> = given
+            .iter()
+            .filter(|text| held(text).is_none())
+            .filter_map(|text| exact_web::document::held_as(id, text))
             .collect();
-        given.retain(|text| entries(text).is_empty());
         let clears = (given.iter())
             .filter(|text| StyleValue::text_unsets(text, id))
             .count();
         for text in &given {
             let told = |held: &str| {
-                (held != "unset" || clears == 1) && !given.contains(held) && !themed.contains(held)
+                (held != "unset" || clears == 1)
+                    && !given.contains(held)
+                    && !direct_held.contains(held)
             };
             if held(text).is_some_and(|held| told(&held)) {
                 let texts = self.3.entry(node).or_default();
@@ -490,11 +500,50 @@ mod tests {
                 "color",
                 "Red",
             ),
-            // A theme's name the binding can give is held as its entry, which a text beside it can be held as too.
+            // A theme's name is held as its entry when that arm ran, and a colliding literal beside it stays as written when the literal arm ran.
             (
                 "color=(on ? \"same\" : \"blue\")".to_string(),
                 "color",
                 "rgba(0,0,255,1)",
+            ),
+            (
+                "color=(hot ? \"same\" : \"blue\")".to_string(),
+                "color",
+                "blue",
+            ),
+            // Theme token lookup is case-sensitive, so `Same` (`#ff0000`) never folds onto `same` (`#0000ff`).
+            (
+                "color=(hot ? \"Same\" : \"blue\")".to_string(),
+                "color",
+                "blue",
+            ),
+            // A `-exact-platform-color()` theme entry keeps its serialized paint when that arm ran and leaves `"blue"` untouched when the literal arm ran (on both `color` and SVG `fill`).
+            (
+                "color=(on ? \"plat\" : \"blue\")".to_string(),
+                "color",
+                "#0000ffff",
+            ),
+            (
+                "color=(hot ? \"plat\" : \"blue\")".to_string(),
+                "color",
+                "blue",
+            ),
+            (
+                "fill=(on ? \"plat\" : \"blue\")".to_string(),
+                "fill",
+                "#0000ffff",
+            ),
+            (
+                "fill=(hot ? \"plat\" : \"blue\")".to_string(),
+                "fill",
+                "blue",
+            ),
+            // A direct `-exact-platform-color()` literal whose serialized paint collides with `"blue"` is held as serialized paint rather than rewritten to `"blue"`.
+            (
+                "fill=(on ? \"-exact-platform-color(ios systemBlueColor, #0000ff)\" : \"blue\")"
+                    .to_string(),
+                "fill",
+                "#0000ffff",
             ),
             // Each arm of a match on an option gives a literal.
             (
@@ -510,7 +559,7 @@ mod tests {
                 "blue",
             ),
         ]);
-        let mut source = "theme\n  brand = \"#c8102e\"\n  same = \"#0000ff\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state choice = some(1)\n  state tone = \"blue\"\n  state blank = \"\"\n  state on = true\n  view\n    column\n".to_string();
+        let mut source = "theme\n  brand = \"#c8102e\"\n  same = \"#0000ff\"\n  Same = \"#ff0000\"\n  plat = \"-exact-platform-color(ios systemBlueColor, #0000ff)\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state choice = some(1)\n  state tone = \"blue\"\n  state blank = \"\"\n  state on = true\n  view\n    column\n".to_string();
         for (at, (bound, _, _)) in rows.iter().enumerate() {
             source.push_str(&format!("      text \"x\" {bound} testId=\"r{at}\"\n"));
         }
