@@ -158,6 +158,8 @@ internal class Access(private val host: View) {
     var others: () -> List<View> = { emptyList() }
     /** A media node's controller, by the node's view id, where the reader hosts one ([Natives.controller]). */
     var controller: (Int) -> View? = { null }
+    /** A hosted `iframe`'s `WebView`, by the node's view id ([Natives.webView]), so its `testId` is reported once. */
+    var webView: (Int) -> View? = { null }
     private var placed = ArrayList<FieldText>()
     /** Controllers told where they stand, and what each was told. */
     private val standing = HashMap<View, Stand>()
@@ -368,7 +370,7 @@ internal class Access(private val host: View) {
         val info = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo(host, n.id) else Legacy.node(host, n.id)
         info.packageName = host.context.packageName
         info.className = kind(n)
-        applyId(info, host, n.testId)
+        if (n.view == 0 || webView(n.view)?.let(::webViewTestId) != n.testId) applyId(info, host, n.testId)
         if (n.parent == 0 || n.parent !in nodes) info.setParent(host) else info.setParent(host, n.parent)
         host.getLocationOnScreen(at)
         box.set(at[0] + n.x, at[1] + n.y, at[0] + n.x + n.w, at[1] + n.y + n.h)
@@ -844,7 +846,7 @@ internal class Access(private val host: View) {
         private val probe = View.AccessibilityDelegate()
 
         // Native View emits package:id/name (AccessibilityNodeInfo.setViewIdResourceName), matched by UI Automator By.res(pkg, id) and Maestro id:; probe FLAG_REPORT_VIEW_IDS via Delegate.
-        private fun applyId(info: AccessibilityNodeInfo, host: View, testId: String) {
+        internal fun applyId(info: AccessibilityNodeInfo, host: View, testId: String) {
             if (testId.isEmpty() || !host.isAttachedToWindow) return
             val content = host.rootView.findViewById<View>(android.R.id.content)
             val view = content ?: host
@@ -861,6 +863,23 @@ internal class Access(private val host: View) {
             } finally {
                 if (content == null) view.id = saved
                 if (Build.VERSION.SDK_INT < 34) @Suppress("DEPRECATION") probed.recycle()
+            }
+        }
+
+        internal fun webViewTestId(view: View): String = (view as? FrameWebView)?.testId ?: ""
+
+        internal fun setWebViewTestId(view: View, testId: String) {
+            val web = view as? FrameWebView ?: return
+            if (web.testId == testId) return
+            web.testId = testId
+            val manager = view.context.getSystemService(AccessibilityManager::class.java)
+            val parent = view.parent
+            if (manager != null && manager.isEnabled && parent != null) {
+                val e = if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                else Legacy.event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                view.onInitializeAccessibilityEvent(e)
+                e.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+                parent.requestSendAccessibilityEvent(view, e)
             }
         }
 
@@ -1114,4 +1133,53 @@ internal fun axReply(
         ax.put("truncated", org.json.JSONObject().put("elements", more).put("fields", fields))
     }
     return ax
+}
+
+/**
+ * Hosted `WebView` that applies an `iframe`'s `testId` once to its root accessibility node while keeping Chromium's
+ * own DOM `AccessibilityNodeProvider` and child nodes intact. (`WebView.getAccessibilityNodeProvider` returns its
+ * provider before consulting `View.AccessibilityDelegate`, so wrapping must live on the `WebView` subclass.)
+ */
+internal open class FrameWebView(context: Context) : android.webkit.WebView(context) {
+    internal var testId: String = ""
+    private var inProvider = false
+    private var cachedInner: AccessibilityNodeProvider? = null
+    private var cachedWrapper: AccessibilityNodeProvider? = null
+
+    protected open fun innerAccessibilityNodeProvider(): AccessibilityNodeProvider? = super.getAccessibilityNodeProvider()
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (!inProvider) Access.applyId(info, this, testId)
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+        val inner = innerAccessibilityNodeProvider() ?: return null
+        if (inner === cachedInner) return cachedWrapper
+        val wrapper = object : AccessibilityNodeProvider() {
+            override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                val was = inProvider
+                inProvider = true
+                val info = try { inner.createAccessibilityNodeInfo(virtualViewId) } finally { inProvider = was }
+                    ?: return null
+                if (virtualViewId == Access.HOST) Access.applyId(info, this@FrameWebView, testId)
+                return info
+            }
+
+            override fun addExtraDataToAccessibilityNodeInfo(
+                virtualViewId: Int, info: AccessibilityNodeInfo, extraDataKey: String, arguments: Bundle?,
+            ) = inner.addExtraDataToAccessibilityNodeInfo(virtualViewId, info, extraDataKey, arguments)
+
+            override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean =
+                inner.performAction(virtualViewId, action, arguments)
+
+            override fun findAccessibilityNodeInfosByText(text: String, virtualViewId: Int): MutableList<AccessibilityNodeInfo>? =
+                inner.findAccessibilityNodeInfosByText(text, virtualViewId)
+
+            override fun findFocus(focus: Int): AccessibilityNodeInfo? = inner.findFocus(focus)
+        }
+        cachedInner = inner
+        cachedWrapper = wrapper
+        return wrapper
+    }
 }

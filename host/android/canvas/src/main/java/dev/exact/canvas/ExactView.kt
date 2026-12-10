@@ -394,7 +394,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             return 0
         }
         val s = ++mainSeq
-        pendingScrolls.finger(s, o.scrolled(id, dx, dy, rev, s), id, dx, dy, deviceScale)
+        pendingScrolls.finger(s, o.scrolled(id, dx, dy, rev, s), id, dx, dy, deviceScale, rev)
         return s
     }
 

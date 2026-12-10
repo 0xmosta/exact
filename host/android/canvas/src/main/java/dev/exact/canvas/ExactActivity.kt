@@ -629,6 +629,7 @@ open class ExactActivity : Activity() {
         root.access.fields = hosted
         root.access.others = { listOfNotNull(elements.takeIf { it.childCount > 0 }, loopNotice?.label?.takeIf { it.isShown }) }
         root.access.controller = { elements.controller(it) }
+        root.access.webView = { elements.webView(it) }
         root.addView(hosted, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.drags.page = view

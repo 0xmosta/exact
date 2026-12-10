@@ -266,7 +266,7 @@ class ExtensionContext internal constructor(
      * Under the agent, unless the drive bound this extension as in production (`--bind`): an implementation that is its
      * own substitute then opens no device and asks the OS for nothing (LLP 1133.006 D8).
      */
-    val agent: Boolean = try { Native.underAgent(name) } catch (e: UnsatisfiedLinkError) { false }
+    val agent: Boolean = try { Native.underAgent(name) } catch (_: LinkageError) { false }
 
     /**
      * The package's configuration (LLP 1133.021 §9 item 7): each key its interface's `exact.json` declares under
@@ -295,7 +295,7 @@ class ExtensionContext internal constructor(
      */
     val scratch: Boolean get() = Native.scratchStorage()
     private fun root(index: Int): java.io.File =
-        java.io.File(try { Native.appRoot(index) } catch (e: UnsatisfiedLinkError) { null } ?: application.cacheDir.path)
+        java.io.File(try { Native.appRoot(index) } catch (_: LinkageError) { null } ?: application.cacheDir.path)
 
     /** The session's track table, which its implementations share (LLP 1133.009 D10 item 6). */
     val tracks: Tracks get() = Extensions.tracks
@@ -312,7 +312,7 @@ class ExtensionContext internal constructor(
      * the path is a symbolic link. Writers and directory removals must use the descriptor-relative helpers
      * ([openWriteDescriptor], [openWrite], [write], [openParent], [replaceDirectory], [removeTree]) rather than opening
      * the returned path. */
-    private fun place(path: String): java.io.File? = try { Native.appFile(path)?.let { java.io.File(it) } } catch (e: UnsatisfiedLinkError) { null }
+    private fun place(path: String): java.io.File? = try { Native.appFile(path)?.let { java.io.File(it) } } catch (_: LinkageError) { null }
 
     /** A file for the module to write ([place]): a regular file, or nothing there yet; null for a directory. */
     fun file(path: String): java.io.File? = place(path)?.takeUnless { it.isDirectory }
@@ -328,7 +328,7 @@ class ExtensionContext internal constructor(
 
     /** Open an admitted `app:/` regular file for reading relative to its app root, through no symbolic link. */
     fun openRead(path: String): android.os.ParcelFileDescriptor? =
-        try { Native.openApp(path) } catch (_: UnsatisfiedLinkError) { null }
+        try { Native.openApp(path) } catch (_: LinkageError) { null }
 
     /** Open an admitted `app:/` regular file for writing (creating missing directories via `mkdirat` + `openat`),
      * refusing symbolic links at any component. */
@@ -338,7 +338,7 @@ class ExtensionContext internal constructor(
             append -> AppFiles.WRITE_APPEND
             else -> AppFiles.WRITE_TRUNCATE
         }
-        return try { Native.openAppWrite(path, mode) } catch (_: UnsatisfiedLinkError) { null }
+        return try { Native.openAppWrite(path, mode) } catch (_: LinkageError) { null }
     }
 
     /** Open an admitted `app:/` regular file as an [java.io.OutputStream], refusing symbolic links at any component. */
@@ -353,7 +353,7 @@ class ExtensionContext internal constructor(
     /** Open an admitted `app:/` directory descriptor (creating missing directories when [create] is true), refusing
      * symbolic links at the root or any descendant. */
     fun openDirectory(path: String, create: Boolean = true): AppDirectory? =
-        try { Native.openAppDir(path, create = create, replace = false) } catch (_: UnsatisfiedLinkError) { null }
+        try { Native.openAppDir(path, create = create, replace = false) } catch (_: LinkageError) { null }
 
     /** Open the parent [AppDirectory] and leaf name of an admitted `app:/` file path. */
     fun openParent(path: String, create: Boolean = true): Pair<AppDirectory, String>? =
@@ -362,11 +362,11 @@ class ExtensionContext internal constructor(
     /** Empty and recreate an admitted `app:/` directory (never a root itself) without following symbolic links, and
      * return its held descriptor for subsequent relative opens. */
     fun replaceDirectory(path: String): AppDirectory? =
-        try { Native.openAppDir(path, create = true, replace = true) } catch (_: UnsatisfiedLinkError) { null }
+        try { Native.openAppDir(path, create = true, replace = true) } catch (_: LinkageError) { null }
 
     /** Remove a file, symlink, or directory tree beneath an `app:/` root without following links. */
     fun removeTree(path: String): Boolean =
-        try { Native.removeAppTree(path) } catch (_: UnsatisfiedLinkError) { false }
+        try { Native.removeAppTree(path) } catch (_: LinkageError) { false }
 
     /** A content URI for the file an admitted `app:/` path names, which an intent may carry with a read grant
      * (`FLAG_GRANT_READ_URI_PERMISSION`), or null when it names none ([Files], LLP 1133.024 D22 item 2). */
@@ -426,7 +426,7 @@ class ExtensionContext internal constructor(
 
     /** Hold or release warm over-the-air replacements while this package owns a live session (LLP 1030.003 D5). */
     fun holdReplacement(held: Boolean, key: String) {
-        try { Native.holdReplacement("$name:$key", held) } catch (_: UnsatisfiedLinkError) {}
+        try { Native.holdReplacement("$name:$key", held) } catch (_: LinkageError) {}
     }
 
     /**
@@ -548,13 +548,13 @@ class ExtensionContext internal constructor(
      */
     fun invoke(handle: String, handler: String, args: JSONObject, reply: (JSONObject) -> Unit) {
         val body = JSONObject().put("extension", name).put("handle", handle).put("handler", handler).put("args", args)
-        val id = try { Exact.invoke(body.toString()) } catch (e: UnsatisfiedLinkError) { -1 }
+        val id = try { Exact.invoke(body.toString()) } catch (_: LinkageError) { -1 }
         if (id < 0) return reply(JSONObject().put("error", "InvalidStateError").put("message", "no session runs"))
         // The answer lands on the host's turn; the main thread reads it a frame at a time.
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         lateinit var poll: Runnable
         poll = Runnable {
-            val answer = try { Native.invoked(id) } catch (e: UnsatisfiedLinkError) { "{\"error\":\"InvalidStateError\"}" }
+            val answer = try { Native.invoked(id) } catch (_: LinkageError) { "{\"error\":\"InvalidStateError\"}" }
             if (answer != null) reply(JSONObject(answer)) else main.postDelayed(poll, 16)
         }
         main.post(poll)
@@ -641,7 +641,7 @@ class ExtensionSurfaces internal constructor() {
      */
     fun input(surface: String): SurfaceInput? = try {
         if (Native.surfaceHas(surface)) SurfaceInput(surface) else null
-    } catch (e: UnsatisfiedLinkError) { null }
+    } catch (_: LinkageError) { null }
 }
 
 /**

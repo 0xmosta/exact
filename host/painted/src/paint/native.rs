@@ -609,6 +609,7 @@ impl Painter {
                     "src": p.str(PropId::Src),
                     // What `@exact/browser-automation` finds the frame by (LLP 1020.002 D9).
                     "id": p.str(PropId::Id),
+                    "testId": p.str(PropId::TestId).filter(|s| !s.is_empty()),
                     "sandbox": p.str(PropId::Sandbox),
                     "partition": p.str(PropId::Partition),
                     "generation": node.key.generation,

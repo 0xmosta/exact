@@ -436,6 +436,7 @@ class Natives internal constructor(
     /** The controller media node [id]'s player hosts, which stands at the node in the accessibility tree (LLP
      * 1042.001 D11). */
     fun controller(id: Int): View? = elements[id]?.takeIf { it.kind == 0 && !it.parked }?.let { players[it.view]?.controller }
+    fun webView(id: Int): View? = elements[id]?.takeIf { it.kind == 1 && !it.parked }?.view
 
     var reader: View? = null // Takes the window focus back from a media controller (LLP 1042.001 D4).
     /** Edge arrows forwarded to a non-[ExactView] [reader] off a TV, keyed by [Keys.pressKey]. */
@@ -999,7 +1000,7 @@ class Natives internal constructor(
     }
 
     /** A frame's view; a [partitioned] one, kept or refused, never has a page-world object ([FrameClient]). */
-    private fun webView(profile: String? = null, partitioned: Boolean = profile != null): WebView = WebView(context).apply {
+    private fun webView(profile: String? = null, partitioned: Boolean = profile != null): WebView = FrameWebView(context).apply {
         Partitions.made = true
         profile?.let { Partitions.enter(this, it) }
         settings.javaScriptEnabled = true
@@ -1046,7 +1047,7 @@ class Natives internal constructor(
         client.recoveryPending = e.browser == null
         addView(fresh, LayoutParams(1, 1))
         e.view = fresh
-        byView[fresh] = e
+        byView[fresh] = e; Access.setWebViewTestId(fresh, Access.webViewTestId(web))
         if (e.paused) fresh.onPause()
         if (e.w > 0 && e.h > 0) place(e)
         if (refresh()) frame()
@@ -1296,6 +1297,7 @@ class Natives internal constructor(
                 if (shown != e.playing) { e.playing = shown; p.shown(shown) }
             }
             1 -> {
+                Access.setWebViewTestId(e.view, json.text("testId"))
                 if (old?.text("src") != json.text("src")) { e.browser?.cancelRecovery(); showFrame(e, json) }
                 for (op in FrameBrowser.unrun("${e.session}:${e.slot}:${e.generation}", json)) {
                     if (op.optString(1) == "postMessage") {
@@ -1424,7 +1426,7 @@ class Natives internal constructor(
         } else if (e.kind == 1 && e.partition == null && reuse && webPool.size < WEB_POOL && webs) {
             val web = e.view as WebView
             webPool.add(web)
-            web.visibility = View.INVISIBLE
+            web.visibility = View.INVISIBLE; Access.setWebViewTestId(web, "")
             web.apply {
                 // onPause alone keeps JavaScript running; a lent view must hold no active guest.
                 val cleanup = (webViewClient as FrameClient).beginCleanup()

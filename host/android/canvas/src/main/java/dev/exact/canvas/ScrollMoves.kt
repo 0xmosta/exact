@@ -26,4 +26,4 @@ internal fun mergedMoves(moves: List<Moved>): List<Moved> {
     return out
 }
 
-private fun turns(from: Float, to: Float) = (from < 0f && to > 0f) || (from > 0f && to < 0f)
+internal fun turns(from: Float, to: Float) = (from < 0f && to > 0f) || (from > 0f && to < 0f)
