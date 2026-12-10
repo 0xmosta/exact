@@ -548,12 +548,24 @@ public final class ExactView: NSView {
         if window != nil {
             // Text editors can consume control chords before the responder chain.
             // Route declared commands first, scoped to this session's focused view.
-            shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseUp, .otherMouseDragged]) { [weak self] event in
+            shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved, .scrollWheel, .magnify]) { [weak self] event in
                 guard let self else { return event }
                 #if EXACT_INSPECT
                 // Inspect mode's monitor has every event (InspectMac.swift): none is the app's.
                 if Inspect.on || InspectHost.draining { return event }
                 #endif
+                // A `focusout` a blur still owes, in any session (another's monitor may take the event
+                // first), goes before anything hears this event (`FocusEvents.deliverOwed`), and so does
+                // one a `focusout` handler's own blur owes; a few rounds, should a handler always blur.
+                var rounds = 0
+                while FocusEvents.owing > 0, rounds < 3 {
+                    rounds += 1
+                    for session in ExactApp.shared.sessions { session.presenter.focusEvents.deliverOwed() }
+                }
+                switch event.type {
+                case .otherMouseDown, .mouseMoved, .scrollWheel, .magnify: return event
+                default: break
+                }
                 // An early press in an editor no tracking took is released at its up, wherever it goes;
                 // its up while its down still bubbles waits for the down (LLP 1005).
                 if event.type == .leftMouseUp, self.session.presenter.releaseEarlyPress(event) { return nil }
