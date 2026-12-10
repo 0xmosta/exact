@@ -825,11 +825,13 @@ impl<D: DataSource> Presenter<D> {
             (self.host.runner().handlers_of(r)).contains(&exact_plan::EventKind::Navigate)
         });
         let beneath = visit.and_then(|v| self.host.runner().location_beneath(v));
-        if let (true, Some(root), Some(location)) = (routes > 1 && hears, root, beneath) {
+        if let (true, Some(root), Some(visit), Some(_)) =
+            (routes > 1 && hears, root, visit, beneath)
+        {
             // A Back by the root's `navigate` starts no work of the person's (LLP 1123 D6)
             let error = self.not_the_persons(|p| {
                 (p.host)
-                    .dispatch_at(root, Event::Navigate(location), now)
+                    .host_back_navigate(root, visit, now)
                     .or(p.after_commit())
             });
             if let Some(error) = error {

@@ -277,6 +277,12 @@ impl<D: DataSource> Runner<D> {
                     Ok(None)
                 }
                 Input::Navigation(NativeNavigation::Forward(root)) => self.host_forward(root),
+                Input::Navigation(NativeNavigation::Back {
+                    root,
+                    from,
+                    to,
+                    acted,
+                }) => self.host_back_navigate(root, from, to, acted),
                 Input::Navigation(NativeNavigation::BackToFirstTab { root, from }) => {
                     self.host_tab_back(root, from)
                 }

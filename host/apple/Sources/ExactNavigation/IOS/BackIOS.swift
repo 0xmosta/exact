@@ -124,7 +124,8 @@ extension NavigationHost {
         case .press(let id)?: presenter.press(id)
         case .navigate(let location)?:
             guard let root = container, let session = presenter.session else { return }
-            session.navigate(location, at: root)
+            let payload = selectedRoute?.props["navigationKey"].map { "\u{01}\($0)" } ?? location
+            session.navigate(payload, at: root)
         case .pop?:
             guard let key = selectedRoute?.props["navigationKey"], let session = presenter.session else { return }
             session.hostBack(key)
@@ -139,12 +140,12 @@ extension NavigationHost {
         if holdOnRefusal { projectionHeld = true }
         let restore = holdOnRefusal ? "; the declared stack is restored" : ""
         guard let session = presenter.session, let root = container,
-              let location = session.runtime.visitLocation(destination) else {
+              session.runtime.visitLocation(destination) != nil else {
             presenter.session?.log("Back history refused: the destination has no router visit\(restore)")
             return
         }
         if root.handlers.contains("navigate") {
-            session.navigate(location, at: root)
+            session.navigate("\u{01}\(source):\(destination)", at: root)
             if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit\(restore)") }
         } else {
             session.hostBack(from: source, to: destination)

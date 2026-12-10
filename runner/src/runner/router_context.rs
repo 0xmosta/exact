@@ -645,11 +645,12 @@ impl RouterContext {
                 self.navigations.borrow_mut().push(navigation);
             }
         }
-        // Record pure `go(r, location)` results during an Android tab-Back
-        // `navigate` action so commit selects the first tab when the handler
-        // assigns that result, while `go` keeps its LLP 1038 value in expressions.
+        // Record pure `go(r, location)` results during a native Back `navigate`
+        // action (stack Back or Android tab-Back) so commit applies the target
+        // Back state when the handler assigns that result, while `go` keeps its
+        // pure LLP 1038 value inside expressions.
         if f == Stdlib::Go {
-            if let Some(back) = self.tab_back.as_ref().filter(|back| {
+            if let Some(back) = self.back_override.as_ref().filter(|back| {
                 raw_arg == Some(back.location.as_str())
                     && self
                         .committed

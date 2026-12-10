@@ -1061,7 +1061,34 @@ impl Images {
         };
         let scale = view.scale;
         let device_scale = self.scale;
-        let (asked, let_go) = self.request_cached_before_parts(demand);
+        let (asked, let_go, demand, decode) = {
+            let (asked, let_go) = self.request_cached_before_parts(demand);
+            #[cfg(windows)]
+            let (asked, let_go, demand, decode) = if asked == Err(Refusal::Stale) {
+                if let Some(streamed) = decode.streamed() {
+                    let mut streamed_demand = demand;
+                    streamed_demand.key.variant = streamed.storage();
+                    streamed_demand.cost = streamed.cost;
+                    let (streamed_asked, let_go_streamed) =
+                        self.request_cached_before_parts(streamed_demand);
+                    if streamed_asked.is_ok() {
+                        (
+                            streamed_asked,
+                            let_go || let_go_streamed,
+                            streamed_demand,
+                            streamed,
+                        )
+                    } else {
+                        (asked, let_go || let_go_streamed, demand, decode)
+                    }
+                } else {
+                    (asked, let_go, demand, decode)
+                }
+            } else {
+                (asked, let_go, demand, decode)
+            };
+            (asked, let_go, demand, decode)
+        };
         *parts_released |= let_go;
         if let Ok(req) = asked {
             if let Some(v) = self.views.get_mut(&id) {
@@ -1143,21 +1170,15 @@ impl Images {
                 return;
             }
         };
-        let held = super::sizing::covering(
+        let (decode, covered) = super::sizing::share_covering(
             &self.backend.session,
             source_id,
             self.generation,
-            decode.storage(),
-            decode.pixels,
+            header,
+            decode,
+            budget,
         );
-        let decode = held
-            .filter(|p| *p != decode.pixels)
-            .and_then(|p| png_decode::DecodePlan::new(header, (p.width, p.height)).ok())
-            .map(|p| p.for_budget(budget))
-            .filter(|p| p.storage() == decode.storage())
-            .filter(|p| p.peak_bytes() <= budget)
-            .unwrap_or(decode);
-        let cut = (held.is_none() && !view.resized && *PARTS)
+        let cut = (!covered && !view.resized && *PARTS)
             .then_some(view.fit)
             .flatten()
             .and_then(|fit| crop::part(decode.natural(), decode.pixels, view.desired, fit))
@@ -1340,21 +1361,15 @@ impl Images {
                     super::sizing::plan(header, drawn, avail)
                 };
                 let decode = plan_for(budget)?;
-                let held = super::sizing::covering(
+                let (decode, covered) = super::sizing::share_covering(
                     &backend.session,
                     source_id,
                     generation,
-                    decode.storage(),
-                    decode.pixels,
+                    header,
+                    decode,
+                    budget,
                 );
-                let decode = held
-                    .filter(|p| *p != decode.pixels)
-                    .and_then(|p| png_decode::DecodePlan::new(header, (p.width, p.height)).ok())
-                    .map(|p| p.for_budget(budget))
-                    .filter(|p| p.storage() == decode.storage())
-                    .filter(|p| p.peak_bytes() <= budget)
-                    .unwrap_or(decode);
-                let cut = (held.is_none() && !resized && *PARTS)
+                let cut = (!covered && !resized && *PARTS)
                     .then_some(fit)
                     .flatten()
                     .and_then(|f| crop::part(decode.natural(), decode.pixels, tmp_desired, f))

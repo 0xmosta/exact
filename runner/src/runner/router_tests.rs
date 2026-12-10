@@ -505,3 +505,189 @@ fn path_parameter_trap_logs_path_refusal_while_dropping_speculative_push_refusal
         1
     );
 }
+
+#[test]
+fn system_back_pops_duplicate_url_on_one_stack_while_go_stays_pure() {
+    use exact_plan::{asm::Asm, Opcode, Stdlib, TypeKind};
+    let table = Table {
+        routes: vec![
+            exact_route::Route {
+                name: "home".into(),
+                pattern: "/".into(),
+                ..Default::default()
+            },
+            exact_route::Route {
+                name: "detail".into(),
+                pattern: "/detail".into(),
+                parent: Some(0),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let build = |mode: &str| {
+        let mut b = test_fixture::builder(&table);
+        let string = b.primitive(TypeKind::String);
+        let nav = exact_plan::SlotsId(1);
+        let handler_action = match mode {
+            "go" => Some(
+                b.plan()
+                    .actions
+                    .iter()
+                    .position(|a| b.plan().str(a.name) == "go")
+                    .map(|i| exact_plan::ActionsId(i as u32))
+                    .unwrap(),
+            ),
+            "decline" => {
+                let mut a = Asm::new();
+                // Evaluate go(nav, url) inside the action, then decline by writing nav = nav.
+                a.load_slot(nav)
+                    .load_param(0)
+                    .call(Stdlib::Go)
+                    .op(Opcode::Pop, &[])
+                    .load_slot(nav)
+                    .store_slot(nav)
+                    .op(Opcode::Unit, &[]);
+                let code = b.code(a);
+                Some(b.action("decline", &[("url", string)], &[nav], code))
+            }
+            "none" => None,
+            _ => unreachable!(),
+        };
+        let handlers = handler_action
+            .map(|act| vec![(EventKind::Navigate, act, &[][..])])
+            .unwrap_or_default();
+        b.node(
+            exact_kernel::NodeType::View as u8,
+            Some(exact_plan::NodesId(0)),
+            None,
+            0,
+            &[],
+            &handlers,
+            None,
+        );
+        b.finish().unwrap()
+    };
+
+    let boot_dup = |mode: &str| {
+        let mut runner = Runner::boot(
+            build(mode),
+            (),
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let root_view = runner.kernel().node(runner.roots()[0]).unwrap().children()[0];
+        let root_id = runner.carry_router().unwrap().1.tabs[0].stack[0].id;
+        runner.act("push", vec![Value::str("/detail")]).unwrap();
+        runner.act("replace", vec![Value::str("/")]).unwrap();
+        let stack = runner.carry_router().unwrap().1.tabs[0].stack.clone();
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0].id, root_id);
+        assert_eq!(stack[0].url, "/");
+        assert_eq!(stack[1].url, "/");
+        assert_ne!(stack[1].id, root_id);
+        (runner, root_view, root_id, stack[1].id)
+    };
+
+    // 1. Ordinary `go(nav, "/")` keeps LLP 1038's pure top-idempotence law (depth stays 2).
+    let (mut runner, root_view, root_id, dup_id) = boot_dup("go");
+    runner.act("go", vec![Value::str("/")]).unwrap();
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(2.0)));
+    assert_eq!(runner.location_beneath(dup_id).as_deref(), Some("/"));
+
+    // 2. System Back with `navigate=go` pops to the earlier "/" visit (depth 1, Back disabled).
+    let adv = runner.host_navigation_at(
+        crate::runner::NativeNavigation::Back {
+            root: root_view,
+            from: Some(dup_id),
+            to: None,
+            acted: false,
+        },
+        10.,
+    );
+    assert!(adv.error.is_none(), "{:?}", adv.error);
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(1.0)));
+    assert_eq!(
+        runner.carry_router().unwrap().1.tabs[0].stack[0].id,
+        root_id
+    );
+    assert_eq!(runner.location_beneath(root_id), None);
+
+    // 3. Routeless System Back (`from: None`) also pops the duplicate top "/".
+    let (mut runner, root_view, root_id, _) = boot_dup("go");
+    let adv = runner.host_navigation_at(
+        crate::runner::NativeNavigation::Back {
+            root: root_view,
+            from: None,
+            to: None,
+            acted: false,
+        },
+        10.,
+    );
+    assert!(adv.error.is_none(), "{:?}", adv.error);
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(1.0)));
+    assert_eq!(
+        runner.carry_router().unwrap().1.tabs[0].stack[0].id,
+        root_id
+    );
+
+    // 4. History jump across [/, /detail, /] from top "/" to root "/" pops to depth 1.
+    let (mut runner, root_view, root_id, _) = boot_dup("go");
+    runner.act("push", vec![Value::str("/detail")]).unwrap();
+    runner.act("replace", vec![Value::str("/")]).unwrap();
+    let top_id = runner.carry_router().unwrap().1.tabs[0]
+        .stack
+        .last()
+        .unwrap()
+        .id;
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(3.0)));
+    let adv = runner.host_navigation_at(
+        crate::runner::NativeNavigation::Back {
+            root: root_view,
+            from: Some(top_id),
+            to: Some(root_id),
+            acted: false,
+        },
+        10.,
+    );
+    assert!(adv.error.is_none(), "{:?}", adv.error);
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(1.0)));
+    assert_eq!(
+        runner.carry_router().unwrap().1.tabs[0].stack[0].id,
+        root_id
+    );
+
+    // 5. A declining `navigate` handler (`nav = nav`) keeps both "/" visits.
+    let (mut runner, root_view, _, dup_id) = boot_dup("decline");
+    let adv = runner.host_navigation_at(
+        crate::runner::NativeNavigation::Back {
+            root: root_view,
+            from: Some(dup_id),
+            to: None,
+            acted: false,
+        },
+        10.,
+    );
+    assert!(adv.error.is_none(), "{:?}", adv.error);
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(2.0)));
+
+    // 6. A root without `navigate` pops directly to depth 1.
+    let (mut runner, root_view, root_id, dup_id) = boot_dup("none");
+    let adv = runner.host_navigation_at(
+        crate::runner::NativeNavigation::Back {
+            root: root_view,
+            from: Some(dup_id),
+            to: None,
+            acted: false,
+        },
+        10.,
+    );
+    assert!(adv.error.is_none(), "{:?}", adv.error);
+    assert_eq!(runner.derive("depth"), Some(&Value::Number(1.0)));
+    assert_eq!(
+        runner.carry_router().unwrap().1.tabs[0].stack[0].id,
+        root_id
+    );
+}

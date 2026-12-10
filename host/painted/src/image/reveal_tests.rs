@@ -729,3 +729,264 @@ fn new_natural_size_view_of_already_read_source_keeps_walk_place_and_lands_pixel
         live.reveal.misses
     );
 }
+
+fn deliver_gate(g: &Gate) -> bool {
+    g.next_decode().is_some_and(|p| {
+        let (px, n, output) = (p.key().pixels, p.metadata().natural, p.cost().output_bytes);
+        let pix = tiny_skia::Pixmap::new(px.width, px.height).unwrap();
+        let bmp = Arc::new(Bitmap::new(pix, (n.width, n.height), p.allocation_charge()));
+        p.complete(bmp, exact_raster::ResidentBytes { output, copy: 0 })
+            .unwrap()
+    })
+}
+
+#[test]
+fn reveal_shares_covering_whole_decode_without_a_second_decode() {
+    let mut k = Kernel::with_monospace();
+    let box_style = |w: f32, h: f32| {
+        let mut s = StyleProps::default();
+        s.width = exact_kernel::Dimension::Points(w);
+        s.height = exact_kernel::Dimension::Points(h);
+        s.mask.set(StyleId::Width);
+        s.mask.set(StyleId::Height);
+        s
+    };
+    let mut ops = vec![Op::CreateView {
+        id: 1,
+        node_type: NodeType::View,
+    }];
+    for (id, w, h) in [(2u32, 320.0f32, 106.0f32), (3u32, 200.0f32, 66.0f32)] {
+        ops.push(Op::CreateView {
+            id,
+            node_type: NodeType::Image,
+        });
+        ops.push(Op::SetProp {
+            id,
+            prop: PropId::ImageSource,
+            value: "banner.png".into(),
+        });
+        ops.push(Op::SetProp {
+            id,
+            prop: PropId::Decoding,
+            value: "sync".into(),
+        });
+        ops.push(Op::SetStyle {
+            id,
+            patch: Box::new(box_style(w, h)),
+        });
+    }
+    ops.push(Op::SetChildren {
+        id: 1,
+        children: vec![2, 3],
+    });
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    k.compute_layout(1, exact_kernel::Offer::definite(400., 400.))
+        .unwrap();
+
+    let png = encoded_png(1536, 512);
+    let gate = Gate::new();
+    let workers = Workers::isolated(gate.clone());
+    let mut images = Images::make(
+        assets_from(move |_| png.clone()),
+        Backend::for_workers_local(&workers),
+    );
+    // Warm view 2 at 384x128 through ordinary admission.
+    images.sync_visible(&k, &[2], 1.0, |_| true);
+    while images.backend.prepare() || deliver_gate(&gate) {
+        images.poll();
+    }
+    assert_eq!(
+        (images.bitmaps[&2].width(), images.bitmaps[&2].height()),
+        (384, 128)
+    );
+    assert!(gate.next_decode().is_none());
+
+    // Reveal smaller view 3 (planned 256x86, covered by 384x128 within 2.5x area).
+    images.frame_submitted();
+    let walk = crate::paint::reveal_walk::RevealWalk {
+        pictures: vec![crate::paint::reveal_walk::VisiblePicture {
+            id: 3,
+            rect: (0., 0., 200., 66.),
+            clip: None,
+            on_screen: true,
+            rank: 3,
+            zoom: 1.0,
+            on_pixel_grid: true,
+            decoding_sync: true,
+            depends_on_natural_size: false,
+        }],
+        walk_us: 5.0,
+    };
+    images.begin_reveal(RevealCause::Key);
+    let _ = images.prepare_reveal_before_paint(&k, &walk, 1.0, false, false, false);
+    assert!(
+        gate.next_decode().is_none(),
+        "reveal must share the resident 384x128 picture instead of queueing a second decode"
+    );
+    assert_eq!(
+        (images.bitmaps[&3].width(), images.bitmaps[&3].height()),
+        (384, 128)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_reveal_shares_resident_streamed_baseline_jpeg() {
+    use exact_raster::variant;
+    use png_decode::DecodePlan;
+    use std::io::Cursor;
+
+    // 3-component 1536x512 baseline JPEG (786,432 px <= 1 MP, 64 KiB <= 512 KiB):
+    // reveal-eligible, with a WIC 2x DCT reduction at 384x128 (768x256 >= 2 * 384x128).
+    let mut j = b"\xff\xd8\xff\xc0\0\x11\x08\x02\x00\x06\x00\x03\x01\x22\0\x02\x11\x01\x03\x11\x01\xff\xda\0\x0c\x03\x01\0\x02\x11\x03\x11\0\x3f\0".to_vec();
+    j.resize(64 << 10, 0);
+    let jpeg: Arc<[u8]> = j.into();
+    let header = png_decode::inspect(&mut Cursor::new(&jpeg), jpeg.len() as u64).unwrap();
+    let preferred = DecodePlan::new(header, (384, 128)).unwrap();
+    let streamed = preferred.streamed().unwrap();
+    assert_eq!(preferred.storage(), variant::SRGB8);
+    assert_eq!(streamed.storage(), variant::WIC_STREAMED_SRGB8);
+    assert!(streamed.peak_bytes() < preferred.peak_bytes());
+
+    let mut k = Kernel::with_monospace();
+    let box_style = |w: f32, h: f32| {
+        let mut s = StyleProps::default();
+        s.width = exact_kernel::Dimension::Points(w);
+        s.height = exact_kernel::Dimension::Points(h);
+        s.mask.set(StyleId::Width);
+        s.mask.set(StyleId::Height);
+        s
+    };
+    let mut ops = vec![Op::CreateView {
+        id: 1,
+        node_type: NodeType::View,
+    }];
+    // View 2 warms 384x128 as WIC_STREAMED_SRGB8; view 3 reveals at exact 384x128;
+    // view 4 reveals smaller at 256x86 (covered by 384x128 within 2.5x area).
+    for (id, w, h) in [
+        (2u32, 320.0f32, 106.0f32),
+        (3u32, 320.0f32, 106.0f32),
+        (4u32, 200.0f32, 66.0f32),
+    ] {
+        ops.push(Op::CreateView {
+            id,
+            node_type: NodeType::Image,
+        });
+        ops.push(Op::SetProp {
+            id,
+            prop: PropId::ImageSource,
+            value: "photo.jpg".into(),
+        });
+        ops.push(Op::SetProp {
+            id,
+            prop: PropId::Decoding,
+            value: "sync".into(),
+        });
+        ops.push(Op::SetStyle {
+            id,
+            patch: Box::new(box_style(w, h)),
+        });
+    }
+    ops.push(Op::SetChildren {
+        id: 1,
+        children: vec![2, 3, 4],
+    });
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    k.compute_layout(1, exact_kernel::Offer::definite(400., 400.))
+        .unwrap();
+
+    let gate = Gate::new();
+    let workers = Workers::isolated(gate.clone());
+    let mut images = Images::make(
+        assets_from(move |_| jpeg.clone()),
+        Backend::for_workers_local(&workers),
+    );
+    // Hold enough budget so view 2 parks under DCT and falls back to WIC_STREAMED_SRGB8.
+    let pin_bytes = images.backend.session.budget() - streamed.peak_bytes();
+    let pin = images
+        .backend
+        .session
+        .reserve_allocation(pin_bytes)
+        .unwrap()
+        .commit(pin_bytes)
+        .unwrap();
+    images.sync_visible(&k, &[2], 1.0, |_| true);
+    while images.backend.prepare() {}
+    images.poll();
+    assert!(gate.next_decode().is_none());
+    images.poll();
+    assert!(deliver_gate(&gate));
+    images.poll();
+    assert_eq!(
+        (images.bitmaps[&2].width(), images.bitmaps[&2].height()),
+        (384, 128)
+    );
+    assert_eq!(
+        images.views[&2].requested_demand.unwrap().key.variant,
+        variant::WIC_STREAMED_SRGB8
+    );
+    // Release the pin so reveal plans under the full session budget (preferring SRGB8).
+    drop(pin);
+
+    let smaller = DecodePlan::new(header, (256, 86)).unwrap();
+    assert_eq!(smaller.storage(), variant::SRGB8);
+    let source_id = images.views[&2].source_id.as_ref().unwrap().id;
+    let (adopted, covered) = sizing::share_covering(
+        &images.backend.session,
+        source_id,
+        images.generation,
+        header,
+        smaller,
+        images.backend.session.budget(),
+    );
+    assert!(covered);
+    assert_eq!(adopted.storage(), variant::WIC_STREAMED_SRGB8);
+    assert_eq!((adopted.pixels.width, adopted.pixels.height), (384, 128));
+
+    images.frame_submitted();
+    let walk = crate::paint::reveal_walk::RevealWalk {
+        pictures: vec![
+            crate::paint::reveal_walk::VisiblePicture {
+                id: 3,
+                rect: (0., 0., 320., 106.),
+                clip: None,
+                on_screen: true,
+                rank: 3,
+                zoom: 1.0,
+                on_pixel_grid: true,
+                decoding_sync: true,
+                depends_on_natural_size: false,
+            },
+            crate::paint::reveal_walk::VisiblePicture {
+                id: 4,
+                rect: (0., 120., 200., 66.),
+                clip: None,
+                on_screen: true,
+                rank: 4,
+                zoom: 1.0,
+                on_pixel_grid: true,
+                decoding_sync: true,
+                depends_on_natural_size: false,
+            },
+        ],
+        walk_us: 5.0,
+    };
+    images.begin_reveal(RevealCause::Key);
+    let _ = images.prepare_reveal_before_paint(&k, &walk, 1.0, false, false, false);
+    assert!(
+        gate.next_decode().is_none(),
+        "reveal must share the resident WIC_STREAMED_SRGB8 picture without queueing a DCT decode"
+    );
+    for id in [3u32, 4u32] {
+        assert_eq!(
+            (images.bitmaps[&id].width(), images.bitmaps[&id].height()),
+            (384, 128)
+        );
+        assert_eq!(
+            images.views[&id].requested_demand.unwrap().key.variant,
+            variant::WIC_STREAMED_SRGB8
+        );
+    }
+}

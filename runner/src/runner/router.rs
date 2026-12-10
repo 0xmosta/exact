@@ -58,12 +58,12 @@ pub trait Routing {
     fn back_to(&self, value: &Value, source: u64, destination: u64) -> Option<Value>;
     /// Android's cached start-destination Back target for the committed router revision.
     fn tab_back_target(&self) -> Option<&TabBackTarget>;
-    /// Arm tab-Back commit resolution for one `navigate` action body.
-    fn begin_tab_back(&mut self, location: &str, selection: Value);
+    /// Arm native Back commit resolution for one `navigate` action body.
+    fn begin_back_override(&mut self, location: &str, selection: Value);
     /// Drop any recorded `go` results from before the action body starts.
-    fn clear_tab_back_returns(&self);
-    /// Resolve an accepted tab-Back router assignment and clear pending tab-Back state.
-    fn take_tab_back(&mut self, written: Option<&Value>) -> Option<Value>;
+    fn clear_back_override_returns(&self);
+    /// Resolve an accepted native Back router assignment and clear pending state.
+    fn take_back_override(&mut self, written: Option<&Value>) -> Option<Value>;
     /// `location`'s screen as the only visit ([`exact_route::root`]); `None`
     /// when no route matches it.
     fn root(&self, value: &Value, location: &str) -> Option<Value>;
@@ -205,7 +205,7 @@ pub struct RouterContext {
     /// native host's Forward goes (`history.rs`).
     ahead: Vec<String>,
     forward: bool,
-    tab_back: Option<back::TabBack>,
+    back_override: Option<back::BackOverride>,
     /// What each `open`, `push`, `replace` or `go` to a location with a
     /// fragment returned in the commit being made, with the visit and
     /// fragment it left on top: an explicit navigation, which scrolls even
@@ -308,7 +308,7 @@ impl RouterContext {
             activations: 0,
             ahead: Vec::new(),
             forward: false,
-            tab_back: None,
+            back_override: None,
             navigations: RefCell::new(Vec::new()),
             traversals: RefCell::new(Vec::new()),
             refusals: RefCell::new(Vec::new()),
@@ -700,23 +700,23 @@ impl Routing for RouterContext {
         self.tab_back_target.as_ref()
     }
 
-    fn begin_tab_back(&mut self, location: &str, selection: Value) {
-        debug_assert!(self.tab_back.is_none());
-        self.tab_back = Some(back::TabBack {
+    fn begin_back_override(&mut self, location: &str, selection: Value) {
+        debug_assert!(self.back_override.is_none());
+        self.back_override = Some(back::BackOverride {
             location: location.to_owned(),
             selection,
             returns: RefCell::new(Vec::new()),
         });
     }
 
-    fn clear_tab_back_returns(&self) {
-        if let Some(back) = &self.tab_back {
+    fn clear_back_override_returns(&self) {
+        if let Some(back) = &self.back_override {
             back.returns.borrow_mut().clear();
         }
     }
 
-    fn take_tab_back(&mut self, written: Option<&Value>) -> Option<Value> {
-        let back = self.tab_back.take()?;
+    fn take_back_override(&mut self, written: Option<&Value>) -> Option<Value> {
+        let back = self.back_override.take()?;
         let written = written?;
         let returns = back.returns.borrow();
         returns

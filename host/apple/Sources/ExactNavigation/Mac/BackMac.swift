@@ -187,13 +187,13 @@ extension NavigationHost {
     @discardableResult func goBack() -> Bool {
         guard canGoBack else { return false }
         if let jump = inspectorJump, let session = presenter.session {
-            if jump.root.handlers.contains("navigate") { session.navigate(jump.location, at: jump.root) }
+            if jump.root.handlers.contains("navigate") { session.navigate("\u{01}\(jump.from):\(jump.to)", at: jump.root) }
             else { session.hostBack(from: jump.from, to: jump.to) }
             return true
         }
         guard let how = back else { return false }
         if let (root, route) = pushedRoute { take(how, from: root, route) }
-        else if case .navigate(let location) = how, let root = routerRoot { presenter.session?.navigate(location, at: root) }
+        else if case .navigate = how, let root = routerRoot { presenter.session?.navigate("\u{01}", at: root) }
         return true
     }
 
@@ -201,7 +201,9 @@ extension NavigationHost {
         switch how {
         // A Back control its sheet's row stands for is pressed as that row presses it (RouteSheetMac.swift).
         case .press(let id): presenter.press(id, fromNativeMenu: presenter.views[id].flatMap(presenter.dialogs.rowShows) != nil)
-        case .navigate(let location): presenter.session?.navigate(location, at: root)
+        case .navigate(let location):
+            let payload = route.props["navigationKey"].map { "\u{01}\($0)" } ?? location
+            presenter.session?.navigate(payload, at: root)
         case .pop:
             if let key = route.props["navigationKey"] { presenter.session?.hostBack(key) }
         }

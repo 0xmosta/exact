@@ -54,6 +54,31 @@ impl<D: DataSource> Host<D> {
         self.own_navigation(now_ms, |runner| runner.host_go(location, None))
     }
 
+    /// System Back through the navigation root's `navigate` handler or direct pop.
+    pub fn host_back_navigate(
+        &mut self,
+        root: ViewId,
+        from: Option<u64>,
+        to: Option<u64>,
+        acted: bool,
+        now_ms: f64,
+    ) -> String {
+        let now = match self.advance_clock(now_ms) {
+            Ok(now) => now,
+            Err(batch) => return batch,
+        };
+        let a = self.runner.host_navigation_at(
+            exact_runner::runner::NativeNavigation::Back {
+                root,
+                from,
+                to,
+                acted,
+            },
+            now,
+        );
+        self.advanced(a)
+    }
+
     /// Native Forward through the root's handler or the runner's own `go`.
     pub fn host_forward(&mut self, root: ViewId, now_ms: f64) -> String {
         let now = match self.advance_clock(now_ms) {

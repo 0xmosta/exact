@@ -25,6 +25,64 @@ pub(super) fn covering(
     session.covering(source, generation, variant, pixels, wanted * 5 / 2)
 }
 
+/// Adopt an already-held or in-flight whole decode covering `decode.pixels`
+/// within the ordinary sharing band (`<= 2.5×` area).
+///
+/// On Windows, when a baseline JPEG's preferred DCT variant (`SRGB8`) has no
+/// covering entry, also check `WIC_STREAMED_SRGB8` so a view shares an
+/// already-resident streamed decode instead of queueing a second DCT decode.
+///
+/// Returns `(plan, covered)` where `covered` is true when a covering whole
+/// decode exists (so callers keep the whole picture rather than cropping).
+pub(super) fn share_covering(
+    session: &RasterSession,
+    source: u64,
+    generation: u64,
+    header: png_decode::Header,
+    decode: png_decode::DecodePlan,
+    budget: u64,
+) -> (png_decode::DecodePlan, bool) {
+    if header.is_svg() {
+        return (decode, false);
+    }
+    let variant = decode.storage();
+    if let Some(pixels) = covering(session, source, generation, variant, decode.pixels) {
+        let adopted = (pixels != decode.pixels)
+            .then(|| DecodePlan::new(header, (pixels.width, pixels.height)).ok())
+            .flatten()
+            .and_then(|p| {
+                #[cfg(windows)]
+                if variant == exact_raster::variant::WIC_STREAMED_SRGB8 {
+                    return p.streamed();
+                }
+                Some(p.for_budget(budget))
+            })
+            .filter(|p| p.storage() == variant)
+            .filter(|p| p.peak_bytes() <= budget)
+            .unwrap_or(decode);
+        return (adopted, true);
+    }
+    #[cfg(windows)]
+    if variant == exact_raster::variant::SRGB8 && header.is_wic_baseline_jpeg() {
+        if let Some(pixels) = covering(
+            session,
+            source,
+            generation,
+            exact_raster::variant::WIC_STREAMED_SRGB8,
+            decode.pixels,
+        ) {
+            if let Some(streamed) = DecodePlan::new(header, (pixels.width, pixels.height))
+                .ok()
+                .and_then(DecodePlan::streamed)
+                .filter(|p| p.peak_bytes() <= budget)
+            {
+                return (streamed, true);
+            }
+        }
+    }
+    (decode, false)
+}
+
 /// The plan for a view's box: a raster's, or an SVG picture's at the box's
 /// own pixels (LLP 1011.001 D1). `scale` is the view's: the device's times
 /// the zooms above it.

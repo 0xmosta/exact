@@ -1,5 +1,5 @@
 import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType, moveDialogExitLast, syncVirtualRow, virtualRowFor } from "../navigation.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, fieldSelection, controlEvent, compositionSession, onSelection, inertAncestor, pressPointerType, moveDialogExitLast, syncVirtualRow, virtualRowFor } from "../navigation.js";
 import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce, pasteFiles } from '../load-once.js';
@@ -101,6 +101,36 @@ export function within(el, node) {
     }
   }
   return false;
+}
+
+// Run work due by now before a cancelable input dispatches, applying each batch
+// where the runner yields (such as a `change()` task), so the input's own
+// action answers inside this DOM listener without a second dispatch path
+// (LLP 1021 §4, §5.1, #2778). All drained work runs under no event, so none of
+// it can cancel or stop the arriving one.
+function drainDue(label) {
+  let at = now();
+  const outerKey = host.keyEvent, outerPointer = host.pointerEvent;
+  host.keyEvent = null;
+  host.pointerEvent = null;
+  try {
+    for (let yields = 0; host.wasm?.exact_advance && host.inputReady; ) {
+      const before = at, { batch } = sendBatch(host.wasm.exact_advance(at, 0));
+      if (typeof batch.clock === "number" && batch.clock > at) at = batch.clock;
+      if (batch.error) break;
+      const due = typeof batch.timers === "number" && batch.timers <= at;
+      if (!batch.needsApply && !(due && at > before)) break;
+      // The runner's own bound on the work one advance runs (`TIMER_FIRE_LIMIT`)
+      if (++yields === 4096) {
+        log(`${label}: the work due before it yielded 4096 times, so its action waits behind the rest`);
+        break;
+      }
+    }
+  } finally {
+    host.keyEvent = outerKey;
+    host.pointerEvent = outerPointer;
+  }
+  return at;
 }
 
 // Focus events are not copied to a moved view's declaration, since a copy would tell the page's own focus listeners
@@ -468,11 +498,15 @@ export function attach(el, id, handlers) {
         if (views.get(id) !== el || retiredViews.has(el)) {
           return;
         }
+        const at = k === 31 ? now() : drainDue(k === 29 ? "pointerdown" : "pointer");
+        if (k !== 31 && (!host.inputReady || !el.isConnected || views.get(id) !== el || retiredViews.has(el) || e.exactStopped || k === 29 && (el.matches(":disabled") || el.hasAttribute("disabled") || inertAncestor(el)))) {
+          return;
+        }
         const outer = [host.pointerEvent, host.pointerDepth];
         host.pointerEvent = k === 31 ? null : e;
         host.pointerDepth = host.sending + 1;
         try {
-          send(host.wasm.exact_dispatch(id, k, writeIn(r), now()));
+          send(host.wasm.exact_dispatch(id, k, writeIn(r), at));
         } finally {
           [host.pointerEvent, host.pointerDepth] = outer;
         }
@@ -513,10 +547,17 @@ export function attach(el, id, handlers) {
       };
     } else if (kind === "beforeinput" || kind === "selectionchange" && sourceField(el)) {
       controlEvent(el, kind, on, (k, text, e) => {
+        const at = k === 53 ? drainDue("beforeinput") : now();
+        if (k === 53 && (!host.inputReady || !el.isConnected || views.get(id) !== el || retiredViews.has(el) || el.matches(":disabled") || inertAncestor(el))) {
+          return;
+        }
+        const payload = k === 53
+          ? `${e.inputType ?? ""},${+e.cancelable},${+!!e.isComposing},${e.data == null ? -1 : encoder.encode(e.data).length},${e.data ?? ""}${fieldSelection(el)}${el.value}`
+          : text;
         const outer = host.keyEvent;
         host.keyEvent = e;
         try {
-          send(host.wasm.exact_dispatch(id, k, writeIn(text), now()));
+          send(host.wasm.exact_dispatch(id, k, writeIn(payload), at));
         } finally {
           host.keyEvent = outer;
         }
@@ -540,6 +581,10 @@ export function attach(el, id, handlers) {
         documentsGlue()?.catch?.(() => {});
       }
       atBody(kind, on(kind, (e) => {
+        const at = drainDue(kind);
+        if (!host.inputReady || !el.isConnected || views.get(id) !== el || retiredViews.has(el) || el.matches(":disabled") || inertAncestor(el)) {
+          return;
+        }
         e.stopPropagation();
         const outer = host.keyEvent;
         host.keyEvent = e;
@@ -555,7 +600,7 @@ export function attach(el, id, handlers) {
             "copy",
             "cut",
             "paste"
-          ].indexOf(kind), writeIn(files.length ? JSON.stringify([files, text]) : text), now()));
+          ].indexOf(kind), writeIn(files.length ? JSON.stringify([files, text]) : text), at));
         } finally {
           host.keyEvent = outer;
         }
@@ -572,10 +617,17 @@ export function attach(el, id, handlers) {
     ].includes(kind)) {
       // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.prevented` alone unless queued behind an existing hold (LLP 1021 §5.1)
       const fire = (n, line, e) => {
+        const cancelable = n === 10 || n === 11 || n === 36 || n === 37;
+        const at = cancelable ? drainDue(kind) : now();
+        if (cancelable && (!host.inputReady || !el.isConnected || !live() || n !== 36 && (el.matches(":disabled") || inertAncestor(el)))) {
+          return;
+        }
         const outer = host.keyEvent;
         host.keyEvent = n === 10 ? null : e;
         try {
-          const { batch, queued } = sendBatch(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
+          const { batch, queued } = sendBatch(host.wasm.exact_dispatch(id, n, writeIn(line), at), (b) => {
+            if (n === 10 && b.prevented === true) e.preventDefault();
+          });
           if (n === 10 && (queued || batch.prevented !== false)) e.preventDefault();
         } finally {
           host.keyEvent = outer;
@@ -719,23 +771,11 @@ export function attach(el, id, handlers) {
       // hold the action past this dispatch; all of it runs under no event, so none of it prevents this event or a later
       // one. A descendant's (a file input's) bubbles here and refuses nothing.
       on(kind, (e) => {
+        const at = drainDue("a dialog's cancel");
+        if (!host.inputReady || !el.isConnected || views.get(id) !== el || retiredViews.has(el)) return;
         const outer = host.keyEvent;
-        let at = now();
         host.keyEvent = null;
         try {
-          for (let yields = 0; ;) {
-            const before = at, { batch } = sendBatch(host.wasm.exact_advance(at, 0));
-            if (typeof batch.clock === "number" && batch.clock > at) at = batch.clock;
-            if (batch.error) break;
-            const due = typeof batch.timers === "number" && batch.timers <= at;
-            if (!batch.needsApply && !(due && at > before)) break;
-            // The runner's own bound on the work one advance runs (`TIMER_FIRE_LIMIT`)
-            if (++yields === 4096) {
-              log("a dialog's cancel: the work due before it yielded 4096 times, so its action waits behind the rest and cannot keep the dialog open");
-              break;
-            }
-          }
-          if (!el.isConnected || views.get(id) !== el || retiredViews.has(el)) return;
           sendBatch(host.wasm.exact_dispatch(id, 27, 0, at), (b) => {
             if (e.target === el && b.prevented === true) e.preventDefault();
           });
@@ -768,11 +808,16 @@ export function attach(el, id, handlers) {
         if (e.exactStopped || kind === "keycapture" && e.exactFlowCapture && !e.exactFlowCapture.includes(el)) {
           return;
         }
+        const cancelable = kind !== "keyup";
+        const at = cancelable ? drainDue(kind) : now();
+        if (cancelable && (e.exactStopped || !host.inputReady || !el.isConnected || views.get(id) !== el || retiredViews.has(el) || el.matches(":disabled") || inertAncestor(el))) {
+          return;
+        }
         const outer = host.keyEvent;
         host.keyEvent = e;
         try {
           const n = writeIn(keyChord(e));
-          send(host.wasm.exact_dispatch(id, kind === "keycapture" ? 44 : kind === "key" ? 6 : 43, n, now()));
+          send(host.wasm.exact_dispatch(id, kind === "keycapture" ? 44 : kind === "key" ? 6 : 43, n, at));
         } finally {
           host.keyEvent = outer;
         }

@@ -1004,6 +1004,7 @@ impl<D: DataSource> Bridge<D> {
             // @ref LLP 1038 D8 — the next ABI kind after scroll; 72 is external entry.
             14 => Event::Navigate(payload),
             72 => return self.dispatch_external_navigate(view, payload, act, now_ms),
+            76 => return self.dispatch_back_navigate(view, payload, act, now_ms),
             15 => {
                 let Some(event) = Event::height_release_payload(&payload) else {
                     let out = self.host.as_ref().map_or_else(not_booted, |h| {

@@ -41,8 +41,8 @@ use super::*;
 enum Back {
     /// Press this authored control.
     Press(ViewId),
-    /// Deliver this location to this navigation root's `navigate`.
-    Navigate(ViewId, String),
+    /// Deliver System Back from this visit to this navigation root's `navigate`.
+    Navigate(ViewId, u64),
     /// The runner's `back` of the router, from this visit.
     Pop(u64),
     /// The route declares a Back control that does not resolve.
@@ -181,8 +181,7 @@ impl<D: DataSource> Presenter<D> {
             return Some(Back::Press(control));
         }
         let visit = selected.parse::<u64>().ok()?;
-        let beneath = self
-            .host
+        self.host
             .runner()
             .location_beneath(visit)
             .filter(|location| !location.is_empty())?;
@@ -191,7 +190,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let hears = (self.host.runner().handlers_of(root)).contains(&EventKind::Navigate);
         Some(match hears {
-            true => Back::Navigate(root, beneath),
+            true => Back::Navigate(root, visit),
             false => Back::Pop(visit),
         })
     }
@@ -505,9 +504,9 @@ impl<D: DataSource> Presenter<D> {
             }
             // A Back by the root's `navigate` or a pop starts no work of the person's (LLP 1123
             // D6); the authored control's press above is theirs
-            Back::Navigate(root, location) => self.not_the_persons(|p| {
+            Back::Navigate(root, visit) => self.not_the_persons(|p| {
                 (p.host)
-                    .dispatch_at(root, Event::Navigate(location), now_ms)
+                    .host_back_navigate(root, visit, now_ms)
                     .or(p.after_commit())
             }),
             Back::Pop(visit) => self.not_the_persons(|p| match p.host.host_back(visit, now_ms) {
@@ -594,3 +593,69 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "back_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod duplicate_url_tests {
+    use super::*;
+
+    #[test]
+    fn system_back_pops_duplicate_url_after_push_and_replace() {
+        let src = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  derive d = depth(nav)
+  derive topId = top(nav).id
+  action pushDetail
+    nav = push(nav, "/detail")
+  action replaceHome
+    nav = replace(nav, "/")
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          text `${e.id}:${e.url}`
+      button press=pushDetail testId="push"
+        text "Push"
+      button press=replaceHome testId="replace"
+        text "Replace"
+"#;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 600.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let tap = |p: &mut Presenter<()>, test_id: &str| {
+            let k = p.host().kernel();
+            let id = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+            p.dispatch_press(id, 0., false);
+        };
+        let derive_num = |p: &Presenter<()>, name: &str| match p.host().runner().derive(name) {
+            Some(exact_runner::Value::Number(n)) => *n,
+            other => panic!("derive {name}: {other:?}"),
+        };
+        let root_id = derive_num(&p, "topId");
+        assert!(!p.back_goes());
+        tap(&mut p, "push");
+        tap(&mut p, "replace");
+        assert_eq!(derive_num(&p, "d"), 2.0);
+        assert_ne!(derive_num(&p, "topId"), root_id);
+        assert!(p.back_goes(), "Back enabled with two visits on stack");
+
+        assert!(p.system_back(10.), "System Back handled by route navigate");
+        assert_eq!(
+            derive_num(&p, "d"),
+            1.0,
+            "System Back popped the duplicate top visit"
+        );
+        assert_eq!(derive_num(&p, "topId"), root_id);
+        assert!(!p.back_goes(), "Back disabled once back at the root visit");
+    }
+}

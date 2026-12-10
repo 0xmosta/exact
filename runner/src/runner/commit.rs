@@ -514,13 +514,13 @@ impl<D: DataSource> Runner<D> {
         frames: &[Frame],
     ) -> Result<vm::Outcome, RunnerError> {
         if let Some(router) = self.router.as_deref() {
-            router.clear_tab_back_returns();
+            router.clear_back_override_returns();
         }
         let mut outcome = match self.action_outcome(action, args, frames) {
             Ok(outcome) => outcome,
             Err(error) => {
                 if let Some(router) = self.router.as_deref_mut() {
-                    router.take_tab_back(None);
+                    router.take_back_override(None);
                 }
                 return Err(error);
             }
@@ -528,11 +528,11 @@ impl<D: DataSource> Runner<D> {
         if let Some(router) = self.router.as_deref_mut() {
             let slot = router.slot().0;
             if let Some((_, value)) = outcome.writes.iter_mut().rev().find(|(s, _)| *s == slot) {
-                if let Some(selection) = router.take_tab_back(Some(value)) {
+                if let Some(selection) = router.take_back_override(Some(value)) {
                     *value = selection;
                 }
             } else {
-                router.take_tab_back(None);
+                router.take_back_override(None);
             }
         }
         Ok(outcome)

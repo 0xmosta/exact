@@ -322,7 +322,7 @@ public final class HeadlessSession {
     public func back(root: UInt32, route key: String, at now: Double) throws -> Snapshot? {
         switch Owner.shared.sync({ way(root: root, route: key) }) {
         case .press(let control)?: return try press(control, at: now)
-        case .navigate(let location)?: return try turn { core.runtime.navigate(root, location, now: now) }
+        case .navigate?: return try turn { core.runtime.navigate(root, "\u{01}\(key)", now: now) }
         case .pop?:
             guard let batch = core.runtime.hostBack(key, now: now) else { return nil }
             return try turn { batch }

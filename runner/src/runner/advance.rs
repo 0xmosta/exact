@@ -16,6 +16,19 @@ pub(in crate::runner) mod stream_fixtures;
 pub enum NativeNavigation {
     /// Forward to the nearest location Back left.
     Forward(ViewId),
+    /// System Back from a visit (or current top when `from` is `None`) to the
+    /// visit beneath it (or `to` when jumping back through history), delivered
+    /// to `root`'s `navigate` handler or committed directly when `root` has none.
+    Back {
+        /// The navigation root that can receive `navigate`.
+        root: ViewId,
+        /// The visit being popped from (or sheet being dismissed); `None` uses the selected top.
+        from: Option<u64>,
+        /// The destination visit on the same stack; `None` uses the visit beneath `from`.
+        to: Option<u64>,
+        /// Whether this delivery belongs to a person's act.
+        acted: bool,
+    },
     /// Android Back from another declared tab's root to the first declared tab.
     BackToFirstTab {
         /// The navigation root that can receive `navigate`.

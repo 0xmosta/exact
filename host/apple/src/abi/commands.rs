@@ -153,6 +153,42 @@ impl<D: DataSource> Bridge<D> {
         self.emit(out)
     }
 
+    /// Dispatch kind 76: System Back through the navigation root's `navigate`
+    /// handler (LLP 1115 D5), carrying optional `from` or `from:to` visit ids
+    /// so `go(nav, url)` pops to the earlier visit when the top shares its URL.
+    pub(super) fn dispatch_back_navigate(
+        &mut self,
+        view: u32,
+        payload: String,
+        act: bool,
+        now_ms: f64,
+    ) -> u32 {
+        let parsed = if payload.is_empty() {
+            Ok((None, None))
+        } else if let Some((a, b)) = payload.split_once(':') {
+            match (a.parse::<u64>(), b.parse::<u64>()) {
+                (Ok(from), Ok(to)) => Ok((Some(from), Some(to))),
+                _ => Err(()),
+            }
+        } else {
+            payload
+                .parse::<u64>()
+                .map(|from| (Some(from), None))
+                .map_err(|_| ())
+        };
+        let Ok((from, to)) = parsed else {
+            let out = self
+                .host
+                .as_ref()
+                .map_or_else(super::not_booted, |h| h.refused(None));
+            return self.emit(out);
+        };
+        let out = self.host.as_mut().map_or_else(super::not_booted, |h| {
+            h.host_back_navigate(view, from, to, act, now_ms)
+        });
+        self.emit(out)
+    }
+
     /// `exact_module_invoke`: a package's call of the app's handler,
     /// `{"extension", "handle", "handler", "args"}` in the input buffer.
     /// `reply(ctx, answer, len)` is called once with the runner's JSON, now
@@ -1036,5 +1072,51 @@ component App
         let at_settings = split_json(&mut triple, root);
         assert_eq!(at_settings["triple"], true);
         assert!(at_settings["middleSplit"].is_null());
+    }
+
+    #[test]
+    fn dispatch_back_navigate_pops_duplicate_url_visit() {
+        let src = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  derive d = depth(nav)
+  derive topId = top(nav).id
+  action pushDetail
+    nav = push(nav, "/detail")
+  action replaceHome
+    nav = replace(nav, "/")
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main testId="nav" navigationKey=`${top(nav).id}` navigate=follow
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          text e.url
+      button press=pushDetail testId="push"
+        text "Push"
+      button press=replaceHome testId="replace"
+        text "Replace"
+"#;
+        let mut b = boot(src);
+        let nav = view_id(&b, "nav");
+        let push = view_id(&b, "push");
+        let replace = view_id(&b, "replace");
+        let derive_num =
+            |b: &Bridge<NoData>, name: &str| match b.host.as_ref().unwrap().runner().derive(name) {
+                Some(exact_runner::Value::Number(n)) => *n,
+                other => panic!("derive {name}: {other:?}"),
+            };
+        let root_id = derive_num(&b, "topId");
+        b.dispatch(push, 0, 0, 0.0);
+        b.dispatch(replace, 0, 0, 0.0);
+        assert_eq!(derive_num(&b, "d"), 2.0);
+        let top_id = derive_num(&b, "topId") as u64;
+        assert_ne!(top_id as f64, root_id);
+        let payload = top_id.to_string();
+        let len = b.input_write(payload.as_bytes());
+        b.dispatch(nav, 76, len, 10.0);
+        assert_eq!(derive_num(&b, "d"), 1.0);
+        assert_eq!(derive_num(&b, "topId"), root_id);
     }
 }

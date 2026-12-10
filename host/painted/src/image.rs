@@ -1334,28 +1334,18 @@ impl Images {
                 // little larger serves this view too: no second decode, no
                 // second charge. An SVG is drawn for its box: one a little
                 // larger is another picture (under `fill`, another ratio).
-                let held = (!header.is_svg())
-                    .then(|| {
-                        sizing::covering(
-                            &self.backend.session,
-                            source,
-                            self.generation,
-                            decode.storage(),
-                            decode.pixels,
-                        )
-                    })
-                    .flatten();
-                let decode = held
-                    .filter(|p| *p != decode.pixels)
-                    .and_then(|p| png_decode::DecodePlan::new(header, (p.width, p.height)).ok())
-                    .map(|p| p.for_budget(admission_budget))
-                    .filter(|p| p.storage() == decode.storage())
-                    .filter(|p| p.peak_bytes() <= admission_budget)
-                    .unwrap_or(decode);
+                let (decode, covered) = sizing::share_covering(
+                    &self.backend.session,
+                    source,
+                    self.generation,
+                    header,
+                    decode,
+                    admission_budget,
+                );
                 // No whole picture to share: one that a box clips to itself
                 // is decoded as the part the box shows (`crop`), unless the
                 // box has changed size under a part before.
-                let cut = (held.is_none() && !view.resized && *PARTS && !header.is_svg())
+                let cut = (!covered && !view.resized && *PARTS && !header.is_svg())
                     .then_some(view.fit)
                     .flatten()
                     .and_then(|fit| crop::part(decode.natural(), decode.pixels, view.desired, fit))
