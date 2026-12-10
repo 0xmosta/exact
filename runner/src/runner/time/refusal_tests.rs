@@ -130,22 +130,25 @@ fn a_refused_topic_refresh_leaves_later_words_and_topics_in_order() {
     ] {
         native.changed(topic);
     }
-    // Said during the refused refresh: an event that already waits, and a new one.
-    r.data().meanwhile = vec![event("chime"), event("late")];
+    // Said during the refused refresh: a repeat of the waiting tail word
+    // (coalesced), a non-adjacent repeat of an earlier word (kept in order),
+    // and a new word.
+    r.data().meanwhile = vec![event("toll"), event("chime"), event("late")];
 
     assert_ratio_refused(r.apply_announced().1);
     assert_eq!(r.data_ref().second_asks, second_asks);
     assert!(handled(&r, journal_start).is_empty());
     assert!(r.has_announced());
 
-    // Said again while they wait: each once, as before the turn.
-    native.changed(&event("chime"));
+    // Said again while they wait: an adjacent repeat of the tail word and a
+    // waiting topic both coalesce.
+    native.changed(&event("late"));
     native.changed("second changed");
     let (receipts, error) = r.apply_announced();
     assert!(error.is_none(), "{error:?}");
     assert_eq!(receipts.len(), 1);
     assert_eq!(r.data_ref().second_asks, second_asks + 1);
-    let expected = ["chime", "second", "toll", "late"];
+    let expected = ["chime", "second", "toll", "chime", "late"];
     assert_eq!(handled(&r, journal_start), expected);
     assert!(!r.has_announced());
 

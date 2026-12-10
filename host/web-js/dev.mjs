@@ -47,7 +47,7 @@ import { DEV_STATUS_TYPE, FAILED, PHASE, gist } from '../web/dev-phase.mjs';
 import { startupBuilds, stopBuildTree } from '../web/dev-startup.mjs';
 import { findMovedInput, watchDirectoryInputs } from '../web/dev-watch.mjs';
 import { devAttach } from './dev-attach.mjs';
-import { createCargoWatcher, resetBuildWorker, runDevBuild, stopBuildWorker } from './dev-incremental.mjs';
+import { createCargoWatcher, earlyEventMoved, resetBuildWorker, resolveWatchEvent, runDevBuild, stopBuildWorker } from './dev-incremental.mjs';
 import { fileURLToPath } from 'node:url';
 import { declaredSources, installedFileDependencies } from '../../scripts/file-dependencies.mjs';
 
@@ -306,7 +306,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   for (let moved = false, tries = 1; ; moved = false, tries++) {
     const begun = Date.now();
     const earlyWatch = (base, input) => watch(base, { recursive: true }, (_, name) => {
-      if (!moved && name && input(name) && movedSince(resolve(base, name), begun)) moved = true;
+      if (!moved && earlyEventMoved(base, name, begun, { input, skipped, movedSince, findMovedInput })) moved = true;
     });
     const early = [
       earlyWatch(app.dir, name => { const p = resolve(app.dir, name); return !within(dist, p) && !p.startsWith(`${dist}.`) && ((!skipped.test(name) && name !== 'app.contract.d.ts') || backendFile(name) || settingsFile(name)); }),
@@ -835,33 +835,22 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   };
   // A build reading a tree (the assets it copies) is reported too on macOS:
   // a path not modified since the last build started is no edit.
-  const changed = (base, skip = skipped, fresh = true, only = null, scanRoot = base) => (_, name) => {
+  const changed = (base, skip = skipped, fresh = true, only = null, scanRoot = base) => (_, rawName) => {
     if (stopping) return;
-    let path = resolve(base, name ?? '');
     const appDir = base === app.dir;
     const isFrameOnly = (n, p) => appDir && (n === 'frames' || (n?.startsWith('frames/') && (n.endsWith('.contract') || n.endsWith('.fixture.mts')))) && !compilerInput(p);
     // Skip build outputs, editor temporaries, and generated app.contract.d.ts; keep compiler inputs, settings, and backend-origin.
     const ignored = (n, p) => ((skip.test(n) || skipCargoTarget(p)) && !compilerInput(p) && !(appDir && (backendFile(n) || settingsFile(n))))
       || (appDir && (n === 'app.contract.d.ts' || (OUTPUT.test(n) && !outputIsInput(n)))) || temporaryOfSource(p);
-    if (name && ignored(name, path)) return;
-    let backendMoved = false;
-    if (appDir && name && backendFile(name)) { if (backendOf() === backendSeen) return; backendMoved = true; }
-    // A nameless watch event (e.g. Windows ReadDirectoryChangesW overflow during target/ writes) is an edit only if an input moved.
-    if (fresh && !name) {
-      if (only) { if (!movedSince(only, since)) return; path = only; }
-      else if (appDir && backendOf() !== backendSeen) { path = resolve(app.dir, '.exact/backend-origin'); backendMoved = true; }
-      else {
-        const hit = findMovedInput(scanRoot, since, { movedSince, sources: presentSources,
-          skipSource: (src) => appDir && (src === resolve(app.dir, 'app.contract.d.ts') || backendFile(relative(base, src).replaceAll(sep, '/'))),
-          skipDir: (rel, full) => skip.test(rel) || skipCargoTarget(full),
-          isSkipped: (rel, full) => ignored(rel, full) || isFrameOnly(rel, full) });
-        if (!hit) return;
-        name = relative(scanRoot, hit).replaceAll(sep, '/');
-        path = scanRoot === base ? hit : resolve(base, name);
-      }
-    }
-    // A package's events are all edits: a link replaced by one to an older file is newer than nothing.
-    if (fresh && name && !backendMoved && !movedSince(path, since)) return;
+    const resolved = resolveWatchEvent({
+      base, rawName, fresh, only, scanRoot, since, appDir, appRoot: app.dir,
+      ignored, isFrameOnly, backendFile, backendMovedCheck: () => backendOf() !== backendSeen,
+      movedSince, findMovedInput, presentSources,
+      skipDir: (rel, full) => skip.test(rel) || skipCargoTarget(full),
+      known: p => compilerInput(p) || presentSources.has(p),
+    });
+    if (!resolved) return;
+    const { name, path } = resolved;
     if (isFrameOnly(name, path)) { if (name !== 'frames') frames.changed([path]); return; }
     if (!timer) written = saved = Date.now();
     edited.add(path);

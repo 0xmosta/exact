@@ -37,6 +37,23 @@ pub(crate) enum Announced {
 // A declaration's hold applies only after the runner takes the announcements.
 const EMITTED_MAX: usize = 256;
 
+/// Control prefixes a native module sends through [`super::Native::changed`].
+const CONTROL_WORDS: [&str; 8] = [
+    super::modules::EMITTED,
+    super::wakes::EXPIRED,
+    super::wakes::TOLD,
+    super::modules::CHOSEN,
+    super::modules::HYDRATED,
+    super::modules::STATED,
+    super::modules::CLAIMED,
+    super::modules::SEQUENCE,
+];
+
+/// Whether `topic` is one of a module's control words rather than a resource topic.
+fn is_control_word(topic: &str) -> bool {
+    CONTROL_WORDS.iter().any(|prefix| topic.starts_with(prefix))
+}
+
 #[derive(Default)]
 struct AnnouncementBatch {
     items: Vec<Announced>,
@@ -51,9 +68,23 @@ fn emitted(item: &Announced) -> bool {
 
 impl AnnouncementBatch {
     fn push_native(&mut self, topic: &str, received_ms: Option<f64>) {
-        if (self.items.iter()).any(
-            |item| matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic),
-        ) {
+        // Control words such as `exact-state:` carry no sequence number and apply
+        // in order, so coalesce a word only with the entry immediately before it
+        // (skipping a trailing `Owed` marker); plain topics deduplicate across the batch.
+        let duplicate = if is_control_word(topic) {
+            self.items
+                .iter()
+                .rev()
+                .find(|item| !matches!(item, Announced::Owed))
+                .is_some_and(|item| {
+                    matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic)
+                })
+        } else {
+            self.items.iter().any(|item| {
+                matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic)
+            })
+        };
+        if duplicate {
             return;
         }
         if topic.starts_with(super::modules::EMITTED) {
@@ -869,16 +900,6 @@ impl<D: DataSource> Runner<D> {
         receipts: &mut Vec<CommitReceipt>,
         mark: Option<FocusMark>,
     ) -> Result<(), RunnerError> {
-        let said = [
-            super::modules::EMITTED,
-            super::wakes::EXPIRED,
-            super::wakes::TOLD,
-            super::modules::CHOSEN,
-            super::modules::HYDRATED,
-            super::modules::STATED,
-            super::modules::CLAIMED,
-            super::modules::SEQUENCE,
-        ];
         let mut changed = Vec::new();
         while let Some(item) = items.pop_front() {
             if matches!(item, Announced::Source(_) | Announced::Word(..)) {
@@ -898,7 +919,7 @@ impl<D: DataSource> Runner<D> {
                 Announced::Topic(_) | Announced::Owed => {}
                 Announced::Native(raw, at) => {
                     for topic in self.declaration_topics(vec![raw]).into_iter().rev() {
-                        items.push_front(if said.iter().any(|p| topic.starts_with(p)) {
+                        items.push_front(if is_control_word(&topic) {
                             Announced::Word(topic, at)
                         } else {
                             Announced::Topic(topic)
@@ -1196,5 +1217,72 @@ mod tests {
             .map(|(_, dropped)| dropped)
             .collect();
         assert_eq!(drops, ["2 emitted events"]);
+    }
+
+    #[test]
+    fn control_words_coalesce_only_with_immediately_preceding_entry() {
+        let state_on = format!(
+            r#"{}{{"extension":"cam","state":{{"active":true}}}}"#,
+            super::super::modules::STATED
+        );
+        let state_off = format!(
+            r#"{}{{"extension":"cam","state":{{"active":false}}}}"#,
+            super::super::modules::STATED
+        );
+
+        // Back-to-back duplicates coalesce, while `on -> off -> on` preserves all three.
+        let mut batch = AnnouncementBatch::default();
+        batch.push_native(&state_on, None);
+        batch.push_native(&state_on, None);
+        batch.push_native(&state_off, None);
+        batch.push_native(&state_off, None);
+        batch.push_native(&state_on, None);
+        assert_eq!(batch.items.len(), 3);
+
+        // A trailing `Owed` marker does not prevent coalescing an adjacent repeat,
+        // nor hide an intervening change before a repeated word.
+        let queue = AnnouncedQueue::default();
+        queue.put_back(vec![Announced::Word(state_on.clone(), None)]);
+        queue.push_native(&state_on);
+        assert_eq!(queue.queue.lock().unwrap().items.len(), 2); // [Word(on), Owed]
+        queue.push_native(&state_off);
+        queue.push_native(&state_on);
+        assert_eq!(queue.queue.lock().unwrap().items.len(), 4); // [Word(on), Owed, Native(off), Native(on)]
+
+        // End-to-end through Runner::apply_announced with linked modules:
+        // `on -> on -> off -> on` leaves `active: true`.
+        let mut b = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let mut noop = exact_plan::asm::Asm::new();
+        noop.simple(exact_plan::Opcode::Unit)
+            .simple(exact_plan::Opcode::Return);
+        let noop_code = b.code(noop);
+        let tick = b.action("tick", &[], &[], noop_code);
+        b.module_event(("cam", "@fixture/cam"), "tick", tick, "emitted", 8, 0);
+        b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &[],
+            &[],
+            None,
+        );
+        let mut runner = Runner::boot(
+            b.finish().unwrap(),
+            (),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        runner.listen(Arc::new(|| {}));
+        let native = runner.native_slot();
+        native.changed(&state_on);
+        native.changed(&state_on);
+        native.changed(&state_off);
+        native.changed(&state_on);
+        assert!(runner.apply_announced().1.is_none());
+        let disclosed = runner.disclosed_json("cam").expect("disclosed state");
+        assert_eq!(disclosed["active"], serde_json::json!(true));
     }
 }

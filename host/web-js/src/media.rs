@@ -103,6 +103,22 @@ impl Table {
     }
 }
 
+/// Style rows that write the same CSS property in a `@media` cascade
+/// (`Top`/`AnchorTop` -> `top`, `Bottom`/`AnchorBottom` -> `bottom`).
+fn cascade_peer(style: StyleId) -> Option<StyleId> {
+    match style {
+        StyleId::Top => Some(StyleId::AnchorTop),
+        StyleId::AnchorTop => Some(StyleId::Top),
+        StyleId::Bottom => Some(StyleId::AnchorBottom),
+        StyleId::AnchorBottom => Some(StyleId::Bottom),
+        _ => None,
+    }
+}
+
+fn same_cascade_row(a: StyleId, b: StyleId) -> bool {
+    a == b || cascade_peer(a) == Some(b)
+}
+
 /// Populate `parts.media` for plan node `node_idx` from `plan.media`, lowering each rule's
 /// literal style rows through `exact_web::css::css_text_relative_media` (preserving theme sentinels
 /// for `modes.rs` substitution, explicit CSS-wide keywords like `unset`, and press-timing rows
@@ -148,6 +164,9 @@ pub(crate) fn populate(
                 let style = StyleId::from_bit(row.id as u32);
                 if let Some(style) = style {
                     patch.clear(StyleMask::of(style));
+                    if let Some(peer) = cascade_peer(style) {
+                        patch.clear(StyleMask::of(peer));
+                    }
                 }
                 if let Some(style) =
                     style.filter(|s| exact_web::css::browserless_form(*s).is_none())
@@ -155,14 +174,17 @@ pub(crate) fn populate(
                     // An empty value clears as `unset` does: a declaration
                     // with no value is invalid, and the browser drops it.
                     let kw = (v.as_str().map(str::trim)).filter(|kw| !kw.is_empty());
-                    clears.retain(|(c, _)| *c != style);
+                    clears.retain(|(c, _)| !same_cascade_row(*c, style));
                     clears.push((style, kw.unwrap_or("unset").to_string()));
                 }
                 style
             } else {
                 let style = bridge::set_binding_style(&mut patch, &row, &v, plan)
                     .map_err(|e| format!("node {node_idx}: `@media` style error: {e:?}"))?;
-                clears.retain(|(c, _)| *c != style);
+                if let Some(peer) = cascade_peer(style) {
+                    patch.clear(StyleMask::of(peer));
+                }
+                clears.retain(|(c, _)| !same_cascade_row(*c, style));
                 Some(style)
             };
             if let Some(style) = style.filter(|_| native_button && row.written) {
@@ -1043,5 +1065,91 @@ component App
             media.contains("object-fit:unset;--exact-tint-size:100% 100%;"),
             "media object-fit=unset must reset --exact-tint-size:\n{media}"
         );
+    }
+
+    #[test]
+    fn media_clear_before_later_row_or_anchor_inset_does_not_win() {
+        // Button clear followed by shorthand padding lets the later padding win.
+        let button_plan = contract::compile(
+            r#"component App
+  view
+    button
+      @media (min-width: 900px)
+        padding-top="unset"
+        padding=8
+      text "Go"
+"#,
+        )
+        .unwrap();
+        let button_css = crate::emit::emit(&button_plan, false, false).unwrap().css;
+        let media = &button_css[button_css
+            .find("@media (min-width:900px)")
+            .expect(&button_css)..];
+        assert!(media.contains("padding-top:8px;"), "{media}");
+        assert!(!media.contains("padding-top:unset"), "{media}");
+
+        // Clear after shorthand padding keeps the later clear.
+        let reverse_plan = contract::compile(
+            r#"component App
+  view
+    button
+      @media (min-width: 900px)
+        padding=8
+        padding-top="unset"
+      text "Go"
+"#,
+        )
+        .unwrap();
+        let reverse_css = crate::emit::emit(&reverse_plan, false, false).unwrap().css;
+        let rev_media = &reverse_css[reverse_css
+            .find("@media (min-width:900px)")
+            .expect(&reverse_css)..];
+        assert!(rev_media.contains("padding-top:unset;"), "{rev_media}");
+        assert!(!rev_media.contains("padding-top:8px;"), "{rev_media}");
+
+        // Multiple shorthand/longhand clear-before-row pairs in `@media` keep authored order.
+        let pairs_plan = contract::compile(
+            r#"component App
+  view
+    column
+      @media (min-width: 900px)
+        margin-left="unset"
+        margin=12
+        border-top-width="unset"
+        border="1px solid #111111"
+        row-gap="unset"
+        gap=10
+      text "a"
+"#,
+        )
+        .unwrap();
+        let pairs_css = crate::emit::emit(&pairs_plan, false, false).unwrap().css;
+        let pairs_media = &pairs_css[pairs_css
+            .find("@media (min-width:900px)")
+            .expect(&pairs_css)..];
+        assert!(pairs_media.contains("margin-left:12px;"), "{pairs_media}");
+        assert!(
+            pairs_media.contains("border-top-width:1px;"),
+            "{pairs_media}"
+        );
+        assert!(pairs_media.contains("row-gap:10px;"), "{pairs_media}");
+        assert!(
+            !pairs_media.contains("unset"),
+            "earlier clears must be overridden by later shorthand rows:\n{pairs_media}"
+        );
+
+        // Cascade peer (`Top`/`AnchorTop`, `Bottom`/`AnchorBottom`) resolves clears in authored order.
+        assert!(super::same_cascade_row(
+            exact_kernel::StyleId::Top,
+            exact_kernel::StyleId::AnchorTop
+        ));
+        assert!(super::same_cascade_row(
+            exact_kernel::StyleId::Bottom,
+            exact_kernel::StyleId::AnchorBottom
+        ));
+        assert!(!super::same_cascade_row(
+            exact_kernel::StyleId::Top,
+            exact_kernel::StyleId::Bottom
+        ));
     }
 }

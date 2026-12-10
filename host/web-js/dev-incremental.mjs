@@ -5,7 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { basename, dirname, relative, resolve } from 'node:path';
+import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { within } from '../../scripts/paths.mjs';
 import { stopBuildTree } from '../web/dev-startup.mjs';
 import { cacheDisabled } from './build-cache.mjs';
@@ -177,6 +177,99 @@ export function resetBuildWorker() {
   void stopBuildWorker();
 }
 
+/** Normalize a directory watcher event name: if `fs.watch` reports the watched
+ * directory's own basename (for example, a root-rescan notice `host/web-js` ->
+ * `web-js`) and no entry of that name exists or is a known source, treat it as
+ * a nameless event (`null`) so callers scan for real moved inputs instead of
+ * treating `<base>/<basename>` as a deleted file. */
+export function normalizeWatchName(
+  base,
+  name,
+  { scanRoot = base, only = null, known = () => false, exists = existsSync } = {},
+) {
+  if (!name || only) return name ?? null;
+  if (name === '.' || name === './') return null;
+  const rootName = name === basename(base) || name === basename(scanRoot);
+  if (!rootName) return name;
+  const full = resolve(base, name);
+  const real = scanRoot === base ? full : resolve(scanRoot, name);
+  if (exists(real) || known(full) || (real !== full && known(real))) return name;
+  return null;
+}
+
+/** Evaluate one startup `earlyWatch` event, normalizing root-named events to
+ * nameless scans so a phantom `<base>/<basename>` never supersedes the first build. */
+export function earlyEventMoved(
+  base,
+  rawName,
+  begun,
+  { input, skipped, movedSince, findMovedInput, exists = existsSync },
+) {
+  const name = normalizeWatchName(base, rawName, { exists });
+  if (name) return Boolean(input(name) && movedSince(resolve(base, name), begun));
+  return Boolean(findMovedInput(base, begun, {
+    movedSince,
+    skipDir: rel => skipped.test(rel),
+    isSkipped: rel => !input(rel),
+  }));
+}
+
+/** Resolve one watcher event for `dev.mjs`'s `changed` handler, returning
+ * `{ name, path, backendMoved }` when a real input moved or `null` to ignore it. */
+export function resolveWatchEvent({
+  base,
+  rawName,
+  fresh,
+  only,
+  scanRoot,
+  since,
+  appDir,
+  appRoot,
+  ignored,
+  isFrameOnly,
+  backendFile,
+  backendMovedCheck,
+  movedSince,
+  findMovedInput,
+  presentSources,
+  skipDir,
+  known,
+  exists = existsSync,
+}) {
+  let name = normalizeWatchName(base, rawName, { scanRoot, only, known, exists });
+  let path = resolve(base, name ?? '');
+  if (name && ignored(name, path)) return null;
+  let backendMoved = false;
+  if (appDir && name && backendFile(name)) {
+    if (!backendMovedCheck()) return null;
+    backendMoved = true;
+  }
+  // A nameless or root-named watch event is an edit only if an input moved.
+  if (!name && (fresh || Boolean(rawName))) {
+    if (only) {
+      if (!movedSince(only, since)) return null;
+      path = only;
+    } else if (appDir && backendMovedCheck()) {
+      path = resolve(appRoot, '.exact/backend-origin');
+      backendMoved = true;
+    } else {
+      const hit = findMovedInput(scanRoot, since, {
+        movedSince,
+        sources: presentSources,
+        skipSource: src => appDir && (src === resolve(appRoot, 'app.contract.d.ts') || backendFile(relative(base, src).replaceAll(sep, '/'))),
+        skipDir,
+        isSkipped: (rel, full) => ignored(rel, full) || isFrameOnly(rel, full),
+      });
+      if (!hit) return null;
+      name = relative(scanRoot, hit).replaceAll(sep, '/');
+      path = scanRoot === base ? hit : resolve(base, name);
+    }
+  }
+  // A package's events are all edits: a link replaced by one to an older file is newer than nothing.
+  if (fresh && name && !backendMoved && !movedSince(path, since)) return null;
+  return { name, path, backendMoved };
+}
+
 /** Watch Cargo source roots without opening redundant per-file watchers for
  * files already inside a watched directory root, grouping uncovered files by
  * parent directory so macOS FSEvents/kqueue stays bounded. */
@@ -189,7 +282,8 @@ export function createCargoWatcher({ packages, watchers, watch, changed, skipped
     packages.add(key);
     dirs.push([dir, at]);
     const notify = changed(dir, skipped, true, null, at);
-    watchers.push(watch(at, { recursive: true }, (event, name) => {
+    watchers.push(watch(at, { recursive: true }, (event, rawName) => {
+      const name = normalizeWatchName(dir, rawName, { scanRoot: at, known: compilerInput, exists });
       const path = resolve(dir, name ?? '');
       if (/(?:^|[\\/])\.exact[\\/]shells(?:[\\/]|$)/.test(path)) return;
       if (name && !compilerInput(path) && !exists(path)) return;
