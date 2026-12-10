@@ -827,8 +827,9 @@ extension Agent {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(text.id), "at": at, "selection": "cleared"], hit)
         }
-        if plain, let surface = hit as? any SharedSelectionSurface, let owner = surface.owner,
-           presenter.textSelection.owns(surface) {
+        if plain, let surface = hit as? any SharedSelectionSurface,
+           let owner = MainActor.assumeIsolated({ surface.owner }),
+           presenter.textSelection.owns(hit) {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(owner.id), "at": at, "selection": "cleared"], hit)
         }

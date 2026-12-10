@@ -55,7 +55,7 @@ extension Presenter {
     /// pointer handlers so a scroll view's delayed content touch cannot arm or
     /// press a pooled replacement row when the hit row changes before delivery.
     private static let touchDownHits = NSMapTable<UITouch, TouchDownHit>.weakToStrongObjects()
-    package static func noteTouchDown(_ touch: UITouch) {
+    @MainActor package static func noteTouchDown(_ touch: UITouch) {
         guard touchDownHits.object(forKey: touch) == nil, let raw = touch.view else { return }
         #if os(iOS)
         let source = (raw as? any SharedSelectionSurface).flatMap { $0.paragraph(under: touch) } ?? raw
@@ -356,8 +356,8 @@ final class PointerRecognizer: UIGestureRecognizer {
         }
     }
     private static func source(_ touch: UITouch) -> UIView? {
-        guard let surface = touch.view as? any SharedSelectionSurface else { return touch.view }
-        return surface.paragraph(under: touch) ?? surface
+        let view = touch.view
+        return (view as? any SharedSelectionSurface)?.paragraph(under: touch) ?? view
     }
     /// One bubbling dispatch to `nodes`, innermost first, each still the
     /// tree's when its turn comes, until a handler calls `stopPropagation()`.
