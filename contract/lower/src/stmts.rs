@@ -382,7 +382,7 @@ impl<'a> PictureIds<'a> {
             return Ok(());
         };
         if self.videos.contains(target.as_str())
-            && !self.images.iter().any(|id| could_name(id, target))
+            && !self.images.iter().any(|id| names_literal(id, target))
         {
             if let Some(Expr::NamedArg(name, _, at)) =
                 args.iter().find(|arg| matches!(arg, Expr::NamedArg(..)))
@@ -395,6 +395,35 @@ impl<'a> PictureIds<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether an `image`'s `id` expression explicitly names `target`. An unrelated
+/// computed image id (`id=status`, `id=item.id`, ``id=`${name}` ``) must not
+/// shadow a literal `video` id; only an image that explicitly names `target`
+/// (such as a branch sharing that id) defers to the runtime check (#1799).
+fn names_literal(id: &Expr, target: &str) -> bool {
+    use contract_syntax::TemplatePart::Text;
+    match id {
+        Expr::Str(value, _) => value == target,
+        Expr::Template(parts, _) => {
+            parts.iter().all(|p| matches!(p, Text(_))) && {
+                let mut joined = String::new();
+                for p in parts {
+                    if let Text(t) = p {
+                        joined.push_str(t);
+                    }
+                }
+                joined == target
+            }
+        }
+        Expr::Ternary(_, then, otherwise, _) => {
+            names_literal(then, target) || names_literal(otherwise, target)
+        }
+        Expr::Match { some, none, .. } => {
+            names_literal(some, target) || names_literal(none, target)
+        }
+        _ => false,
     }
 }
 

@@ -1230,7 +1230,7 @@ extension NavigationHost {
         guard shows else {
             // No stale items: the agent aims at a bar item by its press.
             c.barPresses = []
-            c.barItemsMade = [:]; c.barSpaces = [:]
+            c.barItemsMade = [:]; c.barSpaces = [:]; c.barItemDimmed = [:]
             item.leftBarButtonItems = nil
             guard stillCurrent() else { return false }
             item.rightBarButtonItems = nil
@@ -1293,7 +1293,7 @@ extension NavigationHost {
         let trailing = shape.map { shown(barItems(Array($0.trailing.reversed()), c, stillCurrent: stillCurrent), in: c) + filters }
         guard stillCurrent() else { return false }
         let ids = Set(((shape?.leading ?? []) + (shape?.trailing ?? [])).map(\.id))
-        c.barItemsMade = c.barItemsMade.filter { ids.contains($0.key) }
+        c.barItemsMade = c.barItemsMade.filter { ids.contains($0.key) }; c.barItemDimmed = c.barItemDimmed.filter { ids.contains($0.key) }
         c.barSpaces = c.barSpaces.filter { ids.contains($0.key) }
         // Items that come or go on a route that shows animate, as UIKit's own
         // do; a route's first items appear with it.

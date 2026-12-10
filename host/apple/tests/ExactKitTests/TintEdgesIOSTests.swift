@@ -603,5 +603,220 @@ final class TintEdgesIOSTests: XCTestCase {
         assertColor(try glyphColor(at: 0), red)
         assertColor(try glyphColor(at: trailingIndex), green)
     }
+
+    // A dialog sheet's navigation bar is outside `registerStack`: its badge faces dim behind an
+    // alert presented over the sheet and recover once the alert dismisses.
+    func testDialogSheetBarBadgesDimBehindAnAlertAndRecover() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "a sheet and alert need a scene window") }
+        let p = mount()
+        window.tintColor = red
+        p.viewport.tintColor = red
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+            ["op": "create", "id": 2, "kind": "view",
+             "props": ["id": "sheet-badge", "semanticTag": "dialog", "accessibilityRole": "dialog", "accessibilityLabelledBy": "sheet-title"],
+             "style": ["accent_color": [255, 0, 0, 255]]],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 200.0, "w": 400.0, "h": 240.0],
+            ["op": "create", "id": 30, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 400.0, "h": 44.0],
+            ["op": "create", "id": 32, "kind": "text", "props": ["text": "Details", "id": "sheet-title", "accessibilityRole": "heading"]],
+            ["op": "frame", "id": 32, "x": 100.0, "y": 10.0, "w": 200.0, "h": 24.0],
+            ["op": "create", "id": 33, "kind": "button", "handlers": ["press"]],
+            ["op": "frame", "id": 33, "x": 340.0, "y": 4.0, "w": 40.0, "h": 36.0],
+            ["op": "create", "id": 34, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 35, "kind": "text", "props": ["text": "A"], "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Body"]],
+            ["op": "frame", "id": 3, "x": 20.0, "y": 60.0, "w": 360.0, "h": 24.0],
+            ["op": "children", "id": 34, "ids": [35]], ["op": "children", "id": 33, "ids": [34]],
+            ["op": "children", "id": 30, "ids": [32, 33]], ["op": "children", "id": 2, "ids": [30, 3]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        defer {
+            p.menus.reset()
+            waitFor("the dialog sheet is dismissed") { self.controller.presentedViewController == nil && !p.menus.inTransition }
+        }
+        p.dialogCommand("showModal", "sheet-badge")
+        waitFor("the dialog sheet is presented") { self.controller.presentedViewController?.viewIfLoaded?.window != nil && !p.menus.inTransition }
+        let sheetNav = try XCTUnwrap(controller.presentedViewController as? UINavigationController)
+        sheetNav.view.tintColor = red
+        let bar = try XCTUnwrap(p.navigationHost.dialogBars[2])
+        let item = try XCTUnwrap(bar.barItemsMade[33]?.bar)
+        func check(_ item: UIBarButtonItem, expectedDimmed: Bool) throws {
+            let image = UIImageView(image: try XCTUnwrap(item.image)); image.frame.size = CGSize(width: 36, height: 36)
+            let current = expectedDimmed ? dimmed(red) : red
+            assertColor(try pixel(image, x: 0.1), current, alpha: Double(current.cgColor.alpha) * 255)
+        }
+        try check(item, expectedDimmed: false)
+        // Dim the sheet's hierarchy as UIKit dims behind an alert over a sheet.
+        sheetNav.view.tintAdjustmentMode = .dimmed
+        defer { sheetNav.view.tintAdjustmentMode = .automatic }
+        XCTAssertEqual(sheetNav.navigationBar.tintAdjustmentMode, .dimmed)
+        try check(item, expectedDimmed: true)
+        bar.barItemsMade[33] = nil
+        let rebuilt = try XCTUnwrap(p.navigationHost.barItems([HeaderShape.Item(try XCTUnwrap(p.views[33]))], bar).first)
+        try check(rebuilt, expectedDimmed: true)
+        sheetNav.view.tintAdjustmentMode = .automatic
+        XCTAssertEqual(sheetNav.navigationBar.tintAdjustmentMode, .normal)
+        try check(rebuilt, expectedDimmed: false)
+    }
+
+    // A route's bottom toolbar badge dims behind an alert and recovers when dimming ends.
+    func testRouteBottomToolbarBadgesDimBehindAnAlertAndRecover() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "an alert needs a scene window") }
+        let p = mount()
+        window.tintColor = red
+        p.viewport.tintColor = red
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 10, "kind": "view", "props": ["accessibilityRole": "toolbar", "toolbarPlacement": "bottom"]],
+            ["op": "create", "id": 11, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 12, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 13, "kind": "text", "props": ["text": "B"], "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "children", "id": 12, "ids": [13]], ["op": "children", "id": 11, "ids": [12]],
+            ["op": "children", "id": 10, "ids": [11]], ["op": "children", "id": 1, "ids": [10]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let nav = p.navigationHost.makeNavigation(first: nil)
+        nav.setViewControllers([route], animated: false)
+        window.rootViewController = nav
+        controller = route
+        XCTAssertTrue(p.navigationHost.projectBottomToolbar(route, in: nav))
+        p.navigationHost.showBottomToolbar(nav, for: route, animated: false)
+        nav.view.layoutIfNeeded()
+        let item = try XCTUnwrap(route.bottomToolbar?.barItemsMade[11]?.bar)
+        func check(_ item: UIBarButtonItem, expectedDimmed: Bool) throws {
+            let image = UIImageView(image: try XCTUnwrap(item.image)); image.frame.size = CGSize(width: 36, height: 36)
+            let current = expectedDimmed ? dimmed(red) : red
+            assertColor(try pixel(image, x: 0.1), current, alpha: Double(current.cgColor.alpha) * 255)
+        }
+        try check(item, expectedDimmed: false)
+        try alert {
+            XCTAssertEqual(nav.navigationBar.tintAdjustmentMode, .dimmed)
+            try check(item, expectedDimmed: true)
+        }
+        try check(item, expectedDimmed: false)
+    }
+
+    // In a collapsed split, UIKit shows the detail route's bar items in the list stack's bar:
+    // dimming the list's bar retints the nested detail's top and bottom toolbar badges.
+    func testCollapsedSplitDetailBarBadgesDimWithListBarAndRecover() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "a split and alert need a scene window") }
+        let p = mount()
+        window.tintColor = red
+        p.viewport.tintColor = red
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 20, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 21, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 22, "kind": "text", "props": ["text": "D"], "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "create", "id": 30, "kind": "view", "props": ["accessibilityRole": "toolbar", "toolbarPlacement": "bottom"]],
+            ["op": "create", "id": 31, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 32, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 33, "kind": "text", "props": ["text": "T"], "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "children", "id": 21, "ids": [22]], ["op": "children", "id": 20, "ids": [21]],
+            ["op": "children", "id": 32, "ids": [33]], ["op": "children", "id": 31, "ids": [32]],
+            ["op": "children", "id": 30, "ids": [31]], ["op": "children", "id": 2, "ids": [20, 30]],
+            ["op": "roots", "ids": [1, 2]],
+        ]))
+        let listRoute = RouteController(try XCTUnwrap(p.views[1]))
+        let detailRoute = RouteController(try XCTUnwrap(p.views[2]))
+        let listNav = p.navigationHost.makeNavigation(first: nil)
+        let detailNav = p.navigationHost.makeNavigation(first: nil)
+        let split = SplitIOS(list: listNav, detail: detailNav) { vcs, nav, animated in
+            nav.setViewControllers(vcs, animated: animated)
+            return true
+        }
+        p.navigationHost.split = split
+        defer { p.navigationHost.split = nil }
+        listNav.setViewControllers([listRoute], animated: false)
+        detailNav.setViewControllers([detailRoute], animated: false)
+        split.controller.setViewController(listNav, for: .primary)
+        split.controller.setViewController(detailNav, for: .secondary)
+        window.traitOverrides.horizontalSizeClass = .compact
+        window.rootViewController = split.controller
+        controller = split.controller
+        split.controller.view.layoutIfNeeded()
+        split.controller.show(.secondary)
+        waitFor("the split collapses with detail nested in list") { split.controller.isCollapsed && split.nested }
+        let topItem = try XCTUnwrap(p.navigationHost.barItems([HeaderShape.Item(try XCTUnwrap(p.views[20]))], detailRoute).first)
+        detailRoute.navigationItem.rightBarButtonItems = [topItem]
+        XCTAssertTrue(p.navigationHost.projectBottomToolbar(detailRoute, in: detailNav))
+        p.navigationHost.showBottomToolbar(detailNav, for: detailRoute, animated: false)
+        p.navigationHost.showBottomToolbar(listNav, for: detailRoute, animated: false)
+        let bottomItem = try XCTUnwrap(detailRoute.bottomToolbar?.barItemsMade[31]?.bar)
+        func check(_ item: UIBarButtonItem, expectedDimmed: Bool) throws {
+            let image = UIImageView(image: try XCTUnwrap(item.image)); image.frame.size = CGSize(width: 36, height: 36)
+            let current = expectedDimmed ? dimmed(red) : red
+            assertColor(try pixel(image, x: 0.1), current, alpha: Double(current.cgColor.alpha) * 255)
+        }
+        try check(topItem, expectedDimmed: false)
+        try check(bottomItem, expectedDimmed: false)
+        try alert {
+            XCTAssertEqual(listNav.navigationBar.tintAdjustmentMode, .dimmed)
+            try check(topItem, expectedDimmed: true)
+            try check(bottomItem, expectedDimmed: true)
+        }
+        try check(topItem, expectedDimmed: false)
+        try check(bottomItem, expectedDimmed: false)
+    }
+
+    // A badge created for an arriving route (before joining a dimmed stack) draws dimmed on first
+    // paint; one created before its route has any stack redraws dimmed when the route joins.
+    func testBarBadgeMadeBeforeJoiningADimmedStackDrawsDimmed() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "an alert needs a scene window") }
+        let p = mount()
+        window.tintColor = red
+        p.viewport.tintColor = red
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 20, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 21, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 22, "kind": "text", "props": ["text": "A"], "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "create", "id": 30, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 31, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 32, "kind": "text", "props": ["text": "B"], "style": ["text_color": [0, 255, 0, 255]]],
+            ["op": "children", "id": 21, "ids": [22]], ["op": "children", "id": 20, "ids": [21]], ["op": "children", "id": 2, "ids": [20]],
+            ["op": "children", "id": 31, "ids": [32]], ["op": "children", "id": 30, "ids": [31]], ["op": "children", "id": 3, "ids": [30]],
+            ["op": "roots", "ids": [1, 2, 3]],
+        ]))
+        let rootRoute = RouteController(try XCTUnwrap(p.views[1]))
+        let arrivingRoute = RouteController(try XCTUnwrap(p.views[2]))
+        let lateRoute = RouteController(try XCTUnwrap(p.views[3]))
+        arrivingRoute.host = p.navigationHost
+        lateRoute.host = p.navigationHost
+        let nav = p.navigationHost.makeNavigation(first: nil)
+        nav.setViewControllers([rootRoute], animated: false)
+        window.rootViewController = nav
+        controller = nav
+        nav.view.layoutIfNeeded()
+        func check(_ item: UIBarButtonItem, expectedDimmed: Bool) throws {
+            let image = UIImageView(image: try XCTUnwrap(item.image)); image.frame.size = CGSize(width: 36, height: 36)
+            let current = expectedDimmed ? dimmed(red) : red
+            assertColor(try pixel(image, x: 0.1), current, alpha: Double(current.cgColor.alpha) * 255)
+        }
+        var arrivingItem: UIBarButtonItem!
+        var lateItem: UIBarButtonItem!
+        try alert {
+            XCTAssertEqual(nav.navigationBar.tintAdjustmentMode, .dimmed)
+            arrivingRoute.arriving = nav
+            XCTAssertNil(arrivingRoute.navigationController)
+            arrivingItem = try XCTUnwrap(p.navigationHost.barItems([HeaderShape.Item(try XCTUnwrap(p.views[20]))], arrivingRoute).first)
+            try check(arrivingItem, expectedDimmed: true)
+
+            XCTAssertNil(lateRoute.navigationController)
+            XCTAssertNil(lateRoute.arriving)
+            lateItem = try XCTUnwrap(p.navigationHost.barItems([HeaderShape.Item(try XCTUnwrap(p.views[30]))], lateRoute).first)
+            try check(lateItem, expectedDimmed: false)
+            nav.setViewControllers([rootRoute, arrivingRoute, lateRoute], animated: false)
+            try check(lateItem, expectedDimmed: true)
+        }
+        try check(arrivingItem, expectedDimmed: false)
+        try check(lateItem, expectedDimmed: false)
+    }
 }
 #endif

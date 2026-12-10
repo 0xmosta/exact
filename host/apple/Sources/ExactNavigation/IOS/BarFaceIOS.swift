@@ -735,28 +735,115 @@ final class BarFaceTintView: UIView {
 }
 
 extension NavigationHost {
-    func retintBarFaces(in nav: UINavigationController) {
-        let dimmed = nav.navigationBar.tintAdjustmentMode == .dimmed
-        for route in nav.viewControllers.compactMap({ $0 as? RouteController }) {
-            for made in route.barItemsMade.values {
-                // The item's whole image: its authored box too, not the face alone (`Item.image`).
-                // `image` draws the face again, so only a face with tint ink redraws here.
-                if made.item.badge?.hasTintShare == true { made.bar.image = made.item.image(dimmed: dimmed) }
-                #if os(tvOS)
-                if let dot = made.item.dot, dot.tintShare != nil { made.bar.image = dot.image(dimmed: dimmed) }
-                #endif
-                if made.item.usesCompositedBadge, let ib = made.item.itemBadge, ib.bgTintShare != nil {
-                    made.bar.image = made.item.image(dimmed: dimmed)
+    /// The stack whose bars display `nav`'s items: when a split collapses, a pushed
+    /// column's items show in the list stack's navigation bar and toolbar (LLP 1127 §1).
+    func ownerStack(of nav: UINavigationController) -> UINavigationController {
+        #if os(iOS)
+        if let s = split, s.isNested(nav) { return s.list }
+        if let s = tabSplits.values.first(where: { $0.isNested(nav) }) { return s.list }
+        #endif
+        return nav
+    }
+
+    /// Whether the bar presenting `store`'s items is currently dimmed by UIKit.
+    /// Reads `RouteController.arriving` before the route joins its stack so items
+    /// created for an already-dimmed stack draw dimmed on first paint.
+    func barDimmed(for store: any BarItemStore) -> Bool {
+        #if os(iOS)
+        if let dialog = store as? DialogBar {
+            return dialog.navigationController?.navigationBar.tintAdjustmentMode == .dimmed
+        }
+        let route = (store as? RouteController) ?? ((store as? BottomToolbarItems)?.controller as? RouteController)
+        guard let nav = route?.arriving ?? store.navigationController else { return false }
+        let owner = ownerStack(of: nav)
+        if store is BottomToolbarItems {
+            return owner.toolbar?.tintAdjustmentMode == .dimmed
+                || owner.navigationBar.tintAdjustmentMode == .dimmed
+                || owner.viewIfLoaded?.tintAdjustmentMode == .dimmed
+        }
+        return owner.navigationBar.tintAdjustmentMode == .dimmed
+        #else
+        return (store as? RouteController)?.arriving?.navigationBar.tintAdjustmentMode == .dimmed
+            || store.navigationController?.navigationBar.tintAdjustmentMode == .dimmed
+        #endif
+    }
+
+    private func retintBarItems(in store: any BarItemStore, dimmed: Bool, onlyIfChanged: Bool = false) {
+        for (id, made) in store.barItemsMade {
+            if onlyIfChanged, store.barItemDimmed[id] == dimmed { continue }
+            // The item's whole image: its authored box too, not the face alone (`Item.image`).
+            // `image` draws the face again, so only a face with tint ink redraws here.
+            if made.item.badge?.hasTintShare == true { made.bar.image = made.item.image(dimmed: dimmed) }
+            #if os(tvOS)
+            if let dot = made.item.dot, dot.tintShare != nil { made.bar.image = dot.image(dimmed: dimmed) }
+            #endif
+            if made.item.usesCompositedBadge, let ib = made.item.itemBadge, ib.bgTintShare != nil || ib.fgFollowsTint {
+                made.bar.image = made.item.image(dimmed: dimmed)
+            }
+            store.barItemDimmed[id] = dimmed
+        }
+    }
+
+    private func barRoutes(in nav: UINavigationController) -> [RouteController] {
+        var routes: [RouteController] = []
+        for vc in nav.viewControllers {
+            if let route = vc as? RouteController { routes.append(route) }
+            else if let nested = vc as? UINavigationController {
+                routes.append(contentsOf: nested.viewControllers.compactMap { $0 as? RouteController })
+            }
+        }
+        #if os(iOS)
+        for s in [split].compactMap({ $0 }) + Array(tabSplits.values) where s.list === nav {
+            for col in [s.supplementary, s.detail].compactMap({ $0 }) where s.isNested(col) {
+                for case let route as RouteController in col.viewControllers where !routes.contains(where: { $0 === route }) {
+                    routes.append(route)
                 }
             }
         }
+        #endif
+        return routes
     }
+
+    func retintBarFaces(for route: RouteController, in nav: UINavigationController, onlyIfChanged: Bool = false) {
+        let owner = ownerStack(of: nav)
+        let dimmed = owner.navigationBar.tintAdjustmentMode == .dimmed
+        retintBarItems(in: route, dimmed: dimmed, onlyIfChanged: onlyIfChanged)
+        #if os(iOS)
+        if let bottom = route.bottomToolbar {
+            let toolbarDimmed = owner.toolbar?.tintAdjustmentMode == .dimmed || dimmed
+            retintBarItems(in: bottom, dimmed: toolbarDimmed, onlyIfChanged: onlyIfChanged)
+        }
+        #endif
+    }
+
+    func retintBarFaces(in nav: UINavigationController, onlyIfChanged: Bool = false) {
+        let owner = ownerStack(of: nav)
+        let dimmed = owner.navigationBar.tintAdjustmentMode == .dimmed
+        #if os(iOS)
+        let toolbarDimmed = owner.toolbar?.tintAdjustmentMode == .dimmed || dimmed
+        #endif
+        for route in barRoutes(in: owner) {
+            retintBarItems(in: route, dimmed: dimmed, onlyIfChanged: onlyIfChanged)
+            #if os(iOS)
+            if let bottom = route.bottomToolbar {
+                retintBarItems(in: bottom, dimmed: toolbarDimmed, onlyIfChanged: onlyIfChanged)
+            }
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    func retintBarFaces(in dialogBar: DialogBar, onlyIfChanged: Bool = false) {
+        let dimmed = dialogBar.navigationController?.navigationBar.tintAdjustmentMode == .dimmed
+        retintBarItems(in: dialogBar, dimmed: dimmed, onlyIfChanged: onlyIfChanged)
+    }
+    #endif
 
     #if os(iOS)
     func badgeBar(of store: any BarItemStore) -> UIView? {
         let route = (store as? RouteController) ?? ((store as? BottomToolbarItems)?.controller as? RouteController)
         guard let nav = route?.arriving ?? store.navigationController else { return nil }
-        return store is BottomToolbarItems ? nav.toolbar : shownBar(of: nav)
+        return store is BottomToolbarItems ? ownerStack(of: nav).toolbar : shownBar(of: nav)
     }
 
     func ensureBadgeOverlay(for store: any BarItemStore, prepare: Bool) {
@@ -779,7 +866,7 @@ extension NavigationHost {
     }
 
     func layoutToolbarBadges(in nav: UINavigationController) {
-        let nav = split.flatMap { $0.nested && nav === $0.detail ? $0.list : nil } ?? nav
+        let nav = ownerStack(of: nav)
         guard let stack = stacks[ObjectIdentifier(nav)],
               let owner = nav.tabBarController?.viewIfLoaded ?? nav.viewIfLoaded else { return }
         guard barTop(nav)?.toolbarItems?.contains(where: { ($0 as? BadgeBarItem)?.paintBadge != nil }) == true else {
@@ -804,7 +891,7 @@ extension NavigationHost {
     /// split's list column, the detail's top shows them in that column's
     /// bar (LLP 1127 §1, item 2).
     func shownBar(of controller: UINavigationController) -> UINavigationBar {
-        split.flatMap { $0.nested && controller === $0.detail ? $0.list.navigationBar : nil } ?? controller.navigationBar
+        ownerStack(of: controller).navigationBar
     }
     func shownBarItem(_ id: UInt32) -> UIBarButtonItem? {
         #if os(iOS)

@@ -3,8 +3,9 @@
 // (`xml/exact_channels.xml`, `Channels.kt`), their names and descriptions as string resources per strings table,
 // their sounds in `res/raw`, the status bar's small icon from the manifest's `monochrome` icon, and Firebase's
 // options from `google-services.json` for an app that pushes.
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
+import { androidImplementations } from '../js/bake/src/typescript.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { encodePng } from './png.mjs';
 
@@ -139,6 +140,50 @@ export function androidNotificationResources(manifest, dir, res, { channels, loc
   if (Array.isArray(activities) && activities.length) write('raw/exact_activities.json', `${JSON.stringify(activities)}\n`);
   if (!icon) write('drawable/exact_notification.xml', '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@android:drawable/ic_popup_reminder" />\n');
   return { icon: !!icon };
+}
+
+/** Shipped Android reader sources, Gradle scripts, and host packagers whose edits require a new APK (LLP 1030.007 §6). */
+const ANDROID_READER_INPUTS = [
+  'host/android/app/src/main', 'host/android/app/src/car', 'host/android/app/src/compose',
+  'host/android/app/src/nocompose', 'host/android/app/src/novideo', 'host/android/app/src/playback', 'host/android/app/src/video',
+  'host/android/canvas/src/main', 'host/android/video/src/main', 'host/android/widgets/src/main',
+  'host/android/soundarm/sound_arm.c', 'host/android/soundarm/sound_wav.c', 'host/android/soundarm/sound_wav.h',
+  'host/apple/soundarm/sound_mixer.c', 'host/apple/soundarm/sound_mixer.h', 'host/apple/soundarm/sound_render.c', 'host/apple/soundarm/sound_render.h',
+  'host/android/settings.gradle.kts', 'host/android/build.gradle.kts', 'host/android/gradle.properties',
+  'host/android/app/build.gradle.kts', 'host/android/app/proguard-rules.pro', 'host/android/app/proguard-development.pro', 'host/android/app/proguard-legacy.pro',
+  'host/android/canvas/build.gradle.kts', 'host/android/canvas/proguard-rules.pro',
+  'host/android/video/build.gradle.kts', 'host/android/widgets/build.gradle.kts', 'host/android/widgets/proguard-rules.pro',
+  'scripts/agent-android.mjs', 'scripts/android-abi.mjs', 'scripts/android-channels.mjs',
+];
+
+/** Binary-input paths for an Android APK build receipt: reader Kotlin/Gradle, app Kotlin/locks, bound package Kotlin, and Firebase config. */
+export function androidHostInputs(root, app, { compat, extensions, env = process.env } = {}) {
+  const required = ANDROID_READER_INPUTS.map((path) => resolve(root, path));
+  const optional = [
+    resolve(app.dir, 'modules/android'),
+    resolve(app.dir, 'gradle.lockfile'),
+    resolve(app.dir, 'gradle-verification.xml'),
+    ...androidGoogleServicesInputs(app, { compat, extensions, env }),
+  ];
+  for (const impl of extensions ? androidImplementations(app.dir, extensions) : []) {
+    required.push(...impl.dirs, impl.mavenSource);
+  }
+  return { required, optional };
+}
+
+/** Atomically write Android `.build.json` and packaging receipts after Gradle succeeds. */
+export function writeAndroidBakeOutputs(dir, bakes, stringify) {
+  mkdirSync(dir, { recursive: true });
+  const atomic = (to, data) => { writeFileSync(`${to}.${process.pid}.tmp`, data); renameSync(`${to}.${process.pid}.tmp`, to); };
+  for (const r of bakes) {
+    const stem = `android-${r.compat.target}`, out = r.androidOut;
+    if (out && existsSync(out)) {
+      for (const [f, s] of [['compat.json', '.json'], ['app.plan', '.plan'], ['artifacts.json', '.artifacts.json']]) if (existsSync(resolve(out, f))) atomic(resolve(dir, stem + s), readFileSync(resolve(out, f)));
+      const map = resolve(out, 'app.plan.map.json'), copy = resolve(dir, `${stem}.plan.map.json`);
+      if (existsSync(map)) atomic(copy, readFileSync(map)); else rmSync(copy, { force: true });
+    }
+    atomic(resolve(dir, `${stem}.build.json`), `${stringify(r)}\n`);
+  }
 }
 
 /** The receiver that makes the channels again when the app is updated, with no session (D1), inside the manifest

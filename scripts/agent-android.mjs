@@ -43,7 +43,7 @@ import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidge
 import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes, rawAndroidWebCredentials } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
-import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
+import { CHANNELS_RECEIVER, androidNotificationResources, googleServices, writeAndroidBakeOutputs } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
@@ -236,7 +236,8 @@ export function androidDeploy(app, bin, env, appServerUrl, backend) {
       const child = lease.ports.length
         ? spawnCarrier(['headless', tool, serial, command, JSON.stringify(lease)], env)
         : spawn(tool, ['-s', serial, 'shell', '-T', command], { stdio: ['pipe', 'pipe', 'pipe'] });
-      return child.on('close', releasePorts).on('error', releasePorts);
+      const end = () => { try { releasePorts(); } catch (error) { console.error(`android cleanup: ${error.message}`); } };
+      return child.on('close', end).on('error', end);
     },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
@@ -368,9 +369,12 @@ function readerDeploy(app, apk, env, reverse) {
   const { EXACT_AGENT_STORED: storedSeed, ...publicVars } = vars;
   return {
     serial, dir, shot, cleanup,
-    spawn: () => spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
-      storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
-      .on('close', cleanup).on('error', releasePorts),
+    spawn: () => {
+      const safe = (fn) => (...args) => { try { fn(...args); } catch (error) { console.error(`android cleanup: ${error.message}`); } };
+      return spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
+        storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
+        .on('close', safe(cleanup)).on('error', safe(releasePorts));
+    },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
       if (r.status !== 0) throw new Error(`adb pull the screenshot: ${(r.stderr || r.stdout).trim()}`);
@@ -1193,11 +1197,8 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   writeAndroidBuildReceipts(app, env, bakes);
   return apk;
 }
-/** Write Android's `.build.json` receipts preserving exact JSON numbers (e.g. `1.0`). */
-export function writeAndroidBuildReceipts(app, env, bakes) {
-  const dir = bakeOutput(app, env); mkdirSync(dir, { recursive: true });
-  for (const r of bakes) { const p = resolve(dir, `android-${r.compat.target}.build.json`); writeFileSync(`${p}.${process.pid}.tmp`, `${stringifyExactJson(r)}\n`); renameSync(`${p}.${process.pid}.tmp`, p); }
-}
+/** Write Android's `.build.json` and packaging receipts after Gradle succeeds, preserving exact JSON numbers (e.g. `1.0`). */
+export const writeAndroidBuildReceipts = (app, env, bakes) => writeAndroidBakeOutputs(bakeOutput(app, env), bakes, stringifyExactJson);
 
 /** Where to run the lock-writing command, through the app's launcher or this repository. */
 export function androidLockCommand(app) {

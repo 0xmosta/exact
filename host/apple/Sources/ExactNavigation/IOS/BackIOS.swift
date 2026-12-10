@@ -1080,16 +1080,16 @@ extension NavigationHost {
         }
         #endif
         presenter.views[i.id]?.rejectNativeActiveProperties(on: "UIBarButtonItem", supporting: i.supportsActiveColor ? ["press_color"] : [])
+        let dimmed = barDimmed(for: c)
         // A menu reads its rows through the button's view: a new view, a new menu.
         let button = i.menu ? presenter.views[i.id] : nil
-        if let made = c.barItemsMade[i.id], !c.dirtyBarItems.contains(i.id), made.item == i, button?.incarnation == made.menuFrom {
+        if let made = c.barItemsMade[i.id], !c.dirtyBarItems.contains(i.id), made.item == i, button?.incarnation == made.menuFrom, c.barItemDimmed[i.id] == dimmed {
             c.barPresses.append(made.press)
             #if os(iOS)
             if (made.bar as? BadgeBarItem)?.paintBadge != nil { ensureBadgeOverlay(for: c, prepare: true) }
             #endif
             return made.bar
         }
-        let dimmed = c.navigationController?.navigationBar.tintAdjustmentMode == .dimmed
         let image = i.image(dimmed: dimmed)
         let accent = presenter.views[i.id]?.ownAccent
         // The same control as last time, still a menu or not and still a
@@ -1098,7 +1098,7 @@ extension NavigationHost {
         if let made = c.barItemsMade[i.id], made.item.menu == i.menu, (made.bar.image != nil) == (image != nil) {
             let wasDirty = c.dirtyBarItems.contains(i.id)
             c.dirtyBarItems.insert(i.id)
-            if let image, wasDirty || !made.item.hasSameImage(as: i) {
+            if let image, wasDirty || c.barItemDimmed[i.id] != dimmed || !made.item.hasSameImage(as: i) {
                 if #available(iOS 17.0, tvOS 17.0, *), image.isSymbolImage {
                     made.bar.setSymbolImage(image, contentTransition: .replace)
                 } else { made.bar.image = image }
@@ -1121,6 +1121,7 @@ extension NavigationHost {
             if stillCurrent?() == false { return configured }
             c.barPresses.append(made.press)
             c.barItemsMade[i.id] = (i, made.bar, made.press, button?.incarnation)
+            c.barItemDimmed[i.id] = dimmed
             c.dirtyBarItems.remove(i.id)
             #if os(iOS)
             updateBadgeOverlay(made.bar, for: i, in: c, accent: accent)
@@ -1143,6 +1144,7 @@ extension NavigationHost {
                 ?? BadgeBarItem(title: i.title, style: .plain, target: press, action: action)
         }
         c.barItemsMade[i.id] = (i, item, press, button?.incarnation)
+        c.barItemDimmed[i.id] = dimmed
         c.dirtyBarItems.insert(i.id)
         #if os(iOS)
         updateBadgeOverlay(item, for: i, in: c, accent: accent)

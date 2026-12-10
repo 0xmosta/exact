@@ -164,6 +164,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// The bar items last made, by node: one whose kind is unchanged is
     /// updated in place, so UIKit's glass animates the change (`barItemMade`).
     var barItemsMade: [UInt32: (item: HeaderShape.Item, bar: UIBarButtonItem, press: BarPress, menuFrom: UInt64?)] = [:]
+    /// Last `tintAdjustmentMode == .dimmed` state each bar item image was baked for (`BarFaceIOS.swift`).
+    var barItemDimmed: [UInt32: Bool] = [:]
     /// Kept bar item IDs currently mid-write so an aborted projection never trusts stale cache on retry.
     var dirtyBarItems: Set<UInt32> = []
     /// Whether the bar has been projected: the items of a later projection animate where it shows.
@@ -458,6 +460,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     }
 
     // Its route is laid out in this view's bounds (LLP 1123 D2).
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if let nav = parent as? UINavigationController {
+            host?.retintBarFaces(for: self, in: nav, onlyIfChanged: true)
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !NodeView.probingScroll else { return }
@@ -781,7 +790,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.willMove(toParent: parent)
         guard let parent else { return }
         held = true
-        if let nav = parent as? UINavigationController { lastStack = nav }
+        if let nav = parent as? UINavigationController {
+            lastStack = nav
+            host?.retintBarFaces(for: self, in: nav, onlyIfChanged: true)
+        }
         host?.moved(into: parent)
         host?.moved(root: self)
     }

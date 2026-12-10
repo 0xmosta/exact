@@ -1002,6 +1002,7 @@ extension NavigationHost {
     private func showNavigationBar(_ nav: UINavigationController, for route: RouteController?, animated: Bool) {
         let c = route ?? barTop(nav)
         guard let stack = stacks[ObjectIdentifier(nav)] else { return }
+        retintBarFaces(in: nav, onlyIfChanged: true)
         // The bar's tint is the route's accent, as a hand-built app tints its bar for the screen it shows:
         // its title, items and field in the tint draw it and grey behind a sheet or an alert. A tint a
         // hatch gave the bar stays (`NavigationStack.hatchTintsBar`).
