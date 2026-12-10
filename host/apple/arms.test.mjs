@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -370,5 +370,27 @@ test('workspace relocation keeps module-cache, ObjC, root, app, sound-object, an
       expect(existsSync(placed.values.replace(/\.swiftconstvalues$/, '.template.swiftconstvalues'))).toBe(false);
       expect(invokes).toBe(2 + stale.length + build);
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('snapshotSources preserves mtime of unchanged files and prunes removed ones', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-snapshot-mtime-'));
+  try {
+    const a = resolve(dir, 'A.swift'), b = resolve(dir, 'B.swift'), out = resolve(dir, 'copies');
+    writeFileSync(a, 'let a = 1\n');
+    writeFileSync(b, 'let b = 2\n');
+    const first = snapshotSources([a, b], out);
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(first.copies[0], past, past);
+    const mtimeBefore = statSync(first.copies[0]).mtimeMs;
+    // Unchanged A keeps its mtime; removed B is pruned from `copies`.
+    const second = snapshotSources([a], out);
+    expect(second.copies).toEqual([first.copies[0]]);
+    expect(statSync(second.copies[0]).mtimeMs).toBe(mtimeBefore);
+    expect(existsSync(first.copies[1])).toBe(false);
+    // Changing A updates the copy.
+    writeFileSync(a, 'let a = 2\n');
+    snapshotSources([a], out);
+    expect(readFileSync(second.copies[0], 'utf8')).toBe('let a = 2\n');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

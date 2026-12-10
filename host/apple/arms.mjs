@@ -237,17 +237,24 @@ export function rosterRoutes({ tv, device, packageDir, missingSlice, platform = 
 /** The app's own sources copied into `dir` as they are when the build begins: the
  * arms compile the copies, so an edit made while the build runs lands in the next
  * build instead of failing this one (swiftc: "input file … was modified during the
- * build"). `key` names a copy by its author's path, so the arm cache keys as before;
- * `authored` puts the author's paths back into a compiler's output. */
+ * build"). Unchanged copies are left untouched so their mtimes stay stable for
+ * incremental `swiftc`, and removed sources are pruned from `dir`. `key` names a
+ * copy by its author's path, so the arm cache keys as before; `authored` puts the
+ * author's paths back into a compiler's output. */
 export function snapshotSources(files, dir) {
   mkdirSync(dir, { recursive: true });
-  const real = realpathSync(dir), authored = new Map();
+  const real = realpathSync(dir), authored = new Map(), kept = new Set();
   const copies = files.map((file) => {
-    const copy = resolve(dir, basename(file));
-    copyFileSync(file, copy);
-    authored.set(resolve(real, basename(file)), file).set(copy, file); // the longer /private/var… first
+    const name = basename(file), copy = resolve(dir, name);
+    kept.add(name);
+    const next = readFileSync(file);
+    if (!existsSync(copy) || !readFileSync(copy).equals(next)) writeFileSync(copy, next);
+    authored.set(resolve(real, name), file).set(copy, file); // the longer /private/var… first
     return copy;
   });
+  for (const entry of readdirSync(dir)) {
+    if (!kept.has(entry)) rmSync(resolve(dir, entry), { force: true });
+  }
   return {
     copies,
     key: (arg) => authored.get(arg) ?? arg,
