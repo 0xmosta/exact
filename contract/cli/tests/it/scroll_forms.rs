@@ -275,11 +275,11 @@ fn vocab_prints_each_forms_grammar_under_its_rows() {
 
 #[test]
 fn a_scrollers_node_reply_carries_its_terms() {
-    // @ref LLP 1123 D13, D14 — a document under the session's 47-point top band, padded clear of
-    // it: its scroller, at the band's inner side, reaches it and observes the container region.
+    // @ref LLP 1123 D13, D14 — a document placed at the session's 47-point top band's inner side:
+    // its scroller reaches the band and observes the container region.
     // It scrolls only vertically, so it clears side bands in its content's layout (`crossAxisX`).
     // Its pinned depth is 0: no box is positioned `absolute` or `fixed`, so no overlay covers it
-    let source = "component A\n  view\n    column\n      column padding-top=47\n        column testId=\"list\" overflow-y=\"scroll\" height=300\n          text \"a\"\n      column testId=\"plain\"\n";
+    let source = "component A\n  view\n    column margin-top=47\n      column testId=\"list\" overflow-y=\"scroll\" height=300\n        text \"a\"\n      column testId=\"plain\"\n";
     let mut r = boot(source);
     let root = r.roots()[0];
     let k = r.kernel_mut();
@@ -315,7 +315,7 @@ fn a_scrollers_node_reply_carries_its_terms() {
 fn an_extending_boxs_node_reply_carries_its_extension() {
     // @ref LLP 1123 D13 — a box at the inner side of the session's 47-point top band extends on its
     // top: `auto` goes as far as reach would, the band's 47; a box that extends nothing has none
-    let source = "component A\n  view\n    column\n      column padding-top=47\n        column testId=\"hero\" height=100 -exact-safe-area-extend=\"top\"\n      column testId=\"plain\"\n";
+    let source = "component A\n  view\n    column margin-top=47\n      column testId=\"hero\" height=100 -exact-safe-area-extend=\"top\"\n      column testId=\"plain\"\n";
     let mut r = boot(source);
     let root = r.roots()[0];
     let k = r.kernel_mut();
@@ -337,7 +337,7 @@ fn an_extending_boxs_node_reply_carries_its_extension() {
 fn a_reaching_boxs_node_reply_carries_its_reach() {
     // @ref LLP 1123 D13 — a box at the inner side of the session's 47-point top band with a plain
     // background colour reaches the band; one with a radius besides, and one with none, say nothing
-    let source = "component A\n  view\n    column\n      row padding-top=47\n        column testId=\"fill\" width=100 height=100 background-color=\"#336699\"\n        column testId=\"round\" width=100 height=100 background-color=\"#336699\" border-radius=8\n      column testId=\"plain\"\n";
+    let source = "component A\n  view\n    column margin-top=47\n      row\n        column testId=\"fill\" width=100 height=100 background-color=\"#336699\"\n        column testId=\"round\" width=100 height=100 background-color=\"#336699\" border-radius=8\n      column testId=\"plain\"\n";
     let mut r = boot(source);
     let root = r.roots()[0];
     let k = r.kernel_mut();

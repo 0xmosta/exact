@@ -503,6 +503,16 @@ fn style_value_all(
             out.push(e);
             return;
         }
+        // Other string rows may carry runtime design-token names.
+        if !matches!(a.value, Expr::Str(..)) {
+            for value in contract_checking::value_leaves(&a.value) {
+                if let Err(e) = style_value_leaf(a, value, value.span(), rows, fonts, &mut false) {
+                    out.push(e);
+                    return;
+                }
+            }
+            return;
+        }
     }
     if four_sided(rows) {
         match super::shorthands::sides(&a.name, &a.value) {

@@ -557,11 +557,14 @@ impl<'a> Cx<'a> {
         span: Span,
     ) -> Vec<Stmt> {
         let Some(callee) = callee else {
-            self.refuse(
-                "syntax-call-target",
-                format!("`{target}` is not an action"),
-                span,
-            );
+            // "?" is expansion's stand-in for an action prop already refused at the use site.
+            if target != "?" {
+                self.refuse(
+                    "syntax-call-target",
+                    format!("`{target}` is not an action"),
+                    span,
+                );
+            }
             return Vec::new();
         };
         if self.over {

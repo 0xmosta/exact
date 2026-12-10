@@ -319,16 +319,42 @@ impl Cx<'_, '_> {
                 otherwise,
                 ..
             } => {
-                match infer(cond, scope, shapes) {
-                    Ok(Ty::Bool) => {}
-                    Ok(t) => self.sink.push(
-                        TypeError::rejected("type-condition", "`if` needs a bool", cond.span())
-                            .provisional_if(&t),
-                    ),
-                    Err(e) => self.sink.push(e),
+                // Unwind `else if` and value-`match` chains iteratively so
+                // long chains stay off the call stack.
+                let (mut cond, mut then, mut otherwise) =
+                    (cond, then.as_slice(), otherwise.as_slice());
+                loop {
+                    match infer(cond, scope, shapes) {
+                        Ok(Ty::Bool) => {}
+                        Ok(t) => self.sink.push(
+                            TypeError::rejected("type-condition", "`if` needs a bool", cond.span())
+                                .provisional_if(&t),
+                        ),
+                        Err(e) => self.sink.push(e),
+                    }
+                    self.block(then, scope, lets);
+                    let [next @ Stmt::If {
+                        cond: next_cond,
+                        then: next_then,
+                        otherwise: next_otherwise,
+                        ..
+                    }] = otherwise
+                    else {
+                        self.block(otherwise, scope, lets);
+                        break;
+                    };
+                    if let Some(e) = read_too_early(next, scope, lets) {
+                        self.sink.push(e);
+                        break;
+                    }
+                    if let Some(e) = calls::called_for_value(next, scope, self.shapes) {
+                        self.sink.push(e);
+                        break;
+                    }
+                    cond = next_cond;
+                    then = next_then.as_slice();
+                    otherwise = next_otherwise.as_slice();
                 }
-                self.block(then, scope, lets);
-                self.block(otherwise, scope, lets);
             }
             Stmt::Match {
                 subject,

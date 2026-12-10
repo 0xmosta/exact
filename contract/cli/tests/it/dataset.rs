@@ -370,9 +370,9 @@ component ToggleItem
         &[
             "syntax-missing-provide",
             "syntax-missing-provide",
-            "lower-attr-value",
-            "lower-attr-value",
-            "lower-attr-value",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
         ],
     );
 }
