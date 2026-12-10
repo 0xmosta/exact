@@ -3374,11 +3374,16 @@ boundary; `clip` is not. When a commit moves the area a mandatory scroller rests
 on, the scroller follows it (iOS, macOS, Linux and Windows; on Android the
 reader keeps its offset). A commit that turns a scroller's `scroll-snap-type`
 mandatory snaps it: with the area it rested on if that area moved, otherwise to
-the nearest position (iOS, macOS, Linux and Windows). A virtualized list also reads at most 64 unmounted row
-roots near the projection (iOS, macOS; on Android around its offset when a touch
-lands and around the projection at the release), from their measured or
-estimated sizes, and an unmounted `always` row between the release and the rest
-holds it; descendants and layout-dependent displacement need mounted rows.
+the nearest position (iOS, macOS, Linux and Windows). On iOS, tvOS and macOS a
+written `scrollLeft` or `scrollTop`, or a non-zero `scrollBy(id, x, y)`, snaps
+along each axis `scroll-snap-type` names, as CSS Scroll Snap snaps a
+programmatic scroll (for proximity, only within a third of the snapport), and
+passes over `scroll-snap-stop="always"` areas. A virtualized list also reads at
+most 64 unmounted row roots near the projection (iOS, macOS; on Android around
+its offset when a touch lands and around the projection at the release), from
+their measured or estimated sizes, and an unmounted `always` row between the
+release and the rest holds it; descendants and layout-dependent displacement
+need mounted rows.
 
 To let a person pinch to zoom a photo, a diagram or a board, put it alone in a
 `scroll` and write `-exact-max-zoom` (and `-exact-min-zoom` below 1 to zoom a

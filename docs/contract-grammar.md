@@ -3417,7 +3417,7 @@ An action that takes one more parameter than the binding captures gets a
 | Field | Meaning |
 | --- | --- |
 | `offsetX`, `offsetY` | The point from the node's content box, CSS px (DOM measures from the target's padding edge; a canvas draws in its content box) |
-| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move |
+| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move, on Android's long press, on the menu key's `contextmenu` on iOS and macOS, and on macOS VoiceOver's show menu |
 | `buttons` | DOM's bits: 1 primary, a touch or a pen in contact; 2 secondary; 4 auxiliary; 8 back; 16 forward; 0 on `pointerup` and a hover |
 | `pressure` | 0 to 1: a pen's or a pressed touch's force where the platform measures one, else 0.5 while down and 0 while not |
 | `pointerType` | `mouse`, `pen` or `touch` |
@@ -3446,9 +3446,9 @@ and the contact's `pointerType`. A secondary click in a modal dialog reaches an 
 `contextmenu` behind it, but that ancestor's `contextPopover` stays shut,
 since the modal makes it inert; a press bubbling to an invoker behind the
 modal follows the same rule ([Events](#events)).
-On Apple hosts, the unmodified `ContextMenu` key and Shift+F10 open it at the
-focused node's centre, after `key` handlers run, with `buttons=0` and
-`pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
+On iOS and macOS, the unmodified `ContextMenu` key and Shift+F10 open it at the
+focused node's centre, after `key` handlers run, with `button=-1`, `buttons=0`
+and `pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
 `contextmenu` handler runs before its `contextPopover` opens; either declaration
 is sufficient. On the web, on macOS for a right-click or Control-click, and on
 Windows over a text field, a `contextPopover` hides the system's menu (the
