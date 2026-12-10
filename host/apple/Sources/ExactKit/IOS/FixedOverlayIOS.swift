@@ -15,6 +15,8 @@ package final class FixedHolder: UIView {
         init(_ view: NodeView, order: UInt64) { (self.view, self.order) = (view, order) }
     }
     var entries: [Entry] = []
+    /// The mounted fixed boxes currently hosted directly inside this holder (excluding any lifted into flight).
+    var mountedViews: [NodeView] { entries.compactMap(\.view).filter { $0.superview === self } }
     var onChildrenChanged: (() -> Void)?
     var clearWhenEmpty = false
 
@@ -56,6 +58,10 @@ package final class FixedOverlay {
     }
 
     package func isLifted(_ view: NodeView) -> Bool { mountedIn[view.id] != nil }
+
+    package func isViewportSibling(of view: UIView) -> Bool {
+        viewportHolder.superview != nil && viewportHolder.superview === view.superview
+    }
 
     package func ownsHolder(for view: NodeView) -> Bool {
         let key = ObjectIdentifier(view)

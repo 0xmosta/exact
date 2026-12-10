@@ -200,5 +200,71 @@ final class FrameHealthMacTests: XCTestCase {
         XCTAssertEqual(item.title, "Frame Health Disabled")
         XCTAssertEqual(item.state, .off)
     }
+
+    func testLiveCaptureRecordsStreamedCommitsAndStaysInactiveWhenIdle() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "mac-live-stream-commits")
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let exact = ExactView(session: session)
+        exact.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        window.contentView = exact
+        defer { window.close(); session.destroy() }
+        session.clock = nil
+        session.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "tick 0"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 320.0, "h": 240.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 120.0, "h": 24.0],
+        ]))
+        XCTAssertNil(session.frames.link)
+        let health = session.health
+        let started = health.setAgentCapture("start", duration: 10_000)
+        XCTAssertEqual(started["capture"] as? Bool, true)
+        let baseline = health.metrics(cursor: nil, extra: [:])
+        let cursor = try XCTUnwrap(baseline["cursor"] as? [String: Any])
+
+        // An idle session with no commits or animations keeps the display link off and stays inactive.
+        session.apply(wireBatch([]))
+        let idle = health.metrics(cursor: cursor, extra: [:])
+        let idleFrames = try XCTUnwrap(idle["frames"] as? [String: Any])
+        XCTAssertEqual(idle["status"] as? String, "inactive")
+        XCTAssertEqual(idleFrames["callbacks"] as? String, "0")
+        XCTAssertEqual(idleFrames["intervals"] as? String, "0")
+        XCTAssertEqual((idle["work"] as? [String: Any])?["records"] as? String, "0")
+        XCTAssertNil(session.frames.link)
+
+        // Streamed data commits outside the frame loop start the display link and record callbacks,
+        // continuous intervals across empty intermediate ticks, and work records.
+        let period = 1.0 / 60.0
+        var t = CACurrentMediaTime() - 4 * period
+        session.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "tick 1"]]]))
+        XCTAssertNotNil(session.frames.link)
+        session.frames.tick(timestamp: t, targetTimestamp: t + period)
+        // Intermediate refresh tick with no new chunk must keep the link running without resetting the interval run.
+        t += period
+        session.frames.tick(timestamp: t, targetTimestamp: t + period)
+        XCTAssertNotNil(session.frames.link)
+        XCTAssertEqual(health.snapshot().callbacks, 1, "intermediate wait tick must not record an idle callback")
+        // Second and third streamed chunks advance intervals and work records continuously.
+        for step in 2...3 {
+            session.apply(wireBatch([["op": "props", "id": 2, "set": ["text": "tick \(step)"]]]))
+            t += period
+            session.frames.tick(timestamp: t, targetTimestamp: t + period)
+        }
+        let delta = health.metrics(cursor: cursor, extra: [:])
+        let frames = try XCTUnwrap(delta["frames"] as? [String: Any])
+        let work = try XCTUnwrap(delta["work"] as? [String: Any])
+        XCTAssertEqual(frames["callbacks"] as? String, "3")
+        XCTAssertEqual(frames["intervals"] as? String, "2")
+        XCTAssertEqual(work["records"] as? String, "3")
+        XCTAssertEqual(frames["missedFrames"] as? String, "0")
+
+        _ = health.setAgentCapture("stop")
+        XCTAssertNil(session.frames.link)
+        XCTAssertEqual(health.snapshot().running, 0)
+    }
 }
 #endif

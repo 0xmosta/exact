@@ -450,6 +450,20 @@ impl<D: DataSource> Host<D> {
         self.judge_list_moves();
         // Preserve publication order without a tree insertion for each touch.
         self.queue_flat_descendants();
+        // A same-size `HostBlock` grant or containing-block change leaves a nested
+        // `position: fixed` box's own geometry unchanged, so `LayoutReceipt` skips it.
+        if !self.fixed_nodes.is_empty() {
+            let kernel = self.runner.kernel();
+            self.fixed_nodes.retain(|&key, prev| {
+                let Some(node) = kernel.node_by_key(key) else {
+                    return false;
+                };
+                if closed::fixed_state(&node, kernel) != *prev {
+                    self.pending_layout.insert(key);
+                }
+                true
+            });
+        }
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_layout)
             .into_iter()
             .collect();
@@ -544,9 +558,15 @@ impl<D: DataSource> Host<D> {
                 && !node.style.mask.has(exact_kernel::StyleId::MaxHeight))
             .then_some("true");
             m.derived_prop_str(id, "flexGrows", grows, batch);
-            let (fixed_host, fixed_hidden) = closed::fixed_props(&node, kernel);
+            let fixed = closed::fixed_state(&node, kernel);
+            let (fixed_host, fixed_hidden) = closed::fixed_props_from(fixed);
             m.derived_prop(id, "fixedHost", fixed_host, batch);
             m.derived_prop(id, "fixedHidden", fixed_hidden, batch);
+            if fixed.0.is_some() {
+                self.fixed_nodes.insert(key, fixed);
+            } else {
+                self.fixed_nodes.remove(&key);
+            }
             // The anonymous text item's placement within its content box.
             let offset = kernel.text_line_offset(&node);
             let item = kernel.text_item_box(&node);

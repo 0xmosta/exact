@@ -382,5 +382,35 @@ final class AgreementIOSTests: XCTestCase {
         XCTAssertEqual((unhidden.found.first?["expected"] as? [String: Bool])?["hidden"], true)
         XCTAssertEqual(unhidden.found.first?["hider"] as? String, "display")
     }
+
+    func testButtonMeasurementProbeContainerInSameTurnIsAccountedNotAStray() throws {
+        let session = ExactApp.shared.makeSession(label: "agreement-button-probe")
+        defer { session.destroy() }
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 400)
+        window = UIWindow(frame: frame)
+        let exactView = ExactView(session: session)
+        exactView.frame = frame
+        window.addSubview(exactView)
+        window.makeKeyAndVisible()
+        XCTAssertNil(session.boot(size: frame.size).error)
+        let face = Data(#"{"title":"Measure me","style":"bordered"}"#.utf8)
+        let measured = session.buttonMeasurements.answer(face: face, widthKind: 0, width: 200)
+        XCTAssertGreaterThan(measured.width, 0)
+        let probe = try XCTUnwrap(session.buttonMeasurements.probeView, "probe container stays attached for the rest of this main turn")
+        XCTAssertTrue(probe.superview === exactView)
+
+        // Running `layout agree` in the same turn (before `dropProbes()` runs async) must account for `probe`.
+        let reply = session.agentInstance.agreement(limit: 50)
+        let report = try XCTUnwrap(reply["agreement"] as? [String: Any], "\(reply)")
+        let disagreements = report["disagreements"] as? [[String: Any]] ?? []
+        XCTAssertTrue(disagreements.isEmpty, "button probe container must not be reported as stray: \(disagreements)")
+
+        let dump = session.presenter.inspectionDump(exactView, kind: "view", depth: 2, limit: 100, flatOnly: nil) { v, r in
+            v.convert(r ?? v.bounds, to: session.presenter.viewport)
+        }
+        let entries = try XCTUnwrap(dump["entries"] as? [[String: Any]])
+        XCTAssertTrue(entries.contains { $0["role"] as? String == "probe" && $0["class"] as? String == "UIView" },
+                      "probe container should be classified as role=probe in inspection dump: \(entries)")
+    }
 }
 #endif

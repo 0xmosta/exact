@@ -46,6 +46,7 @@ extension FrameHealth {
     }
 
     func updateCapture(at now: Double) {
+        if !liveCapture { session?.frames.stopLiveCommit() }
         demand(!virtual && (hudEffectiveVisible || agentLeased(at: now)))
         let wanted = enabled && !virtual && (hudVisible || agentCaptureUntil > now)
         guard wanted != (captureID != 0) else { return }
@@ -143,6 +144,9 @@ extension FrameHealth {
         guard enabled else { return }
         let finished = CACurrentMediaTime()
         expireCapture(at: finished)
+        if liveCapture, session.clock == nil, batch.frameWorkTiming == nil, !batch.ops.isEmpty {
+            session.frames.noteLiveCommit(duration: max(0, finished - began), at: finished)
+        }
         applied(batch, began: began, finished: finished, flags: frameFlags(session.frames, session: session))
         maintain(at: finished)
     }

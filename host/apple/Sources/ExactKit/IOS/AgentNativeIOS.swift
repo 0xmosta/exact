@@ -769,6 +769,7 @@ extension Presenter {
         if sub === documentMount { return ("document mount", nil) }
         if sub === root { return ("document", nil) }
         if session?.view?.inspectionOwned.contains(where: { $0 === sub }) == true { return ("probe", nil) }
+        if session?.buttonMeasurements.probeView === sub { return ("probe", nil) }
         #if os(iOS)
         // The readable width's measuring view, in the session view or an owner's view (LLP 1123 D8)
         if ReadableWidthIOS.view(in: parent) === sub { return ("probe", nil) }

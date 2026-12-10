@@ -1083,39 +1083,56 @@ extension Presenter {
         if let active = dialogs.active, active.accessibilityVisible,
            active.props["accessibilityElementsHidden"] != "true", !hidden(active),
            leaving[active.id] == nil { return active }
+        let root = fixedOverlay.modalRoot(for: viewport)
         func path(_ view: NSView) -> [NSView] {
-            Array(sequence(first: view, next: \.superview).prefix { $0 !== viewport }.reversed())
+            Array(sequence(first: view, next: \.superview).prefix { $0 !== root }.reversed())
         }
         func inFront(_ a: NSView, of b: NSView) -> Bool {
             if a.isDescendant(of: b) { return true }
             if b.isDescendant(of: a) { return false }
             for (left, right) in zip(path(a), path(b)) where left !== right {
-                if left.layer?.zPosition != right.layer?.zPosition { return (left.layer?.zPosition ?? 0) > (right.layer?.zPosition ?? 0) }
+                let lz = left.layer?.zPosition ?? 0, rz = right.layer?.zPosition ?? 0
+                if lz != rz { return lz > rz }
                 let siblings = left.superview?.subviews ?? []
                 return (siblings.firstIndex(of: left) ?? 0) > (siblings.firstIndex(of: right) ?? 0)
             }
             return false
+        }
+        func opaqueCover(_ cover: NodeView, over node: NodeView) -> Bool {
+            guard !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
+                  !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
+                  layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
+                  layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
+                  layer.mask == nil, CATransform3DIsIdentity(layer.transform)
+            else { return false }
+            // Only a painted opaque rectangle covering the entire
+            // dialog establishes occlusion. Intersecting boxes do not.
+            // AppKit's visibleRect can extend beyond an unclipped box.
+            return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox)
+        }
+        func holderCovers(_ holder: FixedHolder, inFrontOf view: NSView, covering node: NodeView) -> Bool {
+            guard !holder.isHidden, !hidden(holder), holder.alphaValue == 1, (holder.layer?.opacity ?? 1) == 1,
+                  inFront(holder, of: view) else { return false }
+            return holder.mountedViews.contains { opaqueCover($0, over: node) }
         }
         func exposed(_ node: NodeView) -> Bool {
             guard node.props["accessibilityModal"] == "true", node.accessibilityVisible,
                   !hidden(node), leaving[node.id] == nil else { return false }
             for view in sequence(first: node as NSView, next: \.superview) {
                 if hidden(view) { return false }
+                if view === fixedOverlay.viewportHolder { break }
+                if view === viewport {
+                    if fixedOverlay.isViewportSibling(of: viewport),
+                       holderCovers(fixedOverlay.viewportHolder, inFrontOf: viewport, covering: node) { return false }
+                    break
+                }
                 guard let parent = view.superview else { break }
                 if parent.subviews.contains(where: { sibling in
-                    guard sibling !== view, let cover = sibling as? NodeView,
-                          !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
-                          !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
-                          layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
-                          layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
-                          layer.mask == nil, CATransform3DIsIdentity(layer.transform)
-                    else { return false }
-                    // Only a painted opaque rectangle covering the entire
-                    // dialog establishes occlusion. Intersecting boxes do not.
-                    // AppKit's visibleRect can extend beyond an unclipped box.
-                    return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox) && inFront(cover, of: view)
+                    guard sibling !== view else { return false }
+                    if let cover = sibling as? NodeView { return opaqueCover(cover, over: node) && inFront(cover, of: view) }
+                    if let holder = sibling as? FixedHolder { return holderCovers(holder, inFrontOf: view, covering: node) }
+                    return false
                 }) { return false }
-                if view === viewport { break }
             }
             return true
         }
@@ -1142,27 +1159,38 @@ extension Presenter {
             return (order.firstIndex(of: a) ?? 0) > (order.firstIndex(of: b) ?? 0)
         }
         // A cover is either a painted opaque node fully occluding the modal (matching macOS
-        // `macAccessibilityModal`), or a controller's view (a sheet's stack) over it.
+        // `macAccessibilityModal`), a `FixedHolder` carrying one, or a controller's view over it.
+        func opaqueCover(_ cover: NodeView, over modal: NodeView, clippedTo holder: FixedHolder? = nil) -> Bool {
+            guard !cover.isHidden, !cover.accessibilityElementsHidden, !cover.bounds.isEmpty else { return false }
+            let progressTrack = cover.kind == "control" && cover.props["type"] == "progress" && cover.props["value"] != nil
+            let fill = (segments.control(of: cover.id) == nil && !cover.groundIsSheets && !cover.groundIsSplitColumns && !progressTrack ? cover.cgColor("background_color") : nil) ?? cover.fieldGround
+            // Read committed style rather than `layer.backgroundColor` / `layer.cornerRadius`:
+            // `syncModal()` runs at the end of `apply(_:)`, before `NodeLayer.display()` updates the layer.
+            guard !cover.cssVisibilityHidden, cover.style["display"]?.string != "none",
+                  !cover.drawnBySurface, !isLeaving(cover),
+                  cover.alpha == 1, cover.layer.shownOpacity == 1,
+                  cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
+                  cover.backgroundClip == "border-box", fill?.alpha == 1,
+                  cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
+                  cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
+                  CATransform3DIsIdentity(cover.layer.transform)
+            else { return false }
+            // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
+            if let holder, holder.clipsToBounds {
+                let visible = cover.convert(cover.ownBox, to: holder).intersection(holder.bounds)
+                return !visible.isNull && !visible.isEmpty && holder.convert(visible, to: modal).contains(modal.ownBox)
+            }
+            return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
+        }
         func covers(_ sibling: UIView, inFrontOf at: UIView, covering modal: NodeView) -> Bool {
             guard sibling !== at, !sibling.isHidden, !sibling.accessibilityElementsHidden,
-                  !sibling.bounds.isEmpty, inFront(sibling, of: at) else { return false }
-            if let cover = sibling as? NodeView {
-                let progressTrack = cover.kind == "control" && cover.props["type"] == "progress" && cover.props["value"] != nil
-                let fill = (segments.control(of: cover.id) == nil && !cover.groundIsSheets && !cover.groundIsSplitColumns && !progressTrack ? cover.cgColor("background_color") : nil) ?? cover.fieldGround
-                // Read committed style rather than `layer.backgroundColor` / `layer.cornerRadius`:
-                // `syncModal()` runs at the end of `apply(_:)`, before `NodeLayer.display()` updates the layer.
-                guard !cover.cssVisibilityHidden, cover.style["display"]?.string != "none",
-                      !cover.drawnBySurface, !isLeaving(cover),
-                      cover.alpha == 1, cover.layer.shownOpacity == 1,
-                      cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
-                      cover.backgroundClip == "border-box", fill?.alpha == 1,
-                      cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
-                      cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
-                      CATransform3DIsIdentity(cover.layer.transform)
-                else { return false }
-                // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
-                return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
+                  inFront(sibling, of: at) else { return false }
+            if let holder = sibling as? FixedHolder {
+                guard holder.alpha == 1, holder.layer.shownOpacity == 1 else { return false }
+                return holder.mountedViews.contains { opaqueCover($0, over: modal, clippedTo: holder) }
             }
+            guard !sibling.bounds.isEmpty else { return false }
+            if let cover = sibling as? NodeView { return opaqueCover(cover, over: modal) }
             guard sibling.next is UIViewController, sibling.alpha > 0 else { return false }
             return sibling.convert(sibling.bounds, to: modal).contains(modal.bounds)
         }
@@ -1174,8 +1202,16 @@ extension Presenter {
             // Hidden, undisplayed or painted over, it or any ancestor (a sheet's stack beside a root overlay).
             var below = true // covers are judged inside the session's viewport
             for at in ancestors(view) {
-                if at === viewport || at === documentMount || at === fixedOverlay.viewportHolder { below = false }
-                if at.accessibilityElementsHidden || (at as? NodeView)?.style["display"]?.string == "none" || (below && covered(at, covering: view)) { return false }
+                if at.accessibilityElementsHidden || (at as? NodeView)?.style["display"]?.string == "none" { return false }
+                if at === viewport || at === documentMount {
+                    below = false
+                    if fixedOverlay.isViewportSibling(of: at),
+                       covers(fixedOverlay.viewportHolder, inFrontOf: at, covering: view) { return false }
+                } else if at === fixedOverlay.viewportHolder {
+                    below = false
+                } else if below && covered(at, covering: view) {
+                    return false
+                }
             }
             return true
         }

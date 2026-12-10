@@ -31,8 +31,36 @@ package final class Frames: NSObject {
     /// A hatch's frame ticket is live (LLP 1075.003.000.001 §2.4): each tick calls it, after the frame's tasks.
     package var hatches = false
     /// Keep every existing app frame request when scheduling or resuming the session.
-    var hasWork: Bool { motion || canvas2d || timerSoon || session?.canvases.wantsFrames == true }
+    var hasWork: Bool { motion || canvas2d || timerSoon || session?.canvases.wantsFrames == true || liveCommitActive }
     private var canvasRequested = false
+    /// Live agent capture (`perf frames live`): observe visual commits applied outside `tick(_:)`.
+    private var liveCommitPending = false
+    private var liveCommitWork = 0.0
+    private var liveCommitUntil = 0.0
+    private static let liveCommitGrace = 0.25
+    private var liveCommitActive: Bool {
+        guard session?.frameHealth.liveCapture == true, session?.clock == nil else { return false }
+        return liveCommitPending || (liveCommitUntil > 0 && CACurrentMediaTime() < liveCommitUntil)
+    }
+
+    /// Record a visual commit applied outside `tick(_:)` during a live capture, keeping the display
+    /// link alive across a stream burst so `perf frames live` measures its real cadence and work.
+    package func noteLiveCommit(duration: Double, at now: Double) {
+        guard !ticking, let s = session, s.clock == nil, !s.drainingForQuit, s.frameHealth.liveCapture else { return }
+        liveCommitPending = true
+        liveCommitWork += max(0, duration)
+        liveCommitUntil = max(liveCommitUntil, now + Self.liveCommitGrace)
+        run(true)
+    }
+
+    /// End live-commit observation when agent capture stops or switches to a virtual clock.
+    package func stopLiveCommit() {
+        guard liveCommitPending || liveCommitUntil != 0 else { return }
+        liveCommitPending = false
+        liveCommitWork = 0
+        liveCommitUntil = 0
+        if !ticking { run(hasWork) }
+    }
 
     /// Input and reads ask for one frame; an agent-owned clock never self-reschedules.
     package func requestCanvas() {
@@ -48,8 +76,13 @@ package final class Frames: NSObject {
         }
     }
     @objc func tick(_ link: CADisplayLink) {
+        tick(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
+    }
+
+    package func tick(timestamp: Double, targetTimestamp: Double) {
         guard let s = session, !s.drainingForQuit else { run(false); return }
         ticking = true
+        let wasLiveTracking = liveCommitUntil > 0
         let generation = s.generation
         let health = s.frameHealth
         let arrival = health.enabled && s.clock == nil ? CACurrentMediaTime() : 0
@@ -58,13 +91,13 @@ package final class Frames: NSObject {
         s.timerAdmissions.check(frame: true)
         s.canvases.lifecycleFrame()
         // Motion (below) and canvas frames target presentation.
-        let frameNow = s.clock ?? (link.targetTimestamp - ExactEnv.t0) * 1000
+        let frameNow = s.clock ?? (targetTimestamp - ExactEnv.t0) * 1000
         // ProMotion changes callback cadence (e.g. 120 → 80 Hz) while duration
         // can remain the nominal base interval. The target interval is actual;
         // canvases quantizes it and republishes this session’s stable class before rendering.
-        s.canvases.period((link.targetTimestamp - link.timestamp) * 1000)
+        s.canvases.period((targetTimestamp - timestamp) * 1000)
         if s.clock == nil {
-            s.canvases.hostFrame(raw: (link.timestamp - ExactEnv.t0) * 1000, callback: (CACurrentMediaTime() - ExactEnv.t0) * 1000,
+            s.canvases.hostFrame(raw: (timestamp - ExactEnv.t0) * 1000, callback: (CACurrentMediaTime() - ExactEnv.t0) * 1000,
                 fastest: 1000 / Double(max(1, maximumFramesPerSecond)))
         }
         let previous = s.canvases.frameNow
@@ -88,7 +121,7 @@ package final class Frames: NSObject {
                 if s.postsTimerAdvances {
                     if due, !s.advanceInFlight {
                         if tasks, arrival != 0 {
-                            health.sending(FrameHealthLink.advance, start: link.timestamp, deadline: link.targetTimestamp)
+                            health.sending(FrameHealthLink.advance, start: timestamp, deadline: targetTimestamp)
                         }
                         s.sendAdvance(now: now, frame: tasks ? frameNow : nil)
                         if tasks { sent |= FrameHealthLink.advance }
@@ -101,7 +134,7 @@ package final class Frames: NSObject {
             // waits for it (LLP 1003.001 D5); the agent's clock has no frames.
             if motion || canvas2d {
                 if arrival != 0, postsMotionTick, !s.tickInFlight {
-                    health.sending(FrameHealthLink.tick, start: link.timestamp, deadline: link.targetTimestamp)
+                    health.sending(FrameHealthLink.tick, start: timestamp, deadline: targetTimestamp)
                 }
                 switch submitMotionTick(now: s.now(), frame: s.clock == nil ? frameNow : nil) {
                 case .sent: sent |= FrameHealthLink.tick
@@ -120,19 +153,33 @@ package final class Frames: NSObject {
         let more = s.canvases.tick(now: frameNow)
         let waits = s.canvases.awaitingDrawable
         if waits, arrival != 0, !health.waits(on: FrameHealthLink.canvas) {
-            health.sending(FrameHealthLink.canvas, start: link.timestamp, deadline: link.targetTimestamp)
+            health.sending(FrameHealthLink.canvas, start: timestamp, deadline: targetTimestamp)
             sent |= FrameHealthLink.canvas
         }
         if s.canvases.drawn != draws { ran = true } else if wanted || waits { held = true }
-        if arrival != 0, s.generation == generation, s.clock == nil {
-            health.record(arrival: arrival, target: link.targetTimestamp,
-                period: link.targetTimestamp - link.timestamp, finished: CACurrentMediaTime(),
+        var extraWork = 0.0
+        if liveCommitPending {
+            extraWork = liveCommitWork
+            liveCommitPending = false
+            liveCommitWork = 0
+            ran = true
+        }
+        if liveCommitUntil > 0, arrival == 0 || arrival >= liveCommitUntil || !health.liveCapture {
+            liveCommitUntil = 0
+        }
+        // Between commits in a live stream burst, skip idle recording so the collector keeps the
+        // interval open across refresh ticks instead of resetting `previous_frame` or padding idle callbacks.
+        let skipIdleLiveWait = wasLiveTracking && !ran && !held && sent == 0
+            && !motion && !canvas2d && !timerSoon && !tasks && !hatches && !wanted && !waits
+        if arrival != 0, s.generation == generation, s.clock == nil, !skipIdleLiveWait {
+            health.record(arrival: arrival, target: targetTimestamp,
+                period: targetTimestamp - timestamp, finished: max(CACurrentMediaTime(), arrival + extraWork),
                 held: held, ran: ran, sent: sent, flags: healthFlags)
             // The frame-health card's charts draw what the hook stored, after the hook returns
             health.present()
         }
         ticking = false
-        run(motion || canvas2d || timerSoon || more || s.canvases.wantsFrames || s.canvases.lifecycleNeedsRetry)
+        run(motion || canvas2d || timerSoon || more || s.canvases.wantsFrames || s.canvases.lifecycleNeedsRetry || liveCommitActive)
     }
 
     /// Every canvas render that waited on its drawable has drawn.
@@ -194,6 +241,9 @@ package final class Frames: NSObject {
 
     package func run(_ wanted: Bool) {
         let draining = session?.drainingForQuit == true
+        if draining || session?.clock != nil {
+            liveCommitPending = false; liveCommitWork = 0; liveCommitUntil = 0
+        }
         let wanted = wanted && !draining
         if wanted, session?.clock != nil { requestCanvas() }
         let on = (wanted || (!draining && hatches)) && session?.clock == nil

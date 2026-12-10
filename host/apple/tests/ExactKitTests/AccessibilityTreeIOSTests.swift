@@ -1155,5 +1155,76 @@ final class FieldTraitsIOSTests: XCTestCase {
         XCTAssertFalse(box.isAccessibilityElement)
         XCTAssertFalse(box.accessibilityTraits.contains(.image))
     }
+
+    func testOpaqueFixedOverlayInFixedHolderDisqualifiesCoveredModal() throws {
+        let p = Presenter()
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 400)
+        let window = UIWindow(frame: frame)
+        let mount = UIView(frame: frame)
+        window.addSubview(mount)
+        for view in [p.viewport, p.fixedOverlay.viewportHolder] { view.frame = frame; mount.addSubview(view) }
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let opaque: [String: Any] = ["background_color": [0, 0, 0, 255]]
+        let translucent: [String: Any] = ["background_color": [0, 0, 0, 128]]
+        // 1. Rank-0 block holder over a modal dialog inside a scrolled route.
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["accessibilityRole": "dialog", "accessibilityModal": "true"]],
+            ["op": "create", "id": 11, "kind": "view", "props": ["fixedHost": "block:2:2"], "style": translucent],
+            ["op": "children", "id": 2, "ids": [10, 11]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "content", "id": 2, "w": 300.0, "h": 600.0],
+            ["op": "frame", "id": 10, "x": 20.0, "y": 20.0, "w": 200.0, "h": 120.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+        ]))
+        let modal = try XCTUnwrap(p.views[10])
+        XCTAssertTrue(modal.accessibilityViewIsModal, "translucent fixed cover leaves dialog modal")
+        p.apply(wireBatch([["op": "style", "id": 11, "style": opaque]]))
+        XCTAssertFalse(modal.accessibilityViewIsModal, "opaque block-holder fixed cover disqualifies scrolled-route modal")
+        p.apply(wireBatch([["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 80.0, "h": 80.0]]))
+        XCTAssertTrue(modal.accessibilityViewIsModal, "partial fixed cover leaves dialog modal")
+
+        // 2. CSS containing-block (`cb:`) holder covering the dialog.
+        p.apply(wireBatch([
+            ["op": "props", "id": 11, "set": ["fixedHost": "cb:2:2"]],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+        ]))
+        XCTAssertFalse(modal.accessibilityViewIsModal, "opaque cb-holder fixed cover disqualifies modal")
+
+        // 3. `viewportHolder` covering the dialog, and restoring modal when hidden.
+        p.apply(wireBatch([
+            ["op": "props", "id": 11, "set": ["fixedHost": "viewport:2"]],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+        ]))
+        XCTAssertFalse(modal.accessibilityViewIsModal, "opaque viewportHolder fixed cover disqualifies modal")
+        p.apply(wireBatch([["op": "style", "id": 11, "style": ["background_color": [0, 0, 0, 255], "visibility": "hidden"]]]))
+        XCTAssertTrue(modal.accessibilityViewIsModal, "hidden viewportHolder fixed cover restores modal")
+
+        // 4. Rank-1 modal dialog under a ranked block holder (holder zPosition > dialog zPosition).
+        p.apply(wireBatch([
+            ["op": "create", "id": 20, "kind": "view"],
+            ["op": "create", "id": 21, "kind": "view", "props": ["accessibilityRole": "dialog", "accessibilityModal": "true"]],
+            ["op": "create", "id": 22, "kind": "view", "props": ["fixedHost": "block:20:20"], "style": opaque],
+            ["op": "children", "id": 20, "ids": [21, 22]],
+            ["op": "children", "id": 1, "ids": [20]],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "frame", "id": 21, "x": 20.0, "y": 20.0, "w": 200.0, "h": 120.0],
+            ["op": "frame", "id": 22, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "rank", "ranks": [[21, 1], [22, 10]]],
+        ]))
+        let rankedModal = try XCTUnwrap(p.views[21])
+        let rankedHolder = try XCTUnwrap(p.views[22]?.superview as? FixedHolder)
+        XCTAssertGreaterThan(rankedHolder.layer.zPosition, rankedModal.layer.zPosition)
+        XCTAssertFalse(rankedModal.accessibilityViewIsModal, "ranked block holder above rank-1 dialog disqualifies modal")
+        // Raising the dialog above the ranked holder restores its modal flag.
+        p.apply(wireBatch([["op": "rank", "ranks": [[21, 20], [22, 10]]]]))
+        XCTAssertTrue(rankedModal.accessibilityViewIsModal, "dialog ranked above block holder stays modal")
+    }
 }
 #endif

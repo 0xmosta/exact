@@ -299,6 +299,9 @@ pub struct Host<D: DataSource> {
     pub(super) fit_carries: IdMap<ViewId, exact_kernel::FitCarry>,
     /// Each sticky node's constraint as the presenter last heard it (LLP 1083).
     stickies: IdMap<ViewId, exact_kernel::StickyConstraint>,
+    /// Each `position: fixed` node's containing block, parent and hidden state as last published
+    /// (LLP 1083.001 D4), so a same-size block or containing-block change refreshes `fixedHost`.
+    fixed_nodes: IdMap<NodeKey, layout::closed::FixedState>,
     reach_sent: reach::ReachSent,
     /// The scrollers scroll and view timelines read (LLP 1057.003 D5).
     timeline_scrolls: timeline_scroll::TimelineScrolls,
@@ -733,6 +736,7 @@ impl<D: DataSource> Host<D> {
             fit_states: IdMap::default(),
             fit_carries: IdMap::default(),
             stickies: IdMap::default(),
+            fixed_nodes: IdMap::default(),
             reach_sent: Default::default(),
             timeline_scrolls: Default::default(),
             fragments: IdMap::default(),

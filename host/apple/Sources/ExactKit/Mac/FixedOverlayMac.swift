@@ -18,6 +18,8 @@ package final class FixedHolder: NSView {
     var entries: [Entry] = []
     var onChildrenChanged: (() -> Void)?
     var clearWhenEmpty = false
+    /// The mounted fixed boxes currently hosted directly inside this holder.
+    var mountedViews: [NodeView] { entries.compactMap(\.view).filter { $0.superview === self } }
 
     package override init(frame: NSRect) {
         super.init(frame: frame)
@@ -73,6 +75,14 @@ package final class FixedOverlay {
     }
 
     package func isLifted(_ view: NodeView) -> Bool { mountedIn[view.id] != nil }
+
+    package func isViewportSibling(of view: NSView) -> Bool {
+        viewportHolder.superview != nil && viewportHolder.superview === view.superview
+    }
+
+    package func modalRoot(for viewport: NSView) -> NSView? {
+        isViewportSibling(of: viewport) ? viewport.superview : viewport
+    }
     package func ownsHolder(for view: NodeView) -> Bool {
         let key = ObjectIdentifier(view)
         if let h = blockHolders[key], holderOwners[ObjectIdentifier(h)]?.view === view { return true }

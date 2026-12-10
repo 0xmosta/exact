@@ -34,6 +34,7 @@ package final class FrameHealth {
     var nativeScrollActive = false
     var nativeSampleLoss: UInt64 = 0
     weak var publicationOwner: FrameHealth?
+    weak var session: ExactSession?
     #if (os(iOS) || os(tvOS)) && !targetEnvironment(macCatalyst)
     var scrollObserver: AnyObject?
     #endif
@@ -151,6 +152,7 @@ package final class FrameHealth {
     }
 
     package func attach(_ session: ExactSession) {
+        self.session = session
         virtual = session.clock != nil
         #if canImport(UIKit)
         guard available else { return }
@@ -333,6 +335,7 @@ package final class FrameHealth {
 
     package func clockChanged(virtual: Bool) {
         self.virtual = virtual
+        if virtual { session?.frames.stopLiveCommit() }
         reset()
     }
 
