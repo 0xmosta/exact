@@ -4489,10 +4489,16 @@ the virtual clock).
   ⌥⇧⌘V) follows Paste, as Paste and Match Style does in TextEdit, Safari and
   Chrome ("Paste as Text"); the rest follow Select All. Any other host item
   whose chord a button declares keeps its place without the chord (File ▸
-  Close Window beside the app's ⌘W). Drop the chord while a field is being
-  edited and the host's text Undo, Cut, Copy and Paste come back (studio
-  diary R16). Edit also holds Speech ▸ Start Speaking and Stop Speaking, which
-  read the selected text aloud, in a field or out of one.
+  Close Window beside the app's ⌘W). A button that is inert (`inert` on itself
+  or an ancestor, a route behind a modal route, a modal dialog or a
+  full-screen route's cover over it), or whose window has a sheet, claims no
+  chord: the host's item keeps its chord and its place, so ⌘C copies in a
+  field. A button in the app menu or Help gives up its chord only for `inert`,
+  a route behind a modal route or a cover. The button's own `disabled` still
+  claims the chord. Drop the chord while a field is being edited and the
+  host's text Undo, Cut, Copy and Paste come back (studio diary R16). Edit
+  also holds Speech ▸ Start Speaking and Stop Speaking, which read the
+  selected text aloud, in a field or out of one.
 
   Explicit placement: `button "Check for Updates…" -exact-menu="about"
   press=checkUpdates` also becomes a menu item without a shortcut. The literal
@@ -4511,9 +4517,9 @@ the virtual clock).
   menu. An item in the app menu or Help (`about`, `app`, `help`, and Settings…)
   is the app's, not its window's: it stays enabled, and its chord works, while
   no window is key, under a sheet and under a Contract modal dialog, as in a
-  hand-built Mac app; an authored `inert`, or a route behind a modal route,
-  still disables it, and an app-modal panel (`NSApp.runModal`) disables it
-  as AppKit disables every item then. The agent uses `tap` on that
+  hand-built Mac app; an authored `inert`, a route behind a modal route or a
+  full-screen route's cover still disables it, and an app-modal panel
+  (`NSApp.runModal`) disables it as AppKit disables every item then. The agent uses `tap` on that
   same button. Help retains the system search field; the standard menus, and
   Develop in a development build, remain unless removed. Other hosts keep the ordinary button
   and ignore this Mac presentation hint. On a top-level root,
