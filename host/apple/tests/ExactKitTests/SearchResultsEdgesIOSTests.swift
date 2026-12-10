@@ -311,7 +311,7 @@ extension SearchLevelsIOSTests {
         var riseBeforeDidShow: [CGFloat] = [], keysUp = false
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
-        let riseSampler = EachFrame {
+        let riseSampler = SearchFrameSampler {
             if !keysUp { riseBeforeDidShow.append(presented(footer).maxY) }
         }
         defer { riseSampler.stop() }
@@ -345,7 +345,7 @@ extension SearchLevelsIOSTests {
         var hideBeforeDidHide: [CGFloat] = [], keysDown = false
         let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in keysDown = true }
         defer { NotificationCenter.default.removeObserver(down) }
-        let hideSampler = EachFrame {
+        let hideSampler = SearchFrameSampler {
             if !keysDown { hideBeforeDidHide.append(presented(footer).maxY) }
         }
         defer { hideSampler.stop() }
@@ -552,7 +552,7 @@ extension SearchLevelsIOSTests {
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
         let start = CACurrentMediaTime()
-        let sampler = EachFrame {
+        let sampler = SearchFrameSampler {
             let at = String(format: "%.3f", CACurrentMediaTime() - start)
             var animating = list.layer.animationKeys() != nil, shownRows: [CGRect] = []
             for case let cell as UICollectionViewCell in list.subviews where !cell.isHidden && cell.window != nil {
@@ -620,7 +620,7 @@ extension SearchLevelsIOSTests {
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
         let start = CACurrentMediaTime()
-        let sampler = EachFrame {
+        let sampler = SearchFrameSampler {
             let now = tops()
             still = keysUp && !now.isEmpty && !fixture.agent.nativeInFlight() && now == samples.last?.tops ? still + 1 : 0
             samples.append((String(format: "%.3f", CACurrentMediaTime() - start), now))
@@ -844,7 +844,7 @@ extension SearchLevelsIOSTests {
             let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in keysDown = true }
             defer { NotificationCenter.default.removeObserver(down) }
             let start = CACurrentMediaTime()
-            let sampler = EachFrame {
+            let sampler = SearchFrameSampler {
                 let at = String(format: "%.3f", CACurrentMediaTime() - start)
                 var animating = false
                 for cell in collection.visibleCells where !cell.isHidden && cell.window != nil {
@@ -904,7 +904,7 @@ extension SearchLevelsIOSTests {
         var ys: [CGFloat] = [startY], moved = false, still = 0, keysUp = false
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
-        let sampler = EachFrame {
+        let sampler = SearchFrameSampler {
             if let y = firstRowY() {
                 if abs(y - startY) > 1 { moved = true }
                 let same = ys.last.map { abs($0 - y) <= 0.1 } ?? false
@@ -1477,7 +1477,7 @@ private final class ViewTouch: UITouch {
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.
-private final class EachFrame: NSObject {
+final class SearchFrameSampler: NSObject {
     private let body: () -> Void
     private var link: CADisplayLink?
     init(_ body: @escaping () -> Void) {

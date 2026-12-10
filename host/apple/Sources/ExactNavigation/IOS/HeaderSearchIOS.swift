@@ -377,8 +377,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             if wasHolding && !resultsHoldDetail { swapAlongTransition() }
             return
         }
-        // During a cover or a fold UIKit may have emptied the bar before it reports the dismissal
-        closingText = textThroughMove ?? heldText
+        // Capture the displayed draft. A cover or fold may have emptied the bar before UIKit reports the dismissal.
+        closingText = textThroughMove ?? controller.searchBar.text ?? ""
         pairedClose = Close(presentation: presentation, queryRevision: queryRevision, boundValue: field?.props["value"] ?? "",
                             cause: cause, projection: host?.split?.searchProjectionEpoch ?? 0)
         closeDismissed = false
@@ -412,7 +412,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         pairedClose = nil
         closeDismissed = false
         dismissing = false
-        let kept = closingText ?? ""
+        let kept = (valueOwed ? value : nil) ?? closingText ?? ""
         guard let host, let field, host.presenter.views[field.id] === field, close.presentation == presentation else {
             closingText = nil
             return
@@ -423,11 +423,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             dropHeldValue()
             scriptText = nil
         }
-        // An integrated X and an automatic dismissal use the same callback. A move of the owner
-        // disqualifies that unattributed dismissal even if the fold or cover has since reversed.
-        let userClose = close.cause == .agent || close.cause == .cancelButton
-            || (close.cause == .uikit && host.exposesSearchOwner(self)
-            && close.projection == host.split?.searchProjectionEpoch)
+        let userClose = isUserClose(close, in: host)
         if userClose { endDetailSession() }
         // The app's `cancel` can change the field or reopen the search; a reopening puts the close's text back itself
         // (`willPresentSearchController`).
@@ -446,6 +442,14 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             restoreBarText(queryRevision == close.queryRevision ? settledText : nil)
             applyHiding()
         }
+    }
+
+    /// An integrated X and an automatic dismissal use the same callback. A move of the owner
+    /// disqualifies that unattributed dismissal even if the fold or cover has since reversed.
+    private func isUserClose(_ close: Close, in host: NavigationHost) -> Bool {
+        close.cause == .agent || close.cause == .cancelButton
+            || (close.cause == .uikit && host.exposesSearchOwner(self)
+            && close.projection == host.split?.searchProjectionEpoch)
     }
 
     /// Settles a paired close that UIKit has already finished dismissing (`didDismissSearchController`) before a new
@@ -1013,13 +1017,18 @@ extension HeaderSearch: BarSearch {
 extension HeaderSearch: UISearchResultsUpdating {
     func updateSearchResults(for search: UISearchController) {
         bindEditor()
-        if paired {
-            results?.update(self)
-            return
+        if let results {
+            defer { results.update(self) }
+            guard search.isBeingDismissed, field?.handlers.contains("cancel") == true,
+                  let text = closingText, !text.isEmpty, search.searchBar.text?.isEmpty != false,
+                  textThroughMove == nil, let close = pairedClose, let host, isUserClose(close, in: host) else { return }
+            // UIKit needs its reset to collapse an integrated button's field back into the button
+            if #available(iOS 26.0, *), search.searchBarPlacement == .integratedButton { return }
+            writeBarText(text)
+        } else if acceptingDismissal {
+            // UIKit resets the query before ending editing, without the bar's text-change callback
+            searchBar(search.searchBar, textDidChange: search.searchBar.text ?? "")
         }
-        // UIKit resets the query before ending editing, without the bar's text-change callback
-        guard acceptingDismissal else { return }
-        searchBar(search.searchBar, textDidChange: search.searchBar.text ?? "")
     }
 }
 
