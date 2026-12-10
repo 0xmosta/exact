@@ -1253,7 +1253,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             GlassGroups.moving(in: self) {
                 // In the window first, as `syncClipBox` says, and before it is the node's scroll view, which
                 // `didMoveToWindow` writes for
-                addSubview(sv); scroll = sv; ScrollportBars.raise(in: self)
+                addSubview(sv); scroll = sv; ScrollportBars.raise(in: self); presenter?.fixedOverlay.raise(in: self)
                 for child in children { sv.content?.addSubview(child) }
             }
             applyScrollEdge(sv) // a scroll view made when first needed (`needScroll`) has no restyle to give it its edge effects
@@ -1284,6 +1284,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 if presenter?.navigation.container === self { presenter?.navigation.fitOwner() }
                 sv.removeFromSuperview()
             }
+            presenter?.fixedOverlay.raise(in: self)
             forgetReach()
             if extras?.nativeScrollView == nil { presenter?.scrollBackendChanged(self, registeredEdge: ownedEdge) }
         }

@@ -196,10 +196,8 @@ final class BoxFilterTests: XCTestCase {
         XCTAssertEqual(box.layer.shadowRadius, 6, accuracy: 0.001)
     }
 
-    /// A filtered box that clips its overflow and rounds only its top corners shows them rounded: its picture keeps
-    /// their outline as its mask, even where the layer's own radius rounds them. `render(in:)`, which draws the
-    /// picture, rounds every corner of a layer's radius, `maskedCorners` or not, so the square corners are read only
-    /// where the layer has no radius: a drawn box.
+    /// A filtered box that clips its overflow and rounds only its top corners keeps the top corners rounded and the
+    /// bottom corners square, both when the layer's own radius rounds them and when the box draws itself.
     func testAFilteredBoxThatClipsShowsTheCornersItRounds() throws {
         let rounded: [String: Any] = ["background_color": [255, 0, 0, 255], "overflow_x": "hidden", "overflow_y": "hidden",
                                       "border_radius_top_left": 16, "border_radius_top_right": 16]
@@ -208,22 +206,62 @@ final class BoxFilterTests: XCTestCase {
         for side in ["top", "right", "bottom", "left"] { dashed["border_style_" + side] = "dashed" }
         try card(rounded, ["background_color": [0, 255, 0, 255]])
         let box = try XCTUnwrap(p.views[1])
-        for (drawn, style) in [(false, rounded), (true, dashed)] {
-            var filtered = style
-            filtered["filter"] = ["p": try program()]
-            show([["op": "style", "id": 1, "style": filtered]])
-            // Drawn again now that the layer has displayed the style
-            box.renderFilter(); settle()
-            XCTAssertEqual(box.layer.cornerRadius, drawn ? 0 : 16)
-            XCTAssertTrue(box.boxFilter?.picture.mask is CAShapeLayer, "the outline, drawn: \(drawn)")
-            // The picture as it shows, under its mask, which its contents leave out; a bitmap's rows run bottom-up
+        func renderPicture(_ box: NodeView) throws -> [UInt8] {
             let ctx = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             try XCTUnwrap(box.boxFilter?.picture).render(in: ctx)
             let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
-            func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + 3] }
-            XCTAssertEqual([alpha(1, 1), alpha(38, 1), alpha(20, 20)], [0, 0, 255], "drawn: \(drawn)")
-            if drawn { XCTAssertEqual([alpha(38, 38), alpha(1, 38)], [255, 255], "the square corners") }
+            return Array(UnsafeBufferPointer(start: bytes, count: 40 * 40 * 4))
+        }
+        func alpha(_ bytes: [UInt8], _ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + 3] }
+        for (drawn, style) in [(false, rounded), (true, dashed)] {
+            var filtered = style
+            filtered["filter"] = ["p": try program()]
+            show([["op": "style", "id": 1, "style": filtered]])
+            settle()
+            XCTAssertEqual(box.layer.cornerRadius, drawn ? 0 : 16)
+            XCTAssertTrue(box.boxFilter?.picture.mask is CAShapeLayer, "the outline, drawn: \(drawn)")
+            // Verify both the first batch render and a subsequent explicit render keep square corners square.
+            for pass in 0..<2 {
+                if pass == 1 { box.renderFilter(); settle() }
+                let bytes = try renderPicture(box)
+                XCTAssertEqual([alpha(bytes, 1, 1), alpha(bytes, 38, 1), alpha(bytes, 20, 20)], [0, 0, 255], "drawn: \(drawn) pass: \(pass)")
+                XCTAssertEqual([alpha(bytes, 38, 38), alpha(bytes, 1, 38)], [255, 255], "the square corners, drawn: \(drawn) pass: \(pass)")
+            }
+        }
+    }
+
+    func testAFilteredClippingBoxKeepsPartialCornersAcrossBordersGradientsAndShadows() throws {
+        let box = node(1), effect = try filter()
+        let corners = ["top_left", "top_right", "bottom_right", "bottom_left"]
+        let gradient: BatchValue = ["linear": 90, "stops": [0, 255, 0, 0, 255, 1, 0, 0, 255, 255]]
+        let shadow: BatchValue = [["o": [0, 2], "b": 4, "s": 0, "c": [0, 0, 0, 128]]]
+        func sampleChannel(_ offset: Int) throws -> ([UInt8], UInt8) {
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            try XCTUnwrap(box.boxFilter?.picture).render(in: ctx)
+            let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            func ch(_ x: Int, _ y: Int) -> UInt8 { bytes[((39 - y) * 40 + x) * 4 + offset] }
+            return ([ch(1, 1), ch(38, 1), ch(38, 38), ch(1, 38)], ch(20, 20))
+        }
+        for selected in 1..<15 {
+            let want: [UInt8] = (0..<4).map { selected & (1 << $0) == 0 ? 255 : 0 }
+            for (label, channel, extra) in [
+                ("fill", 3, ["background_color": [255, 0, 0, 255]] as NodeStyle),
+                ("border", 3, ["background_color": [255, 0, 0, 255], "border_width": 4, "border_color_top": [0, 0, 255, 255]]),
+                ("gradient", 3, ["background_image": gradient]),
+                // Sample the red fill channel so the black outer shadow below the bottom edge does not mask rounded bottom corners.
+                ("shadow", 0, ["background_color": [255, 0, 0, 255], "box_shadow": shadow]),
+            ] {
+                var style: NodeStyle = ["overflow_x": "hidden", "overflow_y": "hidden", "filter": effect]
+                for (k, v) in extra { style[k] = v }
+                for (i, corner) in corners.enumerated() { style["border_radius_" + corner] = .number(selected & (1 << i) == 0 ? 0 : 16) }
+                box.applyStyle(style)
+                box.renderFilter(); settle()
+                let (got, center) = try sampleChannel(channel)
+                XCTAssertEqual(got, want, "\(label) corners \(selected)")
+                XCTAssertEqual(center, 255, "\(label) center \(selected)")
+            }
         }
     }
     #endif

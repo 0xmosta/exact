@@ -111,6 +111,7 @@ package final class FixedOverlay {
         let ids = Array(pending)
         pending.removeAll(keepingCapacity: true)
         var dirtyHolders: [ObjectIdentifier: FixedHolder] = [:]
+        var regridFlying = false
         var leavingIDs: Set<UInt32>?, exitedIDs: Set<UInt32> = [], exitedHolders: [ObjectIdentifier: FixedHolder] = [:]
         for id in ids {
             guard let view = presenter.views[id] else {
@@ -129,7 +130,7 @@ package final class FixedOverlay {
             guard let (target, parentID) = resolve(host, in: presenter) else { continue }
             if let parent = presenter.views[parentID] { authoredParents[id] = WeakNode(parent) }
             if let old = mountedIn[id], old !== target {
-                remove(view, from: old)
+                remove(view, from: old, in: presenter)
                 dirtyHolders[ObjectIdentifier(old)] = old
             }
             mountedIn[id] = target
@@ -138,13 +139,14 @@ package final class FixedOverlay {
                 target.entries.append(FixedHolder.Entry(view, order: seq))
             }
             dirtyHolders[ObjectIdentifier(target)] = target
-            presenter.regrid(view)
+            if presenter.flightHost.slot(of: view) != nil { regridFlying = true } else { presenter.regrid(view) }
         }
         for holder in exitedHolders.values {
             for entry in holder.entries where entry.view.map({ exitedIDs.contains($0.id) }) == true { entry.exiting = true }
             PaintOrder.changed(holder)
         }
-        for holder in dirtyHolders.values { reorder(holder) }
+        for holder in dirtyHolders.values { reorder(holder, in: presenter) }
+        if regridFlying { presenter.flightHost.regridSlots() }
     }
 
     /// Keeps any block/CB holder attached to `parent` sized and raised above its scroll view.
@@ -253,24 +255,31 @@ package final class FixedOverlay {
         return nil
     }
 
+    private func placed(_ view: NodeView, in presenter: Presenter?) -> UIView {
+        presenter?.flightHost.slot(of: view) ?? view
+    }
+
     private func restore(_ view: NodeView, in presenter: Presenter, dirty: inout [ObjectIdentifier: FixedHolder]) {
         guard let old = mountedIn.removeValue(forKey: view.id) else { return }
-        remove(view, from: old)
+        remove(view, from: old, in: presenter)
         dirty[ObjectIdentifier(old)] = old
+        let slot = presenter.flightHost.slot(of: view)
+        let target: UIView = slot ?? view
         guard let parent = authoredParents.removeValue(forKey: view.id)?.view,
-              presenter.views[parent.id] === parent, view.superview !== parent.container else { return }
+              presenter.views[parent.id] === parent, target.superview !== parent.container else { return }
         if let holder = liveHolder(in: &blockHolders, for: parent), holder.paintPlane != nil, holder.superview === parent.container {
-            parent.container.insertSubview(view, belowSubview: holder)
-        } else { parent.container.addSubview(view) }
-        presenter.regrid(view)
+            parent.container.insertSubview(target, belowSubview: holder)
+        } else { parent.container.addSubview(target) }
+        if slot != nil { presenter.flightHost.regridSlots() } else { presenter.regrid(view) }
     }
 
-    private func remove(_ view: NodeView, from holder: FixedHolder) {
+    private func remove(_ view: NodeView, from holder: FixedHolder, in presenter: Presenter?) {
         holder.entries.removeAll { $0.view == nil || $0.view === view }
-        if view.superview === holder { view.removeFromSuperview() }
+        let target = placed(view, in: presenter)
+        if target.superview === holder { target.removeFromSuperview() }
     }
 
-    private func reorder(_ holder: FixedHolder) {
+    private func reorder(_ holder: FixedHolder, in presenter: Presenter) {
         holder.entries.removeAll { $0.view == nil }
         holder.entries.sort { a, b in
             let ra = a.view?.rank ?? 0, rb = b.view?.rank ?? 0
@@ -279,10 +288,11 @@ package final class FixedOverlay {
         var i = 0
         for entry in holder.entries where !entry.exiting {
             guard let view = entry.view else { continue }
-            if view.superview !== holder {
-                holder.insertSubview(view, at: min(i, holder.subviews.count))
-            } else if i < holder.subviews.count, holder.subviews[i] !== view {
-                holder.insertSubview(view, at: i)
+            let target = placed(view, in: presenter)
+            if target.superview !== holder {
+                holder.insertSubview(target, at: min(i, holder.subviews.count))
+            } else if i < holder.subviews.count, holder.subviews[i] !== target {
+                holder.insertSubview(target, at: i)
             }
             i += 1
         }

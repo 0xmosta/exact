@@ -615,19 +615,22 @@ extension NodeView {
             if w3 > 0 { patterned = patterned || isPattern(3); if let sc = sideColor { if c3 != sc { sameSideColor = false } } else { sideColor = c3 } }
         }
         let edges = !patterned && !oneBorder && !own && radius == 0 && sameSideColor
-        let shapedRadii = !oneRadius && shape == nil && oneBorder
+        var corners: CACornerMask = []
+        if r0 > 0 { corners.insert(.layerMinXMinYCorner) }
+        if r1 > 0 { corners.insert(.layerMaxXMinYCorner) }
+        if r2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
+        if r3 > 0 { corners.insert(.layerMinXMaxYCorner) }
+        let partialCorners = radius > 0 && corners != [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+        // `CALayer.render(in:)` ignores `maskedCorners`, so a filtered box with partial corners and a border or
+        // `clipBox` paints its fill and border as shape paths instead of a layer radius.
+        let shapedRadii = (!oneRadius || (hasBoxFilter && partialCorners && (anyBorder || clipBox != nil))) && shape == nil && oneBorder
         // Sublayers sit above a backing store. A shaped fill must draw with
         // content painted there, or it covers the image or text.
         let paintsContent = (kind == "image" && !hasSymbol && raster != nil) || (isParagraph && !canRasterText)
             || (Capture.drawsCanvases && kind == "canvas") || (Capture.capturing && Capture.web[id] != nil)
         boxDrawn = !away && ((shapedRadii && paintsContent) || patterned || !((oneBorder || edges) && (oneRadius || shapedRadii) && (shape == nil || continuous)) || gradientDraws || backgroundClip != "border-box") && (fill != nil || gradient || anyBorder)
         let onLayer = !boxDrawn
-        var corners: CACornerMask = []
-        if r0 > 0 { corners.insert(.layerMinXMinYCorner) }
-        if r1 > 0 { corners.insert(.layerMaxXMinYCorner) }
-        if r2 > 0 { corners.insert(.layerMaxXMaxYCorner) }
-        if r3 > 0 { corners.insert(.layerMinXMaxYCorner) }
-        var cornerRadius = onLayer && oneRadius && (shape == nil || continuous) ? radius : 0
+        var cornerRadius = onLayer && oneRadius && !shapedRadii && (shape == nil || continuous) ? radius : 0
         // The design's Field under a field's own bezel: on the bezel's corners.
         if ground != nil, onLayer, cornerRadius == 0, !isCellField {
             cornerRadius = FieldChromeCache.textareaRadius

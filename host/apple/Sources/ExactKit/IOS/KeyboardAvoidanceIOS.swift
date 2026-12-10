@@ -166,7 +166,7 @@ extension Presenter {
                     where sibling.layoutPosition == "absolute" || sibling.layoutPosition == "fixed" {
                     consider(sibling)
                 }
-                for case let holder as FixedHolder in parent.subviews[(at + 1)...] where fixedOverlay.covers(sv, via: holder) {
+                for case let holder as FixedHolder in parent.subviews where holder !== child && fixedOverlay.covers(sv, via: holder) {
                     for case let fixed as NodeView in holder.subviews { consider(fixed) }
                 }
                 // And those lifted over the tab container, after it (LLP 1083.000 D4)
