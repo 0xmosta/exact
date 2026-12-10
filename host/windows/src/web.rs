@@ -286,8 +286,9 @@ impl Frames {
     /// its frame's `src` and `sandbox`, the rest closed. A changed source
     /// serves a new document under a new number, which closes the old one's
     /// channel. A new web view is hidden until a paint places it, and its
-    /// guest loads meanwhile. Refusing a partition can commit; the stamp is
-    /// the tree's before that, so [`Self::reconcile`] follows such a commit.
+    /// guest loads meanwhile. It runs none of the app's handlers, so a
+    /// paint may call it ([`Self::sync`]): a DLL that does not load is only
+    /// noted, and told as the web views reconcile.
     fn follow_tree<D: DataSource>(&mut self, p: &mut Presenter<D>, scale: f64) -> Vec<WebFrame> {
         let before = stamp(p);
         let frames = self.match_tree(p, scale);
@@ -376,7 +377,8 @@ impl Frames {
     /// delivered, so a post goes to the document its frame now shows.
     ///
     /// Each event is applied with the web views following the tree as it is
-    /// then: an event's handler, or refusing a partition, can commit, and
+    /// then: an event's handler, or what no web view tells
+    /// (`Presenter::refuse_web_frames`), can commit, and
     /// the web views follow that commit before the next event is judged by
     /// its document. When the tree is still moving after a few follows, the
     /// events left wait for another turn. True when the web views told
@@ -409,6 +411,11 @@ impl Frames {
                 .inbox
                 .and_then(|inbox| inbox.heard.borrow_mut().pop_front());
             let Some(heard) = next else {
+                // Then what no web view tells, whose handlers can commit too.
+                p.refuse_web_frames();
+                if self.followed != Some(stamp(p)) {
+                    continue;
+                }
                 self.posts(p);
                 return told || stamp(p) != start;
             };

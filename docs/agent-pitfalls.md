@@ -2025,7 +2025,8 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   A Windows frame shows `http`, `https`, `data`, `about` and `blob` URLs and pages
   under `assets/` and `deck/`; an `app:/` file, or a URL on `exact.invalid` (where
   Windows serves its frames), fires the frame's `error`, and a `partition` its
-  `navigateerror`.
+  `navigateerror`. Without the WebView2 runtime a frame draws nothing, and its
+  `error` says why.
 
 - **On Linux an `iframe` needs the system's WPE WebKit 2.54 or later.** Debian
   testing (forky) and unstable (sid) package it (`libwpewebkit-2.0-1`); Debian 13
@@ -2033,7 +2034,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   frame keeps its box, draws nothing, `tree` calls it `unavailable`, and the
   journal says why once. WebKit's sandbox (bubblewrap) must be allowed to make
   namespaces: in a container with Docker's default confinement the frame is
-  unavailable, and the journal says so. The guest loads on real time: drive it
+  unavailable, and the journal says so. Wherever a frame is unavailable, on
+  Windows too, its `error` fires with the journal's reason where `load` would
+  have: once when it mounts and again for each new `src`, whether or not it is
+  displayed. Handle `error=` to show a fallback instead of waiting for a `load`
+  that will not come. The guest loads on real time: drive it
   with `clock +N real`, not `clock settle`. The agent's `tap` and `type` act on the
   app, never on the guest; only the person's own pointer and keys reach it, and
   a press in a frame gives it the keyboard (Tab leaves a frame but does not

@@ -178,6 +178,8 @@ const APP: &str = r##"component App
     heard = heard + "load;"
   action closed
     heard = heard + "close;"
+  action refused(message: string)
+    heard = heard + "error " + message + ";"
   action reply
     postMessage("one", "guest")
   action hide
@@ -189,7 +191,7 @@ const APP: &str = r##"component App
       button "Before" press=reply testId="before" height=30
       if shown
         box width=200 height=100 border-radius=20 overflow="hidden" testId="clip"
-          iframe id="guest" src=src sandbox="allow-scripts" load=loaded message=got close=closed width=300 height=100 testId="guest"
+          iframe id="guest" src=src sandbox="allow-scripts" load=loaded message=got close=closed error=refused width=300 height=100 testId="guest"
       button "Hide" press=hide testId="hide" height=30
       button "Move" press=move testId="move" height=30
       box position="absolute" top=30 left=150 width=50 height=20 background-color="#00ff00"
@@ -453,8 +455,8 @@ fn a_window_that_cannot_be_seen_is_told() {
 }
 
 /// An engine that is missing, or that stops, leaves every frame empty and
-/// says why once; `tree` calls the frames unavailable, and nothing more is
-/// asked of it.
+/// says why once; `tree` calls the frames unavailable, each frame hears
+/// `error` with why for each `src` it shows, and nothing more is asked of it.
 #[test]
 fn a_missing_or_failed_engine_says_why_once() {
     const LINE: &str =
@@ -483,6 +485,7 @@ fn a_missing_or_failed_engine_says_why_once() {
     assert_eq!(journal.matches(LINE).count(), 1, "{journal}");
     let tree = exact_painted::agent::handle(&mut p, r#"{"op":"tree"}"#);
     assert!(tree.contains("\"unavailable\":true"), "{tree}");
+    assert_eq!(heard(&p), "error WPE WebKit is unavailable: not here;");
 
     let (mut p, fake) = boot(1.);
     fake.draw(1, (300, 100), [255, 0, 0, 255], [0, 0, 300, 100]);
@@ -503,7 +506,11 @@ fn a_missing_or_failed_engine_says_why_once() {
     assert!(fake.calls().contains(&Call::Destroy(1)));
     tap(&mut p, "move");
     p.web_turn(true);
+    p.frame();
+    p.web_turn(true);
     assert!(fake.calls().is_empty());
+    let why = "error WPE WebKit is unavailable: its web process ended;";
+    assert_eq!(heard(&p), why.repeat(2));
 }
 
 /// The cursor a guest asks for is the window's over its frame, and only there.

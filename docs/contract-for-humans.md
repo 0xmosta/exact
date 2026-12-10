@@ -1793,7 +1793,9 @@ an `iframe` in the system's WPE WebKit 2.54 or later and draws its picture as pa
 of the app's own paint, on every display and headless; where WPE WebKit is not
 installed (Debian testing and unstable package it; Debian 13 has 2.48, and Ubuntu
 and Fedora do not package it yet) the frame keeps its box and
-draws nothing, and the journal says why.
+draws nothing, the journal says why, and the frame's `error` fires with that
+reason in place of `load`, so the app can show something else. A Windows frame
+without the WebView2 runtime does the same.
 
 A hyphenated tag can address the app's native module: the bake checks the tag
 against `app.json`'s `modules` list, and its unknown attributes pass to the
