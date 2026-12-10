@@ -157,6 +157,10 @@ final class NativePopover: NSObject, NSPopoverDelegate {
         guard size.width > 0, size.height > 0, popover.contentSize != size else { return }
         popover.contentSize = size
     }
+    /// AppKit is closing the popover: capture an invoker click now while
+    /// `NSApp.currentEvent` is still the dismissing mouse-down, before any
+    /// close animation defers `popoverDidClose`.
+    func popoverWillClose(_ notification: Notification) { host?.willClose(self) }
     /// AppKit has taken the popover away: its own close, or this host's.
     func popoverDidClose(_ notification: Notification) { host?.closed(self) }
     /// The subtree goes back under its authored parent, where the kernel
@@ -495,17 +499,26 @@ extension MenuHost {
         if native.popover.isShown { native.popover.close() }
         if !native.popover.isShown || !native.popover.animates { native.finish() }
     }
+    /// Record when AppKit's transient close was triggered by a click on
+    /// `native`'s own invoker, so the matching mouse-up toggle leaves it closed
+    /// even when the close animates and `popoverDidClose` fires after a later event.
+    func willClose(_ native: NativePopover) {
+        guard let entry = entries.first(where: { $0.native === native }),
+              let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type),
+              let source = entry.source,
+              let hit = event.window?.contentView?.superview?.hitTest(event.locationInWindow),
+              contains(source, hit)
+                  || presenter?.statusItems.button(for: source).map({ contains($0, hit) }) == true
+                  || presenter?.toolbar.hits(source, view: hit, at: event.locationInWindow) == true
+        else { return }
+        dismissedByClick = (ObjectIdentifier(source), event.eventNumber)
+    }
     /// AppKit says `native` has gone. Closed by AppKit itself (a click
     /// elsewhere, another window, the app left), the page's popover closes
-    /// with it; a click on its own invoker did it without pressing the
-    /// invoker, and where that press is still to come it opens nothing.
+    /// with it; any invoker click was already captured in `willClose(_:)` so
+    /// a fresh click arriving before `popoverDidClose` is never suppressed.
     func closed(_ native: NativePopover) {
         if let entry = entries.first(where: { $0.native === native }) {
-            if let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type), let source = entry.source,
-               let hit = event.window?.contentView?.superview?.hitTest(event.locationInWindow),
-               contains(source, hit) || presenter?.statusItems.button(for: source).map({ contains($0, hit) }) == true {
-                dismissedByClick = (ObjectIdentifier(source), event.eventNumber)
-            }
             close(entry.popover, restoreFocus: false)
         }
         native.finish()

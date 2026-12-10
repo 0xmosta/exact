@@ -542,6 +542,39 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     /// Whether `commands` holds `id`, without making the set.
     func hasCommand(_ id: UInt32) -> Bool { items[id].map { !($0 is NSMenuToolbarItem) } ?? false }
 
+    /// Whether `hit` at `locationInWindow` belongs to the window toolbar item
+    /// presenting `node`: its custom `item.view` when set, or the AppKit
+    /// control wired to the item's target, action, and tag (whether hit
+    /// directly, via a descendant, or via an enclosing item container).
+    func hits(_ node: NodeView, view hit: NSView, at locationInWindow: NSPoint) -> Bool {
+        guard let window, hit.window === window, let toolbar, window.toolbar === toolbar,
+              let item = items[node.id], toolbar.items.contains(where: { $0 === item }) else { return false }
+        if let itemView = item.view {
+            guard !itemView.isHiddenOrHasHiddenAncestor,
+                  hit === itemView || hit.isDescendant(of: itemView) || itemView.isDescendant(of: hit) else { return false }
+            return itemView.bounds.contains(itemView.convert(locationInWindow, from: nil))
+        }
+        guard let action = item.action else { return false }
+        let matches: (NSView) -> Bool = { view in
+            guard let control = view as? NSControl, !control.isHiddenOrHasHiddenAncestor else { return false }
+            return control.tag == item.tag && control.action == action && control.target === item.target
+        }
+        var ancestor: NSView? = hit
+        while let current = ancestor {
+            if matches(current) { return true }
+            ancestor = current.superview
+        }
+        var stack = hit.subviews
+        while let current = stack.popLast() {
+            if matches(current) {
+                if current.bounds.contains(current.convert(locationInWindow, from: nil)) { return true }
+            } else {
+                stack.append(contentsOf: current.subviews)
+            }
+        }
+        return false
+    }
+
     /// Where a popover opened from one of the bar's buttons is placed. Such
     /// a button has no box in the page and AppKit gives an item no frame,
     /// so it is the top of the viewport, at the end the item is on. The
