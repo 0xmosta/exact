@@ -1301,11 +1301,8 @@ What it does not carry:
 ## A child's tasks (LLP 1035.005.004 D6)
 
 Expansion lifts each task with its owning arm and its action's captured props.
-For a component instance whose own view or rendered `slot` fill encloses a
-non-root computed `after` delay (`selfComputedDelayComponents` and per-instance
-fill tracking, matching `use_node.rs`), each lifted action takes only the props
-and curried action-prop arguments it or its callees read. Unrelated `slot`
-instances keep every capture unchanged. A delay's
+Each lifted action takes only the props and curried action-prop arguments it or
+its callees read, matching `use_node.rs`. A delay's
 prop is then read when its task arms, not when its action fires. A child's
 delay reads only names the child declares and the app's locale and format
 slots. As written, it must be a number in the child's own scope, and each

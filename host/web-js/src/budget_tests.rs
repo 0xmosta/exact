@@ -391,3 +391,37 @@ fn emitted_row_graphs_stop_at_the_shared_work_and_depth_limits() {
     }
     std::fs::remove_dir_all(temp).unwrap();
 }
+
+/// A handler of a component use evaluates only the props its action reads
+/// (`press` reads `step`, `hover` none), and every use calls one shared action
+/// body: neither grows with the props a use passes (expo/exact#3935).
+#[test]
+fn a_uses_handlers_take_only_the_props_their_actions_read() {
+    let src = |uses: usize| {
+        let pills: String = (0..uses)
+            .map(|k| format!("      Pill(label=`p{k}${{n}}`, size=n + {k}, wide=n > {k}, tone=n > {k} ? \"x\" : \"y\", step=n * {k}, go=bump)\n"))
+            .collect();
+        format!("component App\n  state n = 0\n  action bump\n    n = n + 1\n  view\n    column\n{pills}component Pill\n  props\n    label: string\n    size: number\n    wide: bool\n    tone: string\n    step: number\n    go: action\n  state down = false\n  state at = 0\n  action press\n    down = not down\n    at = step\n    go()\n  action hover(h: bool)\n    down = h\n  view\n    button label press=press hover=hover width=size height=40 testId=tone\n")
+    };
+    let (one, four) = (js(&src(1)).1, js(&src(4)).1);
+    // `step` is read: `press` takes it, once in the shared mount body, each use
+    // passing its own; the four unread props are passed nowhere.
+    for js in [&one, &four] {
+        assert_eq!(js.matches(" press argument ").count(), 1, "{js}");
+        assert!(js.contains(" press argument 1\""), "{js}");
+        assert_eq!(js.matches(" hover argument ").count(), 0, "{js}");
+    }
+    // `act(body…)`: the root's `bump`, then `press` and `hover` once each.
+    let bodies = |js: &str| {
+        (js.match_indices("act("))
+            .filter(|(i, _)| {
+                !js[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+            })
+            .count()
+    };
+    assert_eq!(
+        (bodies(&one), bodies(&four)),
+        (3, 3),
+        "one action body per component action"
+    );
+}

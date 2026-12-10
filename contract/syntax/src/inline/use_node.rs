@@ -393,9 +393,8 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         ctx.errors.push(e);
         c.derives.iter().map(|d| (d, absent(d.span))).collect()
     });
-    // Lift action bodies first so components in files with computed `after`
-    // delays capture only the props and curried action args each action (or a
-    // callee) reads, keeping unread delay expressions out of unrelated actions.
+    // Lift action bodies first so each action captures only the props and
+    // curried action args it (or a callee) reads.
     let (component_names, action_resolved) = {
         let mut action_subst = BTreeMap::new();
         for (param, _, source_name) in captures.iter().filter(|(_, _, n)| !n.is_empty()) {
@@ -454,41 +453,27 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             call_marked(body, &called)
         })
         .collect();
-    let outer_fill_has = ctx.fill.as_ref().is_some_and(|f| f.has_computed_delay);
-    let fill_has = c.slot
-        && ctx.rendered_slots.contains(name)
-        && nodes_have_computed_delay(
-            children,
-            &ctx.self_computed_delay,
-            ctx.rendered_slots,
-            outer_fill_has,
-        );
-    let prune = ctx.self_computed_delay.contains(name) || fill_has;
-    if prune {
-        let curried_caps: Vec<(String, Expr, Owner)> = captures
-            .iter()
-            .filter(|(p, _, _)| p.ty.is_none())
-            .map(|(p, arg, _)| (p.name.clone(), arg.clone(), owner))
-            .collect();
-        if !curried_caps.is_empty() {
-            ctx.pruned_captures.insert(instance, curried_caps);
-        }
+    // Each lifted action takes only the captures its body and its expanded
+    // same-component callees read. Taking them all gave every handler of a use
+    // the whole prop list, evaluated at each event (expo/exact#3935).
+    let curried_caps: Vec<(String, Expr, Owner)> = captures
+        .iter()
+        .filter(|(p, _, _)| p.ty.is_none())
+        .map(|(p, arg, _)| (p.name.clone(), arg.clone(), owner))
+        .collect();
+    if !curried_caps.is_empty() {
+        ctx.pruned_captures.insert(instance, curried_caps);
     }
-    let action_caps: Vec<Vec<usize>> = if prune && !captures.is_empty() {
-        raw_bodies
-            .iter()
-            .map(|body| used_captures(body, &captures))
-            .collect()
-    } else {
-        vec![(0..captures.len()).collect(); c.actions.len()]
-    };
+    let action_caps: Vec<Vec<usize>> = raw_bodies
+        .iter()
+        .map(|body| used_captures(body, &captures))
+        .collect();
     let args_for = |target: &str| match c.actions.iter().position(|a| a.name == target) {
         Some(i) => action_caps[i]
             .iter()
             .map(|&k| captures[k].1.clone())
             .collect(),
-        None if prune => Vec::new(),
-        None => captures.iter().map(|(_, v, _)| v.clone()).collect(),
+        None => Vec::new(),
     };
     for action in &c.actions {
         child_subst.insert(
@@ -681,7 +666,6 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 Some(instance)
             },
             path: ctx.path.clone(),
-            has_computed_delay: fill_has,
         })
     });
     // Rename only the view: declarations were lifted above.
@@ -920,62 +904,6 @@ fn exceeds_site_budget(
         }
     }
     false
-}
-
-/// Whether expanding `nodes` (given whether an enclosing `children` fill
-/// reaches one) instantiates a non-root component in `self_has`.
-pub(super) fn nodes_have_computed_delay(
-    nodes: &[Node],
-    self_has: &BTreeSet<String>,
-    rendered_slots: &BTreeSet<String>,
-    fill_has: bool,
-) -> bool {
-    if self_has.is_empty() && !fill_has {
-        return false;
-    }
-    Node::walk_with(nodes, (), |node, _| match node {
-        Node::Use { name, .. } if !rendered_slots.contains(name) => [None, None],
-        _ => [Some(()), Some(())],
-    })
-    .any(|(node, _)| match node {
-        Node::Children { .. } => fill_has,
-        Node::Use { name, .. } => self_has.contains(name),
-        _ => false,
-    })
-}
-
-/// Non-root components whose own view (ignoring any `children` fill)
-/// instantiates a computed-delay `after` task. A `slot` component prunes an
-/// instance's captures only when that instance's own view or rendered fill
-/// encloses one.
-pub(super) fn self_computed_delay_components(
-    file: &File,
-    rendered_slots: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut has: BTreeSet<String> = file
-        .components
-        .iter()
-        .skip(1)
-        .filter(|c| c.tasks.iter().any(crate::Task::is_computed_delay))
-        .map(|c| c.name.clone())
-        .collect();
-    if has.is_empty() {
-        return has;
-    }
-    for _ in 0..=file.components.len() {
-        let before = has.len();
-        for c in file.components.iter().skip(1) {
-            if !has.contains(&c.name)
-                && nodes_have_computed_delay(&c.view, &has, rendered_slots, false)
-            {
-                has.insert(c.name.clone());
-            }
-        }
-        if has.len() == before {
-            break;
-        }
-    }
-    has
 }
 
 /// Indices of `captures` read anywhere in `stmts` (expanded same-component

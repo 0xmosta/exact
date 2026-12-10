@@ -852,30 +852,29 @@ fn child_task_computed_delay_resolves_derives_and_substitutes_props() {
     );
 }
 
+/// Every lifted action takes only the captures it reads, so a component's
+/// handlers do not carry its whole prop list at each use (expo/exact#3935).
 #[test]
-fn empty_body_same_component_callee_receives_captures_when_not_pruned() {
+fn lifted_actions_take_only_the_captures_they_read() {
     let parsed = crate::parse(
-        "component App\n  view\n    Child(x=1)\ncomponent Child\n  props\n    x: number\n  action noop\n  action go\n    noop()\n  view\n    button \"go\" press=go\n",
+        "component App\n  state n = 0\n  view\n    Child(x=n, y=n + 1)\n    Child(x=n * 2, y=n)\ncomponent Child\n  props\n    x: number\n    y: number\n  state seen = 0\n  action noop\n  action go\n    noop()\n    seen = y\n  view\n    button \"go\" press=go\n",
     )
     .unwrap();
     let expanded = super::expand(&parsed).unwrap();
-    let noop = expanded
-        .root
-        .actions
-        .iter()
-        .find(|a| a.name.starts_with("noop#"))
-        .unwrap();
-    let go = expanded
-        .root
-        .actions
-        .iter()
-        .find(|a| a.name.starts_with("go#"))
-        .unwrap();
-    assert_eq!(noop.params.len(), 1);
-    let crate::Stmt::Call { action, args, .. } = &go.body[0] else {
-        panic!("expected call to noop, got {:?}", go.body);
+    let actions = |prefix: &str| -> Vec<_> {
+        (expanded.root.actions.iter())
+            .filter(|a| a.name.starts_with(prefix))
+            .collect()
     };
-    assert_eq!(action, &noop.name);
-    assert_eq!(args.len(), 1, "empty-body callee must receive its capture");
-    assert!(matches!(&args[0], crate::Expr::Ident(n, _) if n == &noop.params[0].name));
+    let (noops, gos) = (actions("noop#"), actions("go#"));
+    assert_eq!((noops.len(), gos.len()), (2, 2));
+    for (noop, go) in noops.iter().zip(&gos) {
+        assert!(noop.params.is_empty(), "{:?}", noop.params);
+        assert_eq!(go.params.len(), 1, "only `y` is read: {:?}", go.params);
+        let crate::Stmt::Call { action, args, .. } = &go.body[0] else {
+            panic!("expected call to noop, got {:?}", go.body);
+        };
+        assert_eq!(action, &noop.name);
+        assert!(args.is_empty());
+    }
 }

@@ -509,7 +509,7 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
     }
 }
 
-/// Refine untyped curried action-prop captures on actions of pruned instances
+/// Refine untyped curried action-prop captures on every instance's actions
 /// whenever at least one action of the instance is bound or called (LLP 1089 D7).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refine_pruned_captures(

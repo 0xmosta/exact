@@ -76,8 +76,8 @@ pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
     Ok(expand(file)?.root.view)
 }
 
-/// Curried action-prop capture bindings `(capture_name, arg_expr, owner)` for
-/// pruned instances, keyed by instance index (LLP 1089 D7).
+/// Curried action-prop capture bindings `(capture_name, arg_expr, owner)` of
+/// every instance, keyed by instance index (LLP 1089 D7).
 pub type PrunedCaptures = BTreeMap<u32, Vec<(String, Expr, Owner)>>;
 
 /// The expanded root (LLP 1017 P4c): its view inlined, plus the
@@ -113,9 +113,10 @@ pub struct Expanded {
     /// argument, are at other spans and are not here.
     pub curried_args: BTreeMap<String, (Expr, Owner)>,
     /// Curried action-prop capture bindings `(capture_name, arg_expr, owner)`
-    /// for instances whose lifted actions pruned unread captures, keyed by
-    /// instance index so sibling capture sharing (LLP 1089 D7) still types an
-    /// unbound sibling when any action of the instance is bound or called.
+    /// of every instance (whose lifted actions take only the captures they
+    /// read), keyed by instance index so sibling capture sharing (LLP 1089 D7)
+    /// still types an unbound sibling when any action of the instance is bound
+    /// or called.
     pub pruned_captures: PrunedCaptures,
     /// For each of `root.resources`, what owns it (LLP 1035.005.004 D1):
     /// `Root` for the root's own and the device facts hoisted to it; a
@@ -530,7 +531,6 @@ fn expand_with_sites(
     let records = record_constructors(file);
     let rendered_slots = use_node::rendered_slots(file);
     let discarded_slots = use_node::discarded_slots_from(file, &rendered_slots);
-    let self_computed_delay = use_node::self_computed_delay_components(file, &rendered_slots);
     let mut steps = Steps::default();
     let entry = steps.intern(SourceStep {
         outer: None,
@@ -541,7 +541,6 @@ fn expand_with_sites(
     let mut ctx = Ctx {
         file,
         records: &records,
-        rendered_slots: &rendered_slots,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
         depth: 0,
@@ -581,7 +580,6 @@ fn expand_with_sites(
         instance: 0,
         capture_sites: true,
         typed_props,
-        self_computed_delay,
         refused_bindings,
         errors: Vec::new(),
         instances: vec![Instance {
@@ -700,9 +698,6 @@ struct Ctx<'a> {
     file: &'a File,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
-    /// `slot` components whose own view renders `children` (directly or through
-    /// another rendered slot).
-    rendered_slots: &'a BTreeSet<String>,
     /// Slot components whose views cannot reach their supplied fill.
     discarded_slots: &'a BTreeSet<String>,
     counter: &'a mut u32,
@@ -765,10 +760,6 @@ struct Ctx<'a> {
     capture_sites: bool,
     /// Ascribe every typed prop's and inject's argument (`expand_typed`).
     typed_props: bool,
-    /// Non-root components whose own view (ignoring any `children` fill)
-    /// instantiates a computed-delay `after` task; an instance prunes unread
-    /// action captures iff its component is here or its rendered fill is.
-    self_computed_delay: BTreeSet<String>,
     refused_bindings: &'a BTreeSet<crate::Span>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -794,8 +785,6 @@ struct Fill {
     group: Option<u32>,
     /// The use site's component path: a use in the fill is that site's.
     path: Vec<String>,
-    /// Whether inlining this fill reaches a non-root computed-delay `after` task.
-    has_computed_delay: bool,
 }
 
 fn substitute_providers(bindings: &[Binding], subst: &mut Subst<'_, Expr>) -> Vec<Binding> {
