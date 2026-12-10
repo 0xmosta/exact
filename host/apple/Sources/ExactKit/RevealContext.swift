@@ -45,7 +45,7 @@ extension ExactSession {
     /// Outermost post-`Presenter.apply` hook (LLP 1145 D6): drains ready
     /// delivery cells, puts ready pixels on affected laid-out views, and — for
     /// discrete-input reveals holding `decoding="sync"` pictures — performs
-    /// scoped layout and waits up to 4 ms (or frame deadline).
+    /// scoped layout and waits up to 4 ms.
     package func finishOutermostReveal() {
         guard state != .destroyed else { return }
         rasters?.finishBatchReveal(in: self, cause: revealState.activeSource)
