@@ -305,6 +305,26 @@ impl<'a> IntoIterator for &'a mut ResourceTable {
     }
 }
 
+impl ResourceState {
+    pub(super) fn same_as(&self, other: &Self) -> bool {
+        self.inspection_generation == other.inspection_generation
+            && self.store_revision == other.store_revision
+            && self.placeholder == other.placeholder
+            && self.kept_seed == other.kept_seed
+            && self.from_page == other.from_page
+            && self.origin == other.origin
+            && self.asleep == other.asleep
+            && self.slept == other.slept
+            && self.value.ptr_eq(&other.value)
+            && crate::compare::unchanged_arguments(&self.args, &other.args)
+            && match (&self.answered_for, &other.answered_for) {
+                (None, None) => true,
+                (Some(a), Some(b)) => crate::compare::unchanged_arguments(a, b),
+                _ => false,
+            }
+    }
+}
+
 impl ResourceRow {
     /// Secret names whose changes ask this row again (LLP 1146 / 1069.005).
     /// A plan-marked or page-checkpoint reader whose names this run has not
@@ -816,9 +836,26 @@ impl<D: DataSource> Runner<D> {
         self.resources[i].failed_why = Some(failure);
     }
 
+    pub(super) fn clear_resource_readers(&mut self, i: usize) {
+        let r = &self.resources[i];
+        if r.store_reader
+            || r.fact_reader
+            || r.ask_fact_reader
+            || r.reads_known
+            || !matches!(r.secret_reads, crate::StoreReadSet::None)
+        {
+            let r = &mut self.resources[i];
+            r.store_reader = false;
+            r.fact_reader = false;
+            r.ask_fact_reader = false;
+            r.secret_reads = crate::StoreReadSet::None;
+            r.reads_known = false;
+        }
+    }
+
     pub(super) fn finish_settled_fault(&mut self, i: usize, clear: bool) {
         self.source_fault_ask = None;
-        if clear {
+        if clear && self.resources[i].source_fault_value {
             self.resources[i].source_fault_value = false;
         }
     }

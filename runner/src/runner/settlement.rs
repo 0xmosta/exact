@@ -234,11 +234,7 @@ impl<D: DataSource> Runner<D> {
                         self.reconciling.retain(|r| *r != i);
                         if self.owned_row(i).is_some() || self.plan.resources[i].owner.is_some() {
                             work.states[slot] = None;
-                            self.resources[i].store_reader = false;
-                            self.resources[i].fact_reader = false;
-                            self.resources[i].ask_fact_reader = false;
-                            self.resources[i].secret_reads = crate::StoreReadSet::None;
-                            self.resources[i].reads_known = false;
+                            self.clear_resource_readers(i);
                         }
                         work.settled_res[slot] = true;
                         work.current_res[slot] = false;
@@ -720,7 +716,9 @@ impl<D: DataSource> Runner<D> {
                     // Store provenance follows the values used to form a
                     // resource query, including through derives. Such a
                     // resource is device data just like a direct reader.
-                    self.resources[i].store_reader |= store_dependent;
+                    if store_dependent && !self.resources[i].store_reader {
+                        self.resources[i].store_reader = true;
+                    }
                     let forced = force.contains(&i);
                     let refreshed = ordinary != Some(i) && (forced || refreshing.contains(&i));
                     self.forget_refused(i, &args);

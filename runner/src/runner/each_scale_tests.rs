@@ -47,7 +47,7 @@ pub(in crate::runner) fn count_checkpoint_copy() {
     CHECKPOINT_COPIES.with(|count| count.set(count.get() + 1));
 }
 
-pub(super) fn take_checkpoint_copies() -> usize {
+pub(in crate::runner) fn take_checkpoint_copies() -> usize {
     CHECKPOINT_COPIES.with(|c| c.replace(0))
 }
 

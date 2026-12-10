@@ -350,7 +350,9 @@ impl<D: DataSource> Runner<D> {
         retired: &mut Retired,
     ) -> crate::held::Held {
         if self.writes.records.is_empty() {
-            self.resources[i].overlay = None;
+            if self.resources[i].overlay.is_some() {
+                self.resources[i].overlay = None;
+            }
             return answer.clone();
         }
         let row = self.resource_row(i);
@@ -362,7 +364,9 @@ impl<D: DataSource> Runner<D> {
             self.writes_for(i, retired).into_iter().cloned().collect()
         };
         if writes.is_empty() {
-            self.resources[i].overlay = None;
+            if self.resources[i].overlay.is_some() {
+                self.resources[i].overlay = None;
+            }
             return answer.clone();
         }
         let answered = |w: &WriteRecord| w.landed.as_ref().is_some_and(|l| l.at < origin);

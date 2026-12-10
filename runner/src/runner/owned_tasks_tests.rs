@@ -857,3 +857,51 @@ component Detail
     let node = kernel.node_by_key(key).unwrap();
     assert_eq!(node.props.str(exact_kernel::PropId::Text), Some("1"));
 }
+
+#[test]
+fn unchanged_owned_rows_skip_resource_checkpoint_copies() {
+    let mut rows = String::new();
+    for i in 0..32 {
+        rows.push_str(&format!("      Row(id={i})\n"));
+    }
+    let src = format!(
+        r#"component App
+  state count = 0
+  action bump
+    count = count + 1
+  view
+    column
+      text `${{count}}` testId="count"
+{rows}
+component Row
+  props
+    id: number
+  resource value = mirror(id) as shape number
+  task tick mount
+    every(1000, noop)
+  action noop
+    let _ = id
+  view
+    text `${{value}}`
+"#
+    );
+    let plan = contract::compile(&src).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Data::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    // Commit an unrelated root state write: all 32 owned resource rows are unchanged,
+    // so `reconcile_owned` must not trigger any `ResourceTable` undo-log copies.
+    r.act("bump", vec![]).unwrap();
+    super::each::scale_tests::reset_work();
+    r.act("bump", vec![]).unwrap();
+    let copies = super::each::scale_tests::take_checkpoint_copies();
+    assert_eq!(
+        copies, 0,
+        "unchanged owned resource rows should trigger 0 checkpoint copies, got {copies}"
+    );
+}

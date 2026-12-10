@@ -159,7 +159,7 @@ impl<D: DataSource> Runner<D> {
             return Ok(false);
         }
         let mut changed = false;
-        let mut live = Vec::new();
+        let mut live = vec![false; self.resources.len()];
         for owner in owners {
             let requests: Vec<(usize, Option<usize>)> = (owner.storage.borrow().requests)
                 .iter()
@@ -175,20 +175,33 @@ impl<D: DataSource> Runner<D> {
                 let want = self.owned_want(site, &owner.frames, page_path)?;
                 let r = match mine {
                     Some(r) => {
-                        let o = self.resources[r].owned.as_mut().expect("owned");
-                        if o.path != owner.path {
-                            o.path.clone_from(&owner.path);
-                        }
-                        // NaN arguments are unchanged, as a root resource's are.
-                        let same = o.want.open == want.open
-                            && crate::compare::unchanged_arguments(&o.want.args, &want.args);
-                        if !same {
-                            // Dropping the launch arguments needs no settlement.
-                            let needs_settle = o.want.open || want.open;
-                            changed |= needs_settle;
-                            o.want = want;
-                            if needs_settle {
-                                self.mark_member_dirty(r);
+                        // Read immutably first so unchanged owned rows do not trigger
+                        // a `ResourceTable` undo-log copy via `IndexMut`.
+                        let (path_changed, same, prev_open) = {
+                            let o = self.resources[r].owned.as_ref().expect("owned");
+                            (
+                                o.path != owner.path,
+                                o.want.open == want.open
+                                    && crate::compare::unchanged_arguments(
+                                        &o.want.args,
+                                        &want.args,
+                                    ),
+                                o.want.open,
+                            )
+                        };
+                        if path_changed || !same {
+                            let o = self.resources[r].owned.as_mut().expect("owned");
+                            if path_changed {
+                                o.path.clone_from(&owner.path);
+                            }
+                            if !same {
+                                // Dropping the launch arguments needs no settlement.
+                                let needs_settle = prev_open || want.open;
+                                changed |= needs_settle;
+                                o.want = want;
+                                if needs_settle {
+                                    self.mark_member_dirty(r);
+                                }
                             }
                         }
                         r
@@ -200,11 +213,16 @@ impl<D: DataSource> Runner<D> {
                         r
                     }
                 };
-                live.push(r);
+                if r >= live.len() {
+                    live.resize(r + 1, false);
+                }
+                live[r] = true;
             }
         }
         let gone: Vec<usize> = (0..self.resources.len())
-            .filter(|r| self.owned_row(*r).is_some_and(|o| !o.gone) && !live.contains(r))
+            .filter(|&r| {
+                self.owned_row(r).is_some_and(|o| !o.gone) && !live.get(r).copied().unwrap_or(false)
+            })
             .collect();
         if !gone.is_empty() {
             self.let_go_owned(&gone);
@@ -212,9 +230,11 @@ impl<D: DataSource> Runner<D> {
         }
         if changed {
             self.settle(false)?;
-            for row in &mut self.resources {
-                if let Some(o) = row.owned.as_mut() {
-                    o.launch = false;
+            for r in 0..self.resources.len() {
+                if self.resources[r].owned.as_ref().is_some_and(|o| o.launch) {
+                    if let Some(o) = self.resources[r].owned.as_mut() {
+                        o.launch = false;
+                    }
                 }
             }
         }

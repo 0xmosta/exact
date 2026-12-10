@@ -1287,11 +1287,27 @@ impl<D: DataSource> Runner<D> {
         {
             #[cfg(test)]
             super::super::each::count_publish_visit();
+            let next_value = work.resources[slot].take();
+            let next_state = work.states[slot].take();
+            let next_awaiting = work.awaiting[slot];
+            let value_same = match (&self.resources[i].value, &next_value) {
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                (None, None) => true,
+                _ => false,
+            };
+            let state_same = match (&self.resources[i].state, &next_state) {
+                (Some(a), Some(b)) => a.same_as(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if value_same && state_same && self.resources[i].awaiting == next_awaiting {
+                continue;
+            }
             let row = &mut self.resources[i];
-            row.value = work.resources[slot].take();
-            row.state = work.states[slot].take();
-            if row.awaiting != work.awaiting[slot] {
-                row.awaiting = work.awaiting[slot];
+            row.value = next_value;
+            row.state = next_state;
+            if row.awaiting != next_awaiting {
+                row.awaiting = next_awaiting;
                 affected_pending.push(i);
             }
         }
@@ -1376,8 +1392,12 @@ impl<D: DataSource> Runner<D> {
         // The flags follow the tickets and what awaits its source.
         if work.is_sparse() && leaving.is_empty() && self.unsent.is_empty() && !mutations_unsynced {
             for (i, slot) in work.ordered_pairs() {
-                self.resources[i].pending = work.pending_res[slot];
-                self.resources[i].current = work.current_res[slot];
+                if self.resources[i].pending != work.pending_res[slot] {
+                    self.resources[i].pending = work.pending_res[slot];
+                }
+                if self.resources[i].current != work.current_res[slot] {
+                    self.resources[i].current = work.current_res[slot];
+                }
             }
             affected_pending.sort_unstable();
             affected_pending.dedup();
