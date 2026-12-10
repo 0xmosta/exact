@@ -602,8 +602,7 @@ impl Rewriter<'_> {
                             message: format!(
                                 "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
                             ),
-                            span: *span,
-                        });
+                            span: *span, related: Vec::new() });
                     }
                     Ok(())
                 }
@@ -920,8 +919,7 @@ impl Rewriter<'_> {
                                 message: format!(
                                     "`{t}` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `{t}` here is keyframes another file's `{t}` renamed; quote the name (`'{bare}'`) or name the keyframes otherwise (LLP 1091 D5)"
                                 ),
-                                span,
-                            });
+                                span, related: Vec::new() });
                         }
                     }
                 }

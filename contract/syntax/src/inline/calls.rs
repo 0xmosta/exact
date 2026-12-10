@@ -479,7 +479,12 @@ impl<'a> Cx<'a> {
     }
 
     fn refuse(&mut self, id: &'static str, message: String, span: Span) {
-        self.errors.push(SyntaxError { id, message, span });
+        self.errors.push(SyntaxError {
+            id,
+            message,
+            span,
+            related: Vec::new(),
+        });
     }
 
     /// A block with every call in it expanded, at every position: a call's

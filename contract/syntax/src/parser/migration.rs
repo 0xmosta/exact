@@ -39,6 +39,7 @@ impl Parser {
                 "a view repeats with `for`: write `for x in xs key=x.id`".into()
             },
             span,
+            related: Vec::new(),
         });
         self.edits.push(Edit::new(span, span, replacement));
     }

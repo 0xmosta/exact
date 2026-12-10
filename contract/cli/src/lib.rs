@@ -305,28 +305,33 @@ macro_rules! from_pass {
         }
     };
 }
-from_pass!(contract_syntax::SyntaxError, "syntax");
-from_pass!(contract_types::TypeError, "types");
-impl From<contract_analyze::AnalyzeError> for CompileError {
-    fn from(error: contract_analyze::AnalyzeError) -> Self {
-        Self {
-            pass: "analyze",
-            id: error.id.into(),
-            message: error.message,
-            span: error.span,
-            file: None,
-            related: error
-                .related
-                .into_iter()
-                .map(|related| RelatedLocation {
-                    span: related.span,
+macro_rules! from_pass_related {
+    ($ty:path, $pass:expr) => {
+        impl From<$ty> for CompileError {
+            fn from(error: $ty) -> Self {
+                Self {
+                    pass: $pass,
+                    id: error.id.into(),
+                    message: error.message,
+                    span: error.span,
                     file: None,
-                    note: related.note,
-                })
-                .collect(),
+                    related: error
+                        .related
+                        .into_iter()
+                        .map(|related| RelatedLocation {
+                            span: related.span,
+                            file: None,
+                            note: related.note,
+                        })
+                        .collect(),
+                }
+            }
         }
-    }
+    };
 }
+from_pass_related!(contract_syntax::SyntaxError, "syntax");
+from_pass!(contract_types::TypeError, "types");
+from_pass_related!(contract_analyze::AnalyzeError, "analyze");
 from_pass!(contract_lower::LowerError, "lower");
 /// A source text's components' `param.` names as their tokens (LLP 1121
 /// D15), as the loader writes them for a file; a text with no path is

@@ -289,25 +289,25 @@ struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     fn too_deep(&self, span: crate::Span) -> SyntaxError {
-        SyntaxError {
-            id: "syntax-derive-depth",
-            message: format!(
+        SyntaxError::new(
+            "syntax-derive-depth",
+            format!(
                 "derives in `{}` expand more than {MAX_DERIVE_DEPTH} levels deep: shorten the chain or lift shared derives to the parent",
                 self.component
             ),
             span,
-        }
+        )
     }
 
     fn too_large(&self, span: crate::Span) -> SyntaxError {
-        SyntaxError {
-            id: "syntax-derive-size",
-            message: format!(
+        SyntaxError::new(
+            "syntax-derive-size",
+            format!(
                 "derives in `{}` expand past {MAX_DERIVE_NODES} expressions: reduce repeated conditional reads or lift shared derives to the parent",
                 self.component
             ),
             span,
-        }
+        )
     }
 
     /// `e` with every derive it reads resolved; `bound` are the derives an

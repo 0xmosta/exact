@@ -42,14 +42,6 @@ fn emit_file(
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 ) -> Result<String, CompileError> {
-    // `Contract.Components` has no `slot` lines yet (LLP 1006 §2); the
-    // expanded program `contract lean` emits holds none.
-    if let Some(first) = file.components.iter().find_map(|c| c.exposes.first()) {
-        return Err(super::refuse(
-            "the Lean component model does not hold a `slot`'s names yet; `contract lean` emits the expanded program",
-            first.span,
-        ));
-    }
     let checked = contract_types::check_all(file, false, contract_lower::tags::style, strings)
         .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
     let e = Emitter {
@@ -158,9 +150,24 @@ impl Emitter<'_> {
         };
         let props: Vec<String> = c.props.iter().map(prop).collect();
         let injects: Vec<String> = c.injects.iter().map(prop).collect();
+        let provider = |b: &contract_syntax::Binding| -> Result<String, CompileError> {
+            Ok(format!(
+                "{{ name := {}, expr := {}, span := .some {{ sourceId := {}, line := {}, col := {}, endCol := {} }} }}",
+                string(&b.name),
+                self.expr(&b.expr)?,
+                b.span.source_id,
+                b.span.line,
+                b.span.col,
+                b.span.end_col,
+            ))
+        };
         let mut provides = Vec::new();
         for b in &c.provides {
-            provides.push(format!("({}, {})", string(&b.name), self.expr(&b.expr)?));
+            provides.push(provider(b)?);
+        }
+        let mut exposes = Vec::new();
+        for b in &c.exposes {
+            exposes.push(provider(b)?);
         }
         let mut states = Vec::new();
         for (i, s) in c.states.iter().enumerate() {
@@ -188,7 +195,7 @@ impl Emitter<'_> {
         let mutations = self.mutations_list(c, ct, &[], &[])?;
         let tasks = self.tasks_list(c, &[], &[], &[])?;
         Ok(format!(
-            "{{\n      name := {}, props := [{}], injects := [{}], provides := [{}], slot := {},\n      \
+            "{{\n      name := {}, props := [{}], injects := [{}], provides := [{}], slot := {}, exposes := [{}],\n      \
              states := [{}],\n      derives := {},\n      resources := {},\n      mutations := {},\n      \
              actions := {},\n      tasks := {},\n      view := {} }}",
             string(&c.name),
@@ -196,6 +203,7 @@ impl Emitter<'_> {
             injects.join(", "),
             provides.join(", "),
             c.slot,
+            exposes.join(", "),
             states.join(",\n        "),
             self.derives_list(c, ct)?,
             resources,

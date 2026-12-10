@@ -34,6 +34,7 @@ impl Parser {
                     describe(self.peek_kind())
                 ),
                 span,
+                related: Vec::new(),
             });
         };
         let span = Span {
@@ -58,6 +59,7 @@ impl Parser {
                 id: "syntax-part",
                 message,
                 span,
+                related: Vec::new(),
             });
         }
         self.newline()?;
@@ -85,6 +87,7 @@ impl Parser {
                     }
                 ),
                 span,
+                related: Vec::new(),
             });
         }
         for a in declared {
@@ -94,6 +97,7 @@ impl Parser {
                     id: "syntax-duplicate-attr",
                     message: format!("`{}` appears twice in `{part}` of {owner}", a.name),
                     span: a.span,
+                    related: Vec::new(),
                 });
             }
             attrs.push(Attr { name, ..a });

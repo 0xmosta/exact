@@ -452,8 +452,8 @@ structure CVNode where
   children : List CVNode
   deriving Inhabited
 
-/-- A provided binding in force: its name and thunk. -/
-abbrev Provided := String × Expr × Frame × Locals
+/-- A provided or slot-exposed binding in force: its name, thunk, and origin site. -/
+abbrev Provided := String × Expr × Frame × Locals × ProvideSite
 
 /-- A `slot` component's fill: the nodes under the use, with the use
 site's frame, locals, providers and own fill. -/
@@ -485,7 +485,7 @@ def RCx.enter (cx : RCx) (node : Nat) (key : Value) (dup : Nat) : RCx :=
     tabs := cx.tabs.enter key dup }
 
 def nearest (x : String) (ps : List Provided) : Option (Expr × Frame × Locals) :=
-  lookupBind x ps.reverse
+  (ps.reverse.find? (·.1 == x)).map fun (_, e, f, ls, _) => (e, f, ls)
 
 def ctext (fuel : Nat) (ce : CEnv) (f : Frame) (ls : Locals) (tag : String) (pos : List Expr) :
     Result (Option String) :=
@@ -649,12 +649,23 @@ def crender : Nat → RCx → Locals → List CNode → Store → Result (List C
         let f := Frame.inst name path (ibinds ++ pbinds)
         let slots ← instSlots fuel cx C f path
         let slots ← csettleOwned fuel cx C f path slots
-        let cx' : RCx := { cx with
-          env := { cx.env with store := (path, slots) :: cx.env.store },
-          frame := f, comp := name, path, tabs := cx.tabs.splice,
-          provides := cx.provides ++ C.provides.map fun (x, e) => (x, e, f, []),
-          fill := if C.slot then Option.some (.mk fill cx.frame ls cx.provides cx.fill) else Option.none }
-        crender fuel cx' [] C.view (live ++ [(path, slots)])
+        let taken := (C.exposes.zipIdx.filter fun (b, i) =>
+          let site := b.site C.name true i
+          match cx.provides.reverse.find? (·.1 == b.name) with
+          | .some (_, _, _, _, supplierSite) => supplierSite != site
+          | .none => false).map (·.1.name)
+        if !taken.isEmpty then
+          .error (.refused s!"`{name}`'s `slot` lists {", ".intercalate (taken.map fun t => s!"`{t}`")}, already supplied")
+        else
+          let fillProvides := cx.provides ++ C.exposes.zipIdx.map fun (b, i) =>
+            (b.name, b.expr, f, [], b.site C.name true i)
+          let cx' : RCx := { cx with
+            env := { cx.env with store := (path, slots) :: cx.env.store },
+            frame := f, comp := name, path, tabs := cx.tabs.splice,
+            provides := cx.provides ++ C.provides.zipIdx.map fun (b, i) =>
+              (b.name, b.expr, f, [], b.site C.name false i),
+            fill := if C.slot then Option.some (.mk fill cx.frame ls fillProvides cx.fill) else Option.none }
+          crender fuel cx' [] C.view (live ++ [(path, slots)])
       | .children id =>
         match cx.fill with
         | .none => .error (.refused "`children` outside a `slot` component")
@@ -733,7 +744,8 @@ def renderRoot (p : CProgram) (slots : List (String × Value)) (st : Settled) (n
   let env : CEnv := { prog := p, root := rootEnv p slots st now, store := [] }
   crenderTabs fuel {
     env, prev, oracle, changedSource, frame := .root, comp := p.root.name, path := [],
-    provides := p.root.provides.map fun (x, e) => (x, e, .root, []),
+    provides := p.root.provides.zipIdx.map fun (b, i) =>
+      (b.name, b.expr, .root, [], b.site p.root.name false i),
     fill := .none, tabs := { opened := Tabs.visited (ctabIndex view), every } }
 
 /-- The declared type of an instance's state. -/

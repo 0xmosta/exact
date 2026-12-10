@@ -53,7 +53,7 @@ struct Prepared {
     fill: Option<Rc<Fill>>,
     instance: u32,
     /// The callee's `provide` bindings, in this use's scope.
-    provides: Vec<Binding>,
+    provides: Vec<Provided>,
 }
 
 /// Inline a component use. The stack holds this frame once for each use
@@ -173,35 +173,43 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         child_subst.insert(p.name.clone(), value);
     }
     for p in &c.injects {
-        let Some(binding) = ctx.provides.iter().rev().find(|b| b.name == p.name) else {
+        let Some(provided) = ctx.provides.iter().rev().find(|b| b.binding.name == p.name) else {
             let order: Vec<&str> = c.injects.iter().map(|i| i.name.as_str()).collect();
             let missing: Vec<&str> = c
                 .injects
                 .iter()
-                .filter(|inject| !ctx.provides.iter().any(|b| b.name == inject.name))
+                .filter(|inject| !ctx.provides.iter().any(|b| b.binding.name == inject.name))
                 .map(|i| i.name.as_str())
                 .collect();
-            ctx.refuse_names("syntax-missing-provide", *span, &order, &missing, |all| {
-                let names = all
-                    .iter()
-                    .map(|n| format!("`{n}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let bindings = all
-                    .iter()
-                    .map(|n| format!("`{n} = …`"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let them = if all.len() == 1 { "it" } else { "them" };
-                format!(
-                    "`{name}` injects {names}, and no component above this use provides {them}: \
-                     in this component or one that uses it, write a `provide` section with \
-                     {bindings} indented under it"
-                )
-            });
+            ctx.refuse_names(
+                "syntax-missing-provide",
+                *span,
+                &order,
+                &missing,
+                Vec::new(),
+                |all| {
+                    let names = all
+                        .iter()
+                        .map(|n| format!("`{n}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let bindings = all
+                        .iter()
+                        .map(|n| format!("`{n} = …`"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let them = if all.len() == 1 { "it" } else { "them" };
+                    format!(
+                        "`{name}` injects {names}, and no component above this use provides {them}: \
+                         in this component or one that uses it, write a `provide` section with \
+                         {bindings} indented under it"
+                    )
+                },
+            );
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
         };
+        let binding = &provided.binding;
         if ctx.refused_bindings.contains(&binding.span) && !p.ty.as_ref().is_some_and(is_action) {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
@@ -629,30 +637,58 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     // An equal span (file included) is this same line from an enclosing use
     // of the same component, which the nearer use shadows (LLP 1006 §2).
-    let taken: Vec<&str> = c
-        .exposes
-        .iter()
-        .filter(|b| {
-            let supplier = ctx.provides.iter().rev().find(|p| p.name == b.name);
-            supplier.is_some_and(|p| p.span != b.span)
-        })
-        .map(|b| b.name.as_str())
-        .collect();
+    let mut taken: Vec<&str> = Vec::new();
+    let mut related: Vec<(&str, Related)> = Vec::new();
+    for b in &c.exposes {
+        let Some(supplier) = ctx.provides.iter().rev().find(|p| p.binding.name == b.name) else {
+            continue;
+        };
+        if supplier.binding.span == b.span {
+            continue;
+        }
+        taken.push(b.name.as_str());
+        related.push((
+            b.name.as_str(),
+            Related {
+                span: b.span,
+                note: format!("`{}`'s `slot` lists `{}` here", calls::shown(name), b.name),
+            },
+        ));
+        let section = if supplier.slot { "slot" } else { "provide" };
+        related.push((
+            b.name.as_str(),
+            Related {
+                span: supplier.binding.span,
+                note: format!(
+                    "`{}`'s `{section}` supplies `{}` here",
+                    calls::shown(&supplier.component),
+                    b.name
+                ),
+            },
+        ));
+    }
     if !taken.is_empty() {
         let order: Vec<&str> = c.exposes.iter().map(|b| b.name.as_str()).collect();
-        ctx.refuse_names("syntax-slot-name-taken", *span, &order, &taken, |all| {
-            let names = all
-                .iter()
-                .map(|n| format!("`{n}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let them = if all.len() == 1 { "it" } else { "them" };
-            format!(
-                "`{name}`'s `slot` lists {names}, and a `provide` section or another component's \
-                 `slot` already supplies {them} at this use: a slot never overrides a name its \
-                 caller supplies, so rename {them} in one of the two"
-            )
-        });
+        ctx.refuse_names(
+            "syntax-slot-name-taken",
+            *span,
+            &order,
+            &taken,
+            related,
+            |all| {
+                let names = all
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let them = if all.len() == 1 { "it" } else { "them" };
+                format!(
+                    "`{name}`'s `slot` lists {names}, and a `provide` section or another component's \
+                     `slot` already supplies {them} at this use: a slot never overrides a name its \
+                     caller supplies, so rename {them} in one of the two"
+                )
+            },
+        );
     }
     // The fill is the use site's: inlined in this scope, at each
     // `children` node of the child's view that renders it.
@@ -661,7 +697,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         let nodes = if c.exposes.is_empty() {
             children.clone()
         } else {
-            provides.extend(substitute_providers(&c.exposes, &mut child));
+            provides.extend(substitute_providers(name, true, &c.exposes, &mut child));
             rename_nodes(
                 children,
                 &BTreeMap::new(),
@@ -694,7 +730,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         &mut ctx.source_keys,
     );
     share_instance_props(c, &mut renamed, &shared_props, ctx);
-    let provides = substitute_providers(&c.provides, &mut child);
+    let provides = substitute_providers(name, false, &c.provides, &mut child);
     Some(Prepared {
         view: renamed,
         subst: child_subst,

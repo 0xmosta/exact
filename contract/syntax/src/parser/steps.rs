@@ -32,8 +32,7 @@ impl Parser {
                     return Err(SyntaxError {
                         id: "syntax-font-weight",
                         message: format!("font face weight `{n}` is not a whole number from 1 to 1000"),
-                        span,
-                    });
+                        span, related: Vec::new() });
                 }
                 Ok(n as u16)
             };
@@ -41,8 +40,7 @@ impl Parser {
                 return Err(SyntaxError {
                     id: "syntax-font-weight",
                     message: "a font face starts with a whole CSS weight from 1 to 1000".into(),
-                    span: token.span,
-                });
+                    span: token.span, related: Vec::new() });
             };
             let low = weight(n, token.span)?;
             let high = match p.peek_kind().clone() {
@@ -53,8 +51,7 @@ impl Parser {
                         return Err(SyntaxError {
                             id: "syntax-font-weight",
                             message: format!("font face weight range `{low} {high}` runs backwards; write the lighter weight first"),
-                            span,
-                        });
+                            span, related: Vec::new() });
                     }
                     high
                 }
@@ -81,6 +78,7 @@ impl Parser {
                 id: "syntax-font-faces",
                 message: format!("`font \"{name}\"` needs at least one face"),
                 span,
+                related: Vec::new(),
             });
         }
         Ok(FontDecl { name, faces, span })
@@ -137,6 +135,7 @@ impl Parser {
                     launch_word(late)
                 ),
                 span: late.span(),
+                related: Vec::new(),
             });
         }
         for (i, a) in steps[..leading].iter().enumerate() {
@@ -152,8 +151,7 @@ impl Parser {
             return Err(SyntaxError {
                 id: "syntax-expected-step",
                 message: "`expect perf` reads the counts of a `perf` block before it, and this test has none yet".into(),
-                span: *span,
-            });
+                span: *span, related: Vec::new() });
         }
         Ok(TestDecl {
             name,
@@ -194,6 +192,7 @@ impl Parser {
                     id: "syntax-expected-step",
                     message,
                     span: step.span(),
+                    related: Vec::new(),
                 });
             }
         }
@@ -274,6 +273,7 @@ impl Parser {
                     id: "syntax-expected",
                     message: format!("`{host}` is named twice"),
                     span,
+                    related: Vec::new(),
                 });
             }
             hosts.push(host);
@@ -367,8 +367,7 @@ impl Parser {
             return Err(SyntaxError {
                 id: "syntax-expected-step",
                 message: format!("`request` takes a path under the app's server, starting with `/` (\"/items\"), or a whole URL, not {path:?}"),
-                span,
-            });
+                span, related: Vec::new() });
         }
         // Any JSON value; `as` and `expect`, the only other words after the
         // path, are not JSON.
@@ -504,8 +503,7 @@ impl Parser {
                         "`clock until {subject} ==` takes a string, a number, true, false, null or a list of them, not {}",
                         describe(&other)
                     ),
-                    span: token.span,
-                })
+                    span: token.span, related: Vec::new() })
             }
         })
     }
@@ -534,7 +532,7 @@ impl Parser {
                     name.push_str(&self.ident()?.0);
                 }
                 if prefer_key(&name) == "extension" && name != "extension" {
-                    return Err(SyntaxError { id: "syntax-expected-step", message: "write `prefer extension <extension>.<name>=<JSON>|clear`".into(), span: name_span });
+                    return Err(SyntaxError { id: "syntax-expected-step", message: "write `prefer extension <extension>.<name>=<JSON>|clear`".into(), span: name_span, related: Vec::new() });
                 }
                 if name == "extension" {
                     let (key, _) = self.ident()?;
@@ -562,8 +560,7 @@ impl Parser {
                                     "`prefer platform` takes one of {}",
                                     PLATFORMS.join(", ")
                                 ),
-                                span: token.span,
-                            })
+                                span: token.span, related: Vec::new() })
                         }
                     };
                     if !PLATFORMS.contains(&platform.as_str()) {
@@ -573,8 +570,7 @@ impl Parser {
                                 "`prefer platform` takes one of {}; got `{platform}`",
                                 PLATFORMS.join(", ")
                             ),
-                            span: token.span,
-                        });
+                            span: token.span, related: Vec::new() });
                     }
                     self.newline()?;
                     return Ok(Step::PreferPlatform { platform, span });
@@ -583,16 +579,14 @@ impl Parser {
                     return Err(SyntaxError {
                         id: "syntax-drive-only-preference",
                         message: "`prefer mode` pins a mode in an agent drive. Use `prefer mode <axis>=<value>` there".into(),
-                        span: name_span,
-                    });
+                        span: name_span, related: Vec::new() });
                 }
                 let value = match self.next() {
                     Token { kind: TokenKind::Ident(value) | TokenKind::Str(value), .. } => value,
                     token => return Err(SyntaxError {
                         id: "syntax-expected-step",
                         message: "`prefer` takes a media feature, a page fact (including `root-font-size`) or a module permission and its value. Quote numbers and values with punctuation, as `prefer root-font-size \"24\"` or `prefer permission.notifications granted`. Use `prefer extension <extension>.<name>=<JSON>|clear` for a package substitute. Folds (`posture`, `segments`, `gap`) and mode pins require an agent drive".into(),
-                        span: token.span,
-                    }),
+                        span: token.span, related: Vec::new() }),
                 };
                 Step::Prefer { name, value, span }
             }
@@ -1113,8 +1107,7 @@ impl Parser {
                         return Err(SyntaxError {
                             id: "syntax-expected-step",
                             message: format!("`session` takes a session's label: `main`, a window's name (a link's `target`) or `window-<n>`, found {}", describe(&other)),
-                            span: token.span,
-                        })
+                            span: token.span, related: Vec::new() })
                     }
                 };
                 Step::Session { label, span }
@@ -1243,8 +1236,7 @@ impl Parser {
                             return Err(SyntaxError {
                                 id: "syntax-expected-step",
                                 message: "`expect name` takes a non-empty name: a node with an empty accessible name always fails this step".into(),
-                                span: value_span,
-                            });
+                                span: value_span, related: Vec::new() });
                         }
                         Step::ExpectName { target, value, span }
                     }
@@ -1298,8 +1290,7 @@ impl Parser {
                     message: format!(
                     "expected `tap`, `scroll`, `type`, `pick`, `authorize`, `presence`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `session`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `epoch`, `time-zone`, `locale`, `seed`, `signed-in`, `secret`, `stored`, `fresh`, `before data`), found `{other}`"
                 ),
-                    span,
-                })
+                    span, related: Vec::new() })
             }
         };
         self.newline()?;
@@ -1329,6 +1320,7 @@ impl Parser {
                             describe(&other)
                         ),
                         span: tok.span,
+                        related: Vec::new(),
                     });
                 }
             }
@@ -1354,6 +1346,7 @@ impl Parser {
                             describe(&other)
                         ),
                         span: tok.span,
+                        related: Vec::new(),
                     });
                 }
             }
@@ -1377,6 +1370,7 @@ impl Parser {
                     id: "syntax-expected-step",
                     message: format!("`{verb}` takes a source name, found {}", describe(&other)),
                     span: token.span,
+                    related: Vec::new(),
                 })
             }
         };
@@ -1385,6 +1379,7 @@ impl Parser {
                 id: "syntax-expected-step",
                 message: format!("`{verb}` takes a non-empty source name without tabs or newlines"),
                 span: token.span,
+                related: Vec::new(),
             });
         }
         Ok(name)

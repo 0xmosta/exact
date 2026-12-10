@@ -175,8 +175,7 @@ impl Parser {
                 message: format!(
                     "`expect state{name}`: `expect state.<record>` compares with a literal, not `state {other}`"
                 ),
-                span,
-            });
+                span, related: Vec::new() });
         }
         Ok(Step::ExpectState {
             name,
@@ -187,31 +186,31 @@ impl Parser {
     }
 
     pub(super) fn expect_sent(&mut self, span: Span) -> R<Step> {
-        let (mut source, quoted) = match self.peek_kind().clone() {
-            TokenKind::Str(s) => {
-                let tok = self.next();
-                if s.is_empty() || s.contains(['\t', '\r', '\n']) {
-                    return Err(SyntaxError {
+        let (mut source, quoted) =
+            match self.peek_kind().clone() {
+                TokenKind::Str(s) => {
+                    let tok = self.next();
+                    if s.is_empty() || s.contains(['\t', '\r', '\n']) {
+                        return Err(SyntaxError {
                         id: "syntax-expected-step",
                         message:
                             "`expect sent` takes a non-empty source name without tabs or newlines"
                                 .into(),
-                        span: tok.span,
-                    });
+                        span: tok.span, related: Vec::new() });
+                    }
+                    (s, true)
                 }
-                (s, true)
-            }
-            TokenKind::Ident(_) => (self.ident()?.0, false),
-            other => {
-                return self.err(
-                    "syntax-expected-step",
-                    format!(
-                        "`expect sent` takes a source name, found {}",
-                        describe(&other)
-                    ),
-                );
-            }
-        };
+                TokenKind::Ident(_) => (self.ident()?.0, false),
+                other => {
+                    return self.err(
+                        "syntax-expected-step",
+                        format!(
+                            "`expect sent` takes a source name, found {}",
+                            describe(&other)
+                        ),
+                    );
+                }
+            };
         let mut path = String::new();
         while self.eat_punct(".") {
             match self.peek_kind().clone() {
@@ -295,6 +294,7 @@ impl Parser {
                     id: "syntax-expected-step",
                     message: "expect fetch: method must be an HTTP token".into(),
                     span: mspan,
+                    related: Vec::new(),
                 });
             }
             Some(name.to_ascii_uppercase())
@@ -380,8 +380,7 @@ impl Parser {
                         message: format!(
                             "`expect fetch … header \"{name}\"`: credential headers (`authorization`, `proxy-authorization`, `cookie`) allow presence checks only (`has header \"{name}\"` or `missing header \"{name}\"`)"
                         ),
-                        span,
-                    });
+                        span, related: Vec::new() });
                 }
                 let (comparison, values) = self.fetch_strings("header", "a header value")?;
                 FetchCheck::HeaderValue {
@@ -396,8 +395,7 @@ impl Parser {
                     message: format!(
                         "`expect fetch` takes `times`, `method`, `body`, `has header`, `missing header`, or `header`, not `{clause}`"
                     ),
-                    span: cspan,
-                });
+                    span: cspan, related: Vec::new() });
             }
         };
         if !self.at_step_end() {
@@ -468,6 +466,7 @@ impl Parser {
                         id: "syntax-json-depth",
                         message: format!("JSON values nest more than {MAX_JSON_DEPTH} levels deep"),
                         span: token.span,
+                        related: Vec::new(),
                     });
                 }
                 let close = if open == "{" { "}" } else { "]" };
@@ -504,8 +503,7 @@ impl Parser {
                         "expected a JSON object, list, string, number, true, false or null, found {}",
                         describe(&other)
                     ),
-                    span: token.span,
-                });
+                    span: token.span, related: Vec::new() });
             }
         }
         Ok(())
@@ -606,6 +604,7 @@ pub(super) fn check_expect_fetches(file: &File, errors: &mut Vec<SyntaxError>) {
                 id: "syntax-expected-step",
                 message,
                 span,
+                related: Vec::new(),
             });
         }
     }

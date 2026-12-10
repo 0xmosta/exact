@@ -111,6 +111,7 @@ impl Parser {
                               (`case \"a\"`), not both"
                         .into(),
                     span: token.span,
+                    related: Vec::new(),
                 });
             }
             TokenKind::Ident(w) if !negative && w == "_" => {
@@ -118,6 +119,7 @@ impl Parser {
                     id: "syntax-refused-idiom",
                     message: "a value `match`'s last arm is `else`: `else => …`".into(),
                     span: token.span,
+                    related: Vec::new(),
                 });
             }
             other => {
@@ -128,6 +130,7 @@ impl Parser {
                         describe(&other)
                     ),
                     span: token.span,
+                    related: Vec::new(),
                 });
             }
         };
@@ -141,6 +144,7 @@ impl Parser {
                         "this `match`'s cases are {first}s, so this one cannot be a {kind}"
                     ),
                     span: case.literal.span(),
+                    related: Vec::new(),
                 });
             }
         } else {
@@ -152,6 +156,7 @@ impl Parser {
                 id: "contract-match-duplicate",
                 message: format!("this case is written twice; first at {earlier}"),
                 span: case.span,
+                related: Vec::new(),
             });
         }
         seen.insert(key, case.span);

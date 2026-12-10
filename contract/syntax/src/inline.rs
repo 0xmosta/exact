@@ -19,7 +19,7 @@ use crate::ast::{
     TypeExpr,
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
-use crate::parser::SyntaxError;
+use crate::parser::{Related, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -48,6 +48,7 @@ fn err<T>(
         id,
         message: message.into(),
         span,
+        related: Vec::new(),
     })
 }
 
@@ -462,6 +463,7 @@ fn expand_with_sites(
                 id: "analyze-no-component",
                 message: "a file needs a component".into(),
                 span: crate::Span::point(1, 1),
+                related: Vec::new(),
             }],
         );
     };
@@ -566,6 +568,7 @@ fn expand_with_sites(
         refused_bindings,
         errors: Vec::new(),
         refused_names: BTreeMap::new(),
+        refused_related: BTreeMap::new(),
         instances: vec![Instance {
             component: file.components[0].name.clone(),
             parent: None,
@@ -576,7 +579,7 @@ fn expand_with_sites(
     };
     let none = BTreeMap::new();
     let mut subst = Subst::new(&none, &records);
-    ctx.provides = substitute_providers(&source.provides, &mut subst);
+    ctx.provides = substitute_providers(&source.name, false, &source.provides, &mut subst);
     // @ref LLP 1116.009 D2 — an app with no `notfound` route is given one, and
     // its screen where the app draws a route per stack entry.
     let screen = implicit_notfound(file)
@@ -707,7 +710,7 @@ struct Ctx<'a> {
     first: bool,
     /// Provided bindings in force, outermost component first, each already
     /// substituted into the scope of the component that provides it.
-    provides: Vec<Binding>,
+    provides: Vec<Provided>,
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
@@ -757,6 +760,16 @@ struct Ctx<'a> {
     /// Merged name lists for refusals whose same `(id, span)` can be hit under
     /// different provider sets (`syntax-missing-provide`, `syntax-slot-name-taken`).
     refused_names: BTreeMap<(&'static str, crate::Span), Vec<String>>,
+    /// Merged related locations by declared name for [`Self::refused_names`],
+    /// so related entries stay in declaration order across visit orders.
+    refused_related: BTreeMap<(&'static str, crate::Span), Vec<(String, Related)>>,
+}
+
+#[derive(Clone)]
+struct Provided {
+    binding: Binding,
+    component: String,
+    slot: bool,
 }
 
 /// A `slot` component's fill: the nodes indented under its use, with what
@@ -769,7 +782,7 @@ struct Fill {
     nodes: Vec<Node>,
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
-    provides: Vec<Binding>,
+    provides: Vec<Provided>,
     outer: Option<Rc<Fill>>,
     instance: u32,
     group: Option<u32>,
@@ -777,13 +790,22 @@ struct Fill {
     path: Vec<String>,
 }
 
-fn substitute_providers(bindings: &[Binding], subst: &mut Subst<'_, Expr>) -> Vec<Binding> {
+fn substitute_providers(
+    component: &str,
+    slot: bool,
+    bindings: &[Binding],
+    subst: &mut Subst<'_, Expr>,
+) -> Vec<Provided> {
     bindings
         .iter()
-        .map(|b| Binding {
-            name: b.name.clone(),
-            expr: subst_expr(&b.expr, subst),
-            span: b.span,
+        .map(|b| Provided {
+            binding: Binding {
+                name: b.name.clone(),
+                expr: subst_expr(&b.expr, subst),
+                span: b.span,
+            },
+            component: component.to_owned(),
+            slot,
         })
         .collect()
 }
@@ -817,20 +839,23 @@ impl Ctx<'_> {
             id,
             message: message.into(),
             span,
+            related: Vec::new(),
         });
     }
 
-    /// Record a refusal parameterized by a list of names, merging names across
-    /// visits that reach the same `(id, span)` under different providers and
-    /// keeping `order` (the component's own declaration order).
+    /// Record a refusal parameterized by a list of names, merging names and
+    /// related locations across visits that reach the same `(id, span)` under
+    /// different providers and keeping `order` (the component's declaration order).
     fn refuse_names(
         &mut self,
         id: &'static str,
         span: crate::Span,
         order: &[&str],
         names: &[&str],
+        related: Vec<(&str, Related)>,
         format: impl FnOnce(&[&str]) -> String,
     ) {
+        let rank = |name: &str| order.iter().position(|o| *o == name).unwrap_or(usize::MAX);
         let entry = self.refused_names.entry((id, span)).or_default();
         let before = entry.len();
         for &n in names {
@@ -838,13 +863,16 @@ impl Ctx<'_> {
                 entry.push(n.to_owned());
             }
         }
-        entry.sort_by_key(|n| {
-            order
-                .iter()
-                .position(|o| *o == n.as_str())
-                .unwrap_or(usize::MAX)
-        });
+        entry.sort_by_key(|n| rank(n));
         let merged: Vec<&str> = entry.iter().map(String::as_str).collect();
+        let rel_entry = self.refused_related.entry((id, span)).or_default();
+        let rel_before = rel_entry.len();
+        for (name, item) in related {
+            if !rel_entry.iter().any(|(_, seen)| seen == &item) {
+                rel_entry.push((name.to_owned(), item));
+            }
+        }
+        rel_entry.sort_by_key(|(name, _)| rank(name));
         if let Some(existing) = self
             .errors
             .iter_mut()
@@ -853,11 +881,15 @@ impl Ctx<'_> {
             if entry.len() != before {
                 existing.message = format(&merged);
             }
+            if rel_entry.len() != rel_before {
+                existing.related = rel_entry.iter().map(|(_, r)| r.clone()).collect();
+            }
         } else {
             self.errors.push(SyntaxError {
                 id,
                 message: format(&merged),
                 span,
+                related: rel_entry.iter().map(|(_, r)| r.clone()).collect(),
             });
         }
     }

@@ -486,6 +486,72 @@ private def idleTie : CProgram :=
   | (c, .ok) => (lookup "last" c.slots).any (Value.same (.num 1))
   | _ => false
 
+-- Slot exposures (LLP 1006 §2): nested same-component `slot` lines share a span
+-- and shadow; an enclosing `provide` or another component's `slot` collides.
+private def slotExposeShadow : CProgram :=
+  let sp : Span := { sourceId := 0, line := 12, col := 5, endCol := 16 }
+  { root := {
+      name := "App",
+      view := [.use 0 "Group" [("v", .str "outer")] [
+        .use 1 "Read" [("id", .str "before")] [],
+        .use 2 "Group" [("v", .str "inner")] [
+          .use 3 "Read" [("id", .str "inside")] []],
+        .use 4 "Read" [("id", .str "after")] []]] },
+    components := [
+      { name := "Group",
+        props := [{ name := "v", ty := .string }],
+        derives := [{ name := "wrapped", ty := .string, body := .template [.str "[", .var "v", .str "]"] }],
+        slot := true,
+        exposes := [{ name := "shared", expr := .var "wrapped", span := .some sp }],
+        view := [.element "column" [] [] [] [.children 0]] },
+      { name := "Read",
+        props := [{ name := "id", ty := .string }],
+        injects := [{ name := "shared", ty := .string }],
+        view := [.element "text" [.var "shared"] [("testId", .var "id")] [] []] }] }
+
+private def hasSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
+
+#guard
+  match Expand.expand slotExposeShadow with
+  | .ok flat =>
+    let flatOut := Observe.runScript flat {} []
+    let compOut := CompSem.crun slotExposeShadow {} []
+    flatOut == compOut &&
+      flatOut.any (hasSubstr · "[outer]") &&
+      flatOut.any (hasSubstr · "[inner]")
+  | .error _ => false
+
+#guard
+  let withProvide : CProgram := {
+    slotExposeShadow with
+    root := { slotExposeShadow.root with
+      provides := [{ name := "shared", expr := .str "app",
+                     span := .some { sourceId := 0, line := 3, col := 5, endCol := 18 } }] } }
+  match Expand.expand withProvide with
+  | .error msg => hasSubstr msg "`Group`'s `slot` lists `shared`"
+  | .ok _ => false
+
+#guard
+  let otherSlot : CProgram := {
+    root := {
+      name := "App",
+      view := [.use 0 "Outer" [] [.use 1 "Inner" [] []]] },
+    components := [
+      { name := "Outer",
+        slot := true,
+        exposes := [{ name := "shared", expr := .str "outer",
+                      span := .some { sourceId := 0, line := 7, col := 5, endCol := 20 } }],
+        view := [.children 0] },
+      { name := "Inner",
+        slot := true,
+        exposes := [{ name := "shared", expr := .str "inner",
+                      span := .some { sourceId := 0, line := 12, col := 5, endCol := 20 } }],
+        view := [.children 0] }] }
+  match Expand.expand otherSlot with
+  | .error msg => hasSubstr msg "`Inner`'s `slot` lists `shared`"
+  | .ok _ => false
+
 /-- Both checks for one case, as lines: `#expand-error`, `#struct`, `#types`
 (each with what differs, or `ok`), then the flat observation after
 `#flat` and the component-level one after `#comp`. -/

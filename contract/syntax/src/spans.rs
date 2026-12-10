@@ -3,7 +3,7 @@
 use crate::anatomy::{Anatomy, Mark, PartDecl};
 use crate::members::{Deferred, Members, MembersLine};
 use crate::params::{ComponentParam, ParamAttr, ParamValue, Params};
-use crate::parser::SyntaxError;
+use crate::parser::{Related, SyntaxError};
 use crate::tool::{Consequence, Tool};
 use crate::{ast::*, sequence::Sequence, ModuleDecl, ModuleKind, PlatformWords, Span};
 use std::sync::Arc;
@@ -165,7 +165,8 @@ structs! {
         available, span }
     Members { lines, props, outer }
     Deferred { name, if_action, in_block, error }
-    SyntaxError { id, message, span }
+    Related { span, note }
+    SyntaxError { id, message, span, related }
     MembersLine { path, at, span }
     Anatomy { parts, marks }
     PartDecl { name, groups, span }

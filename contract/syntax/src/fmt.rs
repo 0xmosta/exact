@@ -39,6 +39,7 @@ pub fn format(src: &str) -> Result<String, SyntaxError> {
             id: "fmt-token-change",
             message: "formatting would change a source token; source was not written".into(),
             span: Span::point(1, 1),
+            related: Vec::new(),
         });
     }
     // Nor may a break change what a line means: a moved line that does not
@@ -50,6 +51,7 @@ pub fn format(src: &str) -> Result<String, SyntaxError> {
             id: "fmt-tree-change",
             message: "formatting would change the parsed program; source was not written".into(),
             span: Span::point(1, 1),
+            related: Vec::new(),
         });
     }
     Ok(out)

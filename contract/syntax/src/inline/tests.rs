@@ -247,6 +247,7 @@ fn expansion_refuses_a_file_without_a_component() {
             id: "analyze-no-component",
             message: "a file needs a component".into(),
             span: Span::point(1, 1),
+            related: Vec::new(),
         };
         assert_eq!(super::expand(&file).unwrap_err(), expected);
         assert_eq!(super::expand_mapped(&file).unwrap_err(), expected);
@@ -887,4 +888,117 @@ fn lifted_actions_take_only_the_captures_they_read() {
         assert_eq!(action, &noop.name);
         assert!(args.is_empty());
     }
+}
+
+#[test]
+fn slot_name_taken_attaches_both_lines_and_merges_without_duplicates() {
+    // Two colliding names against `provide`, plus a fill rendered at two
+    // `children` nodes (must not duplicate related entries).
+    let src = "\
+component App
+  provide
+    a = \"app\"
+    b = \"app\"
+  view
+    Twice()
+      Group()
+
+component Twice
+  slot
+  view
+    column
+      children
+      children
+
+component Group
+  slot
+    a = \"own\"
+    b = \"own\"
+    c = \"own\"
+  view
+    children
+";
+    let file = crate::parse(src).unwrap();
+    let (_, errors) = super::expand_all(&file, false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let err = &errors[0];
+    assert_eq!(err.id, "syntax-slot-name-taken");
+    assert_eq!(err.span.line, 7);
+    let pairs: Vec<(u32, &str)> = err
+        .related
+        .iter()
+        .map(|r| (r.span.line, r.note.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (18, "`Group`'s `slot` lists `a` here"),
+            (3, "`App`'s `provide` supplies `a` here"),
+            (19, "`Group`'s `slot` lists `b` here"),
+            (4, "`App`'s `provide` supplies `b` here"),
+        ]
+    );
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains("18:5: `Group`'s `slot` lists `a` here"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("3:5: `App`'s `provide` supplies `a` here"),
+        "{rendered}"
+    );
+
+    // A wrapper reached under two different suppliers merges both names and
+    // keeps every colliding `slot` line and supplier.
+    let merged_src = "\
+component App
+  view
+    column
+      SupplyA()
+      SupplyB()
+
+component SupplyA
+  provide
+    a = \"from-a\"
+  view
+    Wrap()
+
+component SupplyB
+  slot
+    b = \"from-b\"
+  view
+    children
+
+component Wrap
+  view
+    Group()
+
+component Group
+  slot
+    a = \"own\"
+    b = \"own\"
+  view
+    children
+";
+    let merged_src = merged_src.replace("SupplyB()", "SupplyB()\n        Wrap()");
+    let file = crate::parse(&merged_src).unwrap();
+    let (_, errors) = super::expand_all(&file, false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let err = &errors[0];
+    assert_eq!(err.id, "syntax-slot-name-taken");
+    assert!(err.message.contains("lists `a`, `b`"), "{err}");
+    let pairs: Vec<(u32, &str)> = err
+        .related
+        .iter()
+        .map(|r| (r.span.line, r.note.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (26, "`Group`'s `slot` lists `a` here"),
+            (10, "`SupplyA`'s `provide` supplies `a` here"),
+            (27, "`Group`'s `slot` lists `b` here"),
+            (16, "`SupplyB`'s `slot` supplies `b` here"),
+        ]
+    );
 }

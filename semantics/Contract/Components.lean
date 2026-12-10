@@ -45,6 +45,35 @@ inductive CNode where
   | children (id : Nat)
   deriving Repr, Inhabited
 
+/-- A token range in one source file (`contract_syntax::Span`). -/
+structure Span where
+  sourceId : Nat := 0
+  line : Nat := 0
+  col : Nat := 0
+  endCol : Nat := 0
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+/-- A `provide` or `slot` binding: its name, value expression, and authored
+source span (`use_node.rs` compares spans to distinguish a nested use of
+the same component's `slot` line from another supplier, LLP 1006 §2). -/
+structure Provider where
+  name : String
+  expr : Expr
+  span : Option Span := .none
+  deriving Repr, Inhabited
+
+/-- Identity of a `provide` or `slot` line: its emitted source span when
+present, or `(component, isSlot, index)` for a hand-built `CComponent`. -/
+inductive ProvideSite where
+  | span (s : Span)
+  | decl (component : String) (isSlot : Bool) (index : Nat)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def Provider.site (component : String) (isSlot : Bool) (index : Nat) (p : Provider) : ProvideSite :=
+  match p.span with
+  | .some s => .span s
+  | .none => .decl component isSlot index
+
 /-- A component. Each instance owns its tasks. A child's resource is a
 device fact, which the root holds once for the component, or a request
 each instance owns (LLP 1035.005.004 D1); each instance sends a child's
@@ -55,8 +84,13 @@ structure CComponent where
   injects : List PropDecl := []
   /-- The `provide` section: each fills the same-named inject of every
   component used in this one's view, unless a nearer one provides it. -/
-  provides : List (String × Expr) := []
+  provides : List Provider := []
   slot : Bool := false
+  /-- The `slot` section's exposed names (LLP 1006 §2): each fills the
+  same-named inject of every component used in this component's fill, and
+  never overrides a name an enclosing `provide` or another component's
+  `slot` supplies. -/
+  exposes : List Provider := []
   states : List StateDecl := []
   derives : List DeriveDecl := []
   resources : List ResourceDecl := []

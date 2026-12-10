@@ -50,8 +50,7 @@ impl Parser {
                 return Err(SyntaxError {
                     id: "syntax-theme-entry",
                     message: format!("`{name}` in `theme` is a string literal, a colour as a row writes one: `{name}=\"light-dark(#d0e2f7, #27394f)\"`"),
-                    span: value.span(),
-                });
+                    span: value.span(), related: Vec::new() });
             }
             p.newline()?;
             Ok(Attr {

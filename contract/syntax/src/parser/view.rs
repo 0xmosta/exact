@@ -265,11 +265,13 @@ impl Parser {
             id: "contract-match-arms",
             message: "`match` needs `case some(x)`".into(),
             span,
+            related: vec![],
         })?;
         let none = none.ok_or_else(|| SyntaxError {
             id: "contract-match-arms",
             message: "`match` needs `case none`".into(),
             span,
+            related: vec![],
         })?;
         Ok(Node::Match {
             tag: 0,
@@ -297,6 +299,7 @@ impl Parser {
                 id: "contract-match-platform",
                 message: format!("unknown platform {host:?}"),
                 span: case,
+                related: vec![],
             });
         }
         if let Some((_, first, _)) = cases.iter().find(|(name, _, _)| *name == host) {
@@ -332,6 +335,7 @@ impl Parser {
                 id: "contract-match-platform",
                 message: "a platform match takes only quoted platform cases".into(),
                 span,
+                related: vec![],
             });
         }
         let mut otherwise = vec![];
@@ -501,8 +505,7 @@ fn heading(word: String, span: Span, attrs: &mut Vec<Attr>) -> R<String> {
                 "an `{word}` is a heading of level {level}: drop its `{}`, or write `text … role=\"heading\" aria-level=…` for a level the app computes",
                 a.name
             ),
-            span: a.span,
-        });
+            span: a.span, related: vec![] });
     }
     for (name, value) in [
         ("role", Expr::Str("heading".into(), span)),

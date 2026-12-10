@@ -902,7 +902,7 @@ theorem negative_literal_not_wellTyped :
     root := {
       name := "App",
       actions := [{ name := "record", params := [("n", .number)], body := [] }],
-      provides := [("twice", .var "record")],
+      provides := [{ name := "twice", expr := .var "record" }],
       view := [.use 0 "Child" [] []] },
     components := [{
       name := "Child",

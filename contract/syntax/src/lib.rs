@@ -68,7 +68,7 @@ pub use notfound::{implicit_notfound, implicit_notfound_view};
 pub use parser::{
     inherited_launch, is_launch, is_reserved, parse, parse_source, parse_source_all,
     parse_source_partial, parse_source_with_view_ranges, same_launch, value_match_cases,
-    value_match_site, Partial, SyntaxError,
+    value_match_site, Partial, Related, SyntaxError,
 };
 pub use sequence::Sequence;
 pub use share::share_calls;
