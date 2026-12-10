@@ -277,12 +277,16 @@ export function fire(f) {
   }
 }
 let driving = 0,
-  painting = 0;
+  painting = 0,
+  landing = false;
+/** Whether a `change()` a commit made due has yet to run: a list's events wait for it (list-visible.js). */
+export const changeDue = () => !clock.stopped && clock.timers.some(t => t.change && t.ready);
 export function drive() {
   const wait = TimerWait;
   if (wait?.admitting()) return;
   clearTimeout(driving);
   if (clock.agent || Poisoned) return;
+  if (changeDue()) return landChanges();
   const [mutation, at, queued] = mutationDue();
   const canWake = Mut && !queued && Mut.isHeld(mutation)
     ? Mut.timerBeforeHeld(at, Math.max(clock.now, performance.now() - start)) : null;
@@ -306,6 +310,22 @@ export function drive() {
     },
     Math.min(2147483647, Math.max(0, next - (performance.now() - start))),
   );
+}
+// A `change()` a commit made due runs in a microtask after that commit, before the browser renders it, so the frame
+// that shows the commit shows what the change did, as `useLayoutEffect` runs before paint (LLP 1092 D14). The work due
+// before it runs first, in order, as on a timer's turn; the next change runs in the microtask its commit's scan queues.
+function landChanges() {
+  // A call while one is queued loses nothing: it runs all the work due by its time
+  if (landing) return;
+  landing = true;
+  const token = TimerWait?.generation();
+  queueMicrotask(() => {
+    landing = false;
+    if (clock.agent || Poisoned || token !== TimerWait?.generation()) return;
+    const cutoff = Math.max(clock.now, performance.now() - start), wait = TimerWait;
+    if (wait && !clock.stopped) wait.check(false, cutoff, false);
+    else { advance(cutoff, true); drive(); }
+  });
 }
 // Presented frames: before each paint, timers due by the frame's time, then
 // every frame task once at it (Runner::frame).

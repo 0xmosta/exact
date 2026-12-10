@@ -55,13 +55,16 @@ export function collectEvents(c, edge, find, prefixT) {
 export function deliverEvents(c, ev, d) {
   // @ref LLP 1010 — a list on a route its stack keeps covered is hidden and
   // inert: its events wait, armed, for the route to show (runner/collection.rs).
-  if (d.inactive(c.el)) {
+  // They wait too while a `change()` is due, and are taken again from where it
+  // leaves the list, since it may move it (LLP 1092 D14).
+  const covered = d.inactive(c.el);
+  if (covered || d.changeDue()) {
     if (ev.visibleRange) c.lastVisibleRange = ev.visibleRange[0];
     if (ev.first != null) c.rearm(ev.first);
     if (!d.Held.has(c)) {
       d.Held.add(c);
       const name = ev.first != null ? (ev.first ? "reachend" : "reachstart") : "visiblerangechange";
-      d.journal.push(`t=${d.clock.now} ${name} view ${c.view} waits: its list is on a covered route; it is offered when the route shows`);
+      if (covered) d.journal.push(`t=${d.clock.now} ${name} view ${c.view} waits: its list is on a covered route; it is offered when the route shows`);
     }
     return;
   }

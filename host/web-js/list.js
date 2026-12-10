@@ -4,7 +4,7 @@ import { adoptVirtualRowPosition, scrollPadding, syncVirtualRow, syncVirtualRows
 import { inactive } from "./document.js";
 import { rt as runtime, probe } from './rt-link.js';
 import { collectionKey, resolveKey, installReveals } from './list-reveal.js';
-import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison, passed } from "./rt.js";
+import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, exitView, clock, eq, presentRows, Hooks, poison, passed, changeDue } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
 import { owesVisibleRange, collectEvents, deliverEvents } from "./list-visible.js";
@@ -1410,12 +1410,13 @@ function wake() {
     else { const c = d[0]; for (const m of c.mounted) m.epoch = ++c.nextEpoch; c.revision++; }
   }
 }
-// A list whose edge waited under a covered route asks for a report once it
-// shows (runner/collection.rs `release_held_edges`).
+// A list whose events waited under a covered route, or for a due `change()`,
+// asks for a report once it shows and none is due (runner/collection.rs
+// `release_held_edges`).
 function release() {
   for (const c of Held) {
     if (!Lists.has(c.view)) Held.delete(c);
-    else if (!inactive(c.el)) { Held.delete(c); c.visibleRangePending = owesVisibleRange(c, find, prefixT); for (const m of c.mounted) m.epoch = ++c.nextEpoch; c.revision++; }
+    else if (!inactive(c.el) && !changeDue()) { Held.delete(c); c.visibleRangePending = owesVisibleRange(c, find, prefixT); for (const m of c.mounted) m.epoch = ++c.nextEpoch; c.revision++; }
   }
 }
 // Lists whose kept rows changed in a commit that left their data alone.
@@ -1491,5 +1492,5 @@ function report(bytes, f, fill) {
   return true;
 }
 function edges(c, edge) {
-  deliverEvents(c, edge, { inactive, Held, Lists, Deferred, Resources, Mutations, journal, clock, rev, ticket, wake, publish });
+  deliverEvents(c, edge, { inactive, changeDue, Held, Lists, Deferred, Resources, Mutations, journal, clock, rev, ticket, wake, publish });
 }
