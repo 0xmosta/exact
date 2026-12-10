@@ -15,7 +15,7 @@ final class SplitInspectorMacTests: XCTestCase {
         session?.destroy(); session = nil
     }
 
-    private func boot(_ source: String, sidebar: Bool, size: CGSize = CGSize(width: 1200, height: 600)) throws -> (ExactSession, ExactSidebarController) {
+    private func boot(_ source: String, sidebar: Bool, autosaveName: String? = nil, size: CGSize = CGSize(width: 1200, height: 600)) throws -> (ExactSession, ExactSidebarController) {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -37,7 +37,7 @@ final class SplitInspectorMacTests: XCTestCase {
         window.isReleasedWhenClosed = false
         self.window = window
         window.contentView = NSView(frame: NSRect(origin: .zero, size: size))
-        let split = ExactSidebarController(view: view, autosaveName: nil, minimumPageWidth: 320, sidebar: sidebar)
+        let split = ExactSidebarController(view: view, autosaveName: autosaveName, minimumPageWidth: 320, sidebar: sidebar)
         split.install(in: window)
         window.setContentSize(size)
         window.layoutIfNeeded()
@@ -296,6 +296,86 @@ final class SplitInspectorMacTests: XCTestCase {
         split.toggleInspector(nil)
         settle("inline aside returns") { split.inspectorNode?.props["testId"] == "inline-aside" }
         XCTAssertTrue(try XCTUnwrap(split.inspectorItem).isCollapsed, "inline aside restores its collapsed preference")
+    }
+
+    /// Collapsing an aside inspector by dragging its divider records `inspectorHidden`,
+    /// so it stays collapsed after a modal inspector route leaves and on the next launch.
+    func testInspectorCollapsedByDividerStaysHiddenAcrossRouteAndRelaunch() throws {
+        let autosave = "exact-inspector-divider-" + UUID().uuidString
+        let hiddenKey = "Exact Inspector Hidden " + autosave
+        let widthKey = "Exact Inspector Width " + autosave
+        defer {
+            UserDefaults.standard.removeObject(forKey: hiddenKey)
+            UserDefaults.standard.removeObject(forKey: widthKey)
+            UserDefaults.standard.removeObject(forKey: "NSSplitView Subview Frames " + autosave)
+        }
+        let source = """
+        routes nav
+          library "/"
+            book "/book/:id"
+            info "/info"
+        component App
+          action follow(url: string)
+            nav = go(nav, url)
+          action openInfo
+            nav = push(nav, "/info")
+          action back
+            nav = back(nav)
+          view
+            main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" display="flex" flex-direction="column"
+              for e in stack(nav) key=e.id
+                if e.name == "library"
+                  column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0 display="flex" flex-direction="column" testId="route-library"
+                    list flex=1 min-height=0
+                      link href=path("book", "a") testId="row-a"
+                        text "Book A"
+                if e.name == "book"
+                  row navigationKey=`${e.id}` position="absolute" inset=0 display="flex" testId="route-book"
+                    column flex=1
+                      button press=openInfo testId="open-info"
+                        text "Open Inspector"
+                    aside width=220 testId="inline-aside"
+                      text "Inline Aside"
+                if e.name == "info"
+                  column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true position="absolute" inset=0 testId="route-info"
+                    button id="back" press=back testId="close-info"
+                      text "Close"
+                    text "Modal Inspector"
+        """
+        let (session, split) = try boot(source, sidebar: false, autosaveName: autosave)
+        settle("split opens") { session.presenter.navigationHost.split.active }
+        session.presenter.press(try node("row-a").id)
+        settle("inline aside mounts in inspector") { split.inspectorNode?.props["testId"] == "inline-aside" }
+        let item = try XCTUnwrap(split.inspectorItem)
+        XCTAssertFalse(item.isCollapsed)
+        // Collapse the inspector through the split divider rather than `toggleInspector`.
+        let divider = try XCTUnwrap(split.splitViewItems.indices.dropLast().last { !split.splitViewItems[$0].isCollapsed })
+        split.splitView.setPosition(split.splitView.bounds.maxX, ofDividerAt: divider)
+        split.splitView.layoutSubtreeIfNeeded()
+        XCTAssertTrue(item.isCollapsed, "divider collapse hides the inspector")
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: hiddenKey), "divider collapse persists inspectorHidden")
+
+        // Push a modal inspector route (opens expanded), then dismiss it: aside returns collapsed.
+        session.presenter.press(try node("open-info").id)
+        settle("modal inspector replaces aside") { split.inspectorNode?.props["testId"] == "route-info" }
+        XCTAssertFalse(item.isCollapsed)
+        split.toggleInspector(nil)
+        settle("inline aside returns") { split.inspectorNode?.props["testId"] == "inline-aside" }
+        XCTAssertTrue(item.isCollapsed, "aside returns collapsed after modal inspector dismisses")
+
+        // A fresh controller using the same autosave starts collapsed too.
+        split.release()
+        let relaunched = ExactSidebarController(view: split.exactView, autosaveName: autosave, minimumPageWidth: 320, sidebar: false)
+        relaunched.install(in: try XCTUnwrap(window))
+        window?.layoutIfNeeded()
+        settle("relaunched aside stays collapsed") { relaunched.inspectorNode?.props["testId"] == "inline-aside" }
+        let relaunchedItem = try XCTUnwrap(relaunched.inspectorItem)
+        XCTAssertTrue(relaunchedItem.isCollapsed, "relaunched inspector stays collapsed")
+        // Uncollapsing through AppKit clears `inspectorHidden` again.
+        relaunchedItem.isCollapsed = false
+        relaunched.splitView.layoutSubtreeIfNeeded()
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: hiddenKey), "expanding clears persisted inspectorHidden")
+        relaunched.release()
     }
 }
 #endif

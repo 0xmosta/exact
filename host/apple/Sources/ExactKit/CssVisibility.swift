@@ -16,13 +16,26 @@ package func cssVisibilityHides(_ style: NodeStyle) -> Bool {
 extension NodeView {
     package var cssVisibilityHidden: Bool { cssVisibilityHides(style) }
 
-    /// A hidden paragraph that still has an inline run computing `visible`.
+    /// A hidden paragraph that still has an inline run painting visible ink.
     /// A paragraph that is not hidden answers false without walking its runs,
     /// so a visible paragraph's raster decision does not scan them.
     var paintsVisibleInlineRun: Bool {
         guard cssVisibilityHidden else { return false }
         return inlineText.contains { $0.paints && !$0.run(dark: drawsDark).hidden }
     }
+
+    /// A hidden paragraph that still exposes a visible inline run or inline
+    /// image box (`InlineText.isVisibleForReading`, which reads `boxShown` for
+    /// an inline image whose placeholder run is always `hidden`).
+    var exposesVisibleInlineRun: Bool {
+        guard cssVisibilityHidden else { return false }
+        return inlineText.contains { $0.paints && $0.isVisibleForReading }
+    }
+
+    /// Whether this paragraph paints text of its own (visible, or holding a
+    /// visible painted inline run). Unlike `accessibilityExposed`, excludes a
+    /// hidden paragraph whose only visible inline content is an image box.
+    package var paintsParagraph: Bool { !cssVisibilityHidden || paintsVisibleInlineRun }
 
     /// Whether this paragraph paints no text or inline box of its own: either
     /// its own visibility hides it with no visible inline run, or every inline
@@ -33,9 +46,10 @@ extension NodeView {
         return !inlineText.contains { !$0.hidden && ($0.paints || $0.lightRun.background != nil || $0.backgroundRef != nil || $0.lightRun.border != nil) }
     }
 
-    /// In the accessibility tree when this element paints, or when a run inside
-    /// a hidden paragraph still computes `visible` (the web keeps that span).
-    package var accessibilityExposed: Bool { !cssVisibilityHidden || paintsVisibleInlineRun }
+    /// In the accessibility tree when this element paints, or when a run or
+    /// inline image inside a hidden paragraph still computes `visible` (the web
+    /// keeps that span or image).
+    package var accessibilityExposed: Bool { !cssVisibilityHidden || exposesVisibleInlineRun }
 
     /// CSS `visibility` hides this node and all it holds (CSS 2.2 §11.2).
     /// A native button's face is part of its control and hides with it.

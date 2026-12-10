@@ -92,18 +92,29 @@ final class PresentedText: TextPresentation {
     var platformControlName = NSData()
     func reset() {
         #if os(macOS)
-        readerParagraphs.removeAll()
+        if !readerParagraphs.isEmpty { readerParagraphs.removeAll() }
         #endif
         // Installing a font catalog keeps the control font registered and
         // preserves live editors' ownership, reveals and measurement stamps.
     }
     func checkpoint() -> () -> Void {
         let id = platformControlID, font = platformControlFont, name = platformControlName
+        #if os(macOS)
+        let savedReaders = readerParagraphs
+        #endif
         editorLock.lock()
         let savedEditors = editorStates
         editorLock.unlock()
         return { [self] in
             platformControlID = id; platformControlFont = font; platformControlName = name
+            #if os(macOS)
+            if !readerParagraphs.isEmpty || !savedReaders.isEmpty {
+                for reader in readerParagraphs.values where !savedReaders.values.contains(where: { $0 === reader }) {
+                    reader.discardForMeasure()
+                }
+                readerParagraphs = savedReaders
+            }
+            #endif
             editorLock.lock(); editorStates = savedEditors; editorLock.unlock()
         }
     }

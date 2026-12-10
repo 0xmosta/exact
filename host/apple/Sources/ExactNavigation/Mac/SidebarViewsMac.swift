@@ -399,14 +399,18 @@ public final class ExactSidebarController: NSSplitViewController {
                                 placement: presenter.navigationHost.split.placement(of: node, in: pane))
     }
 
+    private func recordInspectorHidden(_ hidden: Bool) {
+        inspectorHidden = hidden
+        if let key = inspectorHiddenKey { UserDefaults.standard.set(hidden, forKey: key) }
+    }
+
     public override func toggleInspector(_ sender: Any?) {
         guard !contentCovered, let item = inspectorItem else { return }
         if inspectorRouteDriven, let route = inspectorNode {
             _ = exactView.session.presenter.navigationHost.dismiss(route)
             return
         }
-        inspectorHidden = !item.isCollapsed
-        if let key = inspectorHiddenKey { UserDefaults.standard.set(inspectorHidden, forKey: key) }
+        recordInspectorHidden(!item.isCollapsed)
         if inspectorHidden, let width = inspectorItem?.viewController.view.frame.width, width > 0 {
             inspectorWidth = width
             if let key = inspectorWidthKey { UserDefaults.standard.set(width, forKey: key) }
@@ -715,12 +719,17 @@ public final class ExactSidebarController: NSSplitViewController {
     /// this window only so assistive-technology moves survive later widening without writing defaults.
     public override func splitViewDidResizeSubviews(_ notification: Notification) {
         super.splitViewDidResizeSubviews(notification)
-        if !configuringInspector, let item = inspectorItem, !item.isCollapsed,
-           let divider = inspectorDivider, notification.userInfo?["NSSplitViewDividerIndex"] as? Int == divider {
-            let width = item.viewController.view.frame.width
-            if width > 0 {
-                inspectorWidth = width
-                if let key = inspectorWidthKey { UserDefaults.standard.set(width, forKey: key) }
+        if !configuringInspector, let item = inspectorItem {
+            if !inspectorRouteDriven, item.isCollapsed != inspectorHidden {
+                recordInspectorHidden(item.isCollapsed)
+            }
+            if !item.isCollapsed,
+               let divider = inspectorDivider, notification.userInfo?["NSSplitViewDividerIndex"] as? Int == divider {
+                let width = item.viewController.view.frame.width
+                if width > 0 {
+                    inspectorWidth = width
+                    if let key = inspectorWidthKey { UserDefaults.standard.set(width, forKey: key) }
+                }
             }
         }
         guard splits, !placing, !configuringInspector, let columns = splitColumns else { return }

@@ -644,7 +644,9 @@ package final class DialogHost {
         return false
     }
     func outside() {
-        if let dialog = active, dismissalOwner(of: dialog).props["closedby"] == "any" { dismiss(dialog) }
+        guard let entry = entries.last,
+              presenter?.alerts.presented.map({ $0.order > entry.order }) != true else { return }
+        if dismissalOwner(of: entry.dialog).props["closedby"] == "any" { dismiss(entry.dialog) }
     }
     /// The platform's dismissal (Escape, Command-period, a click behind a
     /// `closedby="any"` sheet): a dialog closes unless its `cancel` action

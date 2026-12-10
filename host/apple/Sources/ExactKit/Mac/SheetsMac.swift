@@ -416,14 +416,20 @@ extension DialogHost {
         if live(dialog) { dialog.sheetGroundChanged() }
     }
 
+    /// What stands on `window` goes before it does: an alert shown over it,
+    /// and the dialogs opened over it.
+    func clear(above window: NSWindow) {
+        if presenter?.alerts.presented?.window === window { presenter?.alerts.reset() }
+        while let child = entries.last(where: { $0.sheet?.over === window }) {
+            closeNow(child.dialog, restoreFocus: false, notify: !child.silent)
+        }
+    }
+
     /// What stands on `dialog`'s sheet goes before it does: an alert shown
     /// over it, and the dialogs opened over it.
     func clear(above dialog: NodeView) {
         guard let window = entries.first(where: { $0.dialog === dialog })?.sheet?.window else { return }
-        if presenter?.alerts.presented?.window === window { presenter?.alerts.reset() }
-        while let top = entries.last, top.dialog !== dialog, top.sheet != nil, entries.contains(where: { $0.dialog === dialog }) {
-            closeNow(top.dialog, restoreFocus: false, notify: !top.silent)
-        }
+        clear(above: window)
     }
 
     /// The window changed size: a sheet's maximum is its content area.
@@ -438,8 +444,15 @@ extension DialogHost {
     func pointer(_ event: NSEvent) -> Bool {
         // Behind it: the page's window, or a sheet under this one. A popover
         // the dialog opened is in front of it, and no click there is outside.
-        guard let entry = entries.last, entry.sheet != nil, event.type == .leftMouseDown || event.type == .leftMouseUp,
-              let window = event.window, window === presenter?.viewport.window || entries.dropLast().contains(where: { $0.sheet?.window === window }),
+        // An alert standing on this sheet has no outside dismissal.
+        let alert = presenter?.alerts.presented
+        guard let entry = entries.last, let sheet = entry.sheet,
+              alert.map({ $0.window === sheet.window || $0.order > entry.order }) != true,
+              event.type == .leftMouseDown || event.type == .leftMouseUp,
+              let window = event.window,
+              window === presenter?.viewport.window
+                  || (window === alert?.alert.window && alert.map({ $0.order < entry.order }) == true)
+                  || entries.dropLast().contains(where: { $0.sheet?.window === window }),
               dismissalOwner(of: entry.dialog).props["closedby"] == "any" else { downBehind = false; return false }
         if event.type == .leftMouseDown { downBehind = true; return true }
         let closes = downBehind

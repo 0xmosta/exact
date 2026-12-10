@@ -64,7 +64,7 @@ package struct BadgeFace: Equatable {
         // hides (a paragraph keeps a run that computes `visible`), is not drawn.
         func walk(_ node: NodeView) {
             for child in node.childNodes where child.style["display"]?.string != "none"
-                && !(child.isParagraph ? !child.accessibilityExposed : child.kind == "image" && child.cssVisibilityHidden) {
+                && !(child.isParagraph ? !child.paintsParagraph : child.kind == "image" && child.cssVisibilityHidden) {
                 if child.kind == "image", let name = child.faceSymbol { symbol = symbol ?? name; ink = ink ?? child }
                 else if child.kind == "image", child.imageSource != nil { pictured = pictured ?? child }
                 else if child.isParagraph, text.isEmpty { text = child.drawnContent; ink = ink ?? child }

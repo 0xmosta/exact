@@ -670,4 +670,75 @@ final class HiddenInlineAccessibilityIOSTests: XCTestCase {
         XCTAssertEqual(overlay.accessibilityLabel, "More")
     }
     #endif
+
+    func testVisibleInlineImageInHiddenParagraphIsExposedInNamesWithoutBadgeText() throws {
+        let p = presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [30.0, 90.0, 220.0, 255.0]]],
+            ["op": "create", "id": 2, "kind": "text", "style": ["font_size": 18, "visibility": "hidden"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+        ]))
+        p.apply(wire(#"{"ops":[{"op":"paragraph","id":2,"runs":[{"id":3,"parent":2,"paint":true,"props":{"text":"Secret"},"style":{"font_size":18,"visibility":"hidden"}},{"id":4,"parent":2,"paint":true,"props":{"text":"￼","inlineBox":"12 12 0 0","accessibilityLabel":"Star"},"style":{"font_size":18,"visibility":"hidden"}}]}]}"#))
+        let box = try XCTUnwrap(p.views[1])
+        let para = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(para.accessibilityExposed, "visible inline image exposes its hidden paragraph")
+        XCTAssertFalse(para.paintsVisibleInlineRun, "inline image placeholder paints no text ink")
+        XCTAssertFalse(para.paintsParagraph)
+        XCTAssertFalse(para.hiddenWhole)
+        XCTAssertTrue(exposed(para))
+        XCTAssertEqual(label(para), "Star")
+        XCTAssertEqual(box.exposedContent(naming: true), "Star")
+        XCTAssertNil(BadgeFace(box: box), "BadgeFace must not draw a hidden paragraph's inline image label as text")
+
+        // Hiding the inline image box itself removes the paragraph from accessibility again.
+        p.apply(wire(#"{"ops":[{"op":"paragraph","id":2,"runs":[{"id":3,"parent":2,"paint":true,"props":{"text":"Secret"},"style":{"font_size":18,"visibility":"hidden"}},{"id":4,"parent":2,"paint":true,"props":{"text":"￼","inlineBox":"12 12 0 0","inlineBoxHidden":"true","accessibilityLabel":"Star"},"style":{"font_size":18,"visibility":"hidden"}}]}]}"#))
+        XCTAssertFalse(para.accessibilityExposed)
+        XCTAssertTrue(para.hiddenWhole)
+        XCTAssertFalse(exposed(para))
+        XCTAssertEqual(box.exposedContent(naming: true), "")
+    }
+
+    #if os(macOS)
+    func testMacInlineLinkNamedByLabelledByReflectsTargetChanges() throws {
+        let p = presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "text", "props": ["id": "target", "text": "Old title"], "style": ["font_size": 16]],
+            ["op": "create", "id": 2, "kind": "text", "style": ["font_size": 16]],
+            ["op": "roots", "ids": [1, 2]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 24.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 30.0, "w": 200.0, "h": 24.0],
+        ]))
+        p.apply(wire(#"{"ops":[{"op":"paragraph","id":2,"runs":[{"id":3,"parent":2,"paint":true,"props":{"text":"Open","href":"/open","accessibilityLabelledBy":"target"},"style":{"font_size":16}}]}]}"#))
+        let para = try XCTUnwrap(p.views[2])
+        let cached = try XCTUnwrap((para.textAccessibilityChildren() as? [NSAccessibilityElement])?.first)
+        XCTAssertEqual(cached.accessibilityLabel(), "Old title")
+        XCTAssertEqual(cached.accessibilityAttributeValue(.description) as? String, "Old title")
+
+        // Mutate the referenced target without changing the link paragraph's own runs.
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["text": "Updated title"]]]))
+        let same = try XCTUnwrap((para.textAccessibilityChildren() as? [NSAccessibilityElement])?.first)
+        XCTAssertTrue(same === cached, "paragraph keeps its cached inline accessibility element")
+        XCTAssertEqual(same.accessibilityLabel(), "Updated title")
+        XCTAssertEqual(same.accessibilityAttributeValue(.description) as? String, "Updated title")
+        let ax = try XCTUnwrap(p.axElements(roots: [p.viewport])["elements"] as? [[String: Any]])
+        XCTAssertEqual(ax.first { $0["id"] as? UInt32 == 3 }?["name"] as? String, "Updated title")
+    }
+
+    func testMacGroupParagraphDoesNotDuplicateAContainerLinksWords() throws {
+        let p = presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "text", "props": ["accessibilityRole": "status"], "style": ["font_size": 16]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 320.0, "h": 30.0],
+        ]))
+        p.apply(wire(#"{"ops":[{"op":"paragraph","id":1,"runs":[{"id":2,"parent":1,"paint":true,"props":{"text":"See "},"style":{"font_size":16}},{"id":3,"parent":1,"paint":false,"props":{"href":"/docs"},"style":{"font_size":16}},{"id":4,"parent":3,"paint":false,"props":{},"style":{"font_size":16}},{"id":5,"parent":4,"paint":true,"props":{"text":"the docs"},"style":{"font_size":16}},{"id":6,"parent":1,"paint":true,"props":{"text":" now."},"style":{"font_size":16}}]}]}"#))
+        let status = try XCTUnwrap(p.views[1])
+        let children = try XCTUnwrap(status.textAccessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertEqual(children.map { $0.accessibilityRole() }, [.staticText, .link, .staticText])
+        XCTAssertEqual(children.map { $0.accessibilityLabel() }, ["See ", "the docs", " now."])
+    }
+    #endif
 }

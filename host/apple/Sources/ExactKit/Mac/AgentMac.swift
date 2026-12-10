@@ -339,7 +339,7 @@ extension Agent {
         node["scroll"] = scroll
         node["clip"] = clip
         // CSS `visibility: hidden` with nothing of it showing, or a hidden run (e28279b3b keeps the view).
-        let cssHidden = !host.accessibilityExposed || presenter.inlineText(UInt32(id))?.hidden == true
+        let cssHidden = !host.accessibilityExposed || presenter.inlineText(UInt32(id))?.isVisibleForReading == false
         var visible: [String: Any] = ["hidden": host.isHiddenOrHasHiddenAncestor || cssHidden, "inert": host.inert, "inViewport": b.intersects(NSRect(origin: .zero, size: clipView.bounds.size)), "clipped": clipped]
         if host.isHiddenOrHasHiddenAncestor {
             // Name the ancestor that hides it, never leave a reader guessing.

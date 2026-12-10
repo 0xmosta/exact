@@ -418,7 +418,7 @@ struct TextRasterJob {
                 painted = painted.union(glyphs.insetBy(dx: -1 / scale, dy: -1 / scale))
                 // Runs' own shadows are in these pixels (LLP 1077 D3).
                 var shadows = TextRunShadow.reach(line, ink: glyphs)
-                if let s = shadow {
+                if let s = shadow, s.color.alpha > 0 {
                     let spread = s.blur * 1.5 + 1
                     shadows = shadows.union(glyphs.offsetBy(dx: s.offset.width, dy: s.offset.height).insetBy(dx: -spread, dy: -spread))
                 }

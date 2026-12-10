@@ -281,6 +281,15 @@ extension NodeView {
         guard !inlineText.isEmpty else { return [ParagraphWords(owner: self, text: spokenParagraphText, runs: [])] + readerAtomElements() }
         let text = paragraphText as NSString
         let links = Set(interactiveRuns.map(\.id))
+        let byId = Dictionary(uniqueKeysWithValues: inlineText.map { ($0.id, $0) })
+        func insideLink(_ run: InlineText) -> Bool {
+            var ancestor = byId[run.parent]
+            while let current = ancestor {
+                if links.contains(current.id) { return true }
+                ancestor = byId[current.parent]
+            }
+            return false
+        }
         var children: [NSAccessibilityElement] = [], words: [InlineText] = []
         func stretch() {
             let said = words.map(\.readingText).joined()
@@ -289,7 +298,7 @@ extension NodeView {
         }
         for run in inlineText {
             if links.contains(run.id) { stretch(); children.append(InlineAccessibility(owner: self, run: run, text: text)) }
-            else if run.paints, spokenRun(run) { words.append(run) }
+            else if run.paints, spokenRun(run), !insideLink(run) { words.append(run) }
         }
         stretch()
         return children
@@ -341,12 +350,18 @@ private final class InlineAccessibility: NSAccessibilityElement, InspectionOwned
         setAccessibilityLabel(owner.inlineName(run, text: text))
         if let href = run.props["href"] { setAccessibilityURL(URL(string: href)) }
     }
+    override func accessibilityLabel() -> String? {
+        guard let owner, let run = owner.presenter?.inlineText(id),
+              run.props["accessibilityLabelledBy"] != nil else { return super.accessibilityLabel() }
+        return owner.inlineName(run, text: owner.paragraphText as NSString)
+    }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + [NSAccessibility.Attribute(rawValue: "AXLanguage"), .enabled]
     }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute.rawValue == "AXLanguage" { return owner?.paragraphLanguage }
         if attribute == .enabled, owner?.presenter?.inlineAriaUnavailable(id) == true { return false }
+        if attribute == .description { return accessibilityLabel() }
         return super.accessibilityAttributeValue(attribute)
     }
     override func accessibilityFrame() -> NSRect {
@@ -391,6 +406,14 @@ private final class InlineAccessibility: UIAccessibilityElement, InspectionOwned
         accessibilityLabel = owner.inlineName(run, text: text)
         accessibilityTraits = !(run.props["href"] ?? "").isEmpty || run.props["accessibilityRole"] == "link" ? .link : run.props["accessibilityRole"] == "button" ? .button : .staticText
         if owner.presenter?.inlineAriaUnavailable(id) == true { accessibilityTraits.insert(.notEnabled) }
+    }
+    override var accessibilityLabel: String? {
+        get {
+            guard let owner, let run = owner.presenter?.inlineText(id),
+                  run.props["accessibilityLabelledBy"] != nil else { return super.accessibilityLabel }
+            return owner.inlineName(run, text: owner.paragraphText as NSString)
+        }
+        set { super.accessibilityLabel = newValue }
     }
     override var accessibilityFrame: CGRect {
         get {
