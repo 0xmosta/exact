@@ -281,7 +281,7 @@ fn first_send<'a>(
     effects: &BTreeSet<&str>,
 ) -> Option<(Option<&'a str>, &'a str, contract_syntax::Span)> {
     use contract_syntax::Stmt;
-    stmts.iter().find_map(|st| match st {
+    Stmt::walk(stmts).find_map(|st| match st {
         Stmt::Send {
             target,
             source,
@@ -291,13 +291,6 @@ fn first_send<'a>(
         Stmt::Command { name, span, .. } if effects.contains(name.as_str()) && pick(name) => {
             Some((None, name.as_str(), *span))
         }
-        Stmt::If {
-            then, otherwise, ..
-        } => first_send(then, pick, effects).or_else(|| first_send(otherwise, pick, effects)),
-        Stmt::Match { some, none, .. } => {
-            first_send(&some.1, pick, effects).or_else(|| first_send(none, pick, effects))
-        }
-        Stmt::Call { body, .. } => first_send(body, pick, effects),
         _ => None,
     })
 }

@@ -81,22 +81,33 @@ impl<'a> Names<'a> {
 
     /// Every state a statement list assigns a launch's own value to.
     fn assigns(&self, body: &[Stmt], out: &mut BTreeSet<String>) {
-        for s in body {
-            match s {
-                Stmt::Assign { target, expr, .. } if self.of_launch(expr, &[], 4) => {
-                    out.insert(target.clone());
+        let mut stack = vec![body];
+        while let Some(stmts) = stack.pop() {
+            for s in stmts {
+                match s {
+                    Stmt::Assign { target, expr, .. } if self.of_launch(expr, &[], 4) => {
+                        out.insert(target.clone());
+                    }
+                    Stmt::If {
+                        then, otherwise, ..
+                    } => {
+                        if !otherwise.is_empty() {
+                            stack.push(otherwise);
+                        }
+                        if !then.is_empty() {
+                            stack.push(then);
+                        }
+                    }
+                    Stmt::Match { some, none, .. } => {
+                        if !none.is_empty() {
+                            stack.push(none);
+                        }
+                        if !some.1.is_empty() {
+                            stack.push(&some.1);
+                        }
+                    }
+                    _ => {}
                 }
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    self.assigns(then, out);
-                    self.assigns(otherwise, out);
-                }
-                Stmt::Match { some, none, .. } => {
-                    self.assigns(&some.1, out);
-                    self.assigns(none, out);
-                }
-                _ => {}
             }
         }
     }

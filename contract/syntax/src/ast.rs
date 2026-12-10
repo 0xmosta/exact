@@ -758,41 +758,59 @@ impl Action {
     /// 1089 D5): the union is the plan's write allowlist, which the VM holds
     /// every store and send to.
     pub fn effects(&self) -> Vec<Effect<'_>> {
-        fn walk<'a>(stmts: &'a [Stmt], call: Option<(&'a str, Span)>, out: &mut Vec<Effect<'a>>) {
-            for stmt in stmts {
-                match stmt {
-                    Stmt::Assign { target, span, .. }
-                    | Stmt::Forget { target, span }
-                    | Stmt::Send { target, span, .. } => out.push(Effect {
-                        target,
-                        span: *span,
-                        send: matches!(stmt, Stmt::Send { .. }),
-                        call,
-                    }),
-                    Stmt::If {
-                        then, otherwise, ..
-                    } => {
-                        walk(then, call, out);
-                        walk(otherwise, call, out);
+        let mut out = Vec::new();
+        let mut stack = vec![(self.body.iter(), None)];
+        while let Some((stmts, call)) = stack.last_mut() {
+            let Some(stmt) = stmts.next() else {
+                stack.pop();
+                continue;
+            };
+            let call = *call;
+            if stmts.as_slice().is_empty() {
+                stack.pop();
+            }
+            match stmt {
+                Stmt::Assign { target, span, .. }
+                | Stmt::Forget { target, span }
+                | Stmt::Send { target, span, .. } => out.push(Effect {
+                    target,
+                    span: *span,
+                    send: matches!(stmt, Stmt::Send { .. }),
+                    call,
+                }),
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push((otherwise.iter(), call));
                     }
-                    Stmt::Match { some, none, .. } => {
-                        walk(&some.1, call, out);
-                        walk(none, call, out);
+                    if !then.is_empty() {
+                        stack.push((then.iter(), call));
                     }
-                    Stmt::Call {
-                        action, body, span, ..
-                    } => walk(body, call.or(Some((action, *span))), out),
-                    Stmt::Command { .. } | Stmt::Refresh { .. } | Stmt::Let { .. } => {}
                 }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push((none.iter(), call));
+                    }
+                    if !some.1.is_empty() {
+                        stack.push((some.1.iter(), call));
+                    }
+                }
+                Stmt::Call {
+                    action, body, span, ..
+                } => {
+                    if !body.is_empty() {
+                        stack.push((body.iter(), call.or(Some((action, *span)))));
+                    }
+                }
+                Stmt::Command { .. } | Stmt::Refresh { .. } | Stmt::Let { .. } => {}
             }
         }
-        let mut out = Vec::new();
-        walk(&self.body, None, &mut out);
         out
     }
 }
 /// A statement in an action body.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum Stmt {
     /// `let name = expr` (LLP 1035.005.000 D2): an immutable local, read by
     /// the statements after it in its block and the blocks nested there.

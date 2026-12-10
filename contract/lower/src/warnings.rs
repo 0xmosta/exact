@@ -745,28 +745,13 @@ impl Clock<'_> {
 
 /// The states an assignment computes from themselves (`mark = performanceNow() - mark`).
 fn self_assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
-    for s in body {
-        match s {
-            Stmt::Assign { target, expr, .. } => {
-                let mut read = Vec::new();
-                screens::idents(expr, &mut read);
-                if read.contains(target) {
-                    out.insert(target.clone());
-                }
+    for s in Stmt::walk(body) {
+        if let Stmt::Assign { target, expr, .. } = s {
+            let mut read = Vec::new();
+            screens::idents(expr, &mut read);
+            if read.contains(target) {
+                out.insert(target.clone());
             }
-            Stmt::If {
-                then, otherwise, ..
-            } => {
-                self_assigned(then, out);
-                self_assigned(otherwise, out);
-            }
-            Stmt::Match { some, none, .. } => {
-                self_assigned(&some.1, out);
-                self_assigned(none, out);
-            }
-            Stmt::Call { body, .. } => self_assigned(body, out),
-            Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
-            Stmt::Forget { .. } => {}
         }
     }
 }
@@ -791,8 +776,22 @@ fn assigned(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                assigned(clock, then, locals, out);
-                assigned(clock, otherwise, locals, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    assigned(clock, then, locals, out);
+                    if let [Stmt::If {
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = otherwise
+                    {
+                        then = nt.as_slice();
+                        otherwise = no.as_slice();
+                    } else {
+                        assigned(clock, otherwise, locals, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,
@@ -836,8 +835,22 @@ fn sent(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                sent(clock, then, locals, out);
-                sent(clock, otherwise, locals, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    sent(clock, then, locals, out);
+                    if let [Stmt::If {
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = otherwise
+                    {
+                        then = nt.as_slice();
+                        otherwise = no.as_slice();
+                    } else {
+                        sent(clock, otherwise, locals, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,

@@ -492,37 +492,15 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
         e.operands().for_each(|child| expr(child, out));
     }
     fn stmts<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
-        for st in body {
+        for st in Stmt::walk(body) {
             match st {
                 Stmt::Assign { expr: e, .. } | Stmt::Let { expr: e, .. } => expr(e, out),
-                Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
                     args.iter().for_each(|a| expr(a, out))
                 }
-                Stmt::Call { args, body, .. } => {
-                    args.iter().for_each(|a| expr(a, out));
-                    stmts(body, out);
-                }
+                Stmt::If { cond, .. } => expr(cond, out),
+                Stmt::Match { subject, .. } => expr(subject, out),
                 Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
-                Stmt::If {
-                    cond,
-                    then,
-                    otherwise,
-                    ..
-                } => {
-                    expr(cond, out);
-                    stmts(then, out);
-                    stmts(otherwise, out);
-                }
-                Stmt::Match {
-                    subject,
-                    some,
-                    none,
-                    ..
-                } => {
-                    expr(subject, out);
-                    stmts(&some.1, out);
-                    stmts(none, out);
-                }
             }
         }
     }

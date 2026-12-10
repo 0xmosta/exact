@@ -164,6 +164,28 @@ final class CollectionFixedTests: XCTestCase {
         XCTAssertEqual(p.listHost.fixedMeasurements(list.id).map(\.size), [820, 1000])
     }
 
+    #if os(iOS) || os(tvOS)
+    func testAPortEdgeInTheFixedLeadOrTrailLeadsBySlicesOfRows() throws {
+        let session = ExactApp.shared.makeSession(label: "fixed-lead-cover")
+        defer { session.destroy() }
+        let p = session.presenter
+        let window = mount(p, size: CGSize(width: 400, height: 600))
+        defer { p.viewport.removeFromSuperview(); window.isHidden = true }
+        XCTAssertNil(session.boot(plan: try fixturePlan("COLLECTION_FIXED"), size: CGSize(width: 400, height: 600)).error)
+        settle(p)
+        let list = try node(p, "chat"), scroll = try XCTUnwrap(list.scroll)
+        for (offset, ahead) in [(CGFloat(700), CGFloat(120)), (4700, -120)] {
+            move(p, list, to: offset)
+            XCTAssertEqual(scroll.contentOffset.y, offset)
+            XCTAssertTrue(p.listHost.covers(list.id), "offset \(offset)")
+            let built = p.listHost.covers(list.id, ahead: ahead)
+            let rows = p.listHost.rowsToCover(list.id, ahead: ahead)
+            if built { XCTAssertEqual(rows, 0, "offset \(offset): the lead past the port is built") }
+            XCTAssertLessThanOrEqual(rows, 3, "offset \(offset): \(ahead) points of travel uncover at most 3 messages, not the port again")
+        }
+    }
+    #endif
+
     #if os(macOS)
     func testSelectAllThenShiftClickOrArrowKeepsLogicalAndFixedEndpoints() throws {
         _ = NSApplication.shared

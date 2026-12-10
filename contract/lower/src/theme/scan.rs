@@ -1312,34 +1312,14 @@ fn strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
 
 /// Every expression an action's statements hold.
 pub(crate) fn stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
-    for s in body {
+    for s in Stmt::walk(body) {
         match s {
             Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => f(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().for_each(&mut *f),
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                f(cond);
-                stmts(then, f);
-                stmts(otherwise, f);
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
+                args.iter().for_each(&mut *f)
             }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                f(subject);
-                stmts(&some.1, f);
-                stmts(none, f);
-            }
-            Stmt::Call { args, body, .. } => {
-                args.iter().for_each(&mut *f);
-                stmts(body, f);
-            }
+            Stmt::If { cond, .. } => f(cond),
+            Stmt::Match { subject, .. } => f(subject),
             Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
         }
     }

@@ -623,3 +623,70 @@ fn a_long_chain_of_oversized_calls_fits_a_small_stack() {
     src += "  action a3000\n    n = 1\n  view\n    text \"ok\"\n";
     assert_small_stack(vec![(src, Some("syntax-call-size"))]);
 }
+
+/// Large value `match` statements compile linearly on a 2 MiB stack and
+/// execute accurately (#4077).
+#[test]
+fn a_large_value_match_compiles_linearly_on_a_small_stack_and_runs() {
+    let make = |arms: usize| {
+        let mut s = String::from(
+            "component App\n  state k: string = \"\"\n  state n: number = 0\n  action pick(x: string)\n    match x\n",
+        );
+        for i in 1..=arms {
+            s.push_str(&format!("      case \"k{i}\"\n        n = {i}\n"));
+        }
+        s.push_str(
+            "      else\n        n = 0\n  view\n    column\n      button \"go\" press=pick(k)\n",
+        );
+        s
+    };
+
+    let plan = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let src_4k = make(4_096);
+            let (res_4k, warns_4k) = contract::compile_warned(&src_4k);
+            assert!(warns_4k.is_empty(), "unexpected warnings: {warns_4k:?}");
+            let plan_4k = res_4k.expect("4,096-arm value match compiles");
+
+            let t0 = std::time::Instant::now();
+            let src_8k = make(8_192);
+            let (res_8k, warns_8k) = contract::compile_warned(&src_8k);
+            assert!(warns_8k.is_empty(), "unexpected warnings: {warns_8k:?}");
+            let _plan_8k = res_8k.expect("8,192-arm value match compiles");
+            // Generous bound for unoptimized debug builds while catching superlinear regressions.
+            assert!(
+                t0.elapsed() < std::time::Duration::from_secs(10),
+                "8,192-arm value match took {:?}",
+                t0.elapsed()
+            );
+            plan_4k
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+
+    let mut runner = exact_runner::Runner::boot(
+        plan,
+        crate::source::boxed(crate::source::NoData),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (key, expected) in [
+        ("k1", 1.0),
+        ("k2048", 2048.0),
+        ("k4096", 4096.0),
+        ("other", 0.0),
+    ] {
+        runner
+            .act("pick", vec![exact_plan::Value::str(key)])
+            .unwrap();
+        assert_eq!(
+            runner.slot("n"),
+            Some(&exact_plan::Value::Number(expected)),
+            "case {key}"
+        );
+    }
+}

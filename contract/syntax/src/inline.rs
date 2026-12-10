@@ -318,34 +318,14 @@ pub fn hygiene(expanded: &mut Expanded, file: &File) {
 
 /// Every expression inside `body`, recursively across branches and calls.
 pub(super) fn stmt_exprs<'a>(body: &'a [Stmt], out: &mut Vec<&'a Expr>) {
-    for s in body {
+    for s in Stmt::walk(body) {
         match s {
             Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => out.push(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => out.extend(args),
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                out.push(cond);
-                stmt_exprs(then, out);
-                stmt_exprs(otherwise, out);
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
+                out.extend(args)
             }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                out.push(subject);
-                stmt_exprs(&some.1, out);
-                stmt_exprs(none, out);
-            }
-            Stmt::Call { args, body, .. } => {
-                out.extend(args);
-                stmt_exprs(body, out);
-            }
+            Stmt::If { cond, .. } => out.push(cond),
+            Stmt::Match { subject, .. } => out.push(subject),
             Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
         }
     }
@@ -1310,15 +1290,7 @@ fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
 
 /// Whether a statement of `body`, in a called action's too, is `name(…)`.
 fn commands(body: &[Stmt], name: &str) -> bool {
-    body.iter().any(|s| match s {
-        Stmt::Command { name: n, .. } => n == name,
-        Stmt::If {
-            then, otherwise, ..
-        } => commands(then, name) || commands(otherwise, name),
-        Stmt::Match { some, none, .. } => commands(&some.1, name) || commands(none, name),
-        Stmt::Call { body, .. } => commands(body, name),
-        _ => false,
-    })
+    Stmt::walk(body).any(|s| matches!(s, Stmt::Command { name: n, .. } if n == name))
 }
 
 /// A lifted body whose same-component calls pass each callee's needed captures
@@ -1327,150 +1299,131 @@ fn commands(body: &[Stmt], name: &str) -> bool {
 /// stay untouched; unexpanded invalid calls whose callee needs captures this
 /// caller does not hold also stay untouched so no unbound `@capture:` is added.
 fn with_captures(
-    body: Vec<Stmt>,
+    mut body: Vec<Stmt>,
     captures: &BTreeMap<&str, Vec<(&str, crate::Span)>>,
     held: &BTreeSet<&str>,
 ) -> Vec<Stmt> {
     if captures.values().all(Vec::is_empty) {
         return body;
     }
-    body.into_iter()
-        .map(|s| match s {
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                span,
-            } => Stmt::If {
-                cond,
-                then: with_captures(then, captures, held),
-                otherwise: with_captures(otherwise, captures, held),
-                span,
-            },
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                span,
-            } => Stmt::Match {
-                subject,
-                some: (some.0, with_captures(some.1, captures, held)),
-                none: with_captures(none, captures, held),
-                span,
-            },
-            Stmt::Call {
-                action,
-                mut args,
-                body,
-                authored,
-                curried,
-                binding,
-                span,
-            } => {
-                let mut inner = with_captures(body, captures, held);
-                if let Some(callee) = captures
-                    .get(action.as_str())
-                    .filter(|c| !c.is_empty() && c.iter().all(|(n, _)| held.contains(n)))
-                {
-                    let id = |&(n, at): &(&str, crate::Span)| Expr::Ident(n.to_owned(), at);
-                    let mut all: Vec<Expr> = callee.iter().map(id).collect();
-                    all.append(&mut args);
-                    args = all;
-                    let mut lets: Vec<Stmt> = callee
-                        .iter()
-                        .map(|c| Stmt::Let {
-                            name: c.0.to_owned(),
-                            expr: id(c),
-                            span,
-                        })
-                        .collect();
-                    lets.append(&mut inner);
-                    inner = lets;
+    let mut stack: Vec<&mut [Stmt]> = vec![body.as_mut_slice()];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push(otherwise.as_mut_slice());
+                    }
+                    if !then.is_empty() {
+                        stack.push(then.as_mut_slice());
+                    }
+                }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push(none.as_mut_slice());
+                    }
+                    if !some.1.is_empty() {
+                        stack.push(some.1.as_mut_slice());
+                    }
                 }
                 Stmt::Call {
                     action,
                     args,
                     body: inner,
-                    authored,
-                    curried,
-                    binding,
                     span,
+                    ..
+                } => {
+                    if let Some(callee) = captures
+                        .get(action.as_str())
+                        .filter(|c| !c.is_empty() && c.iter().all(|(n, _)| held.contains(n)))
+                    {
+                        let id = |&(n, at): &(&str, crate::Span)| Expr::Ident(n.to_owned(), at);
+                        let mut all: Vec<Expr> = callee.iter().map(id).collect();
+                        all.append(args);
+                        *args = all;
+                        let mut lets: Vec<Stmt> = callee
+                            .iter()
+                            .map(|c| Stmt::Let {
+                                name: c.0.to_owned(),
+                                expr: id(c),
+                                span: *span,
+                            })
+                            .collect();
+                        let skip = lets.len();
+                        lets.append(inner);
+                        *inner = lets;
+                        if skip < inner.len() {
+                            stack.push(&mut inner[skip..]);
+                        }
+                    } else if !inner.is_empty() {
+                        stack.push(inner.as_mut_slice());
+                    }
                 }
+                _ => {}
             }
-            other => other,
-        })
-        .collect()
+        }
+    }
+    body
 }
 
 /// A lifted body whose calls of an action prop or injected action, at
 /// every position, are marked with the action it named, its curried
 /// arguments first, for [`calls::resolve`].
 fn call_marked(
-    body: Vec<Stmt>,
+    mut body: Vec<Stmt>,
     called: &BTreeMap<String, (String, Vec<Expr>, crate::Span)>,
 ) -> Vec<Stmt> {
     if called.is_empty() {
         return body;
     }
-    body.into_iter()
-        .map(|s| match s {
-            Stmt::Command { name, args, span } => match called.get(name.as_str()) {
-                Some((target, held, binding)) => {
-                    let authored = args.len();
-                    let mut all = held.clone();
-                    all.extend(args);
-                    Stmt::Call {
-                        action: format!("{}{target}", calls::MARK),
-                        args: all,
-                        body: Vec::new(),
-                        authored,
-                        curried: 0,
-                        binding: Some(*binding),
-                        span,
+    let mut stack: Vec<&mut [Stmt]> = vec![body.as_mut_slice()];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
+                Stmt::Command { name, args, span } => {
+                    if let Some((target, held, binding)) = called.get(name.as_str()) {
+                        let authored = args.len();
+                        let mut all = held.clone();
+                        all.extend(std::mem::take(args));
+                        *s = Stmt::Call {
+                            action: format!("{}{target}", calls::MARK),
+                            args: all,
+                            body: Vec::new(),
+                            authored,
+                            curried: 0,
+                            binding: Some(*binding),
+                            span: *span,
+                        };
                     }
                 }
-                None => Stmt::Command { name, args, span },
-            },
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                span,
-            } => Stmt::If {
-                cond,
-                then: call_marked(then, called),
-                otherwise: call_marked(otherwise, called),
-                span,
-            },
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                span,
-            } => Stmt::Match {
-                subject,
-                some: (some.0, call_marked(some.1, called)),
-                none: call_marked(none, called),
-                span,
-            },
-            Stmt::Call {
-                action,
-                args,
-                body,
-                authored,
-                curried,
-                binding,
-                span,
-            } => Stmt::Call {
-                action,
-                args,
-                body: call_marked(body, called),
-                authored,
-                curried,
-                binding,
-                span,
-            },
-            other => other,
-        })
-        .collect()
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push(otherwise.as_mut_slice());
+                    }
+                    if !then.is_empty() {
+                        stack.push(then.as_mut_slice());
+                    }
+                }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push(none.as_mut_slice());
+                    }
+                    if !some.1.is_empty() {
+                        stack.push(some.1.as_mut_slice());
+                    }
+                }
+                Stmt::Call { body: inner, .. } => {
+                    if !inner.is_empty() {
+                        stack.push(inner.as_mut_slice());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    body
 }

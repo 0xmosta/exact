@@ -494,11 +494,11 @@ extension CollectionHost {
         let shortfall: CGFloat
         if ahead > 0 {
             let run = records.reach(from: port.lowerBound, forward: true)
-            if run.index == entry.snapshot.count - 1 { return 0 }
+            if run.end { return 0 }
             shortfall = port.upperBound + ahead - run.edge
         } else {
             let run = records.reach(from: port.upperBound, forward: false)
-            if run.index == 0 { return 0 }
+            if run.end { return 0 }
             shortfall = run.edge - (port.lowerBound + ahead)
         }
         return shortfall > 0 ? UInt32(min(64, (shortfall / records.mean).rounded(.up))) : 0

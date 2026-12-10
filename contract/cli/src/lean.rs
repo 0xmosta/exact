@@ -1158,12 +1158,29 @@ impl Emitter<'_> {
                 then,
                 otherwise,
                 ..
-            } => format!(
-                "(.ifS {} {} {})",
-                self.expr(cond)?,
-                self.stmts(then)?,
-                self.stmts(otherwise)?
-            ),
+            } => {
+                let (mut c, mut t, mut o) = (cond, then.as_slice(), otherwise.as_slice());
+                let mut links = Vec::new();
+                let tail = loop {
+                    links.push((self.expr(c)?, self.stmts(t)?));
+                    if let [Stmt::If {
+                        cond: nc,
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = o
+                    {
+                        (c, t, o) = (nc, nt.as_slice(), no.as_slice());
+                    } else {
+                        break self.stmts(o)?;
+                    }
+                };
+                let mut it = links.into_iter().rev();
+                let (lc, lt) = it.next().expect("at least one link");
+                it.fold(format!("(.ifS {lc} {lt} {tail})"), |next, (c, t)| {
+                    format!("(.ifS {c} {t} [{next}])")
+                })
+            }
             Stmt::Match {
                 subject,
                 some,

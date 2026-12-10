@@ -213,8 +213,22 @@ fn stmts(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                stmts(then, modules, written, shapes, surfaces, errors);
-                stmts(otherwise, modules, written, shapes, surfaces, errors);
+                let (mut then, mut otherwise) = (then.as_mut_slice(), otherwise.as_mut_slice());
+                loop {
+                    stmts(then, modules, written, shapes, surfaces, errors);
+                    if let [Stmt::If {
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = otherwise
+                    {
+                        then = nt.as_mut_slice();
+                        otherwise = no.as_mut_slice();
+                    } else {
+                        stmts(otherwise, modules, written, shapes, surfaces, errors);
+                        break;
+                    }
+                }
             }
             Stmt::Match { some, none, .. } => {
                 stmts(&mut some.1, modules, written, shapes, surfaces, errors);
@@ -622,26 +636,10 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
         modules: &HashMap<String, ModuleDecl>,
         found: &mut BTreeMap<String, Vec<(String, serde_json::Value, Span)>>,
     ) {
-        for stmt in body {
+        for stmt in Stmt::walk(body) {
             let (name, args) = match stmt {
                 Stmt::Command { name, args, .. } => (name, args),
                 Stmt::Send { source, args, .. } => (source, args),
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    walk(then, modules, found);
-                    walk(otherwise, modules, found);
-                    continue;
-                }
-                Stmt::Match { some, none, .. } => {
-                    walk(&some.1, modules, found);
-                    walk(none, modules, found);
-                    continue;
-                }
-                Stmt::Call { body, .. } => {
-                    walk(body, modules, found);
-                    continue;
-                }
                 _ => continue,
             };
             let Some(m) = modules.get(name.as_str()) else {

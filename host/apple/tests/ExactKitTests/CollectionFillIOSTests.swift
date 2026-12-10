@@ -942,6 +942,32 @@ final class CollectionFillIOSTests: XCTestCase {
         XCTAssertEqual(records.rows[99]?.measurement?.size, 72)
     }
 
+    private func expectedCovers(_ port: ClosedRange<CGFloat>, _ byStart: [ClosedRange<CGFloat>], start: CGFloat, end: CGFloat, first: Bool, last: Bool) -> Bool {
+        var reached = first ? max(port.lowerBound, start) : port.lowerBound
+        let limit = last ? min(port.upperBound, end) : port.upperBound
+        if reached >= limit { return true }
+        for s in byStart where s.upperBound > reached {
+            if s.lowerBound > reached + 0.5 { return false }
+            reached = max(reached, s.upperBound); if reached >= limit { return true }
+        }
+        return false
+    }
+    private func expectedRowsToCover(_ port: ClosedRange<CGFloat>, ahead: CGFloat, byStart: [ClosedRange<CGFloat>], byEndDesc: [ClosedRange<CGFloat>], start: CGFloat, end: CGFloat, first: Bool, last: Bool, mean: CGFloat) -> UInt32 {
+        guard mean > 0 else { return 0 }
+        var reached = ahead > 0 ? (first ? max(port.lowerBound, start) : port.lowerBound) : (last ? min(port.upperBound, end) : port.upperBound)
+        var found = false
+        if ahead > 0 {
+            for s in byStart where s.upperBound >= reached { if s.lowerBound > reached + 0.5 { break }; reached = max(reached, s.upperBound); found = true }
+            if found && last && reached >= end - 0.5 { return 0 }
+            let shortfall = port.upperBound + ahead - (found ? reached : port.lowerBound)
+            return shortfall > 0 ? UInt32(min(64, (shortfall / mean).rounded(.up))) : 0
+        }
+        for s in byEndDesc where s.lowerBound <= reached { if s.upperBound < reached - 0.5 { break }; reached = min(reached, s.lowerBound); found = true }
+        if found && first && reached <= start + 0.5 { return 0 }
+        let shortfall = (found ? reached : port.upperBound) - (port.lowerBound + ahead)
+        return shortfall > 0 ? UInt32(min(64, (shortfall / mean).rounded(.up))) : 0
+    }
+
     func testCachedCoverageMatchesTheSortedWalkAcrossGapsOverlapsAndReordering() throws {
         let (p, window, scroll) = try fixture([0, 1, 2, 3, 99])
         defer { p.reset(); window.isHidden = true }
@@ -971,39 +997,24 @@ final class CollectionFillIOSTests: XCTestCase {
                 return (row.index, view.convert(view.bounds, to: scroll))
             }
             let sorted = spans.sorted { $0.1.minY < $1.1.minY }
+            let byStart = sorted.map { $0.1.minY...$0.1.maxY }, byEndDesc = byStart.sorted { $0.upperBound > $1.upperBound }
             _ = p.listHost.covers(1)
             let measured = records.measuredRows, reads = records.spanReads
             for offset in [1000] + Array(stride(from: 0, through: 7200, by: 37)) {
                 scroll.contentOffset.y = CGFloat(offset)
-                let port = scroll.bounds
+                let port = scroll.bounds.minY...scroll.bounds.maxY
                 let head = try XCTUnwrap(sorted.first), tail = try XCTUnwrap(sorted.last)
-                var reached = head.0 == 0 ? max(port.minY, head.1.minY) : port.minY
-                let end = tail.0 == snapshot.count - 1 ? min(port.maxY, tail.1.maxY) : port.maxY
-                var covered = reached >= end
-                if !covered {
-                    for (_, frame) in sorted {
-                        if frame.maxY <= reached { continue }
-                        if frame.minY > reached + 0.5 { break }
-                        reached = frame.maxY
-                        if reached >= end { covered = true; break }
-                    }
-                }
+                let covered = expectedCovers(port, byStart, start: head.1.minY, end: tail.1.maxY,
+                    first: head.0 == 0, last: tail.0 == snapshot.count - 1)
                 XCTAssertEqual(p.listHost.covers(1), covered, "offset \(offset), phase \(phase)")
                 if phase == 2, offset == 1000 {
                     XCTAssertTrue(covered, "reordered contiguous rows cover the whole port")
                 }
                 let mean = spans.reduce(CGFloat(0)) { $0 + $1.1.height } / CGFloat(spans.count)
                 for ahead in [CGFloat(-200), CGFloat(200)] {
-                    var edge = ahead > 0 ? port.minY : port.maxY
-                    var last: Int?
-                    for (index, frame) in ahead > 0 ? spans : Array(spans.reversed()) {
-                        if ahead > 0, frame.minY <= edge + 0.5, frame.maxY >= edge { edge = frame.maxY; last = index }
-                        if ahead < 0, frame.maxY >= edge - 0.5, frame.minY <= edge { edge = frame.minY; last = index }
-                    }
-                    let shortfall = ahead > 0 ? port.maxY + ahead - edge : edge - (port.minY + ahead)
-                    let atEnd = ahead > 0 ? last == 99 : last == 0
-                    let expected: UInt32 = atEnd || shortfall <= 0 ? 0 : UInt32(min(64, (shortfall / mean).rounded(.up)))
-                    XCTAssertEqual(p.listHost.rowsToCover(1, ahead: ahead), expected)
+                    let expected = expectedRowsToCover(port, ahead: ahead, byStart: byStart, byEndDesc: byEndDesc,
+                        start: head.1.minY, end: tail.1.maxY, first: head.0 == 0, last: tail.0 == snapshot.count - 1, mean: mean)
+                    XCTAssertEqual(p.listHost.rowsToCover(1, ahead: ahead), expected, "offset \(offset), phase \(phase), ahead \(ahead)")
                 }
                 offsets += 1
             }
@@ -1073,20 +1084,18 @@ final class CollectionFillIOSTests: XCTestCase {
             var spans = mounted.map { index in CGFloat(20 + lead + 72 * index)...CGFloat(20 + lead + 72 * (index + 1)) }
             spans += [CGFloat(20)...CGFloat(20 + lead), CGFloat(20 + extent - trail)...CGFloat(20 + extent)]
             spans.sort { $0.lowerBound < $1.lowerBound }
+            let byEndDesc = spans.sorted { $0.upperBound > $1.upperBound }
+            let mean: CGFloat = mounted.isEmpty ? 0 : 72
             for offset in stride(from: 0, through: 20 + extent, by: 37) {
                 scroll.contentOffset.y = CGFloat(offset)
-                var reached = max(scroll.bounds.minY, 20)
-                let end = min(scroll.bounds.maxY, CGFloat(20 + extent))
-                var covered = reached >= end
-                if !covered {
-                    for span in spans {
-                        if span.upperBound <= reached { continue }
-                        if span.lowerBound > reached + 0.5 { break }
-                        reached = span.upperBound
-                        if reached >= end { covered = true; break }
-                    }
-                }
+                let port = scroll.bounds.minY...scroll.bounds.maxY
+                let covered = expectedCovers(port, spans, start: 20, end: CGFloat(20 + extent), first: true, last: true)
                 XCTAssertEqual(p.listHost.covers(1), covered, "phase \(revision), offset \(offset)")
+                for ahead in [CGFloat(-200), CGFloat(200)] {
+                    let expected = expectedRowsToCover(port, ahead: ahead,
+                        byStart: spans, byEndDesc: byEndDesc, start: 20, end: CGFloat(20 + extent), first: true, last: true, mean: mean)
+                    XCTAssertEqual(p.listHost.rowsToCover(1, ahead: ahead), expected, "phase \(revision), offset \(offset), ahead \(ahead)")
+                }
             }
             XCTAssertEqual(records.measuredRows, measured, "fixed coverage never remeasures rows for an offset")
             XCTAssertEqual(records.spanReads, reads, "fixed coverage never reads row views for an offset")

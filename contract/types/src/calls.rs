@@ -359,19 +359,39 @@ pub(super) fn check(
 /// Whether this action can refine a callee, following the same statement
 /// positions as `each_call`, never a call's body (the callee's own).
 fn has_call(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match stmt {
-        Stmt::Call { .. } => true,
-        Stmt::If {
-            then, otherwise, ..
-        } => has_call(then) || has_call(otherwise),
-        Stmt::Match { some, none, .. } => has_call(&some.1) || has_call(none),
-        Stmt::Let { .. }
-        | Stmt::Assign { .. }
-        | Stmt::Forget { .. }
-        | Stmt::Command { .. }
-        | Stmt::Send { .. }
-        | Stmt::Refresh { .. } => false,
-    })
+    let mut stack = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Call { .. } => return true,
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push(otherwise);
+                    }
+                    if !then.is_empty() {
+                        stack.push(then);
+                    }
+                }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push(none);
+                    }
+                    if !some.1.is_empty() {
+                        stack.push(&some.1);
+                    }
+                }
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Forget { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => {}
+            }
+        }
+    }
+    false
 }
 
 /// Each call in `body` (not in a call's body: that is its callee's own),
@@ -392,8 +412,22 @@ fn each_call<'b>(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                each_call(then, &scope, shapes, out);
-                each_call(otherwise, &scope, shapes, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    each_call(then, &scope, shapes, out);
+                    if let [Stmt::If {
+                        then: next_then,
+                        otherwise: next_otherwise,
+                        ..
+                    }] = otherwise
+                    {
+                        then = next_then.as_slice();
+                        otherwise = next_otherwise.as_slice();
+                    } else {
+                        each_call(otherwise, &scope, shapes, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,
@@ -546,23 +580,9 @@ pub(crate) fn refine_pruned_captures(
         }
     }
     fn collect_calls<'a>(body: &'a [Stmt], out: &mut Vec<&'a str>) {
-        for s in body {
-            match s {
-                Stmt::Call { action, body, .. } => {
-                    out.push(action.as_str());
-                    collect_calls(body, out);
-                }
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    collect_calls(then, out);
-                    collect_calls(otherwise, out);
-                }
-                Stmt::Match { some, none, .. } => {
-                    collect_calls(&some.1, out);
-                    collect_calls(none, out);
-                }
-                _ => {}
+        for s in Stmt::walk(body) {
+            if let Stmt::Call { action, .. } = s {
+                out.push(action.as_str());
             }
         }
     }

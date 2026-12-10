@@ -839,9 +839,26 @@ impl Cx<'_, '_> {
                     otherwise,
                     ..
                 } => {
-                    self.expr(cond, &held);
-                    self.stmts(then, held.clone());
-                    self.stmts(otherwise, held.clone());
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_slice(), otherwise.as_slice());
+                    loop {
+                        self.expr(cond, &held);
+                        self.stmts(then, held.clone());
+                        if let [Stmt::If {
+                            cond: nc,
+                            then: nt,
+                            otherwise: no,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = nc;
+                            then = nt.as_slice();
+                            otherwise = no.as_slice();
+                        } else {
+                            self.stmts(otherwise, held.clone());
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,

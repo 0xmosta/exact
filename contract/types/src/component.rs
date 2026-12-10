@@ -1297,23 +1297,15 @@ fn untyped_capture(c: &Component, capture: &str, declared: Span) -> TypeError {
 /// The call in `body` that hands `capture` on, as its callee and the
 /// binding of the prop it calls through.
 fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
-    body.iter().find_map(|s| match s {
+    Stmt::walk(body).find_map(|s| match s {
         Stmt::Call {
             action,
             args,
             binding,
-            body,
             ..
         } => binding
             .filter(|_| (args.iter()).any(|x| matches!(x, Expr::Ident(n, _) if n == capture)))
-            .map(|at| (action.as_str(), at))
-            .or_else(|| handed_on(body, capture)),
-        Stmt::If {
-            then, otherwise, ..
-        } => handed_on(then, capture).or_else(|| handed_on(otherwise, capture)),
-        Stmt::Match { some, none, .. } => {
-            handed_on(&some.1, capture).or_else(|| handed_on(none, capture))
-        }
+            .map(|at| (action.as_str(), at)),
         _ => None,
     })
 }

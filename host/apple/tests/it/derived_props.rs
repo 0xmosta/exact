@@ -328,6 +328,7 @@ fn cross_axis_scroll_terms_and_box_extension_emit_and_clear_on_ordinary_batches(
     );
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn in_place_replacement_clears_removed_box_extension_keeps_unchanged_and_skips_viewless_nodes() {
     let plan1 = contract::compile(

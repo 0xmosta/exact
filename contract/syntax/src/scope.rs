@@ -661,9 +661,26 @@ impl Rewriter<'_> {
                     otherwise,
                     ..
                 } => {
-                    self.expr(cond)?;
-                    self.stmts(then)?;
-                    self.stmts(otherwise)?;
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_mut_slice(), otherwise.as_mut_slice());
+                    loop {
+                        self.expr(cond)?;
+                        self.stmts(then)?;
+                        if let [Stmt::If {
+                            cond: next_cond,
+                            then: next_then,
+                            otherwise: next_otherwise,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = next_cond;
+                            then = next_then.as_mut_slice();
+                            otherwise = next_otherwise.as_mut_slice();
+                        } else {
+                            self.stmts(otherwise)?;
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,

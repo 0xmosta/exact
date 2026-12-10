@@ -26,7 +26,7 @@
 //! statements, as soon as it does.
 
 use super::subst::{subst_stmts, Subst};
-use crate::ast::{Action, Component, Expr, File, ShapeDecl, Stmt};
+use crate::ast::{Action, Component, Expr, File, Stmt};
 use crate::parser::SyntaxError;
 use crate::{Span, HOST_COMMANDS};
 use std::borrow::Cow;
@@ -45,18 +45,7 @@ const CAPTURE: &str = "@capture:";
 
 /// Every statement node in `body`, the arms' and the calls' included.
 pub fn size(body: &[Stmt]) -> usize {
-    body.iter()
-        .map(|s| {
-            1 + match s {
-                Stmt::If {
-                    then, otherwise, ..
-                } => size(then) + size(otherwise),
-                Stmt::Match { some, none, .. } => size(&some.1) + size(none),
-                Stmt::Call { body, .. } => size(body),
-                _ => 0,
-            }
-        })
-        .sum()
+    Stmt::walk(body).count()
 }
 
 /// A statement `name(…)` whose name is both a host command and an action,
@@ -100,57 +89,44 @@ impl Ambiguous {
 /// Every ambiguous call statement in `file`'s actions, each checked against
 /// the component it is written in, before any expansion or lifting.
 pub fn ambiguous(file: &File) -> Vec<Ambiguous> {
-    fn walk(body: &[Stmt], c: &Component, shapes: &[ShapeDecl], out: &mut Vec<Ambiguous>) {
-        for s in body {
-            match s {
-                Stmt::Command { name, span, .. } if HOST_COMMANDS.contains(&name.as_str()) => {
-                    // The primitive `action`, not a shape the file names so.
-                    let action = |p: &&crate::ast::Param| {
-                        p.name == *name
-                            && p.ty.as_ref().is_some_and(super::is_action)
-                            && !shapes.iter().any(|s| s.name == "action")
-                    };
-                    let found = c
-                        .actions
-                        .iter()
-                        .find(|a| a.name == *name)
-                        .map(|a| ("action", a.span))
-                        .or_else(|| c.props.iter().find(action).map(|p| ("action prop", p.span)))
-                        .or_else(|| {
-                            c.injects
-                                .iter()
-                                .find(action)
-                                .map(|p| ("injected action", p.span))
-                        });
-                    if let Some((what, declared)) = found {
-                        out.push(Ambiguous {
-                            span: *span,
-                            name: name.clone(),
-                            what,
-                            owner: c.name.clone(),
-                            declared,
-                        });
-                    }
-                }
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    walk(then, c, shapes, out);
-                    walk(otherwise, c, shapes, out);
-                }
-                Stmt::Match { some, none, .. } => {
-                    walk(&some.1, c, shapes, out);
-                    walk(none, c, shapes, out);
-                }
-                Stmt::Call { body, .. } => walk(body, c, shapes, out),
-                _ => {}
-            }
-        }
-    }
     let mut out = Vec::new();
     for c in &file.components {
         for a in &c.actions {
-            walk(&a.body, c, &file.shapes, &mut out);
+            for s in Stmt::walk(&a.body) {
+                let Stmt::Command { name, span, .. } = s else {
+                    continue;
+                };
+                if !HOST_COMMANDS.contains(&name.as_str()) {
+                    continue;
+                }
+                // The primitive `action`, not a shape the file names so.
+                let action = |p: &&crate::ast::Param| {
+                    p.name == *name
+                        && p.ty.as_ref().is_some_and(super::is_action)
+                        && !file.shapes.iter().any(|s| s.name == "action")
+                };
+                let found = c
+                    .actions
+                    .iter()
+                    .find(|a| a.name == *name)
+                    .map(|a| ("action", a.span))
+                    .or_else(|| c.props.iter().find(action).map(|p| ("action prop", p.span)))
+                    .or_else(|| {
+                        c.injects
+                            .iter()
+                            .find(action)
+                            .map(|p| ("injected action", p.span))
+                    });
+                if let Some((what, declared)) = found {
+                    out.push(Ambiguous {
+                        span: *span,
+                        name: name.clone(),
+                        what,
+                        owner: c.name.clone(),
+                        declared,
+                    });
+                }
+            }
         }
     }
     out
@@ -164,17 +140,7 @@ fn calls_own(c: &Component, name: &str) -> bool {
 /// Whether any statement of `body`, in a call's body too, is a call `want`
 /// accepts.
 fn any_call(body: &[Stmt], want: &dyn Fn(&Stmt) -> bool) -> bool {
-    body.iter().any(|s| {
-        want(s)
-            || match s {
-                Stmt::If {
-                    then, otherwise, ..
-                } => any_call(then, want) || any_call(otherwise, want),
-                Stmt::Match { some, none, .. } => any_call(&some.1, want) || any_call(none, want),
-                Stmt::Call { body, .. } => any_call(body, want),
-                _ => false,
-            }
-    })
+    Stmt::walk(body).any(want)
 }
 
 /// The file with every same-component call expanded, each component's in
@@ -266,30 +232,72 @@ pub fn hygiene(actions: &mut [Action], records: &BTreeSet<String>) {
 /// calls' in turn.
 fn drawn(body: &[Stmt]) -> u32 {
     fn binders(body: &[Stmt]) -> u32 {
-        body.iter()
-            .map(|s| match s {
-                Stmt::Let { .. } => 1,
+        let mut count = 0;
+        let mut stack = vec![body];
+        while let Some(stmts) = stack.pop() {
+            for s in stmts {
+                match s {
+                    Stmt::Let { .. } => count += 1,
+                    Stmt::If {
+                        then, otherwise, ..
+                    } => {
+                        if !otherwise.is_empty() {
+                            stack.push(otherwise);
+                        }
+                        if !then.is_empty() {
+                            stack.push(then);
+                        }
+                    }
+                    Stmt::Match { some, none, .. } => {
+                        count += 1;
+                        if !none.is_empty() {
+                            stack.push(none);
+                        }
+                        if !some.1.is_empty() {
+                            stack.push(&some.1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        count
+    }
+    let mut count = 0;
+    let mut stack = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for s in stmts {
+            match s {
                 Stmt::If {
                     then, otherwise, ..
-                } => binders(then) + binders(otherwise),
-                Stmt::Match { some, none, .. } => 1 + binders(&some.1) + binders(none),
-                _ => 0,
-            })
-            .sum()
-    }
-    body.iter()
-        .map(|s| match s {
-            Stmt::If {
-                then, otherwise, ..
-            } => drawn(then) + drawn(otherwise),
-            Stmt::Match { some, none, .. } => drawn(&some.1) + drawn(none),
-            Stmt::Call { args, body, .. } => {
-                let own = &body[args.len().min(body.len())..];
-                1 + binders(own) + drawn(own)
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push(otherwise);
+                    }
+                    if !then.is_empty() {
+                        stack.push(then);
+                    }
+                }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push(none);
+                    }
+                    if !some.1.is_empty() {
+                        stack.push(&some.1);
+                    }
+                }
+                Stmt::Call { args, body, .. } => {
+                    let own = &body[args.len().min(body.len())..];
+                    count += 1 + binders(own);
+                    if !own.is_empty() {
+                        stack.push(own);
+                    }
+                }
+                _ => {}
             }
-            _ => 0,
-        })
-        .sum()
+        }
+    }
+    count
 }
 
 /// Every `let` and `match` binding in `body` renamed to a name no author
@@ -299,16 +307,18 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
     let mut out = Vec::new();
     let mut rest = body.to_vec();
     while !rest.is_empty() {
-        match rest.remove(0) {
+        let mut stmt = rest.remove(0);
+        match &mut stmt {
             Stmt::Let { name, expr, span } => {
                 *fresh += 1;
-                let renamed = format!("{name}@{tag}{fresh}");
-                let map = BTreeMap::from([(name, Expr::Ident(renamed.clone(), span))]);
+                let old = std::mem::take(name);
+                let renamed = format!("{old}@{tag}{fresh}");
+                let map = BTreeMap::from([(old, Expr::Ident(renamed.clone(), *span))]);
                 rest = subst_stmts(&rest, &mut Subst::values(&map, records), &BTreeMap::new());
                 out.push(Stmt::Let {
                     name: renamed,
-                    expr,
-                    span,
+                    expr: std::mem::replace(expr, Expr::None(*span)),
+                    span: *span,
                 });
             }
             Stmt::If {
@@ -316,12 +326,50 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
                 then,
                 otherwise,
                 span,
-            } => out.push(Stmt::If {
-                cond,
-                then: apart(&then, tag, records, fresh),
-                otherwise: apart(&otherwise, tag, records, fresh),
-                span,
-            }),
+            } => {
+                let mut links = Vec::new();
+                let mut cur_cond = std::mem::replace(cond, Expr::None(*span));
+                let mut cur_then = std::mem::take(then);
+                let mut cur_other = std::mem::take(otherwise);
+                let mut cur_span = *span;
+                let tail = loop {
+                    links.push((cur_cond, apart(&cur_then, tag, records, fresh), cur_span));
+                    if cur_other.len() == 1 && matches!(cur_other[0], Stmt::If { .. }) {
+                        let mut next = cur_other.remove(0);
+                        let Stmt::If {
+                            cond: nc,
+                            then: nt,
+                            otherwise: no,
+                            span: nsp,
+                        } = &mut next
+                        else {
+                            unreachable!()
+                        };
+                        cur_cond = std::mem::replace(nc, Expr::None(*nsp));
+                        cur_then = std::mem::take(nt);
+                        cur_other = std::mem::take(no);
+                        cur_span = *nsp;
+                    } else {
+                        break apart(&cur_other, tag, records, fresh);
+                    }
+                };
+                let mut iter = links.into_iter().rev();
+                let (last_c, last_t, last_sp) = iter.next().expect("at least one link");
+                out.push(iter.fold(
+                    Stmt::If {
+                        cond: last_c,
+                        then: last_t,
+                        otherwise: tail,
+                        span: last_sp,
+                    },
+                    |next, (cond, then, span)| Stmt::If {
+                        cond,
+                        then,
+                        otherwise: vec![next],
+                        span,
+                    },
+                ));
+            }
             Stmt::Match {
                 subject,
                 some,
@@ -330,17 +378,17 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
             } => {
                 *fresh += 1;
                 let renamed = format!("{}@{tag}{fresh}", some.0);
-                let map = BTreeMap::from([(some.0.clone(), Expr::Ident(renamed.clone(), span))]);
+                let map = BTreeMap::from([(some.0.clone(), Expr::Ident(renamed.clone(), *span))]);
                 let body =
                     subst_stmts(&some.1, &mut Subst::values(&map, records), &BTreeMap::new());
                 out.push(Stmt::Match {
-                    subject,
+                    subject: std::mem::replace(subject, Expr::None(*span)),
                     some: (renamed, apart(&body, tag, records, fresh)),
-                    none: apart(&none, tag, records, fresh),
-                    span,
+                    none: apart(none, tag, records, fresh),
+                    span: *span,
                 });
             }
-            other => out.push(other),
+            _ => out.push(stmt),
         }
     }
     out
@@ -448,12 +496,44 @@ impl<'a> Cx<'a> {
                 then,
                 otherwise,
                 span,
-            } => Stmt::If {
-                cond: cond.clone(),
-                then: self.block(then),
-                otherwise: self.block(otherwise),
-                span: *span,
-            },
+            } => {
+                let mut links = Vec::new();
+                let (mut c, mut t, mut o, mut sp) =
+                    (cond, then.as_slice(), otherwise.as_slice(), *span);
+                let tail = loop {
+                    links.push((c.clone(), self.block(t), sp));
+                    if let [Stmt::If {
+                        cond: nc,
+                        then: nt,
+                        otherwise: no,
+                        span: nsp,
+                    }] = o
+                    {
+                        c = nc;
+                        t = nt.as_slice();
+                        o = no.as_slice();
+                        sp = *nsp;
+                    } else {
+                        break self.block(o);
+                    }
+                };
+                let mut iter = links.into_iter().rev();
+                let (last_c, last_t, last_sp) = iter.next().expect("at least one link");
+                iter.fold(
+                    Stmt::If {
+                        cond: last_c,
+                        then: last_t,
+                        otherwise: tail,
+                        span: last_sp,
+                    },
+                    |next, (cond, then, span)| Stmt::If {
+                        cond,
+                        then,
+                        otherwise: vec![next],
+                        span,
+                    },
+                )
+            }
             Stmt::Match {
                 subject,
                 some,
