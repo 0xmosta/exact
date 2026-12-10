@@ -1016,7 +1016,8 @@ final class NavigationCollapseIOSTests: XCTestCase {
         until("the scroller clears the right side band in layout") { abs(sv.consumedBand[1] - 84) < 0.5 }
         XCTAssertEqual(sv.adjustedContentInset.left, 0, accuracy: 0.5)
         XCTAssertEqual(sv.adjustedContentInset.right, 0, accuracy: 0.5)
-        XCTAssertEqual(sv.verticalScrollIndicatorInsets.right, 84, accuracy: 0.5, "indicator keeps the side band")
+        XCTAssertTrue(sv.automaticallyAdjustsScrollIndicatorInsets, "UIKit places the indicator over the side band it supplies")
+        XCTAssertEqual(sv.verticalScrollIndicatorInsets, .zero)
         XCTAssertLessThanOrEqual(sv.contentSize.width + sv.adjustedContentInset.left + sv.adjustedContentInset.right, sv.bounds.width + 0.5, "no sideways range")
         let homeTop = try node(session, "home-top")
         let win = try XCTUnwrap(window)

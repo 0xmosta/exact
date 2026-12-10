@@ -551,10 +551,8 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual(v.reach.top, 0, accuracy: 0.5, "its top keeps its place")
         XCTAssertEqual(sv.convert(sv.bounds, to: nil).maxY, foot, accuracy: 0.5, "its scroll view reaches the route's foot, under the bar")
         XCTAssertEqual(sv.adjustedContentInset.bottom, band.bottom, accuracy: 0.5, "inset by the band alone")
-        // Over the home indicator's band alone the indicator runs on, as UIKit's does with nothing written (D14)
-        let device = try XCTUnwrap(route.view.window).safeAreaInsets.bottom
-        XCTAssertEqual(sv.verticalScrollIndicatorInsets.bottom, band.bottom > device + 0.5 ? band.bottom : 0, accuracy: 0.5,
-                       "its indicator ends at the tab bar")
+        XCTAssertTrue(sv.automaticallyAdjustsScrollIndicatorInsets, "UIKit places the indicator at its tab bar")
+        XCTAssertEqual(sv.verticalScrollIndicatorInsets, .zero)
         XCTAssertTrue(route.contentScrollView(for: .bottom) === sv, "the tab bar's edge effect follows it")
         let barHeight = bar.bounds.height, leadFrame = lead.convert(lead.bounds, to: nil)
         sv.setContentOffset(CGPoint(x: 0, y: sv.contentOffset.y + 300), animated: false)

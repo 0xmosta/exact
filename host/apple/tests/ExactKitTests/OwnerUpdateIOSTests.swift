@@ -237,10 +237,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertLessThan(sv.adjustedContentInset.top, band, "the large title collapsed with it")
     }
 
-    /// The top indicator of the scroller a route collapses its large title with clears the title's
-    /// inline bar while the title is large (LLP 1123 D14, the title's part; `ScrollInsetsIOSTests` checks the inline
-    /// bar's height against UIKit's).
-    func testALargeTitlesScrollerTakesItsInlineBarForItsTopIndicator() throws {
+    /// The title follows its scroller and UIKit places its indicator while the title is large (LLP 1123 D14).
+    func testUIKitOwnsALargeTitlesScrollIndicator() throws {
         let session = try fixture()
         let (route, view) = try firstRoute(session)
         let node = try XCTUnwrap(route.collapseScroll, "the route collapses its title with a scroller")
@@ -251,7 +249,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         let depth = try XCTUnwrap(node.inlineTitleDepth)
         let barBottom = { bar.convert(bar.bounds, to: window).maxY - sv.convert(sv.bounds, to: window).minY }
         XCTAssertGreaterThan(barBottom(), depth + 1, "the title shows large, its bar deeper than the inline one")
-        XCTAssertEqual(sv.verticalScrollIndicatorInsets.top, depth, accuracy: 0.5, "the top indicator clears the inline bar")
+        XCTAssertTrue(sv.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(sv.verticalScrollIndicatorInsets, .zero)
     }
 
     /// A call the runtime refuses changes nothing, so what it carried, blocks and updates, is told again at the next

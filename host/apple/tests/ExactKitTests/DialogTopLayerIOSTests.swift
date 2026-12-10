@@ -410,7 +410,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
     }
 
     /// D14's writer claims `DialogSheetController.scroller` in both the
-    /// sheet branch (including `additionalSafeAreaInsets` and barred large-title `inlineTitleDepth`)
+    /// sheet branch (including native `additionalSafeAreaInsets` and a large title)
     /// and the top-layer branch (including keyboard `covered > 0` -> `0` transitions), with zero
     /// foreign inset writes.
     func testBothDialogBranchesUseD14Writer() throws {
@@ -430,11 +430,11 @@ final class DialogTopLayerIOSTests: XCTestCase {
         sheet.view.layoutIfNeeded()
         XCTAssertTrue(sheet.scroller.writtenWhole, "sheet scroller claimed by D14 writer")
         XCTAssertEqual(sheet.scroller.contentInsetAdjustmentBehavior, .always)
-        XCTAssertFalse(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertTrue(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(sheet.scroller.adjustedContentInset.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
         XCTAssertEqual(sheet.scroller.adjustedContentInset.bottom, sheet.view.safeAreaInsets.bottom, accuracy: 0.5)
-        XCTAssertEqual(sheet.scroller.verticalScrollIndicatorInsets.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
-        XCTAssertEqual(sheet.scroller.horizontalScrollIndicatorInsets.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
+        XCTAssertEqual(sheet.scroller.verticalScrollIndicatorInsets, .zero)
+        XCTAssertEqual(sheet.scroller.horizontalScrollIndicatorInsets, .zero)
 
         // 2. Top-layer branch: keyboard `covered > 0` -> `0` transitions driven through D14's writer.
         p.dialogCommand("showModal", "painted-point")
@@ -444,7 +444,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
         top.view.layoutIfNeeded()
         XCTAssertTrue(top.scroller.writtenWhole, "top-layer scroller claimed by D14 writer")
         XCTAssertEqual(top.scroller.contentInsetAdjustmentBehavior, .never)
-        XCTAssertFalse(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertTrue(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(top.scroller.contentInset, .zero)
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets, .zero)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets, .zero)
@@ -456,15 +456,17 @@ final class DialogTopLayerIOSTests: XCTestCase {
         spin { top.scroller.contentInset.bottom > 100 }
         let covered = top.scroller.contentInset.bottom
         XCTAssertGreaterThan(covered, 100, "top-layer keyboard overlap written via D14 writer")
+        XCTAssertFalse(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
         field.resignFirstResponder()
         spin { top.scroller.contentInset.bottom < 0.5 }
         XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5)
+        XCTAssertTrue(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
 
-        // 3. Barred `DialogSheetController` with always-large title passes `inlineTitleDepth` to D14's writer.
+        // 3. UIKit owns a barred sheet's indicators even with a large title and extra safe area
         p.dialogCommand("close", "painted-point")
         spin { sheet.presentedViewController == nil && !p.menus.inTransition }
         p.dialogCommand("close", "responsive")
@@ -487,23 +489,14 @@ final class DialogTopLayerIOSTests: XCTestCase {
         let nav = try XCTUnwrap(window?.rootViewController?.presentedViewController as? UINavigationController)
         let barred = try XCTUnwrap(nav.topViewController as? DialogSheetController)
         barred.navigationItem.largeTitleDisplayMode = .always
-        // Add extra top safe area so `safeAreaInsets.top` strictly exceeds `inlineTitleDepth` even on
-        // compact devices where UIKit keeps the bar inline, proving `place()` wires `title:` into D14's writer.
         barred.additionalSafeAreaInsets = UIEdgeInsets(top: 30, left: 0, bottom: 0, right: 0)
         nav.view.setNeedsLayout()
         nav.view.layoutIfNeeded()
         barred.view.setNeedsLayout()
         barred.view.layoutIfNeeded()
-        let inlineDepth = try XCTUnwrap(ScrollInsetsIOS.inlineTitleDepth(for: barred.scroller, in: nav, item: barred.navigationItem))
-        XCTAssertGreaterThan(inlineDepth, 0)
-        XCTAssertLessThan(inlineDepth, barred.view.safeAreaInsets.top - 10, "inline bar depth is strictly shorter than full top safe area")
         XCTAssertTrue(barred.scroller.writtenWhole)
-        XCTAssertEqual(barred.scroller.verticalScrollIndicatorInsets.top, inlineDepth, accuracy: 0.5,
-                       "barred large-title dialog sheet writes inline bar depth on its top indicator")
-        // Unattached navigation bar returns nil instead of 0.
-        let detachedNav = UINavigationController(rootViewController: UIViewController())
-        detachedNav.navigationBar.prefersLargeTitles = true
-        XCTAssertNil(ScrollInsetsIOS.inlineTitleDepth(for: barred.scroller, in: detachedNav, item: barred.navigationItem))
+        XCTAssertTrue(barred.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(barred.scroller.verticalScrollIndicatorInsets, .zero)
         #if EXACT_INSPECT
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "no writer outside D14 touched the dialog scrollers")
         #endif

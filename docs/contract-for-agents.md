@@ -10174,9 +10174,10 @@ picture under the bar:
   `-exact-scroll-content-inset` (1–4 signed lengths), `-exact-scroll-inset-adjustment`
   (`automatic | scrollable-axes | always | never`),
   `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`
-  (1–4 signed lengths), and `-exact-scroll-indicator-adjustment` (`auto | none`, where
-  `auto` adds the edge's occupied depth and `none` uses only the authored indicator
-  insets).
+  (1–4 signed lengths), and `-exact-scroll-indicator-adjustment` (`auto | none`).
+  Under `auto`, UIKit places the indicators unless authored insets or Exact's own
+  clearance require an override. AppKit adds the occupied depth to the authored
+  indicator insets. Under `none`, only the authored indicator insets apply.
 
 To know the area a box drawn across the whole route covers, measure that box
 with `resize=<action>` (as `resize=fit` below), not the route or

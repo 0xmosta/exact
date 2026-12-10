@@ -6274,7 +6274,7 @@
       "field": "scroll_indicator_adjustment",
       "rare": true,
       "codec": "enum:ScrollIndicatorAdjustment",
-      "_comment": "@ref LLP 1123 D14: `-exact-scroll-indicator-adjustment: auto | none`: under `auto`, the initial value, each indicator inset is its authored term plus the edge's occupied depth; under `none`, the authored terms alone. Not inherited."
+      "_comment": "@ref LLP 1123 D14: `-exact-scroll-indicator-adjustment: auto | none`: under `auto`, the initial value, UIKit places the indicators unless authored insets or Exact's own clearance require an override. AppKit adds the occupied depth to the authored insets. Under `none` the authored insets apply alone. Not inherited."
     },
     {
       "bit": 285,

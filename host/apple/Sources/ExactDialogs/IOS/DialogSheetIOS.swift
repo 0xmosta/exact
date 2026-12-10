@@ -704,8 +704,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
                                           container: [true, true, true, true])
         var rows = ScrollInsetsIOS.Rows()
         rows.adjustment = .always
-        let title = ScrollInsetsIOS.inlineTitleDepth(for: scroller, in: navigationController, item: navigationItem)
-        ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows, title: title)
+        ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows)
     }
 }
 

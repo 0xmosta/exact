@@ -187,6 +187,7 @@ final class ScrollInsetsIOSTests: XCTestCase {
                 rows.verticalIndicator = ScrollInsetsIOS.edges(written)
                 rows.horizontalIndicator = ScrollInsetsIOS.edges(written)
                 ScrollInsetsIOS.write(exact, in: root.view, terms: .init(), rows: rows)
+                XCTAssertEqual(exact.automaticallyAdjustsScrollIndicatorInsets, written == .zero)
                 window.layoutIfNeeded()
                 func bars(_ s: UIScrollView) throws -> (vertical: CGRect, horizontal: CGRect) {
                     s.flashScrollIndicators()
@@ -585,8 +586,8 @@ final class ScrollInsetsIOSTests: XCTestCase {
     }
 
     /// LLP 1123 D15: a lent scroll view's layout is told the container clearance it may take, the
-    /// writer takes what it cleared from the content inset, held to that allowance, the indicators take
-    /// the whole band, and the five borrowed properties come back on release.
+    /// writer takes what it cleared from the content inset, held to that allowance. The module's indicator settings
+    /// apply while Exact needs no override, and the borrowed properties come back on release.
     func testALentScrollViewsLayoutTakesItsAllowanceAndItsPropertiesComeBack() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
         let (scroll, owner) = try scrollView(in: scene)
@@ -595,7 +596,9 @@ final class ScrollInsetsIOSTests: XCTestCase {
         // The module's own settings, which the host borrows
         scroll.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 7, right: 0)
         scroll.contentInsetAdjustmentBehavior = .always
-        scroll.automaticallyAdjustsScrollIndicatorInsets = true
+        let moduleIndicator = UIEdgeInsets(top: 0, left: 3, bottom: 0, right: 0)
+        scroll.horizontalScrollIndicatorInsets = moduleIndicator
+        scroll.automaticallyAdjustsScrollIndicatorInsets = false
         var allowed: [UIEdgeInsets] = [], clears: CGFloat = 20
         let lent = LentScrollIOS(view: scroll) { allowance in
             allowed.append(allowance)
@@ -607,18 +610,25 @@ final class ScrollInsetsIOSTests: XCTestCase {
         lent.write(in: owner, terms: .init(), rows: rows)
         XCTAssertEqual(allowed.last?.left, band, "its allowance is the container term")
         XCTAssertEqual(scroll.contentInset.left, band - 20, "the band less what its layout cleared")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets.left, band, "its indicators take the whole band")
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, moduleIndicator)
+        XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets)
+        rows.horizontalIndicator[3] = 10
+        lent.write(in: owner, terms: .init(), rows: rows)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets.left, band + 10)
+        rows.horizontalIndicator[3] = 0
         // A layout that says it cleared more than it may is held to its allowance
         clears = 500
         lent.write(in: owner, terms: .init(), rows: rows)
         XCTAssertEqual(scroll.contentInset.left, 0)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, moduleIndicator)
         // An edge it ignores gives its layout none to take
         lent.write(in: owner, terms: .init(container: [true, true, true, false]), rows: rows)
         XCTAssertEqual(allowed.last?.left, 0)
         lent.release()
         XCTAssertEqual(scroll.contentInset, UIEdgeInsets(top: 0, left: 0, bottom: 7, right: 0))
         XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .always)
-        XCTAssertTrue(scroll.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, moduleIndicator)
+        XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets)
     }
 
     /// LLP 1123 D15: a lent table takes the table rows its box says and keeps its module's choice for

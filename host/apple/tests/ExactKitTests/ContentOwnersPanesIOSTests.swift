@@ -307,7 +307,7 @@ extension ContentOwnersIOSTests {
 
     private func paneFits(_ pane: OwnerPane, allocation: CGRect, in route: UIView) -> Bool {
         let g = paneGeometry(pane, allocation: allocation, in: route)
-        let inset = pane.scroll.adjustedContentInset, indicator = pane.scroll.verticalScrollIndicatorInsets
+        let inset = pane.scroll.adjustedContentInset
         let expectedWidth = g.crossAxisX ? pane.scroll.bounds.width : g.content.width
         let horizontalInsetsZero = !g.crossAxisX || (abs(inset.left) < 0.5 && abs(inset.right) < 0.5)
         return pane.scroll.writerHolds && pane.scroll.contentInsetAdjustmentBehavior == .automatic
@@ -316,7 +316,6 @@ extension ContentOwnersIOSTests {
             && sameEdge(g.row.minY, allocation.minY + g.expected[0])
             && sameEdge(pane.scroll.contentSize.width, expectedWidth)
             && sameEdge(g.row.minX, g.content.minX) && sameEdge(g.row.maxX, g.content.maxX)
-            && !pane.scroll.automaticallyAdjustsScrollIndicatorInsets && abs(indicator.left) < 0.5 && abs(indicator.right) < 0.5
     }
 
     private func assertPane(_ pane: OwnerPane, allocation: CGRect, in route: UIView, file: StaticString = #filePath, line: UInt = #line) {
@@ -340,7 +339,7 @@ extension ContentOwnersIOSTests {
                                  "\(name) no sideways range", file: file, line: line)
         XCTAssertEqual(g.row.minX, g.content.minX, accuracy: 1, "\(name) first row starts past the left band", file: file, line: line)
         XCTAssertEqual(g.row.maxX, g.content.maxX, accuracy: 1, "\(name) first row ends at the right band", file: file, line: line)
-        XCTAssertFalse(pane.scroll.automaticallyAdjustsScrollIndicatorInsets, "\(name) indicator insets are the writer's", file: file, line: line)
+        XCTAssertTrue(pane.scroll.automaticallyAdjustsScrollIndicatorInsets, "UIKit places \(name)'s indicators", file: file, line: line)
         let indicator = pane.scroll.verticalScrollIndicatorInsets
         XCTAssertEqual(indicator.left, 0, accuracy: 0.5, "\(name) indicator left inset", file: file, line: line)
         XCTAssertEqual(indicator.right, 0, accuracy: 0.5, "\(name) indicator right inset", file: file, line: line)
