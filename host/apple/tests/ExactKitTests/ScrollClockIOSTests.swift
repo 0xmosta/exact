@@ -104,7 +104,7 @@ private final class Fixture {
         XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
         view.layoutIfNeeded()
         test.waitForActivation(session)
-        test.waitFor("the window receives touches") { Agent.frontRefusal(self.window) == nil }
+        touch.waitForWindow(window)
         test.waitFor("the boot's work settles") { !self.session.presenter.scrollPump.asksForFrames }
     }
 

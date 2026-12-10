@@ -223,7 +223,7 @@ final class KeyboardDismissIOSTests: XCTestCase {
         try XCTUnwrap(p.views[3]).addSubview(field)
         let sampler = KeyboardSampleIOS.install(in: window)
         let tops = Tops { sampler.sample?.frame.minY }
-        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+        touch.waitForWindow(window)
         // How far the keyboard's top goes down while a finger drags the scroller from 260 points above it to 30
         // above it and holds there, never reaching it
         func followed() throws -> CGFloat {
@@ -277,6 +277,7 @@ final class KeyboardDismissIOSTests: XCTestCase {
             defer { window.endEditing(true); window.isHidden = true }
             let sampler = KeyboardSampleIOS.install(in: window)
             waitFor("the list shows", cap: 5) { list.viewIfLoaded?.window != nil }
+            touch.waitForWindow(window)
             let field = try focusSearch(of: list, within: nav.view, in: window, sampler: sampler, touch: touch)
             let keys = try XCTUnwrap(sampler.sample).frame
             let carried = KeyboardDrag.carriedOnKeys(field, item: list.navigationItem, keys: keys, in: window)
@@ -582,7 +583,7 @@ final class KeyboardDismissIOSTests: XCTestCase {
         view.frame = host.view.bounds
         view.layoutIfNeeded()
         let sampler = KeyboardSampleIOS.install(in: window)
-        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+        touch.waitForWindow(window)
         return (session, window, sampler, touch)
     }
 

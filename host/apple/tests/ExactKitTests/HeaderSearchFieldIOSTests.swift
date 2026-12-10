@@ -39,7 +39,7 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         let list = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "list" }?.scroll)
         XCTAssertEqual(list.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
         let sampler = KeyboardSampleIOS.install(in: window)
-        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+        touch.waitForWindow(window)
         XCTAssertFalse(p.editsInBar(of: surface), "no search edits yet")
         let baseline = surface.safeAreaInsets.bottom, frame = surface.frame
         waitFor("UIKit reports the simulator's hinge", cap: 5) { foldKnown(p) }

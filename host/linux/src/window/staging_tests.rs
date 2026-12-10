@@ -298,11 +298,11 @@ fn a_sweep_leaves_a_folder_whose_entries_changed_since_it_aged_them() {
     assert!(remove(&folder, &found).is_none());
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "replaced");
 
+    // An in-place append changes the file's size even within the same clock tick.
     let (edited, _) = self::cache();
     let folder = open_in(&edited, "exact-drag-old");
     let (_, _, found) = survey(&folder).unwrap();
     let notes = edited.path().join("exact-drag-old/0/notes.txt");
-    std::thread::sleep(Duration::from_millis(20));
     File::options()
         .append(true)
         .open(&notes)
@@ -314,6 +314,24 @@ fn a_sweep_leaves_a_folder_whose_entries_changed_since_it_aged_them() {
         "a file edited in place since"
     );
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "Fuji!");
+
+    // A newer timestamp alone (unchanged size and inode) also stops removal.
+    let (touched, _) = self::cache();
+    let folder = open_in(&touched, "exact-drag-old");
+    let (_, _, found) = survey(&folder).unwrap();
+    let notes = touched.path().join("exact-drag-old/0/notes.txt");
+    let later = SystemTime::now() + Duration::from_secs(60);
+    File::options()
+        .write(true)
+        .open(&notes)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(later))
+        .unwrap();
+    assert!(
+        remove(&folder, &found).is_none(),
+        "a file touched since survey"
+    );
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "Fuji");
 }
 
 fn open_in(cache: &tempfile::TempDir, name: &str) -> OwnedFd {

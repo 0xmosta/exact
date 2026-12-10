@@ -72,22 +72,60 @@ fn signal(child: &std::process::Child, signal: i32) {
     assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
 }
 
+/// A precompiled wide list whose bytes exceed a pipe's buffer (~285 KiB) while
+/// laying out far fewer nodes than `long_list(6000)` in debug builds so
+/// `--timeout` never expires before the child begins writing under CPU load.
+#[cfg(unix)]
+fn wide_plan(name: &str, rows: usize) -> (crate::Temp, PathBuf) {
+    let pad = ".".repeat(800);
+    let source = format!(
+        "component App\n  state rows = range({rows})\n  view\n    column height=\"100%\"\n      scroll flex=1 min-height=0\n        for r in rows key=r\n          text `row ${{r}} {pad}`\n"
+    );
+    let dir = crate::Temp::dir(format!("exact-command-line-{}-{name}", std::process::id()));
+    let plan_path = dir.join("app.plan");
+    let plan = contract::compile_terminal(&source).unwrap();
+    std::fs::write(&plan_path, plan.encode()).unwrap();
+    (dir, plan_path)
+}
+
 /// A child writing a long list, its first rows read (so it has booted and
 /// its handlers are in), then left to fill the pipe and block.
 #[cfg(unix)]
 fn writing(name: &str, timeout: &str) -> (std::process::Child, Instant) {
-    let path = entry(name, &long_list(6000));
+    let (_dir, path) = wide_plan(name, 350);
     let started = Instant::now();
-    let mut child = spawn_blocked(&path, &["--print", "--timeout", timeout]);
+    let mut child = spawn_blocked(
+        &path,
+        &["--print", "--columns", "1000", "--timeout", timeout],
+    );
     let mut first = [0; 4096];
-    child
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut first)
-        .unwrap();
+    if let Err(err) = child.stdout.as_mut().unwrap().read_exact(&mut first) {
+        let mut stderr = String::new();
+        let _ = child.stderr.take().unwrap().read_to_string(&mut stderr);
+        let status = child.wait().ok();
+        panic!(
+            "child did not write initial pipe bytes ({name}, --timeout {timeout}, elapsed {:?}, status {status:?}): {err}\nstderr: {stderr}",
+            started.elapsed()
+        );
+    }
     std::thread::sleep(Duration::from_millis(300));
     (child, started)
+}
+
+/// Wait for a blocked child to exit while keeping its stdout unread so the pipe
+/// stays full until a watchdog forces exit; then drain stdout.
+#[cfg(unix)]
+fn wait_blocked(mut child: std::process::Child, from: Instant) -> (i32, String, Duration) {
+    let status = child.wait().unwrap();
+    let took = from.elapsed();
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    (status.code().unwrap_or(-1), out, took)
 }
 
 /// Wait for `child`, reading its stdout to the end; its status code and
@@ -392,12 +430,10 @@ fn a_timeout_runs_beforeunload_and_waits_a_second_for_busy_nodes() {
 #[cfg(unix)]
 #[test]
 fn a_timeout_during_a_blocked_write_is_forced_at_the_grace() {
-    let (child, started) = writing("blocked-timeout", "1");
-    // The deadline counts from the process's start, a moment after this.
-    std::thread::sleep(Duration::from_millis(5000).saturating_sub(started.elapsed()));
-    let (code, out, took) = finish(child, started);
+    let (child, started) = writing("blocked-timeout", "2");
+    let (code, out, took) = wait_blocked(child, started);
     assert_eq!(code, 124, "{took:?}, {} bytes", out.len());
-    assert!(took >= Duration::from_secs(3), "{took:?}");
+    assert!(took >= Duration::from_secs(4), "{took:?}");
 }
 
 /// SIGTERM with stdout blocked and no deadline: forced at receipt plus 2 s.
@@ -406,16 +442,25 @@ fn a_timeout_during_a_blocked_write_is_forced_at_the_grace() {
 #[cfg(unix)]
 #[test]
 fn a_signal_during_a_blocked_write_is_forced_at_the_grace() {
-    for timeout in ["0", "1"] {
+    for timeout in ["0", "2"] {
         let (child, started) = writing(&format!("blocked-signal-{timeout}"), timeout);
         // With a deadline, after it: the timeout is recorded first.
-        std::thread::sleep(Duration::from_millis(1100).saturating_sub(started.elapsed()));
+        if timeout != "0" {
+            std::thread::sleep(Duration::from_millis(2150).saturating_sub(started.elapsed()));
+        }
         let sent = Instant::now();
         signal(&child, libc::SIGTERM);
-        std::thread::sleep(Duration::from_millis(2600));
-        let (code, _, _) = finish(child, started);
+        let (code, _, took) = wait_blocked(child, started);
         assert_eq!(code, 143, "--timeout {timeout}");
-        assert!(sent.elapsed() >= Duration::from_secs(2));
+        if timeout == "0" {
+            assert!(
+                sent.elapsed() >= Duration::from_secs(2),
+                "{:?}",
+                sent.elapsed()
+            );
+        } else {
+            assert!(took >= Duration::from_secs(4), "{took:?}");
+        }
     }
 }
 
