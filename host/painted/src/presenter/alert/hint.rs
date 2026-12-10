@@ -462,6 +462,17 @@ impl<D: DataSource> Presenter<D> {
         self.close_popovers_until(target, now);
     }
 
+    fn popover_slop_crossed(
+        &self,
+        origin: (f32, f32),
+        at: (f32, f32),
+        slop: super::contact::crossing::Slop,
+    ) -> bool {
+        use super::contact::crossing::Slop;
+        matches!(slop, Slop::ReaderUnowned | Slop::ReaderDisarm)
+            || slop.at(origin, at, self.slop).is_some()
+    }
+
     /// Disarm pending popover light dismiss once a direct touch/pen moves past
     /// touch slop so a scroll or drag never dismisses the popover on lift.
     pub(in crate::presenter) fn popover_move_check(
@@ -475,9 +486,7 @@ impl<D: DataSource> Presenter<D> {
         if down.owner != self.pointer_kind || down.owner == PointerKind::Mouse {
             return;
         }
-        if matches!(slop, super::contact::crossing::Slop::ReaderUnowned)
-            || slop.at(down.origin, at, self.slop).is_some()
-        {
+        if self.popover_slop_crossed(down.origin, at, slop) {
             self.top.popover_down = None;
         }
     }
@@ -519,12 +528,19 @@ impl<D: DataSource> Presenter<D> {
         if !completed {
             return;
         }
-        let check_slop = canvas
-            || (down.owner != PointerKind::Mouse
-                && !(self.reader.lifting_slop.is_some() && self.contact_is_direct()));
-        if check_slop
-            && super::contact::crossing::Crossing::of(down.origin, &[(x, y)], self.slop).is_some()
-        {
+        use super::contact::crossing::Slop;
+        let slop = if canvas {
+            Some(Slop::Local)
+        } else if down.owner != PointerKind::Mouse {
+            Some(if self.contact_is_direct() {
+                self.reader.lifting_slop.unwrap_or(Slop::Local)
+            } else {
+                Slop::Local
+            })
+        } else {
+            None
+        };
+        if slop.is_some_and(|slop| self.popover_slop_crossed(down.origin, (x, y), slop)) {
             return;
         }
         if self.dismissible_alert().is_none_or(|a| a.modal) || !self.alert_light_dismiss() {

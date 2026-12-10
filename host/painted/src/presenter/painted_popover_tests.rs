@@ -1235,6 +1235,36 @@ fn outside_press_closes_in_page_popover_only_on_completed_tap() {
         "empty-space completed tap closes popover"
     );
 
+    // 6b. Reader lift-only crossings (`contact == None`) keep the popover open,
+    //     while a sub-slop reader lift (`Some(0)`) still dismisses even past local slop.
+    p.set_pointer_kind(PointerKind::Touch);
+    tap(&mut p, "word-a");
+    assert_eq!(p.alert_root(), Some(card));
+    for (i, crossing) in [4, 32, 64].into_iter().enumerate() {
+        let t = 201. + i as f64 * 4.;
+        p.reader_touch_with_crossing(0, (340., 600.), "touch", (t, t), None)
+            .unwrap();
+        p.reader_touch_with_crossing(1, (340., 624.), "touch", (t + 2., t + 2.), Some(crossing))
+            .unwrap();
+        p.run_commands(|| ());
+        p.frame();
+        assert_eq!(
+            p.alert_root(),
+            Some(card),
+            "reader lift crossing {crossing} must keep popover open"
+        );
+    }
+    p.reader_touch_with_crossing(0, (340., 600.), "touch", (214., 214.), None)
+        .unwrap();
+    p.reader_touch_with_crossing(1, (340., 612.), "touch", (216., 216.), Some(0))
+        .unwrap();
+    p.run_commands(|| ());
+    p.frame();
+    assert!(
+        p.alert_root().is_none(),
+        "sub-slop reader lift (crossing=0) still dismisses popover"
+    );
+
     // 7. Mouse drag starting inside popover and releasing outside (and vice
     //    versa) keeps the popover open (HTML `sameTarget`); invoker click
     //    toggles closed once without double-firing.
