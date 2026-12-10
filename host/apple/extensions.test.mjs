@@ -101,7 +101,8 @@ test.skipIf(process.platform !== 'darwin')("the share extension compiles the pre
     const bundle = resolve(dir, JSON.stringify([apple ?? null, params]).replace(/\W+/g, '-'));
     let sources, defines;
     mkdirSync(bundle);
-    writeFileSync(resolve(bundle, 'Info.plist'), plistFile({ CFBundleVersion: '1', UIDeviceFamily: [1], CFBundleSupportedPlatforms: ['iPhoneSimulator'] }));
+    writeFileSync(resolve(bundle, 'Info.plist'), plistFile({ CFBundleVersion: '1', UIDeviceFamily: [1], CFBundleSupportedPlatforms: ['iPhoneOS'],
+      DTPlatformName: 'iphoneos', UIRequiredDeviceCapabilities: ['arm64'] }));
     const extension = packageShareExtension({
       app: { id: 'dev.exact.presentation', displayName: 'Fixture', manifest: { share_target: { action: '/share', params, ...(apple ? { apple } : {}) } } },
       bundle, directory: resolve(bundle, 'build'), sdk: '/sdk', triple: 'fixture', group: 'group.dev.exact.presentation', entitlements: plistFile({}), sign() {},
@@ -122,6 +123,9 @@ test.skipIf(process.platform !== 'darwin')("the share extension compiles the pre
     const unsaid = packaged(), compose = packaged({ presentation: 'compose' }), confirmation = packaged({ presentation: 'confirmation' });
     expect(unsaid.sources).toEqual(['ShareInbox.swift', 'ShareViewController.swift']);
     expect(unsaid.principal).toBe('ExactShareViewController');
+    // App Store Connect validates both in every bundle of an upload (90507, 90502).
+    expect(unsaid.info).toContain('<key>DTPlatformName</key><string>iphoneos</string>');
+    expect(unsaid.info).toMatch(/<key>UIRequiredDeviceCapabilities<\/key>\s*<array>\s*<string>arm64<\/string>/);
     expect(compose).toEqual(unsaid);
     expect(confirmation.sources).toEqual(['ShareInbox.swift', 'ShareConfirmation.swift']);
     expect(confirmation.principal).toBe('ExactShareConfirmationViewController');
