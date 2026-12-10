@@ -295,13 +295,13 @@ extension Agent {
 
     /// A snapshot joins the runner's tree and tags to the presenter's views, so the presenter must have applied every
     /// batch the runner made before the read. `drainAll` ran before this request, but `drainLaunch` and
-    /// `waitUntilReady` can turn the run loop after it, and a batch can stage or be published meanwhile: the read
+    /// `waitUntilReady` can turn the run loop after it, and a batch can wait or be published meanwhile: the read
     /// drains again first. A read served during an active landing or apply cannot finish that batch first, and owner
     /// work finishing during the read can publish a newer batch; in either case the presenter shows an older commit
     /// than the reply's tags, so the reply is refused.
     private var presenterBehindRunner: Bool {
         session.landing || session.insideApply || session.isApplyingPresentation
-            || session.stage != nil || !session.pending.isEmpty || session.hasPublished()
+            || !session.pending.isEmpty || session.hasPublished()
     }
 
     private func presented(_ read: () -> [String: Any]) -> [String: Any] {

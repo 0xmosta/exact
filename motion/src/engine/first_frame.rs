@@ -64,9 +64,8 @@ impl Engine {
 
     /// The nodes no presented frame shows yet, though they are committed:
     /// what is pending on them is not started by a present until they leave
-    /// the set, and starts at the first present after (D1). A host that
-    /// prepares a batch off screen names its nodes until it reveals them
-    /// (LLP 1072 §3.5); motion already running on any node runs on.
+    /// the set, and starts at the first present after (D1). Motion already
+    /// running on any node runs on.
     pub fn set_unshown(&mut self, nodes: impl IntoIterator<Item = u64>) {
         self.unshown = nodes.into_iter().collect();
     }

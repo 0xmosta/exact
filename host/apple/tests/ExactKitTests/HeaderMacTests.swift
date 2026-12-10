@@ -507,22 +507,6 @@ final class HeaderMacTests: XCTestCase {
         q.toolbar.detach()
     }
 
-    /// A box a staged batch is preparing under the header is outside the
-    /// committed tree (LLP 1072 T13): the bar reads the header without it.
-    func testABoxHeldByAStagedBatchIsNoPartOfTheBar() throws {
-        let p = fixture(extra: view(16, "image", ["imageSource": "assets/logo.png"]) + [children(10, [11, 12, 13, 14, 16])])
-        let publication = StagePlan.Publication()
-        try node(p, 16).stage = .preparing(publication)
-        XCTAssertTrue(p.toolbar.attach(to: window))
-        XCTAssertEqual(window.title, "Library")
-        XCTAssertEqual(identifiers(), [back, "exact.command.11", "exact.command.13", "exact.command.14"])
-        // Revealed, it is a picture the bar has no place for.
-        publication.committed = true
-        p.toolbar.sync()
-        XCTAssertEqual(identifiers(), [back])
-        p.toolbar.detach()
-    }
-
     /// Issue #364: a header of buttons and no heading is the bar with no
     /// title. The window keeps the app's name, and every button is a
     /// trailing item, as SwiftUI's automatic placement puts an action. A

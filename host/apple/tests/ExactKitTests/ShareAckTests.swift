@@ -278,7 +278,7 @@ final class ShareAckTests: XCTestCase {
         let claimData = try JSONSerialization.data(withJSONObject: claimReq)
         let claimBatch = session.runtime.share(String(decoding: claimData, as: UTF8.self), now: session.now())
         XCTAssertNil(claimBatch.error)
-        session.apply(claimBatch, barrier: true)
+        session.apply(claimBatch)
         ShareAckCoordinator.shared.begin(
             session: session, inbox: inbox, dir: dir1, uuid: uuid1, dev: dev1, ino: ino1, lockFd: lockFd1
         )
@@ -287,7 +287,7 @@ final class ShareAckTests: XCTestCase {
 
         // An unarmed/canceled `shareAck` wire batch must be refused by `ack-admit` before
         // touching disk so a canceled ticket can never retire an active share (LLP 1133.024 D4).
-        session.apply(decoded, barrier: true)
+        session.apply(decoded)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertTrue(fm.fileExists(atPath: dir1.path), "unarmed/canceled shareAck must not retire share dir on disk")
         XCTAssertEqual(statusText(), "share:\(uuid1):hello-e2e", "unarmed/canceled shareAck must not revoke shareId")
@@ -307,7 +307,7 @@ final class ShareAckTests: XCTestCase {
         let revokeData = try JSONSerialization.data(withJSONObject: ["op": "revoke", "id": uuid1])
         let revokeBatch = session.runtime.share(String(decoding: revokeData, as: UTF8.self), now: session.now())
         XCTAssertNil(revokeBatch.error)
-        session.apply(revokeBatch, barrier: true)
+        session.apply(revokeBatch)
         XCTAssertFalse(fm.fileExists(atPath: dir1.path), "durable retirement must remove share dir on disk")
         XCTAssertEqual(statusText(), "share::hello-e2e", "revoke must clear shareId in runner")
         XCTAssertFalse(ShareAckCoordinator.shared.hasLiveActive())

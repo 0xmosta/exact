@@ -184,8 +184,7 @@ extension Presenter {
     /// content extents, and reaches stand, so `fitScroll` never sees torn geometry mid-batch.
     func flushScrollFits() {
         // Drops the places still kept, so each lasts until its scroller's next fit or the end of the next pass. One
-        // whose fit has not come, as where a staged preparation places a frame in one slice and its content in a later
-        // one, leaves UIKit's clamp
+        // whose fit has not come leaves UIKit's clamp
         defer { leftBeforeFrame.removeAll(keepingCapacity: true) }
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed

@@ -84,7 +84,7 @@ extension Presenter {
             fieldSelections.reset()
             edited = nil
             session?.canvases.reset()
-            revealing = nil; preparing = nil; teardown.finish()
+            teardown.finish()
 
             for id in Array(leaving.keys) { _ = endExit(id) }
             views.values.forEach { $0.forget() }

@@ -115,7 +115,6 @@ extension ExactSession {
               !drainingForQuit,
               !landing,
               !applying,
-              stage == nil,
               pending.isEmpty else { return false }
         #if DEBUG
         guard published.aligner.enabled else { return false }

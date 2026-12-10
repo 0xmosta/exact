@@ -1473,8 +1473,8 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     }
 
     private func takes(_ node: Node) -> Bool {
-        guard let view = view(node), view.handlers.contains("drop"), !view.inert, !view.disabled else { return false }
-        return presenter?.session?.admits(node.id) != false
+        guard let view = view(node) else { return false }
+        return view.handlers.contains("drop") && !view.inert && !view.disabled
     }
 
     private func view(_ node: Node) -> NodeView? { presenter?.views[node.id].flatMap { Node($0) == node ? $0 : nil } }

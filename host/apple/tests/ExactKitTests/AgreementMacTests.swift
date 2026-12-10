@@ -71,10 +71,10 @@ final class AgreementMacTests: XCTestCase {
         XCTAssertEqual(r.found.first?["under"] as? Int, 2)
     }
 
-    /// LLP 1072 §3.5: on a live run a reveal holds the subtree it destroyed where
-    /// it stood and removes it over later turns (`Teardown`). The walk calls it a
-    /// stray while it is mounted, so a carrier's request removes it first.
-    func testACarrierRequestRemovesWhatARevealTookDown() throws {
+    /// LLP 1072 §3.5: on a live run a batch that destroys many plain boxes holds
+    /// them where they stood and removes them over later turns (`Teardown`). The
+    /// walk calls them a stray while mounted, so a carrier's request removes them first.
+    func testACarrierRequestRemovesWhatABatchTookDown() throws {
         _ = NSApplication.shared
         let session = ExactApp.shared.makeSession(label: "agreement-teardown")
         defer { session.destroy() }
@@ -85,21 +85,17 @@ final class AgreementMacTests: XCTestCase {
         window.contentView = p.viewport
         defer { window.close() }
         func frame(_ id: Int) -> [String: Any] { ["op": "frame", "id": id, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0] }
-        p.apply(wireBatch([
-            ["op": "create", "id": 1, "kind": "view"], ["op": "create", "id": 2, "kind": "view"], ["op": "create", "id": 4, "kind": "view"],
-            ["op": "children", "id": 2, "ids": [4]], ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]], frame(1), frame(2), frame(4),
-        ]))
+        // Box 2 holds enough plain rows to retire in bulk (`DirectRetire.minimumDestroys`).
+        let oldRows = Array(4..<44)
+        p.apply(wireBatch([["op": "create", "id": 1, "kind": "view"], ["op": "create", "id": 2, "kind": "view"]]
+            + oldRows.flatMap { [["op": "create", "id": $0, "kind": "view"], frame($0)] }
+            + [["op": "children", "id": 2, "ids": oldRows], ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]], frame(1), frame(2)]))
         let old = try XCTUnwrap(p.views[2]), inner = try XCTUnwrap(p.views[4])
-        // Box 3 and its rows replace box 2 and its child, in enough ops to stage (`StagePlan.minimumOps`).
+        // Box 3 and its rows replace box 2 and its rows.
         let rows = Array(100..<260)
-        let batch = wireBatch([["op": "destroy", "id": 4], ["op": "destroy", "id": 2], ["op": "create", "id": 3, "kind": "view"]]
+        p.apply(wireBatch(oldRows.map { ["op": "destroy", "id": $0] } + [["op": "destroy", "id": 2], ["op": "create", "id": 3, "kind": "view"]]
             + rows.flatMap { [["op": "create", "id": $0, "kind": "view"], frame($0)] }
-            + [["op": "children", "id": 3, "ids": rows], ["op": "children", "id": 1, "ids": [3]], frame(3)])
-        let plan = try XCTUnwrap(p.stagePlan(batch), "the batch is staged")
-        while !plan.preparedAll { p.prepare(plan, until: .infinity) }
-        p.revealing = plan
-        p.apply(plan.reveal())
-        p.revealing = nil
+            + [["op": "children", "id": 3, "ids": rows], ["op": "children", "id": 1, "ids": [3]], frame(3)]))
         let nodes: [(UInt32, UInt32?)] = [(1, nil), (3, 1)] + rows.map { (UInt32($0), 3) }
         let kernel = KernelFrames(nodes.map { KernelFrame(id: $0.0, parent: $0.1, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0) })
         func agree() -> AgreementReport {

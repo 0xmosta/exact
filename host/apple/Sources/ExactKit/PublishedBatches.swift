@@ -165,17 +165,16 @@ extension ExactSession {
     public func drainFill() {
         cancelDeferredFillLanding()
         while true {
-            while stage != nil { finishStage() }
             guard !landing, ownerInFlight || hasPublished() || !pending.isEmpty || presenter.collections.waitingForOwner else { return }
             Owner.shared.sync {}
             let hadWork = hasPublished() || !pending.isEmpty || presenter.collections.waitingForOwner
             landFill()
             if presenter.collections.waitingForOwner { presenter.collections.resumeAfterOwnerIdle() }
-            if stage == nil, !hasPublished(), pending.isEmpty, !presenter.collections.waitingForOwner, !(ownerInFlight && hadWork) { return }
+            if !hasPublished(), pending.isEmpty, !presenter.collections.waitingForOwner, !(ownerInFlight && hadWork) { return }
         }
     }
 
-    /// Before a carrier's request is served: every slice lands, then the views a reveal took down leave
+    /// Before a carrier's request is served: every slice lands, then the views a batch took down leave
     /// the window (§3.5), where `layout agree` calls one a stray. An apply in progress keeps what it holds.
     func drainForRead() {
         drainFill()
@@ -185,8 +184,8 @@ extension ExactSession {
     func landPublished(aligned: Bool = false) {
         if !aligned, deferLateFillLanding() { return }
         if !aligned { noteImmediatePublishedLanding() }
-        // Stopped at a staged batch: its reveal lands the rest (`finishStage`).
-        if landing || landFill() { published.yieldDrain(); return }
+        if landing { published.yieldDrain(); return }
+        landFill()
         if published.finishDrain() { DispatchQueue.main.async { [weak self] in self?.landPublished() } }
     }
 

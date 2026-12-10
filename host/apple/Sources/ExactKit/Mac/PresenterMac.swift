@@ -522,12 +522,11 @@ package final class Presenter {
     }
 
     /// After a batch: paint what is visible now, admit the rest over frames.
-    private func batchApplied(revealed: Bool, skipText: Bool = false) {
+    private func batchApplied(skipText: Bool = false) {
         // Mounting and layout already spent this frame's main-thread time.
         // Keep visible pixels urgent; prepare offscreen text in a later slice.
-        // A reveal's text drew while it was prepared, and a batch applied inside
-        // `pump()` is followed immediately by the pump's text pass.
-        if revealed || pumping { textPending = true; startPump() }
+        // A batch applied inside `pump()` is followed immediately by the pump's text pass.
+        if pumping { textPending = true; startPump() }
         else if !skipText, refreshVisibleText(limit: 0) { textPending = true; startPump() }
     }
 
@@ -986,13 +985,11 @@ package final class Presenter {
     /// Each event waiting for the batch being applied, and what to do instead when its view does not survive it.
     var waiting: [(UInt32, () -> Void, dropped: () -> Void)] = []
     var afterBatchWork: [() -> Void] = []
-    /// The staged batch the next apply publishes, and the views its reveal took out (`StagedApply.swift`).
-    var revealing: StagePlan?, preparing: StagePlan?
+    /// The views a batch took out and has yet to tear down (`Teardown`).
     let teardown = Teardown()
-    private var revealedStage = false
     /// Work for after the batch being applied, or now: a hatch's act on an
     /// element never lands inside a batch (LLP 1075.003 §3.4).
-    package func afterBatch(_ work: @escaping () -> Void) { if let preparing { preparing.afterReveal.append(work) } else if applying { afterBatchWork.append(work) } else { work() } }
+    package func afterBatch(_ work: @escaping () -> Void) { if applying { afterBatchWork.append(work) } else { work() } }
     func send(_ id: UInt32, _ f: @escaping () -> Void) {
         guard !resetting, textHost(id) != nil else { return }
         if applying { waiting.append((id, f, {})) } else { f() }
@@ -1069,11 +1066,9 @@ package final class Presenter {
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
         let snapKinds = snapKindsBefore(batch)
-        let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
-        let bulkRetired = stage?.retiredPlainSet
         // The window's bar is read again only by a batch that touches what it read (`WindowToolbarHost.concerns`),
         // or one whose navigation pass moved what it reads (`inputsChanged`, below).
-        let bar = toolbar.concerns(batch) || (bulkRetired.map { toolbar.concernsRetired($0) } ?? false)
+        let bar = toolbar.concerns(batch)
         if bar { toolbar.prepare() }
         anchorChanges.reset()
         // Read focus only if an ordinary scroller needs an anchor.
@@ -1097,9 +1092,9 @@ package final class Presenter {
         // still in the window (a row's root is destroyed before its children).
         elements.begin(batch)
         // Create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`).
-        let moved = revealing != nil || batch.ops.contains { [.create, .frame, .content].contains($0.op) }
+        let moved = batch.ops.contains { [.create, .frame, .content].contains($0.op) }
         // What may now lie under a resting pointer: boxes made, moved, gone or transformed.
-        let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit, .svg, .animations].contains($0.op) }
+        let relaid = batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit, .svg, .animations].contains($0.op) }
         defer {
             collections.endBatch(); settleOwedSnaps(outermost)
             collections.observeKnobDrags()
@@ -1117,7 +1112,7 @@ package final class Presenter {
                 let later = afterBatchWork
                 afterBatchWork = []
                 later.forEach { $0() }
-                batchApplied(revealed: revealedStage, skipText: keepFit && textViewportIndex != nil)
+                batchApplied(skipText: keepFit && textViewportIndex != nil)
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 ShadowStand.followAll()
@@ -1135,21 +1130,18 @@ package final class Presenter {
             FileDrag.owe()
         }
         // No view changed: no pass over the views. A correction may have scrolled a context preview's source.
-        if bulkRetired?.isEmpty != false, Self.onlySnapshots(batch) { tables.sync(batch); positionContexts(); return }
+        if Self.onlySnapshots(batch) { tables.sync(batch); positionContexts(); return }
         var reparented = Set<UInt32>()
         var ariaVisibilityChanged = false
-        let hasNodeAddOrRemove = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.roots, .destroy, .create].contains($0.op) }
+        let hasNodeAddOrRemove = batch.ops.contains { [.roots, .destroy, .create].contains($0.op) }
         let hasChildrenOp = batch.ops.contains { $0.op == .children }
         let styleOpPresent = batch.ops.contains { $0.op == .style }
         let structureChanged = hasNodeAddOrRemove || hasChildrenOp || styleOpPresent || batch.ops.contains { $0.op == .renew }
         if hasNodeAddOrRemove { selection.structureChanged() }
         // A batch carries the control state it changes (`Batch.controlReads`); one without it has its faces read again.
         if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
-        // The staged batch's reveal holds the ops preparation left; what it made joins the table and its hosts now.
-        if let stage { revealing = nil; views.merge(stage.made) { _, made in made }; publish(stage) }
-        revealedStage = stage != nil
         var retired = Set<UInt32>()
-        let directRetire = stage == nil ? prepareDirectRetire(batch) : nil
+        let directRetire = prepareDirectRetire(batch)
         if let directRetire { applyDirectRetire(directRetire, retiring: &retired) }
         for (opIndex, op) in batch.ops.enumerated() {
             if let directRetire, directRetire.ops[opIndex] { continue }
@@ -1157,8 +1149,6 @@ package final class Presenter {
             let id = op.id
             // `fieldContent` carries resolved padding the face holds (a percentage of a box that resized).
             if batch.controlReads == nil, Batch.dropsFace.contains(kind) { controls.faceChanged(id) }
-            // A box the reveal destroys with its parent goes unseen: the parent's walk is the paragraph's.
-            if kind == .destroy, let stage, let up = views[id]?.nodeSuperview, stage.destroyed.contains(up.id) {} else
             if kind == .children { touched(id, children: true) } else if kind != .roots && kind != .create { touched(id, textChanged: kind == .props || kind == .destroy || kind == .fieldContent, paintsText: op.paintsMacText || (kind == .present && op.property != "opacity" && views[id]?.gradientFixed == true)) }
             switch kind {
             case .transformDrag, .heightDrag: subsystemTracked.formUnion(drags.bind(kind, op.payload))
@@ -1192,7 +1182,7 @@ package final class Presenter {
                 // a view that paints in an appearance of its own says so
                 // (LLP 1062 D4).
                 if v.style["text_color"] != color { session?.noteAppearance(v) }
-            case .children: chrome.place(id, op.ids); placeChildren(op, reparented: &reparented, leaving: stage?.destroyed)
+            case .children: chrome.place(id, op.ids); placeChildren(op, reparented: &reparented)
             case .surface:
                 if let v = views[id] { subsystemTracked.insert(id); session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
             case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
@@ -1225,7 +1215,7 @@ package final class Presenter {
             case .table: subsystemTracked.insert(id); tableGrid.apply(id, op.payload)
             case .unknown: subsystemTracked.insert(id); blocks.applied(op); ownerTerms.applied(op)
             case .renew: renew(id)
-            case .destroy: destroyOne(id, stage: stage, retired: &retired)
+            case .destroy: destroyOne(id, retired: &retired)
             case .roots:
                 chrome.place(roots: op.ids)
                 let children = op.ids.compactMap { views[$0] }
@@ -1259,19 +1249,16 @@ package final class Presenter {
             default: break
             }
         }
-        if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
         if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); dragIndex.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone); titleBarRegions.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
-        for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
         if !flightHost.isEmpty { flightHost.batchApplied() }
         tables.sync(batch)
         dataTables.sync(batch)
         syncDragDestinations()
-        // A prepared subtree's gates were read where it stands (`prepareAccessibility`).
-        navigation.sync(batch, reparented: stage.map { reparented.subtracting($0.tops.keys) } ?? reparented)
+        navigation.sync(batch, reparented: reparented)
         sidebar.sync(batch)
         if !pendingTips.isEmpty { settleTips() }
         // The page's canvas colour is the first root's background — what
@@ -1280,9 +1267,9 @@ package final class Presenter {
         // Unset, the platform's window background (LLP 1115 D2).
         paintCanvas(canvasColor())
         insetScrollersFromChrome()
-        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame || $0.op == .present })
+        ownerTerms.writeScrollers(geometryChanged: structureChanged || batch.ops.contains { $0.op == .frame || $0.op == .present })
         if !keepFit || !viewport.hasCurrentDocumentFit {
-            if !batch.ops.isEmpty || batch.rootTabs != nil || batch.routeInspectors != nil || batch.controls || batch.layoutProvisional || stage != nil {
+            if !batch.ops.isEmpty || batch.rootTabs != nil || batch.routeInspectors != nil || batch.controls || batch.layoutProvisional {
                 textViewportIndex = nil
             }
             // Not to a layout the window no longer shows: the window's owner holds its extent (`ExactView.fit`)
@@ -1341,7 +1328,7 @@ package final class Presenter {
         // every batch, a list's scroll included.
         var changedIDs = Array(batch.ops.lazy.filter { Self.accessibilityOps.contains($0.op) }.map(\.id))
         if let reads = batch.controlReads { changedIDs.append(contentsOf: reads.keys) }
-        let changed = touchedAndAbove(changedIDs).union(reparented).union(stage?.revealAccessibility ?? [])
+        let changed = touchedAndAbove(changedIDs).union(reparented)
         for id in touchedAndAbove(pressChanged) { views[id]?.endPressCrossFade() }
         let ariaProps = batch.ops.filter { $0.op == .props && ($0.props["accessibilityDisabled"] != nil || $0.clear.contains("accessibilityDisabled")) }.map(\.id)
         let disabledRoots = Set(ariaProps).union(reparented.filter { id in
@@ -1354,9 +1341,8 @@ package final class Presenter {
     }
 
     /// A node's view, as its `create` op makes it; `register` puts it in the table.
-    func newView(_ op: BatchOp, stage: NodeView.Stage = .committed) -> NodeView {
+    func newView(_ op: BatchOp) -> NodeView {
         let v = NodeView(id: op.id, kind: op.kind, presenter: self)
-        v.stage = stage
         v.handlers = op.handlers
         v.applyStyle(v.presented(op.style))
         v.applyProps(set: op.props, clear: [])
@@ -1373,8 +1359,8 @@ package final class Presenter {
         if v.kind == "video" { leaves?.created(v) }
     }
 
-    /// A `children` op. A child in `leaving`, which the batch destroys, stays for its `destroy` (`retire`).
-    func placeChildren(_ op: BatchOp, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
+    /// A `children` op.
+    func placeChildren(_ op: BatchOp, reparented: inout Set<UInt32>) {
         let id = op.id
         guard let parent = views[id] else { return }
         let want = fixedOverlay.place(parent, ScrollportBars.place(parent, regionPopoverChildren(op.ids, of: parent), in: self), in: self).compactMap { views[$0] } // D12's bars aside
@@ -1384,7 +1370,7 @@ package final class Presenter {
         tables.children(id, want)
         dataTables.children(id, want)
         let mounted = want.filter { !dialogs.owns($0) && !menus.owns($0) && !blocks.owns($0) && !tables.owns($0, in: id) && ($0.superview as? DataTableCell)?.home !== parent && !flightHost.isFlying($0) }
-        placeChildren(want, mounted: mounted, in: container, under: parent, reparented: &reparented, leaving: leaving)
+        placeChildren(want, mounted: mounted, in: container, under: parent, reparented: &reparented)
     }
 
     private static let accessibilityOps: Set<BatchOp.Kind> = [.create, .props, .style, .children, .paragraph, .flow, .frame, .fieldContent]

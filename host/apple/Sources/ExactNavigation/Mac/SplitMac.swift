@@ -350,7 +350,7 @@ final class SplitHost {
 
     /// A batch's split rule (`Batch.split`), as navigation projects it: the
     /// newest the runtime made is the one main keeps (LLP 1072 T2). The batch's
-    /// row press is heard with it, at a stage's reveal too.
+    /// row press is heard with it.
     func hearSplit(_ batch: Batch) {
         // A view the batch rebinds to another list item (`renew`, LLP 1078) is no longer the row a press picked: its
         // association keeps the route's place in the pane, with no row, as the batch's own press does
@@ -365,10 +365,10 @@ final class SplitHost {
 
     /// The runner's rule for `list`, from the last applied batch that could
     /// change it (`Batch.split`), so main does not wait on the owner for it
-    /// (LLP 1072 T2), so the pane shows what the applied views show, a stage
-    /// prepared beside them included. A stack no batch has answered for yet (a
-    /// new root route or retained list) asks the runner, whose newest tree can
-    /// run ahead of the views while a stage prepares; later batches carry it.
+    /// (LLP 1072 T2), so the pane shows what the applied views show. A stack no
+    /// batch has answered for yet (a new root route or retained list) asks the
+    /// runner, whose newest tree can run ahead of the views while a batch
+    /// waits; later batches carry it.
     private func ask(_ list: NodeView) -> StackSplit? {
         guard let session = presenter.session else { return nil }
         let retained = kept[list.id] ?? 0

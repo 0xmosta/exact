@@ -393,14 +393,6 @@ final class StoreRefreshTests: XCTestCase {
     }
 
     func testAnUnchangedStoreReplyRelaysWithFramesRunning() throws {
-        try checkUnchangedStoreRelay(staged: false)
-    }
-
-    func testAnUnchangedStoreReplyRelaysBesideAStageWithFramesRunning() throws {
-        try checkUnchangedStoreRelay(staged: true)
-    }
-
-    private func checkUnchangedStoreRelay(staged: Bool) throws {
         #if os(macOS)
         _ = NSApplication.shared
         #endif
@@ -429,31 +421,9 @@ final class StoreRefreshTests: XCTestCase {
         let node = try XCTUnwrap(try peer.snapshot().nodes.values.first { $0.props["testId"] == "favourite" })
         try peer.press(node.id)
 
-        #if os(macOS)
-        let window = staged ? NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false) : nil
-        window?.isReleasedWhenClosed = false
-        window?.contentView = writer.presenter.viewport
-        defer { window?.close() }
-        #endif
         var frames = wireBatch([])
         frames.frames = true
         writer.apply(frames)
-        if staged {
-            let parent: UInt32 = 9000
-            let children = (1...StagePlan.minimumOps).map { parent + UInt32($0) }
-            var ops: [[String: Any]] = children.map { ["op": "create", "id": $0, "kind": "view"] }
-            ops.append(["op": "children", "id": parent, "ids": children])
-            var batch = wireBatch(ops)
-            batch.frames = true
-            #if os(macOS)
-            writer.apply(wireBatch([["op": "create", "id": parent, "kind": "view"], ["op": "roots", "ids": [parent]]]))
-            writer.apply(batch)
-            #else
-            // UIKit does not open stages. Put one in the shared session queue.
-            writer.stage = try XCTUnwrap(StagePlan(batch, joins: { $0 == parent }, holds: { _, _ in false }))
-            #endif
-            XCTAssertNotNil(writer.stage)
-        }
         XCTAssertTrue(writer.frames.tasks)
         let applied = writer.appliedBatches
         let originalReplication = fixture.app.replicateStore
@@ -464,7 +434,6 @@ final class StoreRefreshTests: XCTestCase {
         XCTAssertEqual(replications, 1)
         XCTAssertEqual(writer.appliedBatches, applied + 1)
         XCTAssertTrue(writer.frames.tasks)
-        XCTAssertEqual(writer.stage != nil, staged)
         waitFor("the sibling window reads the committed preference", cap: 5) { title() == "Favourite" }
         XCTAssertEqual(replications, 1)
     }

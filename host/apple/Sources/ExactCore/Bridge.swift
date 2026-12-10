@@ -122,7 +122,7 @@ public struct Batch {
     /// as the runtime made this batch, which can change it (`Runtime.splitAsked`).
     package var split: SplitRead?
     /// The press of a row of the split's list that made this batch, which
-    /// travels with it through a stage to its reveal (`SplitPress`).
+    /// travels with it until it applies (`SplitPress`).
     package var splitPress: SplitPress?
     /// Whether `split` differs from what the last batch read carried for the
     /// same stack: a layout-only change (such as a list's direction) can leave
@@ -1108,9 +1108,6 @@ package final class Runtime {
     /// (LLP 1003.001 D7); off, what waits starts at `at`.
     package func startOnFrame(_ yes: Bool, at: Double) -> Batch { on { read(exact_start_on_frame(rt, yes ? 1 : 0, at)) } }
     package func presentFrames(_ yes: Bool) { on { () -> Void in _ = exact_present_frames(rt, yes ? 1 : 0) } }
-    /// The views prepared off screen and not yet revealed (LLP 1072 §3.5):
-    /// motion begun on them starts at the first frame after they show.
-    package func unshown(_ views: [UInt32]) { on { () -> Void in views.withUnsafeBufferPointer { exact_unshown(rt, $0.baseAddress, UInt32($0.count)) } } }
 
     package func resize(width: CGFloat, height: CGFloat) -> Batch { on(layout: true) { read(exact_resize(rt, Float(width), Float(height))) } }
     /// A placement root's resolved margins (left, top, right, bottom) and 1 for an authored width, then the resolved minimum width

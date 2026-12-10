@@ -243,7 +243,7 @@ extension Presenter {
 
 extension ExactSession {
     func wireFieldAndKeyEvents() {
-        presenter.fieldSelections.onChange = { [unowned self] id, value, selection in admit(id) {
+        presenter.fieldSelections.onChange = { [unowned self] id, value, selection in
             let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
             #if os(macOS)
             if presenter.views[id]?.fieldComposing != true {
@@ -252,27 +252,27 @@ extension ExactSession {
             }
             #endif
             apply(batch)
-        } }
-        presenter.onInput = { [unowned self] id, value in admit(id) { resumeAct(presenter.fieldSelections.takeEditAct(id)) {
+        }
+        presenter.onInput = { [unowned self] id, value in resumeAct(presenter.fieldSelections.takeEditAct(id)) {
             if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
                 #if os(macOS)
-                let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
+                let unlessEmpty = clock == nil && !ExactEnv.agentFreezes
                     && !edit.isComposing && presenter.views[id]?.fieldComposing == false
                 #else
                 let unlessEmpty = false
                 #endif
                 applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
             } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
-        } } }
+        } }
         presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
             applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
         }
-        presenter.fieldSelections.onCompositionStart = { [unowned self] id, value in admit(id) {
+        presenter.fieldSelections.onCompositionStart = { [unowned self] id, value in
             applyInput(runtime.fieldEvent(id, 74, value, now: now()), at: id)
-        } }
-        presenter.fieldSelections.onCompositionEnd = { [unowned self] id, value in admit(id) {
+        }
+        presenter.fieldSelections.onCompositionEnd = { [unowned self] id, value in
             applyInput(runtime.fieldEvent(id, 75, value, now: now()), at: id)
-        } }
+        }
         presenter.onKey = { [unowned self] id, press in
             applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
         }
@@ -287,8 +287,7 @@ extension ExactSession {
     /// before it (a published reply or tick) and a timer due after it carry
     /// none: their glass is drawn at once. So do events the app's own script
     /// can cause as well as a person: focus, a selection, a scroll, a
-    /// dialog's close and a popover's `toggle`. Beside a staged batch the
-    /// input on `id` is admitted as `admit` says (LLP 1072 T13).
+    /// dialog's close and a popover's `toggle`.
     /// A native edit or wheel event can skip presentation if the app leaves
     /// the view and its schedule unchanged.
     // Input without a touch hit test still installs ownership before its runner call.
@@ -308,7 +307,6 @@ extension ExactSession {
             return applied
         }
         #endif
-        guard admits(id) else { refuseAct(); return nil }
         showBudgetWarning(nil)
         #if os(iOS)
         presenter.navigation.finishBootOwner()

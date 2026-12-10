@@ -5,10 +5,9 @@ extension Presenter {
     /// Syncs `container`'s node children to `mounted` and orders `want`, inserting
     /// newly mounted views at their target sibling slot so `orderChildren` avoids
     /// invoking AppKit `sortSubviews` across an already-ordered container.
-    func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, under parent: NodeView? = nil, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
+    func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, under parent: NodeView? = nil, reparented: inout Set<UInt32>) {
         let wanted = Set(want.map { ObjectIdentifier($0) })
         for node in NodeView.structural(container.subviews) where !wanted.contains(ObjectIdentifier(node)) && !isLeaving(node) && !teardown.holds(node) {
-            guard leaving?.contains(node.id) != true else { continue }
             reparented.insert(node.id)
             node.removeFromSuperview()
         }
@@ -36,14 +35,14 @@ extension Presenter {
             lastInContainer = child
             regrid(child)
         }
-        orderChildren(want, in: container, leaving: leaving)
+        orderChildren(want, in: container)
     }
 
-    package func orderChildren(_ children: [NodeView], in container: NSView, leaving: Set<UInt32>? = nil) {
+    package func orderChildren(_ children: [NodeView], in container: NSView) {
         // Detaching a retained child clears AppKit's first responder. Sort
         // in place; a flight's slot stands for its lifted child (LLP 1013.000).
-        // Exit ghosts and held/leaving subtrees keep their slots rather than
-        // forcing AppKit to reorder large retiring subtrees at the reveal.
+        // Exit ghosts and held subtrees keep their slots rather than forcing
+        // AppKit to reorder large retiring subtrees.
         let wanted = Set(children.map(ObjectIdentifier.init))
         let current = container.subviews
         var ordered: [NSView] = children.compactMap { child in
@@ -54,7 +53,7 @@ extension Presenter {
         let placed = Set(ordered.map(ObjectIdentifier.init))
         let peers = current.filter { $0 is NodeView || $0 is FlightSlot }
         func keepsSlot(_ node: NodeView) -> Bool {
-            node.paintGhost || node.held || leaving?.contains(node.id) == true
+            node.paintGhost || node.held
         }
         for (index, child) in peers.enumerated() where !placed.contains(ObjectIdentifier(child)) {
             if child is FlightSlot || (child as? NodeView).map(keepsSlot) == true {

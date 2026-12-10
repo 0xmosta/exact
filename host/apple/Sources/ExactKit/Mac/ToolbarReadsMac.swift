@@ -190,11 +190,6 @@ extension WindowToolbarHost {
         if batch.ops.contains(where: { $0.op == .language }) { sync() }
     }
 
-    /// Whether any node retired in bulk at a staged reveal was read by the bar.
-    func concernsRetired(_ ids: Set<UInt32>) -> Bool {
-        !reads.nodes.isEmpty && !ids.isEmpty && !reads.nodes.isDisjoint(with: ids)
-    }
-
     /// Whether what the navigation decided moved since the bar's last present.
     func inputsChanged() -> Bool { window != nil && inputs != currentInputs() }
 

@@ -240,7 +240,7 @@ public final class Agent {
         else { reply(["malformed": true, "error": "unreadable request: \(line)"]); return }
         if op == "quit" { exitAfterLanding(); return }
         // A slice building off main lands before the agent reads or acts
-        // (LLP 1072 T9), and the views a reveal took down are removed. Under
+        // (LLP 1072 T9), and the views a batch took down are removed. Under
         // the agent's clock both are synchronous, so this is for a carrier on
         // a run that keeps the platform's timing (`--live`).
         let boundedFrameRead = op == "perf" && req["frames"] as? Bool == true

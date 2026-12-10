@@ -19,9 +19,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     // Twice the kernel rank; transients never overwrite the authored answer.
     var rank: Int64 = 0
     var paintLifted = false
-    /// The opacity written while a reveal holds the box off screen (`holdOffstage`).
+    /// The opacity written while `Teardown` holds the box off screen (`holdOffstage`).
     var offstageAlpha: CGFloat?
-    var stage = Stage.committed
+    /// Destroyed by a batch and waiting for `Teardown`: outside the committed tree.
+    var held = false
     /// Set by the input gates so AppKit cursor resets do not walk ancestors.
     var cursorInert = false
     var hasToolTip = false

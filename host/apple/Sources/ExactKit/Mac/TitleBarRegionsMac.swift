@@ -152,7 +152,7 @@ package final class TitleBarRegionsHost {
         }
         for id in dragNodes {
             guard let node = presenter.views[id] else { deadDrag.append(id); continue }
-            guard isCommitted(node), node.window === window, !node.isHiddenOrHasHiddenAncestor, !node.inert else { continue }
+            guard node.window === window, !node.isHiddenOrHasHiddenAncestor, !node.inert else { continue }
             if !node.cssVisibilityHidden, node.style["pointer_events"]?.string != "none" {
                 if collectedDrag.insert(node.id).inserted { addDrag(for: node, source: node) }
             } else {
@@ -185,7 +185,7 @@ package final class TitleBarRegionsHost {
         var collected = Set<UInt32>()
         for id in noDragNodes {
             guard let node = presenter.views[id] else { deadNoDrag.append(id); continue }
-            guard isCommitted(node), node.window === window, !node.isHiddenOrHasHiddenAncestor, !node.inert else { continue }
+            guard node.window === window, !node.isHiddenOrHasHiddenAncestor, !node.inert else { continue }
             if !node.cssVisibilityHidden, node.style["pointer_events"]?.string != "none" {
                 if collected.insert(node.id).inserted { addCutouts(for: node, source: node) }
             } else {
@@ -197,7 +197,7 @@ package final class TitleBarRegionsHost {
         // A `position: fixed` descendant lifted out of a `no-drag` ancestor outside the
         // title bar can still lie inside the title bar on its own.
         for id in presenter.fixedOverlay.liftedIDs where !collected.contains(id) {
-            guard let node = presenter.views[id], isCommitted(node), node.window === window,
+            guard let node = presenter.views[id], node.window === window,
                   !node.isHiddenOrHasHiddenAncestor, !node.inert,
                   !node.cssVisibilityHidden, node.style["pointer_events"]?.string != "none" else { continue }
             guard let source = nearestAuthoredRegionNode(of: node, in: presenter),
@@ -300,7 +300,7 @@ package final class TitleBarRegionsHost {
                                              presenter: Presenter, collected: inout Set<UInt32>,
                                              add: (NodeView, NodeView) -> Void) {
         for childID in presenter.chrome.childIDs(of: parent.id) {
-            guard let child = presenter.views[childID], isCommitted(child), child.window === window,
+            guard let child = presenter.views[childID], child.window === window,
                   !child.isHidden, !child.inert, child.style["app_region"] == nil else { continue }
             if !child.cssVisibilityHidden, child.style["pointer_events"]?.string != "none" {
                 if collected.insert(child.id).inserted { add(child, root) }
@@ -411,11 +411,6 @@ package final class TitleBarRegionsHost {
                 || abs(l.width - r.width) > 0.25 || abs(l.height - r.height) > 0.25 { return false }
         }
         return true
-    }
-
-    private func isCommitted(_ node: NodeView) -> Bool {
-        if case .committed = node.stage { return true }
-        return false
     }
 
     private func isFiniteRect(_ r: NSRect) -> Bool {

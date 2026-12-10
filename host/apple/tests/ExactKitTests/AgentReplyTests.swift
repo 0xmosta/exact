@@ -1052,7 +1052,6 @@ final class AgentReplyTests: XCTestCase {
         var landingCallbackRuns = 0
         session.onApplyForTests = { _ in
             landingCallbackRuns += 1
-            XCTAssertNil(session.stage)
             XCTAssertTrue(session.pending.isEmpty)
             XCTAssertFalse(session.hasPublished())
             let refused = try! self.dispatch(agent, ["op": "layout", "targets": ["row"]])
@@ -1075,7 +1074,6 @@ final class AgentReplyTests: XCTestCase {
             directCallbackRuns += 1
             XCTAssertFalse(session.landing)
             XCTAssertTrue(session.insideApply)
-            XCTAssertNil(session.stage)
             XCTAssertTrue(session.pending.isEmpty)
             XCTAssertFalse(session.hasPublished())
             let refused = try! self.dispatch(agent, ["op": "layout", "targets": ["row"]])
@@ -1101,22 +1099,6 @@ final class AgentReplyTests: XCTestCase {
         let back = try rowTop()
         XCTAssertEqual(back.id, first)
         XCTAssertEqual(back.top, resting.top, accuracy: 0.5)
-
-        #if os(macOS)
-        // Under the platform's timing the press's batch stages, and the read reveals it first. An occluded window
-        // would make the page hidden, which stages at once (`stagesAtOnce`); one ordered out counts for nothing.
-        let minimumOps = StagePlan.minimumOps
-        StagePlan.minimumOps = 5
-        defer { StagePlan.minimumOps = minimumOps }
-        windows.last?.orderOut(nil)
-        session.clock = nil
-        session.apply(session.runtime.press(swap, now: session.now()))
-        XCTAssertNotNil(session.stage, "the press's batch stages")
-        let revealed = try rowTop()
-        XCTAssertNil(session.stage)
-        XCTAssertEqual(revealed.id, second)
-        XCTAssertEqual(revealed.top - resting.top, 140, accuracy: 0.5)
-        #endif
     }
 }
 #endif

@@ -1,9 +1,9 @@
 // The person's acts (LLP 1123 D6). A session keeps one budget of geometry corrections from its
 // boot, which only an input the host identifies as the person's renews. The host opens one act
 // where only a person can begin it; each dispatch the act makes carries the act's mark
-// (`Runtime.actMark`), those it queues or a staged apply holds included, and the act ends once
-// they have landed, with one `actEnd` that renews the budget. An act whose dispatch the input
-// gate refuses ends with no renewal. Only the dispatches the act's source makes are marked: a
+// (`Runtime.actMark`), those it queues included, and the act ends once
+// they have landed, with one `actEnd` that renews the budget. An act whose work a reset drops
+// ends with no renewal. Only the dispatches the act's source makes are marked: a
 // batch being applied, a scripted press and the router's own doors are not.
 import Foundation
 
@@ -13,8 +13,8 @@ package final class PersonAct {
     fileprivate var scoped = true
     /// Its dispatches queued or held, not yet landed or dropped.
     fileprivate var pending = 0
-    /// The input gate refused one of them (`ExactSession.admits`): it ends with no renewal.
-    fileprivate(set) var refused = false
+    /// Its work was dropped with its source's lease (`cancelAct`): it ends with no renewal.
+    fileprivate(set) var dropped = false
     fileprivate(set) var ended = false
 }
 
@@ -52,9 +52,6 @@ extension ExactSession {
         endIfLanded(act)
     }
 
-    /// The input gate refused the current act's dispatch: the act renews nothing.
-    func refuseAct() { currentAct?.refused = true }
-
     /// A native change the person makes, which the host observes where it starts (LLP 1123 D6): a rotation or a
     /// resize of the scene, a sheet's detent the person picks, a hinge. Its act ends once the owner sample it brings
     /// has been told, an unchanged one included (`OwnersIOS.awaitSample`), never at a later idle turn.
@@ -64,7 +61,7 @@ extension ExactSession {
 
     /// Work `carryAct` counted for `act` is dropped with its source's lease (a reset): the act renews nothing.
     package func cancelAct(_ act: PersonAct?) {
-        act?.refused = true
+        act?.dropped = true
         releaseAct(act)
     }
 
@@ -98,9 +95,9 @@ extension ExactSession {
     private func endIfLanded(_ act: PersonAct) {
         guard !act.scoped, act.pending == 0, !act.ended else { return }
         act.ended = true
-        guard !act.refused else {
+        guard !act.dropped else {
             #if DEBUG
-            log("host: act: the input gate refused a dispatch of the person's act, which renews nothing")
+            log("host: act: a reset dropped the person's act's work, which renews nothing")
             #endif
             return
         }

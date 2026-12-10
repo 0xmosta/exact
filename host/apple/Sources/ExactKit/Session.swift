@@ -459,7 +459,6 @@ public final class ExactSession {
         if fillInFlight || coversInFlight > 0 || coversLanding > 0 || !afterFill.isEmpty || presenter.collections.waitingForOwner { out.append("fill") }
         // Count a published batch only if it shows something new: one that shows nothing is not loading, nor is a hold it moves or an error it logs (LLP 1132 D5)
         if hasPublished({ !showsNothing($0) }) { out.append("published") }
-        if stage != nil { out.append("staged") }
         if canvasInFlight || canvasOwed || presenter.canvas2d.loadingCount > 0 { out.append("canvas") }
         #if os(iOS)
         if (SvgLink.drawing?() ?? 0) > 0 { out.append("svgPicture") }
@@ -485,12 +484,12 @@ public final class ExactSession {
     var presentedHeld: Bool?
     var canvasOwed = false
     private var canvasAsked = false
-    var landing = false // also the reveal's order barrier (`finishStage`)
-    /// A large batch being prepared (`StagedApply.swift`), and the batches that wait their turn in the runtime's order (`order`).
-    var stage: StagePlan?, pending: [PendingBatch] = []
-    /// The newest batch applied, and the number of the newest with a commit, whose state a batch applied after it leaves
-    /// (`followRunner`); and whether a batch is applying its own ops, so one made meanwhile (a callback's) waits for them (`order`).
-    var newestApplied: Batch?, newestCommit: UInt64 = 0, insideApply = false
+    var landing = false
+    /// The batches that wait their turn in the runtime's order (`order`).
+    var pending: [PendingBatch] = []
+    /// The newest batch applied (`followRunner`); and whether a batch is applying its own ops, so one made meanwhile
+    /// (a callback's) waits for them (`order`).
+    var newestApplied: Batch?, insideApply = false
     /// Landing slices ahead of a batch already made: their appearance
     /// reports wait for it, so no batch made later applies before it.
     private(set) var holdingReports = false
@@ -506,7 +505,7 @@ public final class ExactSession {
     #endif
     package var isApplyingPresentation: Bool { applying }
     /// Owner work has published a batch the native hierarchy has yet to apply.
-    package var hasStagedBatches: Bool { landing || stage != nil || !pending.isEmpty || hasPublished() }
+    package var hasUnappliedBatches: Bool { landing || !pending.isEmpty || hasPublished() }
     // Weak live gesture ownership only; no historical tokens or row registry.
     private let inputHolds = NSHashTable<SwipeHold>(options: [.weakMemory, .objectPointerPersonality])
     weak package var heightInputHold: DragInput?
@@ -644,13 +643,12 @@ public final class ExactSession {
     }
 
     /// Apply what the owner published and what waited (`pending`), merged
-    /// in the order the runtime made them, per node (T4, T13: `nextLanding`),
-    /// up to `limit`; true when what is left waits for a staged batch, whose
-    /// reveal applies it. A batch made while it applies one waits its turn.
-    @discardableResult func landFill(before limit: UInt64 = .max) -> Bool {
+    /// in the order the runtime made them (T4, T13), up to `limit`. A batch
+    /// made while it applies one waits its turn.
+    func landFill(before limit: UInt64 = .max) {
         // Re-entry: the running loop lands every slice published meanwhile before its limit, and what comes after
         // lands in a turn of its own (`claimDrain`, below)
-        guard !landing else { return false }
+        guard !landing else { return }
         cancelDeferredFillLanding(); landing = true
         // A slice, tick or reply the owner published is no part of the covers correction that lands it
         let cause = coversCause; coversCause = nil; defer { coversCause = cause }
@@ -660,8 +658,8 @@ public final class ExactSession {
         defer { landing = false; runWaitingWork(); if !applying { reportMeasured() }; workEnded(); if !holdingReports { advanceIfDue() } }
         while true {
             let first = min(published.earliest ?? limit, limit)
-            if let index = nextLanding(before: first) {
-                land(pending.remove(at: index))
+            if let next = nextLanding(before: first) {
+                land(next)
             } else if first < limit, let next = published.next() {
                 takePublished(next)
             } else { break }
@@ -670,7 +668,6 @@ public final class ExactSession {
         if published.claimDrain() { DispatchQueue.main.async { [weak self] in self?.landPublished() } }
         // A batch a landing slice made (an autofocus's) waits for the one being applied, made before it.
         else if pending.contains(where: { $0.batch.sequence >= limit }) { DispatchQueue.main.async { [weak self] in self?.landFill() } }
-        return pending.contains { $0.batch.sequence < limit }
     }
 
     /// A publication joins the order (`pending`), or is skipped: stale, held
@@ -758,31 +755,31 @@ public final class ExactSession {
             if changesNothing(batch) && clockUnchanged(batch) { logSkipped(batch); return workEnded() }
             apply(batch)
         }
-        presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
+        presenter.onClose = { [unowned self] id in apply(runtime.closeEvent(id, now: now())) }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
         presenter.onPress = { [unowned self] id in applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, input: presenter.pressInput, splitRow: pressSplitRow, now: now()), at: id) }
         // A text field's `input` and `change` carry the selection the edit
         // left, its `select` the one the person or a script made (x2apps
         // codeedit #2, `FieldSelections`).
-        presenter.onChange = { [unowned self] id, value in admit(id) {
+        presenter.onChange = { [unowned self] id, value in
             let value = documentValue(id, value)
             applyInput(runtime.change(id, value, selection: presenter.fieldSelections.reported(id, value), now: now()))
-        } }
-        presenter.fieldSelections.onReplacement = { [unowned self] id, value, selection in admit(id) { apply(runtime.fieldEvent(id, 54, (presenter.fieldSelections.input(id) ?? FieldInput(inputType: "insertReplacementText", cancelable: false)).payload(value, selection), now: now())) } }
+        }
+        presenter.fieldSelections.onReplacement = { [unowned self] id, value, selection in apply(runtime.fieldEvent(id, 54, (presenter.fieldSelections.input(id) ?? FieldInput(inputType: "insertReplacementText", cancelable: false)).payload(value, selection), now: now())) }
         wireFieldAndKeyEvents()
-        presenter.fieldSelections.onSelect = { [unowned self] id, value, selection in admit(id) { apply(runtime.fieldSelect(id, value, selection, now: now())) } }
+        presenter.fieldSelections.onSelect = { [unowned self] id, value, selection in apply(runtime.fieldSelect(id, value, selection, now: now())) }
         // @ref LLP 1069.001 D4 — a toggle is HTML's `input` then `change`,
         // each where the node hears it.
-        presenter.onChecked = { [unowned self] id, on in admit(id) {
+        presenter.onChecked = { [unowned self] id, on in
             let handlers = presenter.views[id]?.handlers ?? []
             if handlers.contains("input") { applyInput(runtime.checked(id, on, commit: false, now: now())) }
             if handlers.contains("change") { applyInput(runtime.checked(id, on, commit: true, now: now())) }
-        } }
-        presenter.onControlValue = { [unowned self] id, value, input, change in admit(id) {
+        }
+        presenter.onControlValue = { [unowned self] id, value, input, change in
             let handlers = presenter.views[id]?.handlers ?? []
             if input, handlers.contains("input") { applyInput(runtime.input(id, value, now: now())) }
             if change, handlers.contains("change") { applyInput(runtime.change(id, presenter.controls.committedValue(id) ?? value, now: now())) }
-        } }
+        }
         presenter.selectOptions = { [unowned self] id in runtime.selectOptions(id) }
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }
         presenter.controls.roleKeys = { [unowned self] id, key, focused in runtime.roleKeys(id, key: key, focused: focused) }
@@ -792,7 +789,7 @@ public final class ExactSession {
         // size does, on AppKit too (LLP 1115.002 D8.1); the hatches replay once the module connects.
         presenter.onCovers = { [unowned self] covers in tellCovers(covers) }
         presenter.onResizeBox = { [unowned self] id, width, height in
-            whenIdle(bound: true) { [unowned self] in admit(id) { applyUnlessEmpty(runtime.resizeBox(id, width: width, height: height)) } }
+            whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.resizeBox(id, width: width, height: height)) }
         }
         #if os(iOS) || os(tvOS)
         natives.onHatchesConnected = { [weak self] in
@@ -806,11 +803,11 @@ public final class ExactSession {
         }
         #endif
         presenter.onHover = { [unowned self] id, over in applyInput(runtime.hover(id, over: over, now: now()), at: id) }
-        presenter.onFocus = { [unowned self] id in admit(id) { apply(runtime.focus(id, now: now())) } }
-        presenter.onBlur = { [unowned self] id in admit(id) { apply(runtime.blur(id, now: now())) } }
-        presenter.onFocusEvent = { [unowned self] id, kind, target, related, within in admit(id) {
+        presenter.onFocus = { [unowned self] id in apply(runtime.focus(id, now: now())) }
+        presenter.onBlur = { [unowned self] id in apply(runtime.blur(id, now: now())) }
+        presenter.onFocusEvent = { [unowned self] id, kind, target, related, within in
             apply(runtime.focusEvent(id, entering: kind == "focusin", target: target, related: related, within: within, now: now()))
-        } }
+        }
         presenter.onContextmenu = { [unowned self] id in applyInput(runtime.contextmenu(id, now: now()), at: id) }
         presenter.onSwiperight = { [unowned self] id in applyInput(runtime.swipe(id, .right, now: now()), at: id) }
         presenter.onRefresh = { [unowned self] id in applyInput(runtime.refresh(id, now: now()), at: id) }
@@ -818,17 +815,17 @@ public final class ExactSession {
         presenter.onPanRelease = { [unowned self] id, vx, vy in applyInput(runtime.panRelease(id, vx: vx, vy: vy, now: now()), at: id) }
         presenter.onPanSample = { [unowned self] first, x, y, t in runtime.panSample(first: first, x: x, y: y, t: t) }
         presenter.panVelocity = { [unowned self] t in runtime.panVelocity(at: t) }
-        presenter.onScroll = { [unowned self] id, metrics in admit(id) { applyUnlessEmpty(runtime.scroll(id, metrics: metrics, now: now()), scrolled: true) } }
-        presenter.onScrollend = { [unowned self] id in admit(id) { applyUnlessEmpty(runtime.scrollend(id, now: now())) } }
-        presenter.onScrollDrag = { [unowned self] id, end in admit(id) { applyUnlessEmpty(end.map { runtime.scrolldragend(id, velocity: $0.velocity, target: $0.target, now: now()) } ?? runtime.scrolldragstart(id, now: now())) } }
-        presenter.onScrolled = { [unowned self] id, left, top in admit(id) {
+        presenter.onScroll = { [unowned self] id, metrics in applyUnlessEmpty(runtime.scroll(id, metrics: metrics, now: now()), scrolled: true) }
+        presenter.onScrollend = { [unowned self] id in applyUnlessEmpty(runtime.scrollend(id, now: now())) }
+        presenter.onScrollDrag = { [unowned self] id, end in applyUnlessEmpty(end.map { runtime.scrolldragend(id, velocity: $0.velocity, target: $0.target, now: now()) } ?? runtime.scrolldragstart(id, now: now())) }
+        presenter.onScrolled = { [unowned self] id, left, top in
             #if os(iOS) || os(tvOS)
             runtime.scrolled(id, left: left, top: top, observing: presenter.intersectionsMove(in: id))
             #else
             runtime.scrolled(id, left: left, top: top)
             #endif
             timelineScrolled(id, left: left, top: top)
-        } }
+        }
         #if canImport(AppKit)
         presenter.onListIndex = { [unowned self] id, key in runtime.listIndex(id, key: key) }
         presenter.onListText = { [unowned self] id, first, last in runtime.listText(id, first: first, last: last) }
@@ -836,16 +833,16 @@ public final class ExactSession {
         presenter.onDblclick = { [unowned self] id in applyInput(runtime.dblclick(id, now: now()), at: id) }
         presenter.onPointer = { [unowned self] id, kind, sample in applyInput(runtime.pointer(id, kind, sample, now: now()), at: id) }
         presenter.onSubmit = { [unowned self] id in applyInput(runtime.submit(id, now: now()), at: id) }
-        presenter.onLoad = { [unowned self] id in admit(id) { apply(runtime.load(id, now: now())) } }
-        presenter.onMessage = { [unowned self] id, value in admit(id) { apply(runtime.message(id, value, now: now())) } }
-        presenter.onClipboard = { [unowned self] id, kind, text in admit(id) {
+        presenter.onLoad = { [unowned self] id in apply(runtime.load(id, now: now())) }
+        presenter.onMessage = { [unowned self] id, value in apply(runtime.message(id, value, now: now())) }
+        presenter.onClipboard = { [unowned self] id, kind, text in
             if kind == 50 { apply(runtime.clipboard(id, kind, text, now: now())) }
             else { applyInput(runtime.clipboard(id, kind, text, now: now()), unlessEmpty: kind == 37) }
-        } } // 37 is `wheel`. 50 is a popover's `toggle`, which an app's command fires too.
+        } // 37 is `wheel`. 50 is a popover's `toggle`, which an app's command fires too.
         presenter.onDrop = { [unowned self] id, line in deliverDrop(id, line) }
-        presenter.onSelectionChange = { [unowned self] id, text, start, end, rects in admit(id) {
+        presenter.onSelectionChange = { [unowned self] id, text, start, end, rects in
             apply(runtime.selectionChange(id, text, start: start, end: end, rects: rects, now: now()))
-        } }
+        }
         // Commands are queued here and delivered once the batch is applied
         // (D2): a delegate then runs against a settled tree.
         presenter.onCommand = { [unowned self] name, args, source in pendingCommands.append((name, args, source)) }
@@ -1025,7 +1022,7 @@ public final class ExactSession {
         let restart = booted, found = foundFocus, kept = keptFocus
         foundFocus = false; keptFocus = nil
         awaitingTree = true // the tint a reset gives back is reported with the new tree
-        if batch.replacesTree { cancelStage(); runtime.held = false; presenter.segments.forgetReports() } else { resetHeld() }
+        if batch.replacesTree { dropWaiting(); runtime.held = false; presenter.segments.forgetReports() } else { resetHeld() }
         if restart { shareHost.reconcileAfterBoot(self) }
         viewsEpoch += 1
         forgetAppearances()
@@ -1066,17 +1063,16 @@ public final class ExactSession {
 
     /// Land earlier owner batches first (T4), then skip presentation if nothing changed.
     /// Native controls and the agent's animation clock can require a full `apply`.
-    func applyUnlessEmptyNow(_ batch: Batch, presentation: PendingBatch.Presentation, scrolled: Bool, resized: Bool, beside plan: StagePlan?, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
+    func applyUnlessEmptyNow(_ batch: Batch, presentation: PendingBatch.Presentation, scrolled: Bool, resized: Bool, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
         guard !batch.busy, !batch.held else { dropped?(); return }
-        guard !applying else { applyNow(batch, beside: plan, barrier: barrier, landed: landed, dropped: dropped); return }
+        guard !applying else { applyNow(batch, landed: landed, dropped: dropped); return }
         if !landing, ownerInFlight, hasPublished() {
             // What the slices leave owed is asked after this batch, as in `apply`.
             holdingReports = true; landFill(before: batch.sequence == 0 ? .max : batch.sequence); holdingReports = false
             guard state != .destroyed else { dropped?(); return }
-            guard stage === plan else { return order(PendingBatch(batch: batch, presentation: presentation, scrolled: scrolled, resized: resized, barrier: barrier, landed: landed, dropped: dropped)) }
         }
-        guard !fillInFlight, !tickInFlight, !advanceInFlight, !canvasInFlight, noticesInFlight == 0, coversInFlight == 0, changesNothing(batch) else { applyNow(batch, beside: plan, barrier: barrier, landed: landed, dropped: dropped); return }
-        if presentation == .appKitEvent, !canSkipAppKitPresentation(batch) { return applyNow(batch, beside: plan, barrier: barrier, landed: landed, dropped: dropped) }
+        guard !fillInFlight, !tickInFlight, !advanceInFlight, !canvasInFlight, noticesInFlight == 0, coversInFlight == 0, changesNothing(batch) else { applyNow(batch, landed: landed, dropped: dropped); return }
+        if presentation == .appKitEvent, !canSkipAppKitPresentation(batch) { return applyNow(batch, landed: landed, dropped: dropped) }
         // Its transactions are reported once (LLP 1079 D3): account for them, at no presentation cost.
         sampler?.batch(batch.seq, ms: 0); logSkipped(batch)
         if presentation == .unlessEmpty { relayStore(batch) }
@@ -1140,8 +1136,8 @@ public final class ExactSession {
     private(set) var appliedBatches = 0, appliedOps = 0
     var missingCapabilities: Set<String> = []
 
-    /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
-    func applyNow(_ batch: Batch, beside plan: StagePlan? = nil, barrier: Bool = false, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
+    /// `apply`'s work.
+    func applyNow(_ batch: Batch, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) {
         guard state != .destroyed, !batch.busy, !batch.held else { dropped?(); return }
         // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then applies
         // before its tail in the same turn: a row and the cell it goes in commit together, in the run loop's transaction.
@@ -1162,18 +1158,14 @@ public final class ExactSession {
         defer { app.replacements.changed() }
         appliedBatches += 1; appliedOps += batch.ops.count
         // Land earlier owner slices first; ask what they leave owed after this batch (LLP 1034 T4).
-        // At a reveal they came after it.
-        if !applying, !landing, !presenter.revealsStage, ownerInFlight, hasPublished() {
+        if !applying, !landing, ownerInFlight, hasPublished() {
             holdingReports = true; landFill(before: batch.sequence == 0 ? .max : batch.sequence); holdingReports = false
             guard state != .destroyed else { dropped?(); return }
-            // A slice it landed staged: this batch, made after that slice, passes or waits (LLP 1072 T13).
-            guard stage === plan else { return apply(batch, barrier: barrier, onLanded: landed, onDropped: dropped) }
         }
         let outputs = SessionBatchOps(batch.ops)
         if let revision = outputs.routers.last?.payload["revision"] as? String, let count = UInt64(revision) {
             routerRevision = count
         }
-        if stages(batch, landed: landed, dropped: dropped) { return }
         #if DEBUG
         onApplyForTests?(batch)
         #endif
@@ -1492,7 +1484,7 @@ public final class ExactSession {
         colorObserver.map(NotificationCenter.default.removeObserver)
         #endif
         endModuleEvents()
-        cancelStage(); cancelDeferredFillLanding(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
+        dropWaiting(); cancelDeferredFillLanding(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments(); rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
         textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
         if settleStore { app.sessionBootSettled() }

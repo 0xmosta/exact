@@ -60,7 +60,7 @@ extension Presenter {
     /// transforms below a scroller/two-axis clip cannot change the page
     /// document's extent (`fitDocument`).
     func preservesDocumentFit(_ batch: Batch) -> Bool {
-        guard !applying, revealing == nil, preparing == nil, flightHost.isEmpty,
+        guard !applying, flightHost.isEmpty,
               !batch.ops.isEmpty, batch.rootTabs == nil, batch.routeInspectors == nil, !batch.controls, !batch.layoutProvisional else { return false }
         var created = Set<UInt32>(), unplaced = Set<UInt32>()
         func insideScroller(_ id: UInt32, allowSelf: Bool = false) -> Bool {
@@ -114,7 +114,7 @@ extension Presenter {
     /// Fast path for a batch that carries only `.present` motion ticks and
     /// changes no structure, controls, or pending scroll/focus state.
     func applyPresentOnly(_ batch: Batch, languageChanged: Bool) -> Bool {
-        guard !applying, !languageChanged, revealing == nil, !batch.ops.isEmpty,
+        guard !applying, !languageChanged, !batch.ops.isEmpty,
               !batch.replacesTree, batch.rides.isEmpty,
               !batch.splitChanged, batch.routeInspectors == nil,
               batch.rootTabs == nil, batch.segmentGroups == nil,
@@ -179,7 +179,7 @@ extension Presenter {
     /// no views: apply snapshots, sync native tables, settle offsets and skip
     /// the presenter's full finalization, transaction and text passes.
     func applySnapshots(_ batch: Batch) -> Bool {
-        guard !applying, revealing == nil, Self.onlySnapshots(batch),
+        guard !applying, Self.onlySnapshots(batch),
               waiting.isEmpty, afterBatchWork.isEmpty, pendingScrolls.isEmpty,
               textNamespace == session?.text.namespace else { return false }
         applying = true

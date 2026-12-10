@@ -370,7 +370,7 @@ extension NavigationHost {
     private func drainSplitProjection(_ split: SplitIOS) {
         let state = split.searchState
         guard state.pending, !state.draining, !syncing, !presenter.applying, !Owner.shared.isServingMain,
-              presenter.session?.hasStagedBatches != true else {
+              presenter.session?.hasUnappliedBatches != true else {
             return // The display link retries a pending projection
         }
         if split.controller.viewIfLoaded?.window == nil {

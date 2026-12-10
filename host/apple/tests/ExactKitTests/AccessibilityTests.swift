@@ -932,10 +932,7 @@ final class AccessibilityTests: XCTestCase {
         withExtendedLifetime(w) {}
     }
     /// `autofocus` does not run at a replacement (LLP 1029.000.002 D6): a field one adds takes no focus.
-    /// However much the replacement adds, its tree is in when it returns.
     func testAReplacementRunsNoAutofocus() throws {
-        let minimum = StagePlan.minimumOps; StagePlan.minimumOps = 10 // any other batch adding these rows is staged (LLP 1072 T13)
-        defer { StagePlan.minimumOps = minimum }
         let (session, w) = try launchFixture()
         defer { session.destroy() }
         let p = session.presenter
@@ -944,7 +941,7 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(w.makeFirstResponder(nil))
         let rows = (0..<12).map { "        text \"row \($0)\"\n" }.joined()
         XCTAssertTrue(session.apply(try compile(Self.launchSource + "      column\n" + rows + "      input testId=\"added\" value=\"\" autofocus=true\n")))
-        XCTAssertFalse(session.batchesWaiting, "a replacement's batch is not staged")
+        XCTAssertFalse(session.batchesWaiting)
         p.syncAccessibility() // a later batch's sync
         XCTAssertNil(p.focusedNode)
         withExtendedLifetime(w) {}

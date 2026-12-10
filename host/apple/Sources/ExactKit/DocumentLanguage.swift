@@ -97,13 +97,7 @@ extension Presenter {
 }
 
 extension NodeView {
-    /// Offstage text (the Mac's staged batch) can draw or answer an accessibility read before its document is revealed.
-    var paragraphLanguage: String {
-        #if os(macOS)
-        if case .preparing(let publication) = stage, !publication.committed, let language = publication.language { return language }
-        #endif
-        return presenter?.documentLanguage ?? ""
-    }
+    var paragraphLanguage: String { presenter?.documentLanguage ?? "" }
 }
 
 #if !os(macOS)

@@ -36,8 +36,8 @@ extension NodeView {
     // committed tree: `childNodes`, `committed`, `committedSubviews`. A
     // walk that builds the tree (placement, the pixel grid, paint,
     // appearance) walks every box: `structuralChildren`, `structural`.
-    // A subtree a staged batch prepares, or has taken down and not yet
-    // removed, is held: in the window, outside the committed tree.
+    // A subtree a batch has taken down and not yet removed (`Teardown`) is
+    // held: in the window, outside the committed tree.
 
     /// Visits each node box among `views` that a reader of the committed tree
     /// finds without allocating an intermediate array.
@@ -647,11 +647,6 @@ extension Presenter {
             node.repaintThrough()
         }
         for node in views.values { drawAgain(node) }
-        // A staged batch's paragraphs are drawn offstage before its reveal,
-        // outside `views` (`StagePlan`).
-        for case let plan? in [session?.stage, revealing] {
-            for node in plan.made.values { drawAgain(node) }
-        }
         #if !os(macOS)
         if !applying { paintChangedText() }
         #endif

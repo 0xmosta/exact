@@ -769,22 +769,6 @@ extension Presenter {
             ?? (view as? NodeView).flatMap { navigation.logicalParent(of: $0) } ?? navigation.lifted?.parent(of: view) ?? view.superview
     }
     #endif
-    /// What `syncAccessibility` writes of a node a staged batch made, while
-    /// it is prepared (LLP 1072 T13): its form facts. False for what the
-    /// reveal's pass writes instead: a live region or an autofocus, which
-    /// speak or move the focus when the node is seen, and a button, whose
-    /// name is read from content.
-    func prepareAccessibility(_ node: NodeView) -> Bool {
-        guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
-        #if os(macOS)
-        // A prepared native button joins `controls.controls` at the reveal, where its form accessibility targets it.
-        guard !node.isNativeButton else { return false }
-        #endif
-        guard !node.usesButtonName else { return false }
-        node.applyFormAccessibility()
-        return true
-    }
-
     /// Names, live regions and autofocus. `changed` limits the pass to the
     /// views a batch touched and their ancestors — a button's name reads its
     /// subtree — plus every live region and pending autofocus; nil reads

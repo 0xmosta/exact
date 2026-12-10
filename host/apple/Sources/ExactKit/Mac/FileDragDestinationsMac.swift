@@ -61,12 +61,6 @@ struct DragDestinationIndex {
     var customTypeNodes: Set<UInt32> = []
     var registeredNodes: Set<UInt32> = []
 
-    static func hasDragMetadata(_ view: NodeView) -> Bool {
-        if !view.handlers.isEmpty && !view.handlers.isDisjoint(with: FileDrag.events) { return true }
-        let p = view.props
-        return p["dropAccept"] != nil || p["dropReject"] != nil || p["springload"] != nil || p["dataTransferType"] != nil
-    }
-
     mutating func note(_ view: NodeView) {
         let id = view.id
         let p = view.props

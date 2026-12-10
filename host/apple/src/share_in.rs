@@ -346,8 +346,8 @@ impl<D: DataSource> Host<D> {
         self.commit(&receipts, error)
     }
 
-    /// Revokes any bound launch and file tokens for `id` (e.g. when a staged
-    /// landing batch was dropped across a carried reload before reveal).
+    /// Revokes any bound launch and file tokens for `id` (e.g. when a landing
+    /// batch was dropped by a carried reload before it applied).
     pub fn revoke_share(&mut self, id: &str, now_ms: f64) -> String {
         self.now_ms = now_ms.max(self.now_ms);
         let mut receipts = Vec::new();
