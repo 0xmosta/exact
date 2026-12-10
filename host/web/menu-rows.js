@@ -146,7 +146,15 @@ function menuRows() {
   // colors) never waits: its highlight is the browser's ring, which Firefox does not turn on for a key that moves
   // no focus.
   let focused = document.activeElement, keyboard;
-  addEventListener("keydown", () => { keyboard = true; }, true);
+  addEventListener("keydown", e => {
+    keyboard = true;
+    // A pointer-opened quiet menu has no highlighted row yet: Enter and Space choose nothing until a row is highlighted.
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && e.key !== "Process" && !e.metaKey && !e.ctrlKey && !e.altKey
+        && (e.key === "Enter" || e.key === " ") && e.target instanceof Element) {
+      const menu = Element.prototype.closest.call(e.target, '[popover][role="menu"][data-exact-quiet]');
+      if (menu && contains(menu, e.target) && !matches(e.target, "input, textarea, select, [contenteditable]")) e.preventDefault();
+    }
+  }, true);
   addEventListener("pointerdown", () => { keyboard = false; }, true);
   addEventListener("click", e => { if (e.isTrusted && e.detail === 0) keyboard = true; }, true);
   const quietOpening = () => !(keyboard ?? document.activeElement?.matches(":focus-visible")) && !matchMedia("(forced-colors: active)").matches;

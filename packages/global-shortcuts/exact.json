@@ -54,7 +54,7 @@
           "key": "id",
           "tap": { "event": "globalshortcut", "releaseEvent": "globalshortcutup", "releaseTargets": ["macos"], "keep": true, "args": ["id", { "id": "id", "keys": "keys" }] }
         },
-        "unsupported": ["web", "linux", "ios", "android", "tvos", "terminal"]
+        "unsupported": ["web", "linux", "ios", "android", "tvos", "watchos", "visionos", "terminal"]
       }
     },
     {
@@ -65,7 +65,7 @@
       "answers": "GlobalShortcutCheck",
       "substitute": {
         "shortcut": "check",
-        "unsupported": ["web", "linux", "ios", "android", "tvos", "terminal"]
+        "unsupported": ["web", "linux", "ios", "android", "tvos", "watchos", "visionos", "terminal"]
       }
     },
     {
@@ -77,7 +77,7 @@
         "partial": true,
         "default": { "available": true, "releaseEvents": false },
         "targets": { "macos": { "releaseEvents": true } },
-        "unsupported": ["web", "linux", "ios", "android", "tvos", "terminal"]
+        "unsupported": ["web", "linux", "ios", "android", "tvos", "watchos", "visionos", "terminal"]
       }
     },
     {

@@ -53,24 +53,30 @@ pub(super) fn declared_call(v: &Json) -> Option<(&str, bool)> {
         .or_else(|| send.map(|name| (name, true)))
 }
 
+/// Maps a compiled platform (`wasm32` arch or `std::env::consts::OS`) to its
+/// module-seam target name, as a substitute's `targets` and `unsupported` lists
+/// and a ceremony's `clientOrigin` name it.
+pub(in crate::runner) fn target_for_os(wasm: bool, os: &str) -> &'static str {
+    if wasm {
+        "web"
+    } else {
+        match os {
+            "ios" => "ios",
+            "tvos" => "tvos",
+            "watchos" => "watchos",
+            "visionos" => "visionos",
+            "macos" => "macos",
+            "android" => "android",
+            "windows" => "windows",
+            _ => "linux",
+        }
+    }
+}
+
 /// The target this runner is built for, as a substitute's `targets` and a
 /// ceremony's `clientOrigin` name it.
 pub(in crate::runner) fn build_target() -> &'static str {
-    if cfg!(target_arch = "wasm32") {
-        "web"
-    } else if cfg!(target_os = "ios") {
-        "ios"
-    } else if cfg!(target_os = "tvos") {
-        "tvos"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(target_os = "android") {
-        "android"
-    } else if cfg!(target_os = "windows") {
-        "windows"
-    } else {
-        "linux"
-    }
+    target_for_os(cfg!(target_arch = "wasm32"), std::env::consts::OS)
 }
 
 /// The module seam. Each method takes the runner; each provided body is the
@@ -1188,5 +1194,28 @@ mod tests {
             let plain = Request::native(br#"{"op":"app-custom"}"#.to_vec());
             assert!(r.module_call(&plain).is_none());
         }
+    }
+
+    #[test]
+    fn build_target_maps_watchos_and_visionos_to_their_own_columns() {
+        for (wasm, os, want) in [
+            (true, "unknown", "web"),
+            (true, "macos", "web"),
+            (false, "ios", "ios"),
+            (false, "tvos", "tvos"),
+            (false, "watchos", "watchos"),
+            (false, "visionos", "visionos"),
+            (false, "macos", "macos"),
+            (false, "android", "android"),
+            (false, "windows", "windows"),
+            (false, "linux", "linux"),
+            (false, "freebsd", "linux"),
+        ] {
+            assert_eq!(super::target_for_os(wasm, os), want, "wasm={wasm} os={os}");
+        }
+        assert_eq!(
+            super::build_target(),
+            super::target_for_os(cfg!(target_arch = "wasm32"), std::env::consts::OS)
+        );
     }
 }

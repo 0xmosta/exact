@@ -428,6 +428,22 @@ check('a keyboard-opened menu focuses its first usable item and Escape restores 
   expect(await evaluate(`[focus()[0], document.getElementById('menu').matches(':popover-open')]`)).toEqual(['menu-open', false]);
 }), 60000);
 
+check('Enter and Space in a pointer-opened quiet menu press nothing until a row is highlighted', () => inChrome(async (evaluate, press, key) => {
+  await evaluate(`import('./menu-rows.js').then(() => exact.menuRows())`);
+  await evaluate(`window.menuClicks = []; for (const b of document.querySelectorAll('#menu button')) { b.setAttribute('data-button-style', 'plain'); b.addEventListener('click', () => window.menuClicks.push(b.id)); }`);
+  await press('menu-open');
+  await evaluate(`new Promise(resolve => document.getElementById('menu').matches(':popover-open') && document.getElementById('menu').hasAttribute('data-exact-quiet') ? resolve() : document.getElementById('menu').addEventListener('toggle', resolve, { once: true }))`);
+  expect(await evaluate(`[document.getElementById('menu').hasAttribute('data-exact-quiet'), document.activeElement.id]`)).toEqual([true, 'm-1']);
+  await enter(key);
+  await key(' ', 'Space', 32);
+  expect(await evaluate(`[window.menuClicks, document.getElementById('menu').hasAttribute('data-exact-quiet')]`)).toEqual([[], true]);
+  // Highlighting the first row with ArrowDown lifts quiet mode, and Enter then chooses it.
+  await key('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`[document.getElementById('menu').hasAttribute('data-exact-quiet'), document.activeElement.id]`)).toEqual([false, 'm-1']);
+  await enter(key);
+  expect(await evaluate('window.menuClicks')).toEqual(['m-1']);
+}), 60000);
+
 check('a tablist\'s tabs and a menu\'s items move by the arrow keys', () => inChrome(async (evaluate, press, key, move) => {
   const arrow = name => key(name, name, { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 }[name]);
   const after = async (name) => { await arrow(name); return evaluate('document.activeElement.id + " " + nav.getAttribute("navigationKey")'); };
@@ -610,15 +626,22 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       await page.evaluate(underDialog, place);
       const focused = () => page.evaluate(() => document.activeElement.id);
       const tabindex = id => page.locator(`#${id}`).getAttribute('tabindex');
-      // Enter presses each button: at a pointer's press WebKit moves the focus from a button to its dialog.
+      // Pointer clicks inside a modal dialog move focus to the new step's heading across all engines (including WebKit,
+      // where clicking a button moves focus onto the ancestor dialog rather than the button).
+      await page.click('#dialog-0');
+      expect([place, await focused()]).toEqual([place, 'step-title-1']);
+      // Enter presses each button as well.
       const press = async id => { await page.focus(`#${id}`); await page.keyboard.press('Enter'); };
-      await press('both-0');
-      expect([place, await focused(), await tabindex('title-under-1')]).toEqual([place, 'step-title-1', null]);
+      await press('both-1');
+      expect([place, await focused(), await tabindex('title-under-1')]).toEqual([place, 'step-title-2', null]);
       // The pressed button holds the focus, so only the page's being inert keeps the focus from its new route.
       await press('page');
       expect([place, await focused(), await tabindex('title-under-2')]).toEqual([place, 'page', null]);
-      await press('dialog-1');
-      expect([place, await focused()]).toEqual([place, 'step-title-2']);
+      await press('dialog-2');
+      expect([place, await focused()]).toEqual([place, 'step-title-3']);
+      // Pointer click on Back inside the dialog pops back to step 2's heading when the opener is in the dialog.
+      await page.click('#back-3');
+      expect([place, await focused()]).toEqual([place, 'dialog-2']);
       await page.close();
     }
   } finally {

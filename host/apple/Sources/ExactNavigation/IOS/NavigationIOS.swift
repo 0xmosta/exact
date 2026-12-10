@@ -32,7 +32,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var primaryRoutes: [RouteController] { primaryStacks.flatMap(\.stackRoutes).compactMap { $0 as? RouteController } }
     /// A list beside its detail: the primary stack as UIKit's split
     /// (SplitIOS.swift), its list's column `primaryNavigation`.
-    var split: SplitIOS?
+    var split: SplitIOS? {
+        didSet { if let oldValue, oldValue !== split { didLeaveSplit(oldValue) } }
+    }
     weak var focusAcrossColumns: NodeView?
     var tabSplits: [UInt32: SplitIOS] = [:]
     var hiddenDisclosures: Set<UInt32> = []
@@ -805,7 +807,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                     if syncSplit(split, wantedStack, animated: animated, reveal: reveals) { held = true }
                     else { state.reveal = nil }
                     if reveals && !split.controller.isCollapsed && split.showsList && search.editor.isFirstResponder { search.resign() }
-                    if reveals || splitSearchTransition
+                    if reveals || splitSearchTransition || state.paused
                         || (!state.draining && search.hasDeferredPostureRestore && exposesSearchOwner(search)) {
                         scheduleSplitProjection()
                     }

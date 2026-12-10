@@ -17,9 +17,14 @@ import ExactKit
 /// laid out wide from the start sends its delegate no expansion.
 private final class SplitController: UISplitViewController {
     var laidOut: () -> Void = {}
+    var appeared: () -> Void = {}
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         laidOut()
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        appeared()
     }
 }
 
@@ -339,6 +344,12 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         controller.primaryBackgroundStyle = .sidebar
         #endif
         (controller as? SplitController)?.laidOut = { [weak self] in self?.laidOut() }
+        #if os(iOS)
+        (controller as? SplitController)?.appeared = { [weak self] in
+            guard let self, self.paired, self.searchState.paused, self.controller.viewIfLoaded?.window != nil else { return }
+            self.changed()
+        }
+        #endif
         controller.setViewController(list, for: .primary)
         if let supplementary { controller.setViewController(supplementary, for: .supplementary) }
         controller.setViewController(detail, for: .secondary)

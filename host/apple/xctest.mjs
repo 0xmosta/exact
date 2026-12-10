@@ -317,6 +317,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   for (const [name, key] of fixtures) {
     contract([resolve(root, `scripts/fixtures/${name}.contract`), '-o', env[`${prefix}_${key}_PLAN`] = resolve(dir, `${name}.plan`)]);
   }
+  // SplitTabsIOSTests' paired split inside a tab beside a plain tab.
+  contract([resolve(root, 'host/apple/tests/fixtures/split-paired-tabs.contract'), '-o', env[`${prefix}_SPLIT_PAIRED_TABS_PLAN`] = resolve(dir, 'split-paired-tabs.plan')]);
   // NamedWindowsTests' links that name a window (LLP 1030.004).
   contract([resolve(root, 'host/apple/tests/fixtures/named-windows.contract'), '-o', env[`${prefix}_NAMED_WINDOWS_PLAN`] = resolve(dir, 'named-windows.plan')]);
   // GroupedRowMarginsIOSTests' custom rows at three list appearances.

@@ -15,7 +15,7 @@ const WASM_HOST = true;
 // one its plan cannot make (input.flag), and the bundler drops its code. The hourly conformance check fails a page
 // holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
 const PRESS_PAINT = true, STATE_LOOKS = true, PANS = true, ROVING = true, RADIO_GROUPS = true, SHORTCUTS = true, NAV_ROOTS = true;
-const hearsPress = el => (el.exactHandlers ?? el.dataset?.exactOn?.split(" "))?.includes("press") === true;
+const hearsPress = el => ((WASM_HOST && el.exactHandlers) || el.dataset?.exactOn?.split(" "))?.includes("press") === true;
 /** An element whose `press` the keyboard reaches only through its tabindex:
  * not one the browser activates itself (the wasm host's handler list, or the
  * JS target's `data-exact-on`). */
@@ -106,7 +106,8 @@ function draggableAround(target) {
   return source ?? null;
 }
 
-export function createInputHandlers({ root, views, retiredViews, ready, inertAncestor, editMenu, dispatch, release: dispatchRelease = () => {}, velocity = {}, agentMode = false, log = () => {}, track = (p) => p, documents = null, pick = null }) {
+export function createInputHandlers(opts) {
+  const { root, ready, inertAncestor } = opts, agentMode = AGENT_ADMITTED && !!opts.agentMode;
   // A press stops bubbling at its nearest handler; otherwise the click reaches the root.
   // Append the default there so the handler's updates and showPicker run first.
   // A successful showPicker consumes the activation, even for another input.
@@ -114,8 +115,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // the choice waits for it, and the input is checked again.
   let pickerActivations = 0;
   (globalThis.exact ??= {}).pickerOpened = () => pickerActivations++;
-  if (AGENT_ADMITTED && agentMode && pick) root.addEventListener("click", event => {
-    const el = event.target;
+  if (AGENT_ADMITTED && agentMode && opts.pick) root.addEventListener("click", event => {
+    const { views, retiredViews, pick } = opts, el = event.target;
     if (!(el instanceof HTMLInputElement) || el.type !== "file") return;
     const activation = pickerActivations;
     const after = event.composedPath().find(n => n === root || hearsPress(n));
@@ -138,7 +139,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   if (WASM_HOST) root.addEventListener("pointerdown", e => { const path = e.composedPath(); for (const n of path) n.exactPointerDown?.(e, true); for (const n of path) n.exactPointerDown?.(e, false); }, true);
   // Each holding element's end handler, with its contacts. A down anywhere in the document that reuses a held id first
   // cancels that stale contact on every holder, innermost first (pointer.js `cancelStale`, the JS target's).
-  const holders = new Map();
+  const holders = WASM_HOST ? new Map() : null;
   let holdOrder = 0;
   if (WASM_HOST) document.addEventListener("pointerdown", e => {
     if (e.pointerId === undefined) return; // a scripted `Event` is no pointer's
@@ -474,10 +475,10 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // The boundaries under `el` that write again the colour `el` gives them: the JS target's modes.js finds them; on
   // the wasm target each names the view whose colour it writes again (`data-exact-from`, host/web/src/host/looks.rs),
   // which is `el` or a view above it.
-  const pressBelow = el => globalThis.exact?.pressBelow?.(el) ?? [...el.querySelectorAll("[data-exact-from]")].filter(b => {
-    const from = views.get(Number(b.getAttribute("data-exact-from")));
+  const pressBelow = el => globalThis.exact?.pressBelow?.(el) ?? (WASM_HOST ? [...el.querySelectorAll("[data-exact-from]")].filter(b => {
+    const from = opts.views.get(Number(b.getAttribute("data-exact-from")));
     return !!from && (from === el || !el.contains(from));
-  });
+  }) : []);
   const hold = (el, state, declarations, below = state.below) => {
     drop(state);
     const sheet = declarations && sheetOf(el);
@@ -489,7 +490,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     // Each boundary below it eases from the colour it shows (a look's included; its own rule is off) to the press's,
     // resolved in the boundary's modes: the JS target's is a token's property, which resolves there; the wasm host
     // resolves it on each boundary, by the pressed view (`--exact-press-color-below-<view>`, host/web/src/host/looks.rs).
-    const own = ownPress(el, "--exact-press-color"), view = el.getAttribute("data-view");
+    const own = ownPress(el, "--exact-press-color"), view = WASM_HOST && el.getAttribute("data-view");
     const pressed = own && view ? `var(--exact-press-color-below-${view}, ${own})` : own;
     below.forEach((b, n) => {
       const base = getComputedStyle(b).color, mark = `${state.key}.${n}`;
@@ -1170,7 +1171,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     }
     if (!arrival) return;
     const { top, was } = arrival, back = was.includes(top);
-    if (active && active !== document.body && !active.closest("[data-exiting]") && (top.contains(active) || ![by?.el, by?.focus].includes(active))) return; // a focus a leaving element still holds (in a frame or a shadow root, where its blur does not reach) is no one's
+    if (active && active !== document.body && !active.closest("[data-exiting]") && (top.contains(active) || ![by?.el, by?.focus, by && !by.key && top.closest("dialog:modal")].includes(active))) return; // a focus a leaving element still holds (in a frame or a shadow root, where its blur does not reach) is no one's; in WebKit a pointer press on a button in a modal dialog moves focus to the dialog itself
     const origin = back ? origins.get(was[was.indexOf(top) + 1]) : null;
     const to = lands(origin) ? origin : titleOf(top) ?? top;
     if (!to.hasAttribute("tabindex") && to.tabIndex < 0) {
@@ -1191,8 +1192,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     arrive, // once the piece is made (the stack as it stands), then after each commit's tree, its focus commands and its `autofocus`
     ...(SHORTCUTS && { replayShortcuts(keys) { replayShortcuts(keys, root, inertAncestor, backButton); } }),
     ...(ROVING && { replayMenuKeys(keys) { replayMenuKeys(keys, root, ready); } }),
-    dragLine, // a drag's record at `el` at the current layout, which documents-glue.js takes before a step's handlers run
     ...(WASM_HOST && {
+      dragLine, // a drag's record at `el` at the current layout, which documents-glue.js takes before a step's handlers run
       // @ref LLP 1005 §3 — `pointerdown`/`pointerup`, DOM's own: a pointer
       // going down on the node, then up or cancelled, bubbling to every enabled
       // ancestor that hears either (Charlie, 2026-10-15). Mouse and pen contacts
@@ -1307,11 +1308,11 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         if (kind === "beforeunload") return el.isConnected && fire(36, "");
         if (el.matches(":disabled") || inertAncestor(el)) return;
         if (kind === "wheel") return e.exactStopped || fire(37, `${pointerLine(el, e).split(",").slice(0, 2)},${e.deltaX},${e.deltaY},${e.deltaMode},${modifiers(e)}`);
+        const { retiredViews, editMenu, log = () => {}, track = (p) => p, documents = null } = opts;
         const live = () => el.isConnected && !retiredViews.has(el);
         if (/^(dragenter|dragover-heard|drop)$/.test(kind)) {
           if (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false") return;
           return dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log });
-          return;
         }
         // A field keeps the browser's own double-click, and a text field its edit menu (navigation.js `editMenu`); a control's input has no edit menu, so its node's `contextmenu` runs.
         if (kind === "contextmenu" ? editMenu(e.target) : e.target.closest("input,textarea,[contenteditable]")) return;
@@ -1320,9 +1321,19 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         e.stopPropagation();
         fire(kind === "contextmenu" ? 10 : 11, kind === "contextmenu" ? pointerLine(el, e) : "");
       },
+      guardDrop(doc = root.ownerDocument ?? globalThis.document) {
+        const log = opts.log ?? (() => {});
+        const seen = (globalThis[Symbol.for('exact.dropRefused')] ??= new WeakMap());
+        installPreGlueDropGuard(doc, (el, line) => {
+          let s = seen.get(el);
+          if (!s) seen.set(el, s = new Set());
+          if (!s.has(line)) { s.add(line); log(line); }
+        }, log);
+      },
     }),
-    pan(el, id, on) {
-      if (!PANS) return () => {}; // (a plan with none asks for none: pieces.js `onPan`)
+    ...(PANS && {
+      pan(el, id, on) {
+      const { views, retiredViews, dispatch, release: dispatchRelease = () => {}, velocity = {}, log = () => {} } = opts;
       // @ref LLP 1043.000 §3 D8: one coalesced action per display frame.
       // LLP 1057.001 §1: an inner swipe that is still deciding (its pointer
       // 'pending' in exact.contacts) goes first; the pan waits for its verdict,
@@ -1469,15 +1480,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       };
       return start;
     },
-    guardDrop(doc = root.ownerDocument ?? globalThis.document) {
-      if (!WASM_HOST) return;
-      const seen = (globalThis[Symbol.for('exact.dropRefused')] ??= new WeakMap());
-      installPreGlueDropGuard(doc, (el, line) => {
-        let s = seen.get(el);
-        if (!s) seen.set(el, s = new Set());
-        if (!s.has(line)) { s.add(line); log(line); }
-      }, log);
-    },
+    }),
   };
 }
 

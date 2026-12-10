@@ -659,6 +659,7 @@ impl<D: DataSource> Host<D> {
         });
         exact_runner::page::set_awaits_present(was);
         let mut runner = runner.map_err(HostError::Runner)?;
+        runner.set_module_target(apple_module_target(std::env::consts::OS));
         runner.set_install_id(crate::bundle_install_id());
         runner.mark_inputs(layout.mark_inputs);
         runner.read_only_store(crate::watch_sync::read_only_names());
@@ -1443,5 +1444,30 @@ fn kind_for(node: &NodeRef<'_>) -> &'static str {
         NodeType::Video => "video",
         // A head takes no space and draws nothing; its title is the window's (LLP 1048.003 D1).
         NodeType::Head => "head",
+    }
+}
+
+/// Module-seam target name for an Apple host build OS (`set_module_target`).
+fn apple_module_target(os: &str) -> &'static str {
+    match os {
+        "macos" => "macos",
+        "tvos" => "tvos",
+        "watchos" => "watchos",
+        "visionos" => "visionos",
+        _ => "ios",
+    }
+}
+
+#[cfg(test)]
+mod apple_target_tests {
+    use super::apple_module_target;
+
+    #[test]
+    fn apple_module_target_names_each_apple_os() {
+        assert_eq!(apple_module_target("macos"), "macos");
+        assert_eq!(apple_module_target("ios"), "ios");
+        assert_eq!(apple_module_target("tvos"), "tvos");
+        assert_eq!(apple_module_target("watchos"), "watchos");
+        assert_eq!(apple_module_target("visionos"), "visionos");
     }
 }

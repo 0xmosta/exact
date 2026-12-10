@@ -86,5 +86,44 @@ extension SplitIOSTests {
         let columns = try split(session), agent = Agent(session: session)
         until("the book on top of the list") { columns.controller.isCollapsed && columns.nested && !agent.nativeInFlight() }
     }
+
+    /// Leaving a paired split's tab while a projection is pending drops its `FrameClock` request so the display link
+    /// does not run at full rate off-tab, and returning to the tab re-projects and settles the split.
+    func testLeavingAPairedSplitTabDropsFrameClockAndReturningReprojects() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
+        let session = try boot("SPLIT_PAIRED_TABS", size: CGSize(width: 1100, height: 800), width: .regular)
+        let nav = session.presenter.navigationHost, agent = Agent(session: session)
+        let tabs = try XCTUnwrap(nav.tabController)
+        let columns = try split(session)
+        let state = columns.searchState
+        until("Library is a paired split with two columns") {
+            !columns.controller.isCollapsed && columns.paired && columns.pairedSearch != nil
+                && tabs.selectedViewController === nav.tabStack(0) && !agent.nativeInFlight()
+        }
+        try tap(session, "library-North")
+        until("North is shown beside Library") { columns.detailRoutes.count == 1 && !agent.nativeInFlight() }
+
+        // 1. Leave the tab while a paired projection is pending (with detail concealed, which only settlement removes).
+        state.concealDetail(in: columns.detail.view)
+        nav.scheduleSplitProjection()
+        XCTAssertTrue(FrameClock.shared.wants(state), "pending projection registers with FrameClock")
+        XCTAssertTrue(state.detailConcealed, "detail is concealed until projection settles")
+
+        tapTab(tabs, 1)
+        until("Profile tab is active") { nav.split == nil && tabs.selectedIndex == 1 && !agent.nativeInFlight() }
+        XCTAssertFalse(FrameClock.shared.wants(state), "leaving the paired split's tab drops FrameClock")
+        XCTAssertFalse(state.pending, "paused off-tab projection clears pending")
+        XCTAssertTrue(state.paused, "leaving with a pending projection marks it paused for return")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertFalse(FrameClock.shared.wants(state), "FrameClock stays dropped while on another tab")
+
+        // 2. Returning to the paired split's tab resumes and settles the paused projection.
+        tapTab(tabs, 0)
+        until("Library tab returns and settles its paused projection") {
+            nav.split === columns && tabs.selectedIndex == 0 && !state.paused && !state.pending
+                && !state.detailConcealed && !FrameClock.shared.wants(state) && !agent.nativeInFlight()
+        }
+        XCTAssertEqual(columns.detailRoutes.count, 1, "North remains in the detail column after return")
+    }
 }
 #endif

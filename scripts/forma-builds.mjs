@@ -176,14 +176,16 @@ export function buildChannel({ send = () => {}, log = () => {}, selected = null,
   // Its plan's copies (forma/1.17, `copiesFor(planDigest)`: their encoding, null with no map read yet, false past the
   // copies limit), for `select` to walk by: once per plan per registration,
   // to a build that says it walks by them (the `copies` capability; a page of an older build gets none, and `levels`),
-  // with inspect mode on or, inspecting, when its status names a new plan. The page keeps them whatever its mode.
-  const copiesSent = new Map(); // id -> the plan digest whose copies its registration was sent
+  // with inspect mode on or, inspecting, when its status names a plan whose copies changed. The page keeps them whatever its mode.
+  const copiesSent = new Map(); // id -> { plan, data } last sent to its registration
   const copiesOf = id => {
     const b = builds.get(id), digest = b?.planDigest ?? null;
-    if (!digest || !b.capabilities?.includes('copies') || copiesSent.get(id) === digest) return null;
+    if (!digest || !b.capabilities?.includes('copies')) return null;
     const data = copiesFor(digest, id);
     if (!data) return null; // (null: no map read yet; false: past the copies limit, which `selectUp` answers)
-    copiesSent.set(id, digest);
+    const prior = copiesSent.get(id);
+    if (prior?.plan === digest && prior.data === data) return null;
+    copiesSent.set(id, { plan: digest, data });
     return { plan: digest, data };
   };
   const onFrame = (id, seq) => { const copies = copiesOf(id); return { kind: 'inspect', on: true, seq, ...(copies ? { copies } : {}) }; };
@@ -495,9 +497,9 @@ export function buildChannel({ send = () => {}, log = () => {}, selected = null,
         if ('planDigest' in r) b.planDigest = r.planDigest ?? null;
         // A rebuild that kept its stream: its hold, under its new plan.
         if (b.planDigest && b.planDigest !== was) replayHold(b.id, b.planDigest);
-        // And, inspecting, the new plan's copies (a page that registered before its plan was known, or rebuilt on its
-        // stream): a frame of copies alone, which changes no inspect mode.
-        const copies = b.planDigest !== was && inspectors.has(b.id) ? copiesOf(b.id) : null;
+        // And, inspecting, the plan's copies when the plan or its source map's copy groups changed (a page that
+        // registered before its plan was known, or rebuilt on its stream): a frame of copies alone.
+        const copies = ('planDigest' in r || b.planDigest !== was) && inspectors.has(b.id) ? copiesOf(b.id) : null;
         if (copies) frame(b.id, { kind: 'inspect', copies });
         if (typeof r.design === 'string') b.design = r.design;
         tellStatus(b);
