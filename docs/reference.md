@@ -8695,6 +8695,23 @@ the starter's source (the view's shapes are generated into it by `contract rust`
 calls directly when neither Contract nor `app.ts` imports them. Host builds link the listed packages, and a name that
 does not resolve to a module package is refused with `app-rust-data-package`.
 
+On Apple, an app build, its shared `ExactCore` framework and its XCTest runs
+also link each system framework and library that the data crate or a
+dependency links, with
+`#[link(name = "SystemConfiguration", kind = "framework")]` or a build script's
+`cargo:rustc-link-lib=framework=SystemConfiguration`, so the app declares none
+of them. A static-archive `--embed` output ships `lib<crate>.a` without these
+link flags, and `capabilities.json` does not list them: the target that embeds
+it links them itself (`receipt.json` lists them under `build.nativeLibs`). A
+framework reserved for an Exact module still fails an app build unless the app
+links that module: PhotosUI, AuthenticationServices, SwiftUI (`ExactNumerals`
+or `ExactTips`, on the Mac only `ExactTips`), TipKit, QuickLook, QuickLookUI,
+CallKit and PushKit. WidgetKit and ActivityKit fail outside a widget gallery
+build (`--widget-gallery` or `EXACT_WIDGET_GALLERY=1`, never in a production or
+tvOS build), which also allows SwiftUI, and SafariServices outside an iOS
+device app executable. In the shared `ExactCore` framework (apps with widgets,
+Live Activities, or a watch app), all eleven fail.
+
 `cargo test`, `cargo clippy` and rust-analyzer work in `data/` once a verb has written `.exact/shells/`
 (`bun exact.mjs lock` writes it): exact2 also writes `rust-toolchain.toml` and `.cargo/config.toml`
 beside app.json, listed in `.gitignore`, so they use exact2's compiler and the app's `target/`. The
