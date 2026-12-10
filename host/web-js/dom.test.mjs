@@ -682,7 +682,9 @@ component App
     });
     expect(plain.status, plain.stdout + plain.stderr).toBe(0);
     expect(plain.stdout).toContain('1 Markdown sources compiled');
-    expect(readFileSync(resolve(outPlain, 'index.html'), 'utf8')).toContain('<script type="application/vnd.exact.markdown">');
+    const plainMd = JSON.parse(readFileSync(resolve(outPlain, 'routes.json'), 'utf8')).files['markdown-data.js'];
+    expect(plainMd).toMatch(/^markdown-data-[A-Za-z0-9_-]{8}\.js$/);
+    expect(readFileSync(resolve(outPlain, 'index.html'), 'utf8')).toContain(`<meta name="exact-markdown" content="./${plainMd}">`);
 
     // Case 2: 3D keyframes + computed SVG animations + markdown under `--render js` exercises dom.js animationName parsing.
     writeFileSync(resolve(dir, 'app.contract'), `routes nav
@@ -714,8 +716,11 @@ component App
     });
     expect(built.status, built.stdout + built.stderr).toBe(0);
     expect(built.stdout).toContain('1 Markdown sources compiled');
+    const mdFile = JSON.parse(readFileSync(resolve(out, 'routes.json'), 'utf8')).files['markdown-data.js'];
+    expect(mdFile).toMatch(/^markdown-data-[A-Za-z0-9_-]{8}\.js$/);
     const html = readFileSync(resolve(out, 'index.html'), 'utf8');
-    expect(html).toContain('<script type="application/vnd.exact.markdown">');
+    expect(html).toContain(`<meta name="exact-markdown" content="./${mdFile}">`);
+    expect(html).not.toContain('<script type="application/vnd.exact.markdown">');
     expect(html).toContain('animation:fade 200ms both');
     // Verify the runtime SVG spatial-rotation guard itself executes in dom.js and refuses spatial keyframes.
     const serverBundle = readFileSync(resolve(out, '.gen/app.js'), 'utf8');

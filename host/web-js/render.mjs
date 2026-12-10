@@ -121,11 +121,17 @@ export function boundedMarkdown(compiled, bound) {
   }
   return { kept, bytes, left: compiled.length - kept.length };
 }
-// The shell's compiled Markdown (`markdownAt`): its own script element's text, not one a script's text spells.
+// The shell's compiled Markdown (`markdownAt`): inline `<script>` for `--inline` builds, or an external content-hashed
+// ES module named by `<meta name="exact-markdown" content="./markdown-data-<hash>.js">` (LLP 1213 D2).
 const MARKDOWN = '<script type="application/vnd.exact.markdown">';
-const builtMarkdown = (shell, seen) => {
+const MARKDOWN_META = /<meta name="exact-markdown" content="([^"]+)">/;
+const builtMarkdown = (shell, seen, read) => {
   const at = seen.indexOf(MARKDOWN);
-  return at < 0 ? '[]' : shell.slice(at + MARKDOWN.length, shell.indexOf('</script>', at + MARKDOWN.length));
+  if (at >= 0) return shell.slice(at + MARKDOWN.length, shell.indexOf('</script>', at + MARKDOWN.length));
+  const href = MARKDOWN_META.exec(seen)?.[1];
+  if (!href || !read) return '[]';
+  const raw = read(href.replace(/^\.\//, '')).toString('utf8');
+  return raw.replace(/^export default /, '').replace(/;?\s*$/, '');
 };
 // A page whose render failed, as the render host writes it (host/render/src/serve.rs).
 const UNAVAILABLE = "<title>Unavailable</title>\n<p>This page couldn't be rendered.</p>\n";
@@ -279,6 +285,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // The root carries what the build wrote on it: `data-audio-session` (LLP 1096 D7). The root, the entry and the
   // sheet are found in `seen`, outside every script element.
   const seen = blanked(shell), { ROOT, entry, entryEnd, entryURL } = shellPlaces(seen);
+  const markdownBuilt = builtMarkdown(shell, seen, read);
   const shellHasManifestTheme = /<meta\s+name="theme-color"/i.test(seen);
   const staticCanvas = /:root\{[^}]*--exact-root-background:([^;{}]+)/.exec(shell)?.[1]?.trim() ?? '';
   const title = shell.indexOf('<title>'), stop = shell.indexOf('>\n', shell.indexOf('<meta name="viewport"', title)) + 2;
@@ -537,7 +544,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       __exactAmbientEntropy: () => { if (loaded) read.random = true; else read.moduleRandom = true; },
       __exactViewport: () => { if (loaded) read.viewport = true; },
       ...(closed ? { __exactMarkdown: new Map() } : {}),
-      __exactMarkdownBuilt: JSON.parse(builtMarkdown(shell, seen)),
+      __exactMarkdownBuilt: JSON.parse(markdownBuilt),
     }, { codeGeneration: { strings: false } });
     Object.defineProperty(fetchOwned, 'admitsPageOrigin', { value: origin => pageOrigin !== undefined && (origin === undefined || origin === pageOrigin) });
     ctx.globalThis = ctx; ctx.self = ctx;

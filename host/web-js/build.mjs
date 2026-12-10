@@ -31,7 +31,7 @@ import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
 import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
-import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, runtimeManualChunks, splitLanguages } from './content-names.mjs';
+import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, emitBakedMarkdown, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, runtimeManualChunks, splitLanguages } from './content-names.mjs';
 import { targetsWeb } from '../../scripts/app-cli.mjs';
 import { bakeRustPlan, buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, stageBakePlans, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, mountResolver, prepareWebSources, resolveTypeScriptMounts, stageTypeScript, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { developmentStore, developmentStoreName } from '../../scripts/agent-launch.mjs';
@@ -675,6 +675,7 @@ vgen.write('main.js', [
   // Plan faces (`ExactPlanStack<n>`, src/faces.rs, boot-fonts.js) wait up to 100 ms before the first render,
   // matching the wasm host's barrier (glue.js prepareFonts); while boot waits, `exact.ready` is a promise.
   ...(faces ? [`import { waitForFaces${documents ? ', beforeSheetSwap' : ''} } from './boot-fonts.js';`, 'const fonts = waitForFaces();'] : ['const fonts = null;']),
+  ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { loadBakedMarkdown } from './markdown.js';", 'const mdData = loadBakedMarkdown();'] : ['const mdData = null;']),
   "let booted, bootFailed; if (fonts) (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });",
   // What armed itself at module load (sounds' output, a native page module's connection) reads `clock.agent` in a
   // callback that a font wait lets run before the first render, where `mount` sets it: set it now. A production page
@@ -696,9 +697,9 @@ vgen.write('main.js', [
   // them past the language deadline; outside the agent `seeded` is null and adds no wait.
   `const seeded = ${production ? 'null' : `agentMode() && (new URL(location.href).searchParams.has('failFetch')${documents ? " || typeof document === 'object' && !!document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]')" : ''}) ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null`};`,
   // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
-  `const aheadOf = ${once.length || pictures ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded])'};`,
-  `if ((sheet || answers || seeded || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });${production ? '' : ' clock.agent = agentMode();'} }`,
-  languages ? `const go = (f, module) => { const waits = Promise.all([answers, seeded, Promise.race([Promise.all([fonts, sheet, module]), globalThis.exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { bootFailed?.(e); const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };` : `const waits = [fonts, sheet, answers, seeded, prepared].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f).catch(e => { bootFailed?.(e); }) : f();`,
+  `const aheadOf = ${once.length || pictures ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded, mdData])'};`,
+  `if ((sheet || answers || seeded || mdData || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });${production ? '' : ' clock.agent = agentMode();'} }`,
+  languages ? `const go = (f, module) => { const waits = Promise.all([answers, seeded, mdData, Promise.race([Promise.all([fonts, sheet, module]), globalThis.exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { bootFailed?.(e); const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };` : `const waits = [fonts, sheet, answers, seeded, mdData, prepared].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f).catch(e => { bootFailed?.(e); }) : f();`,
   // Under the agent, an animation the first renders start (an indeterminate progress's turn) is held at the clock it
   // began at after each commit, before a frame shows it, until agent.js, which loads after the first render, takes it
   // (its `register`): never left on the browser's clock, nor turned on the compositor first (LLP 1069.001: a spinner
@@ -1413,16 +1414,7 @@ if (webTags.length) {
 if (markdownReaders) {
   const { boundedMarkdown, markdownAt, renderer } = await import('./render.mjs');
   const { kept: prepared, bytes, left } = boundedMarkdown(await renderer(out, { closed: true }).markdown(), 256 * 1024);
-  if (prepared.length) {
-    const data = JSON.stringify(prepared).replace(/</g, '\\u003c');
-    const tag = `<script type="application/vnd.exact.markdown">${data}</script>`;
-    // Before the shell's own entry, not the first module script: a head entry may be one, or a script's text spell one.
-    for (const file of ['index.html', 'shell.html']) {
-      const path = resolve(out, file), html = readFileSync(path, 'utf8'), at = markdownAt(html);
-      if (at >= 0) writeFileSync(path, html.slice(0, at) + tag + html.slice(at));
-    }
-    console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in each page`);
-  }
+  emitBakedMarkdown({ out, app, prepared, bytes, inline: args.includes('--inline'), contentFiles, markdownAt });
   if (left) console.log(`${app}: ${left} Markdown sources past 256 KB are left to the parser`);
 }
 if (pages.length && !opt('--render') && how === 'js') console.log(renderAt

@@ -537,3 +537,37 @@ export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLeng
     },
   };
 }
+
+/** Emit compiled reader Markdown for the build (LLP 1213 D2): an `--inline` build embeds `<script type="application/vnd.exact.markdown">`
+ * before the entry; non-inline builds write a content-hashed ES module registered in `contentFiles`, preloaded from `<head>`
+ * via `<link rel="modulepreload">` and named by `<meta name="exact-markdown">`. */
+export function emitBakedMarkdown({ out, app, prepared, bytes, inline, contentFiles, markdownAt }) {
+  if (!prepared.length) return;
+  const json = JSON.stringify(prepared);
+  if (inline) {
+    const tag = `<script type="application/vnd.exact.markdown">${json.replace(/</g, '\\u003c')}</script>`;
+    for (const file of ['index.html', 'shell.html']) {
+      const path = resolve(out, file), html = readFileSync(path, 'utf8'), at = markdownAt(html);
+      if (at >= 0) writeFileSync(path, html.slice(0, at) + tag + html.slice(at));
+    }
+    console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in each page`);
+    return;
+  }
+  const moduleCode = `export default ${json};\n`;
+  const hashed = contentFiles['markdown-data.js'] = contentName('markdown-data.js', moduleCode);
+  writeFileSync(resolve(out, hashed), moduleCode);
+  const meta = `<meta name="exact-markdown" content="./${hashed}">\n`;
+  const preload = `<link rel="modulepreload" href="./${hashed}">\n`;
+  for (const file of ['index.html', 'shell.html']) {
+    const path = resolve(out, file), html = readFileSync(path, 'utf8'), vp = html.indexOf('<meta name="viewport"');
+    const at = vp >= 0 ? html.indexOf('>\n', vp) + 2 : -1;
+    if (at >= 2) writeFileSync(path, html.slice(0, at) + meta + preload + html.slice(at));
+  }
+  const routesPath = resolve(out, 'routes.json');
+  if (existsSync(routesPath)) {
+    const routesDoc = JSON.parse(readFileSync(routesPath, 'utf8'));
+    routesDoc.files = contentFiles;
+    writeFileSync(routesPath, JSON.stringify(routesDoc, null, 2) + '\n');
+  }
+  console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in ${hashed}`);
+}

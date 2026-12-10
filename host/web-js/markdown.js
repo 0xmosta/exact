@@ -14,6 +14,12 @@ function built() {
   const data = globalThis.__exactMarkdownBuilt ?? JSON.parse(document.querySelector('script[type="application/vnd.exact.markdown"]')?.textContent ?? '[]');
   return Built = new Map(data.map(([source, atoms, faces, pieces]) => [key(source, atoms, faces), pieces]));
 }
+export function loadBakedMarkdown() {
+  if (globalThis.__exactMarkdownBuilt !== undefined || typeof document !== 'object') return null;
+  const href = document.querySelector('meta[name="exact-markdown"]')?.getAttribute('content');
+  if (!href) return null;
+  return import(new URL(href, document.baseURI).href).then(m => { globalThis.__exactMarkdownBuilt = m.default; Built = null; }).catch(() => {});
+}
 export async function compileReaders(paths, resources) {
   const parse = await prepareMarkdown();
   await Promise.allSettled([...Pending]);
