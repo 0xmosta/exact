@@ -377,14 +377,17 @@ impl CollectionFeedback {
     /// Decode once in the common runner layer. Reject trailing/truncated bytes,
     /// duplicate wrappers, zero identities, and invalid numbers before mutation.
     pub fn decode_with_fill(bytes: &[u8]) -> Result<(Self, CollectionFill), FeedbackError> {
-        let (facts, fill) = Self::decode_packet(bytes)?;
+        let (facts, fill) = Self::decode_packet(bytes).map_err(|(e, _)| e)?;
         facts.validate_with_fill(fill)?;
         Ok((facts, fill))
     }
 
     /// Decode the packet structure, retaining its view for geometry diagnostics.
-    pub(crate) fn decode_packet(bytes: &[u8]) -> Result<(Self, CollectionFill), FeedbackError> {
+    pub(crate) fn decode_packet(
+        bytes: &[u8],
+    ) -> Result<(Self, CollectionFill), (FeedbackError, Option<ViewId>)> {
         let mut r = Reader::new(bytes);
+        let mut decoded_view = None;
         (|| -> Result<(Self, CollectionFill), exact_plan::PlanError> {
             if r.u32()? != 4 {
                 return Err(exact_plan::PlanError::BadCount {
@@ -393,6 +396,7 @@ impl CollectionFeedback {
                 });
             }
             let view = r.u32()?;
+            decoded_view = Some(view);
             let revision = r.u64()?;
             let scroll_sequence = r.u64()?;
             let offset = r.f64()?;
@@ -468,7 +472,7 @@ impl CollectionFeedback {
             };
             Ok((facts, fill))
         })()
-        .map_err(|_| FeedbackError)
+        .map_err(|_| (FeedbackError, decoded_view))
     }
 
     pub(crate) fn validate_with_fill(&self, fill: CollectionFill) -> Result<(), FeedbackError> {

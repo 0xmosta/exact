@@ -555,8 +555,8 @@ impl<D: DataSource> Runner<D> {
     }
     /// Decode the common numeric LE protocol before touching state.
     pub fn collection_feedback_bytes(&mut self, bytes: &[u8]) -> Result<Advanced, RunnerError> {
-        let (feedback, fill) = CollectionFeedback::decode_packet(bytes).map_err(|_| {
-            RunnerError::Instance(InstanceError::collection("malformed collection feedback"))
+        let (feedback, fill) = CollectionFeedback::decode_packet(bytes).map_err(|(_, view)| {
+            self.invalid_collection_feedback(view, "malformed collection feedback")
         })?;
         self.collection_feedback_with_message(feedback, fill, "malformed collection feedback")
     }
@@ -586,6 +586,30 @@ impl<D: DataSource> Runner<D> {
         self.collection_feedback_with_message(feedback, fill, "invalid collection feedback")
     }
 
+    fn invalid_collection_feedback(
+        &self,
+        view: Option<ViewId>,
+        message: &'static str,
+    ) -> RunnerError {
+        let mut error = InstanceError::collection(message);
+        if let Some(view) = view {
+            // Resolve from the mounted instance tree so detached kernels keep
+            // the list's view and site in the diagnostic.
+            let site = self
+                .tree
+                .as_ref()
+                .and_then(|tree| tree.site(view))
+                .map(|(site, _)| site)
+                .filter(|&site| {
+                    NodeType::from_wire(self.plan.node(site).node_type) == Some(NodeType::List)
+                });
+            if let Some(site) = site {
+                error = error.at_view(view, site);
+            }
+        }
+        error.into()
+    }
+
     fn collection_feedback_with_message(
         &mut self,
         feedback: CollectionFeedback,
@@ -600,16 +624,7 @@ impl<D: DataSource> Runner<D> {
             return self.continue_collection_visible_inner(view, fill);
         }
         if feedback.validate_with_fill(fill).is_err() {
-            let site = self
-                .kernel
-                .node(view)
-                .filter(|n| n.node_type == NodeType::List)
-                .and_then(|_| self.plan_site_of(view));
-            let mut error = InstanceError::collection(invalid);
-            if let Some(site) = site {
-                error = error.at_view(view, site);
-            }
-            return Err(error.into());
+            return Err(self.invalid_collection_feedback(Some(view), invalid));
         }
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);

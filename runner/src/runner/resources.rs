@@ -933,6 +933,23 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Keep a rendered page's answer pending until an unready source can ask
+    /// (LLP 1048.000 D6, LLP 1161.002 D2).
+    pub(super) fn keep_page_answer(
+        &self,
+        i: usize,
+        state: Option<&ResourceState>,
+        hold: bool,
+        launch: bool,
+        ready: bool,
+    ) -> bool {
+        !hold
+            && !launch
+            && !ready
+            && !self.answers_unready(self.plan.str(self.resource_row(i).source))
+            && state.is_some_and(|s| s.from_page && !s.placeholder)
+    }
+
     /// What resource `i` shows while pending, failed, unready or projecting.
     pub(super) fn stand_in(
         &self,

@@ -394,6 +394,9 @@ impl<D: DataSource> Runner<D> {
                 continue;
             };
             let mut status = self.value_of(row).unwrap_or(json!({}));
+            if super::error_code(&status).is_some() {
+                continue;
+            }
             // The states are the permissions', never a preferred value's.
             for p in self.statuses_of(row) {
                 if let (Some(object), Some(field)) = (status.as_object_mut(), p["field"].as_str()) {
@@ -628,5 +631,66 @@ mod tests {
         assert_eq!(fixed_state(&sub, "web", field), Some("prompt"));
         sub["targets"]["web"]["permission"] = json!({"state": "denied"});
         assert_eq!(fixed_state(&sub, "web", field), Some("denied"));
+    }
+
+    #[test]
+    fn prefer_permission_preserves_preferred_error_on_status_source() {
+        use crate::Runner;
+        use exact_kernel::{Kernel, NodeType};
+        use exact_plan::builder::PlanBuilder;
+        use exact_plan::TypeKind;
+
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        let status_ty = b.record("LibraryStatus", &[("access", string)]);
+        let source = b.source("photoLibraryStatus", &[], status_ty);
+        let sub = json!({
+            "default": {"access": "notDetermined"},
+            "permission": {
+                "name": "photos",
+                "status": "photoLibraryStatus",
+                "field": "access",
+                "allow": {"access": "full"},
+                "deny": {"access": "denied"}
+            }
+        });
+        b.module(
+            source,
+            ("photos", "@exact/photos"),
+            "photoLibraryStatus",
+            false,
+            false,
+            "never",
+            "",
+            &sub.to_string(),
+        );
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let mut r = Runner::boot(
+            b.finish().unwrap(),
+            (),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+
+        let (_, ext_reply) = r
+            .extension_agent(
+                r#"{"op":"prefer","extension":{"photos.photoLibraryStatus":{"error":"NotAllowedError"}}}"#,
+            )
+            .unwrap();
+        assert!(ext_reply.is_ok(), "{ext_reply:?}");
+        let (_, perm_reply) = r
+            .extension_agent(r#"{"op":"prefer","permission":{"photos":"granted"}}"#)
+            .unwrap();
+        assert!(perm_reply.is_ok(), "{perm_reply:?}");
+
+        let preferred = r
+            .extensions
+            .preferred
+            .get("photos.photoLibraryStatus")
+            .expect("preferred error kept");
+        assert_eq!(preferred, &json!({"error": "NotAllowedError"}));
+        assert_eq!(super::super::error_code(preferred), Some("NotAllowedError"));
     }
 }

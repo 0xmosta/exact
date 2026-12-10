@@ -1009,6 +1009,9 @@ impl<D: DataSource> Runner<D> {
         let mut which = Vec::new();
         let mut waiting = Vec::new();
         for i in 0..self.resources.len() {
+            if self.member(i).is_some_and(|m| m.gone) {
+                continue;
+            }
             let watching = &self.resources[i].watching;
             let (name, reads) = match change {
                 ResourceChange::Topic(topic) => (topic, watching.iter().any(|t| t == topic)),

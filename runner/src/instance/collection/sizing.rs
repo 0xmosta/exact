@@ -267,6 +267,7 @@ impl Collection {
                 manual |= u.eval_list(&b, frames, view, node)?.as_str() == Some("manual");
             }
         }
+        let nested_row = port.is_some() && in_collection_row(u, frames);
         let mut this = Box::new(Self {
             // What a later row is in, not the visit's re-theme of the rest.
             around: super::theme::Around {
@@ -300,7 +301,7 @@ impl Collection {
                     / estimated_height)
                     .ceil()
                     .min(
-                        port.filter(|_| in_collection_row(plan, frames))
+                        port.filter(|_| nested_row)
                             .map_or(f64::INFINITY, |p| (p / estimated_height).ceil() + 1.0),
                     )
                     .clamp(1.0, BOOTSTRAP_ROWS as f64)) as usize,

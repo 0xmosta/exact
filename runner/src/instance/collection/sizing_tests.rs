@@ -753,3 +753,78 @@ fn a_jump_reads_a_logical_margin_where_the_rows_direction_places_it() {
         rtl("margin-left=20")
     );
 }
+
+#[test]
+fn detached_kernel_and_trailing_byte_feedback_refusals_keep_view_and_site() {
+    let plan = contract::compile(STRIP).unwrap();
+    let mut detached = Runner::boot(
+        plan.clone(),
+        NoData,
+        Kernel::detached(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let valid = report(&detached, 0.0, None);
+    let view = valid.view;
+    let site = detached.plan_site_of(view).unwrap();
+    let suffix = format!(" in view {view} (site {})", site.0);
+
+    let nan_err = detached
+        .collection_feedback(CollectionFeedback {
+            port_main: f64::NAN,
+            ..valid.clone()
+        })
+        .unwrap_err();
+    assert_eq!(
+        format!("{nan_err:?}"),
+        format!("Instance(Collection(\"invalid collection feedback\")){suffix}")
+    );
+
+    let mut trailing = valid.encode().unwrap();
+    trailing.push(0);
+    let trailing_err = detached.collection_feedback_bytes(&trailing).unwrap_err();
+    assert_eq!(
+        format!("{trailing_err:?}"),
+        format!("Instance(Collection(\"malformed collection feedback\")){suffix}")
+    );
+
+    let mut attached = boot(STRIP);
+    let attached_valid = report(&attached, 0.0, None);
+    let attached_view = attached_valid.view;
+    let attached_site = attached.plan_site_of(attached_view).unwrap();
+    let mut attached_trailing = attached_valid.encode().unwrap();
+    attached_trailing.push(0);
+    let err = attached
+        .collection_feedback_bytes(&attached_trailing)
+        .unwrap_err();
+    assert_eq!(
+        format!("{err:?}"),
+        format!(
+            "Instance(Collection(\"malformed collection feedback\")) in view {attached_view} (site {})",
+            attached_site.0
+        )
+    );
+}
+
+#[test]
+fn in_collection_row_reads_virtualized_value_not_presence() {
+    let rows_for = |outer_virt: bool| {
+        let outer_est = if outer_virt {
+            " estimated-item-height=250"
+        } else {
+            ""
+        };
+        let source = format!(
+            "component App\n  state items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]\n  view\n    list virtualized={outer_virt} height=600{outer_est}\n      for row in [1] key=row\n        list virtualized=true height=200 estimated-item-height=50\n          for item in items key=item\n            text \"${{item}}\"\n"
+        );
+        let r = boot(&source);
+        let inner = r.collections().into_iter().last().unwrap();
+        inner.rows.len()
+    };
+    // Inside a virtualized outer list, bootstrap rows cap to ceil(200/50) + 1 = 5.
+    assert_eq!(rows_for(true), 5);
+    // Inside a `virtualized=false` outer list, the default bootstrap extent applies
+    // (ceil(512/50) = 11) rather than the nested collection-row cap.
+    assert_eq!(rows_for(false), 11);
+}

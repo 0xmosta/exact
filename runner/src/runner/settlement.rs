@@ -420,6 +420,8 @@ impl<D: DataSource> Runner<D> {
                         // this pass already, while it was a left element's.
                         for m in added {
                             let m_slot = self.ensure_work(work, m);
+                            force.retain(|r| *r != m);
+                            refreshing.retain(|r| *r != m);
                             work.states[m_slot] = None;
                             work.invalidated[m_slot] = false;
                             work.resources[m_slot] = None;
@@ -879,6 +881,9 @@ impl<D: DataSource> Runner<D> {
                     let mut fault_page = !hold
                         && self.resources[i].fault_row
                         && work.states[slot].as_ref().is_some_and(|s| s.from_page);
+                    let keep_page =
+                        self.keep_page_answer(i, work.states[slot].as_ref(), hold, launch, ready);
+                    let mut from_ledger = false;
                     let value = match reuse {
                         Some(v) => {
                             self.reconciling.retain(|r| *r != i);
@@ -889,7 +894,7 @@ impl<D: DataSource> Runner<D> {
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && work.states[slot].is_some())
-                            && !fault_page
+                            && !(fault_page || keep_page)
                             && !self.answers_unready(self.plan.str(row.source))
                             && !self.declines_compiled(self.plan.str(row.source))
                             && row.initial.len > 0
@@ -952,6 +957,7 @@ impl<D: DataSource> Runner<D> {
                                     && !self.answers_unready(self.plan.str(row.source)))
                                     || (self.projecting && work.awaiting[slot]))
                                     && (fault_page
+                                        || keep_page
                                         || self
                                             .placeholder(i, &row, &work.resources[..declared])
                                             .is_some())) =>
@@ -963,7 +969,7 @@ impl<D: DataSource> Runner<D> {
                                     &args,
                                     work.states[slot].as_ref(),
                                     &work.resources[..declared],
-                                    fault_page,
+                                    fault_page || keep_page,
                                     false,
                                 )
                                 .or_else(|| {
@@ -984,8 +990,9 @@ impl<D: DataSource> Runner<D> {
                             work.pending_res[slot] = true;
                             work.awaiting[slot] = true;
                             (placeholder, value_args, answered_for) = (ph, va, af);
-                            origin = 0;
-                            generation = 0;
+                            if !keep_page {
+                                (origin, generation) = (0, 0);
+                            }
                             kept
                         }
                         None => {
@@ -1010,6 +1017,7 @@ impl<D: DataSource> Runner<D> {
                             self.inspect_request(i);
                             // An upload's arguments answer as it ended (D10).
                             let ledger = self.ledger_answer(i, mark.as_ref());
+                            from_ledger = ledger.is_some();
                             let held = ledger.is_none()
                                 && self.faults.source_held(self.plan.str(row.source));
                             let held_at = held
@@ -1282,7 +1290,9 @@ impl<D: DataSource> Runner<D> {
                                     self.resources[i].replay_unsafe = false;
                                     self.note_answered(i);
                                     self.keep_answer(i, &args, &v);
-                                    origin = self.writes.tick();
+                                    if !from_ledger {
+                                        origin = self.writes.tick();
+                                    }
                                     Held::new(v)
                                 }
                                 Ok(Answer::Later(request)) => {
@@ -1390,14 +1400,16 @@ impl<D: DataSource> Runner<D> {
                     let was = work.states[slot]
                         .as_ref()
                         .map_or((kept_slept, 0), |s| (s.slept, s.origin));
-                    let slept = was.0 && was.1 == origin && !placeholder;
+                    let slept = !from_ledger && was.0 && was.1 == origin && !placeholder;
                     // The page's answer (or a fault row's placeholder) stands while
                     // its origin does, as no fresh stand-in.
-                    let from_page = work.states[slot].as_ref().is_some_and(|s| {
-                        s.from_page
-                            && s.origin == origin
-                            && (!placeholder || (s.placeholder && fault_page))
-                    }) && !value.is_compiled();
+                    let from_page = !from_ledger
+                        && !value.is_compiled()
+                        && work.states[slot].as_ref().is_some_and(|s| {
+                            s.from_page
+                                && s.origin == origin
+                                && (!placeholder || (s.placeholder && fault_page))
+                        });
                     let fallback = !reused
                         && (work.adopted[slot]
                             || work.states[slot].is_none() && value.is_compiled());

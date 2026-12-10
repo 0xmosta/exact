@@ -264,7 +264,7 @@ pub trait Modules<D: DataSource> {
             if v.get("extension").is_none() {
                 let (receipts, error) = r.apply_announced();
                 if let Some(e) = error {
-                    return refuse(format!("prefer permission: {e:?}"));
+                    return Some((receipts, Err(format!("prefer permission: {e:?}"))));
                 }
                 return Some((receipts, Ok(json!({ "permission": {} }).to_string())));
             }
@@ -279,7 +279,7 @@ pub trait Modules<D: DataSource> {
         }
         let (receipts, error) = r.apply_announced();
         if let Some(e) = error {
-            return refuse(format!("prefer extension: {e:?}"));
+            return Some((receipts, Err(format!("prefer extension: {e:?}"))));
         }
         Some((
             receipts,
@@ -1028,5 +1028,75 @@ mod tests {
         r.set_module_target("windows");
         assert!(r.places_status_items());
         assert!(r.extensions_json().is_none() && r.admit_picture("photo:1", "ios").is_none());
+    }
+
+    #[test]
+    fn unlinked_prefer_preserves_committed_receipts_when_later_announcement_refuses() {
+        use crate::{Answer, DataError, DataSource, Store};
+        use exact_kernel::NodeType;
+        use exact_plan::builder::PlanBuilder;
+        use exact_plan::{TypeKind, Value};
+
+        struct FailSecond {
+            fail_b: bool,
+            a_version: u32,
+        }
+        impl DataSource for FailSecond {
+            fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource(source.into()))
+            }
+            fn answer(
+                &mut self,
+                _: &mut Store,
+                source: &str,
+                _: &[Value],
+            ) -> Result<Answer, DataError> {
+                match source {
+                    "src_a" => {
+                        self.a_version += 1;
+                        Ok(Answer::Now(Value::str(&format!("a{}", self.a_version))))
+                    }
+                    "src_b" if self.fail_b => Err(DataError::Unavailable("b refused".into())),
+                    "src_b" => Ok(Answer::Now(Value::str("b1"))),
+                    other => Err(DataError::UnknownSource(other.into())),
+                }
+            }
+        }
+
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        let _ = b.source("src_a", &[], string);
+        let _ = b.source("src_b", &[], string);
+        b.resource("ra", "src_a", &[], string, None);
+        b.resource("rb", "src_b", &[], string, None);
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let plan = b.finish().unwrap();
+
+        for request in [
+            r#"{"op":"prefer","permission":{}}"#,
+            r#"{"op":"prefer","extension":{}}"#,
+        ] {
+            let mut r = Runner::boot(
+                plan.clone(),
+                FailSecond {
+                    fail_b: false,
+                    a_version: 0,
+                },
+                Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+            .unwrap();
+            r.data().fail_b = true;
+            r.announce_source("src_a");
+            r.announce_source("src_b");
+            let (receipts, reply) = r.extension_agent(request).unwrap();
+            assert!(reply.is_err(), "{request}: {reply:?}");
+            assert_eq!(
+                receipts.len(),
+                1,
+                "{request}: committed receipt before refusal must be preserved"
+            );
+        }
     }
 }

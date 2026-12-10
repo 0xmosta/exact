@@ -521,4 +521,157 @@ mod tests {
         assert_eq!(requests[0].request.url, "https://example.test/fresh");
         assert!(requests[0].forced);
     }
+
+    #[test]
+    fn replaying_ended_upload_keeps_resource_origin_for_later_writes() {
+        use crate::{
+            Answer, DataError, DataSource, Message, Outcome, Overlaid, Request, Response, Store,
+            Write,
+        };
+        use exact_kernel::Kernel;
+
+        struct UploadAndWrite {
+            other_later: bool,
+        }
+        impl DataSource for UploadAndWrite {
+            fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource(source.into()))
+            }
+            fn answer(
+                &mut self,
+                _: &mut Store,
+                source: &str,
+                args: &[Value],
+            ) -> Result<Answer, DataError> {
+                match source {
+                    "feed" if args[0].as_str() == Some("u") => Ok(Answer::stream(
+                        Request::post_json("https://example.test/upload", "{}").upload_progress(),
+                    )),
+                    "feed" if self.other_later => {
+                        Ok(Answer::Later(Request::get("https://example.test/other")))
+                    }
+                    "feed" => Ok(Answer::Now(Value::str("other"))),
+                    "save" => Ok(Answer::Later(Request::post_json(
+                        "https://example.test/save",
+                        "{}",
+                    ))),
+                    other => Err(DataError::UnknownSource(other.into())),
+                }
+            }
+            fn parse(
+                &mut self,
+                _: &mut Store,
+                source: &str,
+                _: &[Value],
+                outcome: Outcome,
+            ) -> Result<Answer, DataError> {
+                match source {
+                    "feed" => {
+                        if let Outcome::Response(_) = outcome {
+                            return Ok(Answer::Now(Value::str("uploaded")));
+                        }
+                        Ok(Answer::Now(Value::str("progress")))
+                    }
+                    "save" => Ok(Answer::Now(Value::Bool(true))),
+                    other => Err(DataError::UnknownSource(other.into())),
+                }
+            }
+            fn overlay(
+                &mut self,
+                _: &str,
+                _: &[Value],
+                answer: &Value,
+                writes: &[Write<'_>],
+            ) -> Result<Option<Overlaid>, DataError> {
+                let value = if writes.iter().any(|w| !w.answered) {
+                    Value::str("with-write")
+                } else {
+                    answer.clone()
+                };
+                Ok(Some(Overlaid {
+                    value,
+                    keep: Vec::new(),
+                }))
+            }
+        }
+
+        let plan = contract::compile(
+            r#"component App
+  state key = "u"
+  resource feed = feed(key) as shape string
+  mutation saved as shape bool refreshes feed
+  action pick(next: string)
+    key = next
+  action write
+    send saved = save()
+  view
+    text feed
+"#,
+        )
+        .unwrap();
+        let mut r = Runner::boot(
+            plan,
+            UploadAndWrite { other_later: false },
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+
+        // Finish the upload at key="u".
+        let req = r.take_requests().pop().unwrap();
+        assert!(req.request.upload_progress);
+        assert!(r
+            .fulfill(req.ticket, Outcome::Message(Message::upload_start()))
+            .unwrap()
+            .is_none());
+        r.fulfill(
+            req.ticket,
+            Outcome::Response(Response {
+                status: 200,
+                headers: vec![],
+                body: vec![],
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(r.resource("feed"), Some(&Value::str("uploaded")));
+        let origin_after_upload = r.resources[0].state.as_ref().unwrap().origin;
+
+        // Switch away to a fresh non-upload answer, then send and land a write while feed's
+        // refresh stays in flight so the landed write is not yet answered.
+        r.act("pick", vec![Value::str("other")]).unwrap();
+        assert_eq!(r.resource("feed"), Some(&Value::str("other")));
+        let origin_at_other = r.resources[0].state.as_ref().unwrap().origin;
+        assert!(origin_at_other >= origin_after_upload);
+        r.data().other_later = true;
+        r.act("write", vec![]).unwrap();
+        let save = r.take_requests().pop().unwrap();
+        r.fulfill(
+            save.ticket,
+            Outcome::Response(Response {
+                status: 200,
+                headers: vec![],
+                body: vec![],
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        let _reconcile = r.take_requests();
+        assert_eq!(r.shown_resource("feed"), Some(&Value::str("with-write")));
+
+        // Returning to "u" replays the upload's ledger entry without advancing origin past the write.
+        r.act("pick", vec![Value::str("u")]).unwrap();
+        assert!(r.take_requests().is_empty());
+        assert_eq!(
+            r.resources[0].state.as_ref().unwrap().origin,
+            origin_at_other,
+            "replayed upload must keep the resource's standing origin, not stamp writes.tick()"
+        );
+        assert_eq!(
+            r.shown_resource("feed"),
+            Some(&Value::str("with-write")),
+            "writes landed after the upload must not count as answered by its replay"
+        );
+    }
 }
