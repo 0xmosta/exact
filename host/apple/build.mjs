@@ -19,7 +19,7 @@ import { assembleMac, assembleIOS, buildIntents, shortcutKeys, searchKeys, place
 import { embedArmReach, writeEmbedBundle } from './embed.mjs';
 import { EXTENSION_KINDS, assertNotificationServiceGrants, extensionKinds, notificationService, notificationServiceDirectory, notificationServicePlatformRefusal, shareTargetOn, staleModuleCache, withoutExtensions } from './extensions.mjs';
 import { buildWatch, watchCompanion, watchProfiles, watchSyncSelected } from './watch.mjs';
-import { spawn, spawnSync, swiftDebugInfo, swiftOptimization } from './toolchain.mjs';
+import { ipaZip, spawn, spawnSync, swiftDebugInfo, swiftOptimization } from './toolchain.mjs';
 import { metalRequired, metalToolchainInstructions } from './metal.mjs';
 import { metalVersion, svgFilterLibrary, svgFilterLibraryName } from './svg-filter.mjs';
 export { metalVersion, svgFilterLibrary, svgFilterLibraryName };
@@ -1372,7 +1372,7 @@ async function main(args, lockHeld = false) {
     cpSync(paths.bundle, resolve(payload, 'Payload', basename(paths.bundle)), { recursive: true, verbatimSymlinks: true });
     mkdirSync(dirname(ipa), { recursive: true });
     rmSync(ipa, { force: true });
-    run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', resolve(payload, 'Payload'), ipa]);
+    run('ditto', ipaZip(resolve(payload, 'Payload'), ipa));
     console.log(`host/apple: ${ipa} (${prof ? `signed by ${prof.name}` : 'ad-hoc signed, for re-signing'}, ${timing()}${svgFilterBuilt ? '' : '; no SVG filter kernels (no Metal toolchain)'}); symbols: ${stripped ? `${stripped.dsym} (${(stripped.saved / 1048576).toFixed(1)} MB off the executable)` : 'kept (development)'}${frameworkSymbols.count ? `, ${frameworkSymbols.dir} (${frameworkSymbols.count} frameworks, ${(frameworkSymbols.saved / 1048576).toFixed(1)} MB off them)` : ''}`);
     if (args.includes('--json')) reportBuilt({ path: ipa, ...built() }); return;
   }

@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as appleToolchain from './toolchain.mjs';
-import { appleCommand, crossSdk, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
+import { appleCommand, crossSdk, ipaZip, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
 import { widgetReload } from './widgets.mjs';
 import { appleComposition } from './link.mjs';
 import { createHash } from 'node:crypto';
@@ -236,7 +236,7 @@ test('portable IPA packaging retains the Payload root, executable modes and rela
     const executable = resolve(app, 'Fixture'); writeFileSync(executable, 'fixture executable'); chmodSync(executable, 0o755);
     symlinkSync('../Fixture', resolve(app, 'Frameworks/fixture-link'));
     const archive = resolve(root, 'out/Fixture.ipa'); mkdirSync(resolve(root, 'out'));
-    const result = spawnSync(...appleCommand('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', resolve(root, 'Payload'), archive], { encoding: 'utf8' }, 'linux'));
+    const result = spawnSync(...appleCommand('ditto', ipaZip(resolve(root, 'Payload'), archive), { encoding: 'utf8' }, 'linux'));
     expect(result.status).toBe(0);
     const extracted = resolve(root, 'unpacked'); mkdirSync(extracted);
     expect(spawnSync('unzip', ['-q', archive, '-d', extracted]).status).toBe(0);
