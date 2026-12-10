@@ -127,10 +127,14 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     // Renaming walks the child's authored tree while the caller's inline
     // frames remain live. Refuse an over-deep expansion before that walk.
-    if exceeds_site_budget(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth) {
+    if let Some(depth) = exceeded_site_depth(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth)
+    {
         ctx.refuse(
             "syntax-inline-depth",
-            "inlined views nest more than 256 sites deep",
+            format!(
+                "inlined views nest {depth} sites deep, over the limit of {}",
+                crate::MAX_SITE_DEPTH
+            ),
             *span,
         );
         return None;
@@ -876,18 +880,19 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
     .any(|(node, _)| matches!(node, Node::Children { .. }))
 }
 
-fn exceeds_site_budget(
+fn exceeded_site_depth(
     nodes: &[Node],
     file: &crate::File,
     discarded_slots: &BTreeSet<String>,
     parent_depth: usize,
-) -> bool {
+) -> Option<usize> {
+    let mut max_depth = parent_depth;
     let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
     while let Some((node, parent_depth)) = pending.pop() {
         let depth =
             parent_depth + usize::from(!matches!(node, Node::Use { .. } | Node::Children { .. }));
-        if depth > 256 {
-            return true;
+        if depth > max_depth {
+            max_depth = depth;
         }
         match node {
             Node::Element { children, .. } => {
@@ -916,7 +921,7 @@ fn exceeds_site_budget(
             Node::Children { .. } => {}
         }
     }
-    false
+    (max_depth > crate::MAX_SITE_DEPTH).then_some(max_depth)
 }
 
 /// Indices of `captures` read anywhere in `stmts` (expanded same-component

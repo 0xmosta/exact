@@ -1158,10 +1158,17 @@ impl Parser {
     // ---- view -------------------------------------------------------------
 
     fn node(&mut self) -> R<Node> {
-        // The compiler accepts at most 256 nested sites. Refuse before constructing
-        // a deeper AST: all later compiler passes recursively walk this tree.
-        if self.view_depth >= 256 {
-            return self.err("syntax-view-depth", "views nest more than 256 sites deep");
+        // Refuse before constructing an AST deeper than `MAX_SITE_DEPTH`: later
+        // compiler passes and runtime realization walk this tree recursively.
+        if self.view_depth >= crate::MAX_SITE_DEPTH {
+            return self.err(
+                "syntax-view-depth",
+                format!(
+                    "views nest {} sites deep, over the limit of {}",
+                    self.view_depth + 1,
+                    crate::MAX_SITE_DEPTH
+                ),
+            );
         }
         self.view_depth += 1;
         let result = self.node_inner();

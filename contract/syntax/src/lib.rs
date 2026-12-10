@@ -50,6 +50,11 @@ mod walk;
 pub const MODULE_PLATFORMS: [&str; 7] =
     ["ios", "tvos", "macos", "web", "linux", "windows", "android"];
 
+/// Maximum nesting depth of view sites (elements and region constructs).
+/// Matches `exact_plan::MAX_SITE_DEPTH`, keeping compilation on a 2 MiB thread
+/// and runtime boot within the 8 MiB owner stack (`OWNER_STACK_BYTES`).
+pub const MAX_SITE_DEPTH: usize = 256;
+
 pub use ast::*;
 pub use clock::{resolve_clock_timelines, resolve_clock_timelines_in};
 pub use inline::{

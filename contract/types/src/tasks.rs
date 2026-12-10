@@ -195,11 +195,9 @@ pub(crate) fn foreign_source(file: &contract_syntax::File, child: &Component) ->
     use contract_syntax::ModuleKind;
     let package = child.params.package.as_deref()?;
     let own = || file.modules.iter().filter(|m| m.package == package);
-    let reads = |source: &str| {
-        own().any(|m| m.kind == ModuleKind::Source && (m.name == source || m.declared == source))
-    };
-    // A send's declared name without its `use` is the app's data, so only its
-    // name in scope counts.
+    // A name in scope identifies its module uniquely; a bare declared name
+    // without a `use` is the app's data, not the package's own.
+    let reads = |source: &str| own().any(|m| m.kind == ModuleKind::Source && m.name == source);
     let sends = |source: &str| {
         reads(source) || own().any(|m| m.kind == ModuleKind::Send && m.name == source)
     };

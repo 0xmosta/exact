@@ -365,3 +365,123 @@ component Comments
     );
     assert!(!e.message.contains("__"), "{e}");
 }
+
+#[test]
+fn same_named_foreign_source_and_send_are_refused_in_either_use_order() {
+    let app = App::new("same-name-order");
+    app.package(
+        "comments",
+        r#"{"source": "load", "options": {"post": "string"}, "answers": "Thread"},
+    {"source": "sharedSend", "options": {"post": "string"}, "answers": "Thread"},
+    {"source": "sharedEffect", "options": {"post": "string"}, "answers": "Thread"}"#,
+    );
+    app.package(
+        "other",
+        r#"{"source": "load", "options": {"post": "string"}, "answers": "Thread"},
+    {"send": "sharedSend", "options": {"post": "string"}, "answers": "Thread"},
+    {"send": "sharedEffect", "options": {"post": "string"}, "answers": null}"#,
+    );
+    let orders = |other_use: &str, own_use: &str| {
+        [
+            format!("{other_use}\n{own_use}"),
+            format!("{own_use}\n{other_use}"),
+        ]
+    };
+
+    // Foreign source whose declared name matches own package's source: refused identically in both `use` orders.
+    let mut read_messages = Vec::new();
+    for uses in orders(
+        r#"use load as remote, Thread as OtherThread from "@scratch/other""#,
+        r#"use Thread from "@scratch/comments""#,
+    ) {
+        let e = app
+            .compile(
+                &uses,
+                "resource thread = remote(post=post) as shape OtherThread",
+                "busy = true",
+            )
+            .unwrap_err();
+        assert_eq!(e.id, "type-package-source", "{uses}: {e}");
+        assert!(
+            e.message
+                .contains("asks `@scratch/other`'s `load`, not `@scratch/comments`'s own"),
+            "{uses}: {e}"
+        );
+        assert!(
+            e.message
+                .contains("Use `@scratch/comments`'s own `load`, or make"),
+            "{uses}: {e}"
+        );
+        read_messages.push(e.message);
+    }
+    assert_eq!(read_messages[0], read_messages[1]);
+
+    // Own source name written without `use` is an app source, not the package's own.
+    let no_use = app
+        .compile(
+            r#"use Thread from "@scratch/comments""#,
+            "resource thread = load(post) as shape Thread",
+            "busy = true",
+        )
+        .unwrap_err();
+    assert_eq!(no_use.id, "type-package-source", "{no_use}");
+    assert!(
+        no_use
+            .message
+            .contains("asks `load`, which no `use` makes `@scratch/comments`'s own"),
+        "{no_use}"
+    );
+
+    // Foreign answering send whose declared name matches own package's source: refused identically in both `use` orders.
+    let mut send_messages = Vec::new();
+    for uses in orders(
+        r#"use sharedSend as remote, Thread as OtherThread from "@scratch/other""#,
+        r#"use Thread from "@scratch/comments""#,
+    ) {
+        let e = app
+            .compile(
+                &uses,
+                "mutation posted as shape OtherThread",
+                "send posted = remote(post=post)",
+            )
+            .unwrap_err();
+        assert_eq!(e.id, "type-package-source", "{uses}: {e}");
+        assert!(
+            e.message
+                .contains("asks `@scratch/other`'s `sharedSend`, not `@scratch/comments`'s own"),
+            "{uses}: {e}"
+        );
+        send_messages.push(e.message);
+    }
+    assert_eq!(send_messages[0], send_messages[1]);
+
+    // Foreign no-answer send (statement) whose declared name matches own package's source: refused in both `use` orders.
+    let mut effect_messages = Vec::new();
+    for uses in orders(
+        r#"use sharedEffect as remote from "@scratch/other""#,
+        r#"use Thread from "@scratch/comments""#,
+    ) {
+        let e = app.compile(&uses, "", "remote(post=post)").unwrap_err();
+        assert_eq!(e.id, "type-package-source", "{uses}: {e}");
+        assert!(
+            e.message
+                .contains("asks `@scratch/other`'s `sharedEffect`, not `@scratch/comments`'s own"),
+            "{uses}: {e}"
+        );
+        effect_messages.push(e.message);
+    }
+    assert_eq!(effect_messages[0], effect_messages[1]);
+
+    // Using own package's `load` still succeeds in either `use` order even when `@scratch/other`'s `load` is also imported.
+    for uses in orders(
+        r#"use load as remote from "@scratch/other""#,
+        r#"use load as ownLoad, Thread from "@scratch/comments""#,
+    ) {
+        app.compile(
+            &uses,
+            "resource thread = ownLoad(post=post) as shape Thread",
+            "busy = true",
+        )
+        .unwrap_or_else(|e| panic!("{uses}: {e}"));
+    }
+}

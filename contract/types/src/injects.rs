@@ -94,10 +94,14 @@ fn check_inject_nodes<'a>(
 ) -> Result<(), TypeError> {
     for node in nodes {
         let is_site = !matches!(node, Node::Use { .. } | Node::Children { .. });
-        if is_site && site_depth >= 256 {
+        if is_site && site_depth >= contract_syntax::MAX_SITE_DEPTH {
             return err(
                 "syntax-inline-depth",
-                "inlined views nest more than 256 sites deep",
+                format!(
+                    "inlined views nest {} sites deep, over the limit of {}",
+                    site_depth + 1,
+                    contract_syntax::MAX_SITE_DEPTH
+                ),
                 node.span(),
             );
         }

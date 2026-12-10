@@ -190,9 +190,10 @@ impl std::fmt::Display for BakeError {
                  the refusal in the source (`e.code === 'bake'` in TypeScript) and answer a \
                  placeholder; every host asks the source again at launch"
             ),
-            BakeError::Runner(RunnerError::Plan(e @ exact_plan::PlanError::BadCount { .. })) => {
-                write!(f, "{e}")
-            }
+            BakeError::Runner(RunnerError::Plan(
+                e @ (exact_plan::PlanError::BadCount { .. }
+                | exact_plan::PlanError::SiteTooDeep { .. }),
+            )) => write!(f, "{e}"),
             BakeError::Runner(e) => write!(f, "{e:?}"),
             BakeError::Lint { id, message, .. } => write!(f, "[{id}] {message}"),
         }

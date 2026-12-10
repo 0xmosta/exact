@@ -439,8 +439,15 @@ impl Parser {
         // A label on a container is its first text child on every host
         // (LLP 1017.001 for buttons).
         if matches!(word.as_str(), "button" | "blockquote" | "li") && positional.len() == 1 {
-            if self.view_depth >= 256 {
-                return self.err("syntax-view-depth", "views nest more than 256 sites deep");
+            if self.view_depth >= crate::MAX_SITE_DEPTH {
+                return self.err(
+                    "syntax-view-depth",
+                    format!(
+                        "views nest {} sites deep, over the limit of {}",
+                        self.view_depth + 1,
+                        crate::MAX_SITE_DEPTH
+                    ),
+                );
             }
             children.insert(
                 0,
