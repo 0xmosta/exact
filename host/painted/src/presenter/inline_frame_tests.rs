@@ -1318,3 +1318,87 @@ fn retained_content_region_keeps_inline_frames_while_pending_and_clears_on_scale
     );
     drop(gate);
 }
+
+#[test]
+fn bare_empty_text_all_empty_paragraph_and_padded_empty_parent_have_frames() {
+    // 1. Bare `text id="empty"` without a text literal matches `text "" id="empty"`.
+    let mut with_literal = boot(&app(
+        "text \"Hi\"\ntext \"\" id=\"empty\"\ntext \" there\"",
+        "",
+        "",
+        &["empty"],
+    ));
+    let mut bare = boot(&app(
+        "text \"Hi\"\ntext id=\"empty\"\ntext \" there\"",
+        "",
+        "",
+        &["empty"],
+    ));
+    close(relative(&mut bare, 0), relative(&mut with_literal, 0), 0.01);
+
+    // 2. All-empty unpadded paragraph (`text "" id="empty"` and bare `text id="bare"`):
+    // both return their aligned insertion rectangle rather than `unavailable`.
+    let mut all_empty = boot(&app(
+        "text \"\" id=\"empty\"\ntext id=\"bare\"",
+        "text-align=\"center\"",
+        "",
+        &["empty", "bare"],
+    ));
+    let empty_rect = relative(&mut all_empty, 0);
+    let bare_rect = relative(&mut all_empty, 1);
+    close(empty_rect, [130., 0., 0., 19.], 1.5);
+    close(bare_rect, empty_rect, 0.01);
+
+    // 3. All-empty padded paragraph: shares cached line layout between
+    // measurement and paint without re-laying out, and returns its border box.
+    let solo_plan = crate::test_plan(
+        r#"component App
+  view
+    column
+      text testId="paragraph" font-size=16 line-height="20px" width=260
+        text "" id="padded" padding="3px 5px"
+"#,
+    );
+    let (mut solo, err) = Presenter::boot_with_fixture_fonts(
+        &solo_plan,
+        (),
+        (400., 600.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    let layouts_after_measure = solo.text.borrow().layout_calls;
+    assert!(layouts_after_measure > 0);
+    let _ = solo.frame();
+    assert_eq!(
+        solo.text.borrow().layout_calls,
+        layouts_after_measure,
+        "all-empty padded paragraph must share cached layout between measure and paint"
+    );
+    let mut padded = boot(&app(
+        "text \"\" id=\"padded\" padding=\"3px 5px\"",
+        "",
+        "",
+        &["padded"],
+    ));
+    close(relative(&mut padded, 0), [0., -3., 10., 25.], 1.5);
+
+    // 4. Inline parent over multiple padded empty children spans all children in LTR and RTL.
+    for dir in ["ltr", "rtl"] {
+        let mut p = boot(&app(
+            "text id=\"outer\" padding=\"2px 4px\" margin-left=6 margin-right=6\n  text \"\" id=\"a\" padding=\"0 3px\"\n  text \"\" id=\"b\" padding=\"0 5px\"",
+            &format!("direction=\"{dir}\""),
+            "",
+            &["outer", "a", "b"],
+        ));
+        let outer = relative(&mut p, 0);
+        let a = relative(&mut p, 1);
+        let b = relative(&mut p, 2);
+        // Outer width = 4 + (3+3) + (5+5) + 4 = 24; a = 6; b = 10.
+        assert!((outer[2] - 24.).abs() < 0.05, "dir={dir} outer={outer:?}");
+        assert!((a[2] - 6.).abs() < 0.05, "dir={dir} a={a:?}");
+        assert!((b[2] - 10.).abs() < 0.05, "dir={dir} b={b:?}");
+    }
+}

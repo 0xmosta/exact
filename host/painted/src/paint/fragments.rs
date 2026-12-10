@@ -71,23 +71,36 @@ impl Painter {
                 exact_kernel::text::Markup::from_prop(node.props.str(PropId::Markup)),
             )
         };
+        let has_inline_text = node.props.str(PropId::Text).is_none()
+            && node.children().iter().any(|&c| {
+                kernel
+                    .node(c)
+                    .is_some_and(|n| n.node_type == NodeType::Text && n.is_shown_run())
+            });
         let paragraph = if let Some(stamp) = node.paragraph_stamp() {
             // @ref LLP 1043.000 §3 D7 — ordinary text takes the same
             // retained identity path; flow only adds exclusion geometry.
-            self.text.borrow_mut().flow_identified(
+            let shapes: Vec<_> = node
+                .flow_shapes()
+                .iter()
+                .map(|s| s.translate(-geometry.inset.0, -geometry.inset.1))
+                .collect();
+            let mut text = self.text.borrow_mut();
+            text.flow_identified(
                 &stamp,
                 width,
-                &node
-                    .flow_shapes()
-                    .iter()
-                    .map(|s| s.translate(-geometry.inset.0, -geometry.inset.1))
-                    .collect::<Vec<_>>(),
+                &shapes,
                 self.accepted_text.get(&node.key),
-                build,
+                &build,
             )
+            .or_else(|| {
+                has_inline_text
+                    .then(|| text.empty_paragraph_identified(&stamp, Some(width), &build))
+            })
         } else {
             let spec = build();
-            (!spec.is_empty()).then(|| self.text.borrow_mut().paragraph(&spec, Some(width)))
+            (!spec.is_empty() || has_inline_text)
+                .then(|| self.text.borrow_mut().paragraph(&spec, Some(width)))
         };
         let paragraph = paragraph?;
         let mut palette = Vec::new();

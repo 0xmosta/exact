@@ -319,9 +319,9 @@ impl<D: DataSource> Presenter<D> {
         had
     }
 
-    /// Publish one scroller's (or the page's) current offset to the runner,
-    /// displaced under any safe-area claim so `frame()` and `scrollMetrics()`
-    /// observe it immediately without waiting for `publish_scroll`.
+    /// Publish one scroller's (or the page's) current offset and settled zoom
+    /// to the runner, displaced under any safe-area claim so `frame()` and
+    /// `scrollMetrics()` observe it immediately without waiting for `publish_scroll`.
     pub(in crate::presenter) fn publish_scroll_offset(&mut self, id: ViewId) {
         if id == PAGE {
             let (x, y) = self.page;
@@ -330,10 +330,32 @@ impl<D: DataSource> Presenter<D> {
                 .scrolled(None, f64::from(x), f64::from(y));
         } else {
             let (x, y) = self.shown_offset(id);
-            self.host
-                .runner_mut()
-                .scrolled(Some(id), f64::from(x), f64::from(y));
+            let zoom = self
+                .host
+                .kernel()
+                .node(id)
+                .and_then(|n| self.brush.zoom_of(&n))
+                .map(f64::from);
+            let runner = self.host.runner_mut();
+            runner.scrolled(Some(id), f64::from(x), f64::from(y));
+            runner.scroll_zoom(id, zoom);
         }
+    }
+
+    /// Publish every zoomable scroller's settled zoom factor to the runner.
+    pub(in crate::presenter) fn publish_scroll_zooms(&mut self) {
+        let zooms: Vec<(ViewId, f64)> = {
+            let kernel = self.host.kernel();
+            self.zooms
+                .containers
+                .iter()
+                .filter_map(|&id| {
+                    let z = kernel.node(id).and_then(|n| self.brush.zoom_of(&n))?;
+                    Some((id, f64::from(z)))
+                })
+                .collect()
+        };
+        self.host.runner_mut().set_scroll_zooms(&zooms);
     }
 
     /// Tell the runner where every scroller and the page stand, for
@@ -351,6 +373,7 @@ impl<D: DataSource> Presenter<D> {
         for (id, (left, top)) in shown {
             runner.scrolled(Some(*id), f64::from(*left), f64::from(*top));
         }
+        self.publish_scroll_zooms();
         self.place_split();
         // The owners a scroll moved take their window maps with them
         self.refresh_owner_updates();

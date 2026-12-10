@@ -611,7 +611,12 @@ impl ShapedSource {
             .iter()
             .map(|line| {
                 let broken = line.layout.lock().expect("layout lock");
-                broken.layout.calculate_content_widths().min + line.inset.1
+                let empty = if line.text.is_empty() {
+                    line.rooms.iter().map(|r| r.w).sum::<f32>()
+                } else {
+                    0.0
+                };
+                broken.layout.calculate_content_widths().min + empty + line.inset.1
             })
             .fold(0.0, f32::max)
     }
@@ -736,20 +741,32 @@ impl ShapedSource {
             out.glyphs.reserve(clusters);
             for (i, line) in layout.lines().enumerate() {
                 let start = out.glyphs.len() as u32;
-                let content = lines::extract(
-                    &line,
-                    styles,
-                    shift,
-                    lines::Rooms {
+                let indent = if i == 0 { hard.indent } else { 0.0 };
+                let (content, line_x) = if hard.text.is_empty() && !hard.rooms.is_empty() {
+                    let avail = width.map(|w| (w - rest).max(0.0));
+                    lines::extract_empty_rooms(
+                        &hard.rooms,
+                        avail,
+                        shift,
+                        indent,
+                        align,
+                        rtl,
+                        &mut out,
+                    )
+                } else {
+                    let rooms = lines::Rooms {
                         rooms: &hard.rooms,
                         boxes: &hard.box_leads,
                         clone_spans: &hard.clone_spans,
                         text: &hard.text,
                         preserves,
                         rtl,
-                    },
-                    &mut out,
-                );
+                    };
+                    (
+                        lines::extract(&line, styles, shift, rooms, &mut out),
+                        lines::line_left(line.metrics(), shift),
+                    )
+                };
                 let m = line.metrics();
                 // A collapsible space that ends a line hangs; a preserved
                 // one counts where the hard line ends (`pre`, `pre-wrap`).
@@ -759,13 +776,12 @@ impl ShapedSource {
                 } else {
                     m.trailing_whitespace
                 };
-                let indent = if i == 0 { hard.indent } else { 0.0 };
                 out.lines.push(LayoutLine {
                     hard: h as u32,
                     run_base: hard.run_base,
                     glyphs: (start, out.glyphs.len() as u32),
                     w: (content - trailing + indent).max(0.0) + rest,
-                    x: lines::line_left(m, shift),
+                    x: line_x,
                     ..LayoutLine::default()
                 });
                 if ellipsis {

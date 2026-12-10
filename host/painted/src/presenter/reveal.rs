@@ -425,6 +425,13 @@ impl<D: DataSource> Presenter<D> {
     /// `scroll-restoration="manual"` stays where it is.
     fn open_arrived(&mut self, route: ViewId) {
         let limits = self.collection_scroll_limits();
+        let collections: BTreeMap<ViewId, exact_runner::ListAxis> = self
+            .host
+            .runner()
+            .collections()
+            .into_iter()
+            .map(|c| (c.view, c.axis))
+            .collect();
         let kernel = self.host.kernel();
         let scrolls = programmatic_scrolls;
         let opening: Vec<_> = (kernel.preorder_where(&[route], |_, props| {
@@ -455,10 +462,30 @@ impl<D: DataSource> Presenter<D> {
                     .unwrap_or(0.) as f32
             };
             let at = if node.props.str(PropId::ScrollStart) == Some("end") {
-                (
-                    self.scroll_of(id).0,
-                    if scrolls(y) { ry } else { self.scroll_of(id).1 },
-                )
+                let axis = collections.get(&id).copied();
+                let horizontal = axis.map_or_else(
+                    || {
+                        if node.style.display == exact_kernel::Display::Flex {
+                            matches!(
+                                node.style.flex_direction,
+                                exact_kernel::FlexDirection::Row
+                                    | exact_kernel::FlexDirection::RowReverse
+                            )
+                        } else {
+                            scrolls(x) && (!scrolls(y) || (rx > min_x && ry <= min_y))
+                        }
+                    },
+                    |axis| axis == exact_runner::ListAxis::Horizontal,
+                );
+                let [rev_x, rev_y] = node.content_reversed();
+                let cur = self.scroll_of(id);
+                if horizontal {
+                    let end = if axis.is_none() && rev_x { min_x } else { rx };
+                    (if scrolls(x) { end } else { cur.0 }, cur.1)
+                } else {
+                    let end = if axis.is_none() && rev_y { min_y } else { ry };
+                    (cur.0, if scrolls(y) { end } else { cur.1 })
+                }
             } else {
                 (
                     if scrolls(x) {
