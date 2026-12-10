@@ -29,7 +29,7 @@ import { captureSwiftNames, wantsSwiftNames, writeSwiftNames } from '../../scrip
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { closeSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { armArgs, armSourceKey, armOutput, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeArmArgs, rosterRoutes, snapshotSources, moduleFrameworks, probeDigest } from './arms.mjs';
+import { appModuleIncrementalConfig, armArgs, armSourceKey, armOutput, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeArmArgs, prepareIncrementalSwiftDir, rosterRoutes, snapshotSources, moduleFrameworks, probeDigest } from './arms.mjs';
 import { HOST_MACOS, freeSpace, ROOM_GB } from '../../scripts/filesystem.mjs';
 import { documentTypes, exportedTypes, importedTypes, openingLinks, webPageTypes, browserEntitlements } from './documents.mjs';
 import { appleFrameSources, appleVariantBuildDir, appClip, associatedDomains as claimedDomains, appleExecutableName, HOST_DEV, PINNED_RUST, checkModuleRoster, moduleDirectory, copyShaders, cargoProductClaims, awaitBuildOutput, cargoLibraryTarget, claimBuildOutput, appSourceKey, bakeOutput, buildBake, contractLast, bakeTarget, developmentBuildEnv, developmentURLScheme, gpuModules, hermesBundle, injectedProfiles, resolveApp, scopeAppTarget, verifyBakeFiles } from '../../scripts/app.mjs';
@@ -1029,14 +1029,14 @@ async function main(args, lockHeld = false) {
   // Host arms are shared; an app's module artifact stays in its own directory.
   // Each is written under this process's name and renamed because another build may
   // compile it concurrently; a cached copy is marked used so `evictArms` keeps it.
-  const snapshot = snapshotSources(modules.apple, resolve(webBuildDir, 'module-sources')); if (modules.apple.length) console.log(`host/apple: the app's Swift modules compile as they are now (${modules.apple.length} copied); an edit from here on needs another build`);
+  const snapshot = snapshotSources(modules.apple, resolve(!production && !distribution ? linkRoot : webBuildDir, 'module-sources')); if (modules.apple.length) console.log(`host/apple: the app's Swift modules compile as they are now (${modules.apple.length} copied); an edit from here on needs another build`);
   { const folder = moduleDirectory(app.dir, tv ? 'tvos' : ios ? 'ios' : 'macos'), serviceFolder = notificationServiceDirectory(app), below = (d, depth = 0) => depth > 3 || d === serviceFolder ? [] : readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() && !/\.(xcframework|framework|bundle|app)$/.test(e.name) ? below(resolve(d, e.name), depth + 1) : e.isFile() && depth && e.name.endsWith('.swift') ? [resolve(d, e.name)] : []); const skipped = existsSync(folder) ? below(folder) : []; if (skipped.length) console.warn(`host/apple: ${skipped.length} Swift file${skipped.length === 1 ? '' : 's'} below ${relative(app.dir, folder)} ${skipped.length === 1 ? 'is' : 'are'} not compiled (${skipped.slice(0, 4).map(f => relative(folder, f)).join(', ')}${skipped.length > 4 ? ', …' : ''}): a module's Swift is the folder's own files, not its subfolders' (LLP 1156.002 D10)`); }
   // Where a module's Swift packages compile (LLP 1133.001 D5), this build's own: an arm's key names it `<packages>`.
   const packageDir = resolve(webBuildDir, 'packages');
   // A roster probe route's packages compile for its own target, in a directory of its own (`rosterRoutes`).
   const packageTargets = new Map([[packageDir, [sdkName, ios ? ['-target', moduleTripleFor(app, true, device, tv), '-sdk', sdk] : ['-target', moduleTripleFor(app, false)]]]]);
   const armKeyOptions = (built, extra = '') => ({ built, snapshot, packageDir, packageDirs: [...packageTargets.keys()], linkRoot, swiftc, extra, root, appDir: app.dir, swiftRootDir: swiftRoot(app) });
-  const arm = (args, source, built, extra = '', own = false, optional = false, prepare = null) => { // optional: placing a failed one answers its log's path
+  const arm = (args, source, built, extra = '', own = false, optional = false, prepare = null, { incremental = null } = {}) => { // optional: placing a failed one answers its log's path
     args = armArgs(args, built); const sources = [].concat(source), key = armSourceKey(args, sources, armKeyOptions(built, extra));
     const dir = resolve(own ? linkRoot : packagesRoot, 'arms'), cached = resolve(dir, `${key}-${basename(built)}`);
     try { const now = new Date(); utimesSync(cached, now, now); copyFileSync(cached, built); return Object.assign(async () => true, { cached }); } catch {} // none, or evicted meanwhile
@@ -1044,7 +1044,8 @@ async function main(args, lockHeld = false) {
     const start = () => {
       if (aborted) throw new Error('host/apple: build aborted');
       const making = armOutput(dir, key, built), log = resolve(webBuildDir, `arm-${beside.length}.log`);
-      const compile = startApple('xcrun', args.map(a => a === built ? making : a), log, { authored: snapshot.authored });
+      const incArgs = incremental ? prepareIncrementalSwiftDir(incremental.dir, incremental.sources, incremental.stamp).args : [];
+      const compile = startApple('xcrun', [...args.map(a => a === built ? making : a), ...incArgs], log, { authored: snapshot.authored });
       beside.push(compile); return { making, log, compile };
     };
     const running = prepare ? Promise.resolve(prepare()).then(start) : Promise.resolve(start());
@@ -1111,7 +1112,7 @@ async function main(args, lockHeld = false) {
     writeFileSync(copy, `#sourceLocation(file: ${JSON.stringify(loc)}, line: 1)\n${body}`);
     return copy;
   })), packageSources = packages.length ? [seam, ...packageCopies.flat()] : [];
-  if (composing) writeFileSync(composed, composedModule(packages, modules.apple.length > 0, configured));
+  if (composing) { const text = composedModule(packages, modules.apple.length > 0, configured); if (!existsSync(composed) || readFileSync(composed, 'utf8') !== text) writeFileSync(composed, text); }
   if (composing) writeDataKeys(app, dataKeys, ios ? 'ios' : 'macos');
   const formaNames = composing ? writeSwiftNames(app, swiftNames, bakedPlan, linkRoot) : null; // @ref LLP 1121 D12
   const moduleSources = composing ? [...moduleSeam(resolve, root), composed, ...(existsSync(formaNames) ? [formaNames] : []), dataKeys, ...snapshot.copies] : [];
@@ -1147,7 +1148,9 @@ async function main(args, lockHeld = false) {
   const packagesReady = placePackages(packageDir);
   packagesReady.catch(() => {}); background.push(packagesReady);
   const appModuleTarget = ios ? ['-target', moduleTripleFor(app, true, device, tv), '-sdk', sdk] : macTarget;
-  const appModuleTask = modulesBuilt ? ensurePackages().then(() => arm(moduleArgs(sdkName, appModuleTarget, modulesBuilt, ios, ios && !device, ios ? iosArch : macArch), [...moduleSources, ...packageSources], modulesBuilt, frameworkStamp(ios, ios && !device, ios ? iosArch : macArch) + packageStamp(packageDir), true)()) : null;
+  const appModuleStamp = modulesBuilt ? frameworkStamp(ios, ios && !device, ios ? iosArch : macArch) : '';
+  const appModuleIncremental = appModuleIncrementalConfig({ production, distribution, moduleSources, linkRoot, sdkName, target: appModuleTarget, optimization: swiftOptimization(), swiftc, frameworkStamp: appModuleStamp, packageStamp: packageStamp(packageDir) });
+  const appModuleTask = modulesBuilt ? ensurePackages().then(() => arm(moduleArgs(sdkName, appModuleTarget, modulesBuilt, ios, ios && !device, ios ? iosArch : macArch), [...moduleSources, ...packageSources], modulesBuilt, appModuleStamp + packageStamp(packageDir), true, false, null, { incremental: appModuleIncremental })()) : null;
   appModuleTask?.catch(() => {}); if (appModuleTask) background.push(appModuleTask);
   let rosterKeys = {}; if (process.platform === 'linux') rmSync(resolve(linkRoot, 'native-probes.json'), { force: true });
   const probeless = process.platform === 'linux' && !production && !distribution && !process.env.EXACT_NATIVE_ROSTERS;

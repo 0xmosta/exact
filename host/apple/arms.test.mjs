@@ -1,10 +1,11 @@
 import { test, expect } from 'bun:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { armArgs, armKey, armSourceKey, armOutput, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeModuleCacheArgs, packageKeyArgs, probeDigest, rosterRoutes, snapshotSources } from './arms.mjs';
+import { appModuleIncrementalConfig, armArgs, armKey, armSourceKey, armOutput, contentStamp, evictArms, hasIntentSignal, keepRoster, keptRoster, normalizeModuleCacheArgs, packageKeyArgs, prepareIncrementalSwiftDir, probeDigest, rosterRoutes, snapshotSources } from './arms.mjs';
 import { staleModuleCache } from './extensions.mjs';
 import { gathered, nativeIntentModule } from './intents.mjs';
 
@@ -394,3 +395,133 @@ test('snapshotSources preserves mtime of unchanged files and prunes removed ones
     expect(readFileSync(second.copies[0], 'utf8')).toBe('let a = 2\n');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('prepareIncrementalSwiftDir prunes stale artifacts and wipes on stamp change', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-inc-dir-'));
+  try {
+    const inc = resolve(dir, 'inc');
+    const a = resolve(dir, 'A.swift'), b = resolve(dir, 'B.swift');
+    const stamp1 = { swiftc: 'swift-6.2', sdkName: 'macosx', target: ['-target', 'arm64-apple-macosx14.0'], optimization: '-O', frameworkStamp: '[]', packageStamp: '' };
+    const first = prepareIncrementalSwiftDir(inc, [a, b], stamp1);
+    expect(first.args.slice(0, 3)).toEqual(['-incremental', '-enable-batch-mode', '-output-file-map']);
+    const map1 = JSON.parse(readFileSync(first.mapPath, 'utf8'));
+    expect(map1['']['swift-dependencies']).toBe(resolve(inc, 'master.swiftdeps'));
+    expect(map1[a].object.endsWith('.o')).toBe(true);
+    expect(map1[b].object.endsWith('.o')).toBe(true);
+    // Simulate compiler outputs for A, B, and master.
+    writeFileSync(resolve(inc, 'master.swiftdeps'), 'master');
+    for (const entry of [map1[a], map1[b]]) {
+      writeFileSync(entry.object, 'obj');
+      writeFileSync(entry.dependencies, 'dep');
+      writeFileSync(entry['swift-dependencies'], 'sdep');
+      writeFileSync(entry.object.replace(/\.o$/, '.dia'), 'dia');
+    }
+    // Removing B prunes B's .o/.d/.swiftdeps/.dia while keeping A's and master.swiftdeps.
+    const second = prepareIncrementalSwiftDir(inc, [a], stamp1);
+    expect(existsSync(map1[a].object)).toBe(true);
+    expect(existsSync(resolve(inc, 'master.swiftdeps'))).toBe(true);
+    expect(existsSync(map1[b].object)).toBe(false);
+    expect(existsSync(map1[b].dependencies)).toBe(false);
+    expect(existsSync(map1[b]['swift-dependencies'])).toBe(false);
+    expect(existsSync(map1[b].object.replace(/\.o$/, '.dia'))).toBe(false);
+    // Unchanged map text preserves map file mtime.
+    expect(second.stems.size).toBe(1);
+    // Changing any stamp field (compiler, SDK, target, optimization, framework/package stamp) wipes the directory.
+    const stamp2 = { ...stamp1, optimization: '-Onone' };
+    prepareIncrementalSwiftDir(inc, [a], stamp2);
+    expect(existsSync(map1[a].object)).toBe(false);
+    expect(existsSync(resolve(inc, 'master.swiftdeps'))).toBe(false);
+    // appModuleIncrementalConfig disables incremental mode for production, distribution, or <=1 source.
+    const baseCfg = { production: false, distribution: false, moduleSources: [a, b], linkRoot: dir, sdkName: 'macosx', target: ['-target', 'arm64-apple-macosx14.0'], optimization: '-O', swiftc: 'swift-6', frameworkStamp: '[]', packageStamp: '' };
+    expect(appModuleIncrementalConfig(baseCfg)?.dir).toContain('module-incremental');
+    expect(appModuleIncrementalConfig({ ...baseCfg, production: true })).toBeNull();
+    expect(appModuleIncrementalConfig({ ...baseCfg, distribution: true })).toBeNull();
+    expect(appModuleIncrementalConfig({ ...baseCfg, moduleSources: [a] })).toBeNull();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('incremental swiftc module build speeds up one-line edits and drops symbols of deleted files', () => {
+  if (process.platform !== 'darwin') return;
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-inc-swiftc-'));
+  try {
+    const authoredDir = resolve(dir, 'authored');
+    const snapDir = resolve(dir, 'snapshot');
+    const incDir = resolve(dir, 'incremental');
+    const modCache = resolve(dir, 'module-cache');
+    mkdirSync(authoredDir, { recursive: true });
+    // Generate a shared types file + 18 feature files + Entry + Removable (21 files total).
+    let shared = '';
+    for (let i = 0; i < 60; i++) {
+      const n = String(i).padStart(3, '0');
+      shared += `public struct Model${n} {\n  public var a: Int64\n  public var b: Int64\n  public init(_ seed: Int64) { self.a = seed &+ 1; self.b = seed &+ 2 }\n  public var score: Int64 { a &+ b }\n}\n`;
+    }
+    writeFileSync(resolve(authoredDir, 'Shared.swift'), shared);
+    const featureFiles = [];
+    for (let i = 0; i < 18; i++) {
+      const f = String(i).padStart(2, '0'), m = String(i).padStart(3, '0');
+      const file = resolve(authoredDir, `Feature${f}.swift`);
+      writeFileSync(file, `public func feature${f}(_ x: Int64) -> Int64 { Model${m}(x).score &+ 0 }\n`);
+      featureFiles.push(file);
+    }
+    const entryFile = resolve(authoredDir, 'Entry.swift');
+    writeFileSync(entryFile, '@_cdecl("fixture_entry")\npublic func fixtureEntry() -> Int64 {\n  var total: Int64 = 0\n'
+      + Array.from({ length: 18 }, (_, i) => `  total &+= feature${String(i).padStart(2, '0')}(${i})\n`).join('')
+      + '  return total\n}\n');
+    const removableFile = resolve(authoredDir, 'Removable.swift');
+    writeFileSync(removableFile, '@_cdecl("removable_marker")\npublic func removableMarker() -> Int64 { 42 }\n');
+
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+    const targetArgs = ['-target', `${arch}-apple-macosx14.0`];
+    const swiftcVersion = spawnSync('xcrun', ['--sdk', 'macosx', 'swiftc', '--version'], { encoding: 'utf8' }).stdout ?? '';
+    const stamp = { swiftc: swiftcVersion, sdkName: 'macosx', target: targetArgs, optimization: '-O', frameworkStamp: '[]', packageStamp: '' };
+    const dylib = resolve(dir, 'libexact_modules.dylib');
+    const compile = (authoredFiles) => {
+      const snap = snapshotSources(authoredFiles, snapDir);
+      const inc = prepareIncrementalSwiftDir(incDir, snap.copies, stamp);
+      const t0 = performance.now();
+      const r = spawnSync('xcrun', [
+        '--sdk', 'macosx', 'swiftc',
+        '-module-cache-path', modCache,
+        '-parse-as-library', '-emit-library', '-O', '-swift-version', '5',
+        '-module-name', 'ExactAppModules',
+        ...snap.copies, ...targetArgs, ...inc.args,
+        '-o', dylib,
+      ], { encoding: 'utf8' });
+      const elapsedMs = performance.now() - t0;
+      if (r.status !== 0) throw new Error(`swiftc failed (${r.status}): ${r.stderr}`);
+      return { elapsedMs, snap, inc };
+    };
+    const symbols = () => spawnSync('nm', ['-gU', dylib], { encoding: 'utf8' }).stdout ?? '';
+
+    const allFiles = [resolve(authoredDir, 'Shared.swift'), ...featureFiles, entryFile, removableFile];
+    // 1. Initial build populates incremental directory and exports both symbols.
+    const first = compile(allFiles);
+    const map1 = JSON.parse(readFileSync(first.inc.mapPath, 'utf8'));
+    const sharedObj = map1[first.snap.copies[0]].object;
+    const feature0Obj = map1[first.snap.copies[1]].object;
+    const removableObj = map1[first.snap.copies.at(-1)].object;
+    expect(existsSync(sharedObj)).toBe(true);
+    expect(existsSync(removableObj)).toBe(true);
+    expect(symbols()).toContain('_fixture_entry');
+    expect(symbols()).toContain('_removable_marker');
+
+    // Backdate unchanged object mtimes slightly so we can verify only Feature00.o is rewritten.
+    const past = new Date(Date.now() - 10_000);
+    utimesSync(sharedObj, past, past);
+    const sharedMtimeBefore = statSync(sharedObj).mtimeMs;
+
+    // 2. One-line edit to Feature00.swift: Shared.o stays untouched while Feature00.o rebuilds.
+    writeFileSync(featureFiles[0], 'public func feature00(_ x: Int64) -> Int64 { Model000(x).score &+ 7 }\n');
+    const second = compile(allFiles);
+    expect(statSync(sharedObj).mtimeMs).toBe(sharedMtimeBefore);
+    expect(statSync(feature0Obj).mtimeMs).toBeGreaterThan(sharedMtimeBefore);
+    expect(second.elapsedMs).toBeLessThan(first.elapsedMs);
+
+    // 3. Deleting Removable.swift prunes its .o/.swiftdeps/.d and removes `_removable_marker` from the dylib.
+    const withoutRemovable = allFiles.slice(0, -1);
+    compile(withoutRemovable);
+    expect(existsSync(removableObj)).toBe(false);
+    expect(symbols()).toContain('_fixture_entry');
+    expect(symbols()).not.toContain('_removable_marker');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
