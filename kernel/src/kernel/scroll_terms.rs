@@ -258,11 +258,12 @@ impl Kernel {
 
     /// How far the box `key`, no scroller, reaches past its laid-out border box on each edge, top
     /// right bottom left, in points in its layout's space (D13): on each edge
-    /// `-exact-safe-area-reach` names, or under `auto` where it paints a plain colour fill, to the
-    /// outer side of the area that reaches it where its border edge meets or lies inside that area,
-    /// no further than reach's stops; 0 elsewhere, and while the band is unavailable. Its layout,
-    /// its observations and its geometry keep its laid-out box. `None` for a scroller, whose
-    /// terms carry its reach, and for a box not live, not laid out or where the kernel is not told.
+    /// `-exact-safe-area-reach` names, or under `auto` where it paints a plain colour fill and no
+    /// ancestor lies across the area's inner side, to the outer side of the area that reaches it
+    /// where its border edge meets or lies inside that area, no further than reach's stops; 0
+    /// elsewhere, and while the band is unavailable. Its layout, its observations and its geometry
+    /// keep its laid-out box. `None` for a scroller, whose terms carry its reach, and for a box not
+    /// live, not laid out or where the kernel is not told.
     pub fn box_reach(&self, key: NodeKey) -> Option<[f32; 4]> {
         self.reach_of(key, false)
     }
@@ -311,8 +312,14 @@ impl Kernel {
             false => Pass::Drawable(self),
         };
         let reached = area::walk(arena, slot, &space, band, None, pass);
-        if holder && arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
-            named = std::array::from_fn(|e| named[e] && !reached.reserving[e]);
+        if arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
+            // A holder reaches nothing Exact reserves for it; a plain fill an ancestor lays out
+            // in the band, as a header's hairline in a title bar the page covers, paints where it
+            // lies, over that ancestor's own picture of the band
+            named = match holder {
+                true => std::array::from_fn(|e| named[e] && !reached.reserving[e]),
+                false => std::array::from_fn(|e| named[e] && !reached.spanned[e]),
+            };
         }
         let (sides, stops) = (&reached.sides, reached.stops);
         Some(reach_on(self, slot, &space, sides, reached.spanned, named, stops).0)

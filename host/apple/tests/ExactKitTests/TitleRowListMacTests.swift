@@ -6,7 +6,8 @@ import XCTest
 /// A list below the page's own title row (LLP 1039 D8, LLP 1123 D13): under `viewport-fit="cover"` the row fills the
 /// title bar's band and the list starts at the band's inner side, so the list is no scroller at the window's top and
 /// its scroll view stays in its box, under a bare title bar and under `window-controls-overlay`'s toolbar alike. A list
-/// at the window's top still runs under the band and takes it as its content inset.
+/// at the window's top still runs under the band and takes it as its content inset. The row's translucent hairline
+/// along its bottom paints where it lies, and the row's white shows over the rest of the band.
 final class TitleRowListMacTests: XCTestCase {
     private static let plans = [false: Result { try plan(header: false) }, true: Result { try plan(header: true) }]
     private static func plan(header: Bool) throws -> Data {
@@ -14,9 +15,10 @@ final class TitleRowListMacTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let row = header ? """
-              row testId="header" height="env(safe-area-inset-top)" flex-shrink=0 align-items="center" padding-left="env(titlebar-area-x, 0px)" background-color="#ffffff"
+              row testId="header" height="env(safe-area-inset-top)" flex-shrink=0 align-items="center" padding-left="env(titlebar-area-x, 0px)" background-color="#ffffff" position="relative"
                 button app-region="no-drag" press=pressTab testId="tab"
                   text `tab ${tabs}`
+                view testId="hairline" position="absolute" left=0 right=0 bottom=0 height=1 background-color="rgba(0, 0, 0, 0.06)" pointer-events="none"
         """ : ""
         let source = """
         component App
@@ -87,6 +89,16 @@ final class TitleRowListMacTests: XCTestCase {
         return ((json?["slots"] as? [String: Any])?[name]).map { "\($0)" } ?? ""
     }
 
+    /// The colour of `window`'s content at `point`, down from its top, as the bitmap's channels, 0 to 255.
+    private func pixel(_ window: NSWindow, at point: NSPoint) throws -> [Int] {
+        let content = try XCTUnwrap(window.contentView)
+        let rep = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / content.bounds.width
+        let color = try XCTUnwrap(rep.colorAt(x: Int(point.x * scale), y: Int(point.y * scale)))
+        return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
+    }
+
     /// CSS `scrollTop` of `scroll`: its clip view's offset from the top of its content inset.
     private func scrollTop(_ scroll: NSScrollView) -> CGFloat {
         scroll.contentView.bounds.origin.y + scroll.contentInsets.top
@@ -117,6 +129,20 @@ final class TitleRowListMacTests: XCTestCase {
             XCTAssertNil(reply["error"], "overlay \(overlay): \(reply)")
             XCTAssertEqual(slot("tabs", in: session), "1", "overlay \(overlay): the tap pressed the tab")
             XCTAssertEqual(slot("rows", in: session), "0", "overlay \(overlay)")
+        }
+    }
+
+    func testTheRowsWhiteShowsInTheBandAndItsHairlineWhereItLies() throws {
+        for overlay in [false, true] {
+            let (window, session) = try mount(header: true, overlay: overlay)
+            defer { window.close(); session.destroy() }
+            let hairline = try node("hairline", in: session)
+            let band = window.frame.height - window.contentLayoutRect.height
+            XCTAssertEqual(hairline.reach.top, 0, "overlay \(overlay): the hairline reaches nothing")
+            XCTAssertEqual(hairline.frame.height, 1, "overlay \(overlay)")
+            XCTAssertEqual(try pixel(window, at: NSPoint(x: 600, y: band / 2)), [255, 255, 255], "overlay \(overlay): the row's white")
+            let line = try pixel(window, at: NSPoint(x: 600, y: band - 0.5))
+            XCTAssertTrue(line.allSatisfy { $0 < 250 }, "overlay \(overlay): the hairline, \(line)")
         }
     }
 

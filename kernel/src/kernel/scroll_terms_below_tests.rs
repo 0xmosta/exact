@@ -379,7 +379,8 @@ fn an_ancestor_lies_across_the_inner_side_where_it_starts_outside_it_and_reaches
     // The rule: an ancestor lies across the area's inner side on an edge where its border box
     // starts more than half a device pixel outside that side and ends no more than half a pixel
     // short of it; a box at that side, within half a pixel, then does not meet the area, and one
-    // inside the area does. Each edge, either direction, the ancestor's near and far edges
+    // inside the area does, unless it is a plain fill reaching under `auto`, which paints where
+    // the ancestor lays it out. Each edge, either direction, the ancestor's near and far edges
     // either side of the inner side and within and past the half pixel, the box at, inside and
     // outside the side, a plain fill or a scroller, under an ancestor that is plain, padded,
     // bordered, clipping, scrolling or transformed
@@ -423,7 +424,7 @@ fn an_ancestor_lies_across_the_inner_side_where_it_starts_outside_it_and_reaches
                                 _ => 0.0,
                             };
                             let mut want = [0.0; 4];
-                            if meets && deco != Deco::Scroll {
+                            if meets && deco != Deco::Scroll && !(fill && spans) {
                                 want[e] = (at - stop.max(0.0)).max(0.0);
                             }
                             let case = format!(
@@ -473,5 +474,76 @@ fn an_ancestors_reservation_joins_the_band_by_its_padding_edge_before_its_own_bo
                 assert_eq!(terms(&k, 4).reach[e], inner - outer.max(stop), "{case}");
             }
         }
+    }
+}
+
+#[test]
+fn a_plain_fill_laid_out_in_the_band_paints_where_it_lies() {
+    // A 1-point translucent hairline at the bottom of the white header that fills the 52-point
+    // title bar: its top edge lies inside the band, but the header lays it out there, so it
+    // reaches nothing and the header's white shows over the band; the header, at the window's
+    // top, reaches nothing either. Named edges and an extension still reach, as asked
+    let header = vec![
+        (StyleId::Height, "52"),
+        (StyleId::FlexShrink, "0"),
+        (StyleId::BackgroundColor, "#ffffff"),
+        (StyleId::PositionType, "relative"),
+    ];
+    let hairline = |rows: &[(StyleId, &'static str)]| {
+        let mut all = vec![
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Left, "0"),
+            (StyleId::Right, "0"),
+            (StyleId::Bottom, "0"),
+            (StyleId::Height, "1"),
+            (StyleId::BackgroundColor, "rgba(0, 0, 0, 0.06)"),
+        ];
+        all.extend_from_slice(rows);
+        all
+    };
+    let at = |rows: &[(StyleId, &'static str)]| {
+        covered(
+            TITLE_BAR,
+            &[],
+            &[(2, header.clone()), (3, scroller(&[]))],
+            &[(2, 4, hairline(rows))],
+        )
+    };
+    let k = at(&[]);
+    assert_eq!(frame(&k, 4).1, 51.0);
+    assert_eq!(box_reach(&k, 4), Some([0.0; 4]));
+    assert_eq!(box_reach(&k, 2), Some([0.0; 4]));
+    assert_eq!(
+        box_reach(&at(&reach("top")), 4),
+        Some([51.0, 0.0, 0.0, 0.0])
+    );
+    let extend = [(StyleId::SafeAreaExtend, "top")];
+    assert_eq!(extension(&at(&extend), 4), Some([51.0, 0.0, 0.0, 0.0]));
+    // A page's own fill in the band on every edge, under the root that covers it
+    for e in 0..4 {
+        let mut band = [0.0; 4];
+        band[e] = 20.0;
+        let side = [StyleId::Top, StyleId::Right, StyleId::Bottom, StyleId::Left];
+        let size = [
+            StyleId::Height,
+            StyleId::Width,
+            StyleId::Height,
+            StyleId::Width,
+        ];
+        let cross = match e % 2 {
+            0 => [StyleId::Left, StyleId::Right],
+            _ => [StyleId::Top, StyleId::Bottom],
+        };
+        let fill = vec![
+            (StyleId::PositionType, "absolute"),
+            (side[e], "10"),
+            (size[e], "40"),
+            (cross[0], "0"),
+            (cross[1], "0"),
+            (StyleId::BackgroundColor, "#336699"),
+        ];
+        let root = [(StyleId::PositionType, "relative")];
+        let k = covered(band, &root, &[(2, fill)], &[]);
+        assert_eq!(box_reach(&k, 2), Some([0.0; 4]), "edge {e}");
     }
 }

@@ -10002,7 +10002,9 @@ ends at 810 in an 844-point viewport, an absolutely positioned child at `bottom=
 relative to the route ends at 822 and reads 12 on that edge. A scroller at the route's top or bottom
 reaches into the band there and takes it as its content inset. One that starts where the band ends,
 below a box laid out in the band (a list under a header that fills a title bar the page covers), is
-not at the route's top and stays in its own box. `-exact-safe-area-ignore` on
+not at the route's top and stays in its own box. So does a box with only a background colour
+that such a box lays out in the band, as a hairline along that header's bottom: it paints where it
+lies. `-exact-safe-area-ignore` on
 the route or a box inside it takes the band back:
 `container` for every edge, `container top` for one, `keyboard` for the keyboard's region. A
 box that takes an edge is extended to the band's outer side and reads the band's depth there,
