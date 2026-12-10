@@ -1282,6 +1282,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         guard livePresenter != nil else { return }
         #if os(iOS)
+        if !animated { presenter.flightHost.dropHolds(leaving: nil) }
         if let split, split.paired, split.holds(navigationController) {
             observeSplitPop(in: split, from: navigationController, to: viewController)
             if !split.writing { scheduleSplitProjection() }

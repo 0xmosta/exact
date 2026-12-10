@@ -111,6 +111,8 @@ package protocol FlightHosting: AnyObject {
     /// Settle flights for an unanimated or cut route arrival: clear cross-route holds when `clearHolds`
     /// is true and move any active in-commit flights whose slot lives under `view` into its presentation root.
     func rehome(inside view: UIView, clearHolds: Bool)
+    /// Drop held route-flight sources for `leaving` (when given) and any holds whose leaving route has left the window.
+    func dropHolds(leaving: UIView?)
     #endif
 }
 
@@ -141,6 +143,7 @@ package final class NoFlights: FlightHosting {
     package func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool { false }
     package func cross(in container: UIView, progress: @escaping () -> CGFloat, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> RouteCrossing? { nil }
     package func rehome(inside view: UIView, clearHolds: Bool) {}
+    package func dropHolds(leaving: UIView?) {}
     #endif
 }
 

@@ -318,6 +318,11 @@ extension NavigationHost {
             stackWriteRefusals.removeValue(forKey: id)
             exhaustedStackWrites.removeValue(forKey: id)
             #if os(iOS)
+            if transition == nil {
+                for gone in before where !routes.contains(where: { $0 === gone }) {
+                    if let view = gone.viewIfLoaded { presenter.flightHost.dropHolds(leaving: view) }
+                }
+            }
             finishCoveredSearchDetaches(in: routes, nav: nav, transition: transition)
             #endif
             return true

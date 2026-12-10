@@ -740,6 +740,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     private func finishRetirement() {
         guard let retiringRoot else { return }
         self.retiringRoot = nil
+        #if os(iOS)
+        if let view = viewIfLoaded { node.presenter?.flightHost.dropHolds(leaving: view) }
+        #endif
         releasePage()
         (viewIfLoaded as? PresentationMount)?.didLeaveWindow = nil
         retiringRoot.removeFromSuperview()

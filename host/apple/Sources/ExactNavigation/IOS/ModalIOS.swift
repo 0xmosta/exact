@@ -271,6 +271,9 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        #if os(iOS)
+        if viewIfLoaded?.window == nil { host?.presenter.flightHost.dropHolds(leaving: view) }
+        #endif
         // Some dismissals finish without the adaptive presentation delegate callback.
         DispatchQueue.main.async { [weak self] in
             guard let self, presentingViewController == nil else { return }
@@ -1053,6 +1056,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             #endif
             DispatchQueue.main.async { [weak self, weak presenter] in
                 guard let self, let presenter else { return }
+                #if os(iOS)
+                if let view = layer.controller.viewIfLoaded { presenter.flightHost.dropHolds(leaving: view) }
+                #endif
                 drainRetired()
                 defer { presenter.menus.resumeAfterRouteDismissal() }
                 guard let session = presenter.session, session.state != .destroyed else { return }

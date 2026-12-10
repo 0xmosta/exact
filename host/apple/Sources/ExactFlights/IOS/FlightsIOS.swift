@@ -18,9 +18,14 @@ import UIKit
 import ExactCore
 import ExactKit
 
-/// A leaver held for a route change (`BuiltInFlights.holds`), with its destination's id then: the list pool can rebind
-/// that view to another row before the transition starts.
-struct Hold { let view: NodeView, to: NodeView, toID: UInt32, source: FlightSource, lines: CGRect, picture: UIView? }
+/// A leaver held for a route change (`BuiltInFlights.holds`), scoped to its leaving route and keeping its
+/// destination's id then: the list pool can rebind that view to another row before the transition starts.
+struct Hold {
+    let view: NodeView, to: NodeView, toID: UInt32
+    let leavingID: ObjectIdentifier
+    weak var leaving: UIView?
+    let source: FlightSource, lines: CGRect, picture: UIView?
+}
 
 /// Where a leaver was shown when its name moved on.
 struct FlightSource {
@@ -117,6 +122,9 @@ final class BuiltInFlights: FlightHosting {
     }
     func rehome(inside view: UIView, clearHolds: Bool) {
         presenter?.rehomeFlights(inside: view, clearHolds: clearHolds)
+    }
+    func dropHolds(leaving: UIView?) {
+        presenter?.dropHeldFlights(leaving: leaving)
     }
     #endif
 }

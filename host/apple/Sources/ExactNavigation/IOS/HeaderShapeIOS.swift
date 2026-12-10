@@ -374,7 +374,8 @@ struct HeaderShape: Equatable {
         #if os(iOS)
         func paintBadge(for frame: CGRect, visibleBounds: CGRect, traits: UITraitCollection,
                         dimmed: Bool, rtl: Bool, barTint: UIColor?, buttonAccent: UIColor?,
-                        restingBarTint: UIColor? = nil) -> (image: UIImage, frame: CGRect)? {
+                        restingBarTint: UIColor? = nil, sharedBackground: Bool = false,
+                        wrapsLongCount: Bool = BarItemBadge.wrapsNativeBarBadge) -> (image: UIImage, frame: CGRect)? {
             guard paintsAuthoredBadge, let itemBadge else { return nil }
             let dark = traits.userInterfaceStyle == .dark
             let tintSource = accent ?? buttonAccent ?? (usesNativeBadge || !dimmed ? barTint : restingBarTint)
@@ -387,9 +388,13 @@ struct HeaderShape: Equatable {
                 UITraitCollection(userInterfaceLevel: traits.userInterfaceLevel),
             ])
             let badgeTint = tintSource?.resolvedColor(with: resolveTraits)
+            let glyphSize = !usesNativeBadge
+                ? symbol.flatMap { FaceSymbol.image($0, points: FaceSymbol.barItemPoints)?.size }
+                : nil
             return itemBadge.paint(for: frame, visibleBounds: visibleBounds, tint: badgeTint,
                                    dimmed: dimmed, dark: dark, rtl: rtl, scale: traits.displayScale,
-                                   usesSystemBadge: usesNativeBadge)
+                                   usesSystemBadge: usesNativeBadge, sharedBackground: sharedBackground,
+                                   glyphSize: glyphSize, wrapsLongCount: wrapsLongCount)
         }
         #endif
         private var activeSignature: String {

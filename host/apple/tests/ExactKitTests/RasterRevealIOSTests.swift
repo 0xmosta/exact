@@ -326,5 +326,67 @@ final class RasterRevealIOSTests: XCTestCase {
         XCTAssertFalse(misses.contains { ($0["reason"] as? String) == "reveal header reserve full" },
                        "unread natural-size picture must not consume a reveal header slot from waited pictures: \(misses)")
     }
+
+    /// LLP 1145 D6: `presentProjection(_:in:)` reaches the bounded reveal wait for a split's
+    /// expanded search results when a discrete reveal is carried into the projection's turn.
+    func testPresentProjectionRunsRevealWaitForHeldSyncPicture() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "hosted test app required") }
+        ExactImages.install()
+        let session = ExactApp.shared.makeSession(label: "d6-reveal-projection")
+        let presenter = session.presenter
+        let window = show(presenter, in: scene)
+        defer { session.destroy(); window.isHidden = true }
+        let loader = try XCTUnwrap(session.rasters as? RasterLoader)
+
+        let warmData = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { _ in }
+        if let src = CGImageSourceCreateWithData(warmData as CFData, nil) {
+            _ = CGImageSourceCreateImageAtIndex(src, 0, nil)
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("d6-proj-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let appPath = try makeAppPNG(in: dir, name: "proj-\(UUID().uuidString).png", width: 64, height: 64)
+
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        loader.backend.testBeforeInspect = { name in
+            guard name == appPath else { return }
+            entered.signal()
+            _ = release.wait(timeout: .now() + 2)
+        }
+        defer {
+            loader.backend.testBeforeInspect = nil
+            release.signal()
+        }
+
+        // Mount under a container root without a reveal source while the worker is held before inspect.
+        session.applyNow(wireBatch([
+            ["op": "create", "id": 40, "kind": "view", "style": ["width": "120px", "height": "120px"]],
+            ["op": "create", "id": 41, "kind": "image",
+             "props": ["imageSource": appPath, "decoding": "sync"],
+             "style": ["width": "48px", "height": "48px"]],
+            ["op": "children", "id": 40, "ids": [41]],
+            ["op": "roots", "ids": [40]],
+            ["op": "frame", "id": 40, "x": 0.0, "y": 0.0, "w": 120.0, "h": 120.0],
+            ["op": "frame", "id": 41, "x": 8.0, "y": 8.0, "w": 48.0, "h": 48.0],
+        ]))
+        XCTAssertEqual(entered.wait(timeout: .now() + 2), .success, "worker entered inspect hook for projection picture")
+        let root = try XCTUnwrap(presenter.views[40])
+        let picture = try XCTUnwrap(presenter.views[41])
+        XCTAssertNil(picture.raster, "picture stays unloaded while worker is held")
+        let waitsBefore = (loader.diagnostics["reveal"] as? [String: Any])?["waits"] as? Int ?? 0
+
+        // In one turn: arm a discrete `.key` reveal, release the worker, and present the projection.
+        loader.reveal.beginOrTakeOverReveal(.key)
+        loader.backend.testBeforeInspect = nil
+        release.signal()
+        loader.presentProjection(root, in: session)
+
+        XCTAssertNotNil(picture.raster, "presentProjection should wait and land sync pixels; \(journal(loader))")
+        XCTAssertNotNil(picture.imageContentLayer?.contents, "layer contents should be placed before commit")
+        let diagAfter = try XCTUnwrap(loader.diagnostics["reveal"] as? [String: Any])
+        XCTAssertEqual(diagAfter["waits"] as? Int, waitsBefore + 1, "presentProjection should increment reveal waits by 1: \(diagAfter)")
+    }
 }
 #endif
