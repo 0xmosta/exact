@@ -1332,6 +1332,7 @@ fn check_with_sites(
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
         for e in &mut errors {
             uses::routes_owner(e, file);
+            uses::slot_exposure_hint(e, file);
         }
         Err(errors)
     }

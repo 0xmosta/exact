@@ -563,3 +563,64 @@ pub(crate) fn routes_owner(e: &mut TypeError, file: &File) {
         ));
     }
 }
+
+/// A bare read or call of a name listed on an enclosing `slot` in its fill:
+/// a `slot` hands listed names only to an `inject`, never directly into the
+/// fill's scope.
+pub(crate) fn slot_exposure_hint(e: &mut TypeError, file: &File) {
+    let name = match e.id {
+        "type-unknown-name" => e
+            .message
+            .strip_prefix("unknown name `")
+            .and_then(|rest| rest.split('`').next()),
+        "type-unknown-function" => e
+            .message
+            .strip_prefix('`')
+            .and_then(|rest| rest.split("` is not in the stdlib roster").next()),
+        "type-handler-action" => e
+            .message
+            .strip_prefix('`')
+            .and_then(|rest| rest.split("` is an action of ").next()),
+        _ => None,
+    };
+    let Some(name) = name else {
+        return;
+    };
+    let suppliers: Vec<&str> = file
+        .components
+        .iter()
+        .filter(|c| c.exposes.iter().any(|b| b.name == name))
+        .map(|c| c.name.as_str())
+        .collect();
+    if suppliers.is_empty() {
+        return;
+    }
+    let has_site = |node: &Node| {
+        node.exprs().flat_map(Expr::walk).any(|expr| match expr {
+            Expr::Ident(ident, span) | Expr::Call(ident, _, span) => {
+                ident == name && *span == e.span
+            }
+            _ => false,
+        })
+    };
+    let group = file.components.iter().find_map(|c| {
+        Node::walk_with(&c.view, None::<&str>, |node, around| {
+            let inner = match node {
+                Node::Use { name: used, .. } if suppliers.iter().any(|s| s == used) => {
+                    Some(used.as_str())
+                }
+                _ => *around,
+            };
+            [Some(inner), Some(inner)]
+        })
+        .find_map(|(node, around)| {
+            let group = around?;
+            has_site(node).then_some(group)
+        })
+    });
+    if let Some(group) = group {
+        e.message.push_str(&format!(
+            "; `{group}`'s `slot` hands `{name}` only to an `inject`: use it in a component that declares `inject` for `{name}`"
+        ));
+    }
+}

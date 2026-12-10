@@ -170,28 +170,31 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     for p in &c.injects {
         let Some(binding) = ctx.provides.iter().rev().find(|b| b.name == p.name) else {
-            let missing: Vec<_> = c
+            let order: Vec<&str> = c.injects.iter().map(|i| i.name.as_str()).collect();
+            let missing: Vec<&str> = c
                 .injects
                 .iter()
                 .filter(|inject| !ctx.provides.iter().any(|b| b.name == inject.name))
+                .map(|i| i.name.as_str())
                 .collect();
-            let names = missing
-                .iter()
-                .map(|p| format!("`{}`", p.name))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let bindings = missing
-                .iter()
-                .map(|p| format!("`{} = …`", p.name))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let them = if missing.len() == 1 { "it" } else { "them" };
-            let message = format!(
-                "`{name}` injects {names}, and no component above this use provides {them}: \
-                             in this component or one that uses it, write a `provide` section with \
-                             {bindings} indented under it"
-            );
-            ctx.refuse("syntax-missing-provide", message, *span);
+            ctx.refuse_names("syntax-missing-provide", *span, &order, &missing, |all| {
+                let names = all
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let bindings = all
+                    .iter()
+                    .map(|n| format!("`{n} = …`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let them = if all.len() == 1 { "it" } else { "them" };
+                format!(
+                    "`{name}` injects {names}, and no component above this use provides {them}: \
+                     in this component or one that uses it, write a `provide` section with \
+                     {bindings} indented under it"
+                )
+            });
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
         };
@@ -618,24 +621,30 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     // An equal span (file included) is this same line from an enclosing use
     // of the same component, which the nearer use shadows (LLP 1006 §2).
-    let taken: Vec<_> = c
+    let taken: Vec<&str> = c
         .exposes
         .iter()
         .filter(|b| {
             let supplier = ctx.provides.iter().rev().find(|p| p.name == b.name);
             supplier.is_some_and(|p| p.span != b.span)
         })
-        .map(|b| format!("`{}`", b.name))
+        .map(|b| b.name.as_str())
         .collect();
     if !taken.is_empty() {
-        let names = taken.join(", ");
-        let them = if taken.len() == 1 { "it" } else { "them" };
-        let message = format!(
-            "`{name}`'s `slot` lists {names}, and a `provide` section or another component's \
-             `slot` already supplies {them} at this use: a slot never overrides a name its \
-             caller supplies, so rename {them} in one of the two"
-        );
-        ctx.refuse("syntax-slot-name-taken", message, *span);
+        let order: Vec<&str> = c.exposes.iter().map(|b| b.name.as_str()).collect();
+        ctx.refuse_names("syntax-slot-name-taken", *span, &order, &taken, |all| {
+            let names = all
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let them = if all.len() == 1 { "it" } else { "them" };
+            format!(
+                "`{name}`'s `slot` lists {names}, and a `provide` section or another component's \
+                 `slot` already supplies {them} at this use: a slot never overrides a name its \
+                 caller supplies, so rename {them} in one of the two"
+            )
+        });
     }
     // The fill is the use site's: inlined in this scope, at each
     // `children` node of the child's view that renders it.

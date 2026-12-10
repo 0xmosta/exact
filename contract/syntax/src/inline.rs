@@ -582,6 +582,7 @@ fn expand_with_sites(
         typed_props,
         refused_bindings,
         errors: Vec::new(),
+        refused_names: BTreeMap::new(),
         instances: vec![Instance {
             component: file.components[0].name.clone(),
             parent: None,
@@ -767,6 +768,9 @@ struct Ctx<'a> {
     group: Option<u32>,
     /// Uses that could not be expanded, in the order met.
     errors: Vec<SyntaxError>,
+    /// Merged name lists for refusals whose same `(id, span)` can be hit under
+    /// different provider sets (`syntax-missing-provide`, `syntax-slot-name-taken`).
+    refused_names: BTreeMap<(&'static str, crate::Span), Vec<String>>,
 }
 
 /// A `slot` component's fill: the nodes indented under its use, with what
@@ -828,6 +832,48 @@ impl Ctx<'_> {
             message: message.into(),
             span,
         });
+    }
+
+    /// Record a refusal parameterized by a list of names, merging names across
+    /// visits that reach the same `(id, span)` under different providers and
+    /// keeping `order` (the component's own declaration order).
+    fn refuse_names(
+        &mut self,
+        id: &'static str,
+        span: crate::Span,
+        order: &[&str],
+        names: &[&str],
+        format: impl FnOnce(&[&str]) -> String,
+    ) {
+        let entry = self.refused_names.entry((id, span)).or_default();
+        let before = entry.len();
+        for &n in names {
+            if !entry.iter().any(|seen| seen == n) {
+                entry.push(n.to_owned());
+            }
+        }
+        entry.sort_by_key(|n| {
+            order
+                .iter()
+                .position(|o| *o == n.as_str())
+                .unwrap_or(usize::MAX)
+        });
+        let merged: Vec<&str> = entry.iter().map(String::as_str).collect();
+        if let Some(existing) = self
+            .errors
+            .iter_mut()
+            .find(|e| e.id == id && e.span == span)
+        {
+            if entry.len() != before {
+                existing.message = format(&merged);
+            }
+        } else {
+            self.errors.push(SyntaxError {
+                id,
+                message: format(&merged),
+                span,
+            });
+        }
     }
 }
 
