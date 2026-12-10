@@ -22,7 +22,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { createConnection } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { adbInstallError, relaySession } from './agent-android-requests.mjs';
+import { adbInstallError, adbOutput, relaySession } from './agent-android-requests.mjs';
 import { within, writeStream } from './paths.mjs';
 import { packageDirectories, refreshWorkspaceBindings } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
@@ -344,7 +344,7 @@ function readerDeploy(app, apk, env, reverse) {
   const dir = `/data/local/tmp/exact/${id}`, shot = `${dir}/reader-shot-${process.pid}.png`;
   const run = (args, what) => {
     const r = spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
-    if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(adbInstallError(r.stderr || r.stdout || r.error?.message, `adb ${what}`));
+    if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(adbInstallError(adbOutput(r), `adb ${what}`, id));
   };
   // An APK the device already holds, byte for byte, is not installed again: an install is tens of seconds on an emulator.
   const local = createHash('sha256').update(readFileSync(apk)).digest('hex');
@@ -1364,7 +1364,7 @@ function installApk(app, apk, { run = false, url = null, built = 0, installed: o
   }
   const id = androidPackageId(app.manifest ?? { app }), started = Date.now();
   const installed = spawnSync(adb(), ['-s', serial, 'install', '-r', apk], { encoding: 'utf8' });
-  if (installed.status !== 0 || /^Failure/m.test(installed.stdout)) { console.error(adbInstallError(installed.stderr || installed.stdout)); return 1; }
+  if (installed.status !== 0 || /^Failure/m.test(installed.stdout)) { console.error(adbInstallError(adbOutput(installed), 'adb install', id)); return 1; }
   console.error(`built in ${(built / 1000).toFixed(1)} s, installed on ${serial} as ${id} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   onInstalled(serial);
   if (!run) return 0;
