@@ -1447,16 +1447,12 @@ final class TextSelectionIOSTests: XCTestCase {
 
         // Case C: enclosing `user-select="all"` preserves atomic range across nested scroller in BOTH directions while keeping scroller hit-testing local.
         let pAll = mounted([
-            box(1, style: ["user_select": "all"]),
-            text(2, "Intro sentence."),
+            box(1, style: ["user_select": "all"]), text(2, "Intro sentence."),
             box(4, style: ["overflow_x": "auto", "overflow_y": "hidden"]),
             text(5, "const payload = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];", style: ["white_space": "pre"]),
-            ["op": "children", "id": 4, "ids": [5]],
-            ["op": "children", "id": 1, "ids": [2, 4]], ["op": "roots", "ids": [1]],
-            frame(1, 0, h: 200, w: 360),
-            frame(2, 10, h: 24, x: 16, w: 328),
-            frame(4, 50, h: 40, x: 16, w: 200),
-            frame(5, 0, h: 30, x: 0, w: 500),
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 1, "ids": [2, 4]], ["op": "roots", "ids": [1]],
+            frame(1, 0, h: 200, w: 360), frame(2, 10, h: 24, x: 16, w: 328),
+            frame(4, 50, h: 40, x: 16, w: 200), frame(5, 0, h: 30, x: 0, w: 500),
             ["op": "content", "id": 4, "w": 500.0, "h": 40.0],
         ])
         let ownerAll = try node(pAll, 1), p1All = try node(pAll, 2), scrollerAll = try node(pAll, 4), codeAll = try node(pAll, 5)
@@ -1465,25 +1461,34 @@ final class TextSelectionIOSTests: XCTestCase {
         XCTAssertTrue(pAll.selectionHost.text(for: p1All)?.selectedText.contains("const payload") == true, "user-select=all still selects atomically across nested scroller")
         XCTAssertTrue(pAll.textSelection.hasSelection(in: codeAll))
         let hitAll = try XCTUnwrap(ownerAll.hitTest(CGPoint(x: 40, y: 65), with: event))
-        XCTAssertTrue(hitAll === codeAll, "user-select=all must not route nested scroller touches out to outer surface")
-        XCTAssertTrue(hitAll.isDescendant(of: scrollViewAll))
-        XCTAssertFalse(pAll.textSelection.routesToSurface(codeAll))
-        XCTAssertFalse(pAll.textSelection.owns(codeAll))
+        XCTAssertTrue(hitAll === codeAll && hitAll.isDescendant(of: scrollViewAll), "user-select=all must not route nested scroller touches out to outer surface")
+        XCTAssertFalse(pAll.textSelection.routesToSurface(codeAll) || pAll.textSelection.owns(codeAll))
         // Reverse direction: starting selection inside the nested scroller still promotes to the full user-select="all" element.
         pAll.textSelection.clear()
         _ = try XCTUnwrap(pAll.selectionHost.selectWord(in: codeAll, at: try point(in: codeAll, of: "payload")))
         XCTAssertTrue(pAll.selectionHost.text(for: codeAll)?.selectedText.contains("Intro sentence.") == true, "selecting inside nested scroller under user-select=all selects enclosing element")
-        XCTAssertTrue(pAll.textSelection.hasSelection(in: p1All))
-        XCTAssertTrue(pAll.textSelection.hasSelection(in: codeAll))
+        XCTAssertTrue(pAll.textSelection.hasSelection(in: p1All) && pAll.textSelection.hasSelection(in: codeAll))
         XCTAssertTrue(ownerAll.hitTest(CGPoint(x: 40, y: 65), with: event) === codeAll, "nested scroller stays local after reverse-direction user-select=all")
     }
 
+    func testSelectionSurfaceCoversNegativeCoordinatesOfReversedScroller() throws {
+        let p = mounted([
+            box(1, style: ["user_select": "text", "overflow_x": "auto", "overflow_y": "auto"]),
+            text(2, "Reversed text"), text(3, "Second line"),
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            frame(1, 0, h: 100, w: 200), ["op": "content", "id": 1, "x": -200.0, "y": -140.0, "w": 400.0, "h": 240.0],
+            frame(2, -120, h: 30, x: -180, w: 160), frame(3, -80, h: 30, x: -180, w: 160),
+        ])
+        let owner = try node(p, 1), para = try node(p, 2)
+        _ = try XCTUnwrap(p.selectionHost.selectWord(in: para, at: try point(in: para, of: "Reversed")))
+        let surface = try XCTUnwrap(owner.container.subviews.first { $0 is SelectionSurface })
+        XCTAssertEqual(surface.frame, CGRect(x: -200, y: -140, width: 400, height: 240))
+        XCTAssertTrue(surface.frame.contains(para.frame), "reversed-overflow paragraph lies inside the selection surface")
+    }
 }
 /// A touch on `hit` whose phase a test ends: UIKit's end of it never reached the observers.
 private final class EndingTouch: UITouch {
-    let hit: UIView
-    var point: CGPoint?
-    var lifted = false
+    let hit: UIView; var point: CGPoint?; var lifted = false
     init(_ hit: UIView) { self.hit = hit; super.init() }
     override var view: UIView? { hit }
     override var window: UIWindow? { hit.window }

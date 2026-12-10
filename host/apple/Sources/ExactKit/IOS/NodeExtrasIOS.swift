@@ -1031,6 +1031,7 @@ extension NodeView {
     func presentOpacity(_ value: CGFloat) {
         presentedOpacity = value
         if let boxFilter { boxFilter.presentOpacity(Float(value), on: layer) } else { alpha = value }
+        presenter?.flightHost.presentOpacity(self)
         refreshPressOpacity()
     }
 }

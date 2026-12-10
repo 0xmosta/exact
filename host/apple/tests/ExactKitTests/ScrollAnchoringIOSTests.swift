@@ -615,5 +615,45 @@ final class ScrollAnchoringIOSTests: XCTestCase {
             XCTAssertEqual(observed.contentOffset.y, 240, accuracy: 0.5)
         }
     }
+
+    func testPresentedRotateAxisChangeSuppressesScrollAnchoring() throws {
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "above"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["id": "anchor"]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 320.0, "h": 300.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 320.0, "h": 100.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 100.0, "w": 320.0, "h": 600.0],
+            ["op": "content", "id": 1, "w": 320.0, "h": 700.0],
+            ["op": "present", "id": 3, "property": "rotate", "x": 0.5, "y": 0.0, "w": 0.0, "h": 1.0],
+        ]))
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        sv.contentOffset = CGPoint(x: 0, y: 120)
+        // Same angle, different axis: transform changed on anchor 3, so scroll anchoring is suppressed.
+        p.apply(wireBatch([
+            ["op": "present", "id": 3, "property": "rotate", "x": 0.5, "y": 1.0, "w": 0.0, "h": 0.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 320.0, "h": 160.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 160.0, "w": 320.0, "h": 600.0],
+            ["op": "content", "id": 1, "w": 320.0, "h": 760.0],
+        ]))
+        XCTAssertEqual(sv.contentOffset.y, 120, accuracy: 0.5, "rotate axis change suppresses scroll anchoring")
+        // Scroll past box 2 so box 3 is the anchor again; unchanged angle and axis lets scroll anchoring adjust by +40.
+        sv.contentOffset = CGPoint(x: 0, y: 180)
+        p.apply(wireBatch([
+            ["op": "present", "id": 3, "property": "rotate", "x": 0.5, "y": 1.0, "w": 0.0, "h": 0.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 320.0, "h": 200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 200.0, "w": 320.0, "h": 600.0],
+            ["op": "content", "id": 1, "w": 320.0, "h": 800.0],
+        ]))
+        XCTAssertEqual(sv.contentOffset.y, 220, accuracy: 0.5, "unchanged rotate angle and axis keeps scroll anchoring")
+    }
 }
 #endif

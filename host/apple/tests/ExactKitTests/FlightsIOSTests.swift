@@ -324,5 +324,71 @@ final class FlightsIOSTests: XCTestCase {
         XCTAssertEqual(sv.zoomScale, 2, accuracy: 0.01)
         XCTAssertEqual(child.zoomFactor, 2, accuracy: 0.01)
     }
+
+    func testOpacityPresentedWhileFlyingSurvivesShowAndLanding() throws {
+        let p = presenter()
+        defer { p.reset() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["testId": "leaver"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "arriver"]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 80.0, "h": 80.0],
+            ["op": "frame", "id": 3, "x": 160.0, "y": 240.0, "w": 120.0, "h": 90.0],
+        ]))
+        let arriver = try XCTUnwrap(p.views[3])
+        p.apply(wireBatch([
+            ["op": "flight", "id": 3, "from": 2],
+            ["op": "present", "id": 3, "property": "flight", "x": 0.3, "y": 0.0],
+        ]))
+        XCTAssertTrue(p.isFlying(arriver))
+        p.apply(wireBatch([
+            ["op": "present", "id": 3, "property": "opacity", "x": 0.45, "y": 0.0],
+            ["op": "present", "id": 3, "property": "flight", "x": 0.7, "y": 0.0],
+        ]))
+        XCTAssertEqual(arriver.alpha, 0.45, accuracy: 0.01, "opacity presented mid-flight stays through showFlight")
+        p.apply(wireBatch([["op": "land", "id": 3]]))
+        XCTAssertFalse(p.isFlying(arriver))
+        XCTAssertEqual(arriver.alpha, 0.45, accuracy: 0.01, "landing keeps opacity presented while flying")
+    }
+
+    func testExitingFlyingViewLandsPlacedAndKeepsGhostState() throws {
+        let p = presenter()
+        defer { p.reset() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["testId": "root"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["testId": "leaver"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "arriver"]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 20.0, "w": 80.0, "h": 80.0],
+            ["op": "frame", "id": 3, "x": 140.0, "y": 220.0, "w": 100.0, "h": 60.0],
+        ]))
+        let root = try XCTUnwrap(p.views[1]), arriver = try XCTUnwrap(p.views[3])
+        p.apply(wireBatch([
+            ["op": "flight", "id": 3, "from": 2],
+            ["op": "present", "id": 3, "property": "flight", "x": 0.4, "y": 0.0],
+        ]))
+        XCTAssertTrue(p.isFlying(arriver))
+        p.apply(wireBatch([
+            ["op": "exit", "id": 3],
+            ["op": "present", "id": 3, "property": "opacity", "x": 0.25, "y": 0.0],
+        ]))
+        XCTAssertNil(p.views[3], "exit retired the view from views")
+        XCTAssertTrue(p.isLeaving(arriver))
+        p.apply(wireBatch([["op": "land", "id": 3]]))
+        XCTAssertFalse(p.isFlying(arriver))
+        XCTAssertTrue(arriver.superview === root, "the exiting ghost returns to its parent")
+        XCTAssertEqual(arriver.frame.minX, 140, accuracy: 0.5, "the ghost lands at its laid-out x")
+        XCTAssertEqual(arriver.frame.minY, 220, accuracy: 0.5, "the ghost lands at its laid-out y")
+        XCTAssertEqual(arriver.frame.width, 100, accuracy: 0.5)
+        XCTAssertEqual(arriver.frame.height, 60, accuracy: 0.5)
+        XCTAssertFalse(arriver.isUserInteractionEnabled, "landing does not restore touches to an exiting ghost")
+        XCTAssertTrue(arriver.accessibilityElementsHidden, "landing does not unhide an exiting ghost from accessibility")
+        XCTAssertEqual(arriver.alpha, 0.25, accuracy: 0.01, "landing keeps the exit's presented alpha")
+    }
 }
 #endif

@@ -145,7 +145,7 @@ extension NodeView {
         return url
     }
 
-    func deliverContext(at point: CGPoint, inline inlineID: UInt32? = nil) {
+    package func deliverContext(at point: CGPoint, inline inlineID: UInt32? = nil) {
         guard let presenter else { return }
         if let inlineID {
             guard presenter.textHost(inlineID) === self, !presenter.inlineInert(inlineID) else { return }

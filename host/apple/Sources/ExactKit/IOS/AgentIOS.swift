@@ -307,7 +307,7 @@ extension Agent {
         if let flat = flatLayout(node, scrolls: scrolls) { return flat }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if let leaf, let parent = presenter.flats.host(of: leaf.id), let frame = presenter.flats.frameInHost(leaf.id) {
-            let holder = parent.container, b = box(parent, region: parent.convert(frame, from: holder))
+            let holder = parent.container, shift = scrolls.shift(of: holder), b = box(parent, region: parent.convert(frame, from: holder)).offsetBy(dx: shift.x, dy: shift.y)
             node["radii"] = BorderPaint.reduced(BorderPaint.radii(leaf.style, in: CGRect(origin: .zero, size: leaf.frame.size)),
                                                   in: CGRect(origin: .zero, size: leaf.frame.size)).map { [Double($0.width), Double($0.height)] }
             node["space"] = ["viewport": ["x": Agent.r2(b.minX), "y": Agent.r2(b.minY), "w": Agent.r2(b.width), "h": Agent.r2(b.height)],
@@ -764,7 +764,7 @@ extension Agent {
                     let targetID = target.id
                     if event == "contextmenu" {
                         let targetRef = NodeRef(wrappedValue: target), handled = target.handlers.contains(event)
-                        if handled { presenter.contextmenu(targetID) }
+                        if handled { target.deliverContext(at: target.convert(p, from: nil)) }
                         // A node with only a popover that cannot open it is not the target.
                         // One behind a modal hears it, but its popover would open inert.
                         let opened = targetRef.wrappedValue.map { !$0.inert && presenter.menus.agentContext($0) } ?? false

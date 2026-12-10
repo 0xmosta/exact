@@ -187,7 +187,7 @@ extension Presenter {
     /// A frame layout sent for `v`, drawn on the grid; a box whose origin
     /// moves moves its children's edges with it. Inside an animation UIKit
     /// has open, it moves only if the last frame showed it (`moveOrPlace`).
-    func applyFrame(_ v: NodeView, _ rect: CGRect) { moveOrPlace(v) { frame(v, rect) } }
+    package func applyFrame(_ v: NodeView, _ rect: CGRect) { moveOrPlace(v) { frame(v, rect) } }
     private func frame(_ v: NodeView, _ rect: CGRect) {
         let origin = gridOrigin(above: v)
         let place = PixelGrid.place(rect, in: origin, scale: gridScale(under: origin))

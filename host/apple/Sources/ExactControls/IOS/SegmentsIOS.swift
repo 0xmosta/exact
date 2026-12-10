@@ -213,15 +213,20 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
     }
 
     @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, let tab = contextTab(gesture),
-              let control = gesture.view as? ExactSegmentedControl else { return }
+        guard gesture.state == .began, let control = gesture.view as? ExactSegmentedControl else { return }
+        deliverLongPress(at: gesture.location(in: control), in: control)
+    }
+
+    func deliverLongPress(at point: CGPoint, in control: UISegmentedControl) {
+        guard let control = control as? ExactSegmentedControl,
+              let tab = contextTab(at: point, in: control) else { return }
         // UIKit cancels the pending segment tap. Opening a context action must
         // not first navigate to that tab, nor commit selection when lifted.
         control.cancelTracking(with: nil)
         #if !os(tvOS)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
-        presenter.contextmenu(tab.id)
+        tab.deliverContext(at: tab.convert(point, from: control))
     }
 
     /// The chosen member: a tab `aria-selected`, a radio `aria-checked`.

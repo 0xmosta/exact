@@ -2,6 +2,7 @@
 import UIKit
 import XCTest
 @testable import ExactKit
+@testable import ExactControls
 @testable import ExactNavigation
 @testable import ExactEffects
 @testable import ExactSvg
@@ -520,6 +521,34 @@ final class TintDimmingIOSTests: XCTestCase {
     private func assertChannels(_ c: [Double], _ expected: [Int], _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         guard c.count >= 4 else { return XCTFail("\(what): \(c) has no four channels", file: file, line: line) }
         for i in 0..<4 { XCTAssertEqual(c[i], Double(expected[i]), accuracy: 2, "\(what): \(Array(c.prefix(4))), not \(expected)", file: file, line: line) }
+    }
+
+    func testPageSpinnerInThemeAccentGreysBehindAnAlert() throws {
+        let p = presenter([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "control",
+             "props": ["type": "progress", "accessibilityRole": "progressbar", "accessibilityBusy": "true"],
+             "handlers": [], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 100.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 20.0, "w": 20.0, "h": 20.0],
+            ["op": "roots", "ids": [1]],
+        ])
+        defer {
+            _ = ThemeRoles.apply(wireBatch([["op": "roles", "roles": [String: Any]()]]).ops[0], root: p.root)
+            p.applyThemeTint()
+        }
+        _ = ThemeRoles.apply(wireBatch([["op": "roles", "roles": ["AccentColor": red]]]).ops[0], root: p.root)
+        p.applyThemeTint()
+        p.controls.syncProgress()
+        let spinner = try XCTUnwrap(p.controls.spinners[2])
+        XCTAssertEqual(spinner.color, UIColor.tintColor, "uses UIKit's tint so dimming greys it behind an alert")
+        let resolved = { try self.components(spinner.color.resolvedColor(with: spinner.traitCollection).cgColor) }
+        assertChannels(try resolved(), red, "theme accent before dimming")
+        dim(p, true)
+        assertChannels(try resolved(), uikitGrey(red, uikitAlpha: true), "theme accent greys while dimmed")
+        dim(p, false)
+        assertChannels(try resolved(), red, "theme accent returns once dimming ends")
     }
 }
 #endif

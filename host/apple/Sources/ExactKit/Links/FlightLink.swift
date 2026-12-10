@@ -90,6 +90,10 @@ package protocol FlightHosting: AnyObject {
     /// inspection walk; a production build keeps no implementation of it).
     func owns(_ view: PlatformView) -> Bool
     #endif
+    #if os(iOS) || os(tvOS)
+    /// Update a flying view's target alpha after `presentOpacity` runs on it mid-flight.
+    func presentOpacity(_ view: NodeView)
+    #endif
     #if os(macOS)
     func frame(_ id: UInt32, _ frame: NSRect) -> Bool
     #else
@@ -133,6 +137,9 @@ package final class NoFlights: FlightHosting {
     package func slot(of view: NodeView) -> PlatformView? { nil }
     package func flyingChildren(in container: PlatformView) -> [NodeView] { [] }
     package func owns(_ view: PlatformView) -> Bool { false }
+    #if os(iOS) || os(tvOS)
+    package func presentOpacity(_ view: NodeView) {}
+    #endif
     #if os(macOS)
     package func frame(_ id: UInt32, _ frame: NSRect) -> Bool { false }
     #else

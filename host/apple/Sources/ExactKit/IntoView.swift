@@ -12,11 +12,12 @@ package enum IntoView {
     /// Where a scroller's offset goes on one axis so the target `t0..<t1`
     /// (in the scroller's content) aligns in the port `p0..<p0 + size` by
     /// CSS's `start`, `center`, `end` or `nearest`, before clamping.
-    package static func aligned(_ align: String, target t0: CGFloat, _ t1: CGFloat, port p0: CGFloat, size: CGFloat) -> CGFloat {
+    /// Pass `reversed: true` on an RTL inline axis so `start` aligns the right edge and `end` the left.
+    package static func aligned(_ align: String, target t0: CGFloat, _ t1: CGFloat, port p0: CGFloat, size: CGFloat, reversed: Bool = false) -> CGFloat {
         let p1 = p0 + size, length = t1 - t0
         switch align {
-        case "start": return t0
-        case "end": return t1 - size
+        case "start": return reversed ? t1 - size : t0
+        case "end": return reversed ? t0 : t1 - size
         case "center": return (t0 + t1) / 2 - size / 2
         default:
             // `nearest`: nothing when it shows whole or covers the port;
@@ -120,8 +121,9 @@ extension Presenter {
             let owner = (clip.superview?.superview as? NodeView)
             let visible = (clip.superview as? NSScrollView)?.visibleScrollport ?? clip.bounds
             let port = owner?.snapport(in: visible) ?? visible
+            let rtl = (owner?.style["direction"]?.string ?? documentDirection) == "rtl"
             let origin = NSPoint(
-                x: IntoView.aligned(inline, target: frame.minX, frame.maxX, port: port.minX, size: port.width) - (port.minX - clip.bounds.minX),
+                x: IntoView.aligned(inline, target: frame.minX, frame.maxX, port: port.minX, size: port.width, reversed: rtl) - (port.minX - clip.bounds.minX),
                 y: IntoView.aligned(block, target: frame.minY, frame.maxY, port: port.minY, size: port.height) - (port.minY - clip.bounds.minY))
             let to = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin
             moves.append((clip, owner, to))
@@ -539,7 +541,8 @@ extension Presenter {
             port.origin.y += pinned
             port.size.height = max(0, port.height - pinned)
         }
-        let x = IntoView.aligned(inline, target: area.minX, area.maxX, port: port.minX, size: port.width) - (port.minX - sv.bounds.minX)
+        let rtl = (owner?.style["direction"]?.string ?? documentDirection) == "rtl"
+        let x = IntoView.aligned(inline, target: area.minX, area.maxX, port: port.minX, size: port.width, reversed: rtl) - (port.minX - sv.bounds.minX)
         let y = IntoView.aligned(block, target: area.minY, area.maxY, port: port.minY, size: port.height) - (port.minY - sv.bounds.minY)
         let rangeInset = sv.adjustedContentInset
         let maxX = max(-rangeInset.left, sv.contentSize.width + rangeInset.right - sv.bounds.width)
