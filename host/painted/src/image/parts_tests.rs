@@ -3,7 +3,7 @@
 use super::super::{order, workers, Assets, Backend};
 use super::*;
 use crate::paint::reveal_walk::{RevealWalk, VisiblePicture};
-use exact_kernel::{AxisOffer::Definite, Dimension, NodeType, Offer, Op, PropId};
+use exact_kernel::{AxisOffer::Definite, Dimension, NodeType, Offer, Op, Overflow, PropId};
 use exact_kernel::{StyleId as Sid, StyleProps};
 use exact_raster::{DecodePermit, Gate, PixelSize, ResidentBytes, PENDING_JOBS, SESSION_BYTES};
 use std::path::PathBuf;
@@ -1134,6 +1134,38 @@ fn a_third_zoomed_view_shares_a_held_part_at_subscription_limit_with_pixelated_s
     );
     assert_eq!(i.stats().subscriptions, SUBSCRIPTIONS);
     assert!(g.next_decode().is_none());
+}
+
+#[test]
+fn a_picture_in_a_list_takes_no_part_where_an_ordinary_decode_serves_it() {
+    // Partly on the stage, in a list, a plain box and a scroller that zooms.
+    let parted = |size, scrolls: bool, zooms: bool| {
+        let mut i = Images::with_assets(assets(vec![], stub_png(4000, 3000)));
+        let mut k = tree(&[(1, "photo.png", size)]);
+        if scrolls {
+            let patch = Box::new(StyleProps::default().with_rows(|r| {
+                (r.overflow_x, r.overflow_y) = (Overflow::Auto, Overflow::Auto);
+                r.mask.set(Sid::OverflowX);
+                r.mask.set(Sid::OverflowY);
+                if zooms {
+                    r.rare.max_zoom = 3.;
+                    r.mask.set(Sid::MaxZoom);
+                }
+            }));
+            apply(&mut k, &[Op::SetStyle { id: ROOT, patch }]);
+            lay_out(&mut k);
+        }
+        place(&mut i, &k, &[1], (300., 400.));
+        while i.backend.prepare() {}
+        i.poll();
+        place(&mut i, &k, &[1], (300., 400.));
+        matches!(i.views[&1].sharp.shown, SharpShown::Part(..))
+    };
+    let (served, past) = ((1800., 1350.), (3200., 2400.));
+    assert!(!parted(served, true, false), "a list's");
+    assert!(parted(past, true, false), "past any ordinary decode");
+    assert!(parted(served, false, false), "in no list");
+    assert!(parted(served, true, true), "in one that zooms");
 }
 
 #[path = "parts_extra_tests.rs"]

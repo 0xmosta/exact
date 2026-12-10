@@ -24,7 +24,7 @@
 //! asking smaller (`RevealState::parts_returning`).
 use super::workers::Prepared;
 use super::{crop, png_decode, sizing, Bitmap, Images, View};
-use exact_kernel::{ImageRendering, Kernel, NodeRef, ViewId};
+use exact_kernel::{ImageRendering, Kernel, NodeRef, Overflow, ViewId};
 use exact_raster::RequestStatus::{self as Status, Decoding, Queued};
 use exact_raster::{Demand, PixelSize, Priority, RasterKey, RasterLease, Refusal, RequestId};
 use exact_raster::{ViewKey, SUBSCRIPTIONS};
@@ -155,6 +155,21 @@ fn shown_spans(
     crop::shown_span(size, content, drawn, shown).filter(|&s| s != [[0., 1.], [0., 1.]])
 }
 
+/// Whether a scroller that may move its rows without a paint is above `node`
+/// (`Painter::holds_nested_group`): one that does not zoom.
+fn in_rows(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
+    let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
+    let mut above = node.parent;
+    while let Some(n) = above.and_then(|id| kernel.node(id)) {
+        let (x, y) = crate::paint::effective_overflow(&n);
+        if (scrolls(x) || scrolls(y)) && crate::paint::zoom::range(&n).is_none() {
+            return true;
+        }
+        above = n.parent;
+    }
+    false
+}
+
 /// What of view `v`'s picture shows where `shown` says what of its box shows
 /// (`order::Placement::shown`), once its header names its natural size.
 pub(super) fn shown(
@@ -181,6 +196,16 @@ pub(super) fn shown(
             };
             let n = h.metadata.natural;
             match shown_spans(kernel, node, (n.width, n.height), shown) {
+                // In a list's rows it is drawn from its ordinary decode where
+                // one that fits serves it, though a smaller one is all there
+                // are bytes for: a scroller over a part opens no row group
+                // (`Painter::group_can_move`), so the list would move only
+                // as fast as it paints.
+                Some(_)
+                    if drawn_long(h, v) <= sizing::MAX_ORDINARY_SIDE && in_rows(kernel, node) =>
+                {
+                    SharpShown::None
+                }
                 Some(spans) => SharpShown::Part(n, spans),
                 None => SharpShown::None,
             }
