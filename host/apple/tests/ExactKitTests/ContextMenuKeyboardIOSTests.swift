@@ -41,7 +41,7 @@ final class ContextMenuKeyboardIOSTests: XCTestCase {
         p.onKey = { id, press in heard.append("key:\(id):\(press.chord)") }
         p.onClipboard = { id, kind, line in
             XCTAssertEqual(kind, 10)
-            XCTAssertEqual(line.split(separator: ",").prefix(2).compactMap { Double($0) }, [100, 40])
+            XCTAssertEqual(line.split(separator: ",").prefix(5).compactMap { Double($0) }, [100, 40, -1, 0, 0])
             heard.append("menu:\(id)")
         }
         XCTAssertTrue(p.keyDown(at: message, "ContextMenu"))

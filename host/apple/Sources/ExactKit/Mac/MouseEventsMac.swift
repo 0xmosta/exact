@@ -201,11 +201,12 @@ extension Presenter {
         }
         let windowPoint = converted(to: node.window)
         let local = node.local(windowPoint), box = node.contentBox(), client = self.client(converted(to: viewport.window))
-        // A secondary click's menu is that button's; a Control-click's and a key's, the primary's.
+        // A secondary click's menu is that button's, a Control-click's is the primary's, and a key's or AXShowMenu's has none (-1).
+        let button = click == nil ? -1 : (click?.type == .rightMouseDown ? 2 : 0)
         let sample = PointerSample(x: Double(local.x - box.minX), y: Double(local.y - box.minY),
                                    buttons: 0, pressure: 0, type: "mouse", id: 1,
                                    clientX: Double(client.x), clientY: Double(client.y),
-                                   button: click?.type == .rightMouseDown ? 2 : 0, isPrimary: false)
+                                   button: button, isPrimary: false)
         return node.dispatchContextMenu(at: node.convert(windowPoint, from: nil), sample: sample,
                                         bubbled: source.map { $0 !== node } ?? false, click: click)
     }
@@ -530,7 +531,7 @@ extension NodeView {
         let local = self.local(point), client = presenter.client(point)
         let sample = PointerSample(x: Double(local.x - first.minX), y: Double(local.y - first.minY),
                                    buttons: 0, pressure: 0, type: "mouse", id: 1,
-                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
+                                   clientX: Double(client.x), clientY: Double(client.y), button: -1, isPrimary: false)
         return dispatchInlineContextMenu(target, at: convert(point, from: nil), sample: sample)
     }
 

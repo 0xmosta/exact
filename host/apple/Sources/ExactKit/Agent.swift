@@ -58,6 +58,12 @@ public final class Agent {
     }
 
     #if os(iOS) || os(tvOS)
+    /// Sessions that have already run the first-request hinge wait so hingeless devices do not re-wait.
+    nonisolated(unsafe) private static let hingeWaited = NSHashTable<AnyObject>.weakObjects()
+    #if DEBUG
+    nonisolated(unsafe) package static var testHingeWaitOverride: (available: Bool, timeout: TimeInterval)?
+    nonisolated(unsafe) package static var testHingeWaitPasses = 0
+    #endif
     // An agent-issued edit awaits its actual editor's native caret reveal.
     weak var pendingTextReveal: TextArea?
     /// The held contact on a `pan` node, recognized (LLP 1057 §10.6).
@@ -988,10 +994,25 @@ public final class Agent {
     private func preferFold(_ fold: [String: Any]) -> [String: Any]? {
         #if os(iOS) || os(tvOS)
         // The hinge interaction reports after the view attaches, a turn or two
-        // after boot; a drive's first `prefer` can arrive before it. Give it a
-        // bounded moment on a 27.1 device so the answer is the device's.
-        let deadline = Date(timeIntervalSinceNow: 0.3)
-        while ReservedRegions.available, !presenter.hingeReported, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        // after boot; a drive's first `prefer` can arrive before it. Wait at
+        // most once per session so a device without a hinge does not re-wait.
+        #if DEBUG
+        let hingeAvailable = Self.testHingeWaitOverride?.available ?? ReservedRegions.available
+        let hingeTimeout = Self.testHingeWaitOverride?.timeout ?? 0.3
+        #else
+        let hingeAvailable = ReservedRegions.available
+        let hingeTimeout: TimeInterval = 0.3
+        #endif
+        if hingeAvailable, !presenter.hingeReported, !Self.hingeWaited.contains(session) {
+            Self.hingeWaited.add(session)
+            #if DEBUG
+            Self.testHingeWaitPasses += 1
+            #endif
+            let deadline = Date(timeIntervalSinceNow: hingeTimeout)
+            while !presenter.hingeReported, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: min(0.02, hingeTimeout)))
+            }
+        }
         if presenter.hasFold { return ["error": "prefer: posture and segments: the device decides (it has a fold)"] }
         var next = session.view?.agentFold ?? presenter.fold
         #else

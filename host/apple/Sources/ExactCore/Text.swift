@@ -553,6 +553,9 @@ package final class TextEngine {
     /// none and binds the verified bytes instead.
     package let bundled: (String) -> URL?
     private var pendingFonts: [URL] = []
+    #if DEBUG
+    package var pendingFontURLs: [URL] { pendingFonts }
+    #endif
     /// Native callback entries, native cache hits, and native cache/layout time
     /// since session start. Rust identified-metric hits bypass this callback;
     /// the timer below excludes C-run decoding and Swift String construction.
@@ -669,10 +672,12 @@ package final class TextEngine {
         dropMeasuredBreaks(keepingAnswers: keepingAnswers)
         catalog.removeAll(keepingCapacity: true)
         familyStacks.removeAll()
+        pendingFonts.removeAll(keepingCapacity: true)
         canvasTextCache = nil
         guard let fonts else { return }
         var staged: [Int: [RegisteredFace]] = [:]
         var failed = Set<Int>()
+        var queued = Set<URL>()
         for row in fonts.faces {
             let stack = row.stack
             if let name = row.family, !name.isEmpty, familyStacks[name] == nil { familyStacks[name] = stack }
@@ -688,7 +693,9 @@ package final class TextEngine {
                 failed.insert(stack)
                 continue
             }
-            if made.fromFile, let url = fontURL(source) { pendingFonts.append(url) }
+            if made.fromFile, let url = fontURL(source), !FontRegistry.isRegistered(url), queued.insert(url).inserted {
+                pendingFonts.append(url)
+            }
             // One declared weight is pinned on the axis now; a range is set
             // per request (`RegisteredFace.drawn`).
             let weights = row.weight...max(row.weight, row.weightMax)
