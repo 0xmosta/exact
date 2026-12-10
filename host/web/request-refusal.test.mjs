@@ -461,8 +461,7 @@ test('sealed native tuples still require valid source grammar and exact decoded 
 
 test('the production file command refuses a source outside the admitted fs.read prefix', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-files-admission-'));
-  // The real modules files.js needs, and a stand-in for any other it imports; the test's own below replace some. The
-  // runtime's stand-in states the values files.js reads, and every other name files.js takes from it does nothing.
+  // The real modules files.js needs, plus a minimal rt.js stand-in.
   const runtimeValues = { journal: '[]', clock: '{now:0,agent:true}', inflight: '{n:0}', Hosts: '{}', OnHooks: '{}', Views: 'new Map()', data: "{appId:'test.files'}", nextTicket: '()=>1', viewId: '()=>1', painted: '()=>Promise.resolve()' };
   stageRuntime(dir, ['rt-link.js', 'pointer.js', 'url.js'], { 'rt.js': runtimeValues }, ['files.js']);
   writeFileSync(resolve(dir, 'files.js'), runtimeSource('files.js').replace("from './navigation.js'", "from './navigation-stub.js'"));
@@ -475,14 +474,15 @@ test('the production file command refuses a source outside the admitted fs.read 
   globalThis.exact = {};
   try {
     const admission = await import(pathToFileURL(resolve(dir, 'admission.js')).href);
-    admission.setAppGrantSet(normalized('fs.read app:/elsewhere'));
+    admission.setAppGrantSet(normalized('fs.read app:/cache'));
     const runtime = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
     await import(pathToFileURL(resolve(dir, 'files.js')).href);
     runtime.Hosts.saveFile('export', 'app:/data/notes.json', 'notes.json');
     expect(runtime.journal.at(-1)).toContain('outside the app\'s fs.read grants');
-    // and the admitted prefix is not refused: the grant check itself ran
-    const said = runtime.journal.length;
     runtime.Hosts.saveFile('export', 'app:/elsewhere/ok.json', 'ok.json');
+    expect(runtime.journal.at(-1)).toContain('is not an app:/ file');
+    const said = runtime.journal.length;
+    runtime.Hosts.saveFile('export', 'app:/cache/ok.json', 'ok.json');
     expect(runtime.journal.slice(said).filter(line => line.includes('refused'))).toEqual([]);
   } finally {
     if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor); else delete globalThis.document;

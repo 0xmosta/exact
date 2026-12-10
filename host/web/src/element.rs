@@ -1325,7 +1325,8 @@ pub(crate) fn props_of_with_protocol(
             Some(t) if t.eq_ignore_ascii_case("_blank") => &["noopener"],
             Some(_) => &[],
             None if out.get("href").is_some_and(|h| {
-                super::document::leaves_app_for(&super::document::mounted_href(h), protocol)
+                super::document::navigable_for(h, protocol)
+                    && super::document::leaves_app_for(&super::document::mounted_href(h), protocol)
             }) =>
             {
                 out.insert("target".into(), "_blank".into());
@@ -1341,11 +1342,22 @@ pub(crate) fn props_of_with_protocol(
     // A role the element already has natively is left off (ARIA in HTML:
     // authors should not restate it). Its accessibility is the element's own.
     // A `link` without `href` renders as `<button>`, so an authored `role="button"`
-    // overrides its tag's role and stays written (#2782).
-    let implicit = super::roles::implicit_role_from_props(element(node), &out);
+    // overrides its tag's role and stays written; an authored `role="link"` on a
+    // modal route root or reorder grip stays written so host role projection does
+    // not overwrite it (#2782).
+    let implicit = super::roles::implicit_role_from_props(element(node), &out, protocol);
+    let authored_link = node.props.str(PropId::SemanticTag) == Some("link");
+    let keeps_link = implicit == Some("link")
+        && authored_link
+        && (node.props.str(PropId::ReorderFor).is_some()
+            || matches!(
+                node.props.str(PropId::NavigationPresentation),
+                Some("modal" | "fullscreen" | "popover")
+            ));
     if implicit.is_some()
         && out.get("role").map(String::as_str) == implicit
-        && !(implicit == Some("button") && node.props.str(PropId::SemanticTag) == Some("link"))
+        && !(implicit == Some("button") && authored_link)
+        && !keeps_link
     {
         out.remove("role");
     }

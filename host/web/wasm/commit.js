@@ -953,7 +953,7 @@ function runCommand(op, openingOffsets) {
     if (host.keyEvent?.type === "beforeunload") {
       host.keyEvent.returnValue = "";
     }
-    if (!host.keyEvent && host.sending === host.pointerDepth && host.pointerEvent?.type === "pointerdown") {
+    if (!host.keyEvent && host.sending === host.pointerDepth && (host.pointerEvent?.type === "pointerdown" || host.pointerEvent?.type === "pointerup")) {
       host.pointerEvent.preventDefault?.();
     }
   } else if (op.name === "stopPropagation") {

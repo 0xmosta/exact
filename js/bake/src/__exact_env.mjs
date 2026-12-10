@@ -1050,3 +1050,161 @@ export function stagedSourceFiles(stage) {
   const files = [...seen].filter(path => !basename(path).startsWith('__exact_') && path !== resolve(stage, 'app.js'));
   return { mirrors, files };
 }
+
+/** Captured-layout TypeScript import resolver for an app directory, matching
+ * `contract/cli/src/sources/data/script_paths.rs`: resolves `typescript.sources`
+ * mounts from `app.json` and `tsconfig.json` `paths` / `baseUrl` / `extends`. */
+export function appScriptPaths(rawApp) {
+  const app = canonicalPath(rawApp);
+  const mounts = new Map();
+  try {
+    const resolved = join(app, '.shells/app.json');
+    const file = statSync(resolved, { throwIfNoEntry: false })?.isFile() ? resolved : join(app, 'app.json');
+    const sources = JSON.parse(readFileSync(file, 'utf8'))?.typescript?.sources;
+    if (sources && typeof sources === 'object' && !Array.isArray(sources)) {
+      for (const [name, target] of Object.entries(sources)) {
+        if (typeof name !== 'string' || !name || name.startsWith('.') || /[/\\]/.test(name) || ['node_modules', 'target', 'dist'].includes(name) || typeof target !== 'string' || !target) continue;
+        try {
+          const dir = canonicalPath(resolve(app, target));
+          if (statSync(dir, { throwIfNoEntry: false })?.isDirectory()) mounts.set(name, dir);
+        } catch {}
+      }
+    }
+  } catch {}
+
+  const source = capturedPath => {
+    const rel = relative(app, capturedPath);
+    if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) return null;
+    const parts = rel.split(sep);
+    if (parts.some(p => p === 'node_modules' || p === 'target' || p === 'dist')) return null;
+    if (parts.slice(0, -1).some(p => p.startsWith('.'))) return null;
+    const mounted = mounts.get(parts[0]);
+    return mounted ? join(mounted, ...parts.slice(1)) : capturedPath;
+  };
+
+  const captured = diskPath => {
+    const norm = canonicalPath(diskPath);
+    for (const [name, dir] of mounts) {
+      const rel = relative(dir, norm);
+      if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) {
+        return rel ? join(app, name, rel) : join(app, name);
+      }
+    }
+    const rel = relative(app, norm);
+    if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) {
+      return rel ? join(app, rel) : app;
+    }
+    return null;
+  };
+
+  const tsFile = capturedBase => {
+    const candidates = [
+      ...['', '.ts', '.tsx', '.mts', '.js', '.mjs'].map(e => capturedBase + e),
+      join(capturedBase, 'index.ts'),
+      join(capturedBase, 'index.js'),
+    ];
+    if (/\.m?js$/.test(capturedBase)) {
+      const stem = capturedBase.replace(/\.m?js$/, '');
+      candidates.push(stem + '.ts', stem + '.tsx');
+    }
+    for (const cand of candidates) {
+      const disk = source(cand);
+      if (disk && statSync(disk, { throwIfNoEntry: false })?.isFile()) return cand;
+    }
+    return null;
+  };
+
+  const readConfig = (capturedPath, chain) => {
+    if (chain.has(capturedPath)) return null;
+    const disk = source(capturedPath);
+    if (!disk || !statSync(disk, { throwIfNoEntry: false })?.isFile()) return null;
+    chain.add(capturedPath);
+    let json;
+    try { json = Bun.JSONC.parse(readFileSync(disk, 'utf8')); } catch { return null; }
+    if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+    const dir = dirname(disk);
+    let base = null, paths = null;
+    const parents = json.extends === undefined ? [] : Array.isArray(json.extends) ? json.extends : [json.extends];
+    for (const parent of parents) {
+      if (typeof parent !== 'string' || !parent.startsWith('.')) return null;
+      let target = captured(resolve(dir, parent));
+      if (!target) return null;
+      if (!statSync(source(target) ?? '', { throwIfNoEntry: false })?.isFile() && !target.endsWith('.json')) target += '.json';
+      const inherited = readConfig(target, chain);
+      if (!inherited) return null;
+      if (inherited.base) base = inherited.base;
+      if (inherited.paths) paths = inherited.paths;
+    }
+    const opts = json.compilerOptions ?? {};
+    if (opts && typeof opts === 'object' && !Array.isArray(opts)) {
+      if (typeof opts.baseUrl === 'string') {
+        const resolvedBase = resolve(dir, opts.baseUrl);
+        if (!captured(resolvedBase)) return null;
+        base = resolvedBase;
+      }
+      if (opts.paths && typeof opts.paths === 'object' && !Array.isArray(opts.paths)) {
+        paths = { dir, map: opts.paths };
+      }
+    }
+    chain.delete(capturedPath);
+    return { base, paths };
+  };
+
+  const aliasPaths = new Map();
+  let aliasBase = null;
+  const cfg = readConfig(join(app, 'tsconfig.json'), new Set());
+  if (cfg) {
+    let valid = true;
+    if (cfg.paths) {
+      const baseDir = cfg.base ?? cfg.paths.dir;
+      for (const [key, values] of Object.entries(cfg.paths.map)) {
+        if (key.split('*').length > 2 || !Array.isArray(values) || !values.length) { valid = false; break; }
+        const list = [];
+        for (const value of values) {
+          if (typeof value !== 'string' || isAbsolute(value) || value.split('*').length > 2) { valid = false; break; }
+          const hit = captured(resolve(baseDir, value));
+          if (!hit) { valid = false; break; }
+          list.push(relative(app, hit));
+        }
+        if (!valid) break;
+        if (cfg.base && !captured(resolve(cfg.base, key))) { valid = false; break; }
+        aliasPaths.set(key, list);
+      }
+    }
+    if (valid && cfg.base) aliasBase = captured(cfg.base);
+    if (!valid) { aliasPaths.clear(); aliasBase = null; }
+  }
+
+  const mapped = spec => {
+    let targets = aliasPaths.get(spec), wildcard = null;
+    if (!targets) {
+      let best = null;
+      for (const [key, list] of aliasPaths) {
+        const star = key.indexOf('*');
+        if (star < 0) continue;
+        const prefix = key.slice(0, star), suffix = key.slice(star + 1);
+        if (!spec.startsWith(prefix) || !spec.endsWith(suffix) || spec.length < prefix.length + suffix.length) continue;
+        if (!best || prefix.length > best.p || (prefix.length === best.p && key.length > best.k)) {
+          best = { p: prefix.length, k: key.length, list, w: spec.slice(prefix.length, spec.length - suffix.length) };
+        }
+      }
+      if (best) { targets = best.list; wildcard = best.w; }
+    }
+    if (targets) {
+      for (const target of targets) {
+        const hit = tsFile(resolve(app, wildcard === null ? target : target.replace('*', wildcard)));
+        if (hit) return hit;
+      }
+    }
+    return aliasBase ? tsFile(resolve(aliasBase, spec)) : null;
+  };
+
+  return {
+    app,
+    source,
+    tsFile,
+    resolve(capturedImporter, spec) {
+      return spec.startsWith('.') ? tsFile(resolve(dirname(capturedImporter), spec)) : mapped(spec);
+    },
+  };
+}

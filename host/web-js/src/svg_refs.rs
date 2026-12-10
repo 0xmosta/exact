@@ -350,8 +350,13 @@ impl Em<'_> {
             NodeType::from_wire(self.plan.node(NodesId(i)).node_type).expect("node type");
         // Refused SVG literals still run their binding to journal the refusal.
         let svg_animation = self.needs_svg_animation_guard(node_type, b.kind, b.id);
+        let scheme_link_href = b.kind == BindingKind::Prop
+            && b.id == PropId::Href as u16
+            && v.as_str()
+                .is_some_and(exact_web::host::document::scheme_dependent_navigable);
         !defer_img_src
             && !svg_animation
+            && !scheme_link_href
             && !(b.kind == BindingKind::Prop
                 && b.id == PropId::AccessibilityKeyShortcuts as u16
                 && v.as_str().is_some_and(exact_plan::shortcut::portable))

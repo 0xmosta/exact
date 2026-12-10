@@ -1322,7 +1322,7 @@ impl Em<'_> {
 pub(super) fn attributes(
     element: &str,
     props: &exact_kernel::SortedMap<String, String>,
-    keep_button_role: bool,
+    keep_role: Option<&str>,
 ) -> (Vec<(String, String)>, Option<String>, String) {
     let mut attrs = Vec::new();
     // Off the page's thread by default, and always before `src` (LLP 1145 D3, D6).
@@ -1408,7 +1408,7 @@ pub(super) fn attributes(
                     attrs.push((name.clone(), String::new()));
                 }
             }
-            "href" if !exact_web::host::document::navigable(value) => {}
+            "href" if !exact_web::host::document::navigable_any(value) => {}
             "src" if sandboxed_source(element, props).is_some() => {}
             "src"
                 if element == "iframe"
@@ -1429,7 +1429,7 @@ pub(super) fn attributes(
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     });
-    if implicit.is_some() && !(keep_button_role && implicit == Some("button")) {
+    if implicit.is_some() && implicit != keep_role {
         attrs.retain(|(k, v)| !(k == "role" && Some(v.as_str()) == implicit));
     }
     (attrs, content, css)

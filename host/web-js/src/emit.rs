@@ -902,9 +902,15 @@ impl Em<'_> {
         if element == "img" {
             self.symbols.image(self.image_piece(i, &parts));
         }
-        let keep_button_role =
-            element == "button" && exact_web::host::is_authored_link_node(plan, row);
-        let (mut attrs, content, extra) = rows::attributes(element, &parts.props, keep_button_role);
+        let keep_role = if element == "button" && exact_web::host::is_authored_link_node(plan, row)
+        {
+            Some("button")
+        } else if commands::keeps_link_role(plan, row, &parts) {
+            Some("link")
+        } else {
+            None
+        };
+        let (mut attrs, content, extra) = rows::attributes(element, &parts.props, keep_role);
         attrs.retain(|(k, _)| k != "data-portal");
         if self.portals && matches!(node_type, NodeType::View | NodeType::SvgForeignObject) {
             attrs.push(("data-exact-view".into(), String::new()));

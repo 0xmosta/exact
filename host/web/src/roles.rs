@@ -1,6 +1,6 @@
 //! ARIA roles and the list semantics projected by the web host.
 
-use super::document::{navigable, Source};
+use super::document::{navigable_for, Source};
 use super::element::{tab_stop, tag_of};
 use exact_kernel::{NodeFacts, PropId, PropValue, SortedMap, ViewId, ARIA_ROLES};
 use exact_plan::EventKind;
@@ -29,9 +29,13 @@ pub fn implicit_role<'a>(
 pub(super) fn implicit_role_from_props(
     element: &str,
     props: &SortedMap<String, String>,
+    protocol: Option<&str>,
 ) -> Option<&'static str> {
     implicit_role(element, |name| match name {
-        "href" => props.get(name).map(String::as_str).filter(|h| navigable(h)),
+        "href" => props
+            .get(name)
+            .map(String::as_str)
+            .filter(|h| navigable_for(h, protocol)),
         "multiple" => props.get(name).map(String::as_str).filter(|&v| v == "true"),
         _ => props.get(name).map(String::as_str),
     })
@@ -68,29 +72,41 @@ fn list_item_role_for(owner: Option<&str>, row: Option<&str>) -> &'static str {
     }
 }
 
-fn native_menu_item(node: &NodeFacts<'_>, tag: &str) -> bool {
+fn native_menu_item(node: &NodeFacts<'_>, tag: &str, protocol: Option<&str>) -> bool {
     match tag {
         "button" => true,
-        "a" => node.props.link().is_some_and(navigable),
+        "a" => node
+            .props
+            .link()
+            .is_some_and(|h| navigable_for(h, protocol)),
         _ => false,
     }
 }
 
 // A nested layer or item ends the outer menu's ownership, as in lists.js.
-pub(super) fn menu_for_children(node: &NodeFacts<'_>, tag: &str, menu: bool) -> bool {
+pub(super) fn menu_for_children(
+    node: &NodeFacts<'_>,
+    tag: &str,
+    menu: bool,
+    protocol: Option<&str>,
+) -> bool {
     let written = node.props.str(PropId::AccessibilityRole);
     written == Some("menu")
         || menu
             && !written.is_some_and(|r| r.starts_with("menuitem"))
             && node.props.get(PropId::Popover).is_none()
             && tag != "dialog"
-            && !native_menu_item(node, tag)
+            && !native_menu_item(node, tag, protocol)
 }
 
-fn implicit_role_of(node: &NodeFacts<'_>, tag: &str) -> Option<&'static str> {
+fn implicit_role_of(
+    node: &NodeFacts<'_>,
+    tag: &str,
+    protocol: Option<&str>,
+) -> Option<&'static str> {
     implicit_role(tag, |name| match name {
         "type" => node.props.str(PropId::Type),
-        "href" => node.props.link().filter(|h| navigable(h)),
+        "href" => node.props.link().filter(|h| navigable_for(h, protocol)),
         "multiple" => (node.props.bool(PropId::Multiple) == Some(true)).then_some(""),
         _ => None,
     })
@@ -117,18 +133,72 @@ pub fn is_authored_link_node(plan: &exact_plan::Plan, node: &exact_plan::NodesRo
     })
 }
 
+/// Whether `node`'s `link` role comes only from lowering's implied `fixed_props`
+/// (no authored `role=` binding). Per LLP 1115.000 D3.5 / #2782, such a link carries
+/// no explicit `role="link"` when its `href` is absent, empty, or refused.
+pub fn implied_link_role(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::Opcode;
+    use exact_runner::vm::instructions;
+    let mut role_written = false;
+    let mut implied_link = false;
+    for b in node.bindings.iter().map(|b| plan.binding(b)) {
+        if b.kind != exact_plan::BindingKind::Prop || b.id != PropId::AccessibilityRole as u16 {
+            continue;
+        }
+        if b.written {
+            role_written = true;
+        } else {
+            let (code, _) = plan.read_code(plan.code(b.expr));
+            let mut it = instructions(code);
+            if matches!(
+                (it.next(), it.next(), it.next()),
+                (Some(Ok(a)), Some(Ok(r)), None)
+                    if a.op == Opcode::Str
+                        && r.op == Opcode::Return
+                        && plan.str(exact_plan::StrId(a.args[0] as u32)) == "link"
+            ) {
+                implied_link = true;
+            }
+        }
+    }
+    implied_link && !role_written
+}
+
+/// Remove the implied `"role": "link"` from `props` when `site` is a `link` with no
+/// authored `role=`. Returns whether `site` has an implied `link` role.
+pub fn strip_implied_link_role(
+    plan: &exact_plan::Plan,
+    site: Option<exact_plan::NodesId>,
+    props: &mut SortedMap<String, String>,
+) -> bool {
+    let implied = site.is_some_and(|s| implied_link_role(plan, &plan.node(s)));
+    if implied && props.get("role").map(String::as_str) == Some("link") {
+        props.remove("role");
+    }
+    implied
+}
+
 /// Whether the web makes the element `tag` a `menuitem`: a native item of
 /// the menu it is in whose role is its own (lists.js `writeMenuItemRole`).
 /// The served page carries it, so a position written on the item means
 /// what it says before menu-rows.js loads.
-pub(super) fn menu_item(node: &NodeFacts<'_>, tag: &str, in_menu: bool) -> bool {
-    let written = node.props.str(PropId::AccessibilityRole);
+pub(super) fn menu_item(
+    node: &NodeFacts<'_>,
+    tag: &str,
+    in_menu: bool,
+    implied_link: bool,
+    protocol: Option<&str>,
+) -> bool {
+    let written = (!implied_link)
+        .then(|| node.props.str(PropId::AccessibilityRole))
+        .flatten();
     let keeps_button = tag == "button"
         && node.props.str(PropId::SemanticTag) == Some("link")
         && written == Some("button");
     in_menu
-        && native_menu_item(node, tag)
-        && (written.is_none() || (written == implicit_role_of(node, tag) && !keeps_button))
+        && native_menu_item(node, tag, protocol)
+        && (written.is_none()
+            || (written == implicit_role_of(node, tag, protocol) && !keeps_button))
 }
 
 fn row_focusable(
@@ -159,13 +229,17 @@ fn row_role(
     menu: bool,
     first_root: Option<ViewId>,
     handlers: &SortedMap<ViewId, Vec<EventKind>>,
+    implied_link: bool,
+    protocol: Option<&str>,
 ) -> Option<&'static str> {
     let tag = tag_of(node, in_button);
-    if menu_item(node, tag, menu) {
+    if menu_item(node, tag, menu, implied_link, protocol) {
         return Some("menuitem");
     }
-    let implicit = implicit_role_of(node, tag).or_else(|| (tag == "article").then_some("article"));
-    match role(node) {
+    let implicit =
+        implicit_role_of(node, tag, protocol).or_else(|| (tag == "article").then_some("article"));
+    let authored = (!implied_link).then(|| role(node)).flatten();
+    match authored {
         // WAI-ARIA 1.2 §5.2.8.1: a focusable element ignores `none`/`presentation` and keeps its native role.
         Some("none" | "presentation") => {
             if implicit.is_some() && row_focusable(node, tag, first_root, handlers) {
@@ -186,6 +260,7 @@ fn named_swipe_content<'a>(
     remaining_depth: u32,
     menu: bool,
     in_button: bool,
+    protocol: Option<&str>,
 ) -> Option<(NodeFacts<'a>, bool, bool)> {
     if remaining_depth == 0 {
         return None;
@@ -200,7 +275,7 @@ fn named_swipe_content<'a>(
             return Some((child, menu, in_button));
         }
         let tag = tag_of(&child, in_button);
-        let menu = menu_for_children(&child, tag, menu);
+        let menu = menu_for_children(&child, tag, menu, protocol);
         named_swipe_content(
             src,
             id,
@@ -208,6 +283,7 @@ fn named_swipe_content<'a>(
             remaining_depth - 1,
             menu,
             in_button || tag == "button",
+            protocol,
         )
     })
 }
@@ -264,6 +340,8 @@ pub(super) fn virtual_row(
     in_menu: bool,
     in_button: bool,
     focus: (&SortedMap<ViewId, Vec<EventKind>>, Option<ViewId>),
+    implied: &dyn Fn(ViewId) -> bool,
+    protocol: Option<&str>,
     attrs: &mut Vec<Attr>,
 ) -> Option<RowProjection> {
     let (handlers, first_root) = focus;
@@ -279,9 +357,20 @@ pub(super) fn virtual_row(
         }
         !POSITION_ATTRS.contains(&name.as_str())
     });
-    let row_info = row
-        .as_ref()
-        .map(|r| (r.id, row_role(r, in_button, in_menu, first_root, handlers)));
+    let row_info = row.as_ref().map(|r| {
+        (
+            r.id,
+            row_role(
+                r,
+                in_button,
+                in_menu,
+                first_root,
+                handlers,
+                implied(r.id),
+                protocol,
+            ),
+        )
+    });
     let swipe_info = row.as_ref().and_then(|r| {
         let name = r
             .props
@@ -293,8 +382,9 @@ pub(super) fn virtual_row(
             r.id,
             name,
             exact_kernel::MAX_DEPTH,
-            menu_for_children(r, row_tag, in_menu),
+            menu_for_children(r, row_tag, in_menu, protocol),
             in_button || row_tag == "button",
+            protocol,
         )?;
         Some((
             content.id,
@@ -304,6 +394,8 @@ pub(super) fn virtual_row(
                 content_menu,
                 first_root,
                 handlers,
+                implied(content.id),
+                protocol,
             ),
         ))
     });

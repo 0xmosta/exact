@@ -26,7 +26,10 @@ use super::element::{
     props_of_with_protocol, restricts_touch, svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
-use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
+use super::roles::{
+    implied_link_role, list_item_role, menu_for_children, menu_item, strip_implied_link_role,
+    virtual_row, RowProjection,
+};
 use super::{layers, Host};
 use crate::document_keys::{attribute, escape};
 
@@ -42,7 +45,7 @@ use document_url::anchor_href;
 pub(crate) use document_url::mounted_href;
 pub use document_url::{
     base_dependent_href, frame_app_source, frame_navigable, leaves_app_for, navigable,
-    scheme_dependent_href,
+    navigable_any, navigable_for, scheme_dependent_href, scheme_dependent_navigable,
 };
 
 #[path = "document_bars.rs"]
@@ -763,6 +766,7 @@ impl<S: Source> Walk<'_, '_, S> {
             live.or_else(|| site(from).and_then(|(t, site)| t.static_ref(site, row, target)))
         };
         let mut props = props_of_with_protocol(&node, self.protocol);
+        let implied_link = strip_implied_link_role(self.plan, (self.site_of)(id), &mut props);
         let symbol_style = symbol_style.at(&node, tag, &props);
         for name in ["data-decoration-styles", "data-atom-styles"] {
             if let Some(raw) = props.get(name) {
@@ -960,7 +964,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 }
                 // `navigates` + `navigableURL`, `frameURL`: a refused link
                 // loses its href; a refused frame shows about:blank.
-                "href" if !navigable(value) => {}
+                "href" if !navigable_for(value, self.protocol) => {}
                 "href" if element == "a" => anchor_href(&mut attrs, value, &self.location),
                 "src" if element == "iframe" && frame_app_source(value) => {
                     attrs.push(("data-app-src".into(), Some(value.clone())));
@@ -999,6 +1003,10 @@ impl<S: Source> Walk<'_, '_, S> {
         let row = if node.props.str(PropId::ListItemKey).is_some() {
             above.as_ref().and_then(|owner| {
                 let focus = (&self.handlers, self.first_root);
+                let implied = |v| {
+                    (self.site_of)(v)
+                        .is_some_and(|s| implied_link_role(self.plan, &self.plan.node(s)))
+                };
                 virtual_row(
                     src,
                     &node,
@@ -1006,6 +1014,8 @@ impl<S: Source> Walk<'_, '_, S> {
                     in_menu,
                     self.in_button > 0,
                     focus,
+                    &implied,
+                    self.protocol,
                     &mut attrs,
                 )
             })
@@ -1013,7 +1023,7 @@ impl<S: Source> Walk<'_, '_, S> {
             row
         };
         let row = row.and_then(|projection| projection.apply(id, &mut attrs));
-        if menu_item(&node, tag, in_menu) {
+        if menu_item(&node, tag, in_menu, implied_link, self.protocol) {
             debug_assert!(!attrs.iter().any(|(name, _)| name == "role"));
             attrs.push(("role".into(), Some("menuitem".into())));
             attrs.push(("data-exact-menuitem".into(), None));
@@ -1188,7 +1198,7 @@ impl<S: Source> Walk<'_, '_, S> {
         let only = children.len() == 1;
         let list = node.node_type == exact_kernel::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
-        let child_menu = menu_for_children(&node, tag, in_menu);
+        let child_menu = menu_for_children(&node, tag, in_menu, self.protocol);
         let (declared, arriving) = self.placed_children(id, &children);
         for child in declared.iter().copied() {
             self.anchor(|anchors| anchors.before(child));

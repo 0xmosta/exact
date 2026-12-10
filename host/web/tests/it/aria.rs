@@ -882,3 +882,176 @@ fn virtualized_focusable_none_roles_swipe_buttons_and_dynamic_menu_roles() {
         "{bad_link}"
     );
 }
+
+#[test]
+fn link_roles_follow_authored_intent_across_href_transitions_and_documents() {
+    exact_web::link(exact_web_capabilities::ALL);
+    // expo/exact#2782: unauthored links never emit `role="link"` on empty/missing/refused
+    // `href` (or inside a menu before `href` arrives), while authored `role="link"` persists
+    // when `href` is empty/refused or when the link is a modal route root or reorder grip.
+    let plan = contract::compile(
+        r#"component App
+  state url = "/ok"
+  state menuUrl = ""
+  state rows = ["a"]
+  action empty
+    url = ""
+  action refuse
+    url = "ftp://example.com/"
+  action restore
+    url = "/ok"
+  action fillMenu
+    menuUrl = "/open"
+  action moved(item: string, before: option<string>)
+    rows = rows
+  view
+    column
+      link testId="bare"
+        text "Bare"
+      link href="" testId="lit-empty"
+        text "Empty"
+      link href="ftp://example.com/" role="link" testId="lit-refused"
+        text "Refused"
+      link href=url testId="plain"
+        text "Plain"
+      link href=url role="link" testId="authored"
+        text "Authored"
+      link href=url navigationKey="m1" navigationPresentation="modal" testId="modal-plain"
+        text "ModalPlain"
+      link href=url role="link" navigationKey="m2" navigationPresentation="modal" testId="modal-authored"
+        text "ModalAuthored"
+      list id="rows" virtualized=true estimated-item-height=40 height=200 reorderdrop=moved
+        for item in rows key=item
+          row height=40
+            link href=url reorderFor="rows" testId="grip-plain"
+              text "GripPlain"
+            link href=url role="link" reorderFor="rows" testId="grip-authored"
+              text "GripAuthored"
+      column role="menu"
+        link href=menuUrl testId="menu-link"
+          text "MenuLink"
+      button "Empty" press=empty testId="empty"
+      button "Refuse" press=refuse testId="refuse"
+      button "Restore" press=restore testId="restore"
+      button "Fill" press=fillMenu testId="fill"
+"#,
+    )
+    .unwrap();
+    let (mut host, create) = Host::boot(
+        &plan.encode(),
+        caltrain_data::Caltrain,
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let tag_of = |doc: &str, test_id: &str| {
+        let needle = format!("data-testid=\"{test_id}\"");
+        let end = doc
+            .find(&needle)
+            .unwrap_or_else(|| panic!("{test_id}: {doc}"));
+        let start = doc[..end].rfind('<').unwrap() + 1;
+        let close = end + doc[end..].find('>').unwrap();
+        doc[start..close].to_string()
+    };
+    let node_id = |host: &Host<caltrain_data::Caltrain>, test_id: &str| {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+    };
+    let batch_entry = |batch: &str, id: u32| {
+        batch
+            .split("{\"op\":")
+            .find(|s| s.contains(&format!("\"id\":{id},")) || s.contains(&format!("\"id\":{id}}}")))
+            .map(str::to_string)
+    };
+    let press = |host: &mut Host<caltrain_data::Caltrain>, test_id: &str| {
+        let id = node_id(host, test_id);
+        host.dispatch(id, exact_runner::Event::Press)
+    };
+
+    // Initial boot + document: bare, empty, plain, modal-plain, grip-plain, and menu-link have no `role="link"`.
+    let doc = host.document().unwrap().root;
+    for tid in [
+        "bare",
+        "lit-empty",
+        "plain",
+        "modal-plain",
+        "grip-plain",
+        "menu-link",
+    ] {
+        let tag = tag_of(&doc, tid);
+        assert!(!tag.contains("role=\"link\""), "{tid}: {tag}");
+        let id = node_id(&host, tid);
+        let entry = batch_entry(&create, id).unwrap();
+        assert!(!entry.contains("\"role\":\"link\""), "{tid}: {entry}");
+    }
+    for tid in ["lit-refused", "modal-authored", "grip-authored"] {
+        let tag = tag_of(&doc, tid);
+        assert!(tag.contains("role=\"link\""), "{tid}: {tag}");
+        let id = node_id(&host, tid);
+        let entry = batch_entry(&create, id).unwrap();
+        assert!(entry.contains("\"role\":\"link\""), "{tid}: {entry}");
+    }
+    assert!(
+        !tag_of(&doc, "lit-refused").contains("href="),
+        "{}",
+        tag_of(&doc, "lit-refused")
+    );
+    // Authored plain link with valid `href` omits native `role="link"`.
+    assert!(!tag_of(&doc, "authored").contains("role=\"link\""));
+
+    // Transition to `url = ""`: only `authored` gains `role="link"`; unauthored plain/modal/grip stay role-free.
+    let to_empty = press(&mut host, "empty");
+    let doc_empty = host.document().unwrap().root;
+    for tid in ["plain", "modal-plain", "grip-plain"] {
+        assert!(!tag_of(&doc_empty, tid).contains("role=\"link\""), "{tid}");
+        let entry = batch_entry(&to_empty, node_id(&host, tid)).unwrap_or_default();
+        assert!(!entry.contains("\"role\":"), "{tid}: {entry}");
+    }
+    for tid in ["authored", "modal-authored", "grip-authored"] {
+        assert!(tag_of(&doc_empty, tid).contains("role=\"link\""), "{tid}");
+    }
+    assert!(batch_entry(&to_empty, node_id(&host, "authored"))
+        .unwrap()
+        .contains("\"role\":\"link\""));
+
+    // Transition to refused `url = "ftp://example.com/"`: same role state as empty.
+    let to_refused = press(&mut host, "refuse");
+    let doc_refused = host.document().unwrap().root;
+    for tid in ["plain", "modal-plain", "grip-plain"] {
+        assert!(
+            !tag_of(&doc_refused, tid).contains("role=\"link\""),
+            "{tid}"
+        );
+        let entry = batch_entry(&to_refused, node_id(&host, tid)).unwrap_or_default();
+        assert!(!entry.contains("\"role\":"), "{tid}: {entry}");
+    }
+    for tid in ["authored", "modal-authored", "grip-authored"] {
+        assert!(tag_of(&doc_refused, tid).contains("role=\"link\""), "{tid}");
+    }
+
+    // Transition back to valid `url = "/ok"`: `authored` clears `role`; modal/grip authored keep `role="link"`;
+    // unauthored modal/grip never emit `clear: ["role"]`.
+    let to_ok = press(&mut host, "restore");
+    let doc_ok = host.document().unwrap().root;
+    assert!(!tag_of(&doc_ok, "authored").contains("role=\"link\""));
+    assert!(batch_entry(&to_ok, node_id(&host, "authored"))
+        .unwrap()
+        .contains("\"clear\":[\"role\"]"));
+    for tid in ["modal-plain", "grip-plain"] {
+        let entry = batch_entry(&to_ok, node_id(&host, tid)).unwrap_or_default();
+        assert!(!entry.contains("\"role\""), "{tid}: {entry}");
+    }
+    for tid in ["modal-authored", "grip-authored"] {
+        assert!(tag_of(&doc_ok, tid).contains("role=\"link\""), "{tid}");
+    }
+
+    // Menu link starting with empty `href` gains `role="menuitem"` once `href` arrives.
+    press(&mut host, "fill");
+    let menu_tag = tag_of(&host.document().unwrap().root, "menu-link");
+    assert!(
+        menu_tag.contains("href=\"/open\"")
+            && menu_tag.contains("role=\"menuitem\"")
+            && menu_tag.contains("data-exact-menuitem"),
+        "{menu_tag}"
+    );
+}

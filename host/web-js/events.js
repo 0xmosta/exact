@@ -33,8 +33,8 @@ import { start, adoptDropTarget, adoptId, adopting, Portals } from './mount.js';
 import { Hooks, releaseHeld } from './tree.js';
 import { input, Sh } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
-// `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
-// its `preventDefault()` (commands.js); `KeyEvent`: the key, focus, wheel, contextmenu, dialog cancel, beforeunload or
+// `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` and `preventDefault()`
+// reach (commands.js); `KeyEvent`: the key, focus, wheel, contextmenu, dialog cancel, beforeunload or
 // clipboard event whose handler is running, whose `preventDefault()` and `stopPropagation()` commands run before its
 // commit returns (rt.js `Hosts`).
 export let KeyEvent = null,
@@ -151,6 +151,7 @@ export function on(e, kind, f, bind, recordPrefix) {
     wall = !clock.agent,
     own = Owner,
     run = (...a) => {
+      if (typeof a[0] === 'function') a[0] = a[0]();
       if (recordPrefix && Array.isArray(a[0])) a[0] = a[0].slice(0, recordPrefix);
       return go(...a);
     };
@@ -731,7 +732,7 @@ export const onContextmenu = (e, kind, f, l) => {
         if (v) arm();
       },
     };
-    const result = withEvent(pending, null, () => f(record(e, ev)));
+    const result = withEvent(pending, null, () => f(() => record(e, ev)));
     if (!finalized && result && result !== DEFERRED && !Poisoned) apply(true);
   });
 };

@@ -398,10 +398,12 @@
      option, so a fill tells it from its disabled neighbours as it tells an enabled one. */
   @media (forced-colors: active) {
     #exact-root button[data-button-style], :where(#exact-root dialog) { border: revert; }
-    #exact-root :is(:is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-selected="true"], :is([role="radiogroup"], [role="radiogroup"] > :where([data-exact-list-item])) > button[role="radio"][aria-checked="true"])[data-button-style] {
+    #exact-root :is(:is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-selected="true"], :is([role="radiogroup"], [role="radiogroup"] > :where([data-exact-list-item])) > button[role="radio"][aria-checked="true"]) {
       forced-color-adjust: none; background: SelectedItem !important; color: SelectedItemText !important; box-shadow: none !important;
       &:disabled { background: GrayText !important; color: Canvas !important; }
       & :is([data-exact-text], [data-exact-text] :not(img)) { color: inherit !important; background: none !important; }
+      &[role="tab"][aria-controls][data-button-style] > :not(img, [data-exact-text]) { background: Canvas !important; color: CanvasText !important; border: 1px solid !important; }
+      &:disabled[role="tab"][aria-controls][data-button-style] > :not(img, [data-exact-text]) { color: GrayText !important; }
     }
     #exact-root select:not([multiple]) { appearance: auto; padding: revert; background: revert; }
     #exact-root input[data-exact-switch] { appearance: auto; }

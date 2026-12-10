@@ -469,10 +469,10 @@ const nativeRole = e => {
 function writeRole(e, authored, keep) {
   const v = authored != null && authored !== keep && authored === nativeRole(e) ? null : authored;
   if (v == null) {
-    if (e.hasAttribute('role') && !(MENU_ROLES && projectedRole(e))) e.removeAttribute('role');
+    if (e.hasAttribute('role') && !(MENU_ROLES ? projectedRole(e) : e.hasAttribute('data-exact-dialog') || e.$gripRole)) e.removeAttribute('role');
   } else {
     if (e.getAttribute('role') !== v) e.setAttribute('role', v);
-    if (MENU_ROLES) authorRole(e);
+    if (MENU_ROLES) authorRole(e); else delete e.$gripRole;
   }
   if (LISTS) Hooks.listRoles?.(e);
 }
@@ -521,7 +521,7 @@ export function P(e, name, f, fallback) {
     if (LINK_HREFS && name === 'href' && htmlAnchor(e)) {
       if (Links) Links.prop(e, name, v, fallback, v == null ? null : authored);
       else writeLinkHref(e, v == null ? null : authored, v);
-      if (DYNAMIC_ROLE && '$role' in e) writeRole(e, e.$role);
+      if (DYNAMIC_ROLE && '$role' in e) writeRole(e, e.$role, e.$keepRole);
       Hooks.virtualRowChanged?.(e, name);
       return;
     }
@@ -566,7 +566,7 @@ export function P(e, name, f, fallback) {
       if (name === 'muted') e.muted = on;
       if (DYNAMIC_ROLE && name === 'multiple' && tag === 'select' && ('$role' in e || fallback)) writeRole(e, '$role' in e ? e.$role : fallback);
     } else if (DYNAMIC_ROLE && name === 'role') {
-      writeRole(e, (e.$role = v), fallback);
+      writeRole(e, (e.$role = v), (e.$keepRole = fallback));
     } else {
       let wrote = false;
       if (v == null) {

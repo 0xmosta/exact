@@ -18,7 +18,7 @@ export const observeFeedback = say => Hosts.observeFeedback ?? (id => say(`obser
 export const preventDefault = () => () => {
   KeyEvent?.preventDefault?.();
   if (KeyEvent?.type === 'beforeunload') KeyEvent.returnValue = '';
-  if (!KeyEvent && Propagating?.type === 'pointerdown') Propagating.preventDefault();
+  if (!KeyEvent && (Propagating?.type === 'pointerdown' || Propagating?.type === 'pointerup')) Propagating.preventDefault();
 };
 export const stopPropagation = () => () => {
   const event = KeyEvent ?? Propagating;

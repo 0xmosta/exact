@@ -241,6 +241,45 @@ pub(crate) fn project_with_media(
                 bound_press,
             )
             .ok_or("a view the kernel lost")?;
+        // Remove lowering's implied `link` role so a link with no/empty/refused `href`
+        // and no authored `role` carries no `role="link"` (LLP 1115.000 D3.5 / #2782).
+        exact_web::host::strip_implied_link_role(
+            plan,
+            Some(exact_plan::NodesId(i as u32)),
+            &mut parts.props,
+        );
+        // Keep an authored `role="link"` statically when host role projection
+        // (`dialog` for modal routes, `button` for reorder grips) could otherwise
+        // claim the element while its `href` is valid or bound (#2782).
+        if crate::emit::commands::keeps_link_role(plan, &node, &parts)
+            && crate::emit::commands::authored_literal_link_role(plan, &node)
+        {
+            parts.props.insert("role".into(), "link".into());
+        }
+        // Warn when a literal `href` is refused by the web host (#2782).
+        if parts.tag == "a" {
+            for b in node.bindings.iter().map(|b| plan.binding(b)) {
+                if b.kind == BindingKind::Prop && b.id == PropId::Href as u16 {
+                    if let Some(h) = literal(plan, plan.code(b.expr))
+                        .as_ref()
+                        .and_then(|v| v.as_str())
+                    {
+                        if !h.is_empty() && !exact_web::host::document::navigable_any(h) {
+                            warnings.push(format!(
+                                "node {i}: link href {h:?} refused by the web host: only http, https, mailto and tel navigate"
+                            ));
+                        } else if exact_web::host::document::scheme_dependent_navigable(h) {
+                            parts.props.remove("href");
+                            if crate::emit::commands::authored_literal_link_role(plan, &node)
+                                && !crate::emit::commands::projects_host_role(plan, &node)
+                            {
+                                parts.props.remove("role");
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let node_ref = kernel.node(view(i)).ok_or("a view the kernel lost")?;
         bound::popover_position(
             plan,

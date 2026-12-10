@@ -42,7 +42,7 @@ pub mod document;
 mod element;
 #[path = "roles.rs"]
 mod roles;
-pub use roles::{implicit_role, is_authored_link_node};
+pub use roles::{implicit_role, implied_link_role, is_authored_link_node, strip_implied_link_role};
 #[path = "template.rs"]
 pub mod template;
 use element::{css_style, host_css, in_button, props_for, svg_authored_id, svg_props, tag_for};
@@ -1329,6 +1329,11 @@ impl<D: DataSource> Host<D> {
                 let kernel = self.runner.kernel();
                 let (css, _skipped) = css::css_text(&css_style(kernel, &node), &self.font_names);
                 let mut props = props_for(&node, self.page_protocol);
+                strip_implied_link_role(
+                    self.runner.plan(),
+                    self.runner.plan_site_of(id),
+                    &mut props,
+                );
                 // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
                 for name in ["data-decoration-styles", "data-atom-styles"] {
                     if let Some(raw) = props.get(name) {
@@ -1405,6 +1410,7 @@ impl<D: DataSource> Host<D> {
             .zip(crate::link::linked().materials)
             .and_then(|(name, material)| (material.1)(name));
         let mut props = props_for(&node, self.page_protocol);
+        strip_implied_link_role(self.runner.plan(), self.runner.plan_site_of(id), &mut props);
         svg_authored_id(&node, &mut props);
         self.image_hints(id, node.node_type, &mut props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).

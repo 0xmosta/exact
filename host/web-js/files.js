@@ -165,7 +165,7 @@ Hosts.saveFile = (...args) => {
   const [id, from, suggestedName] = text !== undefined ? [args[0], '', args[2]] : args, found = byId(id);
   if (!found) return refuse(`no element with id "${id}"`);
   const rest = from.startsWith('app:/') ? from.slice(5).split('/') : [];
-  if (text === undefined && (rest.length < 2 || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0')))) return refuse(`${from} is not an app:/ file`, found.el);
+  if (text === undefined && (rest.length < 2 || !['data', 'cache', 'tmp'].includes(rest[0]) || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0')))) return refuse(`${from} is not an app:/ file`, found.el);
   if (text === undefined && !coversPath(appGrantSet(), 'fs.read', from)) return refuse(`${from} is outside the app's fs.read grants`, found.el);
   if (!suggestedName || suggestedName.length > 255 || suggestedName === '.' || suggestedName === '..' || /[/\\\x00-\x1f\x7f]/.test(suggestedName)) return refuse('suggestedName is not a file name', found.el);
   startIn = ruledStartIn('saveFile', startIn);
@@ -195,7 +195,7 @@ Hosts.share = (title, text, url, files) => {
   for (const f of files) {
     if (f.startsWith('#')) return refuse('a picture of an element is not available on the web');
     const rest = f.startsWith('app:/') ? f.slice(5).split('/') : [];
-    if (rest.length < 2 || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0'))) return refuse(`${f} is neither an app:/ file nor an element's #id`);
+    if (rest.length < 2 || !['data', 'cache', 'tmp'].includes(rest[0]) || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0'))) return refuse(`${f} is neither an app:/ file nor an element's #id`);
     if (!coversPath(appGrantSet(), 'fs.read', f)) return refuse(`${f} is outside the app's fs.read grants`);
   }
   // The pressed node anchors the sheet (the press's own event, in whose commit commands run).

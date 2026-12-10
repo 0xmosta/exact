@@ -1462,4 +1462,12 @@ test('wasm commit preventDefault command tolerates captured drag records without
   expect(() => run({ keyEvent: { exactLine: '1,1' }, pointerEvent: null }, { op: 'command', name: 'preventDefault' })).not.toThrow();
   run({ keyEvent: native, pointerEvent: null }, { op: 'command', name: 'preventDefault' });
   expect(native.called).toBe(1);
+  // #2778: `preventDefault()` in a `pointerup` handler cancels browser Back/Forward on release.
+  const down = { type: 'pointerdown', called: 0, preventDefault() { this.called++; } };
+  const up = { type: 'pointerup', called: 0, preventDefault() { this.called++; } };
+  const cancel = { type: 'pointercancel', called: 0, preventDefault() { this.called++; } };
+  run({ keyEvent: null, sending: 1, pointerDepth: 1, pointerEvent: down }, { op: 'command', name: 'preventDefault' });
+  run({ keyEvent: null, sending: 1, pointerDepth: 1, pointerEvent: up }, { op: 'command', name: 'preventDefault' });
+  run({ keyEvent: null, sending: 1, pointerDepth: 1, pointerEvent: cancel }, { op: 'command', name: 'preventDefault' });
+  expect([down.called, up.called, cancel.called]).toEqual([1, 1, 0]);
 });

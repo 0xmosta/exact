@@ -13,10 +13,12 @@ const urls = new Map(); // app:/… → [its object URL, the version it was made
 const urlReaders = new Map(); // app:/… → Set<(url: string) => void>, for mounted readers when a URL is replaced or retired
 let opened; // the app's file store, or null when it has none (a drive without --storage)
 let emptied; // the store once `app:/tmp/picked/` is emptied, at this page's first pick (D4)
+let lastAppId;
 
 // The store the app's own sources open (storage-environment.js `storageKey`,
 // the page's launch URL's), so what a pick puts there the data module reads.
 function fileStore(appId) {
+  if (appId) lastAppId = appId;
   return opened ??= (async () => {
     let store;
     try {
@@ -105,9 +107,26 @@ function made(path, blob, version) {
 function retire(url) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+function appFileChanged(path) {
+  if (typeof path !== 'string' || !path.startsWith('app:/')) return;
+  const hits = new Set(), prefix = path.endsWith('/') ? path : `${path}/`;
+  for (const map of [urlReaders, urlPending]) {
+    if (map.has(path)) hits.add(path);
+    for (const key of map.keys()) if (key.startsWith(prefix)) hits.add(key);
+  }
+  for (const key of [...urls.keys()]) {
+    if ((key === path || key.startsWith(prefix)) && !hits.has(key)) {
+      const was = urls.get(key);
+      urls.delete(key);
+      if (was) retire(was[0]);
+    }
+  }
+  if (hits.size) return Promise.all([...hits].map(p => appURL(p, lastAppId)));
+}
 globalThis.exact.appURL = appURL;
 globalThis.exact.appURLCached = path => urls.get(path)?.[0] ?? null;
 globalThis.exact.watchAppURL = watchAppURL;
+globalThis.exact.appFileChanged = appFileChanged;
 
 // A bundled page's given files (LLP 1020.001 D7): for a page of the app's origin
 // under its `assets/` or `deck/` (an .html or .htm file), read as the URL parser
@@ -189,6 +208,7 @@ export async function appFrame(el, state, appId, committed = () => {}, admit = (
 }
 
 globalThis.exact.picker = function install(host) {
+  if (host.appId) lastAppId = host.appId;
   // host: { dispatch(id, kind, payload), generation() (none on the JS target), pickedPath(name), appId, log(line) }
   // A view id names a view only in the generation that asked: an answer that
   // outlives a restart, which reuses ids, is dropped. `at(g)` is these

@@ -148,7 +148,7 @@ host.bodyHeard = undefined;
 host.keyEvent = null;
 host.pointerEvent = null;
 host.pointerDepth = 0;
-// keyEvent: the keydown (or wheel, beforeunload, clipboard event) a handler is running for, which its `preventDefault()` command prevents; pointerEvent: the pointer's down or up, which only its `stopPropagation()` reaches (its default is the browser's), from its own batch alone (`pointerDepth`, `send`)
+// keyEvent: the keydown (or wheel, beforeunload, clipboard event) a handler is running for, which its `preventDefault()` command prevents; pointerEvent: the pointer's down or up, which its `stopPropagation()` and `preventDefault()` reach, from its own batch alone (`pointerDepth`, `send`)
 host.wasm = null;
 // The module's own exports, which a stage imports; `host.wasm` is what the page calls (boot.js `guardedExports`).
 host.exports = null;

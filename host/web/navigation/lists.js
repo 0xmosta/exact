@@ -187,10 +187,11 @@ function writeMenuItemRole(el, wrapper, owner) {
 }
 
 // An author's `role` is never the projection's, even where it is the same word: writing one takes the element from
-// writeMenuItemRole, which would otherwise take it off where the element leaves its menu.
-export const authorRole = el => el.removeAttribute(menuItemMark);
-// Whether the element's role is the menu projection's, which a role bound to none leaves in place.
-export const projectedRole = el => el.hasAttribute(menuItemMark);
+// writeMenuItemRole and reorder grip projection, which would otherwise take it off when leaving a menu or grip.
+export const authorRole = el => { el.removeAttribute(menuItemMark); delete el.$gripRole; };
+// Whether the element's role is a host projection (`menuitem`, modal route `dialog`, or reorder grip `button`),
+// which a role bound to none leaves in place.
+export const projectedRole = el => el.hasAttribute(menuItemMark) || el.hasAttribute("data-exact-dialog") || !!el.$gripRole;
 
 export function syncMenuItem(el) {
   const wrapper = virtualRowFor(el);

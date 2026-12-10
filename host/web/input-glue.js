@@ -1123,10 +1123,11 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   const ownLabel = new WeakMap();
   const dialog = route => {
     const inspector = route.getAttribute("data-exact-split") === "inspector";
-    const mark = route.getAttribute("data-exact-dialog"), modal = !inspector && /^(modal|fullscreen|popover)$/.test(route.getAttribute("navigationPresentation") ?? "") && (mark != null || !route.hasAttribute("role"));
+    const mark = route.getAttribute("data-exact-dialog"), ownDialog = mark != null && route.getAttribute("role") === "dialog";
+    const modal = !inspector && /^(modal|fullscreen|popover)$/.test(route.getAttribute("navigationPresentation") ?? "") && (ownDialog || !route.hasAttribute("role"));
     const authored = route.exactAuthoredLabelledBy != null;
     const own = ownLabel.get(route), hasOwn = !authored && !!mark && own !== undefined && route.getAttribute("aria-labelledby") === own;
-    if (!modal) { if (mark != null) { for (const name of ["data-exact-dialog", "role", "aria-modal", ...(hasOwn ? ["aria-labelledby"] : [])]) route.removeAttribute(name); ownLabel.delete(route); } return; }
+    if (!modal) { if (mark != null) { for (const name of ["data-exact-dialog", ...(ownDialog ? ["role"] : []), "aria-modal", ...(hasOwn ? ["aria-labelledby"] : [])]) route.removeAttribute(name); ownLabel.delete(route); } return; }
     const title = titleOf(route), names = !!title && !route.hasAttribute("aria-label") && !authored && (hasOwn || !route.hasAttribute("aria-labelledby"));
     if (names) { title.id ||= `exact-title-${route.getAttribute("navigationKey")}`; if (route.getAttribute("aria-labelledby") !== title.id) route.setAttribute("aria-labelledby", title.id); ownLabel.set(route, title.id); }
     else { if (hasOwn) route.removeAttribute("aria-labelledby"); ownLabel.delete(route); }

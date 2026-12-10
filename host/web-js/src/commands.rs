@@ -45,30 +45,49 @@ pub(crate) fn authored_link(
     }
 }
 
-/// Whether links.js writes the `role="link"` the author wrote on a link that
-/// binds its `href`, while the link has none (expo/exact#2782). `props_of`
-/// leaves that role off an anchor with an `href`, whose own it is (HTML-AAM),
-/// and the template was projected with a sampled one (style.rs `sample`); an
-/// `a` with no `href` has no role. A route the page may present as a dialog
-/// and a reorder grip are left as they were: the page gives each a role where
-/// it finds none (input-glue.js `dialog`, group-glue.js `bind`), and one
-/// written first would take its place.
-pub(crate) fn link_role(plan: &Plan, node: &exact_plan::NodesRow, parts: &Parts) -> bool {
-    let said = |id: PropId| {
-        (node.bindings.iter().map(|b| plan.binding(b)))
-            .filter(move |b| b.kind == BindingKind::Prop && b.id == id as u16)
-    };
-    let word = |b: &exact_plan::BindingsRow| style::literal(plan, plan.code(b.expr));
-    let link = |b: exact_plan::BindingsRow| {
-        b.written && word(&b).is_some_and(|v| v.as_str() == Some("link"))
-    };
+/// Whether `node` has an authored literal `role="link"` as its last `role` binding.
+pub(crate) fn authored_literal_link_role(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.bindings
+        .iter()
+        .map(|b| plan.binding(b))
+        .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::AccessibilityRole as u16)
+        .last()
+        .is_some_and(|b| {
+            b.written
+                && style::literal(plan, plan.code(b.expr))
+                    .is_some_and(|v| v.as_str() == Some("link"))
+        })
+}
+
+/// Whether `node` is a modal/fullscreen/popover route root or a reorder grip, where
+/// the page projects `dialog` or `button` if no `role` attribute is present.
+pub(crate) fn projects_host_role(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let dialog = |b: exact_plan::BindingsRow| {
-        word(&b).is_none_or(|v| matches!(v.as_str(), Some("modal" | "fullscreen" | "popover")))
+        style::literal(plan, plan.code(b.expr))
+            .is_none_or(|v| matches!(v.as_str(), Some("modal" | "fullscreen" | "popover")))
     };
+    node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+        b.kind == BindingKind::Prop
+            && (b.id == PropId::ReorderFor as u16
+                || (b.id == PropId::NavigationPresentation as u16 && dialog(b)))
+    })
+}
+
+/// Whether an `<a>` from Contract's `link` with an authored `role` must keep
+/// `role="link"` written even while `href` is present so host role projection
+/// (`input-glue.js` `dialog`, `group-glue.js` `bind`) does not overwrite it (#2782).
+pub(crate) fn keeps_link_role(plan: &Plan, node: &exact_plan::NodesRow, parts: &Parts) -> bool {
     parts.tag == "a"
-        && said(PropId::AccessibilityRole).last().is_some_and(link)
-        && !said(PropId::NavigationPresentation).any(dialog)
-        && said(PropId::ReorderFor).next().is_none()
+        && exact_web::host::is_authored_link_node(plan, node)
+        && projects_host_role(plan, node)
+}
+
+/// Whether links.js writes the `role="link"` the author wrote on a link that
+/// binds its `href` (or has a scheme-dependent `href`), while the link has none
+/// (expo/exact#2782). Modal route roots and reorder grips keep `role="link"`
+/// statically via [`keeps_link_role`] instead of toggling it.
+pub(crate) fn link_role(plan: &Plan, node: &exact_plan::NodesRow, parts: &Parts) -> bool {
+    parts.tag == "a" && authored_literal_link_role(plan, node) && !projects_host_role(plan, node)
 }
 
 /// Literal native role stripped from static attributes that must be restored
@@ -99,21 +118,25 @@ pub(crate) fn role_fallback(
             return Some(",\"combobox\"");
         }
     }
-    if prop == PropId::AccessibilityRole
-        && parts.tag == "button"
-        && exact_web::host::is_authored_link_node(plan, node)
-    {
-        return Some(",\"button\"");
+    if prop == PropId::AccessibilityRole {
+        if parts.tag == "button" && exact_web::host::is_authored_link_node(plan, node) {
+            return Some(",\"button\"");
+        }
+        if keeps_link_role(plan, node, parts) {
+            return Some(",\"link\"");
+        }
     }
     None
 }
 
 /// Whether the node binds `href`, `rel` or `target` to other than a literal, or
 /// has a literal `href` with no literal `target` whose external classification
-/// depends on the served page's protocol or non-root `host.web.base`.
+/// depends on the served page's protocol or non-root `host.web.base`, or a
+/// scheme-dependent literal `href` paired with an authored `role="link"`.
 fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let mut has_target = false;
     let mut dynamic_target = false;
+    let mut dynamic_role = false;
     for b in node.bindings.iter().map(|b| plan.binding(b)) {
         if b.kind != BindingKind::Prop
             || ![PropId::Href, PropId::Rel, PropId::Target]
@@ -126,15 +149,18 @@ fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
             None => return true,
             Some(v) if b.id == PropId::Target as u16 => has_target = v.as_str().is_some(),
             Some(v) if b.id == PropId::Href as u16 => {
-                dynamic_target = v.as_str().is_some_and(|href| {
-                    exact_web::document::scheme_dependent_href(href)
-                        || exact_web::document::base_dependent_href(href)
-                });
+                if let Some(href) = v.as_str() {
+                    dynamic_target = exact_web::document::scheme_dependent_href(href)
+                        || exact_web::document::base_dependent_href(href);
+                    dynamic_role = exact_web::document::scheme_dependent_navigable(href)
+                        && authored_literal_link_role(plan, node)
+                        && !projects_host_role(plan, node);
+                }
             }
             Some(_) => {}
         }
     }
-    dynamic_target && !has_target
+    (dynamic_target && !has_target) || dynamic_role
 }
 
 /// Whether the view has an iframe, whose guest origin, sources and app files

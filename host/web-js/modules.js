@@ -1123,7 +1123,8 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
   function callData(body, kept, startedByInput, scope) {
     const row = byKey.get(ownedKey(`${body.extension}.${body.source ?? body.send}`, body.owner));
     if (!row || row.send !== !!body.send) return Promise.resolve({ error: "NotSupportedError" });
-    const args = sampled.clamp(row, { ...(body.args ?? {}) }, say);
+    let raw = body.args ?? {}; try { raw = structuredClone(raw); } catch { raw = { ...raw }; }
+    const args = sampled.clamp(row, raw, say);
     sp.resolveOf(row, args);
     const timeout = row.send ? timeoutOf(row, args) : null, reader = !row.send && sampled.sampled(row) ? `data ${groupOf(args)}` : null;
     const base = Origin.dataCause(body.cause ?? (body.origin ? Origin.from(body.origin) : null));
@@ -1452,8 +1453,8 @@ const isColor = c => globalThis.CSS?.supports ? CSS.supports("color", c) : /^(#(
 /** Whether a call gave option `arg`: set and not `false`; the grant key `"*"` is every call's. */
 const given = (args, arg) => arg === "*" || (args?.[arg] != null && args[arg] !== false);
 
-/** `app:/<root>/<file…>` with no empty, `.` or `..` segment (the runner's `plain_app_path`). */
-const appPath = p => p.startsWith("app:/") && p.slice(5).split("/").length >= 2 && p.slice(5).split("/").every(s => s && s !== "." && s !== ".." && !s.includes("\0"));
+/** `app:/<root>/<file…>` under `data`, `cache` or `tmp`, with no empty, `.` or `..` segment (`storage::parse_app_path`). */
+const appPath = p => /^app:\/(data|cache|tmp)\//.test(p) && p.slice(5).split("/").every(s => s && s !== "." && s !== ".." && !s.includes("\0"));
 
 /** HTML's activation-triggering input events, and `click`: what a person's activation is. */
 const ACTIVATING = new Set(["click", "keydown", "mousedown", "pointerdown", "pointerup", "touchend"]);

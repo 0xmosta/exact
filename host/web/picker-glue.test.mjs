@@ -353,3 +353,100 @@ test('below-the-fold lazy app:/ images follow replaced URLs before the prior URL
     rmSync(staged, { recursive: true, force: true });
   }
 }, 60_000);
+
+test('packageFiles writes refresh mounted app:/ images without re-setting src', async () => {
+  const staged = mkdtempSync(resolve(tmpdir(), 'exact-pkg-img-refresh-'));
+  stageRuntime(staged, ['rt.js', 'rt-link.js', 'image-link.js', 'symbols-link.js', 'image-pass.js', 'symbols.js', 'resources.js', 'clock.js', 'overlay.js', 'package-session.js']);
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/js/')) {
+      const file = path.slice('/js/'.length);
+      const fromStaged = resolve(staged, file);
+      const fromWeb = resolve(import.meta.dirname, file);
+      const chosen = file !== 'picker-glue.js' && existsSync(fromStaged) ? fromStaged : fromWeb;
+      return new Response(readFileSync(chosen), { headers: { 'content-type': 'text/javascript' } });
+    }
+    if (path.endsWith('.js')) {
+      return new Response(readFileSync(resolve(import.meta.dirname, path.slice(1))), { headers: { 'content-type': 'text/javascript' } });
+    }
+    return new Response('<!doctype html><body><div id="mount"></div></body>', { headers: { 'content-type': 'text/html' } });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser('chromium', { timeout: 10000 });
+    const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+    await page.goto(`${server.url.href}?agent=1&storage=pkg-img-refresh`);
+    const result = await page.evaluate(async () => {
+      const appId = 'pkg-img-refresh', path = 'app:/data/live.png';
+      globalThis.exact = { compat: { inputs: { app: appId } } };
+      const { storageKey } = await import('/storage-environment.js');
+      const { createFileStore } = await import('/storage-fs.js');
+      const { packageFiles } = await import('/js/package-session.js');
+      const store = createFileStore(storageKey(appId));
+      const files = packageFiles(async () => store);
+      const makePng = (w, h, color) => new Promise(ok => {
+        const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, w, h);
+        c.toBlob(b => ok(b), 'image/png');
+      });
+      const waitLoad = img => new Promise((ok, fail) => {
+        if (img.complete && img.naturalWidth > 0) return ok([img.naturalWidth, img.naturalHeight]);
+        img.addEventListener('load', () => ok([img.naturalWidth, img.naturalHeight]), { once: true });
+        img.addEventListener('error', () => fail(new Error('img failed to load')), { once: true });
+      });
+      try {
+        await files.put(path, await makePng(2, 2, '#f00'));
+        const rt = await import('/js/rt.js');
+        await import('/js/symbols-link.js');
+        const { symbols } = await import('/js/symbols.js');
+        rt.data.appId = appId;
+        symbols({});
+        const img = document.createElement('img');
+        document.getElementById('mount').appendChild(img);
+        rt.PropHooks.src(img, path);
+        await new Promise((ok, fail) => {
+          const end = Date.now() + 5000;
+          const poll = () => img.getAttribute('src')?.startsWith('blob:') ? ok() : Date.now() > end ? fail(new Error('timed out')) : setTimeout(poll, 5);
+          poll();
+        });
+        const firstSrc = img.getAttribute('src');
+        const firstSize = await waitLoad(img);
+
+        // Package replaces the file via `write` -> mounted image reloads automatically.
+        const secondBytes = await (await makePng(5, 3, '#00f')).arrayBuffer();
+        const reloadedWrite = new Promise(ok => img.addEventListener('load', () => ok([img.naturalWidth, img.naturalHeight]), { once: true }));
+        await files.write(path, secondBytes);
+        const secondSrc = img.getAttribute('src');
+        const secondSize = await reloadedWrite;
+
+        // Package replaces the file via `putAll` -> mounted image reloads again.
+        const reloadedPutAll = new Promise(ok => img.addEventListener('load', () => ok([img.naturalWidth, img.naturalHeight]), { once: true }));
+        await files.putAll([{ path, blob: await makePng(7, 4, '#0f0') }]);
+        const thirdSrc = img.getAttribute('src');
+        const thirdSize = await reloadedPutAll;
+
+        // Package removes the file -> mounted image clears src.
+        await files.remove(path);
+        const afterRemove = img.getAttribute('src');
+        return {
+          firstSize, secondSize, thirdSize,
+          changedWrite: secondSrc !== firstSrc,
+          changedPutAll: thirdSrc !== secondSrc,
+          afterRemove,
+        };
+      } finally { store.close(); }
+    });
+    expect(result).toEqual({
+      firstSize: [2, 2],
+      secondSize: [5, 3],
+      thirdSize: [7, 4],
+      changedWrite: true,
+      changedPutAll: true,
+      afterRemove: null,
+    });
+  } finally {
+    await browser?.close();
+    server.stop(true);
+    rmSync(staged, { recursive: true, force: true });
+  }
+}, 60_000);
