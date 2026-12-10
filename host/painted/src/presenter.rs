@@ -301,6 +301,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) focus: Option<ViewId>,
     /// A focus command selected a node before its first presented layout.
     pub(crate) focus_reveal: Option<exact_kernel::NodeKey>,
+    /// `scrollIntoView` requests waiting for their target's first acknowledged frame.
+    pub(crate) pending_scroll_reveals: Vec<reveal::PendingScrollReveal>,
     pub(crate) focus_prevented_scroll: Option<ViewId>,
     /// What was typed into a menu in its last half second (`tabs.rs`).
     type_ahead: exact_kernel::TypeAhead,
@@ -721,6 +723,7 @@ impl<D: DataSource> Presenter<D> {
             hosts: 0,
             focus: None,
             focus_reveal: None,
+            pending_scroll_reveals: Vec::new(),
             focus_prevented_scroll: None,
             type_ahead: Default::default(),
             focus_state: Default::default(),

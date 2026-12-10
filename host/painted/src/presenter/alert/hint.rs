@@ -521,7 +521,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let check_slop = canvas
             || (down.owner != PointerKind::Mouse
-                && !(self.reader.lifting_touch && self.contact_is_direct()));
+                && !(self.reader.lifting_slop.is_some() && self.contact_is_direct()));
         if check_slop
             && super::contact::crossing::Crossing::of(down.origin, &[(x, y)], self.slop).is_some()
         {

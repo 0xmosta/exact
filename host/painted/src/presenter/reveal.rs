@@ -16,6 +16,10 @@ pub(super) enum Cause {
     FocusMove,
 }
 
+mod pending;
+pub(crate) use pending::PendingScrollReveal;
+use pending::{ScrollAlign, ScrollApply};
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Geometry {
     Presented,
@@ -24,37 +28,6 @@ pub(super) enum Geometry {
 }
 
 impl<D: DataSource> Presenter<D> {
-    pub(super) fn reveal_before_paint(&mut self) {
-        let arrivals = std::mem::take(&mut self.host.flights.reveal);
-        let focus = self.focus_reveal.take().filter(|key| {
-            self.focus
-                .and_then(|id| self.host.kernel().node(id))
-                .is_some_and(|n| n.key == *key)
-        });
-        for (key, clear_pinned) in arrivals
-            .into_iter()
-            .map(|k| (k, false))
-            .chain(focus.into_iter().map(|k| (k, true)))
-        {
-            let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
-                continue;
-            };
-            self.scroll_into_with(
-                id,
-                false,
-                true,
-                false,
-                clear_pinned,
-                Geometry::Current,
-                |t, p| {
-                    (
-                        aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
-                        aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
-                    )
-                },
-            );
-        }
-    }
     /// `{"revealed":id,"scrolled":…}`, with the observed middle before and after the request.
     pub fn reveal(&mut self, id: ViewId) -> Result<String, String> {
         let select_open = self.live_select_list_owner();
@@ -304,25 +277,50 @@ impl<D: DataSource> Presenter<D> {
         let text = |i: usize| args.get(i).and_then(exact_plan::Value::as_str);
         let name = text(0).unwrap_or_default();
         let kernel = self.host.kernel();
-        let Some(id) = kernel
+        let Some((id, key)) = kernel
             .find_by_id(name)
             .first()
             .and_then(|key| kernel.node_by_key(*key))
-            .map(|n| n.id)
+            .map(|n| (n.id, n.key))
         else {
             self.host.log(format!(
                 "scrollIntoView \"{name}\" refused: no live node with that id"
             ));
             return;
         };
-        let (block, inline) = (text(1).unwrap_or("start"), text(2).unwrap_or("nearest"));
+        let block = ScrollAlign::parse(text(1), ScrollAlign::Start);
+        let inline = ScrollAlign::parse(text(2), ScrollAlign::Nearest);
         let glide = self.reveal_glides(text(3));
-        self.scroll_into_with(id, true, true, glide, false, Geometry::Presented, |t, p| {
-            (
-                aligned(inline, t.0, t.0 + t.2, p.0, p.2) - p.0,
-                aligned(block, t.1, t.1 + t.3, p.1, p.3) - p.1,
-            )
-        });
+        if self.display.attached()
+            && (!self.pending_scroll_reveals.is_empty()
+                || self.reveal_box(id, Geometry::Presented).is_none())
+        {
+            let awaits_frame = !self.pending_scroll_reveals.is_empty()
+                || self.dirty
+                || self.display.blocked()
+                || !self
+                    .display
+                    .boxes_current(self.host.kernel().epoch(), self.viewport);
+            if awaits_frame && self.reveal_live_paintable(id) {
+                self.queue_scroll_reveal(PendingScrollReveal {
+                    key,
+                    block,
+                    inline,
+                    glide,
+                    act: self.host.in_act(),
+                });
+                if !self.display.blocked() {
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
+        let apply = if glide {
+            ScrollApply::Glide
+        } else {
+            ScrollApply::Immediate
+        };
+        self.apply_scroll_into_view(id, block, inline, apply, Geometry::Presented);
     }
 
     /// The runner's `scrollToFragment(visit, fragment, activation)`, once a
@@ -664,7 +662,7 @@ impl<D: DataSource> Presenter<D> {
             id,
             false,
             matches!(cause, Cause::FieldNavigation | Cause::FocusMove),
-            false,
+            ScrollApply::Immediate,
             true,
             Geometry::Presented,
             |t, p| {
@@ -694,28 +692,28 @@ impl<D: DataSource> Presenter<D> {
             id,
             spacing,
             completion,
-            false,
+            ScrollApply::Immediate,
             false,
             Geometry::Presented,
             by,
         )
     }
 
-    /// [`Self::scroll_into`], each move a glide when `glide` says so: the
-    /// destinations are found as for a jump, then each port is put back
-    /// where it was and glides there from it.
+    /// [`Self::scroll_into`], applying immediately, staging into pending model
+    /// scroll for the next submitted picture, or gliding from where each port was.
     #[allow(clippy::too_many_arguments)]
     fn scroll_into_with(
         &mut self,
         id: ViewId,
         spacing: bool,
         completion: bool,
-        glide: bool,
+        apply: ScrollApply,
         clear_pinned: bool,
         geometry: Geometry,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
         self.restore_scroll_anchors();
+        let staged = apply == ScrollApply::Stage;
         let mut glides = Vec::new();
         if self.reveal_box(id, geometry).is_none() {
             return false;
@@ -811,8 +809,8 @@ impl<D: DataSource> Presenter<D> {
         }
         for (a, sx, sy, min, max, padding, borders) in scrollers {
             let (Some((target_map, target)), Some((port_map, port))) = (
-                self.reveal_geometry(id, geometry),
-                self.reveal_geometry(a, geometry),
+                self.reveal_geometry(id, geometry, staged),
+                self.reveal_geometry(a, geometry, staged),
             ) else {
                 continue;
             };
@@ -847,7 +845,11 @@ impl<D: DataSource> Presenter<D> {
                     .at_basis(&self.host.kernel().env_of(a), basis[i])
                     .max(0.0)
             });
-            let off = self.scroll.get(&a).copied().unwrap_or((0.0, 0.0));
+            let off = if staged {
+                self.effective_scroll_of(a)
+            } else {
+                self.scroll.get(&a).copied().unwrap_or((0.0, 0.0))
+            };
             let (area, port) = if spacing {
                 (inset(target, margin.map(|n| -n)), inset(port, padding))
             } else {
@@ -868,30 +870,41 @@ impl<D: DataSource> Presenter<D> {
             );
             // A new request, or a jump, replaces a glide under way.
             self.stop_glide(a);
-            if glide {
-                if next != off {
-                    scrolled = true;
-                    self.scroll.insert(a, next);
-                    glides.push((a, off, next));
+            match apply {
+                ScrollApply::Glide => {
+                    if next != off {
+                        scrolled = true;
+                        self.scroll.insert(a, next);
+                        glides.push((a, off, next));
+                    }
                 }
-                continue;
-            }
-            let moved = self.anchor_input(a, off, if sy { dy } else { 0. }, next);
-            if next != off || moved.is_some_and(|dy| dy != 0.) {
-                scrolled = true;
-                self.scroll.insert(a, next);
-                self.publish_scroll_offset(a);
-                if completion {
-                    self.scroll_end_input(a, off, Completion::Instant);
+                ScrollApply::Stage => {
+                    if next != off {
+                        if let Some(key) = self.host.kernel().node(a).map(|n| n.key) {
+                            scrolled = true;
+                            self.stage_scroll_by(a, key, self.scroll_of(a), next);
+                        }
+                    }
                 }
-                self.dirty = true;
-                self.collection_scroll_input(a, off);
+                ScrollApply::Immediate => {
+                    let moved = self.anchor_input(a, off, if sy { dy } else { 0. }, next);
+                    if next != off || moved.is_some_and(|dy| dy != 0.) {
+                        scrolled = true;
+                        self.scroll.insert(a, next);
+                        self.publish_scroll_offset(a);
+                        if completion {
+                            self.scroll_end_input(a, off, Completion::Instant);
+                        }
+                        self.dirty = true;
+                        self.collection_scroll_input(a, off);
+                    }
+                }
             }
         }
         // The page under an open box or for a viewport-fixed target does not move;
         // the scrollers above still glide (below).
         let page = (!self.alert_inert() && moves_with_page)
-            .then(|| self.reveal_rect(id, geometry))
+            .then(|| self.reveal_rect(id, geometry, staged))
             .flatten();
         if let Some(target) = page {
             let doc = if geometry == Geometry::Current {
@@ -906,24 +919,42 @@ impl<D: DataSource> Presenter<D> {
                 target
             };
             let (dx, dy) = by(target, (0.0, 0.0, vw, vh));
+            let page_off = if staged { self.model_page() } else { self.page };
             let next = (
-                (self.page.0 + dx).clamp(0.0, max.0),
-                (self.page.1 + dy).clamp(0.0, max.1),
+                (page_off.0 + dx).clamp(0.0, max.0),
+                (page_off.1 + dy).clamp(0.0, max.1),
             );
             self.stop_glide(PAGE);
-            if glide {
-                if next != self.page {
-                    self.retire_for_wheel(PAGE);
-                    scrolled = true;
-                    glides.push((PAGE, self.page, next));
+            match apply {
+                ScrollApply::Glide => {
+                    if next != page_off {
+                        self.retire_for_wheel(PAGE);
+                        scrolled = true;
+                        glides.push((PAGE, page_off, next));
+                    }
                 }
-            } else {
-                let moved = self.anchor_input(PAGE, self.page, dy, next);
-                if next != self.page || moved.is_some_and(|dy| dy != 0.) {
-                    self.retire_for_wheel(PAGE);
-                    scrolled = true;
-                    self.page = next;
-                    self.dirty = true;
+                ScrollApply::Stage => {
+                    if next != page_off {
+                        scrolled = true;
+                        self.stage_scroll_by(
+                            PAGE,
+                            exact_kernel::NodeKey {
+                                index: u32::MAX,
+                                generation: 0,
+                            },
+                            self.page,
+                            next,
+                        );
+                    }
+                }
+                ScrollApply::Immediate => {
+                    let moved = self.anchor_input(PAGE, self.page, dy, next);
+                    if next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                        self.retire_for_wheel(PAGE);
+                        scrolled = true;
+                        self.page = next;
+                        self.dirty = true;
+                    }
                 }
             }
         }
@@ -942,8 +973,8 @@ impl<D: DataSource> Presenter<D> {
 
     /// Geometry for a new scroll intent, projected through offsets already queued
     /// by earlier input. Hit testing keeps the acknowledged picture.
-    fn reveal_rect(&mut self, id: ViewId, geometry: Geometry) -> Option<Rect4> {
-        let (mapping, b) = self.reveal_geometry(id, geometry)?;
+    fn reveal_rect(&mut self, id: ViewId, geometry: Geometry, staged: bool) -> Option<Rect4> {
+        let (mapping, b) = self.reveal_geometry(id, geometry, staged)?;
         b.scroll_bounds(&mapping)
     }
 
@@ -1197,7 +1228,7 @@ impl<D: DataSource> Presenter<D> {
                 .find(|b| b.id == id)
                 .cloned()
                 .or_else(|| self.inline_box(id))
-                .or_else(|| self.svg_box(id)),
+                .or_else(|| self.svg_box_in(id, true)),
         }
     }
 
@@ -1212,11 +1243,13 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         id: ViewId,
         geometry: Geometry,
+        staged: bool,
     ) -> Option<([f32; 9], PaintedBox)> {
         let b = self.reveal_box(id, geometry)?;
         let mut mapping = b.scroll_mapping()?;
         let page = self.boxes_page;
-        let mut page_shift = (page.0 - self.page.0, page.1 - self.page.1);
+        let page_after = if staged { self.model_page() } else { self.page };
+        let mut page_shift = (page.0 - page_after.0, page.1 - page_after.1);
         let mut at = self.reveal_parent(id, geometry);
         while let Some(a) = at {
             at = self.reveal_parent(a, geometry);
@@ -1224,7 +1257,11 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             };
             if let Some(before) = scroller.scroll {
-                let after = self.scroll_of(a);
+                let after = if staged {
+                    self.effective_scroll_of(a)
+                } else {
+                    self.scroll_of(a)
+                };
                 if before != after {
                     mapping = self.reveal_shift(
                         id,
@@ -1235,9 +1272,9 @@ impl<D: DataSource> Presenter<D> {
                         geometry,
                     )?;
                 }
-            } else if at.is_none() && page != self.page {
+            } else if at.is_none() && page != page_after {
                 mapping =
-                    self.reveal_shift(id, a, mapping, IDENTITY, (page, self.page), geometry)?;
+                    self.reveal_shift(id, a, mapping, IDENTITY, (page, page_after), geometry)?;
                 page_shift = (0., 0.);
             }
         }

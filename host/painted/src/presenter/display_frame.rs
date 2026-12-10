@@ -847,6 +847,7 @@ impl<D: DataSource> Presenter<D> {
                 // A keyboard rose under the field being edited before this
                 // picture: these are the boxes that show where it left it.
                 self.reveal_owed();
+                self.drain_pending_scroll_reveals();
                 self.recheck_stale_parts();
                 if let Some(pixels) = pixels.filter(|_| self.host.content_region().is_some()) {
                     let before = self.host.content_region().unwrap().publication_painted();

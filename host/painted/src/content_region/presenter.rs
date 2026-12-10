@@ -88,7 +88,11 @@ impl<D: DataSource> Presenter<D> {
         let frame = crate::text::cache::deferring_eviction(|| {
             // The probe draws nothing, so the canvases' tick stays with the frame's own paint.
             let resnap = self.snap_probe_needed();
-            if resnap || self.focus_reveal.is_some() || !self.host.flights.reveal.is_empty() {
+            if resnap
+                || self.focus_reveal.is_some()
+                || !self.host.flights.reveal.is_empty()
+                || self.has_instant_scroll_reveal()
+            {
                 self.paint_frame(FrameTarget::Geometry, false, true);
                 if self.last_frame_succeeded {
                     if resnap {

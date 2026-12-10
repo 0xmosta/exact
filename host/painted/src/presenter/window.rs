@@ -470,10 +470,10 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// A keyboard inset will move the field only after its new port is shown.
+    /// A keyboard inset or deferred `scrollIntoView` waits for its target's picture.
     #[cfg(target_os = "linux")]
     pub(super) fn reveal_waits_for_picture(&self) -> bool {
-        self.window.reveal.is_some()
+        self.window.reveal.is_some() || !self.pending_scroll_reveals.is_empty()
     }
 
     /// The reader's or the host's web view for iframe `id` took the
