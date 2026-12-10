@@ -745,3 +745,83 @@ fn portable_rel_prefixes_drive_like_posix_dirs_and_watch_app_includes_watch_entr
         );
     }
 }
+
+/// A game's Linux and Windows host entries compose Rust hatches (`write_desktop_hatches`)
+/// while keeping a game's packages from the plan (expo/exact#1468).
+#[test]
+fn game_desktop_hosts_compose_hatches_while_keeping_plan_packages() {
+    let dir = std::env::temp_dir().join(format!(
+        "exact-bake-game-hatch-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let out = dir.join("out");
+    std::fs::create_dir_all(dir.join("modules/linux")).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        serde_json::json!({
+            "name": "HatchGame",
+            "app": { "id": "dev.exact.hatch-game", "name": "HatchGame" },
+            "hatches": { "beacon": ["linux"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("modules/linux/hatches.rs"),
+        "pub struct ExactHatches;\n",
+    )
+    .unwrap();
+
+    let game = super::Shape {
+        replacement: false,
+        composed: false,
+    };
+    let plan = contract::compile("component App\n  view\n    text \"hi\"\n").unwrap();
+    let manifest = contract::Manifest::read(&dir).unwrap();
+    let compat = crate::Compat {
+        inputs: serde_json::json!({
+            "platform": "linux",
+            "store": { "L": "0" },
+        }),
+        ..Default::default()
+    };
+    let entry = super::host(
+        "linux",
+        &game,
+        &dir,
+        &plan,
+        "x86_64-unknown-linux-gnu",
+        &compat,
+        &manifest,
+        &out,
+    );
+    assert!(
+        entry.contains(r#"include!(concat!(env!("OUT_DIR"), "/hatches.rs"));"#),
+        "game Linux entry must include hatches.rs: {entry}"
+    );
+    assert!(
+        entry.contains(
+            "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }"
+        ),
+        "game Linux entry must pass exact_hatches(): {entry}"
+    );
+    assert!(
+        !entry.contains(r#"include!(concat!(env!("OUT_DIR"), "/packages.rs"));"#),
+        "game Linux entry must keep plan_packages inline rather than packages.rs: {entry}"
+    );
+    assert!(
+        entry.contains("fn exact_packages()"),
+        "game Linux entry must still define exact_packages() from the plan: {entry}"
+    );
+    let hatches = std::fs::read_to_string(out.join("hatches.rs")).unwrap();
+    assert!(
+        hatches.contains("beacon") && hatches.contains("fn exact_hatches()"),
+        "hatches.rs must expose the declared Linux hatch word: {hatches}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

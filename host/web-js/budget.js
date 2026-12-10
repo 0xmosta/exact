@@ -32,12 +32,12 @@ export const tg = (e, site, row, f) => () => {
     if (!(x instanceof Trap)) throw x;
     const t = (e.$tg ??= new Set());
     if (globalThis.__exactProduction) {
-      if (!t.has(row)) { t.add(row); say(`site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`); }
+      if (!t.has(row)) { t.add(row); say(`site ${site}: ${row} trapped ${x.message}${bound(x)}; unset`); }
     } else {
       const unseen = !t.has(row);
       const report = DEVELOPMENT_STORE && !Probing && !e.$tgc?.has(row);
       if (unseen || report) {
-        const line = `site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`;
+        const line = `site ${site}: ${row} trapped ${x.message}${bound(x)}; unset`;
         if (unseen) { t.add(row); say(line); }
         if (report) { (e.$tgc ??= new Set()).add(row); consoleAlert(line); }
       }
@@ -201,10 +201,15 @@ export function x_sum(l, s, pc) {
   for (const x of l) total += x;
   return total;
 }
-/** `range(n)`: 0 to n - 1, a step an item, taken before it builds; an `n` that is not a whole number at least 0 does not
- * fit, the runner's `TypeMismatch` (format.json `range`). */
+/** `range(n)`: 0 to n - 1, a step an item, taken before it builds; a non-number traps `TypeMismatch`, and a non-integer
+ * or negative number traps `RangeCount` (vm/list_call.rs). */
 export function x_range(n, s, pc) {
-  if (!Number.isInteger(n) || n < 0) throw new Trap("TypeMismatch", pc);
+  if (typeof n !== "number") throw new Trap("TypeMismatch", pc);
+  if (!Number.isInteger(n) || n < 0) {
+    const t = new Trap("RangeCount", pc);
+    t.message = `Trap(RangeCount { pc: ${pc}, non_finite: ${!Number.isFinite(n)} })`;
+    throw t;
+  }
   step(s, n, pc);
   return K(Array.from({ length: n }, (_, i) => i), pc);
 }

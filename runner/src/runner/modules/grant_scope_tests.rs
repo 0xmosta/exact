@@ -926,3 +926,126 @@ fn unlisted_row_malformed_or_non_object_settings_refused_at_boot() {
         );
     }
 }
+
+#[test]
+fn held_stops_effect_settles_after_held_calls_on_permission_grant() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let string = b.primitive(TypeKind::String);
+    let opt_string = b.option(string);
+    let record_ty = b.record("NfcResult", &[("error", opt_string)]);
+    let write_src = b.source("nfc.write", &[], record_ty);
+    let abort_src = b.source("nfc.abortWrite", &[], string);
+    let arrival = json!({
+        "field": "tag",
+        "from": "tags",
+        "scan": "scan",
+        "write": "write",
+        "lock": "lock",
+        "reading": "reading",
+        "readingerror": "readingerror"
+    });
+    let perm = json!({ "name": "nfc", "denied": "NotAllowedError", "asks": true });
+    let write_sub = json!({
+        "permission": perm,
+        "arrival": arrival,
+        "stopped": { "error": "AbortError" }
+    });
+    let abort_sub = json!({
+        "effect": true,
+        "permission": { "name": "nfc", "denied": "NotAllowedError", "asks": true },
+        "stops": ["write"]
+    });
+    b.module(
+        write_src,
+        ("nfc", "@fixture/nfc"),
+        "write",
+        true,
+        false,
+        "always",
+        "",
+        &write_sub.to_string(),
+    );
+    b.module(
+        abort_src,
+        ("nfc", "@fixture/nfc"),
+        "abortWrite",
+        true,
+        false,
+        "always",
+        "",
+        &abort_sub.to_string(),
+    );
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+
+    let mut r = Runner::boot_stored(
+        b.finish().unwrap(),
+        Grants(""),
+        Kernel::with_monospace(),
+        vec![],
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    // Hold a write and an abortWrite effect on the same `nfc` permission.
+    let write_req = Request::native(
+        json!({
+            "extension": "nfc",
+            "send": "write",
+            "args": { "message": { "records": [{ "recordType": "text", "data": "hi" }] } }
+        })
+        .to_string()
+        .into_bytes(),
+    );
+    let abort_req = Request::native(
+        json!({
+            "extension": "nfc",
+            "send": "abortWrite",
+            "args": {}
+        })
+        .to_string()
+        .into_bytes(),
+    );
+    let write_reply: Arc<Mutex<Option<Outcome>>> = Default::default();
+    let abort_reply: Arc<Mutex<Option<Outcome>>> = Default::default();
+    r.as_person(|r| {
+        r.note_input(&crate::Event::Press);
+        let Some(Dispatch::Run(Work::Later(work))) = r.module_call(&write_req) else {
+            panic!("expected nfc.write to be held on permission");
+        };
+        let slot = write_reply.clone();
+        work(Reply::new(move |o| *slot.lock().unwrap() = Some(o)));
+        let Some(Dispatch::Run(Work::Later(work))) = r.module_call(&abort_req) else {
+            panic!("expected nfc.abortWrite to be held on permission");
+        };
+        let slot = abort_reply.clone();
+        work(Reply::new(move |o| *slot.lock().unwrap() = Some(o)));
+    });
+    assert_eq!(r.extensions.held.len(), 1);
+    assert!(write_reply.lock().unwrap().is_none());
+    assert!(abort_reply.lock().unwrap().is_none());
+
+    r.set_permission_as("nfc", "granted", "allow");
+    // Held calls settle before held effects: `nfc.write` claims its arrival hold
+    // and the held `abortWrite` immediately stops it with `AbortError`.
+    assert!(
+        r.extensions.held.is_empty(),
+        "held write must be aborted by held stops effect on permission grant"
+    );
+    let outcome = write_reply
+        .lock()
+        .unwrap()
+        .take()
+        .expect("nfc.write must have received its AbortError reply");
+    let Outcome::Response(resp) = outcome else {
+        panic!("expected Response outcome, got {outcome:?}");
+    };
+    let parsed: Json = serde_json::from_slice(&resp.body).unwrap();
+    assert_eq!(parsed, json!({ "error": "AbortError" }));
+    assert!(abort_reply.lock().unwrap().is_some());
+    let log: Vec<&str> = r.journal().collect();
+    assert!(
+        log.iter()
+            .any(|l| l.contains("nfc.write: stopped by abortWrite")),
+        "expected abort log, got: {log:?}"
+    );
+}

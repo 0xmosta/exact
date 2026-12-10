@@ -178,6 +178,9 @@ pub struct Modes {
     /// Each type or family token's property a row it writes:
     /// `(name, row, property)` (`measures::type_properties`).
     types: Vec<(String, StyleId, String)>,
+    /// Mode-varying text-style fill properties for type tokens
+    /// (`measures::type_style_properties`).
+    type_styles: Vec<(String, StyleId, String)>,
 }
 
 impl Modes {
@@ -190,13 +193,15 @@ impl Modes {
             .into_iter()
             .map(|(name, prop)| (name, prop, Default::default()))
             .collect();
+        let every = every_token();
         let mut modes = Modes {
             tokens,
             kinds: Vec::new(),
             accent: Vec::new(),
             texts: Vec::new(),
             text_at: Default::default(),
-            types: crate::measures::type_properties(plan, every_token()),
+            types: crate::measures::type_properties(plan, every),
+            type_styles: crate::measures::type_style_properties(plan, every),
         };
         modes.accent = rules(plan, &properties(plan)).1;
         Some(modes)
@@ -361,6 +366,53 @@ impl Modes {
             };
             if let Some((_, _, at)) = spans(target).into_iter().rev().find(|(n, ..)| *n == css) {
                 target.replace_range(at, &format!("var({prop})"));
+            }
+        }
+        // A static `font` / `font-size` naming a type token whose text style
+        // varies across modes fills its unwritten weight and leading from the
+        // mode's fill properties rather than tuple 0's style.
+        if !self.type_styles.is_empty() {
+            if let Some(size_name) = rows
+                .iter()
+                .rev()
+                .find(|b| b.id == StyleId::FontSize as u16)
+                .and_then(|b| crate::style::literal(plan, plan.code(b.expr)))
+                .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
+            {
+                for (id, css) in exact_web::css::text_style::ROWS {
+                    let Some((.., prop)) = self
+                        .type_styles
+                        .iter()
+                        .find(|(n, i, _)| *n == size_name && *i == id)
+                    else {
+                        continue;
+                    };
+                    let has_explicit = rows.iter().any(|b| {
+                        b.id == id as u16
+                            && crate::style::literal(plan, plan.code(b.expr))
+                                .and_then(|v| v.as_str().map(|s| s.trim() != size_name))
+                                .unwrap_or(true)
+                    });
+                    if has_explicit {
+                        continue;
+                    }
+                    if let Some((_, value, at)) =
+                        spans(target).into_iter().rev().find(|(n, ..)| *n == css)
+                    {
+                        let replacement = if value.starts_with("var(") && value.ends_with(')') {
+                            if let Some(comma) = value.find(',') {
+                                format!("{},var({prop}))", &value[..comma])
+                            } else {
+                                format!("var({prop})")
+                            }
+                        } else {
+                            format!("var({prop})")
+                        };
+                        target.replace_range(at, &replacement);
+                    } else {
+                        target.push_str(&format!("{css}:var({prop});"));
+                    }
+                }
             }
         }
     }
@@ -669,6 +721,7 @@ fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
         return (css, accent);
     }
     let type_props = crate::measures::type_properties(plan, every_token());
+    let type_style_props = crate::measures::type_style_properties(plan, every_token());
     let mix_props = mix_properties(plan, props);
     let app_tuples: u32 = axes.iter().map(|(_, v)| v.len() as u32).product();
     let mut texts = Vec::new();
@@ -721,6 +774,15 @@ fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
                 }
             }
         }
+        let mut normal_type_styles = Vec::new();
+        for (name, id, prop) in &type_style_props {
+            if let Some(text) = crate::measures::style_fill_at(plan, name, *id, t0) {
+                let _ = write!(css, "{prop}:{text};");
+                if contrast {
+                    normal_type_styles.push((name.as_str(), *id, prop.as_str(), text));
+                }
+            }
+        }
         css.push('}');
         if contrast {
             let t1 = t0 + 1;
@@ -750,6 +812,13 @@ fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
             }
             for (name, id, prop, text0) in &normal_types {
                 if let Some(text1) = type_part_at(plan, name, *id, t1) {
+                    if text1 != *text0 || every_token() {
+                        let _ = write!(more, "{prop}:{text1};");
+                    }
+                }
+            }
+            for (name, id, prop, text0) in &normal_type_styles {
+                if let Some(text1) = crate::measures::style_fill_at(plan, name, *id, t1) {
                     if text1 != *text0 || every_token() {
                         let _ = write!(more, "{prop}:{text1};");
                     }
@@ -1013,6 +1082,7 @@ pub struct Declared {
     props: Vec<(String, String)>,
     mix_props: Vec<(String, String)>,
     types: Vec<(String, StyleId, String)>,
+    type_styles: Vec<(String, StyleId, String)>,
     inline: Vec<(String, String)>,
 }
 
@@ -1020,10 +1090,12 @@ impl Declared {
     pub fn of(plan: &Plan) -> Declared {
         let props = properties(plan);
         let mix_props = mix_properties(plan, &props);
+        let every = every_token();
         Declared {
             props,
             mix_props,
-            types: crate::measures::type_properties(plan, every_token()),
+            types: crate::measures::type_properties(plan, every),
+            type_styles: crate::measures::type_style_properties(plan, every),
             inline: crate::measures::inline_tokens(plan),
         }
     }
@@ -1044,6 +1116,7 @@ pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<se
         props,
         mix_props,
         types,
+        type_styles,
         inline,
     } = declared;
     let tables: Vec<_> = (0..bridge::tuples(plan))
@@ -1054,7 +1127,7 @@ pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<se
         .filter(|t| only.is_none_or(|only| only.contains(&t.name)))
         .map(|t| {
             let mut row = serde_json::json!({"name": t.name, "value": t.value, "slices": t.slices});
-            let parts: Vec<serde_json::Value> = types
+            let mut parts: Vec<serde_json::Value> = types
                 .iter()
                 .filter(|(n, ..)| *n == t.name)
                 .map(|(name, id, prop)| {
@@ -1064,6 +1137,17 @@ pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<se
                     serde_json::json!({"prop": prop, "css": css})
                 })
                 .collect();
+            parts.extend(type_styles.iter().filter(|(n, ..)| *n == t.name).map(
+                |(name, id, prop)| {
+                    let css: Vec<String> = (0..bridge::tuples(plan))
+                        .map(|tuple| {
+                            crate::measures::style_fill_at(plan, name, *id, tuple)
+                                .unwrap_or_default()
+                        })
+                        .collect();
+                    serde_json::json!({"prop": prop, "css": css})
+                },
+            ));
             if !parts.is_empty() {
                 // A type token's rows, each its property (stage 6 C's
                 // follow-up): the page sets each in every tuple's rule.

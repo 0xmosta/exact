@@ -13,9 +13,9 @@ use std::{
 pub struct Shape {
     /// Whether the entry takes the manifest's Rust replacement mode (an app). A game's generated hosts require it off.
     pub replacement: bool,
-    /// Whether the desktop hosts compose the app's packages and Rust hatches from `packages.rs` and `hatches.rs`,
-    /// as a TypeScript app's generated crates do (the crate's `main` is its own), and Android's links the update
-    /// store. Otherwise the desktop entry carries `main`, with the packages and no hatches, as a game's does.
+    /// Whether the desktop hosts compose the app's packages from `packages.rs` (as a TypeScript app's generated
+    /// crates do) and Android's links the update store. Otherwise the desktop entry composes packages from the plan
+    /// (`plan_packages`), as a game's does; both compose Rust hatches from `hatches.rs`.
     pub composed: bool,
 }
 
@@ -709,16 +709,19 @@ fn host(
     manifest: &contract::Manifest,
     out: &Path,
 ) -> String {
-    let composed = if shape.composed {
-        // The packages' Linux or Windows implementations (`exact_packages()`) and the app's Rust hatches
-        // (`exact_hatches()`, from modules/<platform>), as a TypeScript app's crates compose them.
-        contract::native::write_desktop_packages(platform, app, &baked.encode(), target, out)
-            .and_then(|()| contract::native::write_desktop_hatches(platform, app, target, out))
-            .unwrap_or_else(|e| panic!("packages: {e}"));
-        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }"
-    } else {
-        "exact_painted::Composed { packages: exact_packages(), ..Default::default() }"
-    };
+    if matches!(platform, "linux" | "windows") {
+        // Both apps and games compose Rust hatches from `modules/<platform>` into `hatches.rs` (expo/exact#1468).
+        if shape.composed {
+            contract::native::write_desktop_packages(platform, app, &baked.encode(), target, out)
+                .and_then(|()| contract::native::write_desktop_hatches(platform, app, target, out))
+                .unwrap_or_else(|e| panic!("packages: {e}"));
+        } else {
+            contract::native::write_desktop_hatches(platform, app, target, out)
+                .unwrap_or_else(|e| panic!("hatches: {e}"));
+        }
+    }
+    let composed =
+        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }";
     let packages = if !matches!(platform, "linux" | "windows") {
         String::new()
     } else if shape.composed {
@@ -726,9 +729,13 @@ fn host(
 include!(concat!(env!("OUT_DIR"), "/hatches.rs"));"#
             .to_string()
     } else {
-        // The packages' Linux or Windows implementations (LLP 1133.022 D10 item 5).
-        contract::native::plan_packages(app, baked, target)
-            .unwrap_or_else(|e| panic!("packages: {e}"))
+        // The packages' Linux or Windows implementations (LLP 1133.022 D10 item 5),
+        // alongside the app's Rust hatches (`hatches.rs`, expo/exact#1468).
+        format!(
+            "{}\ninclude!(concat!(env!(\"OUT_DIR\"), \"/hatches.rs\"));",
+            contract::native::plan_packages(app, baked, target)
+                .unwrap_or_else(|e| panic!("packages: {e}"))
+        )
     };
     let main = match platform {
         "linux" => compat.linux_main(composed),

@@ -1044,6 +1044,10 @@ test('bound comparisons include the evaluation and words while joining view and 
     .toEqual(reasons([`poisoned: Instance(Trap(IterationLimit { pc: 17 })) in site 58 each subject${suffix}`]));
   expect(reasons([`refused: Trap(IterationLimit { pc: 17 }) in derive "a"${suffix}`]))
     .not.toEqual(reasons([`refused: Trap(IterationLimit { pc: 17 }) in derive "b"${suffix}`]));
+  expect(reasons([`poisoned: Instance(Trap(RangeCount { pc: 4, non_finite: false })) in view 3 (site 9) list option scroll-behavior`]))
+    .toEqual(reasons([`poisoned: Instance(Trap(RangeCount { pc: 4, non_finite: false })) in site 9 list option scroll-behavior`]));
+  expect(reasons([`refused: Trap(RangeCount { pc: 5, non_finite: true }) in derive "n"`]))
+    .toEqual(['Trap(RangeCount { pc: 5, non_finite: true }) in derive "n"']);
 });
 
 test('a failed test\'s detail leaves out a long test\'s progress and the property count', () => {

@@ -269,8 +269,10 @@ export function fm(m, g) {
   }
 }
 // The hooks `mounted` publishes, and their drain: `flush` reaches them through `PendingMounts`, which only `mounted`
-// sets, so a plan that prepares no scope links neither (LLP 1047.002 D1).
-let PendingMounts;
+// sets, so a plan that prepares no scope links neither (LLP 1047.002 D1). `Owned` does the same for `each.js` `own`.
+let PendingMounts, Owned;
+export function useOwned(q) { Owned = q; }
+export function refresh(n) { stale(n, DIRTY); fresh(n); }
 const mountQueue = {
   items: [],
   at: 0,
@@ -328,8 +330,17 @@ function flush() {
     } else {
       for (let i = 0; i < Queue.length; i++) if (!Queue[i].gone) fresh(Queue[i]);
     }
+    if (Owned) {
+      Queue = [];
+      Owned.drain(() => {
+        Flushing = false;
+        flush();
+        Flushing = true;
+      });
+    }
   } catch (e) {
     if (globalThis.__exactCommitTraps !== false) for (const n of Queue) n.by = null;
+    Owned?.reset();
     PendingMounts?.reset();
     FocusQueue.length = 0;
     throw e;
@@ -337,7 +348,7 @@ function flush() {
     Queue = [];
     Flushing = false;
   }
-  PendingMounts?.drain();
+  if (!Owned?.draining) PendingMounts?.drain();
 }
 /** Whether the flush will run an effect. An effect queued because a derive it reads might change runs only if that
  * derive did, and settlement marks the readers of each derive that changed: an effect not marked is due only while a
@@ -915,17 +926,12 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     changed = Sched?.changed(queued);
   if (ok) Mut?.holdLanded(landed);
   Output?.made(cmds, cause);
-  // Each action's preventDefault/stopPropagation acts on the event that issued it before the dispatch ends (review C3).
-  deliverEvents(cmds, command);
   Writes = Finishes = null;
   unpark();
-  // Freeze releases streams and stops sequences even when the tree waits for a view transition.
   if (ok) {
     if (PersistCommit) PersistCommit(writesList);
     if (TASK_REGIONS) PrepareTasks?.(); // retires the task preparations this commit superseded (mount.js)
     if (Sounds.frozen && Open.size) closeLetGo(inflight, say);
-    if (Output && Sounds.frozen === true && !wasFrozen) Output.freeze(cmds, sound);
-    else Sounds.committed?.(sound);
   }
   // What the commit would have sent and did not is refused, whatever stopped its tree update (a hook that threw, a
   // poisoned tree, a tail a view transition never ran): an answer's batches that wait for it too (ts-stream.js).
@@ -1036,6 +1042,9 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       Publishing--;
     }
     if (!drainPublishedFocus() || !ok) return false;
+    if (Output && Sounds.frozen === true && !wasFrozen) Output.freeze(cmds, sound);
+    else Sounds.committed?.(sound);
+    deliverEvents(cmds, command);
     const complete = afterCommands;
     afterCommands = null;
     const result = runCommands(cmds, (...args) => {
@@ -1076,17 +1085,22 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   };
   // a Back or Forward is mirrored to the history first, and one the browser animated cuts (router.js `traversal`)
   const deferred = Sh && ok && !Traversal?.();
-  if (deferred) Output?.hold(cmds);
-  return deferred
-    ? Sh.commit(
-        tail,
-        Queue,
-        inflight,
-        After,
-        cmds.some(c => c[0] === 'startViewTransition'),
-        cmds.filter(c => c[0] === 'scrollIntoView').map(c => (c[1]?.[5] != null ? '*' : c[1]?.[0])),
-      )
-    : tail();
+  if (!deferred) return tail();
+  Output?.hold(cmds);
+  const committed = Sh.commit(
+    tail,
+    Queue,
+    inflight,
+    After,
+    cmds.some(c => c[0] === 'startViewTransition'),
+    cmds.filter(c => c[0] === 'scrollIntoView').map(c => (c[1]?.[5] != null ? '*' : c[1]?.[0])),
+  );
+  if (!Poisoned) {
+    deliverEvents(cmds, command);
+    if (Output && Sounds.frozen === true && !wasFrozen) Output.freeze(cmds, sound);
+    else Sounds.committed?.(sound);
+  }
+  return committed;
   });
 }
 /** A commit made again after a write ended or the source became ready (the runner's `commit_again`). Refused while
@@ -1442,9 +1456,7 @@ export const Store = STORE_WRITES ? {
   },
 } : { map: new Map(), writes: [], rev: 0, get: () => undefined, persist() {}, load() {} };
 // A release build's DEVELOPMENT_STORE is null: it inspects nothing, and its bundle drops the inspection's code.
-export const Inspections = DEVELOPMENT_STORE
-  ? resourceInspection(true, () => clock.now)
-  : { track() {}, begin() {}, placeholder() {}, stoodIn() {}, take() {}, fail() {} };
+export const Inspections = DEVELOPMENT_STORE ? resourceInspection(true, () => clock.now) : null;
 // Each new request can interrupt an agent clock jump so its reply lands before the next timer.
 // A queued style refresh runs at the browser's microtask checkpoint without interrupting the jump.
 export const inflight = globalThis.__exactRender ? createInflight() : { n: 0 };

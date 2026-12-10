@@ -462,7 +462,7 @@ export function res(
     ...(fault && { fault: true, placeholder: fault.placeholder, asleep: fault.asleep, slept: fault.slept }),
     ...(fault?.fail && { failed: fault.fail[0], code: fault.fail[1], error: fault.fail[2], reason: fault.fail[3], overrun: !!fault.fail[4] }),
   };
-  Inspections.track(r, !kept && !carried, () => pend.n.v);
+  Inspections?.track(r, !kept && !carried, () => pend.n.v);
   let givingUpAlerted = false;
   const flag = (s, v, undo) => {
       if (!eq(s.n.v, v)) {
@@ -490,7 +490,7 @@ export function res(
       release();
       if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !givingUpAlerted) alertResource(r, `resource ${name} failed: ${error}`, args);
       else say(`resource ${name} failed: ${error}`);
-      Inspections.fail(r);
+      Inspections?.fail(r);
       return r.value;
     },
     // `fail` holds the message too: a `failure(x)` reader is asked again when only it changes
@@ -502,7 +502,7 @@ export function res(
       const v = typeof ph === 'function' ? ph() : ph;
       if (v === undefined) throw new Failed(`${name} answers later and has nothing to show; give it an \`else\``);
       r.value = v;
-      Inspections.placeholder(r);
+      Inspections?.placeholder(r);
     } else if (r.placeholder && r.stand !== 'build' && typeof ph === 'function') {
       const v = ph();
       if (v !== undefined) r.value = v;
@@ -540,7 +540,7 @@ export function res(
     [r.value, r.settled] = r.passed;
     r.stand = 'build';
     r.placeholder = false;
-    Inspections.stoodIn(r);
+    Inspections?.stoodIn(r);
   };
   // `origin`: when it was asked (overlay.js)
   const take = (v, a, origin, generation, call, sourceFault = false) => {
@@ -571,7 +571,7 @@ export function res(
     r.stand = null;
     r.stale = false;
     r.passed = undefined;
-    Inspections.take(r, generation);
+    Inspections?.take(r, generation);
   };
   const land = t =>
     reply(
@@ -653,7 +653,7 @@ export function res(
           if (!globalThis.__exactProduction) r.sourceFaultFailure = false;
           write(pend.n, false);
           write(fail.n, failure());
-          Inspections.fail(r);
+          Inspections?.fail(r);
         },
       ),
     );
@@ -662,6 +662,8 @@ export function res(
       r,
       (() => {
         ver();
+        // Post-boot owned child renders once with its placeholder before asking (`each.js` `own`).
+        if (r.stand === 1) return (hold(), r.value);
         // `when` (LLP 1161.002): closed, nothing is asked; waking asks again, forced
         if (args.gate && !args.gate()) return asleep();
         if (r.asleep) {
@@ -746,7 +748,7 @@ export function res(
         r.landing = null;
         r.lastCall = null;
         let ans;
-        Inspections.begin(r);
+        Inspections?.begin(r);
         // the launch's own ask is sent as an ordinary one (LLP 1162.000 D1; `Runner::launch` in the runner)
         const refresh = (forced && waited !== true) || pendingRefresh || r.forcedIn === Out;
         if (refresh) r.forcedIn = Out;

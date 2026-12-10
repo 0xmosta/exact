@@ -876,9 +876,14 @@ impl Em<'_> {
                     .map(|b| {
                         let size = self.bound(i, e, &b, scope)?;
                         let styles = self.answers.styles();
+                        let row_index = usize::from(id == StyleId::LineHeight);
                         let map = self.uses.share(
                             'm',
-                            text_style::style_map(styles, &style::TEXT_STYLE_ROWS[0]),
+                            text_style::style_map(
+                                styles,
+                                row_index,
+                                &style::TEXT_STYLE_ROWS[row_index],
+                            ),
                         );
                         Ok::<_, String>(format!("({map})(({size})())"))
                     })

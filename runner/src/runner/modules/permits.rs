@@ -276,8 +276,6 @@ impl<D: DataSource> Runner<D> {
         if state != "prompt" {
             self.status_fields(&rows, name, which, asked);
         }
-        // The answerless sends held on it are done or refused (LLP 1133.004 §7).
-        self.settle_effects(name, state);
         // An implementation bound under the agent hears the states and the
         // status it now answers beside (LLP 1133.019 §10: a picture of a
         // photo the person took back is revoked).
@@ -370,6 +368,10 @@ impl<D: DataSource> Runner<D> {
                 _ => {}
             }
         }
+        // The answerless sends held on it settle after held calls claim their
+        // tickets, matching `host/web-js/modules.js`, so a held `stops` send
+        // aborts a write waiting on the same permission (LLP 1133.004 §7).
+        self.settle_effects(name, state);
         for row in &rows {
             let key = self.key(row);
             self.announce(&key);

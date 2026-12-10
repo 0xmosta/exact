@@ -140,6 +140,7 @@ impl Collection {
         let mut smooth = false;
         let mut align_end = false;
         let mut at_end = false;
+        let mut manual = false;
         let mut reach = reach::Margin::default();
         let mut keep = Vec::new();
         let (mut estimate, mut gap) = (None, None);
@@ -232,6 +233,9 @@ impl Collection {
                 }
                 initial = Some(count as usize);
             }
+            if binding.kind == BindingKind::Prop && binding.id == PropId::ScrollRestoration as u16 {
+                manual |= u.eval_list(&binding, frames, view, node)?.as_str() == Some("manual");
+            }
         }
         if !enabled {
             return Ok(None);
@@ -259,14 +263,6 @@ impl Collection {
             ListAxis::Vertical => 0,
             ListAxis::Horizontal => 1,
         }];
-        // A list's reads of its own options are its structure, as a region's
-        // subject is: a trap here still poisons (LLP 1017.003 D3).
-        let mut manual = false;
-        for b in descriptor.bindings.iter().map(|b| plan.binding(b)) {
-            if b.kind == BindingKind::Prop && b.id == PropId::ScrollRestoration as u16 {
-                manual |= u.eval_list(&b, frames, view, node)?.as_str() == Some("manual");
-            }
-        }
         let nested_row = port.is_some() && in_collection_row(u, frames);
         let mut this = Box::new(Self {
             // What a later row is in, not the visit's re-theme of the rest.

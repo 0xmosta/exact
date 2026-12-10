@@ -6,6 +6,7 @@ import { buildingServer } from '../../game/dev.mjs';
 import { bundleHostModule } from '../web-js/glue.mjs';
 import { checkWebPlanBuffers } from '../web-js/module.mjs';
 import { acceptModuleReply, designBatch, failedPhase, phased, phasedAsync, scrubBatch } from './dev-phase.mjs';
+import { classifyDevGeneration, createBakeGraphReader } from './dev-advisory.mjs';
 import { cacheBuildInputs, createContractGraphReader, readDevBuilds as readBuilds, nativeWatchPaths, watchDirectoryInputs, watchModuleSources } from './dev-watch.mjs';
 import { directoryInputNames } from '../../scripts/cargo-dep-info.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -1073,24 +1074,20 @@ const nativeRefusals = () => builtReceipts.filter(r => r.compat.inputs.platform 
   const changes = nativePending.get(r.compat.target + '/' + r.compat.inputs.platform) ?? [];
   return changes.length ? [`${r.compat.inputs.platform} ${r.compat.target}: the installed build will not take this generation until it is rebuilt and relaunched (${changes.slice(0, 3).join(', ')} changed since it was built)`] : [];
 });
+const nativeGraphFor = createBakeGraphReader({ root, app, env: toolingEnv, profile: HOST_DEV });
 function classifyGeneration(planBytes, assets) {
   if (currentModule || currentRust) return ['plan/module/assets: development candidate; each client verifies its admitted module identity and grants (not signed deployment classification)', ...nativeRefusals()];
-  const web=JSON.parse(readFileSync(graphPath,'utf8'));
-  const candidate=developmentCandidate(web,{sha256:createHash('sha256').update(planBytes).digest('hex'),bytes:planBytes.length},assets,shaderDigests);
-  const lines=[];
-  for(const platform of ['web','macos','ios','linux']) {
-    const receipts=platform==='web'?[web]:builtReceipts.filter(r=>r.compat.inputs.platform===platform);
-    if(!receipts.length){lines.push(`${platform}: unbuilt; no actual target/grants receipt`);continue;}
-    for(const build of receipts) {
-      const cohort=platform==='web'?previousWeb:cohortReceipt(build);
-      const changes=platform==='web'?[]:nativePending.get(build.compat.target+'/'+platform)??[];
-      const checked=classifyArtifacts({...candidate,binary:build.binary,pendingInputs:changes},cohort);
-      if(platform==='web')lines.push(`web: origin; ${checked.binary?'new program, reload':'plan/assets, restart with carry'}`);
-      else lines.push(`${platform} ${build.compat.target} ${build.compat.id.slice(0,8)}: ${checked.bundle?'bundle candidate':checked.missing.join('; ')}${changes.length?`; binary inputs changed (${changes.slice(0,3).join(', ')}); rebuild to complete classification`:''}`);
-      lines.push(...checked.warnings);
-    }
-  }
-  return lines;
+  const web = JSON.parse(readFileSync(graphPath, 'utf8'));
+  return classifyDevGeneration({
+    web,
+    previousWeb,
+    planBytes,
+    assets,
+    shaderDigests,
+    builtReceipts,
+    nativePending,
+    graphFor: nativeGraphFor,
+  });
 }
 function classifyRebuild() {
   refreshNativePending();

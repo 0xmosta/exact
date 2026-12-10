@@ -475,7 +475,7 @@ impl<D: DataSource> Runner<D> {
                         .placeholder
                         .filter(|p| work.resource_changed[p.0 as usize])
                         .and_then(|_| self.placeholder(i, &row, &work.resources[..declared]));
-                    let ready = self.source_ready(self.plan.str(row.source));
+                    let mut ready = self.source_ready(self.plan.str(row.source));
                     // @ref LLP 1161.002 D2 — a closed gate asks nothing.
                     // An instance's request has the gate its frames read.
                     let want = self.owned_row(i).map(|o| o.want.clone());
@@ -631,13 +631,15 @@ impl<D: DataSource> Runner<D> {
                         // its slots existed, kept no arguments to reuse.
                         .filter(|a| a.len() == row.args.len as usize);
                     let evaluated = kept_args.is_none() && want.is_none();
-                    let mut arg_obs =
-                        full_member_family.map(|_| Vec::with_capacity(row.args.len as usize));
+                    let hold_stand_in = ready && !self.data_source_ready();
+                    let mut arg_obs = (full_member_family.is_some() || hold_stand_in)
+                        .then(|| Vec::with_capacity(row.args.len as usize));
                     for (k, a) in row.args.iter().filter(|_| evaluated).enumerate() {
                         let code = self.plan.arg(a).expr;
-                        let observe = full_member_family.is_some_and(|f| {
-                            !self.sites.deps().resource_family_args[f][k].is_constant()
-                        });
+                        let observe = hold_stand_in
+                            || full_member_family.is_some_and(|f| {
+                                !self.sites.deps().resource_family_args[f][k].is_constant()
+                            });
                         let (result, obs) = {
                             let env = self.settle_env(
                                 declared,
@@ -698,6 +700,10 @@ impl<D: DataSource> Runner<D> {
                     // resource is device data just like a direct reader.
                     if store_dependent && !self.resources[i].store_reader {
                         self.resources[i].store_reader = true;
+                    }
+                    let obs = evaluated.then_some(arg_obs.as_deref()).flatten();
+                    if hold_stand_in && self.args_read_stand_in(i, obs, work) {
+                        ready = false;
                     }
                     let forced = force.contains(&i);
                     let refreshed = ordinary != Some(i) && (forced || refreshing.contains(&i));
@@ -808,7 +814,7 @@ impl<D: DataSource> Runner<D> {
                         // arguments.
                         .filter(|s| {
                             !(s.value.is_compiled()
-                                && self.secrets_unseen(i, &row, &work.resources[..declared]))
+                                && self.secrets_unseen(i, &row, &work.resources[..declared], ready))
                         })
                         .or_else(|| {
                             work.states[slot]
@@ -877,7 +883,12 @@ impl<D: DataSource> Runner<D> {
                             && !self.answers_unready(self.plan.str(row.source))
                             && !self.declines_compiled(self.plan.str(row.source))
                             && row.initial.len > 0
-                            && !self.secrets_unseen(i, &row, &work.resources[..declared])
+                            && !self.secrets_unseen(
+                                i,
+                                &row,
+                                &work.resources[..declared],
+                                ready,
+                            )
                             && (!ready
                                 || (!forced
                                     && Value::from_bytes(self.plan.bytes(row.initial_args))
@@ -1321,6 +1332,7 @@ impl<D: DataSource> Runner<D> {
                                             i,
                                             &row,
                                             &work.resources[..declared],
+                                            ready,
                                         );
                                         if self.waiting_invalidated(i, &row, secrets) {
                                             work.invalidated[slot] = true;

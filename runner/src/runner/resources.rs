@@ -885,8 +885,9 @@ impl<D: DataSource> Runner<D> {
         i: usize,
         row: &exact_plan::ResourcesRow,
         resources: &[Option<Held>],
+        ready: bool,
     ) -> bool {
-        !self.source_ready(self.plan.str(row.source))
+        !ready
             && self.resources[i].store_reader
             && row.placeholder.map_or(row.placeholder_value.len > 0, |p| {
                 resources[p.0 as usize].is_some()

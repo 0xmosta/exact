@@ -828,3 +828,69 @@ fn in_collection_row_reads_virtualized_value_not_presence() {
     // (ceil(512/50) = 11) rather than the nested collection-row cap.
     assert_eq!(rows_for(false), 11);
 }
+
+#[test]
+fn scroll_restoration_evaluates_in_plan_binding_order_with_other_options() {
+    let make_trapping = |source: &str, targets: &[(exact_plan::BindingKind, u16)]| {
+        let mut plan = contract::compile(source).unwrap();
+        let trap = plan
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_kernel::StyleId::Opacity as u16
+            })
+            .expect("opacity binding holding trap expression")
+            .expr;
+        for b in plan.bindings.to_mut().iter_mut() {
+            if targets.contains(&(b.kind, b.id)) {
+                b.expr = trap;
+            }
+        }
+        plan
+    };
+
+    let plan = make_trapping(
+        "component App\n  state bad = -1\n  view\n    list virtualized=true height=200 scroll-restoration=\"manual\" estimated-item-height=40 opacity=(range(bad).length)\n      for x in [1, 2] key=x\n        text `${x}`\n",
+        &[
+            (exact_plan::BindingKind::Prop, exact_kernel::PropId::ScrollRestoration as u16),
+            (exact_plan::BindingKind::Prop, exact_kernel::PropId::EstimatedItemHeight as u16),
+        ],
+    );
+    let err = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .err()
+    .expect("expected boot error");
+    let text = format!("{err:?}");
+    assert!(
+        text.contains("list option scrollRestoration"),
+        "scroll-restoration before estimated-item-height must trap first: {text}"
+    );
+
+    let swapped = make_trapping(
+        "component App\n  state bad = -1\n  view\n    list virtualized=true height=200 scroll-behavior=\"smooth\" scroll-restoration=\"manual\" opacity=(range(bad).length)\n      for x in [1, 2] key=x\n        text `${x}`\n",
+        &[
+            (exact_plan::BindingKind::Style, exact_kernel::StyleId::ScrollBehavior as u16),
+            (exact_plan::BindingKind::Prop, exact_kernel::PropId::ScrollRestoration as u16),
+        ],
+    );
+    let err = Runner::boot(
+        swapped,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .err()
+    .expect("expected boot error");
+    let text = format!("{err:?}");
+    assert!(
+        text.contains("list option scroll-behavior"),
+        "scroll-behavior before scroll-restoration must trap first: {text}"
+    );
+}
