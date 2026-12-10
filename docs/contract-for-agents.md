@@ -6396,7 +6396,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   hand-built window's that changes with its content are.
 - Hide the tab bar on a route with `display="none"` on the tablist. Never remove the
   tablist with `if`: without it the root has no tabs and the panels' routes are
-  found by no host.
+  found by no host. On an iPad the hidden tablist still becomes UIKit's tab sidebar in
+  a regular width (`UITabBarController.Mode.tabSidebar`), since `setTabBarHidden`
+  hides only the bar: add `navigationSidebarHidden="true"` to hide the sidebar too, or
+  write `appearance="none"` on a tablist the app draws itself.
 - Root children after the panels box (a toast, a timer strip, a full-screen menu) paint
   over the routes and the native bars on every host, as later siblings do in CSS.
 - A modal route (`navigationPresentation="modal"`) is opaque: its unsaid
