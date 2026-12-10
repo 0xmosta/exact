@@ -101,7 +101,7 @@ pub(crate) mod sampling;
 #[cfg(windows)]
 #[path = "image/windows_bitmap.rs"]
 mod windows_bitmap;
-pub use package::{Ask as PackageAsk, PackageError};
+pub use package::{Ask as PackageAsk, PackageError, PackagePicture};
 #[path = "image/png.rs"]
 mod png_decode;
 #[path = "image/published.rs"]
@@ -707,13 +707,14 @@ impl Images {
                     view.assignment += 1;
                     self.load_events.retain(|e| e.id != *id);
                 }
-                // Its answer's pixels are reported as its natural size, which layout reads: asked at the box, not the zoom.
                 self.package.want(
                     *id,
                     source,
-                    view.box_pixels,
+                    view.desired,
+                    placement.zoom,
                     view.object_fit,
                     view.visible && view.displayed,
+                    self.backend.session.budget(),
                 );
                 continue;
             }
@@ -783,12 +784,15 @@ impl Images {
                     view.displayed_source.clear();
                     (view.size_reported, view.no_destination, view.cleared) = (false, false, true);
                     self.load_events.retain(|e| e.id != *id);
+                    let reason = format!("a source over {limit} bytes");
+                    self.journal
+                        .record(*id, view.key, view.assignment, source, &reason);
                     self.load_events.push(LoadEvent {
                         id: *id,
                         key: view.key.view,
                         source: source.to_owned(),
                         assignment: view.assignment,
-                        error: Some(format!("a source over {limit} bytes")),
+                        error: Some(reason),
                     });
                 }
                 continue;
@@ -860,11 +864,9 @@ impl Images {
                 .node(*id)
                 .and_then(|n| picture_source(&n).map(str::to_owned))
                 .unwrap_or_default();
-            // (An over-long source is kept as its hash, not the string.)
-            let rejected = view.source.is_empty()
-                && view.rejected.is_some()
-                && view.rejected == Some(source_hash(&source));
-            if view.symbol_size.is_some() || view.source == source || rejected {
+            if view.symbol_size.is_some()
+                || (self.bitmaps.contains_key(id) && view.source == source)
+            {
                 continue;
             }
             self.remove(*id);

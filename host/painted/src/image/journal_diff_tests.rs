@@ -526,12 +526,11 @@ fn run_scenario_suite(
                     for (i, step) in steps.iter().copied().enumerate() {
                         let mut before_logged = journaled.images.journal.logged.clone();
                         if let Step::Renew(id, src) = step {
-                            if journaled
-                                .images
-                                .views
-                                .get(&id)
-                                .is_some_and(|v| v.source != src)
-                            {
+                            if journaled.images.views.get(&id).is_some_and(|v| {
+                                v.symbol_size.is_none()
+                                    && (!journaled.images.bitmaps.contains_key(&id)
+                                        || v.source != src)
+                            }) {
                                 *incarnations.entry(id).or_default() += 1;
                                 before_logged.remove(&id);
                             }

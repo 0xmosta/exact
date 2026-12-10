@@ -390,20 +390,90 @@ impl Painter {
                 .any(|row| self.backend.row_names_native(row, id))
     }
 
-    /// Release any taped row pin whose native element is gone from `kernel`,
-    /// so `ROW_FREE` stops its player on this frame while the tape replays its
-    /// portable visual drawing instead of `ROW_DRAW`.
+    /// Release any taped row pin whose native element is gone from `kernel` or
+    /// whose recorded props no longer match `kernel`, so `ROW_FREE` lets the
+    /// live walk update or stop its player on this frame while the tape replays
+    /// its portable visual drawing instead of `ROW_DRAW`.
     pub(super) fn release_dead_row_pins(&self, kernel: &Kernel) {
         for (&rid, weak) in &self.rows.pins {
             if let Some(pin) = weak.upgrade().filter(|p| p.is_live()) {
-                if self
-                    .backend
-                    .row_has_native(rid, &|id, kind| !native_kind_live(kernel, id, kind))
-                {
+                if self.backend.row_has_native(rid, &|id, kind, words, len| {
+                    !self.native_record_current(kernel, id, kind, words, len)
+                }) {
                     pin.release();
                 }
             }
         }
+    }
+
+    fn native_record_current(
+        &self,
+        kernel: &Kernel,
+        id: ViewId,
+        kind: u32,
+        words: &[u32],
+        len: usize,
+    ) -> bool {
+        if !native_kind_live(kernel, id, kind) {
+            return false;
+        }
+        let Some(node) = kernel.node(id) else {
+            return false;
+        };
+        let (mut expected, ignore): (_, &[&str]) = if kind == NativeKind::Video as u32 {
+            (self.media_props(&node), &["objectRect"])
+        } else if kind == NativeKind::Module as u32 {
+            (
+                self.module_props(kernel, &node),
+                &["autoWidth", "autoHeight"],
+            )
+        } else if kind == NativeKind::WebView as u32 {
+            (self.webview_props_read(&node), &[])
+        } else {
+            return true;
+        };
+        let bytes: Vec<u8> = words
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .take(len)
+            .collect();
+        let Ok(mut recorded) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return false;
+        };
+        if let Some(obj) = recorded.as_object_mut() {
+            for key in ignore {
+                obj.remove(*key);
+            }
+        }
+        if let Some(obj) = expected.as_object_mut() {
+            for key in ignore {
+                obj.remove(*key);
+            }
+        }
+        recorded == expected
+    }
+
+    fn webview_props_read(&self, node: &NodeRef<'_>) -> serde_json::Value {
+        let p = node.props;
+        let mut props = serde_json::json!({
+            "src": p.str(PropId::Src),
+            "id": p.str(PropId::Id),
+            "testId": p.str(PropId::TestId).filter(|s| !s.is_empty()),
+            "sandbox": p.str(PropId::Sandbox),
+            "partition": p.str(PropId::Partition),
+            "generation": node.key.generation,
+            "slot": node.key.index,
+            "session": self.native_session,
+        });
+        let partition = p.str(PropId::Partition).unwrap_or_default();
+        if let Some(c) = self.media.frames.get(&node.key) {
+            props["commands"] = if c.partition == partition {
+                c.list.iter().cloned().collect()
+            } else {
+                serde_json::json!([])
+            };
+        }
+        props
     }
 
     pub(crate) fn has_native_output(&self) -> bool {

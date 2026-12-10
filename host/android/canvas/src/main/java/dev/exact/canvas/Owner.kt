@@ -1444,10 +1444,10 @@ internal object Exact {
     }
     fun bindExtensions(names: String) { val o = owner; if (o != null) o.call { Native.bindExtensions(names) } else Native.bindExtensions(names) }
     /** A package's picture for request [id] ([Native.picture]), or why there is none: on exact2's thread. */
-    fun picture(id: Int, bitmap: android.graphics.Bitmap?, error: String?) {
+    fun picture(id: Int, bitmap: android.graphics.Bitmap?, naturalWidth: Int = 0, naturalHeight: Int = 0, error: String? = null) {
         val o = owner
-        if (o != null) o.call { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, error) }
-        else onMainHost { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, error) }
+        if (o != null) o.call { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, naturalWidth, naturalHeight, error) }
+        else onMainHost { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, naturalWidth, naturalHeight, error) }
     }
     /** Picture [source] changed or was revoked ([Native.pictureChanged]): on exact2's thread, in order with what the
      * extensions tell ([changed]). */

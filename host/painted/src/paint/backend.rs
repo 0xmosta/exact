@@ -488,8 +488,16 @@ pub trait Backend {
     fn row_names_native(&self, _row: u32, _id: ViewId) -> bool {
         false
     }
-    /// Whether a retained row's recording names any native element matching `pred(id, kind)`.
-    fn row_has_native(&self, _row: u32, _pred: &dyn Fn(ViewId, u32) -> bool) -> bool {
+    /// Whether a retained row's recording names any native element matching `pred(id, kind, props, len)`.
+    fn row_has_native(
+        &self,
+        _row: u32,
+        _pred: &dyn Fn(ViewId, u32, &[u32], usize) -> bool,
+    ) -> bool {
+        false
+    }
+    /// Whether the current clip stack leaves nothing visible in any rigid segment.
+    fn clipped_out(&self) -> bool {
         false
     }
     /// Whether an existing recording may stay in cache while fully clipped,

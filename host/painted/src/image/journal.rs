@@ -86,7 +86,22 @@ impl RefusalJournal {
         }
     }
 
-    fn record(&mut self, id: ViewId, key: ViewKey, assignment: u64, source: &str, reason: &str) {
+    pub(super) fn note(&mut self, source: &str, reason: &str) {
+        if self.enabled && self.lines.len() < MAX_PENDING_LINES {
+            let redacted = journal_source(source);
+            debug_assert!(!reason.is_empty() && !reason.chars().any(is_journal_control));
+            self.lines.push(format!("image {redacted}: {reason}"));
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        id: ViewId,
+        key: ViewKey,
+        assignment: u64,
+        source: &str,
+        reason: &str,
+    ) {
         if !self.enabled {
             return;
         }

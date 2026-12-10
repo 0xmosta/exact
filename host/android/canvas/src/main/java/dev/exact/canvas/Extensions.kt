@@ -83,6 +83,13 @@ abstract class ExactExtension(val context: ExtensionContext) {
                      cancel: PictureCancellation, reply: (android.graphics.Bitmap?, String?) -> Unit) =
         reply(null, "NotSupportedError")
 
+    /** Like [picture], also returning the source's upright natural dimensions `(naturalWidth, naturalHeight)`
+     * separately from the thumbnail's pixels so zoomed asks keep layout's intrinsic size stable. */
+    open fun pictureSized(source: String, width: Int, height: Int, fit: String, owned: Boolean,
+                          cancel: PictureCancellation,
+                          reply: (android.graphics.Bitmap?, Int, Int, String?) -> Unit) =
+        picture(source, width, height, fit, owned, cancel) { bitmap, error -> reply(bitmap, 0, 0, error) }
+
     /** The state the runner holds of each permission this extension's interfaces declare, by name, told with
      * [preferred] under the agent (LLP 1133.019 §10). */
     open fun permissions(states: JSONObject) {}
@@ -975,8 +982,8 @@ internal object Extensions {
                         return
                     }
                     try {
-                        extension.picture(source, width, height, request.optString("fit", "fill"), request.optBoolean("owned"), cancel) { bitmap, error ->
-                            if (!claimOutcome()) return@picture
+                        extension.pictureSized(source, width, height, request.optString("fit", "fill"), request.optBoolean("owned"), cancel) { bitmap, nw, nh, error ->
+                            if (!claimOutcome()) return@pictureSized
                             if (bitmap == null && error == null) {
                                 Exact.answer(id, null)
                             } else {
@@ -986,7 +993,7 @@ internal object Extensions {
                                     inFlightPictures.remove(id, cancel)
                                     throw e
                                 }
-                                Exact.picture(id, pixels, if (pixels == null) error ?: "UnknownError" else null)
+                                Exact.picture(id, pixels, nw, nh, if (pixels == null) error ?: "UnknownError" else null)
                             }
                         }
                     } catch (e: Throwable) {

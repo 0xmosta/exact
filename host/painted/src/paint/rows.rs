@@ -1077,6 +1077,7 @@ impl Painter {
         let split_sections = self.backend.independent_section_rows();
         let geometry = self.backend.geometry_rows();
         if !(self.backend.rows() || geometry)
+            || (!geometry && self.backend.clipped_out())
             || walk.hit_space.is_some()
             || ts.kx != 0.0
             || ts.ky != 0.0

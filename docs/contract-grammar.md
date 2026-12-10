@@ -4399,14 +4399,14 @@ macOS, iOS, iPadOS and Android with a hardware keyboard, Linux, Windows):
   follows it.
 - **Claiming a key.** An action run by a `key` event that calls the host
   command `preventDefault()` is the handler's `event.preventDefault()`: that
-  default does not happen. Ancestors' handlers still hear the key, as they do
-  on the web, unless the action also calls `stopPropagation()`, which ends
-  Exact's dispatch to the remaining handlers of that key ([Events](#events)):
-  no ancestor's `key` handler hears it, the default still happens (an inline
-  rename field's Enter submits without the list around it opening the
-  selection), and on the web the browser goes on delivering the DOM event. Call
-  either only for the keys you
-  handle, so typing still works:
+  default does not happen, while ancestors' handlers still hear the key, as on
+  the web. Calling `stopPropagation()` ends Exact's dispatch to the remaining
+  handlers of that key ([Events](#events)) and, on the web, lets the browser go
+  on delivering the DOM event. Called alone, `stopPropagation()` keeps the
+  default (an inline rename field's Enter submits without the list around it
+  opening the selection); called alongside `preventDefault()`, both take effect:
+  no ancestor hears the key and the default does not happen. Call either only
+  for the keys you handle, so typing still works:
 
 ```text
 action move(k: string)

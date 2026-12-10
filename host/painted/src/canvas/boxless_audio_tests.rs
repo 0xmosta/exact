@@ -98,6 +98,13 @@ impl MediaFrames {
                     drawing.layers.insert(id());
                 }
                 LAYER_FREE => self.freeing_layers.push(id()),
+                shared::SET => {
+                    if let Some(body) = shared::set_body(&ops[at..next]) {
+                        let inner = self.ingest(body);
+                        drawing.records.extend(inner.records);
+                        drawing.layers.extend(inner.layers);
+                    }
+                }
                 NATIVE
                     if [NativeKind::Video as u32, NativeKind::Module as u32]
                         .contains(&(ops[at + 2] & 255)) =>
