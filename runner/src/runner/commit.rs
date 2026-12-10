@@ -1026,10 +1026,9 @@ impl<D: DataSource> Runner<D> {
         let mut result = self.update();
         if let (Ok(receipt), Some((key, old))) = (&mut result, rewrite) {
             if !receipt.renewed.contains(&key)
-                && self
-                    .kernel
-                    .node_by_key(key)
-                    .is_some_and(|n| exact_kernel::control::bound_field_value(n.props) == old)
+                && self.kernel.node_by_key(key).is_some_and(|n| {
+                    exact_kernel::control::bound_value(n.node_type, n.props) == old
+                })
             {
                 receipt.reconcile_field = Some(key);
             }

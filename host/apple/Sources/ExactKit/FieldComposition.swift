@@ -58,10 +58,7 @@ extension NodeView {
     }
 
     var fieldIsTextEntry: Bool {
-        switch props["type"]?.lowercased() {
-        case nil, "text", "search", "url", "tel", "email", "password": return true
-        default: return false
-        }
+        TextInputLimit.isTextEntry(props)
     }
 
     /// Plain text `input` (`type` absent or `text`, `search`, `email`, `url`, `tel`)

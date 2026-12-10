@@ -91,10 +91,7 @@ extension Presenter {
     }
 
     private static func isPlainTextInput(_ node: NodeView) -> Bool {
-        switch node.props["type"] {
-        case nil, "text", "search", "email", "url", "tel": return true
-        default: return false
-        }
+        TextInputLimit.isPlainText(node.props)
     }
 
     /// `rangeFrame` (LLP 1114.007): a textarea's or plain text input's UTF-16

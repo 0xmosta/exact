@@ -407,7 +407,7 @@ impl<D: DataSource> Host<D> {
         }
         for key in reconcile_fields {
             if let Some(node) = self.runner.kernel().node_by_key(key) {
-                let value = exact_kernel::control::bound_field_value(node.props);
+                let value = exact_kernel::control::bound_value(node.node_type, node.props);
                 batch.props(node.id, &[("value", value.into_owned())], &[]);
             }
         }

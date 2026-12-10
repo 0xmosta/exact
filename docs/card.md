@@ -191,7 +191,7 @@ a test, and verify: Fresh store per test; `reload` keeps it. `clock data` lands 
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One focal point. Use parts, a filled button and live header search. See `grouped-form`. Nest buttons under `EmptyState`.
+composing a screen: One focal point; use parts, filled buttons, header search (`grouped-form`), buttons in `EmptyState`.
   use SummaryCard from "exact:content"
   column gap=16 padding=16
     SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)

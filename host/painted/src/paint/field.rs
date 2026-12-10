@@ -249,10 +249,7 @@ impl PaintedField {
         let computed = field_style(node);
         node.props.str(PropId::Markup) != Some("markdown")
             && node.props.get(PropId::Decorations).is_none()
-            && matches!(
-                node.props.str(PropId::Type),
-                None | Some("text" | "search" | "email" | "url" | "tel")
-            )
+            && exact_kernel::control::is_plain_text_input_type(node.props)
             && text.default_family(computed.font_family)
             && computed.font_weight == 400
             && computed.font_style == exact_kernel::FontStyle::Normal
@@ -907,10 +904,7 @@ impl Painter {
             && field.decorations.is_none()
             && !has_decoration
             && node.props.str(PropId::Markup) != Some("markdown")
-            && matches!(
-                node.props.str(PropId::Type),
-                None | Some("text" | "search" | "email" | "url" | "tel")
-            )
+            && exact_kernel::control::is_plain_text_input_type(node.props)
             && self.text.borrow().default_family(computed.font_family)
             && computed.font_weight == 400
             && computed.font_style == exact_kernel::FontStyle::Normal

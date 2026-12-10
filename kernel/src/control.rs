@@ -1352,11 +1352,71 @@ pub fn textarea_value(value: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Whether an input's `type` is one whose value HTML holds as a line of text.
+/// HTML's resolved `<input>` `type` keyword (HTML Living Standard §4.10.5):
+/// known keywords ASCII-case-insensitively, and any absent or unrecognized
+/// value falling back to `"text"`.
+pub fn resolved_input_type(props: &PropList) -> &'static str {
+    let Some(raw) = props.str(PropId::Type) else {
+        return "text";
+    };
+    const KNOWN: [&str; 22] = [
+        "hidden",
+        "text",
+        "search",
+        "tel",
+        "url",
+        "email",
+        "password",
+        "date",
+        "month",
+        "week",
+        "time",
+        "datetime-local",
+        "number",
+        "range",
+        "color",
+        "checkbox",
+        "radio",
+        "file",
+        "submit",
+        "image",
+        "reset",
+        "button",
+    ];
+    KNOWN
+        .into_iter()
+        .find(|kind| raw.eq_ignore_ascii_case(kind))
+        .unwrap_or("text")
+}
+
+/// Whether an input's `type` is one whose value HTML holds as a line of text
+/// (including absent or unrecognized types, which HTML treats as `"text"`).
 pub fn is_text_input_type(props: &PropList) -> bool {
     matches!(
-        props.str(PropId::Type).unwrap_or("text"),
+        resolved_input_type(props),
         "text" | "search" | "url" | "tel" | "email" | "password"
+    )
+}
+
+/// Whether an input's `type` supports HTML's text-selection APIs
+/// (`selectionStart`, `selectionEnd`, `setSelectionRange`, `setRangeText`):
+/// `text`, `search`, `url`, `tel`, `password`, and any unrecognized `type`
+/// (which falls back to `"text"`), excluding `email`, `number`, and non-text
+/// controls.
+pub fn has_text_selection_api(props: &PropList) -> bool {
+    matches!(
+        resolved_input_type(props),
+        "text" | "search" | "url" | "tel" | "password"
+    )
+}
+
+/// Whether an input's `type` is a plain (non-password) single-line text field
+/// (`text`, `search`, `url`, `tel`, `email`, or an unrecognized `type` falling
+/// back to `"text"`).
+pub fn is_plain_text_input_type(props: &PropList) -> bool {
+    matches!(
+        resolved_input_type(props),
+        "text" | "search" | "url" | "tel" | "email"
     )
 }
 
@@ -1364,6 +1424,17 @@ pub fn is_text_input_type(props: &PropList) -> bool {
 /// [`field_value`].
 pub fn bound_field_value(props: &PropList) -> std::borrow::Cow<'_, str> {
     field_value(props, props.str(PropId::Value).unwrap_or(""))
+}
+
+/// The bound `value` prop as a node holds it: [`bound_field_value`] for a
+/// `TextInput`, and the raw `value` string for any other control (such as a
+/// `select`, whose `type` prop is `"select"`).
+pub fn bound_value(node_type: NodeType, props: &PropList) -> std::borrow::Cow<'_, str> {
+    if node_type == NodeType::TextInput {
+        bound_field_value(props)
+    } else {
+        props.str(PropId::Value).unwrap_or("").into()
+    }
 }
 
 /// `value` as a field holds it: a textarea's API value, and a text input's

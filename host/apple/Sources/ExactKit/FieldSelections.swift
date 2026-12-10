@@ -295,7 +295,7 @@ package final class FieldSelections {
         let refuse = { (why: String) in self.presenter.session?.log("setRangeText \"\(name)\" refused: \(why)") }
         let named = presenter.views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name })
         if let named { Self.makeField(named) }
-        guard let node = named, Self.tracks(node), node.textArea != nil || ["text", "search", "url", "tel", "password"].contains(node.props["type"] ?? "text") else {
+        guard let node = named, Self.tracks(node), node.textArea != nil || TextInputLimit.hasSelectionAPI(node.props) else {
             refuse("not a plain text field"); return
         }
         if Self.markdown(node), node.composingText { refuse("text is being composed"); return }

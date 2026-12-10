@@ -978,7 +978,7 @@ impl<D: DataSource> Host<D> {
                 .reconcile_field
                 .and_then(|k| self.runner.kernel().node_by_key(k))
             {
-                let value = exact_kernel::control::bound_field_value(node.props);
+                let value = exact_kernel::control::bound_value(node.node_type, node.props);
                 batch.props(node.id, &[("value", value.into_owned())], &[]);
             }
             self.reveal_animations(r, batch);

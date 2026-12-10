@@ -294,9 +294,9 @@ impl<D: DataSource> Presenter<D> {
 
     fn after_field_input(&mut self, id: ViewId) -> Option<String> {
         let outer = self.filtering_field;
-        if (self.host.kernel().node(id))
-            .is_some_and(|n| exact_kernel::control::is_text_input_type(n.props))
-        {
+        if (self.host.kernel().node(id)).is_some_and(|n| {
+            n.node_type == NodeType::TextInput && exact_kernel::control::is_text_input_type(n.props)
+        }) {
             self.filtering_field = Some(id);
         }
         let error = self.after_commit();
@@ -338,11 +338,9 @@ impl<D: DataSource> Presenter<D> {
 
     fn has_selection_api(&self, id: ViewId) -> bool {
         self.host.kernel().node(id).is_some_and(|node| {
-            node.props.str(PropId::SemanticTag) == Some("textarea")
-                || matches!(
-                    node.props.str(PropId::Type).unwrap_or("text"),
-                    "text" | "search" | "url" | "tel" | "password"
-                )
+            node.node_type == NodeType::TextInput
+                && (node.props.str(PropId::SemanticTag) == Some("textarea")
+                    || exact_kernel::control::has_text_selection_api(node.props))
         })
     }
 

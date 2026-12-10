@@ -44,7 +44,7 @@ impl<D: DataSource> Runner<D> {
                 let choices = self.kernel.select_choices(view);
                 let shown = reports
                     && self.kernel.node(view).is_some_and(|n| {
-                        exact_kernel::control::bound_field_value(n.props) == chosen.as_str()
+                        exact_kernel::control::bound_value(n.node_type, n.props) == chosen.as_str()
                     });
                 match choices.iter().find(|c| &c.value == chosen) {
                     Some(c) if !c.disabled || shown => Ok(value.value()),

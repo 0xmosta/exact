@@ -588,6 +588,26 @@ impl Answer {
     }
 }
 
+/// Closed sets of host answers for `exactTransport()` string fields.
+pub fn field_answers(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "state" => &["stopped", "waiting", "countin", "playing"],
+        "reason" => &["", "ended", "gate", "background", "bpm", "clock"],
+        "clock" => &["internal", "midi"],
+        _ => return None,
+    })
+}
+
+/// Validate an `exactTransport()` resource's declared enum coverage before boot.
+pub fn validate_resource(
+    plan: &Plan,
+    row: &exact_plan::ResourcesRow,
+) -> Result<(), crate::RunnerError> {
+    crate::conform::check_enum_answers(plan, plan.str(row.name), SOURCE, row.ty, |name| {
+        field_answers(name).map(|answers| (false, answers))
+    })
+}
+
 /// The transport record and what it owes the runner's clock.
 pub struct Transport {
     /// Each sequence's gate and key as the last commit that stood read them.

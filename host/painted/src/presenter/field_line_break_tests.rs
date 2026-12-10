@@ -286,3 +286,69 @@ fn typed_text_outlasts_a_bound_value_that_changes_only_in_line_breaks() {
     assert_eq!(p.field_text(line), "abc");
     assert_eq!(p.field_text(area), "a\nbc");
 }
+
+#[test]
+fn an_input_with_invalid_type_behaves_as_text_for_maxlength_line_breaks_selection_and_filtering() {
+    // Bound value strips line breaks, typing honours maxlength, and selection API
+    // reports the true caret (not clamped to end like email/number) and admits setRangeText.
+    let mut p = boot(
+        r#"component App
+  state v = "a\nb"
+  state sel = ""
+  action onInput(next: string, e: InputEvent)
+    v = next.replaceAll("!", "")
+    sel = `${e.selectionStart}-${e.selectionEnd}`
+  action selectMid
+    setSelectionRange("u", 1, 1)
+  action replaceMid
+    setRangeText("u", "Z", 1, 2, "end")
+  view
+    column width=400 height=600
+      input id="u" testId="u" type="unknown" value=v maxlength=4 input=onInput
+      text sel testId="sel"
+      button "Mid" press=selectMid testId="mid" height=30
+      button "Replace" press=replaceMid testId="replace" height=30
+"#,
+    );
+    let field = id(&p, "u");
+    // Bound line breaks are stripped as HTML's text state does.
+    assert_eq!(p.field_text(field), "ab");
+    assert!(p.set_focus(Some(field), 0.).is_none());
+
+    // Selection API works: setSelectionRange moves caret to 1-1 and typing reports it.
+    p.tap(id(&p, "mid")).unwrap();
+    p.run_commands(<()>::default);
+    assert_eq!(p.field_selection(field), FieldSelection::caret(1));
+    assert!(p.set_focus(Some(field), 0.).is_none());
+
+    // Filtering rewrite (`!` stripped) preserves the caret through `after_field_input`'s
+    // `filtering_field` path rather than jumping to the end.
+    p.field_key(field, "!", 0.);
+    assert_eq!(p.field_text(field), "ab");
+    assert_eq!(p.field_selection(field), FieldSelection::caret(1));
+    let sel_text = p
+        .host()
+        .kernel()
+        .node(id(&p, "sel"))
+        .unwrap()
+        .props
+        .str(PropId::Text);
+    assert_eq!(sel_text, Some("2-2"));
+
+    // Typing respects `maxlength=4` (only 2 chars fit into "ab").
+    p.field_key(field, "w", 0.);
+    p.field_key(field, "x", 0.);
+    p.field_key(field, "y", 0.);
+    assert_eq!(p.field_text(field), "awxb");
+    assert_eq!(p.field_selection(field), FieldSelection::caret(3));
+
+    // `setRangeText` is admitted (not refused as lacking a selection API).
+    p.tap(id(&p, "replace")).unwrap();
+    p.run_commands(<()>::default);
+    assert_eq!(p.field_text(field), "aZxb");
+    assert_eq!(p.field_selection(field), FieldSelection::caret(2));
+
+    // Whole-field typing also honours `maxlength=4`.
+    p.type_text(field, "123456").unwrap();
+    assert_eq!(p.field_text(field), "1234");
+}

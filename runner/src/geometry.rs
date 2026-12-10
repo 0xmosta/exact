@@ -857,10 +857,7 @@ fn field_range_frame(
     let field = kernel.node(view).is_some_and(|node| {
         (node.node_type == exact_kernel::NodeType::TextInput
             && (node.props.str(PropId::SemanticTag) == Some("textarea")
-                || matches!(
-                    node.props.str(PropId::Type).unwrap_or("text"),
-                    "text" | "search" | "email" | "url" | "tel"
-                )))
+                || exact_kernel::control::is_plain_text_input_type(node.props)))
             || (node.node_type == exact_kernel::NodeType::Text
                 && (node.props.str(exact_kernel::PropId::Markup) == Some("markdown")
                     || node.props.str(exact_kernel::PropId::Atoms).is_some()))
