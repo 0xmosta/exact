@@ -1164,6 +1164,11 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                   ( ( "==" | "!=" ) state-literal
                   | ( ">=" | "<=" ) [ "-" ] NUMBER
                   | "in" state-literal { state-literal } ) NL
+              | "expect" "sent" ( IDENT [ "." IDENT ] | STRING )
+                  ( "times" | { "." ( IDENT | NUMBER ) } )
+                  ( ( "==" | "!=" ) ( state-literal | "state" state-path )
+                  | ( ">=" | "<=" ) ( [ "-" ] NUMBER | "state" state-path )
+                  | "in" ( state-literal { state-literal } | "state" state-path ) ) NL
               | "expect" "sound" ( "has" | "missing" ) STRING
                   [ "at" NUMBER ] [ "gain" NUMBER ] [ "ends" NUMBER ]
                   [ "playbackRate" NUMBER ] [ "pan" [ "-" ] NUMBER ] [ "by" IDENT ] NL

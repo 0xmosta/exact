@@ -423,6 +423,7 @@ test('a style\'s state part row joins on the state rung for set-state, the defau
     expect(textOf('opacity=0.8//note')).toBe('0.8');
     expect(textOf('opacity=0.8 color="red"')).toBe('0.8');
     expect(textOf('background-color="a b" color="red" // c')).toBe('a b');
+    expect(stateRung({ name: 'press_translate' }, { state: 'active', origin: 'class:Card', at: { file: post, line: 2, col: 5, end_col: 14 } }, dir, () => 'style Card\n    translate="0 2px"\n')).toEqual({ rung: 'state', style: 'Card', state: 'active', row: 'translate', file: 'post.contract', text: '0 2px' });
     // A file moved since: nothing offered.
     writeFileSync(post, `${text}// edited\n`);
     expect(join({ id: 'web-1' }, selected, map, { app: dir }).rows[1].editable.rung).toBe(null);

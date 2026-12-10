@@ -30,6 +30,14 @@ const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'piec
 const root = mkdtempSync(resolve(tmpdir(), 'exact-js-storage-'));
 afterEach(() => stopAll());
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+/** Resolve `rel` strictly inside `dir`, rejecting leading `/`, `..`, backslashes, and NUL bytes. */
+function confinedFile(dir, rel, fallback = '') {
+  let decoded;
+  try { decoded = decodeURIComponent(rel); } catch { return null; }
+  if (decoded.startsWith('/') || decoded.includes('\0') || decoded.includes('\\')) return null;
+  const target = resolve(dir, decoded || fallback);
+  return within(dir, target) && target !== dir ? Bun.file(target) : null;
+}
 /** The development runtime for the app with resolved `appId`, or the unbound source when it is null. */
 function runtime(name, appId) {
   const dir = resolve(root, name), ship = code => appId ? developmentStore(code, appId) : code;
@@ -477,8 +485,11 @@ test('development JS builds relocate by app id, isolate ids/variants/release/man
     writeFileSync(resolve(dir, 'app.ts'), `${exportedId ? `export const appId = ${JSON.stringify(exportedId)};\n` : ''}export const grants = "fs.read app:/data\\nfs.write app:/data";\nexport const answer = async (_n: string, args: unknown[], _s: unknown, s: any): Promise<string> => { if (args[0] === "save") { await s.fs.writeFile("app:/data/n.txt", new TextEncoder().encode("saved")); return "saved"; } try { return new TextDecoder().decode(await s.fs.readFile("app:/data/n.txt")); } catch { return "empty"; } };\n`);
     writeFileSync(resolve(dir, 'app.contract'), `component App\n  state tone = "default" persist\n  state mode = "read"\n  resource note = loadNote(mode) as shape string\n  action pick(next: string, scheme: string, lang: string)\n    tone = next\n    setScheme(scheme)\n    setLocale(lang)\n  action save()\n    mode = "save"\n  view\n    column\n      text tone testId="tone"\n      text t("hi") testId="hi"\n      ${id ? 'text t("pad")' : ''}\n      text note testId="note"\n      button "Light" testId="light" press=pick("light", "light", "")\n      button "Dark" testId="dark" press=pick("dark", "dark", "de")\n      button "Save" testId="save" press=save()\n`);
   };
+  const sites = new Set(['one', 'two', 'other', 'variant', 'variant2', 'release', 'alpha', 'alpha-web', 'alpha-web-renamed']);
   const site = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch({ url }) {
-    const m = /^\/([^/]+)\/(.*)$/.exec(new URL(url).pathname), file = m && Bun.file(resolve(distOf(m[1]), m[2] || 'index.html'));
+    const m = /^\/([^/]+)\/(.*)$/.exec(new URL(url).pathname);
+    if (!m || !sites.has(m[1])) return new Response(null, { status: 404 });
+    const file = confinedFile(distOf(m[1]), m[2], 'index.html');
     if (!file || !await file.exists()) return new Response(null, { status: 404 });
     return !m[2] || m[2] === 'index.html' ? new Response((await file.text()).replace('<base href="/">', `<base href="/${m[1]}/">`), { headers: { 'Content-Type': 'text/html' } }) : new Response(file);
   } });
@@ -513,6 +524,9 @@ test('development JS builds relocate by app id, isolate ids/variants/release/man
     const planBuilt = run(['host/web-js/build.mjs', 'starter', '--resolved-app-id', 'com.exact.alpha-web', '--plan', resolve(distOf('alpha-web'), 'app.plan'), '--out', planOut, '--render', 'none'], { ...process.env, EXACT_APP_DIR: alphaWeb });
     expect(planBuilt.exitCode, planBuilt.stdout.toString() + planBuilt.stderr.toString()).toBe(0);
     expect([readFileSync(resolve(planOut, '.gen/main.js'), 'utf8').includes('data.appId = "com.exact.alpha-web";'), readFileSync(resolve(planOut, '.gen/rt.js'), 'utf8').includes(`const DEVELOPMENT_STORE = "${developmentStoreName('com.exact.alpha-web')}";`)]).toEqual([true, true]);
+    for (const badPath of ['/one//etc/passwd', '/one/%2fetc/passwd', '/one/..%2ftwo/index.html', '/flag-alpha/index.html', '/unknown/index.html']) {
+      expect((await fetch(new URL(badPath, site.url))).status, badPath).toBe(404);
+    }
     for (const engine of await drivable(['chromium'])) {
       const context = await (await suiteBrowser(engine)).newContext({ locale: 'en-US' });
       try {
@@ -593,9 +607,12 @@ test('release JS apps scope kept secrets, interaction wake, and auth callback re
             headers: { 'Content-Type': 'text/html' },
           });
         }
+        if (path.startsWith(`/${name}/dist/`)) {
+          const file = confinedFile(resolve(fixture, name, 'dist'), path.slice(`/${name}/dist/`.length));
+          return file && await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+        }
       }
-      const file = Bun.file(resolve(fixture, '.' + path));
-      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+      return new Response(null, { status: 404 });
     },
   });
   try {

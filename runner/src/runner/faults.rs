@@ -697,6 +697,10 @@ impl Faults {
         }
     }
 
+    pub(super) fn log_url(url: &str) -> &str {
+        url.split(['?', '#']).next().unwrap_or(url)
+    }
+
     pub(super) fn count_fetch_delivery(
         &self,
         prefix: &str,
@@ -714,10 +718,11 @@ impl Faults {
                 entry.failure_hits += 1;
             }
         }
+        let logged = Self::log_url(url);
         self.push_log(if timed_out {
-            format!("fetch timed out (driver fixture): {url}")
+            format!("fetch timed out (driver fixture): {logged}")
         } else {
-            format!("fetch answered (driver fixture): {url}")
+            format!("fetch answered (driver fixture): {logged}")
         });
     }
 
@@ -1375,8 +1380,9 @@ impl<D: DataSource> Runner<D> {
         self.faults
             .take_method(&request.url, &request.method, answers)?;
         self.fault_failed(r.ticket);
+        let logged = Faults::log_url(&request.url);
+        self.log(format!("fetch failed (driver fault): {logged}"));
         let message = format!("fetch failed (driver fault): {}", request.url);
-        self.log(message.clone());
         Some(Dispatch::Run(Work::Now(Box::new(move || {
             Outcome::Failed {
                 kind: FailureKind::Network,
@@ -1384,6 +1390,30 @@ impl<D: DataSource> Runner<D> {
             }
         }))))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn fixture_journal_strips_url_query_and_fragment() {
+    let faults = Faults::default();
+    faults
+        .answer(
+            "https://api.test/items",
+            &serde_json::json!({ "status": 200, "headers": {}, "body": "{}" }),
+        )
+        .unwrap();
+    let fixture = faults.table()[0].response.clone().unwrap();
+    let url = "https://api.test/items?key=secret#access_token=tok";
+    faults.count_fetch_delivery("https://api.test/items", &fixture, false, url);
+    faults.count_fetch_delivery("https://api.test/items", &fixture, true, url);
+    let logged: Vec<String> = faults.lines.lock().unwrap().drain(..).collect();
+    assert_eq!(
+        logged,
+        vec![
+            "fetch answered (driver fixture): https://api.test/items",
+            "fetch timed out (driver fixture): https://api.test/items",
+        ]
+    );
 }
 
 #[cfg(test)]

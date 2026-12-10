@@ -1379,3 +1379,30 @@ test('canonical HTTP(S)/WS(S) prefix matching covers mixed case, default ports, 
     rt.drive = prevDrive;
   }
 });
+
+test('fixture and fault journal lines strip URL queries and fragments', async () => {
+  const { countFault, countHoldTimeout, countStreamFault, countStreamFailure, matchFault, matchStreamFault } = await import('./faults.js');
+  delete globalThis.__exactFaults;
+  const lines = [];
+  setFaultLog(line => lines.push(line));
+  const url = 'https://api.test/items?key=secret#access_token=tok';
+  faultOp({ answer: 'https://api.test/items', response: { status: 200, headers: {}, body: '{}' } });
+  const answered = matchFault(url, true);
+  countFault(url, answered, false);
+  countFault(url, answered, true);
+  faultOp({ fail: 'https://api.test/fail' });
+  countFault('https://api.test/fail?token=1#frag', matchFault('https://api.test/fail?token=1#frag', false), false);
+  countHoldTimeout({ prefix: 'https://api.test/hold' }, 'https://api.test/hold?secret=2#f');
+  expect(faultOp({ answerStream: 'https://api.test/events', stream: { status: 200, headers: {}, mode: 'events', steps: [{ kind: 'end', afterMs: 0 }] } }).error).toBeUndefined();
+  const stream = matchStreamFault('https://api.test/events?key=3#s');
+  countStreamFault('https://api.test/events?key=3#s', stream);
+  countStreamFailure(stream, 'https://api.test/events?key=3#s');
+  expect(lines).toEqual([
+    'fetch answered (driver fixture): https://api.test/items',
+    'fetch timed out (driver fixture): https://api.test/items',
+    'fetch failed (driver fault): https://api.test/fail',
+    'fetch timed out while held (driver fault): https://api.test/hold',
+    'stream answered (driver fixture): https://api.test/events',
+    'stream failed (driver fixture): https://api.test/events',
+  ]);
+});

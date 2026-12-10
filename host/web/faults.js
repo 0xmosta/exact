@@ -503,12 +503,16 @@ export const matchHold = (url, method = 'GET') => AGENT_ADMITTED && longest(Stri
 /** Select a matching stream fixture (`answer stream`) without consuming it. */
 export const matchStreamFault = (url, method = 'GET') => AGENT_ADMITTED && longest(String(url), true, method, 'stream');
 
+/** Strip query and fragment from a URL before writing it to the fault journal. */
+const logUrl = url => String(url).split(/[?#]/, 1)[0];
+
 /** Count the selected entry only when it supplies the request's outcome. */
 export function countFault(url, entry, timedOut = false) {
   entry.hits += 1;
   if (timedOut || isFailureResponse(entry.response)) entry.failureHits = (entry.failureHits ?? 0) + 1;
   if (entry.left !== null) entry.left -= 1;
-  say(timedOut ? `fetch timed out (driver fixture): ${url}` : entry.response ? `fetch answered (driver fixture): ${url}` : faultMessage(url));
+  const logged = logUrl(url);
+  say(timedOut ? `fetch timed out (driver fixture): ${logged}` : entry.response ? `fetch answered (driver fixture): ${logged}` : faultMessage(logged));
   return entry.response ?? true;
 }
 
@@ -516,7 +520,7 @@ export function countFault(url, entry, timedOut = false) {
 export function countHoldTimeout(entry, url) {
   const target = state().entries.find(f => f.family === 'hold' && sameFaultPrefix(f.prefix, entry.prefix) && f.method === entry.method) ?? entry;
   if (target) target.failureHits = (target.failureHits ?? 0) + 1;
-  say(`fetch timed out while held (driver fault): ${url}`);
+  say(`fetch timed out while held (driver fault): ${logUrl(url)}`);
 }
 
 function pruneParked() {
@@ -532,7 +536,7 @@ export function parkFetch(runtime, wait, rule, url, method, exactDeadlineAt, tim
   if (!clock) throw new Error('hold fetch requires the session clock');
   const s = state();
   rule.hits += 1;
-  say(`fetch held (driver fault): ${url}`);
+  say(`fetch held (driver fault): ${logUrl(url)}`);
   if (signal?.aborted) return Promise.reject(signal.reason);
   if (safe && isLetGo?.()) return Promise.reject(Object.assign(new Error('the answer was let go while held'), { kind: 'Aborted' }));
   const { call, kind, loose } = wait ?? {};
@@ -623,14 +627,14 @@ export function countStreamFault(url, entry) {
   const target = state().entries.find(f => f.family === 'stream' && sameFaultPrefix(f.prefix, entry.prefix) && f.method === method) ?? entry;
   target.hits += 1;
   if (entry.stream?.body !== undefined && entry.stream.status >= 400) target.failureHits = (target.failureHits ?? 0) + 1;
-  say(`stream answered (driver fixture): ${url}`);
+  say(`stream answered (driver fixture): ${logUrl(url)}`);
   return entry.stream;
 }
 
 /** Record an arranged mid-stream `fail` or virtual idle timeout so `expect no failures` treats it as arranged. */
 export function countStreamFailure(entry, url) {
   if (entry) entry.failureHits = (entry.failureHits ?? 0) + 1;
-  say(`stream failed (driver fixture): ${url}`);
+  say(`stream failed (driver fixture): ${logUrl(url)}`);
 }
 
 /** Credit a stream fixture hit and/or arranged failure against the exact `(stream, prefix, method)` ledger entry. */
@@ -639,11 +643,11 @@ export function countStreamCreditByPrefix(prefix, method, url, countHit, countFa
   const entry = state().entries.find(f => f.family === 'stream' && sameFaultPrefix(f.prefix, prefix) && f.method === upper);
   if (countHit) {
     if (entry) entry.hits += 1;
-    say(`stream answered (driver fixture): ${url ?? prefix}`);
+    say(`stream answered (driver fixture): ${logUrl(url ?? prefix)}`);
   }
   if (countFailure) {
     if (entry) entry.failureHits = (entry.failureHits ?? 0) + 1;
-    if (!countHit) say(`stream failed (driver fixture): ${url ?? prefix}`);
+    if (!countHit) say(`stream failed (driver fixture): ${logUrl(url ?? prefix)}`);
   }
 }
 
