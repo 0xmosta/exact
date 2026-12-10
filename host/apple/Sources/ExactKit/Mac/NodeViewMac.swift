@@ -1478,7 +1478,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func accessibilityPerformPress() -> Bool {
         if isSurfaceControl { return control("down") && control("up") }
         guard !disabled, !inert, pressable else { return false }
-        DispatchQueue.main.async { [weak self] in if let self { self.presenter?.press(self.id) } }
+        let incarnation = incarnation // a list may renew it for another item before then
+        DispatchQueue.main.async { [weak self] in if let self, self.incarnation == incarnation { self.presenter?.press(self.id) } }
         return true
     }
     package override func rightMouseDown(with event: NSEvent) {

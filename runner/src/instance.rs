@@ -564,6 +564,8 @@ pub struct Update<'a> {
     /// Rebind retiring list rows to new items (LLP 1078), as the runner was
     /// told ([`crate::Runner::set_row_reuse`]).
     pub reuse: bool,
+    /// And rows whose items left the data ([`crate::Runner::set_row_reuse_on_update`]).
+    pub reuse_on_update: bool,
     /// Reuse operand and local storage while visiting this update's bindings.
     scratch: vm::Scratch,
     /// Empty lexical-frame buffers, reused within this update only.
@@ -623,6 +625,7 @@ impl<'a> Update<'a> {
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: false,
+            reuse_on_update: false,
             scratch: vm::Scratch::default(),
             frame_buffers: Vec::new(),
             child_buffer: Vec::new(),

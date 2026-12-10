@@ -65,6 +65,8 @@ final class NavigationHost {
     /// What held the window's focus when the selected stack first had a full-screen route, with a field's
     /// selection. It takes the focus back when the stack has none, in a window with panes or without.
     private var coverFocus: RouteFocus?
+    /// Its owner's incarnation: a list may renew the owner for another item meanwhile, which takes no focus back.
+    private var coverFocusIncarnation: UInt64?
     /// The stack has no full-screen route any more and the focus has yet to return: a sheet on the window
     /// (a dialog's, an alert's, a route's) keeps its field inert until it has left.
     private var coverFocusWaiting = false
@@ -117,6 +119,7 @@ final class NavigationHost {
         guard coverFocus == nil else { return }
         let window = presenter.viewport.window
         coverFocus = RouteFocus(window: window, owner: window.flatMap(presenter.dialogs.focusOwner))
+        coverFocusIncarnation = presenter.keyTarget(coverFocus?.owner)?.incarnation
     }
 
     /// After the batch, when the cover has given its routes back, and after any sheet on the window has left:
@@ -139,7 +142,7 @@ final class NavigationHost {
         guard presenter.dialogs.active == nil else { return }
         clearCoverFocus()
         guard owner.window === window, !owner.isHiddenOrHasHiddenAncestor, presenter.windowHoldsFocus(window),
-              presenter.keyTarget(owner)?.inert != true else { return }
+              presenter.keyTarget(owner)?.inert != true, presenter.keyTarget(owner)?.incarnation == coverFocusIncarnation else { return }
         previous.restore()
     }
 

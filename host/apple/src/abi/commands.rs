@@ -310,6 +310,7 @@ impl<D: DataSource> Bridge<D> {
         host.set_canvas_deferred(self.canvas_deferred);
         host.runner_mut().use_native_timers(self.native_timers);
         host.runner_mut().set_row_reuse(self.row_reuse);
+        host.runner_mut().set_row_reuse_on_update(self.row_reuse);
         host.runner_mut()
             .hold_waits(exact_runner::WaitKinds::from_bits(self.wait_kinds));
         host.runner_mut()

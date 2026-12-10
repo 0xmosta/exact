@@ -84,7 +84,7 @@ extension NodeView {
             }
             let press = { [weak self, weak offeredBy] (expected: UInt32?) in
                 guard let self, let (node, id, _) = currentTarget(), expected == nil || expected == id, let presenter = self.presenter else { return false }
-                let focusBefore = self.focusedActionID
+                let focusBefore = self.focusedActionID, incarnation = self.incarnation // the press may renew it (`still`)
                 if id == node.id { presenter.press(id) }
                 else if !node.activateInline(id) { return false }
                 let focusAfter = self.focusedActionID
@@ -96,7 +96,7 @@ extension NodeView {
                     restore = responder == nil || responder === self.window
                 }
                 #endif
-                if restore, self.id == ownerID, presenter.views[self.id] === self {
+                if restore, self.id == ownerID, self.still(incarnation) {
                     #if os(macOS)
                     let source = run.flatMap(presenter.inlineKeyView) ?? presenter.keyView(of: self)
                     self.window?.makeFirstResponder(source.acceptsFirstResponder ? source : nil)
@@ -113,10 +113,14 @@ extension NodeView {
                 return true
             }
             #if os(macOS)
-            let action = ReferencedAction(name: name) {
-                guard let accepted = currentTarget()?.id else { return false }
+            let action = ReferencedAction(name: name) { [weak self] in
+                guard let target = currentTarget(), let incarnation = self?.incarnation else { return false }
                 // Updating a control's AX properties inside AppKit's action callback can fail the client's request.
-                DispatchQueue.main.async { _ = press(accepted) }
+                // A list may renew this row, or the target's, for another item before then.
+                let accepted = target.id, owner = target.node, targetIncarnation = owner.incarnation
+                DispatchQueue.main.async { [weak owner] in
+                    if self?.incarnation == incarnation, owner?.still(targetIncarnation) == true { _ = press(accepted) }
+                }
                 return true
             }
             #else

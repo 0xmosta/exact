@@ -94,9 +94,13 @@ package final class TextSelection {
     /// A view renewed for another list item (LLP 1078, RenewMac.swift): its
     /// paragraphs are that item's. A selection in a list is the items' and
     /// is placed again (`structureChanged`); one held by the view itself
-    /// ends with its item, as it would with the view.
+    /// ends with its item, as it would with the view. What its paragraph and
+    /// runs last reported was the old item's: the new one starts with none.
     func renewed(_ node: NodeView) {
         positions.removeValue(forKey: node.id)
+        painted.removeValue(forKey: node.id)
+        reported[node.id] = nil
+        for run in node.inlineText { reported[run.id] = nil }
         guard list == nil, anchor === node || focus === node else { return }
         anchor = nil; focus = nil
     }
@@ -266,7 +270,10 @@ package final class TextSelection {
     private func report(_ next: [UInt32: NSRange]) {
         guard let presenter else { return }
         var seen = Set<UInt32>()
+        // A handler may renew a paragraph after it for another item: that one reports nothing of the old (`still`).
+        let incarnations = Dictionary(paragraphs.map { ($0.id, $0.incarnation) }, uniquingKeysWith: { a, _ in a })
         for node in paragraphs where node.handlers.contains("selectionchange") || node.inlineText.contains(where: { $0.handlers.contains("selectionchange") }) {
+            guard let incarnation = incarnations[node.id], node.still(incarnation) else { continue }
             let text = node.paragraphText as NSString
             var source = NSRange(location: 0, length: 0)
             if let requested, requested.id == node.id, anchor === node, requested.text == node.paragraphText {
@@ -280,6 +287,7 @@ package final class TextSelection {
             if node.handlers.contains("selectionchange") { targets.append((node.id, NSRange(location: 0, length: text.length))) }
             targets += node.inlineText.filter { $0.handlers.contains("selectionchange") }.map { ($0.id, $0.range) }
             for (id, extent) in targets {
+                guard node.still(incarnation) else { break }
                 seen.insert(id)
                 let part = NSIntersectionRange(source, extent)
                 let local = part.length > 0 ? NSRange(location: part.location - extent.location, length: part.length) : NSRange(location: 0, length: 0)

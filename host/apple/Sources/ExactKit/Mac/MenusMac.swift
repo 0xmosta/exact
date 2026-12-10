@@ -684,11 +684,11 @@ package final class MenuHost: NSObject {
     /// `pressed`: `row` is a button whose own popover command asks for it (`command`), not a `source=`.
     func show(_ pop: NodeView, from row: NodeView?, run: UInt32? = nil, contextMenu: Bool = false, bubbled: Bool = false,
               pressed: Bool = false, pickedOpener: NodeView? = nil) {
-        let invoked = row != nil
+        let invoked = row != nil, incarnation = row?.incarnation
         let opener = pickedOpener ?? row.flatMap { pickedMenuRow?.row === $0 ? pickedMenuRow?.opener : nil }
         SheetTransitions.perform { [weak self, weak pop, weak row, weak opener] in
             self?.presenter?.dialogs.afterArrivals { [weak self, weak pop, weak row, weak opener] in
-                guard let self, let pop, !invoked || row != nil else { return }
+                guard let self, let pop, !invoked || (row != nil && row?.incarnation == incarnation) else { return }
                 showNow(pop, from: row, run: run, contextMenu: contextMenu, bubbled: bubbled, pressed: pressed, pickedOpener: opener)
             }
         }
@@ -874,8 +874,11 @@ package final class MenuHost: NSObject {
     /// keyboard has none, and its menu's top left is at `point`.
     func context(_ source: NodeView, at point: NSPoint, run: UInt32? = nil, click: NSEvent? = nil) {
         guard let name = contextPopover(source, run: run) else { return }
+        // A list may renew the source for another item before this turn: then it asked for nothing.
+        let incarnation = source.incarnation
         RunLoop.main.perform(inModes: [.common]) { [weak self, weak source] in
-            guard let self, let presenter = self.presenter, let source, self.live(source), self.contextPopover(source, run: run) == name,
+            guard let self, let presenter = self.presenter, let source, source.incarnation == incarnation,
+                  self.live(source), self.contextPopover(source, run: run) == name,
                   !source.formDisabled, !source.inert, !self.hidden(source), presenter.hosts(source.window),
                   run.map({ !presenter.inlineInert($0) }) ?? true else { return }
             guard let pop = presenter.element(named: name), pop.props["popover"] != nil, !self.isConfirmation(pop) else {
@@ -953,6 +956,19 @@ package final class MenuHost: NSObject {
         let open = stacked()
         closeByIDs(PopoverStacks.closeDependents(of: pop.id, in: stackItems(open), nestedIn: { self.isNested($0, in: $1, open: open) }),
                    restoreFocus: restoreFocus)
+    }
+    /// A source a list renewed for another item (LLP 1078, RenewMac.swift):
+    /// what it opened was the old item's, and closes as it would with the
+    /// view, which it lets go of as the view's destroy would. Focus goes back
+    /// where it was unless that was the row.
+    func renewed(_ view: NodeView) {
+        if let menu = itemMenu, menu.source === view, let pop = menu.shows { close(pop, restoreFocus: false) }
+        if let alert = presenter?.alerts.presented, alert.source === view || alert.invoker === view, let node = alert.node { presenter?.alerts.close(node) }
+        for entry in entries where entry.previous?.belongs(to: view) == true { entry.previous = nil }
+        for entry in entries where entry.source === view || entry.invoker === view {
+            entry.source = nil; entry.invoker = nil
+            close(entry.popover, restoreFocus: entry.previous.map { !$0.isDescendant(of: view) } ?? true)
+        }
     }
     func close(_ pop: NodeView, restoreFocus: Bool = true, cancelling: Bool = true) {
         closeDependents(of: pop, restoreFocus: restoreFocus)

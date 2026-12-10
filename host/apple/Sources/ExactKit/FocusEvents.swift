@@ -119,6 +119,8 @@ final class FocusEvents {
         guard let presenter else { return }
         let kind = entering ? "focusin" : "focusout"
         let path = entering ? state.inbound : state.outbound
+        // A handler, or the batch this waits for, may renew a list row on the path for another item (`still`).
+        let incarnations = path.map { presenter.textHost($0)?.incarnation }
         presenter.afterBatch { [weak self, weak presenter] in
             // (A focus a reset moves, a sheet it dismisses giving it back, is the old tree's: never the runtime replacing it.)
             guard let presenter, !presenter.resetting else { return }
@@ -129,7 +131,8 @@ final class FocusEvents {
             // connected ancestors are no longer on that event's path.
             let detached = afterBlur && presenter.textHost(state.node) == nil
             let detachedPath = detached ? Set(state.path.prefix { presenter.textHost($0) == nil }) : []
-            for id in path where detached ? detachedPath.contains(id) : presenter.textHost(id) != nil {
+            let reaches = { (id: UInt32, incarnation: UInt64?) in incarnation.map { presenter.textHost(id)?.still($0) == true } ?? false }
+            for (id, incarnation) in zip(path, incarnations) where detached ? detachedPath.contains(id) : reaches(id, incarnation) {
                 let within = related.flatMap { self?.snapshot($0.node) }?.path.contains(id) ?? false
                 Self.allowingFocusScroll { presenter.onFocusEvent?(id, kind, state.name, related?.name, within) }
                 if presenter.propagationStopped { break }

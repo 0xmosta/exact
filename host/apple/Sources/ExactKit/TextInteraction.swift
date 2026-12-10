@@ -366,7 +366,8 @@ private final class InlineAccessibility: NSAccessibilityElement, InspectionOwned
     }
     override func accessibilityPerformPress() -> Bool {
         guard owner?.canActivateInline(id) == true else { return false }
-        DispatchQueue.main.async { [weak owner, id] in _ = owner?.activateInline(id) }
+        let incarnation = owner?.incarnation // a list may renew it for another item before then
+        DispatchQueue.main.async { [weak owner, id] in if owner?.incarnation == incarnation { _ = owner?.activateInline(id) } }
         return true
     }
     // VoiceOver's show menu: the `contextmenu` of the run or the nearest run

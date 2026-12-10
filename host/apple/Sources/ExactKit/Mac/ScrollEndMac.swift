@@ -87,9 +87,10 @@ extension NodeView {
     func endScroll() {
         finishPendingSnap()
         guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), presenter?.views[id] === self, let end = scrollEnd, end.elementAnimation == nil, end.take(), hasLayoutBox else { return }
-        // The last `scroll` may run its handler at once; this view may be gone after.
+        // The last `scroll` may run its handler at once; this view may be gone after, or renewed (`still`).
+        let incarnation = incarnation
         sendScrollEvent()
-        guard presenter?.views[id] === self else { return }
+        guard still(incarnation) else { return }
         if handlers.contains("scrollend") { presenter?.scrollend(id) }
         presenter?.session?.timerAdmissions.check()
     }

@@ -827,8 +827,8 @@ impl Collection {
         let mut port = None;
         // A glimpse's middle of the viewport and what shows, for its rows.
         let mut glimpsed = None;
+        let pins = self.pins();
         let mut ranges = if let Some(g) = &self.geometry {
-            let pins = self.pins();
             let focus = self.pin(pins[0]);
             let interaction = self
                 .preview
@@ -990,6 +990,19 @@ impl Collection {
             match (bounded, self.index.position(&text)) {
                 (Some((_, (top, end))), Some(p)) => {
                     leaving.push((self.distance(p, top, end).1, text, mounted))
+                }
+                // A row whose item left is a spare for the rows the update
+                // needs (LLP 1078) where the host asks for that, unless it
+                // holds focus or a press: a window never rebinds a pinned row.
+                (_, None)
+                    if reusing
+                        && u.reuse_on_update
+                        && self.spare(&mounted)
+                        && !pins.iter().flatten().any(|&v| {
+                            v == mounted.wrapper || super::find::contains(&mounted.row.roots, v)
+                        }) =>
+                {
+                    retiring.push(mounted)
                 }
                 (_, None) => {
                     self.retire_row(u, &mounted);

@@ -822,7 +822,8 @@ private final class ReaderAtomAccessibility: NSAccessibilityElement, InspectionO
     override func accessibilityPerformPress() -> Bool {
         guard let owner, !owner.disabled, !owner.inert, owner.handlers.contains("atompress") else { return false }
         let url = atom.url
-        DispatchQueue.main.async { [weak owner] in _ = owner?.pressReaderAtom(url) }
+        let incarnation = owner.incarnation // a list may renew it for another item before then
+        DispatchQueue.main.async { [weak owner] in if owner?.incarnation == incarnation { _ = owner?.pressReaderAtom(url) } }
         return true
     }
 }

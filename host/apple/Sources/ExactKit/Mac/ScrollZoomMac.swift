@@ -58,9 +58,11 @@ final class ScrollZoomMac: NSObject {
     @objc func magnifyEnded() {
         magnifying = false
         if owner?.scroll?.liveScrolling != true { owner?.scrollEnd?.live = false }
-        // A write the gesture held, now at rest, then the end.
+        // A write the gesture held, now at rest, then the end: none for an
+        // item a list renewed the scroller for meanwhile, as for a new one.
+        let incarnation = owner?.incarnation
         DispatchQueue.main.async { [weak self] in
-            guard let owner = self?.owner else { return }
+            guard let owner = self?.owner, owner.incarnation == incarnation else { return }
             if self?.pending != nil, owner.scroll?.scrollsItself != true { owner.settleZoom() }
             owner.endScroll()
         }
@@ -141,12 +143,14 @@ extension NodeView {
             placeZoom()
             return scrollZoomed(sv, to: CGPoint(x: at.x - focal.x / z, y: at.y - focal.y / z))
         }
+        let incarnation = incarnation // a list may renew it for another item before the end
         NSAnimationContext.runAnimationGroup({ c in
             c.duration = 0.3
             sv.animator().setMagnification(z, centeredAt: at)
         }, completionHandler: { [weak self] in
-            self?.placeZoom()
-            self?.endScroll()
+            guard let self, self.incarnation == incarnation else { return }
+            self.placeZoom()
+            self.endScroll()
         })
     }
 

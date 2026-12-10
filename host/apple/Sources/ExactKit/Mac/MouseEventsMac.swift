@@ -79,9 +79,10 @@ extension Presenter {
     func unansweredContextMenu(at point: NSPoint, from start: NSView?, in window: NSWindow) -> Bool {
         guard contextUnanswered(start), let down = Self.keyboardClick(.rightMouseDown, at: point, in: window),
               let up = Self.keyboardClick(.rightMouseUp, at: point, in: window) else { return false }
-        let found = keyboardMenu(for: down, in: window)
+        let found = keyboardMenu(for: down, in: window), incarnation = keyTarget(found?.0)?.incarnation
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            guard let self else { return }
+            // A list may renew the view for another item before then: its menu was the old item's.
+            guard let self, self.keyTarget(found?.0)?.incarnation == incarnation else { return }
             if let (view, menu) = found { return NSMenu.popUpContextMenu(menu, with: down, for: view) }
             let past = self.session?.view ?? self.viewport
             past.rightMouseDown(with: down)
@@ -328,8 +329,8 @@ extension NodeView {
         if canvasInput?.pointer(event, phase: "up") == true { return }
         if presenter?.mouseChain.up(event) == true { return }
         presenter?.collections.releaseInteractionLater()
-        let double = dblclickTarget(event)
-        defer { dispatchDblclick(double) }
+        let double = dblclickTarget(event), doubleIncarnation = double?.incarnation
+        defer { if let double, let doubleIncarnation, double.still(doubleIncarnation) { dispatchDblclick(double) } }
         if let target = svgPressed {
             svgPressed = nil
             // The element has no view of its own: the `svg`'s view stands for it.
@@ -426,12 +427,12 @@ extension NodeView {
         guard let presenter, presenter.views[id] === self, !formDisabled, !(bubbled ? authoredInert : inert) else { return false }
         let action = handlers.contains("contextmenu"), hadMenu = props["contextPopover"]?.isEmpty == false
         guard action || hadMenu else { return false }
-        let outer = presenter.defaultPrevented
+        let outer = presenter.defaultPrevented, incarnation = incarnation
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
         if action { presenter.mouseEvent(id, 10, sample.line(primary: false)) }
         let prevented = presenter.defaultPrevented
-        let menu = presenter.views[id] === self && props["contextPopover"]?.isEmpty == false
+        let menu = still(incarnation) && props["contextPopover"]?.isEmpty == false
         // In the browser this ancestor's popover opens behind the modal, inert.
         if menu, !inert { presenter.menus.context(self, at: point, click: click) }
         guard click != nil else { return true }
@@ -552,12 +553,12 @@ extension NodeView {
         guard let presenter, presenter.views[id] === self, inlineAnswersContextMenu(run.id) else { return false }
         let action = run.handlers.contains("contextmenu"), hadMenu = run.props["contextPopover"]?.isEmpty == false
         guard action || hadMenu else { return false }
-        let outer = presenter.defaultPrevented
+        let outer = presenter.defaultPrevented, incarnation = incarnation
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
         if action { presenter.mouseEvent(run.id, 10, sample.line(primary: false)) }
         let prevented = presenter.defaultPrevented
-        let menu = presenter.views[id] === self && !presenter.inlineInert(run.id)
+        let menu = still(incarnation) && !presenter.inlineInert(run.id)
             && presenter.inlineText(run.id)?.props["contextPopover"]?.isEmpty == false
         if menu { presenter.menus.context(self, at: point, run: run.id, click: click) }
         guard click != nil else { return true }
@@ -604,8 +605,9 @@ extension NodeView {
             next = presenter.pointerParent(of: view)
         }
         var prevented = false
+        let incarnations = path.map(\.incarnation) // a handler may renew one further up (`still`)
         presenter.propagating {
-            for node in path where presenter.views[node.id] === node {
+            for (node, incarnation) in zip(path, incarnations) where node.still(incarnation) {
                 presenter.defaultPrevented = false
                 presenter.mouseEvent(node.id, 37, node.wheelLine(event))
                 prevented = prevented || presenter.defaultPrevented
