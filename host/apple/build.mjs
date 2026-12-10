@@ -1149,8 +1149,12 @@ async function main(args, lockHeld = false) {
   packagesReady.catch(() => {}); background.push(packagesReady);
   const appModuleTarget = ios ? ['-target', moduleTripleFor(app, true, device, tv), '-sdk', sdk] : macTarget;
   const appModuleStamp = modulesBuilt ? frameworkStamp(ios, ios && !device, ios ? iosArch : macArch) : '';
-  const appModuleIncremental = appModuleIncrementalConfig({ production, distribution, moduleSources, linkRoot, sdkName, target: appModuleTarget, optimization: swiftOptimization(), swiftc, frameworkStamp: appModuleStamp, packageStamp: packageStamp(packageDir) });
-  const appModuleTask = modulesBuilt ? ensurePackages().then(() => arm(moduleArgs(sdkName, appModuleTarget, modulesBuilt, ios, ios && !device, ios ? iosArch : macArch), [...moduleSources, ...packageSources], modulesBuilt, appModuleStamp + packageStamp(packageDir), true, false, null, { incremental: appModuleIncremental })()) : null;
+  // The package stamp hashes each placed package dylib, so it is read only once the packages are placed (ensurePackages).
+  const appModuleTask = modulesBuilt ? ensurePackages().then(() => {
+    const placedStamp = packageStamp(packageDir);
+    const incremental = appModuleIncrementalConfig({ production, distribution, moduleSources, linkRoot, sdkName, target: appModuleTarget, optimization: swiftOptimization(), swiftc, frameworkStamp: appModuleStamp, packageStamp: placedStamp });
+    return arm(moduleArgs(sdkName, appModuleTarget, modulesBuilt, ios, ios && !device, ios ? iosArch : macArch), [...moduleSources, ...packageSources], modulesBuilt, appModuleStamp + placedStamp, true, false, null, { incremental })();
+  }) : null;
   appModuleTask?.catch(() => {}); if (appModuleTask) background.push(appModuleTask);
   let rosterKeys = {}; if (process.platform === 'linux') rmSync(resolve(linkRoot, 'native-probes.json'), { force: true });
   const probeless = process.platform === 'linux' && !production && !distribution && !process.env.EXACT_NATIVE_ROSTERS;

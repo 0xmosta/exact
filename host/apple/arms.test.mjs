@@ -440,6 +440,33 @@ test('prepareIncrementalSwiftDir prunes stale artifacts and wipes on stamp chang
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the app module reads its package stamp only once the packages are placed', async () => {
+  // build.mjs's app-module block, run with placement held: the stamp hashes each placed package dylib, so a read
+  // before placement settles opens a file not yet written (ENOENT on ExactPkg_<package>.dylib for any app with a package).
+  const source = readFileSync(resolve(import.meta.dir, 'build.mjs'), 'utf8');
+  const start = source.indexOf('  let packageFrameworksAdded = false;\n'), endText = 'if (appModuleTask) background.push(appModuleTask);';
+  expect(start).toBeGreaterThan(-1);
+  const body = source.slice(start, source.indexOf(endText, start) + endText.length);
+  let placed = false, release;
+  const stamps = [], armed = [];
+  const env = { packageDir: '/build/packages', background: [], moduleLibraries: [], packageFrameworks: [], ios: true, device: true, tv: false,
+    app: {}, sdk: '/sdk', macTarget: [], modulesBuilt: '/build/libexact_modules.dylib', iosArch: 'arm64', macArch: 'arm64',
+    production: false, distribution: false, moduleSources: ['/a.swift', '/b.swift'], linkRoot: '/link', sdkName: 'iphoneos', swiftc: 'swiftc',
+    packageSources: [], appModuleIncrementalConfig, swiftOptimization: () => '-Onone', moduleTripleFor: () => 'arm64-apple-ios17.0',
+    frameworkStamp: () => 'frameworks', moduleArgs: () => ['swiftc'],
+    placePackages: () => new Promise(accept => { release = () => { placed = true; accept(); }; }),
+    packageStamp: dir => { if (!placed) throw new Error(`ENOENT: no such file or directory, open '${dir}/ExactPkg_alarms.dylib'`); stamps.push(dir); return 'placed'; },
+    arm: (args, sources, built, stamp, own, optional, prepare, options) => () => { armed.push({ stamp, incremental: options.incremental }); return Promise.resolve(true); },
+  };
+  const task = new Function('env', `const {${Object.keys(env).join(',')}} = env; ${body}\nreturn appModuleTask;`)(env);
+  expect(stamps).toEqual([]);
+  release(); await task;
+  expect(stamps.length).toBeGreaterThan(0);
+  expect(armed).toHaveLength(1);
+  expect(armed[0].stamp).toBe('frameworksplaced');
+  expect(armed[0].incremental.stamp.packageStamp).toBe('placed');
+});
+
 test('incremental swiftc module build speeds up one-line edits and drops symbols of deleted files', () => {
   if (process.platform !== 'darwin') return;
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-inc-swiftc-'));
