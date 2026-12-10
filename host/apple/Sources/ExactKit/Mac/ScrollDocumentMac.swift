@@ -111,6 +111,70 @@ extension Presenter {
             && batch.orientation == nil && batch.rootTabs == nil && batch.routeInspectors == nil && !batch.splitChanged && !batch.layoutProvisional && !batch.controls
     }
 
+    /// Fast path for a batch that carries only `.present` motion ticks and
+    /// changes no structure, controls, or pending scroll/focus state.
+    func applyPresentOnly(_ batch: Batch, languageChanged: Bool) -> Bool {
+        guard !applying, !languageChanged, revealing == nil, !batch.ops.isEmpty,
+              !batch.replacesTree, batch.rides.isEmpty,
+              !batch.splitChanged, batch.routeInspectors == nil,
+              batch.rootTabs == nil, batch.segmentGroups == nil,
+              batch.controlReads?.isEmpty != false, !batch.controls,
+              batch.error == nil, batch.wakelock == nil, batch.orientation == nil,
+              !batch.layoutProvisional, batch.input == nil,
+              waiting.isEmpty, afterBatchWork.isEmpty, pendingScrolls.isEmpty,
+              textNamespace == session?.text.namespace,
+              batch.ops.allSatisfy({ $0.op == .present }) else { return false }
+        let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply", "\(batch.ops.count) ops") : nil
+        let phase = HostPhases.shared.begin(.apply)
+        defer { if let post { Self.signposts.endInterval("apply", post) }; HostPhases.shared.end(phase) }
+        let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
+        if !keepFit { viewport.invalidateDocumentFit() }
+        anchorChanges.reset()
+        svg?.seek(clock: session?.clock); boxAnimations.seek(clock: session?.clock)
+        applying = true
+        var spatial = false
+        for op in batch.ops {
+            let id = op.id
+            guard let v = views[id] ?? leaving[id]?.view else { continue }
+            if let boxFilters, !boxFilters.isEmpty { boxFilters.touched(v) }
+            if let c = v.paragraphOwner.canvasAbove { c.needsCapture = true }
+            let x = CGFloat(op.x)
+            switch op.property {
+            case "translate": v.translatePx = CGPoint(x: x, y: CGFloat(op.y)); v.translatePercent = CGPoint(x: CGFloat(op.w), y: CGFloat(op.h)); v.applyTransform(); spatial = true
+            case "layout": v.layoutOffset = CGPoint(x: x, y: CGFloat(op.y)); v.layoutResize = CGSize(width: CGFloat(op.w), height: CGFloat(op.h)); v.applyTransform(); v.applySurface(); spatial = true
+            case "scale": v.scale = CGPoint(x: x, y: CGFloat(op.y)); v.applyTransform(); spatial = true
+            case "rotate": v.rotate = x; v.rotationAxis = [op.y, op.w, op.h]; v.applyTransform(); spatial = true
+            case "opacity": v.presentedAlpha = x; v.alphaValue = v.disabledShown ? x * NodeView.disabledOpacity : x; v.refreshPressOpacity()
+            case "flight": flightHost.present(id, x); spatial = true
+            default: break
+            }
+        }
+        if !flightHost.isEmpty { flightHost.batchApplied() }
+        if spatial {
+            ownerTerms.writeScrollers(geometryChanged: true)
+            if !keepFit || !viewport.hasCurrentDocumentFit {
+                textViewportIndex = nil
+                if session?.view?.transitionHeld != true { fitDocument() }
+            } else if batch.ops.contains(where: { $0.property != "opacity" && selection.mayMoveParagraph($0.id) }) {
+                textViewportIndex = nil
+            }
+        }
+        if glassGroups.reconcile() { fitDocument() }
+        positionContexts()
+        applying = false
+        if spatial {
+            flushCursorRects()
+            videoVisibility?.changed()
+            ShadowStand.followAll()
+            titleBarRegions.sync()
+        }
+        if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
+        if keepFit && scrollRestFollow != nil && !ExactEnv.agentFreezes { followPointerAfterScroll() }
+        else { followPointer() }
+        FileDrag.owe()
+        return true
+    }
+
     /// Fast path for a batch that carries only collection snapshots and changes
     /// no views: apply snapshots, sync native tables, settle offsets and skip
     /// the presenter's full finalization, transaction and text passes.

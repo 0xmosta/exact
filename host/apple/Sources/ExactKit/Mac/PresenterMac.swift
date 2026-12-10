@@ -15,7 +15,9 @@ package final class Presenter {
     var documentDirection = "ltr"
     /// Intervals a trace can lay beside its frames (Instruments' os_signpost):
     /// what the main thread spent on a list window, a batch, a text slice.
-    static let signposts = OSSignposter(subsystem: "com.exact.host", category: "scroll")
+    static let signpostLog = OSLog(subsystem: "com.exact.host", category: "scroll")
+    static let signposts = OSSignposter(logHandle: signpostLog)
+    weak var svgFontsText: AnyObject?
     var autofocusProcessed: Set<ObjectIdentifier> = []
     /// Set the turn after the session's first activation. A booted session's autofocus waits for it.
     var launchAutofocusReleased = false
@@ -1054,13 +1056,15 @@ package final class Presenter {
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }
+        if applyPresentOnly(batch, languageChanged: languageChanged) { return }
         if let inspectors = batch.routeInspectors {
             routeInspectors = Dictionary(inspectors.map { ($0.route, $0) }, uniquingKeysWith: { first, _ in first })
         }
         takeRootTabs(batch); if let groups = batch.segmentGroups { segments.take(groups) }
         PaintOrder.begin()
-        let post = Self.signposts.beginInterval("apply", "\(batch.ops.count) ops"), phase = HostPhases.shared.begin(.apply)
-        defer { Self.signposts.endInterval("apply", post); HostPhases.shared.end(phase) }
+        let post = Self.signpostLog.signpostsEnabled ? Self.signposts.beginInterval("apply", "\(batch.ops.count) ops") : nil
+        let phase = HostPhases.shared.begin(.apply)
+        defer { if let post { Self.signposts.endInterval("apply", post) }; HostPhases.shared.end(phase) }
         let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
@@ -1078,7 +1082,8 @@ package final class Presenter {
             views[id]?.captureScrollPosition(focused: anchorFocus)
         }
         if let e = batch.error { FileHandle.standardError.write(Data("exact: \(e)\n".utf8)) }
-        if let text = session?.text {
+        if let text = session?.text, svgFontsText !== text {
+            svgFontsText = text
             // SVG text shapes with the session's fonts (LLP 1055.000 D11).
             svg?.useFonts { [weak text] size, weight, family, italic in
                 (text?.font(size: size, weight: weight, family: family, italic: italic)).map { $0 as CTFont }

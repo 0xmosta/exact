@@ -115,7 +115,7 @@ extension Presenter {
               !batch.replacesTree, batch.rides.isEmpty,
               !batch.splitChanged, batch.routeInspectors == nil,
               batch.rootTabs == nil, batch.segmentGroups == nil,
-              batch.controlReads == nil, !batch.controls,
+              batch.controlReads?.isEmpty != false, !batch.controls,
               batch.error == nil, batch.wakelock == nil, batch.orientation == nil,
               !batch.layoutProvisional, batch.input == nil,
               // Test the batch's own terms first: `syncOwed` asks UIKit for transition coordinators
