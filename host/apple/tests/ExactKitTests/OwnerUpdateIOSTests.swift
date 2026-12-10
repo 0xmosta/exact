@@ -277,8 +277,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
     /// where the document takes the whole view, as under the fixture's native container; its chain starts at the
     /// controller holding the session view, the window's root a relation; the keyboard and the regions are where a
-    /// person sees them, the page scrolled or not, their margins scaled with the viewport; it reports no window map; and
-    /// the kernel takes it.
+    /// person sees them, the page scrolled or not, their margins scaled with the viewport and kept where wider than the
+    /// region, as Split View clips one; it reports no window map; and the kernel takes it.
     func testTheSessionsUpdateIsTheSessionViewsInTheDocument() throws {
         let session = try fixture()
         let view = try XCTUnwrap(sessionView), p = session.presenter
@@ -320,6 +320,15 @@ final class OwnerUpdateIOSTests: XCTestCase {
         p.viewport.transform = .identity
         XCTAssertEqual(scaled.frame.size, CGSize(width: 120, height: 40))
         XCTAssertEqual(scaled.margins, .init(top: 4, right: 16, bottom: 12, left: 8))
+        // A region narrower than its margins keeps them, and the kernel takes it: iPhone Duo's Split View clips the
+        // division region at the window's edge, 13.5 points of it in the 469-point window with UIKit's margins of 20
+        let clipped = ReservedRegions.Region(id: 2, kind: 0, frame: CGRect(x: view.bounds.width - 13.5, y: 0, width: 13.5, height: view.bounds.height),
+                                             margins: UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20), active: false)
+        var split = update
+        split.regions = [p.documentRegion(clipped, of: view)]
+        XCTAssertEqual(split.regions?.first?.margins, .init(top: 0, right: 20, bottom: 0, left: 20))
+        let taken = session.runtime.ownerReports(session: split.encode())
+        XCTAssertFalse(taken.refused, taken.error ?? "")
         // A controller between the window's root and the session view holds it: its view begins the chain
         let child = UIViewController()
         host.addChild(child)

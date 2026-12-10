@@ -7947,8 +7947,10 @@ whether it shows), `overscan` and the Mac's `auxiliaryTopLeftArea` and
 `auxiliaryTopRightArea`; it is `none` where the host reports none, including outside every
 owner on hosts other than macOS. `regions` lists the reserved regions of the node's owner,
 or of the document: each has an `id`, a `kind` (`division`, the band along a hinge, or
-`occlusion`), a `frame` in the space read that includes its `margins`, the margins, and
-whether it is `active`; it is `[]` where the host reserves none and `none` where it has
+`occlusion`), a `frame` in the space read, its `margins` and whether it is `active`, as
+UIKit gives them: the frame includes the margins unless the window clips the region, as
+Split View clips a division region at the window's edge to narrower than its margins; it
+is `[]` where the host reserves none and `none` where it has
 none to report, as before iOS 27.1. `keyboard` has the box's `guide` (the keyboard's
 rectangle while one shows, docked or undocked, and while it is dismissed a rectangle of no
 height along the box's bottom), the owner's `occupancy` (the docked keyboard's overlap
