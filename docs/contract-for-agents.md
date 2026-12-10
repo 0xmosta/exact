@@ -5421,6 +5421,15 @@ For a status that stays readable, use `"targets": {"web": {"available": false}}`
 inside its `substitute`. The other fields keep their default values. List
 `"web"` in `unsupported` on the operations that require the missing platform feature.
 
+A send that answers nothing (`"answers": null`) does nothing on a target its
+`unsupported` lists, and on one outside its implementation's `targets`. No
+implementation is called there. The journal says `<name>: not supported on
+<target>, where each call does nothing` once, which is not a refusal, and a
+call from data code rejects with `NotSupportedError` (LLP 1133.004 D5). Its
+grants are checked first, so a missing grant is refused on every target. A
+send that answers a value is not skipped: an implementation bound on the
+target is asked, and with none the send fails with `NotSupportedError`.
+
 ### Listed input origins (`"origin": {"input": [...]}`)
 
 A package `exact.json` source or answering send may restrict admission to specific person input kinds with `"origin": {"input": [...]}` declared on the entry, never inside `substitute`, on an event or on a member (LLP 1133.002 D14). `origin` may carry only `input`, a non-empty list of distinct kinds from `"window"`, `"shortcut"` and `"pointer"`.

@@ -404,6 +404,10 @@ impl<D: DataSource> Runner<D> {
     /// native slot.
     pub(in crate::runner) fn publish_sync(&self) {
         let mut table = std::collections::BTreeMap::new();
+        table.insert(
+            "exact.target".into(),
+            Some(serde_json::to_vec(self.host_target()).unwrap()),
+        );
         if self.host_target() == "android"
             && self.plan.modules.iter().any(|row| {
                 row.send

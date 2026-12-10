@@ -456,11 +456,16 @@ function binding(name, declaration, implementations, dom=()=>[], members={}, tar
     const args = params ? `{ ${platformOptions ? '...options, ' : ''}${params.join(', ')} }` : 'options';
     const body=`{ extension: ${JSON.stringify(extension)}, ${imported}${verb}: ${JSON.stringify(fn)}, args: ${args} }`;
     const takesKeyed=Object.values(entry.options ?? {}).some(t=>keyed(pathless(t)));
-    // A target the send does not support keeps the host's NotSupportedError: its record keys say nothing of it.
-    // The precondition is checked on every target, as the Contract check is (`precondition` throws).
-    const checked=entry.precondition===undefined ? '' : `, ${precondition(entry, declaration, extension, imported, keyed, target)}`;
-    const pre=entry.substitute?.unsupported?.includes(target) ? '' : checked;
-    const made=takesKeyed || entry.sequence ? `ordered(${JSON.stringify(entry.sequence ?? null)}, ${body}${pre && wired ? decoded || ', false' : decoded}${pre})` : `call(${body}${decoded})`;
+    // A target the send does not support keeps the host's NotSupportedError: its record keys and size limits say
+    // nothing of it (LLP 1133.004 D5). The precondition is still validated at bake time (`precondition` throws).
+    const checked=entry.precondition===undefined ? '' : precondition(entry, declaration, extension, imported, keyed, target);
+    const implTargets=declaration.kind==='implementation' && Array.isArray(declaration.targets) ? declaration.targets : null;
+    const unsupported=Array.isArray(entry.substitute?.unsupported) ? entry.substitute.unsupported : [];
+    const absentHere=entry.answers===null && !!target && (unsupported.includes(target) || (implTargets!==null && !implTargets.includes(target)));
+    const absentSpec=entry.answers===null && !target && (unsupported.length || implTargets!==null) ? JSON.stringify({ unsupported, targets: implTargets }) : null;
+    const pre=entry.substitute?.unsupported?.includes(target) || !checked ? '' : checked;
+    const orderedArgs=[JSON.stringify(entry.sequence ?? null), body, ...(wired ? [decoded ? 'true' : 'false'] : []), ...(pre || absentSpec ? [pre || 'undefined'] : []), ...(absentSpec ? [absentSpec] : [])];
+    const made=absentHere ? `absentCall(${body}${wired ? ', false' : ''})` : takesKeyed || entry.sequence ? `ordered(${orderedArgs.join(', ')})` : `call(${body}${decoded})`;
     const result = keyedList ? `.then((items: ${itemShape}Result[]) => items.map(item => new ${itemShape}<${itemShape}Result>(Object.fromEntries(Object.entries(item).filter(([, v]) => v != null)))))` : entry.answers === null ? '.then(() => undefined)' : '';
     lines.push(`export function ${fn}(${signature}): Promise<${promised}> {`,
       `  return ${made}${result};`, '}');
@@ -498,7 +503,11 @@ function binding(name, declaration, implementations, dom=()=>[], members={}, tar
     '  const o: any = {}; for (const k of keys) o[k] = fromWire(v[k]); return o;',
     '}');
   const clipboardOrdering = (target === 'android' || target === null) && extension === 'clipboard';
-  if (anyKeyed || (declaration.names ?? []).some(e=>e.sequence)) lines.push(...ORDERED(shapes,keyed,wired,extension,declaration.names ?? [],clipboardOrdering));
+  const anyAbsentCall = (declaration.names ?? []).some(e => e.answers === null && !e.event && (
+    (!!target && (!!e.substitute?.unsupported?.includes(target) || (declaration.kind === 'implementation' && Array.isArray(declaration.targets) && !declaration.targets.includes(target))))
+    || (!target && ((e.substitute?.unsupported?.length ?? 0) > 0 || (declaration.kind === 'implementation' && Array.isArray(declaration.targets))))
+  ));
+  if (anyKeyed || (declaration.names ?? []).some(e=>e.sequence) || anyAbsentCall) lines.push(...ORDERED(shapes,keyed,wired,extension,declaration.names ?? [],clipboardOrdering));
   lines.push(
     `function call(body: { extension: string; owner?: string; source?: string; send?: string; args: unknown }${wired ? ', bytes = false' : ''}): Promise<any> {`,
     ...(wired ? ['  body = { ...body, args: toWire(body.args) };'] : []),
@@ -809,17 +818,57 @@ function ORDERED(shapes, keyed, wired, extension, names, clipboardOrdering = fal
       '  return () => {};',
       '}',
     ] : []),
-    `function ordered(group: string | null, body: { extension: string; owner?: string; send?: string; source?: string; args: unknown }${wired ? ', bytes = false' : ''}, pre?: () => any): Promise<any> {`,
+    'function unwrapAbsent(v: any): any {',
+    '  if (v == null) return v;',
+    '  if (typeof v === "string") return utf8(v) > MOST_REQUEST ? "" : v;',
+    '  if (v instanceof Uint8Array || v instanceof ArrayBuffer || ArrayBuffer.isView(v) || typeof v.then === "function") return null;',
+    '  if (Array.isArray(v)) return v.map(unwrapAbsent);',
+    '  if (typeof v === "object") {',
+    '    const k = KEYED.get(v);',
+    '    const items = k ? k.items : typeof v.keyed === "string" && v.items ? v.items : null;',
+    '    if (items) { const o: any = {}; for (const t of Object.keys(items)) { const d = items[t]; if (typeof d === "string" && utf8(d) <= MOST_REQUEST) o[t] = d; } return o; }',
+    '    const o: any = {}; for (const f of Object.keys(v)) o[f] = unwrapAbsent(v[f]); return o;',
+    '  }',
+    '  return v;',
+    '}',
+    `function absentCall(body: { extension: string; owner?: string; send?: string; source?: string; args: unknown }${wired ? ', bytes = false' : ''}): Promise<any> {`,
+    `  return call({ ...body, args: unwrapAbsent(body.args) }${wired ? ', bytes' : ''});`,
+    '}',
+    'let CACHED_TARGET: string | null | undefined;',
+    'function hostTargetSync(): string | null {',
+    '  if (CACHED_TARGET !== undefined) return CACHED_TARGET;',
+    '  const g = globalThis as any;',
+    '  if (typeof g.document === "object" || typeof g.WorkerGlobalScope === "function") return (CACHED_TARGET = "web");',
+    '  if (typeof g.__exact_module_sync === "function") {',
+    '    try { const t = g.__exact_module_sync({ extension: "exact", sync: "target", args: {} }); if (typeof t === "string" && t) return (CACHED_TARGET = t); } catch {}',
+    '  }',
+    '  return null;',
+    '}',
+    'function hostTargetAsync(): Promise<string | null> {',
+    '  const sync = hostTargetSync();',
+    '  if (sync !== null) return Promise.resolve(sync);',
+    '  const via = (globalThis as any).__exact_module;',
+    '  if (via) return Promise.resolve(null);',
+    '  return fetch("exact-native:", { method: "POST", body: JSON.stringify({ extension: "exact", query: "target" }) } as any)',
+    '    .then((r: any) => r.status === 200 ? r.text().then((t: string) => { const v = JSON.parse(t); return typeof v === "string" ? (CACHED_TARGET = v) : null; }) : null)',
+    '    .catch(() => null);',
+    '}',
+    'function matchesAbsent(target: string | null, spec?: { unsupported: string[]; targets: string[] | null }): boolean {',
+    '  return !!spec && !!target && (spec.unsupported.includes(target) || (spec.targets !== null && !spec.targets.includes(target)));',
+    '}',
+    `function ordered(group: string | null, body: { extension: string; owner?: string; send?: string; source?: string; args: unknown }${wired ? ', bytes = false' : ''}, pre?: () => any, absent?: { unsupported: string[]; targets: string[] | null }): Promise<any> {`,
     '  const name = `${body.extension}.${body.send ?? body.source}`, args = taken(body.args);',
-    '  try { if (pre) admitted(args, pre(), name); bounded(args, name); } catch (e) { return Promise.reject(e); }',
-    '  if (group === null) return settled(args, name).then(a => call({ ...body, args: sendable(a, name, body) }' + (wired ? ', bytes' : '') + '));',
+    `  if (absent && matchesAbsent(hostTargetSync(), absent)) return absentCall({ ...body, args }${wired ? ', bytes' : ''});`,
+    `  const orAbsent = (e: unknown): Promise<any> => !absent ? Promise.reject(e) : hostTargetAsync().then(t => matchesAbsent(t, absent) ? absentCall({ ...body, args }${wired ? ', bytes' : ''}) : Promise.reject(e));`,
+    '  try { if (pre) admitted(args, pre(), name); bounded(args, name); } catch (e) { return orAbsent(e); }',
+    '  if (group === null) return settled(args, name).then(a => call({ ...body, args: sendable(a, name, body) }' + (wired ? ', bytes' : '') + '), orAbsent);',
     ...(clipboardOrdering ? [
       '  const promised = hasPromise(args);',
       '  if (!promised) {',
-      '    try { sendable(unwrapSync(args, false), name, body); } catch (e) { return Promise.reject(e); }',
+      '    try { sendable(unwrapSync(args, false), name, body); } catch (e) { return orAbsent(e); }',
       '  }',
       '  if (!clipboardShapeAdmitted(body.send, args)) {',
-      '    return settled(args, name).then(a => call({ ...body, args: sendable(a, name, body) }' + (wired ? ', bytes' : '') + '));',
+      '    return settled(args, name).then(a => call({ ...body, args: sendable(a, name, body) }' + (wired ? ', bytes' : '') + '), orAbsent);',
       '  }',
       '  const order = clipboardOrder(promised, resolvedPaths(args));',
       '  if (order === SKIP_ORDER) {',
@@ -840,10 +889,10 @@ function ORDERED(shapes, keyed, wired, extension, names, clipboardOrdering = fal
     '      done();',
     ...(clipboardOrdering ? ['      if (typeof order === "string" && !clipboardOrderCurrent(order)) return reject(failed(`${name}: a later call superseded it`, "AbortError"));'] : []),
     '      let sent: any;',
-    '      try { sent = sendable(a, name, body); } catch (e) { return reject(e); }',
+    '      try { sent = sendable(a, name, body); } catch (e) { orAbsent(e).then(resolve, reject); return; }',
     ...(clipboardOrdering ? ['      if (typeof order === "string") sent = { ...sent, "exact:clipboardOrder": order };'] : []),
     '      call({ ...body, args: sent }' + (wired ? ', bytes' : '') + ').then(resolve, reject);',
-    '    }, e => { if (live) { done(); reject(e); } });',
+    '    }, e => { if (live) { done(); orAbsent(e).then(resolve, reject); } });',
     '  });',
     '}',
   ];

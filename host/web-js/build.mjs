@@ -751,7 +751,7 @@ vgen.write('page-checkpoint.js', localImports(checkpointFlags.length ? writeFals
 // leaves out; `left-out.json` names them for the hourly check (conform-cut.mjs).
 const unusedOf = flag => otherWriter ? [] : readFileSync(resolve(gen, flag), 'utf8').split('\n').filter(Boolean);
 const unusedNav = unusedOf('navigation.flag'), unusedInput = unusedOf('input.flag'), hasScrollLock = !!(otherWriter || dialogs || !unusedNav.includes('SHEETS') || hasLists || languages || plan.includes('presence-glue.js') || plan.includes('"inert"') || plan.includes('shared.js'));
-writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedNav, ...unusedInput]));
+writeFileSync(resolve(gen, 'left-out.json'), JSON.stringify([...unusedNav, ...unusedInput, ...hasScrollLock ? [] : ['SCROLL_LOCK']]));
 // The web host's own pieces the runtime loads (glue.mjs).
 vgen.stageHostGlue([...unusedInput, ...unusedNav.includes('NAV_ROOTS') ? ['NAV_ROOTS'] : []]);
 vgen.bindConstants([['auth-glue.js', 'RELEASE_AUTH_RETURN', releaseAuthReturn]]);

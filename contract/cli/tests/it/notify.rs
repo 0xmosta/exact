@@ -532,11 +532,11 @@ fn a_negative_badge_count_is_refused() {
     );
 }
 
-/// §8: on a target the package does not implement (Linux, the terminal,
-/// Android, Windows, tvOS) its sends are refused, journaled, and the status
-/// reads unavailable, under the agent as outside it.
+/// §8, D5: on a target the package does not implement (Linux, the terminal,
+/// Android, Windows, tvOS) its answerless sends do nothing, are noted once in
+/// the journal without a refusal, and the status reads unavailable.
 #[test]
-fn a_target_with_no_implementation_refuses_and_reads_unavailable() {
+fn a_target_with_no_implementation_notes_absence_and_reads_unavailable() {
     let (_app, mut r) = boot(GRANTED);
     r.set_module_target("linux");
     // The status is asked again for the new target.
@@ -544,6 +544,8 @@ fn a_target_with_no_implementation_refuses_and_reads_unavailable() {
     r.advance(at).unwrap();
     r.apply_announced();
     r.act("post", Vec::new()).unwrap();
+    r.act("post", Vec::new()).unwrap();
+    r.act("count", Vec::new()).unwrap();
     r.act("count", Vec::new()).unwrap();
     assert!(r.device_holds().is_empty());
     let s = state(&r);
@@ -554,11 +556,12 @@ fn a_target_with_no_implementation_refuses_and_reads_unavailable() {
     assert_eq!(s["resources"]["status"]["available"], false, "{s}");
     let journal = logs(&r);
     for line in [
-        "showNotification: refused: NotSupportedError",
-        "setAppBadge: refused: NotSupportedError",
+        "showNotification: not supported on linux, where each call does nothing",
+        "setAppBadge: not supported on linux, where each call does nothing",
     ] {
-        assert!(journal.contains(line), "{line} in {journal}");
+        assert_eq!(journal.matches(line).count(), 1, "{line} in {journal}");
     }
+    assert!(!journal.contains("refused"), "{journal}");
 }
 
 /// A package only data code calls (issue 20261030): `app.ts` reaches a file

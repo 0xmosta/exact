@@ -107,15 +107,26 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    pub(super) fn implementation_here(&self, row: &ModulesRow) -> bool {
-        let sub = self.substitute(row);
+    /// Whether `row`'s own implementation targets cover this target
+    /// (`implementationTargets` absent or listing it).
+    pub(super) fn implementation_targets_here(&self, row: &ModulesRow) -> bool {
         let target = self.host_target();
-        sub["implementationTargets"]
+        self.substitute(row)["implementationTargets"]
             .as_array()
             .is_none_or(|targets| targets.iter().any(|t| t == target))
-            && !sub["implementationOverrides"]
-                .as_array()
-                .is_some_and(|targets| targets.iter().any(|t| t == target))
+    }
+
+    /// Whether `app.json` overrides `row`'s implementation with another on
+    /// this target (`implementationOverrides`).
+    pub(super) fn implementation_overridden_here(&self, row: &ModulesRow) -> bool {
+        let target = self.host_target();
+        self.substitute(row)["implementationOverrides"]
+            .as_array()
+            .is_some_and(|targets| targets.iter().any(|t| t == target))
+    }
+
+    pub(super) fn implementation_here(&self, row: &ModulesRow) -> bool {
+        self.implementation_targets_here(row) && !self.implementation_overridden_here(row)
     }
 
     /// Whether an implementation answers `row` under the agent on `self.host_target()`
@@ -154,22 +165,26 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Admission checks shared by dispatch, effects, and verify's unanswered-source check:
-    /// value grants, declared options, grant/origin/foreground rules, and member rules.
+    /// value grants, declared options (skipped when `skip_arg_checks` holds on a declared
+    /// unsupported answerless send), grant/origin/foreground rules, and member rules.
     pub(super) fn admit_gate(
         &self,
         row: &ModulesRow,
         args: &Json,
         cause: Cause,
+        skip_arg_checks: bool,
     ) -> Result<(), (Json, String, bool)> {
         if let Err((code, why)) = self.value_grants(row, args) {
             return Err((json!({ "error": code, "message": why }), why, false));
         }
-        if let Some((err, why)) = self.undeclared_refusal(row, args) {
-            return Err((err, why, false));
-        }
-        if let Some(why) = self.registration_malformed(row, args) {
-            let err = json!({ "error": "TypeError", "message": why });
-            return Err((err, why.to_owned(), false));
+        if !skip_arg_checks {
+            if let Some((err, why)) = self.undeclared_refusal(row, args) {
+                return Err((err, why, false));
+            }
+            if let Some(why) = self.registration_malformed(row, args) {
+                let err = json!({ "error": "TypeError", "message": why });
+                return Err((err, why.to_owned(), false));
+            }
         }
         if let Err(why) = self.admit(row, args, cause) {
             let person = why.starts_with("person-required");
@@ -223,7 +238,7 @@ impl<D: DataSource> Runner<D> {
                 Ok(None) => return,
                 Ok(Some(grants)) => {
                     let prev = self.extensions.call_grants.replace(grants);
-                    let ok = self.admit_gate(row, args, cause).is_ok()
+                    let ok = self.admit_gate(row, args, cause, false).is_ok()
                         && matches!(self.agent_decide(row, send, args, asks), Decision::Forward);
                     self.extensions.call_grants = prev;
                     if !ok {
@@ -323,7 +338,7 @@ impl<D: DataSource> Runner<D> {
             }
             _ => true,
         };
-        let gate = self.admit_gate(row, args, cause);
+        let gate = self.admit_gate(row, args, cause, false);
         self.note_unanswered_module(row, send, args, cause, asks, &gate);
         if let Err((err, why, person)) = gate {
             self.log(format!("{}: refused, {why}", self.key(row)));

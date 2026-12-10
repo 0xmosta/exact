@@ -571,16 +571,28 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
-    /// Whether this target is one the name's declaration says it does not
-    /// exist on (`unsupported`): it fails `NotSupportedError` there, under
-    /// the agent too (LLP 1133.002 D14 step 2).
-    pub(super) fn unsupported_here(&self, row: &ModulesRow) -> bool {
+    /// Whether this target is one `row`'s declaration says it does not exist
+    /// on: `unsupported` lists the target, or `row` is a send whose
+    /// `implementationTargets` leaves the target out. A send that answers
+    /// nothing does nothing there on every route and is noted once in the
+    /// journal (LLP 1133.004 D5).
+    pub(super) fn declared_unsupported_here(&self, row: &ModulesRow) -> bool {
         let target = self.host_target();
         let sub = self.substitute(row);
-        if row.send && !self.implementation_here(row) {
-            return true;
-        }
-        (sub["unsupported"].as_array().into_iter().flatten()).any(|t| t == target)
+        (row.send && !self.implementation_targets_here(row))
+            || (sub["unsupported"].as_array().into_iter().flatten()).any(|t| t == target)
+    }
+
+    /// Whether `row` cannot run on this target: its declaration leaves the
+    /// target out ([`Self::declared_unsupported_here`]), or it is a send of
+    /// an implementation the app's manifest binds another over here
+    /// (`implementationOverrides`). Sources and answering sends fail
+    /// `NotSupportedError` there under the agent too (LLP 1133.002 D14 step
+    /// 2); an overridden send that answers nothing is refused at each call
+    /// (LLP 1133.004 D5).
+    pub(super) fn unsupported_here(&self, row: &ModulesRow) -> bool {
+        self.declared_unsupported_here(row)
+            || (row.send && self.implementation_overridden_here(row))
     }
 }
 

@@ -13,10 +13,10 @@ import { need } from '../../../scripts/coverage.mjs';
 import { LEFT_OUT, uncut } from '../../web-js/conform-cut.mjs';
 
 const ROOT = resolve(import.meta.dir, '../../..');
-const NAVIGATION = ['NAV_ROOTS', 'TABS', 'SPLITS', 'SHEETS', 'BARS', 'CLEAR_BARS'];
+const NAVIGATION = ['NAV_ROOTS', 'TABS', 'SPLITS', 'SHEETS', 'BARS', 'CLEAR_BARS', 'SCROLL_LOCK'];
 const INPUT = ['PRESS_PAINT', 'STATE_LOOKS', 'PANS', 'ROVING', 'RADIO_GROUPS', 'SHORTCUTS'];
 // A string only each behaviour's code holds.
-const NAVIGATION_MARKS = { NAV_ROOTS: '[navigationBack]', TABS: 'data-exact-sidebar', SPLITS: 'data-exact-split-row', SHEETS: '--exact-sheet-detent', BARS: 'part="back"', CLEAR_BARS: 'data-exact-clear' };
+const NAVIGATION_MARKS = { NAV_ROOTS: '[navigationBack]', TABS: 'data-exact-sidebar', SPLITS: 'data-exact-split-row', SHEETS: '--exact-sheet-detent', BARS: 'part="back"', CLEAR_BARS: 'data-exact-clear', SCROLL_LOCK: 'data-exact-scroll-locked' };
 const INPUT_MARKS = { PRESS_PAINT: '--exact-press-background-progress', STATE_LOOKS: 'data-exact-looks', PANS: 'pan cancelled', ROVING: 'menuitem', RADIO_GROUPS: 'radiogroup', SHORTCUTS: 'Backquote' };
 
 // What a production page ships of `input`: its exports' closure, minified, the agent left out (`gateAgent`); `load`
@@ -37,7 +37,7 @@ async function shipped(input, load = () => null) {
 const navigation = async (unused) => {
   const module = await bundleHostModule(ROOT, 'navigation.js', { production: true, unused });
   return shipped('page', (id) => id === 'nav' ? module
-    : id === 'page' ? "import { navigation, sheetLeaves, panelsOf } from 'nav'; globalThis.used = [navigation, sheetLeaves, panelsOf];" : null);
+    : id === 'page' ? "import { navigation, sheetLeaves, panelsOf, syncDocumentScrollLock } from 'nav'; globalThis.used = [navigation, sheetLeaves, panelsOf, syncDocumentScrollLock];" : null);
 };
 // The input piece or menu-rows glue as a page stages it (`stageHostGlue`).
 const piece = async (unused, file = 'input-glue.js') => {

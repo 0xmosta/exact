@@ -30,6 +30,13 @@ export const barUnderKeys = root => !!placed.get(root)?.underKeys;
 // route, keeps its place in the document.
 export function placeTabBar(root, list, wide, moved = false) {
   const last = placed.get(root);
+  if (!list && !last?.list) {
+    if (!last) {
+      root.setAttribute("data-exact-tab-bar-placed", "");
+      placed.set(root, { list: null });
+    }
+    return;
+  }
   // From here the marks say where this root's bar is, so the sheet's rule for a root not yet placed lets go before any
   // edge is read
   if (!last) root.setAttribute("data-exact-tab-bar-placed", "");

@@ -5508,8 +5508,9 @@ grant beside this one: see [Push](#push).
   the launcher's count. The status bar's icon is the app's `"monochrome"` icon
   (without one, the platform's generic glyph, and the build says so).
   Android 13 and later ask `POST_NOTIFICATIONS`, which the grant adds to the
-  manifest. There is no badge call (`setAppBadge` refuses
-  `NotSupportedError`; launchers draw their own dot). The app's Kotlin may set
+  manifest. There is no badge call: launchers draw their own dot, so
+  `setAppBadge` and `clearAppBadge` do nothing (the journal says so once, and
+  in data code the call rejects `NotSupportedError`). The app's Kotlin may set
   more on each post through `NotificationsModule.builderHatch`.
 
 On Android, `android.group` is a non-empty string that bundles individual
@@ -5547,8 +5548,8 @@ The agent models the submitted group. A written `android.groupSummary` requires 
 | --- | --- | --- | --- | --- |
 | web | `new Notification` in the page | while the page is open: the web has no trigger that outlives the page | while the page is open | `navigator.setAppBadge` where the browser has it, else `NotSupportedError` |
 | macOS, iOS | `UNUserNotificationCenter`, shown with the app in front too | the system's, delivered with the app closed | warm, or the launch | the Dock tile's label; `setBadgeCount` |
-| Android | `NotificationManager`, shown with the app in front too | an inexact alarm (`setAndAllowWhileIdle`), delivered with the app closed and after a restart, possibly minutes late under Doze; a force stop cancels it until the app's next launch | warm, or the launch | none: `NotSupportedError` |
-| Linux, terminal, tvOS, Windows | no implementation yet: each call is refused `NotSupportedError`, under the agent too, and the status reads `available: false` | | | |
+| Android | `NotificationManager`, shown with the app in front too | an inexact alarm (`setAndAllowWhileIdle`), delivered with the app closed and after a restart, possibly minutes late under Doze; a force stop cancels it until the app's next launch | warm, or the launch | none: the call does nothing |
+| Linux, terminal, tvOS, Windows | no implementation yet: the status reads `available: false`, `requestNotificationPermission` fails `NotSupportedError`, and every other call does nothing (the journal says so once, and in data code the call rejects `NotSupportedError`), under the agent too | | | |
 
 On macOS, system notifications need an app bundle (`bun host/apple/build.mjs
 --bundle`); the bare development executable has no notification centre, so
@@ -6045,8 +6046,8 @@ use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-
 | Host | Answer |
 | --- | --- |
 | Android | Play Core `app-update:2.1.0`. An install Play did not make (`adb`) answers `available: false` and Play is not asked. An error from Play answers `unknown` with `installErrorCode`. |
-| iOS, macOS | The iTunes Search API lookup for the bundle id in the storefront's country (StoreKit's `Storefront`). Only this platform's record compares: a universal purchase's one record is the iOS binary's, so the Mac answers `unknown` there. A listing above this OS's `minimumOsVersion` is `current`. Play's sends fail `NotSupportedError`. |
-| web, Linux, Windows, tvOS | Declared default: `available: false`, `updateAvailability: "unknown"`; every send fails `NotSupportedError`. |
+| iOS, macOS | The iTunes Search API lookup for the bundle id in the storefront's country (StoreKit's `Storefront`). Only this platform's record compares: a universal purchase's one record is the iOS binary's, so the Mac answers `unknown` there. A listing above this OS's `minimumOsVersion` is `current`. `startStoreUpdate` fails `NotSupportedError`, and `completeStoreUpdate` does nothing (in data code it rejects `NotSupportedError`). |
+| web, Linux, Windows, tvOS | Declared default: `available: false`, `updateAvailability: "unknown"`; `startStoreUpdate` fails `NotSupportedError`, and `openStorePage` and `completeStoreUpdate` do nothing (in data code they reject `NotSupportedError`). |
 
 Under the agent no store is asked: the status is a store install with nothing
 newer, and `prefer extension store-update.storeUpdateStatus={…}` lays the

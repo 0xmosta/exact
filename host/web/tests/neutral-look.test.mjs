@@ -34,7 +34,7 @@ test('route header geometry is the schema\'s neutral default, its top padded by 
   const px = (name) => value(name) === 0 ? '0' : `${value(name)}px`;
   const rule = shell.match(/:where\(#exact-root [^\n{]+ > header:where\(:not\(\[data-exact-site\], \[data-exact-said~="appearance"\]\)\)\) \{([^}]+)\}/)[1];
   const declarations = Object.fromEntries([...rule.matchAll(/([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
-  expect(declarations).toEqual({ position: value('position'), top: px('top'), 'min-height': px('min-height'), padding: `calc(${px('padding-block')} + var(--exact-safe-area-inset-top)) ${px('padding-inline')} ${px('padding-block')}` });
+  expect(declarations).toEqual({ position: value('position'), top: px('top'), 'min-height': px('min-height'), padding: `calc(${px('padding-block')} + var(--exact-safe-area-inset-top)) max(${px('padding-inline')}, var(--exact-safe-area-inset-right)) ${px('padding-block')} max(${px('padding-inline')}, var(--exact-safe-area-inset-left))` });
   expect([...shell.matchAll(/ > header:where\(:not\(\[data-exact-site\], \[data-exact-said~="appearance"\]\)\)\) \{ padding-top: ([^;]+); \}/g)].map((m) => m[1])).toEqual([px('padding-block'), px('padding-block')]); // the bars that pad by no band: a `navigationBar="none"` route's, a browser popover's
 });
 

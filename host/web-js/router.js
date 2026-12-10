@@ -1,6 +1,6 @@
 // The router on the JS target (LLP 1038; route/src), re-exported by rt.js: the verbs and reads, the route table, and the
 // router slot's changes to the browser's history.
-import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, launchVisits, Origin, Answering, Delivered } from "./rt.js";
+import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, useRoutes, launchVisits, Origin, Answering, Delivered } from "./rt.js";
 import { Counting } from "./held.js";
 import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavigation } from "./document.js";
 import { sampleBefore, putBack, waitFor, projected, fragmentPlaced, moveDone } from "./document-scroll.js";
@@ -14,7 +14,8 @@ const say = line => journal.push(`t=${clock.now} ${line}`);
 // A Router is [tab, tabs, next]; a Tab [name, stack]; an Entry
 // [id, name, url, tab, params, fragment], params positional in the table's
 // first-declaration order of distinct `:names`.
-export let Routes = [], Names = []; // read by marks.js for a navigation's route pattern
+let Routes = [];
+export let Names = [];
 let ExtDefault = false, ExtFallback = -1;
 const names = p => p.split("/").filter(s => s[0] === ":").map(s => s.slice(1));
 const parseRoutes = table => table.map(([name, pattern, parent, tab, notfound, external = 0, fb = -1]) => ({ name, pattern, parent, tab, notfound, ext: !!external, fb }));
@@ -26,6 +27,7 @@ export function routes(table, ext = null) {
   ExtFallback = ext?.[1] ?? -1;
   Names = [];
   for (const r of Routes) if (!r.notfound) for (const n of names(r.pattern)) if (!Names.includes(n)) Names.push(n);
+  useRoutes(Routes, routeAt, routeMatches);
   useExternalNavigation(navigateExternal);
 }
 /** Whether this launch resolves (with no prior stack visits and no fragment) to one of `baked` static routes.
@@ -510,9 +512,9 @@ function navigateExternal(location) {
   if (ext.why) say(`router external refused: ${ext.why}`);
   return dispatchNavigation(ext.ok);
 }
-export const routeAt = location => matchRoute(canonical(location))?.[0] ?? -1;
+const routeAt = location => matchRoute(canonical(location))?.[0] ?? -1;
 /** Whether `location` names a declared route, never only the notfound fallback: the runner's `route_matches`. */
-export const routeMatches = location => { const m = matchRoute(canonical(location)); return m !== null && !Routes[m[0]].notfound; };
+const routeMatches = location => { const m = matchRoute(canonical(location)); return m !== null && !Routes[m[0]].notfound; };
 // ---------------------------------------------------------------- validity
 const int = n => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 9007199254740991, str = s => typeof s === "string";
 /** Whether `r` is a valid router (runner/src/runner/router.rs `router`): its shape; tabs of distinct names, each stack

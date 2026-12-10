@@ -1096,6 +1096,12 @@ impl<D: DataSource> Runner<D> {
         let body = &native.body;
         let v: Json = serde_json::from_slice(body).ok()?;
         let raw_extension = v.get("extension")?;
+        if raw_extension == "exact" && v["query"] == "target" {
+            let target = Json::String(self.host_target().to_owned());
+            return Some(Dispatch::Run(Work::Now(Box::new(move || {
+                response(&target)
+            }))));
+        }
         let (Some(extension), Some((declared, send))) = (
             raw_extension.as_str().filter(|s| !s.is_empty()),
             super::module_seam::declared_call(&v),

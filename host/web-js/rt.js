@@ -76,6 +76,13 @@ let RouterValid;
 export function useRouterValidation(validate) {
   RouterValid = validate;
 }
+// Route matching, installed by router.js `routes()` only where a plan declares routes (LLP 1047.002 D1).
+export let Routes = [], routeAt = () => -1, routeMatches = () => false;
+export function useRoutes(rows, at, matches) {
+  Routes = rows;
+  routeAt = at;
+  routeMatches = matches;
+}
 // links.js only where a plan binds a link's `href`, `rel` or `target` (LLP 1047.002 D1)
 export let Links = null;
 export function useLinks(l) {

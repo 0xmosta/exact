@@ -331,8 +331,8 @@ impl<D: DataSource> Host<D> {
         for note in notes {
             runner.log(note);
         }
-        // The declarations' per-target words are the terminal's: a name a
-        // module marks `unsupported` here is refused (LLP 1133.004 §8).
+        // The declarations' per-target words are the terminal's: a name a module marks
+        // `unsupported` here fails, or does nothing if it answers nothing (LLP 1133.004 D5, §8).
         runner.set_module_target("terminal");
         let mut host = Host {
             runner,
@@ -1437,10 +1437,10 @@ mod notify_tests {
         }
     }
 
-    /// `@exact/notifications` has no terminal implementation: a post is
-    /// refused, journaled, never substituted (LLP 1133.004 §8).
+    /// `@exact/notifications` has no terminal implementation: a post does
+    /// nothing, noted once in the journal, never substituted (LLP 1133.004 D5, §8).
     #[test]
-    fn a_notification_refused_by_the_terminal_is_journaled() {
+    fn a_notification_absent_on_the_terminal_is_noted_once() {
         let dir =
             std::env::temp_dir().join(format!("exact-terminal-notify-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1458,10 +1458,12 @@ mod notify_tests {
             .unwrap_or_else(|e| panic!("{e:?}"));
         let mut host = Host::boot(plan, Granted, Mode::Inline, 40, 10).unwrap();
         host.act("remind");
+        host.act("remind");
         let logs = exact_runner::agent::logs(&host.runner, 0);
         let _ = std::fs::remove_dir_all(&dir);
+        let note = "showNotification: not supported on terminal, where each call does nothing";
         assert!(
-            logs.contains("showNotification: refused: NotSupportedError"),
+            logs.matches(note).count() == 1 && !logs.contains("refused"),
             "{logs}"
         );
     }
