@@ -87,6 +87,7 @@ impl<D: DataSource> Presenter<D> {
         let _roles = self.host.runner().bind_roles();
         let frame = crate::text::cache::deferring_eviction(|| {
             // The probe draws nothing, so the canvases' tick stays with the frame's own paint.
+            self.carry_snap_layouts();
             let resnap = self.snap_probe_needed();
             if resnap
                 || self.focus_reveal.is_some()
@@ -164,6 +165,21 @@ impl<D: DataSource> Presenter<D> {
             && (!self.presents || self.display.submitting() || target == FrameTarget::Window)
     }
 
+    /// What a paint does first that can move a scroller or what is in it.
+    pub(crate) fn settle_before_paint(&mut self) {
+        if let Some(error) = self.poll_content_region() {
+            self.host.log(error);
+        }
+        if let Some(error) = self.refine_collections() {
+            self.host.log(error);
+        }
+        self.refresh_looks(None); // the focus's ring (LLP 1121 D8)
+        self.brush.focus_presses = self.focus.is_some_and(|id| self.presses_itself(id));
+        self.restore_scroll_anchors();
+        self.arm_scroll_anchors();
+        self.scroll_timelines();
+    }
+
     fn paint_frame(
         &mut self,
         target: FrameTarget,
@@ -199,17 +215,7 @@ impl<D: DataSource> Presenter<D> {
         // The display carrier stages the paint's owners/boxes and publishes
         // them only on the matching flip. Headless/agent frames stay immediate.
         let deferred = self.display.submitting();
-        if let Some(error) = self.poll_content_region() {
-            self.host.log(error);
-        }
-        if let Some(error) = self.refine_collections() {
-            self.host.log(error);
-        }
-        self.refresh_looks(None); // the focus's ring (LLP 1121 D8)
-        self.brush.focus_presses = self.focus.is_some_and(|id| self.presses_itself(id));
-        self.restore_scroll_anchors();
-        self.arm_scroll_anchors();
-        self.scroll_timelines();
+        self.settle_before_paint();
         let mut dirty = self.host.take_row_dirty();
         // A ripple paints its node's row again every frame it shows.
         self.brush.ripples.keys().for_each(|key| dirty.node(key));
