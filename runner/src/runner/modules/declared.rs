@@ -105,6 +105,8 @@ pub(in crate::runner) struct Declared {
     /// Answerless sends already noted as unsupported in this session, keyed by
     /// `(declared_name, target)` (bounded by `plan.modules.len()` per target).
     noted_unsupported: std::collections::BTreeSet<(String, String)>,
+    /// Committed module effects kept for differential observation (`observe_module_effects`).
+    pub(super) observed_effects: Option<Vec<(String, Vec<Value>)>>,
 }
 
 impl Declared {
@@ -200,6 +202,13 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn run_module_effects_linked(&mut self, effects: Vec<(ModulesRow, Vec<Value>)>) {
         let cause = self.cause();
         for (row, args) in effects {
+            if let Some(observed) = &mut self.extensions.declared.observed_effects {
+                let name = self
+                    .plan
+                    .str(self.plan.sources[row.source.0 as usize].name)
+                    .to_owned();
+                observed.push((name, args.clone()));
+            }
             if self.extensions.declared.modules_held && self.waits_for_binding(&row) {
                 self.log(super::super::lines::unsent(
                     self.plan.str(row.declared),

@@ -864,4 +864,16 @@ impl<D: DataSource> Runner<D> {
     pub fn places_status_items(&self) -> bool {
         matches!(self.host_target(), "macos" | "windows")
     }
+
+    /// Record committed module effects for [`Self::take_observed_module_effects`].
+    pub fn observe_module_effects(&mut self) {
+        let m = self.seams.modules;
+        m.observe_module_effects(self)
+    }
+
+    /// Drain committed module effects recorded since the last call.
+    pub fn take_observed_module_effects(&mut self) -> Vec<(String, Vec<Value>)> {
+        let m = self.seams.modules;
+        m.take_observed_module_effects(self)
+    }
 }

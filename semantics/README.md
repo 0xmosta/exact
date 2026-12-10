@@ -83,8 +83,10 @@ nested record, remains one expression.
 plan and boots it on the runner, delivers the script's events, and prints a
 canonical observation after every step: the outcome, the commits attempted, every root slot, derive
 and resource, the commands issued to a host (`hostCommands` leaves out
-`setMode` and the seven-argument list-row form of `scrollIntoView`, which
-the runner consumes itself; the element form stays), and the text of every
+`setMode`, the seven-argument list-row form of `scrollIntoView`, and
+declared module effects, which the runner consumes itself; the element
+form of `scrollIntoView` stays), the declared module effects run by
+standing commits (`effect <name> <value>…`), and the text of every
 element with a `testId`. Then it emits the program with the Lean backend, and runs many cases
 in one generated Lean module whose `main` prints `Contract.Observe.run` for
 each. The two texts must match line for line. Data sources are a seeded oracle

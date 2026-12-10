@@ -1352,6 +1352,6 @@ def expand (p : CProgram) : Except String Program := do
          derives := root.derives, resources := p.resources ctx.extraResources,
          mutations := root.mutations ++ ctx.extraMutations,
          actions, tasks := root.tasks ++ ctx.extraTasks, view, routes := p.routes, router := p.router,
-         strings := p.strings, locale := p.locale }
+         strings := p.strings, locale := p.locale, moduleEffects := p.moduleEffects }
 
 end Contract.Expand

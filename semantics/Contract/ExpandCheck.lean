@@ -170,7 +170,8 @@ def structDiff (l r : Program) : Option String :=
     diff (renameNode name) "view" l.view r.view <|>
     firstDiff "fns" l.fns r.fns <|>
     firstDiff "routes" l.routes r.routes <|>
-    (if reprStr l.router == reprStr r.router then .none else .some "router")
+    (if reprStr l.router == reprStr r.router then .none else .some "router") <|>
+    firstDiff "moduleEffects" l.moduleEffects r.moduleEffects
 
 private def digestA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 private def digestB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

@@ -1098,19 +1098,115 @@ export function appScriptPaths(rawApp) {
     return null;
   };
 
-  const tsFile = capturedBase => {
-    const candidates = [
-      ...['', '.ts', '.tsx', '.mts', '.js', '.mjs'].map(e => capturedBase + e),
-      join(capturedBase, 'index.ts'),
-      join(capturedBase, 'index.js'),
-    ];
-    if (/\.m?js$/.test(capturedBase)) {
-      const stem = capturedBase.replace(/\.m?js$/, '');
-      candidates.push(stem + '.ts', stem + '.tsx');
+  const readPackageJson = dir => {
+    const disk = source(join(dir, 'package.json'));
+    if (!disk || !statSync(disk, { throwIfNoEntry: false })?.isFile()) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(disk, 'utf8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch { return null; }
+  };
+
+  const browserAlias = (hit, depth) => {
+    for (let dir = dirname(hit); withinPath(app, dir); dir = dirname(dir)) {
+      const manifest = readPackageJson(dir);
+      if (manifest) {
+        const browser = manifest.browser;
+        if (browser && typeof browser === 'object' && !Array.isArray(browser)) {
+          const key = './' + relative(dir, hit).replaceAll('\\', '/');
+          if (Object.hasOwn(browser, key)) {
+            if (browser[key] === false) return null;
+            if (typeof browser[key] === 'string') {
+              const next = resolve(dir, browser[key]);
+              if (next !== hit) return tsFile(next, depth + 1);
+            }
+          }
+        }
+        break;
+      }
+      if (dir === app) break;
+    }
+    return hit;
+  };
+
+  const tsFile = (capturedBase, depth = 0) => {
+    if (depth >= 6) return null;
+    const candidates = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].map(e => capturedBase + e);
+    for (const [from, to] of [['.js', ['.ts', '.tsx']], ['.jsx', ['.tsx']], ['.mjs', ['.mts']], ['.cjs', ['.cts']]]) {
+      if (capturedBase.endsWith(from)) {
+        const stem = capturedBase.slice(0, -from.length);
+        for (const ext of to) candidates.push(stem + ext);
+      }
     }
     for (const cand of candidates) {
       const disk = source(cand);
-      if (disk && statSync(disk, { throwIfNoEntry: false })?.isFile()) return cand;
+      if (disk && statSync(disk, { throwIfNoEntry: false })?.isFile()) return browserAlias(cand, depth);
+    }
+    const manifest = readPackageJson(capturedBase);
+    if (manifest) {
+      for (const field of ['browser', 'module', 'main']) {
+        if (typeof manifest[field] === 'string') {
+          const next = resolve(capturedBase, manifest[field]);
+          if (next !== capturedBase) {
+            const hit = tsFile(next, depth + 1);
+            if (hit) return hit;
+          }
+        }
+      }
+    }
+    for (const index of ['index.ts', 'index.tsx', 'index.mts', 'index.cts', 'index.js', 'index.jsx', 'index.mjs', 'index.cjs']) {
+      const cand = join(capturedBase, index);
+      const disk = source(cand);
+      if (disk && statSync(disk, { throwIfNoEntry: false })?.isFile()) return browserAlias(cand, depth);
+    }
+    return null;
+  };
+
+  const resolveImportTarget = (dir, value, wildcard, kind, depth) => {
+    if (depth >= 8) return null;
+    if (typeof value === 'string') {
+      const target = wildcard === null ? value : value.replace('*', wildcard);
+      if (target.startsWith('.')) return tsFile(resolve(dir, target));
+      return target && !target.startsWith('exact:') && !target.startsWith('node:') ? { package: target } : null;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const hit = resolveImportTarget(dir, item, wildcard, kind, depth + 1);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (value && typeof value === 'object') {
+      for (const cond of ['browser', kind === 'require' ? 'require' : 'import', 'default']) {
+        if (Object.hasOwn(value, cond)) {
+          const hit = resolveImportTarget(dir, value[cond], wildcard, kind, depth + 1);
+          if (hit) return hit;
+        }
+      }
+    }
+    return null;
+  };
+
+  const packageImport = (capturedImporter, spec, kind) => {
+    if (!spec.startsWith('#')) return null;
+    for (let dir = dirname(capturedImporter); withinPath(app, dir); dir = dirname(dir)) {
+      const manifest = readPackageJson(dir);
+      if (manifest) {
+        const imports = manifest.imports;
+        if (!imports || typeof imports !== 'object' || Array.isArray(imports)) return null;
+        if (Object.hasOwn(imports, spec)) return resolveImportTarget(dir, imports[spec], null, kind, 0);
+        let best = null;
+        for (const [key, value] of Object.entries(imports)) {
+          if (key.split('*').length !== 2) continue;
+          const star = key.indexOf('*'), prefix = key.slice(0, star), suffix = key.slice(star + 1);
+          if (!spec.startsWith(prefix) || !spec.endsWith(suffix) || spec.length < prefix.length + suffix.length) continue;
+          if (!best || prefix.length > best.p || (prefix.length === best.p && key.length > best.k)) {
+            best = { p: prefix.length, k: key.length, value, w: spec.slice(prefix.length, spec.length - suffix.length) };
+          }
+        }
+        return best ? resolveImportTarget(dir, best.value, best.w, kind, 0) : null;
+      }
+      if (dir === app) break;
     }
     return null;
   };
@@ -1204,8 +1300,10 @@ export function appScriptPaths(rawApp) {
     app,
     source,
     tsFile,
-    resolve(capturedImporter, spec) {
-      return spec.startsWith('.') ? tsFile(resolve(dirname(capturedImporter), spec)) : mapped(spec);
+    resolve(capturedImporter, spec, kind = 'import') {
+      return spec.startsWith('.') ? tsFile(resolve(dirname(capturedImporter), spec))
+        : spec.startsWith('#') ? packageImport(capturedImporter, spec, kind)
+        : mapped(spec);
     },
   };
 }

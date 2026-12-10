@@ -318,7 +318,7 @@ async function drive(script, c, hostSources, css = '') {
       return { getPropertyValue: k => k === 'display' ? display : (el?.style?.getPropertyValue(k) ?? ''), display };
     },
     // No network replies land in a drive: declared fetch requests stay pending, as the runner leaves unanswered RequestOuts pending.
-    setTimeout, clearTimeout, queueMicrotask, performance, structuredClone, console: quiet, fetch: () => new Promise(() => {}), URL, URLSearchParams, TextEncoder, TextDecoder, Headers, Request, Response, AbortController, AbortSignal,
+    setTimeout, clearTimeout, queueMicrotask, performance, structuredClone, console: quiet, fetch: () => new Promise(() => {}), URL, URLSearchParams, TextEncoder, TextDecoder, Headers, Request, Response, ReadableStream, Blob, FormData, AbortController, AbortSignal,
     Event: class {}, CustomEvent: class {},
     // No browser layout runs here; symbol projection's observer has nothing to report.
     MutationObserver: class { observe() {} disconnect() {} },
@@ -370,8 +370,14 @@ async function drive(script, c, hostSources, css = '') {
     Object.defineProperty(data.reserved, s, { get: () => f, set() {}, enumerable: true });
   }
   // Every command, in order: the runtime's own and any it does not carry.
-  let commands = [];
+  // Declared module effects run through `modules.js` and are observed separately (`effect <name> …`).
+  const moduleEffects = new Set(c.moduleEffects ?? []);
+  let commands = [], effects = [];
   const record = name => (...args) => { commands.push([name, args]); };
+  const recordEffect = (name, f) => Object.assign((...raw) => {
+    effects.push([name, f.cause || f.origin ? raw.slice(1) : raw]);
+    return f(...raw);
+  }, { cause: f.cause, origin: f.origin });
   // A keyboard command acts on the event currently being delivered as well as appearing in the trace.
   const eventCommand = name => name === 'stopPropagation' || name === 'preventDefault';
   const recording = (name, f) => {
@@ -395,8 +401,8 @@ async function drive(script, c, hostSources, css = '') {
   Object.defineProperty(Sounds, 'apply', {
     configurable: true,
     get: () => cmds => {
-      // `setMode` and a row's `scrollIntoView` were never recorded (above), and the runner tells no host of them.
-      const shown = cmds.filter(([name, args]) => name !== 'setMode' && !rowScroll(name, args));
+      // `setMode`, a row's `scrollIntoView`, and declared module effects are never host commands.
+      const shown = cmds.filter(([name, args]) => name !== 'setMode' && !rowScroll(name, args) && !moduleEffects.has(name));
       if (shown.some(([name]) => Sounds.own.has(name))) {
         const hosts = shown.filter(([name]) => !Sounds.own.has(name)).length;
         commands.splice(commands.length - hosts, hosts, ...shown);
@@ -409,6 +415,7 @@ async function drive(script, c, hostSources, css = '') {
     get: (_, name) => typeof name === 'string' ? record(name) : undefined,
     set: (_, name, f) => {
       if (eventCommand(name)) Object.defineProperty(Hosts, name, { value: recording(name, f), configurable: true, writable: true });
+      else if (moduleEffects.has(name)) Object.defineProperty(Hosts, name, { value: recordEffect(name, f), configurable: true, writable: true });
       return true;
     },
   }));
@@ -471,13 +478,21 @@ async function drive(script, c, hostSources, css = '') {
     });
     // Each queue's waiting sends (LLP 1092 D12), in declaration order, as observe.rs writes them.
     for (const m of Mutations) if (m.queue) out.push(`queued ${m.name} ${m.wait?.length ?? 0}`);
-    const stepCommands = c.commandTypes?.[stepIndex++] ?? [];
+    const stepCommands = c.commandTypes?.[stepIndex] ?? [];
+    const stepEffects = c.effectTypes?.[stepIndex] ?? [];
+    stepIndex++;
     commands.forEach(([name, args], idx) => {
       const spec = stepCommands[idx];
       const argTypes = spec && spec[0] === name && spec[1].length === args.length ? spec[1] : null;
       out.push(`command ${name}${args.map((a, k) => ' ' + (argTypes ? typed(a, argTypes[k]) : untyped(a))).join('')}`);
     });
     commands = [];
+    effects.forEach(([name, args], idx) => {
+      const spec = stepEffects[idx];
+      const argTypes = spec && spec[0] === name && spec[1].length === args.length ? spec[1] : null;
+      out.push(`effect ${name}${args.map((a, k) => ' ' + (argTypes ? typed(a, argTypes[k]) : untyped(a))).join('')}`);
+    });
+    effects = [];
     walk(root, e => {
       const id = e.getAttribute('data-testid');
       if (id == null) return;

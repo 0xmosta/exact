@@ -118,6 +118,9 @@ structure CProgram where
   /-- The format locale's slot, when a formatter reads a table's format data
   (LLP 1054.000.003 D6; the tables carry the data under `Format.formatKey`). -/
   format : Option String := .none
+  /-- Sends declared by imported native modules that answer nothing
+  (`Program.moduleEffects`). -/
+  moduleEffects : List String := []
   deriving Repr, Inhabited
 
 /-- Root resources followed by every child's device facts in declaration

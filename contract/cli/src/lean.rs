@@ -389,6 +389,9 @@ impl Emitter<'_> {
                 1,
             );
         }
+        if let Some(effects) = self.module_effects_list() {
+            let _ = writeln!(o, "  moduleEffects := {effects},");
+        }
         let _ = writeln!(o, "  sources := {}", self.sources_list(ct));
         o.push_str("}\n");
         let _ = writeln!(self.out, "def {name} : Contract.Program := {{");

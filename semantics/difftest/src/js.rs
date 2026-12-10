@@ -332,17 +332,29 @@ pub(crate) fn record(
     );
     let hosts: Vec<_> = host_sources.into_iter().map(string).collect();
     let launch_answers: Vec<_> = launch_answers.into_iter().map(string).collect();
-    let command_types: Vec<String> = data
-        .command_types
-        .borrow()
+    let encode_types = |steps: &[Vec<(String, Vec<String>)>]| -> Vec<String> {
+        steps
+            .iter()
+            .map(|step| {
+                let cmds: Vec<String> = step
+                    .iter()
+                    .map(|(name, args)| format!("[{},[{}]]", string(name), args.join(",")))
+                    .collect();
+                format!("[{}]", cmds.join(","))
+            })
+            .collect()
+    };
+    let command_types = encode_types(&data.command_types.borrow());
+    let effect_types = encode_types(&data.effect_types.borrow());
+    let module_effects: Vec<String> = plan
+        .modules
         .iter()
-        .map(|step| {
-            let cmds: Vec<String> = step
-                .iter()
-                .map(|(name, args)| format!("[{},[{}]]", string(name), args.join(",")))
-                .collect();
-            format!("[{}]", cmds.join(","))
+        .filter(|m| {
+            m.send
+                && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                    .is_ok_and(|sub| sub["effect"] == true)
         })
+        .map(|m| string(plan.str(plan.sources[m.source.0 as usize].name)))
         .collect();
     let platform_field = case
         .launch
@@ -350,7 +362,7 @@ pub(crate) fn record(
         .map(|p| format!(",\"platform\":{}", string(p.name())))
         .unwrap_or_default();
     Recorded(format!(
-        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]{}}}",
+        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}],\"moduleEffects\":[{}],\"effectTypes\":[{}]{}}}",
         hosts.join(","),
         launch_answers.join(","),
         events.join(","),
@@ -359,6 +371,8 @@ pub(crate) fn record(
         stored.join(","),
         persisted.join(","),
         command_types.join(","),
+        module_effects.join(","),
+        effect_types.join(","),
         platform_field
     ))
 }

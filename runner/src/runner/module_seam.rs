@@ -731,6 +731,14 @@ pub trait Modules<D: DataSource> {
     /// Run the effects a commit stated, in order, once it stands.
     fn run_module_effects(&self, r: &mut Runner<D>, effects: Vec<(ModulesRow, Vec<Value>)>) {}
 
+    /// Record committed module effects for [`Self::take_observed_module_effects`].
+    fn observe_module_effects(&self, r: &mut Runner<D>) {}
+
+    /// Drain committed module effects recorded since the last call.
+    fn take_observed_module_effects(&self, r: &mut Runner<D>) -> Vec<(String, Vec<Value>)> {
+        Vec::new()
+    }
+
     /// The commit was refused: its answers delivered nothing.
     fn samples_refused(&self, r: &mut Runner<D>) {}
 

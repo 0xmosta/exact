@@ -1226,9 +1226,10 @@ export function usedPackages(app) {
     const specs=contract
       ? [...text.replace(/\/\*[\s\S]*?\*\//g,'').replace(/(^|[^:'"\\])\/\/.*$/gm,'$1').matchAll(/^\s*use\b[^\n]*?\bfrom\s+"([^"]+)"/gm)].map(m=>m[1])
       : moduleSpecifiers(file, text, createRequire(import.meta.url)('rolldown/utils').parseSync);
-    for (const s of specs) {
-      const next=contract ? (s.startsWith('.') ? resolve(dirname(file),s) : null) : paths.resolve(file,s);
-      if (next) visit(next, contract); else if (external(s)) names.add(pkg(s));
+    for (const entry of specs) {
+      const [s, kind] = Array.isArray(entry) ? entry : [entry, 'import'];
+      const next = contract ? (s.startsWith('.') ? resolve(dirname(file), s) : null) : paths.resolve(file, s, kind);
+      if (next?.package) names.add(pkg(next.package)); else if (next) visit(next, contract); else if (!s.startsWith('#') && external(s)) names.add(pkg(s));
     }
   };
   visit(join(app,'app.contract'), true);

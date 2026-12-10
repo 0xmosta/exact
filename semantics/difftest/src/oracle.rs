@@ -61,6 +61,9 @@ pub struct Oracle {
     /// Per-step `(command_name, arg_type_json)` skeletons observed by the runner,
     /// so `js/drive.mjs` formats erased JS records/options/units as `observe.rs` does.
     pub(crate) command_types: Rc<RefCell<Vec<StepCommandTypes>>>,
+    /// Per-step `(effect_name, arg_type_json)` skeletons observed by the runner for
+    /// declared module effects, for the same reason as [`Self::command_types`].
+    pub(crate) effect_types: Rc<RefCell<Vec<StepCommandTypes>>>,
     /// What a test's `answer source` lines set, by source: the answer to
     /// every call of it, a record's unnamed fields the seed's.
     answers: Rc<RefCell<Vec<SourceAnswer>>>,
@@ -106,6 +109,7 @@ impl Oracle {
             unanswered: Rc::default(),
             commands: Vec::new(),
             command_types: Rc::default(),
+            effect_types: Rc::default(),
         }
     }
 
@@ -191,6 +195,7 @@ impl Oracle {
             unanswered: self.unanswered.clone(),
             commands: Vec::new(),
             command_types: self.command_types.clone(),
+            effect_types: self.effect_types.clone(),
         }
     }
 

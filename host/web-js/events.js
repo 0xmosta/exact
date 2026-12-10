@@ -206,6 +206,7 @@ export function on(e, kind, f, bind, recordPrefix) {
   // exit animation keeps the element connected.
   const l = (t, g, capture = false) => {
     const listener = ev => {
+      if (ev.$copy) return;
       const outer = received;
       received = ev;
       try { return withEvent(null, null, () => g(ev)); } finally { received = outer; }

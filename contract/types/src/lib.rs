@@ -1277,7 +1277,7 @@ fn check_with_sites(
     for e in refused {
         sink.push(TypeError::rejected(e.id, e.message, e.span));
     }
-    check_children(&called, &mut types, &mut sink);
+    let deferred_infer = check_children(&called, &mut types, &mut sink);
     let mut child_uses = Sink::default();
     let mut refused_bindings = uses::check_child_uses(file, &types, &mut child_uses);
     // The root is checked against its inlined view, so a handler's real call
@@ -1319,6 +1319,9 @@ fn check_with_sites(
     };
     enums::check_authored_root(&called, &expanded, &mut types, &mut sink);
     persist::check(file, &types, &expanded, &mut sink);
+    for error in deferred_infer {
+        sink.push(error);
+    }
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
@@ -1340,7 +1343,10 @@ fn check_with_sites(
 
 /// Children are views over their props, checked standalone before the
 /// root inlines them, so an error in a child is reported in its own terms.
-fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
+/// Returns deferred `type-cannot-infer` diagnostics for children whose
+/// promoted subtree check stopped at another refusal, so real refusals from
+/// siblings or the root are reported ahead of them.
+fn check_children(file: &File, types: &mut Types, sink: &mut Sink) -> Vec<TypeError> {
     // A resource over a data-sized list remains the root's (LLP 1035.005.004 D1).
     for c in file.components.iter().skip(1) {
         let listed = c.resources.iter().find(|r| r.each.is_some());
@@ -1360,10 +1366,12 @@ fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
             sink.push(e);
         }
     }
+    let mut deferred_infer = Vec::new();
     for index in 1..file.components.len() {
-        let ct = component::subtree::check(file, index, types, sink);
+        let ct = component::subtree::check(file, index, types, sink, &mut deferred_infer);
         types.components.push(ct);
     }
+    deferred_infer
 }
 
 /// Check the expanded root and return the boundary between independent

@@ -600,4 +600,20 @@ impl<D: DataSource> Modules<D> for LinkedModules {
     fn retarget(&self, r: &mut Runner<D>) {
         r.retarget_linked()
     }
+
+    fn observe_module_effects(&self, r: &mut Runner<D>) {
+        r.extensions
+            .declared
+            .observed_effects
+            .get_or_insert_with(Vec::new);
+    }
+
+    fn take_observed_module_effects(&self, r: &mut Runner<D>) -> Vec<(String, Vec<Value>)> {
+        r.extensions
+            .declared
+            .observed_effects
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
 }

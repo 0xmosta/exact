@@ -5073,9 +5073,7 @@ stretched to the canvas, and `resolution` is the drawn picture's size. The unifo
 `devicePixelRatio` is the drawn picture's pixels per CSS pixel, which is the display's ratio
 at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, and its
 `devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
-of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
-size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
-children, so `renderScale` saves no GPU time there. `playbackRate` is a number of at least
+of its own from `exactViewport().devicePixelRatio`. `playbackRate` is a number of at least
 0, and 1 when unsaid or `none`: the seconds `time` gains in each second the shader runs. A
 changed rate continues from the `time` the shader has reached, so the picture does not
 jump, where a uniform the shader multiplies by `time` moves the whole picture when it
@@ -7804,7 +7802,8 @@ an event another listener dispatches as it hears the copy. Two copies are the fi
 hears of their act, with `replayed(event)` false: the click that stands for Enter or Space on a
 pressable that is not a button, where the module heard a key, and the copy of an act made
 before the module connected. Where the runtime starts before the module has connected,
-the module hears neither that act nor its copy.
+it keeps a copy of each such act and dispatches it once `connect` returns, with
+`replayed(event)` false and without running the runtime's own handler again.
 
 Put vendor `.xcframework` bundles beside an Apple native module's Swift files
 (`modules/apple`, or its platform-local replacement). The Apple build selects

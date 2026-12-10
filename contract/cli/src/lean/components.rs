@@ -76,6 +76,30 @@ fn is_action(t: &Option<TypeExpr>) -> bool {
 }
 
 impl Emitter<'_> {
+    /// `Program.moduleEffects`: sorted sends from imported modules that answer nothing.
+    pub(super) fn module_effects_list(&self) -> Option<String> {
+        let mut effects: Vec<&str> = self
+            .checked
+            .types
+            .shapes
+            .effects
+            .iter()
+            .map(String::as_str)
+            .collect();
+        if effects.is_empty() {
+            return None;
+        }
+        effects.sort_unstable();
+        Some(format!(
+            "[{}]",
+            effects
+                .into_iter()
+                .map(string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    }
+
     pub(super) fn components(&self, name: &str) -> Result<String, CompileError> {
         let checked: &Checked = self.checked;
         let file = checked.file;
@@ -98,6 +122,9 @@ impl Emitter<'_> {
         let _ = writeln!(o, "  router := {},", self.router());
         let _ = writeln!(o, "  strings := {},", self.strings_list());
         let _ = writeln!(o, "  locale := {},", self.locale());
+        if let Some(effects) = self.module_effects_list() {
+            let _ = writeln!(o, "  moduleEffects := {effects},");
+        }
         let _ = writeln!(o, "  format := {}", self.format());
         o.push_str("}\n");
         let head = format!(

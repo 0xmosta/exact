@@ -277,6 +277,7 @@ pub(crate) fn boot(
     if every {
         r.build_every_tab()?;
     }
+    r.observe_module_effects();
     Ok(r)
 }
 
@@ -343,6 +344,13 @@ fn state(r: &mut Runner<Oracle>, plan: &Plan, out: &mut Vec<String>) {
         let args: String = c.args.iter().map(|a| format!(" {}", value(a))).collect();
         out.push(format!("command {}{args}", c.name));
     }
+    for (name, args) in r.take_observed_module_effects() {
+        if let Some(step) = r.data().effect_types.borrow_mut().last_mut() {
+            step.push((name.clone(), args.iter().map(value_type_json).collect()));
+        }
+        let args: String = args.iter().map(|a| format!(" {}", value(a))).collect();
+        out.push(format!("effect {name}{args}"));
+    }
     for id in observed(r) {
         let Some(n) = r.kernel().node(id) else {
             continue;
@@ -385,7 +393,7 @@ pub struct Driver {
 }
 
 fn strip_commands(mut lines: Vec<String>) -> Vec<String> {
-    lines.retain(|l| !l.starts_with("command "));
+    lines.retain(|l| !l.starts_with("command ") && !l.starts_with("effect "));
     lines
 }
 
@@ -459,6 +467,7 @@ impl Driver {
                     }
                 }
                 r.data().command_types.borrow_mut().push(Vec::new());
+                r.data().effect_types.borrow_mut().push(Vec::new());
                 let mut boot_state = Vec::new();
                 state(&mut r, &plan, &mut boot_state);
                 out.extend(boot_state.iter().cloned());
@@ -510,6 +519,7 @@ impl Driver {
         let mut before = std::mem::take(&mut self.last_state);
         let r = self.runner.as_mut().expect("live runner");
         r.data().command_types.borrow_mut().push(Vec::new());
+        r.data().effect_types.borrow_mut().push(Vec::new());
         let mut out = Vec::new();
         let mut due = None;
         let mut journaled = r.journal_start() + r.journal().count();

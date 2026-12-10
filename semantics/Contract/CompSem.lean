@@ -87,7 +87,8 @@ def rootProgram (p : CProgram) : Program :=
       | .none => []) ++ p.localeStates ++ p.root.states,
     derives := p.root.derives, resources := p.resources,
     mutations := p.root.mutations, actions := (ownCallsComponent p.root).actions, tasks := p.root.tasks,
-    routes := p.routes, router := p.router, strings := p.strings, locale := p.locale }
+    routes := p.routes, router := p.router, strings := p.strings, locale := p.locale,
+    moduleEffects := p.moduleEffects }
 
 /-- What an evaluation reads: the root's names (`Env` over `rootProgram`)
 and the instances' states. -/
@@ -709,6 +710,7 @@ structure CConfig where
   timers : List Timer
   poisoned : Bool := false
   commands : List (String × List Value) := []
+  effects : List (String × List Value) := []
   /-- The `then`s armed, as `Contract.Config.armed`. -/
   armed : List (String × ArmedThen) := []
   /-- Persisted root states still at rest, as `Contract.Config.persistedRest`. -/
@@ -783,12 +785,13 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           match renderRoot p slots st c.now store c.view o.everyTab o with
           | .ok (view, live) =>
             ({ c with slots, settled := st, store := live, view,
-                      commands := c.commands ++ hostCommands fx.commands,
+                      commands := c.commands ++ hostCommands rp fx.commands,
+                      effects := c.effects ++ moduleEffectCommands rp fx.commands,
                       armed := armThens rp c.armed answered c.now,
                       persistedRest := keepRest c.persistedRest slots }, .ok)
           | .error e =>
             ({ c with slots, settled := st, store, poisoned := true,
-                      commands := c.commands ++ hostCommands fx.commands }, .poisoned e)
+                      commands := c.commands ++ hostCommands rp fx.commands }, .poisoned e)
 
 /-- Boot: the root's slots, its timers, settlement, then the root's view,
 every instance initialized as it first renders. -/
@@ -939,7 +942,7 @@ derives and resources, the commands, the view. -/
 def CConfig.toConfig (c : CConfig) : Config :=
   { slots := c.slots, settled := c.settled, store := [], view := c.view.map CVNode.toVNode,
     now := c.now, timers := c.timers, poisoned := c.poisoned, commands := c.commands,
-    armed := c.armed, persistedRest := c.persistedRest }
+    effects := c.effects, armed := c.armed, persistedRest := c.persistedRest }
 
 /-- `Contract.Observe.dispatchAt` for the unexpanded file: the work due by
 `c.now` first, then the event. -/
@@ -1024,13 +1027,14 @@ def crun (p : CProgram) (o : Oracle) (events : List Observe.ScriptEvent) : List 
   let mut o := o
   for e in events do
     let before := c.commands.length
+    let effectsBefore := c.effects.length
     o := e.oracle rp.resources o
     let (c', out) := match e, e.event with
       | .keyPress target key _ down up, _ => ckeyPress p o c target key down up
       | .answerSource source _ _, _ => csourceChanged p o c source
       | _, some event => cstep p o c event
       | _, none => cland p o c
-    acc := acc ++ Observe.lines rp e.label c'.toConfig out before
+    acc := acc ++ Observe.lines rp e.label c'.toConfig out before [] effectsBefore
     c := c'
     match out with
     | .poisoned _ => return acc

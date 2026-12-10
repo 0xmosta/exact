@@ -327,7 +327,7 @@ pub(crate) fn check_component(
     }
     let initial_slots = ct.slots.clone();
     // Actions: parameters (declared or `?`), then refine slots from writes.
-    for (ai, a) in c.actions.iter().enumerate() {
+    for a in &c.actions {
         let mut params = Vec::new();
         for p in &a.params {
             params.push(match &p.ty {
@@ -337,11 +337,7 @@ pub(crate) fn check_component(
                         &format!("parameter `{}` of action `{}`", p.name, a.name),
                     ))
                 }
-                None => inferred_params
-                    .get(ai)
-                    .and_then(|action| action.get(params.len()))
-                    .cloned()
-                    .unwrap_or(Ty::Unknown),
+                None => Ty::Unknown,
             });
         }
         ct.actions.push(params);
@@ -407,6 +403,7 @@ pub(crate) fn check_component(
     // Row initializers have just resolved the lifted child slots. Curried
     // action-prop arguments must see those types too, not the earlier scope.
     let scope = types.component_scope(c, &ct);
+    subtree::apply_inferred(c, &mut ct, inferred_params);
     let mut miscounted = Vec::new();
     let mut bound_view = BTreeSet::new();
     sink.keep_unit(refine_params_from_view(
@@ -423,6 +420,7 @@ pub(crate) fn check_component(
     // Then the calls in action bodies (LLP 1089 D8), before any body is checked.
     crate::calls::refine(c, &mut ct, types);
     share_captures(c, &mut ct);
+    subtree::apply_inferred(c, &mut ct, inferred_params);
     // A handler whose payload does not fit its action, which it left with
     // a parameter untyped: its arity refusal, at the handler, before any
     // body reads that parameter. Analysis gives it when every parameter is
