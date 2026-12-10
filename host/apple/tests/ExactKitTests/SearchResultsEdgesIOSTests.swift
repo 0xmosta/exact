@@ -476,7 +476,9 @@ extension SearchLevelsIOSTests {
         try fixture.openQuery("Fuji")
         wait(for: [shown], timeout: 15)
         fixture.settle("the keys and the results are in place")
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
         fixture.search.controller.isActive = false
+        wait(for: [hidden], timeout: 15)
         fixture.settle("the search closes with its query kept")
         XCTAssertEqual(try fixture.value(), "Fuji", "the query stays. \(fixture.searchFacts)")
         let collection = try XCTUnwrap(try fixture.node("books").scrollView as? UICollectionView, "the route's list is a grouped list")
