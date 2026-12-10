@@ -954,3 +954,53 @@ fn system_role_background_refreshes_on_palette_update_and_keeps_scroll_and_press
         "paint-only palette refresh preserves active press"
     );
 }
+
+#[test]
+fn lazy_toggle_submenu_row_draws_chevron_and_exposes_expandable_before_open() {
+    use crate::presenter::access::flag;
+    let src = r#"component App
+  state loaded = false
+  action loadSub(e: ToggleEvent)
+    if e.newState == "open"
+      loaded = true
+  action noop
+    let _ = 0
+  view
+    column
+      button "Open" popovertarget="m" testId="open"
+      column id="m" popover="auto" role="menu"
+        button "Plain" press=noop
+        button "Lazy" popovertarget="sub"
+        button "Empty" popovertarget="empty"
+      column id="sub" popover="auto" role="menu" toggle=loadSub
+        if loaded
+          button "Deeper" press=noop
+      column id="empty" popover="auto" role="menu"
+"#;
+    let (mut p, _) = boot(src, "windows", (400., 400.), false);
+    p.tap(id(&p, "open")).unwrap();
+    p.run_commands(|| ());
+    p.frame();
+
+    let open = p.top.open.as_ref().unwrap();
+    let rows: Vec<_> = (open.plan.rows())
+        .map(|row| (row.title.as_str(), row.opens.map(|opens| opens.menu)))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Plain", None),
+            ("Lazy", Some(true)),
+            ("Empty", Some(false)),
+        ]
+    );
+    assert_eq!(
+        chevrons(&open.layout).0.len(),
+        1,
+        "only the lazy toggle role=menu submenu gets a trailing chevron before opening"
+    );
+    p.reader_access(1., true);
+    let row = |name| p.access_told().iter().find(|n| n.name == name).unwrap();
+    assert_ne!(row("Lazy").flags & flag::EXPANDABLE, 0);
+    assert_eq!(row("Empty").flags & flag::EXPANDABLE, 0);
+}

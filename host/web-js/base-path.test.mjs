@@ -20,7 +20,9 @@ const manifest = base => ({ name: 'Mounted', app: { id: 'test.mounted', name: 'M
 const workspace = () => mkdtempSync(resolve(root, 'target/base-path-'));
 const save = (dir, name, text) => writeFileSync(resolve(dir, name), text);
 async function build(dir, args = []) {
-  const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist'), ...(args.includes('--render') ? [] : ['--render', 'js']), ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  const env = { ...process.env };
+  if (args.includes('--production')) delete env.EXACT_UPDATE_TRUST;
+  const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist'), ...(args.includes('--render') ? [] : ['--render', 'js']), ...args], { cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
   const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { status, output: out + err };
 }

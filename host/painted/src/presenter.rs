@@ -974,17 +974,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The viewport changed.
     pub fn resize_scaled(&mut self, width: f32, height: f32, scale: f32) -> Option<String> {
-        if !scale.is_finite() || scale <= 0.0 {
-            return Some("display scale must be finite and positive".into());
-        }
-        #[cfg(target_os = "android")]
-        if self.text.borrow_mut().set_advance_density(scale) {
-            self.host.runner_mut().kernel_mut().remeasure_text();
-        }
-        self.brush.scale = scale;
-        self.dirty = true;
-        let told = self.host.set_display_scale(f64::from(scale));
-        told.or(self.resize(width, height))
+        self.resize_scaled_at(width, height, Some(scale), None).1
     }
 
     /// A display needs another animation or GPU canvas frame.
@@ -994,11 +984,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The viewport changed.
     pub fn resize(&mut self, width: f32, height: f32) -> Option<String> {
-        let error = self.host.resize(width, height);
-        if error.is_some() {
-            return error;
-        }
-        self.finish_resize(width, height)
+        self.resize_scaled_at(width, height, None, None).1
     }
 
     /// After anything that may have committed: images follow the tree,

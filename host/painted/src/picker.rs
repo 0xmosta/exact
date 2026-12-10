@@ -13,6 +13,8 @@ use std::sync::Mutex;
 
 #[path = "picker_agent.rs"]
 mod agent_roots;
+#[path = "picker_isobmff.rs"]
+mod isobmff;
 #[cfg(unix)]
 #[path = "picker_unix.rs"]
 mod unix;
@@ -693,7 +695,8 @@ fn resolve_from(path: &str, roots: impl FnOnce() -> [PathBuf; 3]) -> Option<Path
 }
 
 /// A picked image's pixel size from its header, without decoding: PNG,
-/// JPEG (the frame's, with EXIF orientation 5–8 swapping it), GIF, WebP.
+/// JPEG (the frame's, with EXIF orientation 5–8 swapping it), GIF, WebP,
+/// HEIC/HEIF and AVIF (after `clap` and `irot`).
 pub fn dimensions(bytes: &[u8]) -> Option<(f64, f64)> {
     let be16 = |b: &[u8], i: usize| Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]) as f64);
     let le16 = |b: &[u8], i: usize| Some(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?]) as f64);
@@ -745,7 +748,7 @@ pub fn dimensions(bytes: &[u8]) -> Option<(f64, f64)> {
             i += 2 + len;
         }
     }
-    None
+    isobmff::dimensions(bytes)
 }
 
 /// Whether a TIFF-in-EXIF block's orientation is 5–8 (a quarter turn).
@@ -805,7 +808,13 @@ pub(crate) fn copy_in_with(
     let size = copy_size(source, &target, copy)?;
     let (width, height) = if matches!(
         mime,
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/heic"
+            | "image/heif"
+            | "image/avif"
     ) {
         std::fs::File::open(&target)
             .ok()

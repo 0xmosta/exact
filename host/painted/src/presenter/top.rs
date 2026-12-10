@@ -412,11 +412,23 @@ impl<D: DataSource> Presenter<D> {
         let targets = RefCell::new(BTreeMap::new());
         self.surface_plan_with(pop, mode, &|key| {
             *targets.borrow_mut().entry(key).or_insert_with(|| {
-                let target = self.host.kernel().node_by_key(key);
-                let plan = target
-                    .filter(|target| self.shell_presents(target.id, opens))
-                    .and_then(|target| self.surface_shape(target.id, opens));
-                matches!(plan, Some(Plan::Menu { .. }))
+                let Some(t) = (self.host.kernel().node_by_key(key))
+                    .filter(|t| self.shell_presents(t.id, opens))
+                else {
+                    return false;
+                };
+                match self.surface_shape(t.id, opens) {
+                    Some(Plan::Menu { .. }) => true,
+                    None if opens == SurfaceOpen::Popover
+                        && t.props.str(PropId::AccessibilityRole) == Some("menu") =>
+                    {
+                        self.host
+                            .runner()
+                            .handlers_of(t.id)
+                            .contains(&EventKind::Toggle)
+                    }
+                    _ => false,
+                }
             })
         })
     }

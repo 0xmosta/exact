@@ -325,7 +325,11 @@ fn a_played_spring_is_named_by_its_parameters_and_sampled_as_the_engine_samples_
     assert_eq!(near["add"], 1);
     assert_eq!(near["v"], serde_json::Value::Null, "no samples: {near}");
     let part = spec(&batch, id(&host, "part"));
-    assert_eq!(part["sp"], near["sp"], "a percentage is of the box: {part}");
+    assert_eq!(
+        (&part["sp"], &part["f"]),
+        (&near["sp"], &near["f"]),
+        "a percentage is of the box and settles against points: {part}"
+    );
     assert_eq!(
         (&near["sp"], &near["f"]),
         (&far["sp"], &far["f"]),

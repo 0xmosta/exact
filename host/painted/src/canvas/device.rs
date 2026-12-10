@@ -201,11 +201,6 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         self.shell.told = true;
         let scale_changed = told.scale != self.scale;
-        if scale_changed {
-            self.scale = told.scale;
-            self.force = true;
-            crate::fields::rescale(told.scale);
-        }
         let [.., state, axis, start, end] = told.geometry;
         let now = self.now();
         if let Some(e) = self.p.person_window(
@@ -264,19 +259,25 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// Before a paint: a commit may have changed what the root says of the
-    /// window (`viewport-fit`, `interactive-widget`).
+    /// window (`viewport-fit`, `interactive-widget`), or unblocked a refused window.
     pub(super) fn fit(&mut self) {
         if !self.shell.told {
             return;
         }
-        if let Some(e) = self.p.fit_window() {
+        let now = self.now();
+        if let Some(e) = self.p.fit_window_at(Some(now)).1 {
             eprintln!("exact: window: {e}");
         }
         self.fitted();
     }
 
-    /// The presenter placed the page: this host's viewport is its.
+    /// The presenter placed the page: this host's scale and viewport are its.
     fn fitted(&mut self) {
+        if self.p.brush.scale != self.scale {
+            self.scale = self.p.brush.scale;
+            self.force = true;
+            crate::fields::rescale(self.scale);
+        }
         let [_, _, w, h] = self.p.chrome().frame;
         if (w, h) != self.viewport {
             self.viewport = (w, h);

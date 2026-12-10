@@ -1141,3 +1141,180 @@ fn run_link_is_the_front_runs_among_slopped_neighbours() {
         Some("https://example.com/wrapped")
     );
 }
+
+#[test]
+fn frame_inside_centered_modal_dialog_uses_viewport_placement() {
+    let src = r##"component App
+  state box_f = ""
+  state run_f = ""
+  action open
+    showModal("dlg")
+  action measure
+    let b = frame("inner")
+    let r = frame("run")
+    box_f = b.unavailable ? "unavailable" : `${b.x} ${b.y} ${b.width} ${b.height}`
+    run_f = r.unavailable ? "unavailable" : `${r.x} ${r.y} ${r.width} ${r.height}`
+  view
+    column width=400 height=400
+      button "Open" testId="open" press=open
+      dialog id="dlg" testId="dlg" width=200 height=100 padding=0 border-width=0 background-color="#ffffff"
+        column id="inner" testId="inner" width=180 height=60
+          text font-size=16 line-height="20px"
+            text "Hello" id="run" testId="run"
+          button "Measure" testId="measure" press=measure
+"##;
+    let mut p = boot(src);
+    p.serve_overlays();
+    p.resize(400., 400.);
+    p.frame();
+    p.tap(view(&p, "open")).unwrap();
+    p.run_commands(|| ());
+    p.frame();
+    let dlg = p.rect_of(view(&p, "dlg")).unwrap();
+    assert!(
+        (dlg.0 - 100.).abs() <= 1.0 && (dlg.1 - 150.).abs() <= 1.0,
+        "modal dialog should center in 400x400 viewport, got {dlg:?}"
+    );
+    p.tap(view(&p, "measure")).unwrap();
+    let parse = |name: &str| -> [f64; 4] {
+        let got = slot(&p, name);
+        let s = got.as_str().unwrap();
+        assert_ne!(s, "unavailable", "{name} should be available");
+        let v: Vec<f64> = s.split(' ').map(|n| n.parse().unwrap()).collect();
+        [v[0], v[1], v[2], v[3]]
+    };
+    let bf = parse("box_f");
+    let rf = parse("run_f");
+    assert!(
+        (bf[0] - f64::from(dlg.0)).abs() <= 1.0 && (bf[1] - f64::from(dlg.1)).abs() <= 1.0,
+        "modal inner box frame {bf:?} must match centered dialog origin {dlg:?}"
+    );
+    assert!(
+        (rf[0] - f64::from(dlg.0)).abs() <= 1.0 && (rf[1] - f64::from(dlg.1)).abs() <= 2.0,
+        "modal inline run frame {rf:?} must match centered dialog origin {dlg:?}"
+    );
+}
+
+#[test]
+fn self_scrolling_paragraph_subtracts_own_scroll_for_paint_and_inline_frame() {
+    let src = app(
+        "text \"Line1\\nLine2\\nLine3\\n\"\ntext \"Target\" id=\"run\" color=\"#000000\"",
+        "height=40 overflow-y=\"auto\" white-space=\"pre\" color=\"#000000\"",
+        "",
+        &["run"],
+    );
+    let mut p = boot(&src);
+    let para = view(&p, "paragraph");
+    let before = measure(&mut p, 0).expect("inline frame before scroll");
+    p.scroll_to(para, (0., 40.)).unwrap();
+    p.frame();
+    let after = measure(&mut p, 0).expect("inline frame after own scroll");
+    close(
+        after,
+        [before[0], before[1] - 40., before[2], before[3]],
+        0.01,
+    );
+    // Scrolled "Target" (line 4, originally y = 60..80) now paints inside the 40px viewport at y = 20..40.
+    let frame = p.frame();
+    let b = p.rect_of(para).unwrap();
+    let has_ink = (20..40u32).any(|dy| {
+        (0..40u32).any(|dx| {
+            let px = frame
+                .pixel(b.0 as u32 + dx, b.1 as u32 + dy)
+                .unwrap()
+                .demultiply();
+            px.red() < 128 || px.green() < 128 || px.blue() < 128
+        })
+    });
+    assert!(
+        has_ink,
+        "self-scrolling paragraph must paint scrolled line inside its box"
+    );
+}
+
+#[test]
+fn retained_content_region_keeps_inline_frames_while_pending_and_clears_on_scale_mismatch() {
+    use crate::content_region::{test_hooks, test_service, ContentRegionRegistration};
+    use std::path::PathBuf;
+    let _service = test_service();
+    let src = r#"component App
+  state rev = 0
+  state got = ""
+  action bump
+    rev = rev + 1
+  action read
+    let f = frame("run")
+    got = f.unavailable ? "unavailable" : `${f.provisional}|${f.x}|${f.y}|${f.width}|${f.height}`
+  view
+    column width=400 height=400
+      button "Bump" testId="bump" press=bump
+      button "Read" testId="read" press=read
+      view id="owner" width=400 height=200 overflow-x="hidden" overflow-y="hidden"
+        scroll id="content" width=400 height=200
+          text font-size=16 line-height="20px" width=260
+            text (rev == 0 ? "Hello" : "Hello longer text") id="run"
+        text "Pending" id="pending" position="absolute"
+"#;
+    let (mut p, err) = Presenter::boot_region_with_fixture_fonts(
+        &crate::test_plan(src),
+        (),
+        (400., 400.),
+        1.,
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+        PainterChoice::Cpu,
+        ContentRegionRegistration {
+            activate: None,
+            owner: "owner",
+            content: "content",
+            pending: "pending",
+        },
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    p.frame();
+    let accepted = |p: &Presenter<()>| {
+        p.host
+            .content_region()
+            .unwrap()
+            .receipt()
+            .is_some_and(|r| matches!(r.selection, exact_kernel::RegionSelection::Accepted(_)))
+    };
+    for _ in 0..400 {
+        if accepted(&p) {
+            break;
+        }
+        assert!(p.poll_content_region().is_none());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(accepted(&p));
+    p.frame();
+
+    // Hold replacement text in flight so replay paints A with `live_hit == false`.
+    let gate = test_hooks::next_text();
+    p.tap(view(&p, "bump")).unwrap();
+    gate.entered();
+    p.frame();
+    assert!(p.last_frame_succeeded);
+    p.tap(view(&p, "read")).unwrap();
+    let pending = slot(&p, "got");
+    let pending = pending.as_str().unwrap();
+    assert!(
+        pending.starts_with("true|"),
+        "pending retained replay must still publish inline run frame as provisional, got {pending}"
+    );
+
+    // Changing device scale fails the retained paint and must clear stale inline frames.
+    p.brush.scale = 2.0;
+    p.frame();
+    assert!(!p.last_frame_succeeded);
+    assert!(p
+        .host
+        .dispatch_at(view(&p, "read"), exact_runner::Event::Press, p.host.now())
+        .is_none());
+    assert_eq!(
+        slot(&p, "got").as_str().unwrap(),
+        "unavailable",
+        "scale-mismatched failed paint must drop stale inline run frames"
+    );
+    drop(gate);
+}

@@ -364,6 +364,9 @@ impl Picture {
     pub(super) fn belongs_to(&self, region: &crate::content_region::ContentRegionState) -> bool {
         Rc::ptr_eq(&self.incarnation, region.incarnation())
     }
+    pub(super) fn matches_scale(&self, scale: f32) -> bool {
+        self.scale == scale.to_bits()
+    }
     pub(super) fn publication(&self) -> &Rc<RegionPublication> {
         &self.publication
     }

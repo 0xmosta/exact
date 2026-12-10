@@ -648,7 +648,7 @@ impl Painter {
                 } else {
                     self.region_picture
                         .as_ref()
-                        .filter(|p| p.belongs_to(region))
+                        .filter(|p| p.belongs_to(region) && p.matches_scale(self.scale))
                         .cloned()
                         .ok_or("retained content has no matching native picture")?
                 };

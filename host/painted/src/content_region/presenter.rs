@@ -385,6 +385,7 @@ impl<D: DataSource> Presenter<D> {
                         if self.last_region_scale == Some(self.brush.scale.to_bits()) {
                             std::mem::take(&mut self.boxes)
                         } else {
+                            self.brush.inline_text.clear();
                             Vec::new()
                         },
                     )

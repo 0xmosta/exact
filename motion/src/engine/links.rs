@@ -186,6 +186,7 @@ impl Engine {
             filters: Default::default(),
             clips: Default::default(),
             transforms: Default::default(),
+            box_sizes: Default::default(),
             picture_hold: false,
             links,
         }

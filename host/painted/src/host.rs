@@ -61,6 +61,7 @@ mod presence;
 pub(crate) mod press;
 #[path = "scale.rs"]
 mod scale;
+pub(crate) use scale::ViewOutcome;
 #[path = "store_writer.rs"]
 mod store_writer;
 #[path = "system_support.rs"]

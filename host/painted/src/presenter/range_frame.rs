@@ -623,30 +623,34 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         // Text with no box beside it is not read: a failed paint can drop
-        // the boxes, leaving its placement unknown.
+        // the boxes, leaving its placement unknown. Retained content-region
+        // replay omits a text's hit box while replacement text is pending, so
+        // inline runs read directly from `inline_text` (cleared on scale mismatch).
         if self.brush.inline_text.is_empty()
             && self.brush.field_text.is_empty()
             && self.brush.field_content.is_empty()
         {
             return;
         }
-        for b in &self.boxes {
-            #[cfg(test)]
-            PUBLICATION_BOX_VISITS.set(PUBLICATION_BOX_VISITS.get() + 1);
-            if let Some(paragraph) = self.brush.inline_text.get(&b.id) {
-                inline.extend(paragraph.views().map(|view| (view, paragraph.clone())));
-            }
-            if let Some(field) = self.brush.field_text.get(&b.id) {
-                if let Some(key) = self.host.kernel().arena().key_of(b.id) {
-                    fields.entry(b.id).or_insert_with(|| PublishedField {
-                        key,
-                        field: field.clone(),
-                        projected: b.projected(),
-                    });
-                }
-            } else if self.brush.field_content.contains_key(&b.id) {
-                if let Some(key) = self.host.kernel().arena().key_of(b.id) {
-                    hosted.entry(b.id).or_insert((key, b.unscaled_flat()));
+        for paragraph in self.brush.inline_text.values() {
+            inline.extend(paragraph.views().map(|view| (view, paragraph.clone())));
+        }
+        if !self.brush.field_text.is_empty() || !self.brush.field_content.is_empty() {
+            for b in &self.boxes {
+                #[cfg(test)]
+                PUBLICATION_BOX_VISITS.set(PUBLICATION_BOX_VISITS.get() + 1);
+                if let Some(field) = self.brush.field_text.get(&b.id) {
+                    if let Some(key) = self.host.kernel().arena().key_of(b.id) {
+                        fields.entry(b.id).or_insert_with(|| PublishedField {
+                            key,
+                            field: field.clone(),
+                            projected: b.projected(),
+                        });
+                    }
+                } else if self.brush.field_content.contains_key(&b.id) {
+                    if let Some(key) = self.host.kernel().arena().key_of(b.id) {
+                        hosted.entry(b.id).or_insert((key, b.unscaled_flat()));
+                    }
                 }
             }
         }

@@ -51,7 +51,11 @@ pub(super) fn inline_frame(kernel: &Kernel, scrolled: &Scrolled, view: ViewId) -
             rects,
             provisional: stale,
         } => {
-            let m = client_map(kernel, scrolled, owner, owner_frame);
+            let (left, top) = scrolled.offset(owner_key);
+            let m = mul(
+                client_map(kernel, scrolled, owner, owner_frame),
+                shift(-left, -top),
+            );
             bound_rects(m, rects, provisional || stale)
         }
         InlineAnswer::Viewport(mut answer) => {
